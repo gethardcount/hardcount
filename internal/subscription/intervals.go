@@ -281,14 +281,12 @@ func intervalCloseForRemove(ctx context.Context, tx *sql.Tx, itemID, subscriptio
 }
 
 // intervalCloseAllForCancel seals every open interval under the sub at
-// LEAST(canceledAt, current period end): an immediate cancel closes at
-// the cancel instant; a boundary/backdated fire (cancel_at_period_end,
-// or an ADR-097 contracted instant months past) closes no later than the
-// period the final invoice covers. GREATEST(starts_at, …) is the
-// contracted-retroactive floor: a cancel instant predating an interval's
-// open (the remediation-cohort shape) zero-widths that interval rather
-// than minting a negative range — the earlier, already-billed intervals
-// keep their history.
+// LEAST(canceledAt, current period end): a cancel now closes at the cancel
+// instant, and a cancel at the period's end, fired by a close that may run
+// late, closes no later than the period the final invoice covers.
+// GREATEST(starts_at, …) is the floor: an interval that opened after the
+// cancel instant gets zero width, not a negative range, and the earlier,
+// already-billed intervals keep their history.
 func intervalCloseAllForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, canceledAt time.Time) error {
 	closeAt := canceledAt
 	if sub.CurrentBillingPeriodEnd != nil && sub.CurrentBillingPeriodEnd.Before(closeAt) {
