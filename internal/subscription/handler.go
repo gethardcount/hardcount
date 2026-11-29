@@ -478,7 +478,8 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 // current period. It takes no body. The current period is unaffected: its
 // close bills it and cancels the subscription, and the response's derived
 // cancel_effective_at states when. Calling it again on a scheduled
-// subscription changes nothing; a 409 means the subscription is canceled,
+// subscription keeps the schedule, and sends subscription.cancel_scheduled
+// and writes the audit row again. A 409 means the subscription is canceled,
 // or was canceled while the request ran (re-read).
 func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {

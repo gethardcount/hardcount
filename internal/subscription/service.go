@@ -2143,8 +2143,8 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace tim
 	}
 	if sub.Status == domain.SubscriptionCanceled {
 		if closed {
-			// A scheduled cancel that was due fired inside the attempt, at its
-			// contracted instant, with its own invoice, audit row and event.
+			// A cancel scheduled for the period's end fired when the attempt
+			// closed that period, with its own invoice, audit row and event.
 			// The subscription is canceled, which is what was asked for.
 			return sub, 0, nil
 		}
@@ -2347,8 +2347,9 @@ func (s *Service) RetryBilling(ctx context.Context, tenantID, id string) (RetryB
 // period that is running: that period's close bills it and cancels the
 // subscription (the store's FireScheduledCancellationTx), and skips the next
 // period's in-advance base fee. Calling it again on a subscription already
-// scheduled leaves the schedule as it is, and only updated_at moves. A
-// canceled subscription is refused with InvalidState.
+// scheduled leaves the schedule as it is; the store still moves updated_at
+// and queues subscription.cancel_scheduled again. A canceled subscription is
+// refused with InvalidState.
 func (s *Service) ScheduleCancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	// "Period end" is the end of the period that is running. In the gap
 	// after a boundary the row still holds the ended period, and a flag set

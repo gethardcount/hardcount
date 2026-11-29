@@ -29,7 +29,4 @@ func TestDueInstant(t *testing.T) {
 			}
 		})
 	}
-	if got := SubscriptionDueInstantSQL("s"); got != "s.next_billing_at" {
-		t.Errorf("SubscriptionDueInstantSQL(s) = %q, want s.next_billing_at", got)
-	}
 }

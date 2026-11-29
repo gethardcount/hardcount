@@ -3810,11 +3810,10 @@ func (e *Engine) prepareCancelCredit(ctx context.Context, sub domain.Subscriptio
 
 	// At or after period end there is no unused portion to relieve (and the
 	// final-invoice step has already refused the cancel unless nothing was
-	// owed). cancel_at == period_start is a REAL zero-
-	// consumption case (ADR-097: a schedule landing between the loop's
-	// refresh and the boundary's cycle advance cancels a fully-prepaid,
-	// zero-used period) — relieve the whole period rather than keep it;
-	// only strictly-before-period-start stays defensive-rejected.
+	// owed). A cancel at exactly the period's start is a real case with
+	// nothing consumed (the cancel came in the instant the period opened):
+	// the whole prepaid period is relieved. Only a cancel before the
+	// period's start is refused.
 	if !cancelAt.Before(periodEnd) || cancelAt.Before(periodStart) {
 		return cancelCreditInputs{}, false, nil
 	}
