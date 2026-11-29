@@ -195,9 +195,10 @@ type attentionContext struct {
 	// StripeRefundReview is a refund made in Stripe outside Hardcount on one
 	// of this invoice's payments that Hardcount flagged instead of recording
 	// (outcome needs_review, ADR-134): the newest flagged
-	// credit_note_not_written, else the newest flagged; nil when none waits. The invoice service reads it for every non-draft invoice. A read
-	// error leaves it nil: the notice is display-only, and the refund stays
-	// on the invoice's timeline and in GET /v1/invoices/{id}/stripe-refunds.
+	// credit_note_not_written, else the newest flagged; nil when none waits.
+	// The invoice service reads it for every non-draft invoice. A read error
+	// leaves it nil: the notice is display-only, and the refund stays on the
+	// invoice's timeline and in GET /v1/invoices/{id}/stripe-refunds.
 	StripeRefundReview *domain.InvoiceStripeRefund
 }
 

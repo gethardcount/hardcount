@@ -10,6 +10,7 @@ import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import type { IssueCreditFailure } from '@/lib/actionOutcomes'
 import {
   KEPT_BACK_LINE,
+  partAmountSettled,
   previewRefusal,
   refundButtonLabel,
   refundChoiceStep,
@@ -76,7 +77,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
   const preview = choice === 'all' ? all.data : partCents > 0 ? part.data : undefined
   const loading = choice === 'all' ? all.isLoading : part.isFetching
   const refusal = preview ? previewRefusal(preview, choice) : null
-  const canSubmit = !!preview && !refusal && !loading && !partError && !submitting
+  const canSubmit = !!preview && !refusal && !loading && !partError && !submitting && partAmountSettled(choice, partInput, partText)
 
   const onSubmit = useSingleFlight(async (e: React.FormEvent) => {
     e.preventDefault()

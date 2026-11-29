@@ -7,6 +7,7 @@ import {
   KEPT_BACK_LINE,
   REFUND_UNKNOWN,
   movesToAll,
+  partAmountSettled,
   previewRefusal,
   refundButtonLabel,
   refundFailure,
@@ -75,6 +76,14 @@ test('after a part moves to All of it, Part can be chosen again with an empty am
   assert.deepEqual(refundChoiceStep(s, { type: 'partPreview', preview: preview() }), s)
   s = refundChoiceStep(s, { type: 'type', partInput: '3' })
   assert.deepEqual(s, { choice: 'part', partInput: '3', movedToAll: false })
+})
+
+// The figures follow the amount after a pause, so Refund waits until they
+// are for the amount the field shows.
+test('Refund waits until the preview is for the amount typed', () => {
+  assert.equal(partAmountSettled('part', '300', '30'), false)
+  assert.equal(partAmountSettled('part', ' 300 ', '300'), true)
+  assert.equal(partAmountSettled('all', '300', '30'), true)
 })
 
 test('a refusal of the whole refund fills the dialog; a refusal of a part goes under its field', () => {

@@ -6,6 +6,7 @@
 import type { CreateCreditNoteBody } from './gen/schemas/createCreditNoteBody'
 import type { TopupRefundPreview } from './gen/schemas/topupRefundPreview'
 import { issueCreditFailure, type IssueCreditFailure, type Outcome } from './actionOutcomes'
+import { cardRefundWords } from './creditNoteRefunds'
 import { formatCents } from './money'
 
 export type RefundChoice = 'all' | 'part'
@@ -87,6 +88,12 @@ export function refundChoiceStep(s: RefundChoiceState, e: RefundChoiceEvent): Re
   }
 }
 
+// partAmountSettled: the figures follow the typed part after a pause, so
+// Refund waits until they are for the amount the field shows.
+export function partAmountSettled(choice: RefundChoice, partInput: string, partText: string): boolean {
+  return choice === 'all' || partInput.trim() === partText
+}
+
 export function takesAllLine(p: TopupRefundPreview): string {
   return `This refund returns the last of the payment, so it takes all ${formatCents(p.unused_credit_cents, p.currency)} of unused credit.`
 }
@@ -137,26 +144,9 @@ export function refundOutcome(cn: ReliefNote): Outcome {
       description: `${cn.credit_note_number} records ${fmt(cn.out_of_band_amount_cents)} as returned another way and takes back ${fmt(cn.commit_retired_cents ?? 0)} of credit.`,
     }
   }
-  const card = fmt(cn.refund_amount_cents)
-  const other = cn.out_of_band_amount_cents > 0 ? ` ${fmt(cn.out_of_band_amount_cents)} is recorded as returned another way.` : ''
-  switch (cn.refund_status) {
-    case 'succeeded':
-      return { tone: 'success', title: `Refunded ${card}`, description: taken + other }
-    case 'pending':
-      return { tone: 'info', title: 'Refund on its way', description: `${taken} The card refund of ${card} is with Stripe.${other}` }
-    case 'failed':
-      return {
-        tone: 'warning',
-        title: 'Card refund failed',
-        description: `${taken} The card refund of ${card} failed: retry it, or mark it as returned another way, on the credit note.${other}`,
-      }
-    default:
-      return {
-        tone: 'warning',
-        title: 'Card refund not confirmed',
-        description: `${taken} Hardcount couldn't confirm the card refund of ${card} with Stripe; Retry refund on the credit note checks Stripe first.${other}`,
-      }
-  }
+  const { tone, title, line } = cardRefundWords(cn.refund_status, fmt(cn.refund_amount_cents))
+  const other = cn.out_of_band_amount_cents > 0 ? `${fmt(cn.out_of_band_amount_cents)} is recorded as returned another way.` : ''
+  return { tone, title, description: [taken, line, other].filter(Boolean).join(' ') }
 }
 
 export const REFUND_UNKNOWN = "We didn't hear back. Check the credit notes before trying again: the refund may have gone through."

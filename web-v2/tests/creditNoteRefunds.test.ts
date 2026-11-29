@@ -8,6 +8,7 @@ import {
   creditNoteChannelLabel,
   markConfirm,
   markOutcome,
+  retryRefundOutcome,
   retryRefundShown,
   returnedAnotherWayBadge,
 } from '../src/lib/creditNoteRefunds.ts'
@@ -70,4 +71,12 @@ test('post-payment adjustments list settled notes and a failed card refund', () 
     note({ credit_note_number: 'CN-4', refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' }),
   ]
   assert.deepEqual(adjustmentNotes(notes).map(n => n.credit_note_number), ['CN-1', 'CN-3', 'CN-4'])
+})
+
+// Retry refund's toast reads the note it answers with.
+test('the retry toast says how the card refund stands', () => {
+  assert.deepEqual(retryRefundOutcome(note({ refund_status: 'succeeded' })), { tone: 'success', title: 'Refunded $54.00' })
+  assert.deepEqual(retryRefundOutcome(note({ refund_status: 'pending' })), {
+    tone: 'info', title: 'Refund on its way', description: 'The card refund of $54.00 is with Stripe.',
+  })
 })

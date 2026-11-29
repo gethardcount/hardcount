@@ -57,6 +57,33 @@ export function markConfirm(note: RefundNote): { title: string; lines: string[];
   }
 }
 
+// cardRefundWords is how a note's card refund of card (formatted) stands, in
+// the words the refund's toasts share: a title and, unless the title says it
+// all, a sentence.
+export function cardRefundWords(refundStatus: string, card: string): { tone: Outcome['tone']; title: string; line?: string } {
+  switch (refundStatus) {
+    case 'succeeded':
+      return { tone: 'success', title: `Refunded ${card}` }
+    case 'pending':
+      return { tone: 'info', title: 'Refund on its way', line: `The card refund of ${card} is with Stripe.` }
+    case 'failed':
+      return { tone: 'warning', title: 'Card refund failed', line: `The card refund of ${card} failed: retry it, or mark it as returned another way, on the credit note.` }
+    default:
+      return {
+        tone: 'warning',
+        title: 'Card refund not confirmed',
+        line: `Hardcount couldn't confirm the card refund of ${card} with Stripe; Retry refund on the credit note checks Stripe first.`,
+      }
+  }
+}
+
+// retryRefundOutcome is Retry refund's toast, read from the note it answers
+// with.
+export function retryRefundOutcome(cn: Pick<RefundNote, 'currency' | 'refund_amount_cents' | 'refund_status'>): Outcome {
+  const { tone, title, line } = cardRefundWords(cn.refund_status, formatCents(cn.refund_amount_cents, cn.currency))
+  return line ? { tone, title, description: line } : { tone, title }
+}
+
 // markOutcome reads the note the mark answers with.
 export function markOutcome(cn: Pick<RefundNote, 'credit_note_number' | 'currency' | 'out_of_band_amount_cents'>): Outcome {
   return {

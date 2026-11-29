@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { markCreditNoteReturnedAnotherWay, retryCreditNoteRefund } from '@/lib/gen/queries.gen'
 import { isStripeRefundUnresolved } from '@/lib/actionOutcomes'
-import { canMarkReturnedAnotherWay, markConfirm, markOutcome, retryRefundShown, type RefundNote } from '@/lib/creditNoteRefunds'
+import { canMarkReturnedAnotherWay, markConfirm, markOutcome, retryRefundOutcome, retryRefundShown, type RefundNote } from '@/lib/creditNoteRefunds'
 import { wallClockNow } from '@/lib/effectiveNow'
 import { errorSentence } from '@/lib/errorCopy'
 import { showApiError } from '@/lib/formErrors'
@@ -37,9 +37,9 @@ export function useCardRefundActions(note: RefundNote & { id: string }, { onChan
 
   const retry = useMutation({
     mutationFn: () => retryCreditNoteRefund(note.id),
-    onSuccess: () => {
+    onSuccess: (cn) => {
       onChanged()
-      toast.success('Refund retried successfully')
+      showOutcome(retryRefundOutcome(cn))
     },
     onError: (err) => {
       // Refused while the invoice has a refund made in Stripe that is not
