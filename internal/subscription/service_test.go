@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -1439,6 +1440,11 @@ func TestScheduleCancel(t *testing.T) {
 		_, err := svc.ScheduleCancel(context.Background(), "t1", sub.ID)
 		if !errors.Is(err, errs.ErrInvalidState) {
 			t.Fatalf("err = %v, want invalid state", err)
+		}
+		// The service's own sentence: the store's refusal says the status
+		// "just changed", which is false of a subscription canceled long ago.
+		if want := "A canceled subscription can't be scheduled to cancel."; !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to say %q", err, want)
 		}
 		if store.subs[sub.ID].CancelAtPeriodEnd {
 			t.Error("the refused schedule set cancel_at_period_end")
