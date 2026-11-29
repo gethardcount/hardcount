@@ -23,6 +23,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 // ErrSMTPNotConfigured is returned by every send path when SMTP_HOST
@@ -454,12 +455,18 @@ func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 
 // hostedInvoiceURL returns the shareable hosted-invoice URL for the
 // given public_token, or "" if either the token or the base URL is
-// missing. Empty string means "no CTA button" at the render layer.
+// missing, or the base URL does not parse (logged). Empty string means
+// "no CTA button" at the render layer.
 func (s *Sender) hostedInvoiceURL(publicToken string) string {
 	if publicToken == "" || s.hostedInvoiceBaseURL == "" {
 		return ""
 	}
-	return strings.TrimRight(s.hostedInvoiceBaseURL, "/") + "/invoice/" + publicToken
+	link, err := weblink.Build(s.hostedInvoiceBaseURL, nil, "invoice", publicToken)
+	if err != nil {
+		slog.Error("HOSTED_INVOICE_BASE_URL is not a URL, so the email has no link to the hosted invoice page", "error", err)
+		return ""
+	}
+	return link
 }
 
 // ---- Customer-facing emails (HTML + plaintext multipart) ----

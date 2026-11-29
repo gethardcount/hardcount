@@ -285,11 +285,10 @@ func flowCount(t *testing.T, db *postgres.DB, query string, args ...any) int {
 	return n
 }
 
-// flowEmailLinkToken reads the newest email_outbox row of emailType and
-// returns the token= value of the link in its payload field. The link
-// travels only by email; the outbox row is the payload the dispatcher
-// would send.
-func flowEmailLinkToken(t *testing.T, db *postgres.DB, emailType, field string) string {
+// flowEmailLink reads the newest email_outbox row of emailType and returns
+// the link in its payload field. The link travels only by email; the outbox
+// row is the payload the dispatcher would send.
+func flowEmailLink(t *testing.T, db *postgres.DB, emailType, field string) *url.URL {
 	t.Helper()
 	tx, err := db.BeginTx(t.Context(), postgres.TxBypass, "")
 	if err != nil {
@@ -303,8 +302,20 @@ func flowEmailLinkToken(t *testing.T, db *postgres.DB, emailType, field string) 
 		ORDER BY created_at DESC, id DESC LIMIT 1`, emailType, field).Scan(&link); err != nil {
 		t.Fatalf("read %s email from the outbox: %v", emailType, err)
 	}
-	_, token, found := strings.Cut(link, "token=")
-	if !found || token == "" {
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("the %s email's %s %q is not a URL: %v", emailType, field, link, err)
+	}
+	return u
+}
+
+// flowEmailLinkToken returns the token query parameter of that link, read
+// as the page it opens reads it.
+func flowEmailLinkToken(t *testing.T, db *postgres.DB, emailType, field string) string {
+	t.Helper()
+	link := flowEmailLink(t, db, emailType, field)
+	token := link.Query().Get("token")
+	if token == "" {
 		t.Fatalf("no token in the %s email's %s %q", emailType, field, link)
 	}
 	return token

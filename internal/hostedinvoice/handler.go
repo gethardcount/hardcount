@@ -41,6 +41,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -52,6 +53,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 // InvoiceResolver covers the invoice reads the hosted page needs.
@@ -571,7 +573,12 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	successURL, cancelURL := h.checkoutReturnURLs(inv.PublicToken)
+	successURL, cancelURL, err := h.checkoutReturnURLs(inv.PublicToken)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "hostedinvoice: HOSTED_INVOICE_BASE_URL is not a URL", "error", err)
+		respond.InternalError(w, r)
+		return
+	}
 	// The hosted-invoice token IS a customer credential — stamp the
 	// customer actor so the checkout-claim audit row (ADR-090, emitted in
 	// the claim tx downstream) attributes to the customer, not "System".
@@ -658,11 +665,13 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 // but the flag lets the SPA render the thank-you view immediately instead
 // of waiting a beat for the status to refresh.
 // The caller has already checked onlinePaymentReady, which refuses an empty
-// baseURL.
-func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string) {
-	successURL = h.baseURL + "/invoice/" + token + "?paid=1"
-	cancelURL = h.baseURL + "/invoice/" + token
-	return successURL, cancelURL
+// baseURL. The error is a baseURL that does not parse.
+func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string, err error) {
+	if successURL, err = weblink.Build(h.baseURL, url.Values{"paid": {"1"}}, "invoice", token); err != nil {
+		return "", "", err
+	}
+	cancelURL, err = weblink.Build(h.baseURL, nil, "invoice", token)
+	return successURL, cancelURL, err
 }
 
 // payEnabled encodes the "can the customer click Pay" rule in one place.

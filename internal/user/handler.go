@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
@@ -378,12 +380,13 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 		// SendPasswordReset error.
 		resetLink, ok := h.buildResetLink(plaintext)
 		if !ok {
-			// DASHBOARD_BASE_URL is unset. Refuse to derive the link origin
-			// from the request Host header — a poisoned Host would email the
-			// victim a reset link pointing at an attacker domain, leaking the
-			// token. Fail safe: don't send a poisonable link. Operator must
-			// set DASHBOARD_BASE_URL to enable password-reset emails.
-			slog.Error("password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
+			// DASHBOARD_BASE_URL is unset or not a URL. Refuse to derive the
+			// link origin from the request Host header — a poisoned Host
+			// would email the victim a reset link pointing at an attacker
+			// domain, leaking the token. Fail safe: don't send a poisonable
+			// link. Operator must set DASHBOARD_BASE_URL to enable
+			// password-reset emails.
+			slog.Error("password reset email not sent: DASHBOARD_BASE_URL is unset or not a URL; refusing to build a reset link from request headers", "tenant_id", tenantID)
 		} else {
 			// This handler runs pre-auth (the /v1/auth group has no session
 			// middleware), so ctx carries no livemode. The reset email is
@@ -535,12 +538,13 @@ func retryAfterSeconds(wait time.Duration) int {
 // a password-reset link is a security-token carrier, and a poisoned Host
 // header would let an attacker email the victim a link pointing at their
 // own domain to capture the token. Returns ok=false when
-// DASHBOARD_BASE_URL is unset so the caller can fail safe rather than
-// send a poisonable link. Single-origin prod deployments still set
-// DASHBOARD_BASE_URL to their canonical dashboard URL.
+// DASHBOARD_BASE_URL is unset or does not parse, so the caller can fail safe
+// rather than send a poisonable link. Single-origin prod deployments still
+// set DASHBOARD_BASE_URL to their canonical dashboard URL.
 func (h *Handler) buildResetLink(token string) (string, bool) {
 	if h.dashboardBaseURL == "" {
 		return "", false
 	}
-	return h.dashboardBaseURL + "/reset-password?token=" + token, true
+	link, err := weblink.Build(h.dashboardBaseURL, url.Values{"token": {token}}, "reset-password")
+	return link, err == nil
 }

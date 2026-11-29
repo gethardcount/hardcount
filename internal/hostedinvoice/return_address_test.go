@@ -65,16 +65,20 @@ func TestCheckout_NoBaseURL_Conflict(t *testing.T) {
 }
 
 // With the address set, Stripe returns the customer to the hosted page on
-// that address, and nowhere else.
+// that address, and nowhere else. A trailing / on the address changes
+// nothing.
 func TestCheckout_BaseURL_ReturnsToHostedPage(t *testing.T) {
-	h, stripe, _ := readyHandler(t, "hc_pinv_base", true, nil)
-	w := httptest.NewRecorder()
-	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hc_pinv_base/checkout", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("got %d, want 200, body=%s", w.Code, w.Body.String())
-	}
-	const base = "https://app.hardcount.dev/invoice/hc_pinv_base"
-	if stripe.lastSuccess != base+"?paid=1" || stripe.lastCancel != base {
-		t.Errorf("success=%q cancel=%q, want %q and %q", stripe.lastSuccess, stripe.lastCancel, base+"?paid=1", base)
+	for _, base := range []string{"https://app.hardcount.dev", "https://app.hardcount.dev/"} {
+		h, stripe, _ := readyHandler(t, "hc_pinv_base", true, nil)
+		h.baseURL = base
+		w := httptest.NewRecorder()
+		mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hc_pinv_base/checkout", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("base %q: got %d, want 200, body=%s", base, w.Code, w.Body.String())
+		}
+		const page = "https://app.hardcount.dev/invoice/hc_pinv_base"
+		if stripe.lastSuccess != page+"?paid=1" || stripe.lastCancel != page {
+			t.Errorf("base %q: success=%q cancel=%q, want %q and %q", base, stripe.lastSuccess, stripe.lastCancel, page+"?paid=1", page)
+		}
 	}
 }

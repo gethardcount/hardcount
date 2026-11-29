@@ -4,16 +4,19 @@ import "testing"
 
 // TestBuildResetLink: the reset link is built only from DASHBOARD_BASE_URL,
 // never from the request, so a poisoned Host header cannot send the token to
-// another domain. With the setting unset, no link is built.
+// another domain. A trailing / on the setting changes nothing. With the
+// setting unset, no link is built.
 func TestBuildResetLink(t *testing.T) {
 	t.Run("uses configured base url", func(t *testing.T) {
-		h := &Handler{dashboardBaseURL: "https://app.hardcount.dev"}
-		link, ok := h.buildResetLink("tok_abc")
-		if !ok {
-			t.Fatal("expected ok=true when base url is set")
-		}
-		if link != "https://app.hardcount.dev/reset-password?token=tok_abc" {
-			t.Errorf("unexpected link: %q", link)
+		for _, base := range []string{"https://app.hardcount.dev", "https://app.hardcount.dev/"} {
+			h := &Handler{dashboardBaseURL: base}
+			link, ok := h.buildResetLink("tok_abc")
+			if !ok {
+				t.Fatalf("base %q: expected ok=true when base url is set", base)
+			}
+			if link != "https://app.hardcount.dev/reset-password?token=tok_abc" {
+				t.Errorf("base %q: unexpected link: %q", base, link)
+			}
 		}
 	})
 

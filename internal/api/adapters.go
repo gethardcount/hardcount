@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -1121,7 +1123,10 @@ func (a *noPaymentMethodNotifierAdapter) NotifyNoPaymentMethod(ctx context.Conte
 	if err != nil {
 		return "", fmt.Errorf("create payment update token: %w", err)
 	}
-	updateURL := fmt.Sprintf("%s?token=%s", a.paymentUpdateURL, rawToken)
+	updateURL, err := weblink.Build(a.paymentUpdateURL, url.Values{"token": {rawToken}})
+	if err != nil {
+		return "", fmt.Errorf("PAYMENT_UPDATE_URL is not a URL: %w", err)
+	}
 	if err := a.email.SendPaymentSetupRequest(ctx, tenantID, to, name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, updateURL, inv.Status == domain.InvoiceUncollectible, trigger); err != nil {
 		return "", err
 	}
