@@ -2401,7 +2401,6 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		TenantID:                    tenantID,
 		SetupStatus:                 domain.PaymentSetupReady,
 		DefaultPaymentMethodPresent: true,
-		PaymentMethodType:           "card",
 		StripeCustomerID:            stripeCustomerID,
 		LastVerifiedAt:              &now,
 		UpdatedAt:                   now,

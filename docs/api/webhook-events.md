@@ -1054,11 +1054,12 @@ send no event. Hardcount hears of a refund made in Stripe only with
 
 ## Payment methods: `data.payment_method`
 
-`data.payment_method` is the saved card as
-`GET /v1/customers/{id}/payment-methods` lists it: its brand, last 4
-digits, expiry and whether it is the default. A Stripe event that arrives
-after the card was removed in Hardcount leaves it removed and sends neither
-event.
+`data.payment_method` is the saved payment method as
+`GET /v1/customers/{id}/payment-methods` lists it: its type, whether
+Hardcount can charge it (`chargeable`, true for a card), a card's brand,
+last 4 digits and expiry, and whether it is the default. A method Hardcount
+can't charge is never the default. A Stripe event that arrives after the
+method was removed in Hardcount leaves it removed and sends neither event.
 
 Each event reports a change to the card: a new card, or a new default flag,
 brand, last 4 digits or expiry. A Stripe event that changes nothing
@@ -1070,8 +1071,9 @@ saved card.
 
 ### `payment_method.attached`
 
-A customer saved a payment method. Invoices waiting for one are charged on
-the next billing run. `stripe_payment_method_id` is the card's Stripe ID.
+A customer saved a payment method. When it is `chargeable`, invoices
+waiting for one are charged on the next billing run.
+`stripe_payment_method_id` is the method's Stripe ID.
 
 **Also in `data`:** `stripe_payment_method_id`.
 
@@ -1087,6 +1089,7 @@ the next billing run. `stripe_payment_method_id` is the card's Stripe ID.
       "card_exp_month": 12,
       "card_exp_year": 2030,
       "card_last4": "4242",
+      "chargeable": true,
       "created_at": "2026-10-01T12:00:00Z",
       "customer_id": "hc_cus_golden",
       "id": "hc_pm_golden",
@@ -1121,6 +1124,7 @@ A customer's payment method was set up or replaced through Stripe Checkout.
       "card_exp_month": 12,
       "card_exp_year": 2030,
       "card_last4": "4242",
+      "chargeable": true,
       "created_at": "2026-10-01T12:00:00Z",
       "customer_id": "hc_cus_golden",
       "id": "hc_pm_golden",

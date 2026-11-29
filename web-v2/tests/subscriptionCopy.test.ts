@@ -10,7 +10,7 @@ import {
   planChangeToast,
   scheduleCancelToast,
 } from '../src/lib/subscriptionCopy.ts'
-import { cardLabel, removeCardSentence } from '../src/lib/paymentMethodCopy.ts'
+import { cardLabel, removeMethodSentence } from '../src/lib/paymentMethodCopy.ts'
 
 test('schedule cancel toast names the end of the current period', () => {
   assert.deepEqual(scheduleCancelToast('Nov 1, 2026'), {
@@ -81,8 +81,8 @@ test('plan change toast names when the change takes effect', () => {
 test('remove card: only card, default with others left, non-default', () => {
   assert.equal(cardLabel({ card_brand: 'visa', card_last4: '4242' }), 'Visa ····4242')
   assert.equal(cardLabel({}), 'Card ····????')
-  assert.match(removeCardSentence({ onlyCard: true, isDefault: true }), /only card/)
-  assert.doesNotMatch(removeCardSentence({ onlyCard: true, isDefault: true }), /emailed/)
-  assert.match(removeCardSentence({ onlyCard: false, isDefault: true }), /newest remaining card becomes the default/)
-  assert.match(removeCardSentence({ onlyCard: false, isDefault: false }), /default card stays the same/)
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: true, isDefault: true }), /only card/)
+  assert.doesNotMatch(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: true, isDefault: true }), /emailed/)
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: false, isDefault: true }), /newest remaining card becomes the default/)
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: false, isDefault: false }), /default card stays the same/)
 })

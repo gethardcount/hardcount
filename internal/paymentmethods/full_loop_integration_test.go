@@ -49,7 +49,7 @@ func TestAttach_DedupesByFingerprint(t *testing.T) {
 	}
 
 	// 1. First attach — pm_first, fingerprint fp_A.
-	stripe.next = paymentmethods.CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
+	stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
 	pm1, err := svc.AttachFromSetupIntent(ctx, tenantID, cust.ID, "pm_first", false)
 	if err != nil {
 		t.Fatalf("attach first: %v", err)
@@ -62,7 +62,7 @@ func TestAttach_DedupesByFingerprint(t *testing.T) {
 	// fingerprint — Stripe-realistic for "customer clicked Add again
 	// with the same card". Should dedupe: pm_first detached, pm_second
 	// inherits is_default=true. List size stays at 1.
-	stripe.next = paymentmethods.CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
+	stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
 	pm2, err := svc.AttachFromSetupIntent(ctx, tenantID, cust.ID, "pm_second", false)
 	if err != nil {
 		t.Fatalf("attach second (dedupe): %v", err)
@@ -84,7 +84,7 @@ func TestAttach_DedupesByFingerprint(t *testing.T) {
 	// 3. Attach a genuinely different card — different fingerprint.
 	// No dedupe should fire. Existing pm_second stays default;
 	// pm_third is the second non-default row.
-	stripe.next = paymentmethods.CardMetadata{Brand: "mastercard", Last4: "5555", ExpMonth: 6, ExpYear: 2031, Fingerprint: "fp_B"}
+	stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "mastercard", Last4: "5555", ExpMonth: 6, ExpYear: 2031, Fingerprint: "fp_B"}
 	pm3, err := svc.AttachFromSetupIntent(ctx, tenantID, cust.ID, "pm_third", false)
 	if err != nil {
 		t.Fatalf("attach third (different card): %v", err)
@@ -101,10 +101,10 @@ func TestAttach_DedupesByFingerprint(t *testing.T) {
 	}
 }
 
-// dedupeFakeStripe lets the test inject different CardMetadata per
+// dedupeFakeStripe lets the test inject different MethodDetails per
 // AttachFromSetupIntent call by mutating .next between calls.
 type dedupeFakeStripe struct {
-	next paymentmethods.CardMetadata
+	next paymentmethods.MethodDetails
 }
 
 func (f *dedupeFakeStripe) EnsureStripeCustomer(_ context.Context, _, _ string) (string, error) {
@@ -114,7 +114,7 @@ func (f *dedupeFakeStripe) CreateSetupCheckoutSession(_ context.Context, _, _, _
 	return "https://checkout.stripe.com/dedupe", "cs_dedupe", nil
 }
 func (f *dedupeFakeStripe) DetachPaymentMethod(_ context.Context, _ string) error { return nil }
-func (f *dedupeFakeStripe) FetchPaymentMethodCard(_ context.Context, _ string) (paymentmethods.CardMetadata, error) {
+func (f *dedupeFakeStripe) FetchPaymentMethod(_ context.Context, _ string) (paymentmethods.MethodDetails, error) {
 	return f.next, nil
 }
 func (f *dedupeFakeStripe) SetDefaultPaymentMethod(_ context.Context, _, _, _ string) error {
@@ -150,12 +150,12 @@ func TestDetachAndRebalance_AtomicPromote(t *testing.T) {
 
 	// pm_old (fp_A) attaches first → becomes default. pm_new (fp_B, distinct
 	// fingerprint so it isn't deduped) attaches second → newer created_at.
-	stripe.next = paymentmethods.CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
+	stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_A"}
 	pmOld, err := svc.AttachFromSetupIntent(ctx, tenantID, cust.ID, "pm_old", false)
 	if err != nil {
 		t.Fatalf("attach old: %v", err)
 	}
-	stripe.next = paymentmethods.CardMetadata{Brand: "mastercard", Last4: "5555", ExpMonth: 6, ExpYear: 2031, Fingerprint: "fp_B"}
+	stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "mastercard", Last4: "5555", ExpMonth: 6, ExpYear: 2031, Fingerprint: "fp_B"}
 	if _, err := svc.AttachFromSetupIntent(ctx, tenantID, cust.ID, "pm_new", false); err != nil {
 		t.Fatalf("attach new: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestAttach_AuditsADefaultChange_RealStore(t *testing.T) {
 
 	attach := func(custID, pm, fp string, makeDefault bool) []map[string]any {
 		t.Helper()
-		stripe.next = paymentmethods.CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034, Fingerprint: fp}
+		stripe.next = paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034, Fingerprint: fp}
 		if _, err := svc.AttachFromSetupIntent(r.ctx, r.tenantID, custID, pm, makeDefault); err != nil {
 			t.Fatalf("attach %s: %v", pm, err)
 		}

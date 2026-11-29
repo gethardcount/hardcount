@@ -30,7 +30,7 @@ import { CreateSubscriptionDialog } from '@/components/CreateSubscriptionDialog'
 import { cn } from '@/lib/utils'
 import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
 import { NO_CARD_SENTENCE, NO_CARD_TITLE } from '@/lib/subscriptionNotices'
-import { cardLabel, removeCardSentence } from '@/lib/paymentMethodCopy'
+import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { NO_ANSWER_TITLE, outcomeUnknown, firstTryUnanswered } from '@/lib/errorCopy'
 import { useCustomerCurrency, useCustomerSubscriptions } from '@/hooks/useCustomerCurrency'
@@ -60,7 +60,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 
-import { Loader2, Pencil, CreditCard, Archive, Wand2, FilePlus2, Plus, Trash2, ChevronDown, ChevronRight, History } from 'lucide-react'
+import { Loader2, Pencil, CreditCard, Archive, Wand2, FilePlus2, Plus, Trash2, ChevronDown, ChevronRight, History, Wallet } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailRow } from '@/components/DetailRow'
@@ -267,6 +267,8 @@ export default function CustomerDetailPage() {
     enabled: !!id,
   })
   const paymentMethods: CustomerPaymentMethod[] = paymentMethodsList?.data ?? []
+  const unchargeable = unchargeableNotice(paymentMethods)
+  const chargeableCount = paymentMethods.filter(pm => pm.chargeable).length
   // Shift-left warning: this customer bills automatically but has no card
   // (2026-07-22 audit, P1-5). Derived from data already loaded above.
   const needsCard = customerNeedsPaymentMethod(allSubs ?? [], paymentMethods)
@@ -576,30 +578,30 @@ export default function CustomerDetailPage() {
                   </div>
                 )
               ) : (
+                <>
+                {unchargeable && <Callout tone="amber" className="mx-6 my-4">{unchargeable}</Callout>}
                 <div className="divide-y divide-border">
                   {paymentMethods.map(pm => (
                     <div key={pm.id} className="flex items-center justify-between px-6 py-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-                          <CreditCard size={16} className="text-foreground" />
+                          {pm.chargeable
+                            ? <CreditCard size={16} className="text-foreground" />
+                            : <Wallet size={16} className="text-foreground" />}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <p className="text-sm font-medium text-foreground truncate">
-                              {cardLabel(pm)}
+                              {methodLabel(pm)}
                             </p>
                             {pm.is_default && <Badge variant="outline" className="shrink-0 text-[10px]">Default</Badge>}
                           </div>
-                          <p className="text-xs text-muted-foreground">
-                            {pm.card_exp_month && pm.card_exp_year
-                              ? `Expires ${String(pm.card_exp_month).padStart(2, '0')}/${pm.card_exp_year}`
-                              : 'Saved card'}
-                          </p>
+                          <p className="text-xs text-muted-foreground">{methodDetail(pm)}</p>
                         </div>
                       </div>
                       {!isArchived && (
                         <div className="flex items-center gap-2 shrink-0">
-                          {!pm.is_default && (
+                          {!pm.is_default && pm.chargeable && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -623,9 +625,9 @@ export default function CustomerDetailPage() {
                             </AlertDialogTrigger>
                             <AlertDialogContent>
                               <AlertDialogHeader>
-                                <AlertDialogTitle>Remove {cardLabel(pm)}?</AlertDialogTitle>
+                                <AlertDialogTitle>Remove {methodLabel(pm)}?</AlertDialogTitle>
                                 <AlertDialogDescription>
-                                  {removeCardSentence({ onlyCard: paymentMethods.length === 1, isDefault: pm.is_default })}
+                                  {removeMethodSentence({ chargeable: pm.chargeable, hasCard: chargeableCount > 0, onlyCard: pm.chargeable && chargeableCount === 1, isDefault: pm.is_default })}
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>
@@ -639,6 +641,7 @@ export default function CustomerDetailPage() {
                     </div>
                   ))}
                 </div>
+                </>
               )}
             </CardContent>
           </Card>

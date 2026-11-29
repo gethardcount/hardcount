@@ -352,8 +352,11 @@ func (h *PublicPaymentHandler) createCheckoutSession(w http.ResponseWriter, r *h
 		Customer:           stripe.String(stripeCustomerID),
 		Mode:               stripe.String(string(stripe.CheckoutSessionModeSetup)),
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
-		SuccessURL:         stripe.String(successURL),
-		CancelURL:          stripe.String(cancelURL),
+		WalletOptions: &stripe.CheckoutSessionCreateWalletOptionsParams{
+			Link: &stripe.CheckoutSessionCreateWalletOptionsLinkParams{Display: stripe.String(domain.CheckoutLinkDisplay)},
+		},
+		SuccessURL: stripe.String(successURL),
+		CancelURL:  stripe.String(cancelURL),
 		// Stamp hardcount_customer_id on the underlying SetupIntent, not just the
 		// session: Stripe Checkout does NOT copy session metadata onto the
 		// SetupIntent, so without this the setup_intent.succeeded webhook
