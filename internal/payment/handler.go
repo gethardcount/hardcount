@@ -119,6 +119,29 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only a snapshot event carries the object this endpoint reads. A thin
+	// event (top-level object "v2.core.event") is refused, so Stripe shows the
+	// deliveries failing, where the operator looks.
+	var head struct {
+		ID     string `json:"id"`
+		Object string `json:"object"`
+	}
+	if err := json.Unmarshal(body, &head); err != nil {
+		respond.BadRequest(w, r, "invalid JSON")
+		return
+	}
+	if head.Object != "event" {
+		slog.WarnContext(r.Context(), "stripe webhook is not a snapshot event: in Stripe, add an event destination with the Snapshot payload style, save its signing secret in Settings → Payments, and delete the thin one",
+			"endpoint_id", endpointID,
+			"tenant_id", lookup.TenantID,
+			"stripe_event_id", head.ID,
+			"object", head.Object,
+		)
+		respond.Error(w, r, http.StatusBadRequest, "snapshot_events_only",
+			"This endpoint takes snapshot events. In Stripe, add an event destination with the Snapshot payload style, save its signing secret in Settings → Payments, and delete this one.")
+		return
+	}
+
 	event, metaTenant, err := parseStripeEvent(body, lookup.TenantID, lookup.Livemode)
 	switch {
 	case errors.Is(err, errEventUnreadable):
