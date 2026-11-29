@@ -76,9 +76,12 @@ the screen, and that the main things an operator does work end to end.
   under that key are refused, and the next try must make a new note. After
   a lost answer, a 503 that the server gives before it reads the key must
   not drop the key, and the dialog must still say the result is unknown. A
-  server error that the server sends again for the key (Idempotent-Replayed)
-  means the try has ended: the dialog must say to check the amounts, and the
-  next try must make a new note. The browser gives these two answers.
+  409 `conflict_idempotency`, which says the lost try is still running, must
+  not drop the key either, and the dialog must say to issue again in a
+  moment. A server error that the server sends again for the key
+  (Idempotent-Replayed) means the try has ended: the dialog must say to check
+  the amounts, and the next try must make a new note. The browser gives these
+  three answers.
 - `topup-refund.spec.ts` refunds a top-up's unused credit on screen. A
   top-up paid by a recorded payment refunds all of its credit as money
   returned another way: the note shows on the invoice, the balance drops to

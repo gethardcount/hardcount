@@ -53,7 +53,7 @@ Every request passes the root chain, then its group's chain, then its handler. I
 
 The query check (`refuseUnknownQuery`) refuses a query parameter the route table does not list for the route. In the signed-in `/v1` groups it comes after authentication, so a caller who is not signed in gets `401` and learns nothing about the route. It comes before Idempotency, so a refused request holds no key. A query string that does not parse is refused whole.
 
-The request's time is bound last, so it is read just before the handler runs: a request that waits in an earlier step, such as Idempotency's wait for the first request with its key, does not run on a time read before the wait, and a replayed request never reads the clock.
+The request's time is bound last, so it is read just before the handler runs: time a request spends in an earlier step, such as Idempotency reading a slow body, comes before that read, and a replayed request never reads the clock.
 
 ### The record
 
@@ -111,7 +111,7 @@ The access log and the metrics name each request by its route's pattern when it 
 | `403`, `500` | the route's permission check | `403`: the caller lacks the route's permission, or the route takes only a dashboard session; it comes before the rate limit, Idempotency and the request's time. `500`: the route's entry names no caller, a fault in the table |
 | `429` | the group's rate limit | over the bucket, or any request while a fail-closed limiter cannot reach Redis |
 | `422 validation_error` | the query check | a query parameter the route does not take; `param` names the first in sorted order |
-| `409 conflict_idempotency` | Idempotency | the first request with the key is still running after the wait |
+| `409 conflict_idempotency` | Idempotency | the first request with the key is still running or did not finish; answered at once, without waiting for it |
 | `409 conflict_idempotency_unresolved` | Idempotency | the first request's owner died before it stored an answer, so the outcome is unknown |
 | `422 idempotency_error` | Idempotency | the key reused for another request, or by another caller |
 | `503 idempotency_unavailable` | Idempotency | the key could not be recorded; its other answers are a `400` (a body it cannot read), the `413` above, and a `500` when no caller is on the request (a mis-wired router) |

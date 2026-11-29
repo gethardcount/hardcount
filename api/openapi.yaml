@@ -144,9 +144,9 @@ components:
         first answer of 401, 403, 409, 422 or 503, or a 400 `invalid JSON
         body`, is not kept, so a retry with the same key runs again. A
         request to a path or method no route serves holds no key.
-        A repeat sent while the first request is still running waits up to
-        5 seconds for its answer; if there is none by then, it gets 409
-        with code `conflict_idempotency`. The same key from another caller,
+        A repeat sent while the first request is still running gets 409
+        with code `conflict_idempotency` at once: retry it in a moment with
+        the same key. The same key from another caller,
         or with a different method, path, query string or body, is a 422
         with code `idempotency_error` at once, even while the first request
         runs. The query string must match byte for byte. After

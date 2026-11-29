@@ -162,14 +162,19 @@ export const REFUND_ENDED = "We didn't hear back, and the first try has ended. C
 // preview's figures did.
 export const REFUND_VALUES_DIFFER = 'The figures changed since the first try. Check the credit notes: if the first refund is there, close this; if not, refund again.'
 
+// REFUND_UNANSWERED: a try under the kept key has not finished yet (409
+// conflict_idempotency), and the key is kept.
+export const REFUND_UNANSWERED = "The first try hasn't answered yet. Refund again in a moment: that can't refund twice."
+
 // refundFailure reads a failed relief with Issue credit note's key rules
-// (issueCreditFailure), in a refund's words: a result unknown keeps the
-// invoice's key, so a later try gets the first try's note back; a refusal is
-// the server's sentence.
+// (issueCreditFailure), in a refund's words: a result unknown, or a try still
+// running, keeps the invoice's key, so a later try gets the first try's note
+// back; a refusal is the server's sentence.
 export function refundFailure(err: unknown, earlierUnknown: boolean): IssueCreditFailure {
   const f = issueCreditFailure(err, earlierUnknown)
-  if (f.unknown) return { ...f, message: f.settles ? REFUND_ENDED : REFUND_UNKNOWN }
   const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined
+  if (code === 'conflict_idempotency') return { ...f, message: REFUND_UNANSWERED }
+  if (f.unknown) return { ...f, message: f.settles ? REFUND_ENDED : REFUND_UNKNOWN }
   return code === 'idempotency_error' ? { ...f, message: REFUND_VALUES_DIFFER } : f
 }
 

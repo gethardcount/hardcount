@@ -92,7 +92,7 @@ runs again and gets `409` too. Use an `external_id` you have not used yet.
 |---|---|
 | Finished with any status except `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body`, including other `4xx` and `5xx` answers | The first status and body, plus `Idempotent-Replayed: true`. The request does not run again. A crash is the exception: see [A key Hardcount could not finish](#a-key-hardcount-could-not-finish). |
 | Finished with `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body` | A new run. These answers are not stored, so the key is free again. |
-| Is still running, and the retry is the same request from the same caller | Hardcount waits up to 5 seconds for it, then answers `409` `conflict_idempotency`. Retry later with the same key. |
+| Is still running, and the retry is the same request from the same caller | `409` `conflict_idempotency` at once. Hardcount does not wait for the first request: retry in a moment with the same key. |
 | Is still running or has finished, and the retry's caller, method, path, query string or body differs | `422` `idempotency_error` at once. The key was first used by another caller or for a different request: use a new key for a new request. |
 | Started more than 5 minutes ago and never recorded an answer | `409` `conflict_idempotency_unresolved`. See [A key Hardcount could not finish](#a-key-hardcount-could-not-finish). |
 
@@ -219,8 +219,9 @@ and run every time:
 2. On a network error or a timeout, send the same request with the same key.
 3. On `429`, wait the seconds in `Retry-After`, then send it with the same
    key. See [Rate limits](rate-limits.md).
-4. On `409` `conflict_idempotency`, wait a few seconds and send it with the
-   same key.
+4. On `409` `conflict_idempotency`, the first request with the key is still
+   running or did not finish. Wait a second or two, then send it with the
+   same key. Wait longer before each later try.
 5. On `503`, wait the seconds in `Retry-After` when the answer has it, then
    send it with the same key.
 6. On another `5xx`, or `409` `conflict_idempotency_unresolved`, read the
