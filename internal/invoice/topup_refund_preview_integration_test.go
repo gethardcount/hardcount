@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +136,11 @@ func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
 				var de *errs.DomainError
 				if pv.Refused == nil || pv.Refused.Code != tc.code || err == nil || !errors.As(err, &de) || de.Message != pv.Refused.Message {
 					t.Fatalf("preview refused %+v; relief %v; want both to refuse with %s and one sentence", pv.Refused, err, tc.code)
+				}
+				// The dashboard shows a part's refusal under its amount box,
+				// so the sentence names no API field.
+				if !tc.ask.RetireAll && !tc.takesAll && strings.Contains(pv.Refused.Message, "retire_") {
+					t.Errorf("a part's refusal names an API field: %q", pv.Refused.Message)
 				}
 				return
 			}

@@ -1507,11 +1507,11 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	switch {
 	case r > hold.unused:
 		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
-			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less, or set retire_all.",
+			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less.",
 			amount(hold.unused), amount(r), amount(hold.cash(most))))
 	case r > most:
 		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
-			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less, or set retire_all.",
+			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less.",
 			amount(hold.cash(most)), amount(most)))
 	}
 	x = hold.cash(r)
