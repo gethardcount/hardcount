@@ -72,9 +72,9 @@ type Store interface {
 	// error. paid reports whether this call settled it. Service uses it for
 	// a settle that holds no charge claim (SettleZeroDueWithoutClaim).
 	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error)
-	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127) — and
-	// its value. Caller holds the row lock on tx.
-	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, domain.ChargeHold, error)
+	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
+	// holds the row lock on tx.
+	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
 	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
 	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
 

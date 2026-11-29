@@ -1799,10 +1799,11 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 //
 // Reverses only the portion NOT already reversed by prior credit notes. A
 // finalized-unpaid invoice can have credit notes, each of which already fired
-// its own ModePartial reversal for its gross slice; an unconditional ModeFull here would double-reverse that
-// slice and under-remit the tenant's output tax. The remaining un-reversed gross
-// = total − Σ(non-voided credit-note totals), read via the optional creditNotes
-// reader. INVARIANT (guarded by this code, enforced by the reader): tax is
+// its own ModePartial reversal for its gross slice; an unconditional ModeFull
+// here would double-reverse that slice and under-remit the tenant's output
+// tax. The remaining un-reversed gross = total − Σ(issued credit-note
+// totals), read via the optional creditNotes reader (IssuedCreditedCents).
+// INVARIANT (guarded by this code, enforced by the reader): tax is
 // reversed ONLY by credit notes — payments and applied customer credit reduce
 // amount_due WITHOUT reversing tax — so the credited total, not amount_due, is
 // the basis. Equals total when no credit note exists (→ ModeFull, unchanged);
@@ -1982,7 +1983,7 @@ func voidRefusal(inv domain.Invoice) error {
 // stopped before confirming. Write-off stays allowed on a stale hold (see
 // domain.PaymentBlocksActionHeld).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
-	state, _, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
+	state, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
 	if err != nil {
 		return err
 	}

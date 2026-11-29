@@ -1774,7 +1774,7 @@ func (s *PostgresStore) SettleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 	// The row lock the caller holds is the one every claim takes before it
 	// writes the hold, so this answer holds until tx commits. Read before
 	// the UPDATE below, which takes no stronger lock than the caller's.
-	hold, _, err := s.ChargeHeldTx(ctx, tx, id)
+	hold, err := s.ChargeHeldTx(ctx, tx, id)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
@@ -2878,30 +2878,30 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 	return s.ReleaseChargeHold(ctx, tenantID, id, hold)
 }
 
-// ChargeHeldTx reports the invoice's hold: none, live, or stale (ADR-127),
-// and the hold value. The caller must hold the invoice's row lock on tx —
+// ChargeHeldTx reports the invoice's hold: none, live, or stale (ADR-127).
+// The caller must hold the invoice's row lock on tx —
 // every claim takes that lock before it writes the hold, so the answer cannot
 // change before tx commits. Read on the database's clock (the claims write the
 // hold with now(), so a Go-side compare would mix clocks). Void, write-off and
 // offline payment refuse on it (#975, PaymentBlocksActionHeld).
-func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, domain.ChargeHold, error) {
+func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
 	var until sql.NullTime
 	var live bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT auto_charge_claimed_until, COALESCE(auto_charge_claimed_until > now(), false) FROM invoices WHERE id = $1`, id,
 	).Scan(&until, &live); err != nil {
-		if err == sql.ErrNoRows {
-			return domain.ChargeHoldNone, domain.ChargeHold{}, errs.ErrNotFound
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ChargeHoldNone, errs.ErrNotFound
 		}
-		return domain.ChargeHoldNone, domain.ChargeHold{}, fmt.Errorf("read charge hold: %w", err)
+		return domain.ChargeHoldNone, fmt.Errorf("read charge hold: %w", err)
 	}
 	switch {
 	case !until.Valid:
-		return domain.ChargeHoldNone, domain.ChargeHold{}, nil
+		return domain.ChargeHoldNone, nil
 	case live:
-		return domain.ChargeHoldLive, domain.ChargeHold{Until: until.Time}, nil
+		return domain.ChargeHoldLive, nil
 	default:
-		return domain.ChargeHoldStale, domain.ChargeHold{Until: until.Time}, nil
+		return domain.ChargeHoldStale, nil
 	}
 }
 
@@ -2913,7 +2913,7 @@ func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id stri
 		return domain.ChargeHoldNone, err
 	}
 	defer postgres.Rollback(tx)
-	state, _, err := s.ChargeHeldTx(ctx, tx, id)
+	state, err := s.ChargeHeldTx(ctx, tx, id)
 	return state, err
 }
 

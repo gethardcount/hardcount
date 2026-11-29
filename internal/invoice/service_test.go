@@ -142,8 +142,8 @@ func (m *memStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, 
 // ChargeHeldTx: the fake does not model the charge lease (its claims ignore
 // it too), so no charge ever holds an invoice here. The hold is pinned
 // against real Postgres in charge_hold_guard_integration_test.go.
-func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, domain.ChargeHold, error) {
-	return domain.ChargeHoldNone, domain.ChargeHold{}, nil
+func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {
+	return domain.ChargeHoldNone, nil
 }
 
 func (m *memStore) ChargeHoldStateOf(_ context.Context, _, _ string) (domain.ChargeHoldState, error) {

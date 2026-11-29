@@ -100,5 +100,5 @@ The relief this record and its amendment of 2026-06-01 describe is removed
 ([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)).
 A cancel keeps a base fee billed in advance, paid or not, and bills only
 what was used and not yet billed. A cancel that finds an ended period not
-billed yet takes effect at that period's end, so it never bills the next
-period's fee in advance.
+billed yet bills it first, as the billing run would: the fee in advance
+for the period the cancel lands in is billed and kept.

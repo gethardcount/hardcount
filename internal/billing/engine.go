@@ -1095,9 +1095,7 @@ func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscriptio
 // segment's own length, makes a period's segments add up to the period
 // whatever the change instants (#1274): rounded one by one, two mid-day
 // changes billed 29 or 31 days of a 30-day period, and so did one change at
-// an exact half day or in a period that crosses a DST change. The in-advance
-// proration (daysLeftInPeriod) rounds from the period end instead, so the two
-// can count a day apart for the same change instant in those same cases.
+// an exact half day or in a period that crosses a DST change.
 func emitBaseSegmentLine(seg baseSegment, plan domain.Plan, period domain.CyclePeriod, currency string, lineItems *[]domain.InvoiceLineItem, subtotal *int64) error {
 	segDays := roundDays(seg.end.Sub(period.Start)) - roundDays(seg.start.Sub(period.Start))
 	if segDays <= 0 {

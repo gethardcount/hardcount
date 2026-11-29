@@ -15575,14 +15575,13 @@ paths:
         that already exists changes: an unpaid one stays owed, and its
         payment retries go on. To give money back, issue a credit note.
 
-        If a billing period has already ended, it is billed first. When the
-        subscription's plans bill a base fee in advance, the cancel then
-        takes effect at the end of that period: the period is billed, the
-        subscription is canceled at its end (`canceled_at`), and no fee is
-        billed for the next period. Usage after that end is not billed.
-        The `subscription.cancel_scheduled` webhook event is sent first. If a
-        cancel was already scheduled at the end of that period, it takes
-        effect then. Either way the canceled subscription is returned. The
+        If a billing period has already ended, it is billed first, as the
+        billing run would bill it. With plans that bill a base fee in
+        advance, that bills the fee for the period the cancel lands in,
+        and the fee is kept: to end a subscription without it, cancel
+        before the period ends, or schedule the cancel at the period's end.
+        If a cancel was already scheduled at the end of that period, it
+        takes effect then, and the canceled subscription is returned. The
         canceled subscription keeps its last `current_billing_period_*` and
         `next_billing_at`; nothing is billed at that time.
 

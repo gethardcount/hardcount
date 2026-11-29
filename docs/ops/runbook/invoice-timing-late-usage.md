@@ -19,10 +19,7 @@ invoice ([how long that takes](../../api/timing-and-limits.md#when-invoices-are-
   the end of its period.
 - These build the invoice at once, with no grace: an immediate cancel, and
   `POST /v1/subscriptions/{id}/retry-billing` on a subscription whose
-  billing is failing. An immediate cancel on a subscription whose plans
-  bill a fee in advance then takes effect at the period's end: that
-  period's invoice is its last, and usage after the period's end is not
-  billed.
+  billing is failing.
 - A change you make now to a subscription whose period has ended, such as
   a plan change, builds that period's invoice at once too. Usage still on
   its way then misses it.

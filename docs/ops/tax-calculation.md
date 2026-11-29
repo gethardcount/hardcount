@@ -150,7 +150,42 @@ ORDER BY cn.tenant_id, cn.created_at;
 It lists more than were over-credited:
 
 - A note capped by the room left on its invoice was over-credited by less than the difference shown, or not at all.
-- A note on an invoice billed before tax that carries `tax_inclusive` was credited correctly. Such an invoice is from before 00228, on an account that switched to tax-included prices after it was billed.
+- A note on an invoice billed before tax that carries `tax_inclusive` (see the next check) was credited correctly.
+
+**Invoices billed before a switch to tax-included prices.** An invoice from before migration 00228 records whether its prices include tax from the account's setting at the upgrade. If the account switched from prices before tax to tax-included prices while a period billed before the switch is still running, that period's invoices say their prices include tax. Its page then reads "Prices include tax", and when the tax of one still a draft is worked out again, it is taxed as if its prices included tax. List them:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT i.tenant_id, i.livemode, i.id, i.invoice_number, i.status, i.created_at,
+       i.billing_period_end, i.subtotal_cents, i.tax_amount_cents, i.total_amount_cents,
+       sw.switched_at
+FROM invoices i
+JOIN tenant_settings s ON s.tenant_id = i.tenant_id AND s.tax_inclusive
+LEFT JOIN LATERAL (
+  SELECT max(a.created_at) AS switched_at
+  FROM audit_log a
+  WHERE a.tenant_id = i.tenant_id
+    AND a.resource_type = 'setting'
+    AND a.metadata->>'action' = 'settings_updated'
+    AND a.metadata->'changed'->'tax_inclusive'->>'to' = 'true'
+) sw ON true
+WHERE i.tax_inclusive
+  AND i.tax_amount_cents > 0
+  AND i.status <> 'voided'
+  AND i.billing_period_end > now()
+  AND i.created_at < (SELECT max(tstamp) FROM goose_db_version WHERE version_id = 228 AND is_applied)
+  AND (sw.switched_at IS NULL OR i.created_at < sw.switched_at)
+ORDER BY i.tenant_id, i.created_at;
+```
+
+`switched_at` is the last time the audit log recorded the account turning tax-inclusive pricing on. Invoices created after it were priced with tax included and are not listed. A row with no `switched_at` is on an account whose audit log records no switch: it either always had tax-included prices, and then there is nothing to fix, or it switched before the audit log recorded settings changes.
+
+**Fix.** For each listed invoice that was billed before tax, set its flag:
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE invoices SET tax_inclusive = false WHERE id IN ('hc_inv_…', 'hc_inv_…');
+```
 
 ## What to watch
 

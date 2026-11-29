@@ -648,10 +648,11 @@ audit row's `prorated_credit_cents` and `uncredited_cents`, and the warning
 for a credit never applied. Migration 00256 voids the notes still waiting
 to issue at the upgrade.
 
-A cancel creates no fee billed in advance either. When it finds an ended
-period not billed yet, on a subscription whose plans bill a fee in advance,
-it schedules a cancel at that period's end (`cancel_at_period_end`) and
-closes the period: the close bills it, cancels the subscription at its end
-and bills no fee for the next period. If the close does not cancel, the
-schedule is cleared and the cancel is refused with `unbilled_period`.
-Dunning's cancel does this only after the invoice grace has passed.
+A cancel that finds an ended period not billed yet closes it first, as
+before, and as the billing run would: on a plan billed in advance that
+bills the fee for the period the cancel lands in, and the fee is kept.
+Considered and not built: making such a cancel take effect at the ended
+period's end, so that fee is never billed. It made the money depend on
+whether the billing run or the cancel reached the period first, and it
+needed a look ahead at pending plan changes, a rule for several unbilled
+periods and a cancel spread over three transactions.

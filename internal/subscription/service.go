@@ -1265,9 +1265,9 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 //
 // It is the operator's cancel: an ended period is closed now, inside its
 // invoice grace or not. Dunning cancels through CancelForDunning. A cancel
-// that finds an ended period not billed yet, on a subscription whose plans
-// bill a fee in advance, takes effect at the end of that period
-// (closeEndedPeriodsForCancel).
+// that finds an ended period not billed yet closes it as the billing run
+// would have: a plan's fee in advance for the period the cancel lands in is
+// billed, and kept.
 //
 // The final invoice is priced before the cancel's transaction (ADR-139).
 // When the subscription changes in between twice in a row (its period, a
@@ -1373,73 +1373,6 @@ func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, lo
 	return pc.write(ctx, tx, locked)
 }
 
-// closeEndedPeriodsForCancel is closeEndedPeriods for a cancel. A cancel
-// creates no fee billed in advance: when the subscription's current period
-// has ended unbilled and its plans bill a fee in advance (cancelsAtPeriodEnd),
-// the cancel takes effect at the end of that period. It schedules the cancel
-// for the period's end (ScheduleCancellation, which queues
-// subscription.cancel_scheduled), then closes the period: the close bills it,
-// cancels the subscription at its end (FireScheduledCancellationTx) and bills
-// no fee for the next period. Usage after that boundary is outside the
-// subscription, as for any cancel at the period's end.
-//
-// closed reports whether a close ran or canceled the subscription; sub is the
-// row read after it. When the close does not cancel it (billing is failing,
-// or the attempt left the period unbilled), the schedule is cleared
-// (subscription.cancel_cleared) and the cancel is refused with
-// unbilled_period, so a refused cancel leaves no cancel behind it.
-func (s *Service) closeEndedPeriodsForCancel(ctx context.Context, tenantID, id string, grace time.Duration) (sub domain.Subscription, closed bool, err error) {
-	sub, err = s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	atEnd, err := s.cancelsAtPeriodEnd(ctx, sub, grace)
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	if !atEnd {
-		return s.closeEndedPeriods(ctx, tenantID, id, grace)
-	}
-	if _, err := s.store.ScheduleCancellation(ctx, tenantID, id); err != nil {
-		return domain.Subscription{}, false, err
-	}
-	sub, _, err = s.closeEndedPeriods(ctx, tenantID, id, grace)
-	if err == nil && sub.Status == domain.SubscriptionCanceled {
-		return sub, true, nil
-	}
-	if _, clearErr := s.store.ClearScheduledCancellation(ctx, tenantID, id); clearErr != nil && !errors.Is(clearErr, ErrNoScheduledCancel) {
-		return domain.Subscription{}, false, errors.Join(err, fmt.Errorf("clear the cancel scheduled for the ended period: %w", clearErr))
-	}
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	return domain.Subscription{}, false, errUnbilledPeriod()
-}
-
-// cancelsAtPeriodEnd reports whether a cancel of sub takes effect at the end
-// of its current period rather than now: the period has ended and is not
-// billed, its invoice grace has passed (grace 0 waits for none), no cancel is
-// scheduled for its end already (the close fires that one by itself), and a
-// plan bills a fee in advance, which the period's close would bill for the
-// next period. A period inside its grace is left alone: dunning's cancel waits
-// for the grace, so a customer who pays inside it is not canceled.
-func (s *Service) cancelsAtPeriodEnd(ctx context.Context, sub domain.Subscription, grace time.Duration) (bool, error) {
-	now := s.clock.Now(ctx)
-	if s.dueBiller == nil || sub.CancelAtPeriodEnd || !domain.BillingDueAt(sub, now) || insideInvoiceGrace(sub, now, grace) {
-		return false, nil
-	}
-	for _, it := range sub.Items {
-		plan, err := s.plans.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return false, fmt.Errorf("read plan %s: %w", it.PlanID, err)
-		}
-		if plan.BillsBaseInAdvance() {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // cancelOnce is one attempt of a cancel: read, plan, then write in one
 // transaction. ErrWatermarkMoved means nothing was written and the cancel can
 // plan again.
@@ -1448,22 +1381,21 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace tim
 	// closed it. No run bills a canceled subscription, so the ended periods
 	// are closed first, through the run's own attempt (period CAS, catch-up
 	// over several periods, failure record). The cancel below then lands
-	// inside the current period, as if the run had gone first; or, for a
-	// plan billed in advance, the close itself cancels at the period's end.
+	// inside the current period, as if the run had gone first: a plan's fee
+	// in advance for that period is billed by the close and kept.
 	//
 	// The attempt's error is not returned: the engine has logged and saved
 	// it, and the final-invoice step below refuses the cancel (code
 	// unbilled_period) for as long as a period is left unbilled.
-	sub, closed, err := s.closeEndedPeriodsForCancel(ctx, tenantID, id, grace)
+	sub, closed, err := s.closeEndedPeriods(ctx, tenantID, id, grace)
 	if err != nil {
 		return domain.Subscription{}, err
 	}
 	if sub.Status == domain.SubscriptionCanceled {
 		if closed {
-			// The close of the ended period canceled the subscription at
-			// that period's end (a cancel scheduled for it), with its own
-			// invoice, audit row and event. The subscription is canceled,
-			// which is what was asked for.
+			// A cancel scheduled for the period's end fired when the attempt
+			// closed that period, with its own invoice, audit row and event.
+			// The subscription is canceled, which is what was asked for.
 			return sub, nil
 		}
 		return domain.Subscription{}, errAlreadyTerminated(sub.Status)

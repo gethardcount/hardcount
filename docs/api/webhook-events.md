@@ -1207,11 +1207,6 @@ A subscription was canceled. `canceled_by` says who canceled it:
 cancel set for later), `dunning` (Hardcount's automatic payment retries ran
 out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
 
-A cancel now that finds a period ended and not billed yet, on a
-subscription whose plans bill a base fee in advance, takes effect at the end
-of that period. Its event says `schedule`, and `subscription.cancel_scheduled`
-comes first, whoever asked for the cancel.
-
 **Also in `data`:** `canceled_by`.
 
 <details>

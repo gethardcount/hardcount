@@ -148,15 +148,11 @@ Each change above first bills any period that has already ended, then
 applies the change. If that period cannot be billed, the change is refused
 with `409 unbilled_period`, and nothing changes.
 
-A cancel now never bills a fee in advance for a period it ends. When it
-finds an ended period not billed yet, and the subscription's plans bill a
-base fee in advance, the cancel takes effect at the end of that period: the
-period is billed, the subscription is canceled at its end (`canceled_at`),
-and no fee is billed for the next period. Usage after that end is not
-billed, as for any cancel at the period's end. Hardcount sends
-`subscription.cancel_scheduled`, then `subscription.canceled` with
-`canceled_by` `schedule`. With plans billed in arrears, the ended period is
-billed and the cancel takes effect now, as above.
+A cancel now that finds an ended period not billed yet bills it first, as
+the billing run would have. With plans that bill a base fee in advance,
+that bills the fee for the period the cancel lands in, and the fee is
+kept. To end a subscription without it, cancel before the period ends, or
+schedule the cancel at the period's end.
 
 **Next:** the invoice a period becomes: [Invoices](invoices.md).
 More: every route and field is in the [API reference](../api-surface.md).

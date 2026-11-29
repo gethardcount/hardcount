@@ -443,13 +443,10 @@ by hand (`POST /v1/credits/grant`), or issue a credit note on its invoice.
 
 What else changes:
 
-- **A cancel that finds an ended period not billed yet**, on a subscription
-  whose plans bill a fee in advance, takes effect at the end of that period.
-  That period is billed, the subscription is canceled at its end, and no fee
-  is billed for the next period. The cancel sends
-  `subscription.cancel_scheduled`, then `subscription.canceled` with
-  `canceled_by` `schedule`. A plan billed in arrears is canceled at the
-  request's time, as before.
+- **A cancel that finds an ended period not billed yet** bills it first, as
+  before. With plans that bill a fee in advance, that bills the fee for
+  the period the cancel lands in. The earlier release credited its unused
+  part; now it is kept.
 - **What an API client loses:** `issue_pending` on credit notes; the error
   code `funding_invoice_tax_pending`; the recovery warning
   `relief_not_reissued`.
