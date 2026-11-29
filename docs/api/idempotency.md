@@ -77,7 +77,7 @@ runs again and gets `409` too. Use an `external_id` you have not used yet.
   counter or a name.
 - **A key is at most 255 characters,** as an event's `idempotency_key` is.
   A longer one is refused with `422` and `param: Idempotency-Key`, and the
-  request does not run.
+  request does not run. So is a key that isn't UTF-8 text.
 - **A key belongs to one account and one mode, and a retry must come from
   the same caller:** the API key, or the dashboard user, that made the
   request. A retry from another API key or another user of the account gets

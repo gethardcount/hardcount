@@ -87,10 +87,17 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.next.ServeHTTP(w, r)
 		return
 	}
-	// The cap of an event's idempotency_key, counted the same way. A longer
-	// key could fail to be reserved, and every retry would get the 503.
+	// A key the reserve cannot store would get the 503 on every retry: one
+	// longer than an event's idempotency_key may be, counted the same way, or
+	// one that isn't UTF-8 (net/http accepts any byte from 0x80 up in a
+	// header), which Postgres text refuses.
 	if utf8.RuneCountInString(key) > domain.MaxIdempotencyKeyLen {
-		respond.ValidationField(w, r, "Idempotency-Key", "Idempotency-Key is longer than 255 characters")
+		respond.ValidationField(w, r, "Idempotency-Key",
+			fmt.Sprintf("Idempotency-Key is longer than %d characters", domain.MaxIdempotencyKeyLen))
+		return
+	}
+	if !utf8.ValidString(key) {
+		respond.ValidationField(w, r, "Idempotency-Key", "Idempotency-Key must be UTF-8 text")
 		return
 	}
 

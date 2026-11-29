@@ -221,25 +221,34 @@ func TestIdempotency_KeyOver255CharactersRefusedBeforeTheReserve(t *testing.T) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusCreated)
 	})))
-	for key, want := range map[string]int{
-		strings.Repeat("é", 255): http.StatusServiceUnavailable,
-		strings.Repeat("k", 256): http.StatusUnprocessableEntity,
+	// A key that passes reaches the reserve, which the closed database
+	// answers 503; a refused key never gets there.
+	for name, tc := range map[string]struct {
+		key, refusal string
+	}{
+		"255 two-byte characters": {key: strings.Repeat("é", 255)},
+		"256 characters":          {key: strings.Repeat("k", 256), refusal: "Idempotency-Key is longer than 255 characters"},
+		"Latin-1 bytes":           {key: "caf\xe9", refusal: "Idempotency-Key must be UTF-8 text"},
 	} {
 		req := keyedPost(auth.Caller{TenantID: "t1", KeyID: "key_test"}, strings.NewReader(`{}`))
-		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("Idempotency-Key", tc.key)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Errorf("a key of %d characters: %d %s, want %d", len([]rune(key)), rec.Code, rec.Body.String(), want)
+		if tc.refusal == "" {
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s: %d %s, want it to reach the reserve (503)", name, rec.Code, rec.Body.String())
+			}
+			continue
 		}
-		if want == http.StatusUnprocessableEntity {
-			var body struct {
-				Error struct{ Code, Param, Message string } `json:"error"`
-			}
-			_ = json.Unmarshal(rec.Body.Bytes(), &body)
-			if body.Error.Code != "validation_error" || body.Error.Param != "Idempotency-Key" || body.Error.Message != "Idempotency-Key is longer than 255 characters" {
-				t.Errorf("the refusal: %s, want validation_error on Idempotency-Key", rec.Body.String())
-			}
+		var body struct {
+			Error struct{ Code, Param, Message string } `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %d %q is not a JSON error: %v", name, rec.Code, rec.Body.String(), err)
+		}
+		if rec.Code != http.StatusUnprocessableEntity || body.Error.Code != "validation_error" ||
+			body.Error.Param != "Idempotency-Key" || body.Error.Message != tc.refusal {
+			t.Errorf("%s: %d %s, want 422 validation_error on Idempotency-Key: %q", name, rec.Code, rec.Body.String(), tc.refusal)
 		}
 	}
 	if n := calls.Load(); n != 0 {

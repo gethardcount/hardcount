@@ -100,7 +100,7 @@ original text.
 
 ### Fixed
 
-- **A request sent with an `Idempotency-Key` runs to its end even if its client disconnects,** and a retry with the same key gets its answer. A disconnect used to fail the request's writes and store a `500`, which every retry with the key got for 24 hours. The route's 30-second limit still ends a request.
+- **A request sent with an `Idempotency-Key` runs to its end even if its client disconnects,** and a retry with the same key gets its answer. A disconnect used to fail the request's writes and store a `500`, which every retry with the key got for 24 hours. The route's time limit still ends it.
 - **Links built from an address setting stay valid when it ends in `/` or has a query.** A trailing `/` on `HOSTED_INVOICE_BASE_URL` sent a customer back from Stripe Checkout to `//invoice/…`. A query on `PAYMENT_UPDATE_URL` gave the setup-link email a second `?`, which lost its token; one on `CUSTOMER_PORTAL_URL` broke the setup Checkout's return address, and one on `HARDCOUNT_API_BASE_URL` the shareable cost-dashboard link.
 - **The `stripe listen` command in Settings → Payments starts on the current Stripe CLI.** The CLI now refuses to start without a choice of events ("must specify events to forward"), so connecting Stripe on your own computer stopped at step 2. The command names the 12 events Hardcount handles, as the guide does.
 - **Refunding a top-up's credit refunded too much.** Commit relief took expired credit not yet written off, and credit already used by usage not invoiced yet. It now takes only unused credit (`retire_cents` above it answers `422`), and waits while an invoice is still to draw on it, naming that invoice and what to do. Its card cap counts refunds made in Stripe.

@@ -12,9 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/shopspring/decimal"
-
-	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // EventNameTokens is the single canonical meter every provider mapper writes
@@ -126,8 +125,8 @@ var billedByIDBefore = map[string]struct{}{
 const vertexLiveRoute = "/vertex_ai/live"
 
 // maxKeyPrefix is the longest key prefix that leaves room for the longest
-// role suffix (":cache_write_5m") within usage.MaxIdempotencyKeyLen.
-const maxKeyPrefix = usage.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
+// role suffix (":cache_write_5m") within domain.MaxIdempotencyKeyLen.
+const maxKeyPrefix = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
 
 // SkipReason says why a record maps to no events. The handler counts every
 // skipped record in SpendResponse.Skipped.
