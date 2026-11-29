@@ -11,7 +11,7 @@ import { CURRENCIES as GEO_CURRENCIES } from '@/lib/geo'
 import { invoiceCurrencyPin } from '@/lib/customerCurrency'
 import { stripeKeyState } from '@/lib/stripeVerify'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
-import { NO_ANSWER_TITLE, outcomeUnknown, stillRunning } from '@/lib/errorCopy'
+import { NO_ANSWER_TITLE, outcomeUnknown, firstTryUnanswered } from '@/lib/errorCopy'
 import { confirmAfterCreate, creditValidityText, discountLine, payOptions, sellCreditAmounts, type PayChoice } from '@/lib/sellCredit'
 import { cn } from '@/lib/utils'
 import { useCustomerCurrency } from '@/hooks/useCustomerCurrency'
@@ -30,9 +30,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 // per opening means creating again returns the top-up the first try made.
 const SELL_CREDIT_NO_ANSWER =
   "The server didn't answer, so the top-up may have been made. Create it again without changes: that can't make a second top-up."
-// What it says while a try under that key is still running (stillRunning).
-const SELL_CREDIT_RUNNING =
-  "The first try hasn't finished yet. Create it again in a moment without changes: that can't make a second top-up."
+// What it says while a try under that key has not answered (firstTryUnanswered).
+const SELL_CREDIT_UNANSWERED =
+  "The first try hasn't answered yet. Create it again in a moment without changes: that can't make a second top-up."
 
 type FieldErrors = { customer?: string; currency?: string; pay?: string; credit?: string; choice?: string; form?: string; noAnswer?: boolean }
 
@@ -121,7 +121,7 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
       invalidateMoneySurfaces(queryClient, { customerId: cid })
       const field = err instanceof ApiError ? err.field ?? '' : ''
       if (outcomeUnknown(err)) setErrors({ form: SELL_CREDIT_NO_ANSWER, noAnswer: true })
-      else if (stillRunning(err)) setErrors({ form: SELL_CREDIT_RUNNING, noAnswer: true })
+      else if (firstTryUnanswered(err)) setErrors({ form: SELL_CREDIT_UNANSWERED, noAnswer: true })
       else if (field.endsWith('unit_amount_cents')) setErrors({ pay: (err as Error).message })
       else if (field.endsWith('commit_granted_cents')) setErrors({ credit: (err as Error).message })
       else setErrors({ form: err instanceof Error ? err.message : "Couldn't create the top-up" })

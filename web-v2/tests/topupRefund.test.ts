@@ -11,7 +11,7 @@ import {
   previewRefusal,
   refundButtonLabel,
   REFUND_ENDED,
-  REFUND_RUNNING,
+  REFUND_UNANSWERED,
   REFUND_VALUES_DIFFER,
   keepRefundKey,
   refundFailure,
@@ -178,8 +178,8 @@ test('a refund still running under the kept key keeps the key and says to try ag
   const first = keys.keyFor('hc_inv_1')
   const running = Object.assign(new Error('A request with this Idempotency-Key is still running. Retry in a moment with the same key.'), { status: 409, method: 'POST', code: 'conflict_idempotency' })
   const f = refundFailure(running, keys.unknown('hc_inv_1'))
-  assert.deepEqual(f, { unknown: true, settles: false, message: REFUND_RUNNING })
+  assert.deepEqual(f, { unknown: true, settles: false, message: REFUND_UNANSWERED })
   keepRefundKey(keys, 'hc_inv_1', f)
   assert.equal(keys.keyFor('hc_inv_1'), first)
-  assert.match(REFUND_RUNNING, /hasn't finished yet.*in a moment/)
+  assert.match(REFUND_UNANSWERED, /hasn't answered yet.*in a moment/)
 })

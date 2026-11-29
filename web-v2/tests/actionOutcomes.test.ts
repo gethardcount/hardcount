@@ -11,7 +11,7 @@ import {
   emailStepAfterFinalize,
   isEmailNotConfigured,
   ISSUE_CREDIT_ENDED,
-  ISSUE_CREDIT_RUNNING,
+  ISSUE_CREDIT_UNANSWERED,
   ISSUE_CREDIT_UNKNOWN,
   ISSUE_CREDIT_VALUES_DIFFER,
   invoicePageOutcome,
@@ -242,10 +242,10 @@ test('Issue credit note: a try that may have made the note reads as unknown, so 
 test('Issue credit note: a try still running under the key keeps the key and says to issue again in a moment', () => {
   const err = apiError('A request with this Idempotency-Key is still running. Retry in a moment with the same key.', 409, 'conflict_idempotency')
   for (const earlierUnknown of [false, true]) {
-    assert.deepEqual(issueCreditFailure(err, earlierUnknown), { unknown: true, settles: false, message: ISSUE_CREDIT_RUNNING }, `earlier unknown: ${earlierUnknown}`)
+    assert.deepEqual(issueCreditFailure(err, earlierUnknown), { unknown: true, settles: false, message: ISSUE_CREDIT_UNANSWERED }, `earlier unknown: ${earlierUnknown}`)
   }
-  assert.match(ISSUE_CREDIT_RUNNING, /hasn't finished yet.*in a moment/)
-  assert.doesNotMatch(ISSUE_CREDIT_RUNNING, /idempoten|fail/i)
+  assert.match(ISSUE_CREDIT_UNANSWERED, /hasn't answered yet.*in a moment/)
+  assert.doesNotMatch(ISSUE_CREDIT_UNANSWERED, /idempoten|fail/i)
 })
 
 // The server gives these answers before it reads the key: the session check

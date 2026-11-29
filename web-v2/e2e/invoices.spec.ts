@@ -934,7 +934,7 @@ test('Issue credit note keeps its key through an answer that says nothing about 
   await issueButton(dialog).click()
   await sent
   await expect(issueButton(dialog), 'the dialog has read the answer').toBeEnabled()
-  await expect(unknownResult(dialog)).toContainText("The first try hasn't finished yet. Issue again in a moment with the same values")
+  await expect(unknownResult(dialog)).toContainText("The first try hasn't answered yet. Issue again in a moment with the same values")
   await expect(dialog.getByText('Idempotency-Key', { exact: false })).toHaveCount(0)
 
   // The key was kept, so the next try gets the first note back.

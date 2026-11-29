@@ -74,7 +74,7 @@ original text.
 - **An invoice created with one commit line is now a top-up.** It stays a draft with no number and no due date until it is paid: finalize on it answers `409`, and `invoice.finalized` is sent when it is paid, with its new number. Adding a commit line to an existing draft answers `422`. An integration that finalized such an invoice to grant the credit now charges the card (`collect`), sends the link (`send`) or records the payment instead.
 - **API callers: `POST /v1/subscriptions/{id}/schedule-cancel` takes no body.** It schedules the cancel at the end of the current period, as `{"at_period_end": true}` did. A body with any field, `at_period_end` included, is refused with `422` naming it. The dashboard's **At period end** choice works as before.
 - **The events of one usage request share one time.** Events sent in one `POST /v1/usage-events/batch` with no `timestamp` are all dated when Hardcount receives the request, and so are the calls of one LiteLLM spend request that carry no time. Before, each read the clock in turn. A `last` meter bills the event with the latest `timestamp`, so if the events of one request must have an order, send each one's `timestamp`.
-- **API callers: a retry whose `Idempotency-Key` is held by a request still running gets `409` `conflict_idempotency` at once.** Hardcount no longer waits up to 5 seconds for the first request's answer. Wait a moment, then retry with the same key: once the first request has ended, the retry gets its answer.
+- **API callers: a retry whose `Idempotency-Key` is held by a request still running gets `409` `conflict_idempotency` at once.** Hardcount no longer waits up to 5 seconds for the first request's answer. Wait a moment, then retry with the same key.
 
 ### Removed
 

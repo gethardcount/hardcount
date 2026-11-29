@@ -399,7 +399,7 @@ func replayExistingKey(w http.ResponseWriter, r *http.Request, db *postgres.DB, 
 	// would never learn what its owner did.
 	if age := time.Since(row.ReservedAt); age > idempotencyOrphanAfter {
 		respond.Error(w, r, http.StatusConflict, "conflict_idempotency_unresolved",
-			fmt.Sprintf("A request with this idempotency key started %s ago and never recorded an outcome — the replica handling it may have died mid-request. Whether its side effect committed is unknown: fetch the resource to check, then retry with a NEW idempotency key only if it does not exist.", age.Round(time.Minute)))
+			fmt.Sprintf("A request with this Idempotency-Key started %s ago and never recorded an outcome — the replica handling it may have died mid-request. Whether its side effect committed is unknown: fetch the resource to check, then retry with a NEW idempotency key only if it does not exist.", age.Round(time.Minute)))
 		return
 	}
 	respond.Error(w, r, http.StatusConflict, "conflict_idempotency",

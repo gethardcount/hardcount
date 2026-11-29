@@ -220,8 +220,8 @@ and run every time:
 3. On `429`, wait the seconds in `Retry-After`, then send it with the same
    key. See [Rate limits](rate-limits.md).
 4. On `409` `conflict_idempotency`, the first request with the key is still
-   running. Wait a second or two, then send it with the same key. Wait
-   longer before each later try.
+   running or did not finish. Wait a second or two, then send it with the
+   same key. Wait longer before each later try.
 5. On `503`, wait the seconds in `Retry-After` when the answer has it, then
    send it with the same key.
 6. On another `5xx`, or `409` `conflict_idempotency_unresolved`, read the
