@@ -220,12 +220,12 @@ func (lf *liveFixture) addSub(t *testing.T, planID string, start, end time.Time)
 		) VALUES ($1, $2, $3, 'Second Sub', $4, 'active', 'anniversary', $5, $6, $6, $7, $7, false)
 	`, subID, lf.tenantID, "code-"+subID, lf.customerID, start, end, now)
 	lf.exec(t, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at, livemode)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5, false)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at, livemode)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5, false)
 	`, itemID, lf.tenantID, subID, planID, now)
 	lf.exec(t, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source, livemode)
-		VALUES ($1, $2, $3, $4, 1, $5, 'create', false)
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source, livemode)
+		VALUES ($1, $2, $3, $4, $5, 'create', false)
 	`, lf.tenantID, subID, itemID, planID, start)
 	return subID
 }
@@ -415,7 +415,7 @@ func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T)
 		t.Fatalf("estimated remaining before the change = %d, want 8000", got)
 	}
 	changedAt := time.Now().UTC()
-	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, changedAt, planB.ID, 1, "plan")
+	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, changedAt, planB.ID)
 	lf.insertUsage(t, tok.ID, 500, changedAt.Add(time.Millisecond))     // $5.00 of tok after the change
 	lf.insertUsage(t, tok.ID, 900, lf.cycleStart.Add(time.Hour))        // $9.00 of tok BEFORE the plan carried the meter: not billed
 	lf.insertUsage(t, lf.meterID, 700, changedAt.Add(time.Millisecond)) // $7.00 of calls AFTER the plan dropped the meter: not billed

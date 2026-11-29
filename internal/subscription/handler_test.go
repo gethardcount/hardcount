@@ -61,7 +61,7 @@ func seedSubWithItemAt(t *testing.T, store *memStore, tenantID, custID, initialP
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
-		Items:                     []domain.SubscriptionItem{{PlanID: initialPlan, Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{PlanID: initialPlan}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("seed subscription: %v", err)

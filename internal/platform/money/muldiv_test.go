@@ -159,34 +159,3 @@ func TestAdd_RefusesWrap(t *testing.T) {
 		}
 	}
 }
-
-func TestMul_MatchesExactMath(t *testing.T) {
-	const maxV, minV = math.MaxInt64, math.MinInt64
-	check := func(a, b int64) {
-		t.Helper()
-		p := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
-		got, ok := Mul(a, b)
-		if ok != p.IsInt64() || (ok && got != p.Int64()) {
-			t.Fatalf("Mul(%d, %d) = %d, %v; exact %s", a, b, got, ok, p)
-		}
-	}
-	for _, c := range [][2]int64{
-		{0, 0}, {0, minV}, {minV, 0}, {1, minV}, {minV, 1}, {-1, minV}, {minV, -1}, {-1, maxV}, {maxV, -1},
-		{2, maxV / 2}, {2, maxV/2 + 1}, {-2, maxV/2 + 1}, {3_037_000_499, 3_037_000_499}, {3_037_000_500, 3_037_000_500},
-		{-3_037_000_500, 3_037_000_500}, {minV / 2, 2}, {minV / 2, -2},
-	} {
-		check(c[0], c[1])
-	}
-	rng := rand.New(rand.NewSource(3))
-	for range 20000 {
-		a := rng.Int63() >> rng.Intn(63)
-		b := rng.Int63() >> rng.Intn(63)
-		if rng.Intn(2) == 0 {
-			a = -a
-		}
-		if rng.Intn(2) == 0 {
-			b = -b
-		}
-		check(a, b)
-	}
-}

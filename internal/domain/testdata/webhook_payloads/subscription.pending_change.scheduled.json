@@ -21,7 +21,6 @@
         "pending_plan_effective_at": "2026-11-01T12:00:00Z",
         "pending_plan_id": "hc_pln_team",
         "plan_id": "hc_pln_pro",
-        "quantity": 3,
         "subscription_id": "hc_sub_golden",
         "tenant_id": "hc_ten_golden",
         "updated_at": "2026-10-01T12:00:00Z"

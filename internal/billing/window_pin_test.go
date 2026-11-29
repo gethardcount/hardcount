@@ -12,8 +12,8 @@ import (
 
 // A plan's pin of a period is the later of the period start and the first
 // instant in the period at which the subscription had an item on the plan
-// (ADR-130 §4 step 3, amended 2026-10-26). A quantity change does not move
-// it; a swap onto the plan, an add and the subscription's start do. A plan
+// (ADR-130 §4 step 3, amended 2026-10-26). A swap onto the plan, an add and
+// the subscription's start move it. A plan
 // left and joined again in the period keeps the first pin. A current item
 // pins its plan even when the read has no stretch of it, and an item added
 // after the period has no stretch in it.
@@ -31,25 +31,24 @@ func TestPinsOf_EachPlanAtItsFirstJoinInThePeriod(t *testing.T) {
 		}
 	}
 
-	t.Run("start, quantity change, swap", func(t *testing.T) {
+	t.Run("start, swap", func(t *testing.T) {
 		started := ps.Add(15 * time.Hour)
-		qty := ps.AddDate(0, 0, 3)
+		beforeSwap := ps.AddDate(0, 0, 3)
 		swap := ps.AddDate(0, 0, 9)
 		sub := domain.Subscription{
 			CreatedAt: started, StartedAt: &started,
 			Items: []domain.SubscriptionItem{{ID: "it", PlanID: "pln_b", CreatedAt: started, PlanChangedAt: &swap}},
 		}
 		rows := map[string][]domain.ItemInterval{"it": {
-			{SubscriptionItemID: "it", PlanID: "pln_a", Quantity: 1, StartsAt: ps, EndsAt: &qty, ItemCreatedAt: started},
-			{SubscriptionItemID: "it", PlanID: "pln_a", Quantity: 2, StartsAt: qty, EndsAt: &swap, ItemCreatedAt: started},
-			{SubscriptionItemID: "it", PlanID: "pln_b", Quantity: 2, StartsAt: swap, ItemCreatedAt: started},
+			{SubscriptionItemID: "it", PlanID: "pln_a", StartsAt: ps, EndsAt: &swap, ItemCreatedAt: started},
+			{SubscriptionItemID: "it", PlanID: "pln_b", StartsAt: swap, ItemCreatedAt: started},
 		}}
 		pins := pinsOf(sub, planStretches(sub, intervalSegmentsByItem(rows, ps, pe), ps, pe), ps)
 		at(t, pins, "pln_a", started)
 		at(t, pins, "pln_b", swap)
 		// A read that ends before the swap has no stretch on plan B: the
 		// current item pins it at its last swap.
-		early := pinsOf(sub, planStretches(sub, intervalSegmentsByItem(rows, ps, qty), ps, qty), ps)
+		early := pinsOf(sub, planStretches(sub, intervalSegmentsByItem(rows, ps, beforeSwap), ps, beforeSwap), ps)
 		at(t, early, "pln_b", swap)
 		// The next period: every plan was joined before it.
 		next := pe.AddDate(0, 1, 0)
@@ -75,16 +74,16 @@ func TestPinsOf_EachPlanAtItsFirstJoinInThePeriod(t *testing.T) {
 			// x was on plan A from before the period and left on its first
 			// day; y joined A later that day (its interval opens at the
 			// period start, ADR-012).
-			"x": {{SubscriptionItemID: "x", PlanID: "pln_a", Quantity: 1, StartsAt: created, EndsAt: &xLeft, ItemCreatedAt: created}},
-			"y": {{SubscriptionItemID: "y", PlanID: "pln_a", Quantity: 1, StartsAt: ps, ItemCreatedAt: yAdded}},
+			"x": {{SubscriptionItemID: "x", PlanID: "pln_a", StartsAt: created, EndsAt: &xLeft, ItemCreatedAt: created}},
+			"y": {{SubscriptionItemID: "y", PlanID: "pln_a", StartsAt: ps, ItemCreatedAt: yAdded}},
 			// w was added on plan C, swapped to D and back to C.
 			"w": {
-				{SubscriptionItemID: "w", PlanID: "pln_c", Quantity: 1, StartsAt: wAdded, EndsAt: &toD, ItemCreatedAt: wAdded},
-				{SubscriptionItemID: "w", PlanID: "pln_d", Quantity: 1, StartsAt: toD, EndsAt: &backToC, ItemCreatedAt: wAdded},
-				{SubscriptionItemID: "w", PlanID: "pln_c", Quantity: 1, StartsAt: backToC, ItemCreatedAt: wAdded},
+				{SubscriptionItemID: "w", PlanID: "pln_c", StartsAt: wAdded, EndsAt: &toD, ItemCreatedAt: wAdded},
+				{SubscriptionItemID: "w", PlanID: "pln_d", StartsAt: toD, EndsAt: &backToC, ItemCreatedAt: wAdded},
+				{SubscriptionItemID: "w", PlanID: "pln_c", StartsAt: backToC, ItemCreatedAt: wAdded},
 			},
 			// v was added after the period ended, before its close.
-			"v": {{SubscriptionItemID: "v", PlanID: "pln_e", Quantity: 1, StartsAt: late, ItemCreatedAt: late}},
+			"v": {{SubscriptionItemID: "v", PlanID: "pln_e", StartsAt: late, ItemCreatedAt: late}},
 		}
 		stretches := planStretches(sub, intervalSegmentsByItem(rows, ps, pe), ps, pe)
 		for _, s := range stretches {
@@ -163,8 +162,8 @@ func TestMeterUsageIntervals_EstimateWindowKeepsEachInstantWithTheItemOnTheMeter
 	from, xLeft, yAdded := d.Add(9*time.Hour), d.Add(10*time.Hour), d.Add(11*time.Hour)
 	sub := domain.Subscription{CreatedAt: created, StartedAt: &created, Items: []domain.SubscriptionItem{{ID: "y", PlanID: "pln_1", CreatedAt: yAdded}}}
 	rows := map[string][]domain.ItemInterval{
-		"x": {{SubscriptionItemID: "x", PlanID: "pln_2", Quantity: 1, StartsAt: created, EndsAt: &xLeft, ItemCreatedAt: created}},
-		"y": {{SubscriptionItemID: "y", PlanID: "pln_1", Quantity: 1, StartsAt: d, ItemCreatedAt: yAdded}},
+		"x": {{SubscriptionItemID: "x", PlanID: "pln_2", StartsAt: created, EndsAt: &xLeft, ItemCreatedAt: created}},
+		"y": {{SubscriptionItemID: "y", PlanID: "pln_1", StartsAt: d, ItemCreatedAt: yAdded}},
 	}
 	plans := map[string][]string{"pln_1": {"m"}, "pln_2": {"m"}}
 	clamped, _ := meterUsageIntervals(planStretches(sub, intervalSegmentsByItem(rows, from, pe), from, pe), plans, nil, usageFloors{})

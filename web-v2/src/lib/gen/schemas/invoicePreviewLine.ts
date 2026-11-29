@@ -37,7 +37,7 @@ export interface InvoicePreviewLine {
   quantity: string;
   /**
      * Unit price in whole cents of the currency's minor unit. On a base
-     * fee line it is the plan's base fee per unit; on a usage line it is
+     * fee line, which bills one fee, it equals `amount_cents`; on a usage line it is
      * `amount_cents` ÷ `quantity` rounded to a whole cent, so a sub-cent
      * rate shows 0.
      */

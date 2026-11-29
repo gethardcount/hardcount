@@ -22,7 +22,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/money"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
@@ -830,7 +829,7 @@ func shouldFireScheduledCancel(sub domain.Subscription, periodEnd, now time.Time
 }
 
 // baseSegment is one [start, end] slice of a period during which an
-// item had a fixed plan + quantity. Segment-aware base-fee billing
+// item had a fixed plan. Segment-aware base-fee billing
 // emits one line per segment at the segment's own plan rate × duration
 // fraction, matching the Lago / Chargebee / Orb shape for mid-period
 // proration. Single-segment items (no mid-period changes) collapse
@@ -838,7 +837,6 @@ func shouldFireScheduledCancel(sub domain.Subscription, periodEnd, now time.Time
 type baseSegment struct {
 	start, end time.Time
 	planID     string
-	quantity   int64
 	// itemCreatedAt is the item's creation. With start it gives the instant
 	// the item joined planID (domain.Subscription.PlanJoinedAt): an add on a
 	// period's first day opens its interval at the period start (ADR-012).
@@ -1102,39 +1100,12 @@ func emitBaseSegmentLine(seg baseSegment, plan domain.Plan, period domain.CycleP
 		return nil
 	}
 	period.Interval = plan.BillingInterval
-	cycleDays := period.CycleDays()
-	fullFee, err := baseFeeCents(plan, seg.quantity)
+	line, err := baseFeeLine(plan, baseFeeSpan{start: seg.start, end: seg.end, days: segDays, cycleDays: period.CycleDays()}, currency)
 	if err != nil {
 		return err
 	}
-	baseFee := fullFee
-	description := fmt.Sprintf("%s - base fee (qty %d)", plan.Name, seg.quantity)
-	if segDays < cycleDays {
-		if baseFee, err = prorateCents(fullFee, segDays, cycleDays); err != nil {
-			return err
-		}
-		description = fmt.Sprintf("%s - base fee (qty %d, prorated %d/%d days)", plan.Name, seg.quantity, segDays, cycleDays)
-	}
-
-	unitAmount := plan.BaseAmountCents
-	if seg.quantity > 0 {
-		unitAmount = money.RoundHalfToEven(baseFee, seg.quantity)
-	}
-	segStart := seg.start
-	segEnd := seg.end
-	*lineItems = append(*lineItems, domain.InvoiceLineItem{
-		LineType:           domain.LineTypeBaseFee,
-		Description:        description,
-		Quantity:           seg.quantity,
-		UnitAmountCents:    unitAmount,
-		AmountCents:        baseFee,
-		TotalAmountCents:   baseFee,
-		Currency:           currency,
-		TaxCode:            plan.TaxCode,
-		BillingPeriodStart: &segStart,
-		BillingPeriodEnd:   &segEnd,
-	})
-	*subtotal, err = addCents(*subtotal, baseFee)
+	*lineItems = append(*lineItems, line)
+	*subtotal, err = addCents(*subtotal, line.AmountCents)
 	return err
 }
 
@@ -2313,9 +2284,9 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// interval×window intersection (Phase 4 removed the fact-log
 	// interpretation). Drives segment-aware base-fee billing (Lago /
 	// Chargebee / Orb shape): a period an earlier release changed
-	// in the middle (a plan, a quantity, an item added or removed)
-	// bills one line per segment at the segment's own plan + qty
-	// rate × duration fraction; a period with no such change → one
+	// in the middle (a plan, an item added or removed) bills one
+	// line per segment at the segment's own plan rate × duration
+	// fraction; a period with no such change → one
 	// full-period line.
 	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
@@ -2902,43 +2873,15 @@ func onCreateBaseLines(sub domain.Subscription, plans map[string]domain.Plan, ad
 		if plan.BaseAmountCents <= 0 {
 			continue
 		}
-		fullFee, err := baseFeeCents(plan, it.Quantity)
-		if err != nil {
-			return nil, err
-		}
-		baseFee := fullFee
-		description := fmt.Sprintf("%s - base fee (qty %d)", plan.Name, it.Quantity)
-
 		cycleDays := domain.CyclePeriod{
 			Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime,
 			Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
 		}.CycleDays()
-		if periodDays > 0 && periodDays < cycleDays {
-			if baseFee, err = prorateCents(fullFee, periodDays, cycleDays); err != nil {
-				return nil, err
-			}
-			description = fmt.Sprintf("%s - base fee (qty %d, prorated %d/%d days)", plan.Name, it.Quantity, periodDays, cycleDays)
+		line, err := baseFeeLine(plan, baseFeeSpan{start: periodStart, end: periodEnd, days: periodDays, cycleDays: cycleDays}, invoiceCurrency)
+		if err != nil {
+			return nil, err
 		}
-
-		unitAmount := plan.BaseAmountCents
-		if it.Quantity > 0 {
-			unitAmount = money.RoundHalfToEven(baseFee, it.Quantity)
-		}
-
-		baseStartCopy := periodStart
-		baseEndCopy := periodEnd
-		out = append(out, closeBaseLine{plan: plan, line: domain.InvoiceLineItem{
-			LineType:           domain.LineTypeBaseFee,
-			Description:        description,
-			Quantity:           it.Quantity,
-			UnitAmountCents:    unitAmount,
-			AmountCents:        baseFee,
-			TotalAmountCents:   baseFee,
-			Currency:           invoiceCurrency,
-			TaxCode:            plan.TaxCode,
-			BillingPeriodStart: &baseStartCopy,
-			BillingPeriodEnd:   &baseEndCopy,
-		}})
+		out = append(out, closeBaseLine{plan: plan, line: line})
 	}
 	return out, nil
 }
@@ -3085,8 +3028,8 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	// was billed at period start (BillOnCreate or prior cycle), and the
 	// cancel keeps it.
 	//
-	// Segment-aware: if the customer changed plan or quantity (or
-	// added/removed an item) between periodStart and canceledAt, each
+	// Segment-aware: if the customer changed plan (or added/removed
+	// an item) between periodStart and canceledAt, each
 	// segment is billed at its own rate × (segment_days / cycle_days).
 	// No mid-period changes → single segment from periodStart to
 	// canceledAt, matching the pre-segment-aware single-line behavior.

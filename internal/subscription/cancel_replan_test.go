@@ -150,26 +150,26 @@ func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
 	}
 }
 
-// sameIntervals compares rows on item, plan, quantity and start, and ignores
+// sameIntervals compares rows on item, plan and start, and ignores
 // ends_at, which the cancel's own seal writes before it compares.
 func TestSameIntervals(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	t1 := t0.Add(48 * time.Hour)
-	row := func(item, plan string, qty int64, start time.Time, end *time.Time) domain.ItemInterval {
-		return domain.ItemInterval{SubscriptionItemID: item, PlanID: plan, Quantity: qty, StartsAt: start, EndsAt: end}
+	row := func(item, plan string, start time.Time, end *time.Time) domain.ItemInterval {
+		return domain.ItemInterval{SubscriptionItemID: item, PlanID: plan, StartsAt: start, EndsAt: end}
 	}
-	base := []domain.ItemInterval{row("si_1", "pln_1", 1, t0, nil)}
+	base := []domain.ItemInterval{row("si_1", "pln_1", t0, nil)}
 	for _, c := range []struct {
 		name  string
 		other []domain.ItemInterval
 		same  bool
 	}{
-		{"identical", []domain.ItemInterval{row("si_1", "pln_1", 1, t0, nil)}, true},
-		{"sealed by the cancel", []domain.ItemInterval{row("si_1", "pln_1", 1, t0, &t1)}, true},
-		{"quantity changed and back", []domain.ItemInterval{row("si_1", "pln_1", 1, t0, &t1), row("si_1", "pln_1", 2, t1, &t1), row("si_1", "pln_1", 1, t1, nil)}, false},
-		{"item added then removed", []domain.ItemInterval{row("si_1", "pln_1", 1, t0, nil), row("si_2", "pln_2", 1, t1, &t1)}, false},
-		{"plan changed", []domain.ItemInterval{row("si_1", "pln_2", 1, t0, nil)}, false},
-		{"start moved", []domain.ItemInterval{row("si_1", "pln_1", 1, t1, nil)}, false},
+		{"identical", []domain.ItemInterval{row("si_1", "pln_1", t0, nil)}, true},
+		{"sealed by the cancel", []domain.ItemInterval{row("si_1", "pln_1", t0, &t1)}, true},
+		{"plan changed and back", []domain.ItemInterval{row("si_1", "pln_1", t0, &t1), row("si_1", "pln_2", t1, &t1), row("si_1", "pln_1", t1, nil)}, false},
+		{"item added then removed", []domain.ItemInterval{row("si_1", "pln_1", t0, nil), row("si_2", "pln_2", t1, &t1)}, false},
+		{"plan changed", []domain.ItemInterval{row("si_1", "pln_2", t0, nil)}, false},
+		{"start moved", []domain.ItemInterval{row("si_1", "pln_1", t1, nil)}, false},
 	} {
 		if got := sameIntervals(base, c.other); got != c.same {
 			t.Errorf("%s: sameIntervals = %v, want %v", c.name, got, c.same)

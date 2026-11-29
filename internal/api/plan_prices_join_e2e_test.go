@@ -56,16 +56,13 @@ func (j *joinRig) item(subID, planID string) string {
 	return ""
 }
 
-// earlierChange moves the subscription's item on planID to newPlanID at qty,
-// now, as an earlier release's plan swap or quantity change did.
-func (j *joinRig) earlierChange(subID, planID, newPlanID string, qty int64) {
+// earlierChange moves the subscription's item on planID to newPlanID now, as
+// an earlier release's change at once did. On the same plan it only splits
+// the item's billing interval.
+func (j *joinRig) earlierChange(subID, planID, newPlanID string) {
 	j.t.Helper()
-	source := "plan"
-	if newPlanID == planID {
-		source = "quantity"
-	}
 	testutil.EarlierReleaseItemChange(j.t, postgres.WithLivemode(context.Background(), false), j.db, j.tenantID,
-		j.item(subID, planID), time.Now().UTC(), newPlanID, qty, source)
+		j.item(subID, planID), time.Now().UTC(), newPlanID)
 }
 
 // earlierRemove removes the subscription's item on planID now, as an earlier
@@ -82,7 +79,7 @@ func (j *joinRig) earlierRemove(subID, planID string) {
 func (j *joinRig) earlierAddOnTheFirstDay(subID, planID string, p0 time.Time) {
 	j.t.Helper()
 	ctx := postgres.WithLivemode(context.Background(), false)
-	itemID := testutil.EarlierReleaseItemAddition(j.t, ctx, j.db, j.tenantID, subID, planID, 1, p0)
+	itemID := testutil.EarlierReleaseItemAddition(j.t, ctx, j.db, j.tenantID, subID, planID, p0)
 	tx, err := j.db.BeginTx(ctx, postgres.TxTenant, j.tenantID)
 	if err != nil {
 		j.t.Fatalf("begin: %v", err)
@@ -130,8 +127,8 @@ func (j *joinRig) agreeOpen(what, custID, subID string, want int64) {
 // used plan after a price edit, add and removal earlier the same day pays the
 // plan as it stands then, from its first period: the edited rate, the added
 // price, and not the removed one. A subscriber on the plan from before the
-// changes keeps the old prices for that period, also after a quantity
-// change (an earlier release's), which is not a join.
+// changes keeps the old prices for that period, also after an earlier
+// release split its billing interval on the same plan, which is not a join.
 //
 // Mutation: pin every plan at the period start, and the late subscriber's
 // first period bills the old prices.
@@ -148,7 +145,7 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 		t.Fatalf("removal on a used plan: effective %q, want next_period", flowStr(w, "effective"))
 	}
 	tokensPrice := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
-	j.earlierChange(earlySub, plan, plan, 2)
+	j.earlierChange(earlySub, plan, plan)
 
 	late := j.customer("pp-join-late")
 	lateSub, lateP0, _ := j.subscribe(time.Time{}, late, plan)
@@ -275,7 +272,7 @@ func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 	j.editTo(planB, callsB, "5", "next_period")
 	tokensB := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+planB+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
 
-	j.earlierChange(moverSub, planA, planB, 1)
+	j.earlierChange(moverSub, planA, planB)
 	at := j.soon()
 	for _, ext := range []string{"pp-swap-on", "pp-swap-mover"} {
 		j.ingest(time.Time{}, ext, "calls", 10, at, nil)
@@ -334,7 +331,7 @@ func (j *joinRig) subscribeItems(customerID string, planIDs ...string) (string, 
 	j.seq++
 	items := make([]map[string]any, 0, len(planIDs))
 	for _, p := range planIDs {
-		items = append(items, map[string]any{"plan_id": p, "quantity": 1})
+		items = append(items, map[string]any{"plan_id": p})
 	}
 	out := j.must(time.Time{}, http.MethodPost, "/v1/subscriptions", map[string]any{
 		"code": fmt.Sprintf("pp-sub-%d", j.seq), "display_name": "PP", "customer_id": customerID, "billing_time": "anniversary", "items": items,
@@ -373,7 +370,7 @@ func TestE2E_PlanPrices_ItemOffAndBackOnTheFirstDay(t *testing.T) {
 			if how == "removed" {
 				j.earlierRemove(subID, planA)
 			} else {
-				j.earlierChange(subID, planA, planB, 1)
+				j.earlierChange(subID, planA, planB)
 			}
 			j.editTo(planA, callsA, "5", "next_period")
 			j.earlierAddOnTheFirstDay(subID, planA, p0)
@@ -529,7 +526,7 @@ func TestE2E_PlanPrices_ItemOffAndBackIsOneWindow(t *testing.T) {
 			if how == "removed" {
 				j.earlierRemove(subID, planA)
 			} else {
-				j.earlierChange(subID, planA, planB, 1)
+				j.earlierChange(subID, planA, planB)
 			}
 			j.editTo(planA, otherA, "5", "next_period")
 			j.earlierAddOnTheFirstDay(subID, planA, p0)

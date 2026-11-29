@@ -50,7 +50,7 @@ func TestCreateWithBill_BillFailure_RealTxRollsBackSubscription(t *testing.T) {
 		Code: "sub-create-rb", DisplayName: "Create RB", CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 	}, func(tx *sql.Tx, created domain.Subscription) error {
 		// The sub row + items were inserted on THIS tx; returning an error must
 		// roll them back. created carries the assigned id so the closure could

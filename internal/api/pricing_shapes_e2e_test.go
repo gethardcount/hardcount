@@ -47,17 +47,6 @@ func (r *ppRig) shapePlan(code, interval string, baseCents int64, timing string,
 	return flowStr(out, "id"), ids
 }
 
-// subscribeQty is subscribe with a quantity on the item.
-func (r *ppRig) subscribeQty(at time.Time, customerID, planID string, quantity int) (string, time.Time, time.Time) {
-	r.t.Helper()
-	r.seq++
-	out := r.must(at, http.MethodPost, "/v1/subscriptions", map[string]any{
-		"code": fmt.Sprintf("shape-sub-%d", r.seq), "display_name": "Shape", "customer_id": customerID, "billing_time": "anniversary",
-		"items": []map[string]any{{"plan_id": planID, "quantity": quantity}},
-	}, http.StatusCreated)
-	return flowStr(out, "id"), ppTime(r.t, flowStr(out, "current_billing_period_start")), ppTime(r.t, flowStr(out, "current_billing_period_end"))
-}
-
 // scanThresholds runs the spend-threshold scan at `at` and returns the
 // number of invoices it fired.
 func (r *ppRig) scanThresholds(at time.Time) int {
@@ -264,9 +253,9 @@ func TestPricingShapes_4_BasePlusOverage(t *testing.T) {
 		t.Fatalf("create invoices = %+v, want one for the first period", creates)
 	}
 	wantLines(t, "the create invoice: the first period's base", creates[0], nm, `
-base_fee "pro - base fee (qty 1)" amount=2000`)
+base_fee "pro - base fee" amount=2000`)
 	wantLines(t, "the period's invoice: its usage and the next period's base", r.cycle(sub, p1), nm, `
-base_fee "pro - base fee (qty 1)" amount=2000
+base_fee "pro - base fee" amount=2000
 usage "calls (units)" qty=1500 amount=1000 price=overage`)
 }
 
@@ -336,7 +325,7 @@ func TestPricingShapes_5_YearlyBasePlusUsage(t *testing.T) {
 	wantLines(t, "the threshold invoice", fired[0], nm, `
 usage "calls (units)" qty=700 amount=700 price=calls`)
 	wantLines(t, "the year-end invoice: the base and the usage after the threshold", r.cycle(sub, p0), nm, `
-base_fee "yearly - base fee (qty 1)" amount=120000
+base_fee "yearly - base fee" amount=120000
 usage "calls (units)" qty=5000 amount=5000 price=calls`)
 	if invs := r.invoices(seatSub); len(invs) != 1 {
 		t.Fatalf("seat subscription: %d invoices, want only the year-end invoice: %+v", len(invs), invs)
@@ -360,7 +349,7 @@ usage "seats (units)" qty=10 amount=1000 price=seats`)
 		t.Fatalf("fee subscription invoices = %+v, want only the create invoice", feeInvs)
 	}
 	wantLines(t, "the yearly fee, billed in advance", feeInvs[0], nil, `
-base_fee "yearly-fee - base fee (qty 1)" amount=120000`)
+base_fee "yearly-fee - base fee" amount=120000`)
 	wantLines(t, "the first month's usage", r.cycle(useSub, u0), names(mIDs[0], "calls"), `
 usage "calls (units)" qty=250 amount=250 price=calls`)
 }
@@ -397,22 +386,6 @@ usage "calls (units)" qty=300 amount=300 price=calls`)
 	if len(bal) != 1 || flowStr(bal[0], "currency") != "USD" || flowInt(bal[0], "balance_cents") != 700 || flowInt(bal[0], "total_granted") != 1000 {
 		t.Errorf("credit balance = %v, want USD 700 left of 1000 granted", bal)
 	}
-}
-
-// TestPricingShapes_7_SeatsPlusUsage: five seats of a 1,000c base fee and a
-// usage price: the base line bills 5 × 1,000c, and 30 calls at 2c bill 60c
-// beside it.
-func TestPricingShapes_7_SeatsPlusUsage(t *testing.T) {
-	r := newPPRig(t, "shape 7")
-	calls := r.meter("calls", "sum")
-	plan, ids := r.shapePlan("team", "monthly", 1000, "in_arrears", perUnit(calls, "2", nil))
-	cust := r.customer("shape-7")
-	sub, p0, p1 := r.subscribeQty(time.Time{}, cust, plan, 5)
-	r.ingest(time.Time{}, "shape-7", "calls", 30, recent(p0), nil)
-	r.run(p1.Add(time.Hour))
-	wantLines(t, "the period's invoice", r.cycle(sub, p0), names(ids[0], "calls"), `
-base_fee "team - base fee (qty 5)" amount=5000
-usage "calls (units)" qty=30 amount=60 price=calls`)
 }
 
 // TestPricingShapes_8_GrandfatheredRateIsANewPlan: to keep early customers

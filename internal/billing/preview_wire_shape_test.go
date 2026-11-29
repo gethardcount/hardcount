@@ -35,7 +35,7 @@ func TestWireShape_SnakeCase(t *testing.T) {
 			Lines: []PreviewLine{
 				{
 					LineType:        "base_fee",
-					Description:     "AI API Pro - base fee (qty 1)",
+					Description:     "AI API Pro - base fee",
 					Currency:        "USD",
 					Quantity:        decimal.NewFromInt(1),
 					UnitAmountCents: 0,

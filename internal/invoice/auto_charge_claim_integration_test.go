@@ -69,7 +69,7 @@ func seedQueuedSubInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-" + num, DisplayName: num, CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-		StartedAt: &ps, Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		StartedAt: &ps, Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 	})
 	if err != nil {

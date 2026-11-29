@@ -39,7 +39,7 @@ func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	// An active subscription that goes through every item writer: create,
 	// and the apply of a scheduled plan change at the period end.
 	active := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-active", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 2},
+		{PlanID: planA.ID}, {PlanID: planB.ID},
 	})
 	if _, err := schedulePending(ctx, store, tenantID, active.Items[0].ID, planC.ID, ivPE); err != nil {
 		t.Fatalf("schedule plan change: %v", err)
@@ -49,7 +49,7 @@ func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	}
 
 	// An active subscription canceled mid-period.
-	canceled := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-canceled", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	canceled := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-canceled", []domain.SubscriptionItem{{PlanID: planA.ID}})
 	if _, err := cancelNow(at(12*day), store, tenantID, canceled.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

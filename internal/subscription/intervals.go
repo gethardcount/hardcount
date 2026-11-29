@@ -39,9 +39,9 @@ func intervalOpenForItems(ctx context.Context, tx *sql.Tx, sub domain.Subscripti
 	}
 	for _, it := range sub.Items {
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			sub.TenantID, sub.ID, it.ID, it.PlanID, it.Quantity, *sub.CurrentBillingPeriodStart, source,
+			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+			VALUES ($1,$2,$3,$4,$5,$6)`,
+			sub.TenantID, sub.ID, it.ID, it.PlanID, *sub.CurrentBillingPeriodStart, source,
 		)
 		if err != nil {
 			return fmt.Errorf("open billing interval item %s (%s): %w", it.ID, source, err)
@@ -51,22 +51,20 @@ func intervalOpenForItems(ctx context.Context, tx *sql.Tx, sub domain.Subscripti
 }
 
 // intervalChangePlan ends the item's open interval at `at` and opens its
-// successor on newPlanID, at the same quantity: the writer of a scheduled
-// plan change, applied at the period boundary it was due at. `at` must fall
+// successor on newPlanID: the writer of a scheduled plan change, applied at the period boundary it was due at. `at` must fall
 // inside the open interval. An item with no open interval, or an instant
 // before it starts, is a writer bug and fails the tx. An item already on
 // newPlanID writes nothing.
 func intervalChangePlan(ctx context.Context, tx *sql.Tx, itemID string, at time.Time, newPlanID string) error {
 	var id, tenantID, subID, planID string
-	var qty int64
 	var startsAt time.Time
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, subscription_id, plan_id, quantity, starts_at
+		SELECT id, tenant_id, subscription_id, plan_id, starts_at
 		FROM billing_intervals
 		WHERE subscription_item_id = $1 AND ends_at IS NULL
 		FOR UPDATE`,
 		itemID,
-	).Scan(&id, &tenantID, &subID, &planID, &qty, &startsAt)
+	).Scan(&id, &tenantID, &subID, &planID, &startsAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("interval plan change: item %s has no open billing interval", itemID)
 	}
@@ -85,9 +83,9 @@ func intervalChangePlan(ctx context.Context, tx *sql.Tx, itemID string, at time.
 		return fmt.Errorf("interval plan change close %s: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1,$2,$3,$4,$5,$6,'plan_scheduled')`,
-		tenantID, subID, itemID, newPlanID, qty, at,
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1,$2,$3,$4,$5,'plan_scheduled')`,
+		tenantID, subID, itemID, newPlanID, at,
 	); err != nil {
 		return fmt.Errorf("interval plan change open item %s: %w", itemID, err)
 	}

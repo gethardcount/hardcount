@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/money"
 )
 
 // closeBaseLine is one base-fee line a cycle close emits, with the plan it
@@ -52,8 +51,8 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 	//
 	// ADR-031 + segment-aware (Lago/Chargebee/Orb):
 	//   - in_arrears: one line per segment within [periodStart, periodEnd].
-	//     Multi-segment when an earlier release changed the plan or
-	//     quantity mid-period; single-segment otherwise. Each segment bills at
+	//     Multi-segment when an earlier release changed the plan
+	//     mid-period; single-segment otherwise. Each segment bills at
 	//     its own rate × (segment_days / cycle_days).
 	//   - in_advance: one line for the UPCOMING period at the current
 	//     (post-swap) plan. The just-elapsed period's base was paid
@@ -85,12 +84,6 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 			// the calendar-aligned next period on the line item, not
 			// the day-of-month-preserved drifted period.
 			baseEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plan.BillingInterval, billingLoc, sub.BillingAnchorDay)
-			fullFee, err := baseFeeCents(plan, it.Quantity)
-			if err != nil {
-				return nil, err
-			}
-			baseFee := fullFee
-			description := fmt.Sprintf("%s - base fee (qty %d)", plan.Name, it.Quantity)
 			// Prorate when the upcoming period is shorter than a full
 			// plan cycle — e.g. the calendar-snap stub produced after
 			// a yearly→monthly plan-change cycle close (new period =
@@ -119,30 +112,11 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 				Start: baseStart, End: baseEnd, BillingTime: sub.BillingTime,
 				Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
 			}.CycleDays()
-			if advanceDays < fullCycleDays {
-				if baseFee, err = prorateCents(fullFee, advanceDays, fullCycleDays); err != nil {
-					return nil, err
-				}
-				description = fmt.Sprintf("%s - base fee (qty %d, prorated %d/%d days)", plan.Name, it.Quantity, advanceDays, fullCycleDays)
+			line, err := baseFeeLine(plan, baseFeeSpan{start: baseStart, end: baseEnd, days: advanceDays, cycleDays: fullCycleDays}, invoiceCurrency)
+			if err != nil {
+				return nil, err
 			}
-			unitAmount := plan.BaseAmountCents
-			if it.Quantity > 0 {
-				unitAmount = money.RoundHalfToEven(baseFee, it.Quantity)
-			}
-			baseStartCopy := baseStart
-			baseEndCopy := baseEnd
-			out = append(out, closeBaseLine{plan: plan, line: domain.InvoiceLineItem{
-				LineType:           domain.LineTypeBaseFee,
-				Description:        description,
-				Quantity:           it.Quantity,
-				UnitAmountCents:    unitAmount,
-				AmountCents:        baseFee,
-				TotalAmountCents:   baseFee,
-				Currency:           invoiceCurrency,
-				TaxCode:            plan.TaxCode,
-				BillingPeriodStart: &baseStartCopy,
-				BillingPeriodEnd:   &baseEndCopy,
-			}})
+			out = append(out, closeBaseLine{plan: plan, line: line})
 			continue
 		}
 
@@ -208,4 +182,39 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 		}
 	}
 	return out, nil
+}
+
+// baseFeeSpan is the stretch of time a base-fee line bills: [start, end],
+// days whole days long, in a cycle of cycleDays days.
+type baseFeeSpan struct {
+	start, end      time.Time
+	days, cycleDays int
+}
+
+// baseFeeLine is the invoice line that bills plan's base fee once over span:
+// the whole base amount, or days/cycleDays of it when 0 < days < cycleDays.
+// A base fee is charged once per item, so the line's quantity is 1 and its
+// unit amount is its amount.
+func baseFeeLine(plan domain.Plan, span baseFeeSpan, currency string) (domain.InvoiceLineItem, error) {
+	fee := plan.BaseAmountCents
+	description := plan.Name + " - base fee"
+	if span.days > 0 && span.days < span.cycleDays {
+		var err error
+		if fee, err = prorateCents(fee, span.days, span.cycleDays); err != nil {
+			return domain.InvoiceLineItem{}, err
+		}
+		description = fmt.Sprintf("%s - base fee (prorated %d/%d days)", plan.Name, span.days, span.cycleDays)
+	}
+	return domain.InvoiceLineItem{
+		LineType:           domain.LineTypeBaseFee,
+		Description:        description,
+		Quantity:           1,
+		UnitAmountCents:    fee,
+		AmountCents:        fee,
+		TotalAmountCents:   fee,
+		Currency:           currency,
+		TaxCode:            plan.TaxCode,
+		BillingPeriodStart: &span.start,
+		BillingPeriodEnd:   &span.end,
+	}, nil
 }

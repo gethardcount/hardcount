@@ -9,25 +9,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// #1274: an in-arrears base fee is split into one line per quantity segment.
-// The days of the segments must add up to the period, however the change
-// instants fall. Each segment used to be rounded to whole days on its own, so
-// two mid-day changes billed 31 days of a 30-day period.
+// #1274: an in-arrears base fee is split into one line per plan segment. The
+// days of the segments must add up to the period, however the change instants
+// fall. Each segment used to be rounded to whole days on its own, so two
+// mid-day changes billed 31 days of a 30-day period.
 //
-// The example from the issue: [Apr 1, May 1), 3000c a month per seat. The
-// quantity goes to 2 at Apr 11 14:24 (day 10.6), then to 3 at Apr 22 04:48
-// (day 21.2). Each change instant is rounded to the nearest day from the
+// The example from the issue, on [Apr 1, May 1): plan A at 3000c a month moves
+// to plan B at 6000c at Apr 11 14:24 (day 10.6), then back to A at Apr 22
+// 04:48 (day 21.2). Each change instant is rounded to the nearest day from the
 // period start (11 and 21), so the segments are 11, 10 and 9 days:
-// 1100c + 2000c + 2700c = 5800c. Rounding each segment on its own gave 11,
-// 11 and 9 days, 6000c.
+// 1100c + 2000c + 900c = 4000c. Rounding each segment on its own gave 11, 11
+// and 9 days, 4200c.
 //
 // The immediate cancel's final invoice uses the same rule. Cancelled at
 // Apr 24 00:00 (day 23) after the same two changes, the segments are 11, 10
-// and 2 days: 1100c + 2000c + 600c = 3700c. Rounding each segment gave 11, 11
-// and 2 days of a 23-day window, 3900c.
+// and 2 days: 1100c + 2000c + 200c = 3300c. Rounding each segment gave 11, 11
+// and 2 days of a 23-day window, 3500c.
 //
-// The two quantity changes are the rows a release before migration 00254
-// left: it changed an item's quantity in the middle of a period.
+// The two plan changes are the rows a release before migration 00254 left:
+// it changed an item's plan in the middle of a period.
 //
 // Real server over HTTP, real Postgres.
 func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
@@ -82,30 +82,30 @@ func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
 			t.Errorf("base fee total %dc, want %dc", sum, wantSum)
 		}
 	}
-	changeQuantities := func(r *lagRig) {
-		testutil.EarlierReleaseItemChange(t, uwCtx(first), r.db, r.tenantID, r.itemA, first, r.planA, 2, "quantity")
-		testutil.EarlierReleaseItemChange(t, uwCtx(second), r.db, r.tenantID, r.itemA, second, r.planA, 3, "quantity")
+	changePlans := func(r *lagRig) {
+		testutil.EarlierReleaseItemChange(t, uwCtx(first), r.db, r.tenantID, r.itemA, first, r.planB)
+		testutil.EarlierReleaseItemChange(t, uwCtx(second), r.db, r.tenantID, r.itemA, second, r.planA)
 	}
 
 	t.Run("cycle close", func(t *testing.T) {
 		r := newLagRig(t, "in_arrears", false)
-		changeQuantities(r)
+		changePlans(r)
 		r.run(lagB.Add(time.Hour))
 		check(t, baseLines(r, "subscription_cycle"), []line{
-			{1, 1100, "plan_a - base fee (qty 1, prorated 11/30 days)"},
-			{2, 2000, "plan_a - base fee (qty 2, prorated 10/30 days)"},
-			{3, 2700, "plan_a - base fee (qty 3, prorated 9/30 days)"},
+			{1, 1100, "plan_a - base fee (prorated 11/30 days)"},
+			{1, 2000, "plan_b - base fee (prorated 10/30 days)"},
+			{1, 900, "plan_a - base fee (prorated 9/30 days)"},
 		})
 	})
 
 	t.Run("immediate cancel", func(t *testing.T) {
 		r := newLagRig(t, "in_arrears", false)
-		changeQuantities(r)
+		changePlans(r)
 		r.cancelNow(time.Date(2026, 4, 24, 0, 0, 0, 0, time.UTC))
 		check(t, baseLines(r, "subscription_cancel"), []line{
-			{1, 1100, "plan_a - base fee (qty 1, prorated 11/30 days)"},
-			{2, 2000, "plan_a - base fee (qty 2, prorated 10/30 days)"},
-			{3, 600, "plan_a - base fee (qty 3, prorated 2/30 days)"},
+			{1, 1100, "plan_a - base fee (prorated 11/30 days)"},
+			{1, 2000, "plan_b - base fee (prorated 10/30 days)"},
+			{1, 200, "plan_a - base fee (prorated 2/30 days)"},
 		})
 	})
 }

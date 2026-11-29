@@ -50,11 +50,10 @@ WITH opened AS (
 ), owed AS (
   -- Each item on the subscription at that instant whose plan bills a base
   -- fee in advance. kept_plan: the item's plan did not change then.
-  -- current_base_fee_cents uses the plan's base fee today.
+  -- current_base_fee_cents is the plan's base fee today.
   SELECT o.id AS invoice_id, b.subscription_item_id,
          b.starts_at < o.changed_at AS kept_plan,
-         p.name AS plan_name, b.quantity,
-         p.base_amount_cents * b.quantity AS current_base_fee_cents
+         p.name AS plan_name, p.base_amount_cents AS current_base_fee_cents
   FROM opened o
   JOIN billing_intervals b ON b.subscription_id = o.subscription_id
    AND b.starts_at <= o.changed_at
@@ -64,7 +63,7 @@ WITH opened AS (
 )
 SELECT o.tenant_id, o.livemode, o.invoice_number, o.id AS invoice_id,
        o.customer_id, o.subscription_id, o.changed_at,
-       w.subscription_item_id AS item_id, w.plan_name, w.quantity,
+       w.subscription_item_id AS item_id, w.plan_name,
        w.current_base_fee_cents, o.currency
 FROM opened o
 JOIN owed w ON w.invoice_id = o.id AND w.kept_plan
@@ -75,9 +74,9 @@ ORDER BY o.tenant_id, o.changed_at, o.invoice_number, w.subscription_item_id;
 ```
 
 **You see:** no rows when no invoice was affected. Otherwise each row names
-the invoice, the item whose base fee it missed, the item's plan and quantity,
-and `current_base_fee_cents`. That is the plan's base fee today for that
-quantity, before tax. Before you bill it, [confirm the fee](#confirm-the-fee).
+the invoice, the item whose base fee it missed, the item's plan, and
+`current_base_fee_cents`. That is the plan's base fee today, before tax.
+Before you bill it, [confirm the fee](#confirm-the-fee).
 
 - An invoice is listed when it has fewer base fee lines than there were
   items billed in advance at the change. An invoice built after the fix bills
@@ -92,7 +91,8 @@ quantity, before tax. Before you bill it, [confirm the fee](#confirm-the-fee).
 `current_base_fee_cents` can differ from the fee the invoice missed. A
 plan's base fee is fixed only while a live subscription uses the plan. After
 the item moved to another plan, or the subscription was canceled, the fee
-could be edited.
+could be edited. And a release before migration 00258 charged an item its
+base fee once for each unit of its quantity.
 
 The invoices on each side of the listed one bill the base fees of the
 periods next to it. While the subscription used the plan, its fee could not
@@ -121,12 +121,14 @@ ORDER BY li.billing_period_start, li.description;
 period, then those of the period after it.
 
 - Find the line whose description names the row's plan, as
-  `<plan name> - base fee (qty N)`. It names the plan as it was called then.
-- On a line that does not say "prorated", `unit_amount_cents` is the plan's
-  base fee for one unit at that time. The missed fee is that amount times
-  the row's `quantity`.
+  `<plan name> - base fee`. It names the plan as it was called then. A line
+  an earlier release wrote also gives the item's quantity, as
+  `<plan name> - base fee (qty N)`.
+- On a line that does not say "prorated", `amount_cents` is the item's whole
+  base fee at that time: the fee the invoice missed.
 - When the missed fee differs from `current_base_fee_cents`, the plan's fee
-  was edited later. Bill the missed fee from the line.
+  was edited later, or the item had a quantity above 1. Bill the missed fee
+  from the line.
 - When no line names the plan, no invoice shows its fee then. Agree the
   amount with the account.
 

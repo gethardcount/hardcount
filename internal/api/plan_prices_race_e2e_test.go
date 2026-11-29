@@ -193,7 +193,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO plan_price_versions")
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3w", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
-			"items": []map[string]any{{"plan_id": plan, "quantity": 1}},
+			"items": []map[string]any{{"plan_id": plan}},
 		})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "FOR KEY SHARE")
 		h.release()
@@ -226,7 +226,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		h := hold(t, admin, `SELECT 1 FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE`, r.tenantID)
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3s", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
-			"items": []map[string]any{{"plan_id": plan, "quantity": 1}},
+			"items": []map[string]any{{"plan_id": plan}},
 		})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, numberRowLockSQL)
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})

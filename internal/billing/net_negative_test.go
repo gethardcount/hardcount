@@ -215,7 +215,7 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "neg",
 		Status:                    domain.SubscriptionActive,
-		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_neg", Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_neg"}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		NextBillingAt:             &periodEnd,
@@ -276,7 +276,7 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "neg",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "si_1", PlanID: "pln_neg", Quantity: 1,
+			ID: "si_1", PlanID: "pln_neg",
 		}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
@@ -373,7 +373,7 @@ func TestBillFinalOnImmediateCancel_AfterThresholdFire_NetNegativeRow(t *testing
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "neg",
 		Status:                    domain.SubscriptionCanceled,
-		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_1", Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_1"}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		CanceledAt:                &cancelAt,

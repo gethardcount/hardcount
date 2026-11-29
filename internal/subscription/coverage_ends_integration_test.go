@@ -42,7 +42,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	items := func(planIDs ...string) []domain.SubscriptionItem {
 		var out []domain.SubscriptionItem
 		for _, id := range planIDs {
-			out = append(out, domain.SubscriptionItem{PlanID: id, Quantity: 1})
+			out = append(out, domain.SubscriptionItem{PlanID: id})
 		}
 		return out
 	}
@@ -64,7 +64,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", items(planM))
 	cancel(cxl.ID, 7)
 	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", items(planM))
-	testutil.EarlierReleaseItemChange(t, ctx, db, tenantID, moved.Items[0].ID, day(9), planN, 1, "plan")
+	testutil.EarlierReleaseItemChange(t, ctx, db, tenantID, moved.Items[0].ID, day(9), planN)
 
 	// Not counted: a still-open interval; a subscription canceled before it
 	// ever started (it covered nothing); another customer's cancel; a cancel past
@@ -94,7 +94,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	late := ivActiveSub(t, store, ctx, tenantID, cust, "cov-late", items(planM))
 	cancel(late.ID, 40)
 	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", items(planNone))
-	testutil.EarlierReleaseItemAddition(t, ctx, db, tenantID, zw.ID, planM, 1, day(10))
+	testutil.EarlierReleaseItemAddition(t, ctx, db, tenantID, zw.ID, planM, day(10))
 	fresh, err := store.Get(ctx, tenantID, zw.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)

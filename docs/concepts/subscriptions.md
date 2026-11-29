@@ -5,10 +5,9 @@ after period. This page covers its statuses, what changes them, how
 billing periods are dated, and what happens when the plan changes or the
 subscription is canceled.
 
-A subscription holds items, set when it is created. Each item is a plan
-and a quantity, such as 3 seats of "Team". The quantity multiplies the
-plan's base fee. Usage is billed by the plan's prices, whatever the
-quantity.
+A subscription holds items, set when it is created. Each item is one plan,
+and its plan's base fee is charged once each period. Usage is billed by the
+plan's prices.
 
 ## Statuses
 

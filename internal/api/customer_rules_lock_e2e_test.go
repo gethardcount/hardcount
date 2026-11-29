@@ -119,7 +119,7 @@ func release(t *testing.T, hold *sql.Tx) {
 func (r *lagRig) createBody(code, planID string) map[string]any {
 	return map[string]any{
 		"code": code, "display_name": code, "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": planID, "quantity": 1}},
+		"items": []map[string]any{{"plan_id": planID}},
 	}
 }
 
@@ -190,7 +190,7 @@ func TestE2E_CustomerLock_TwoCreatesTwoCurrencies(t *testing.T) {
 			"base_amount_cents": 2000, "base_bill_timing": "in_advance", "prices": []map[string]any{},
 		}, http.StatusCreated)["id"].(string)
 	}
-	usd, eur := plan("seat_usd", "USD"), plan("seat_eur", "EUR")
+	usd, eur := plan("team_usd", "USD"), plan("team_eur", "EUR")
 
 	gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
 	first := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-usd", usd))
@@ -266,7 +266,7 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 		admin := testutil.AdminPool(t)
 
 		gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
-		create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("pro-seat", r.planA))
+		create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("pro-team", r.planA))
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
 		archive := r.start(http.MethodPatch, "/v1/customers/"+r.custID, lagP0, map[string]any{"status": "archived"})
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, archive.done)
@@ -277,8 +277,8 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 		if codeC != http.StatusCreated {
 			t.Fatalf("the create = %d %s, want 201", codeC, rawC)
 		}
-		if errCode, msg := apiErr(rawA); codeA != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "(pro-seat)") {
-			t.Fatalf("the archive = %d %s, want 409 invalid_state naming subscription pro-seat", codeA, rawA)
+		if errCode, msg := apiErr(rawA); codeA != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "(pro-team)") {
+			t.Fatalf("the archive = %d %s, want 409 invalid_state naming subscription pro-team", codeA, rawA)
 		}
 		if got := r.customerField(r.custID, "status"); got != "active" {
 			t.Fatalf("customer status = %v, want active: it was archived with a subscription that bills", got)

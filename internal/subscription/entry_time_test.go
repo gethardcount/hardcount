@@ -168,7 +168,7 @@ func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, 
 	seed := domain.Subscription{
 		Code: "sub-time", DisplayName: "Time", CustomerID: "cus_time", Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
-		Items: []domain.SubscriptionItem{{PlanID: "pln_1", Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: "pln_1"}},
 	}
 	sub, err := store.CreateWithBill(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed, nil)
 	if err != nil {

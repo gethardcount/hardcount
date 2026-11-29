@@ -117,7 +117,7 @@ A few actions close an ended period at once, without waiting for the grace
 period. To close a period is to make its invoice. These actions are:
 
 - an immediate cancel;
-- a plan, quantity or item change;
+- a scheduled plan change, or its removal;
 - a scheduled cancel, or its removal;
 - a call to `POST /v1/subscriptions/{id}/retry-billing`, which retries a
   subscription whose billing failed.

@@ -376,7 +376,9 @@ of change it was.
 
 A change made before the upgrade, in a billing period that is still open,
 is billed at that period's close as it would have been: each part of the
-period at its own plan and quantity, for its own days.
+period at its own plan, for its own days. From migration 00258 a quantity
+no longer counts, and parts on one plan bill as one line
+([items have no quantity](#migration-00258-items-have-no-quantity)).
 
 To move a customer to another plan in the middle of a period, do one of:
 
@@ -568,6 +570,113 @@ Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every subscription it reads: the migration drops
 `pause_collection_behavior`, `pause_collection_resumes_at` and
 `pause_collection_invoice_id`, which it reads.
+
+### Migration 00258: items have no quantity
+
+The release with migration `00258_remove_item_quantity` removes a
+subscription item's quantity. Each item is charged its plan's base fee
+once. Items made with the dashboard's default, the demo or the tutorials
+have quantity 1, and no route has changed a quantity since migration 00254,
+so most installs have nothing to do.
+
+After the upgrade, an item stored with a quantity above 1 bills a lower base
+fee on its next invoice:
+
+- **Billed in arrears:** the whole period in progress bills one base fee,
+  the days before the upgrade included.
+- **Billed in advance:** the period in progress keeps the fee paid for it.
+  The next period's fee is one base fee.
+
+Usage, credit and issued invoices do not change. A new base-fee line reads
+`Pro - base fee`, or `Pro - base fee (prorated 12/31 days)`, with quantity 1
+and a unit amount equal to its amount. A line already issued keeps its text.
+
+Before you upgrade, on the release you run now:
+
+1. List the items stored with a quantity above 1, in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one
+   VM). `drop_per_period_cents` is what each full period's base fee loses.
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.code,
+          c.id AS customer_id, c.display_name AS customer,
+          p.id AS plan_id, p.name AS plan, p.base_bill_timing, p.currency,
+          p.base_amount_cents, si.id AS item_id, si.quantity,
+          p.base_amount_cents * (si.quantity - 1) AS drop_per_period_cents
+   FROM subscription_items si
+   JOIN subscriptions s ON s.id = si.subscription_id
+   JOIN customers c ON c.id = s.customer_id
+   JOIN plans p ON p.id = si.plan_id
+   WHERE si.deleted_at IS NULL AND si.quantity > 1 AND s.status <> 'canceled'
+   ORDER BY s.tenant_id, s.id;
+   ```
+
+   **You see:** one row for each such item, or `(0 rows)`.
+2. List the billing intervals of each period in progress with a quantity
+   above 1. A release before 00254 could change a quantity in the middle of
+   a period, so an item stored at 1 can still have one. A row on a plan
+   billed in arrears is billed at the period's close, for its days, at one
+   base fee. A row on a plan billed in advance was paid when its period
+   started.
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT bi.subscription_id, s.tenant_id, s.livemode, bi.subscription_item_id,
+          p.name AS plan, p.base_bill_timing, p.base_amount_cents, bi.quantity,
+          bi.starts_at, bi.ends_at, s.current_billing_period_end
+   FROM billing_intervals bi
+   JOIN subscriptions s ON s.id = bi.subscription_id
+   JOIN plans p ON p.id = bi.plan_id
+   WHERE bi.quantity > 1 AND s.status <> 'canceled'
+     AND bi.starts_at < s.current_billing_period_end
+     AND (bi.ends_at IS NULL OR bi.ends_at > s.current_billing_period_start)
+   ORDER BY s.tenant_id, bi.subscription_id, bi.starts_at;
+   ```
+
+   **You see:** one row for each such interval, or `(0 rows)`.
+3. To keep charging an item's amount, create a plan whose base fee is the
+   multiplied amount, with the same currency, interval, base-fee timing and
+   prices. A customer's price overrides belong to a price, so they do not
+   carry to the new plan's prices: create them again on the new prices
+   (`POST /v1/price-overrides`) before the item moves. Then schedule the
+   item onto the plan: **Change plan** on the subscription's page, or
+   `PATCH /v1/subscriptions/{id}/items/{itemID}` with
+   `{"new_plan_id": "hc_pln_…"}`. The change applies at the end of the
+   current period, and the version that closes that period decides what is
+   billed:
+   - **Billed in advance:** that close bills the next period's fee on the
+     new plan. The release you run now multiplies it by the stored quantity
+     again, so schedule the change and upgrade before the period ends.
+   - **Billed in arrears:** that close bills the period that ended, on the
+     old plan. The release you run now bills it at the multiplied fee, so
+     schedule the change, let that period close, and upgrade before the
+     next period ends.
+
+   If the period ends too soon for that, upgrade first and schedule the
+   change right after. An item billed in arrears then bills one base fee for
+   the period in progress: invoice the difference once with a one-off
+   invoice (`POST /v1/invoices`).
+
+What an API client loses:
+
+- `items[].quantity` on `POST /v1/subscriptions`. A request that sends it is
+  refused with `422`, `param` naming it, whatever its value. A client that
+  sends `"quantity": 1`, as the previous release's tutorials did, breaks
+  until it stops sending it.
+- `quantity` on a subscription's items, in every answer that carries a
+  subscription or an item and in every `subscription.*` webhook payload.
+- The count in a base-fee line's description: `Pro - base fee`, where it
+  was `Pro - base fee (qty 1)`.
+
+In a subscription's activity, a quantity change from an earlier release keeps
+its line, "Quantity changed", and a failed proration of one keeps "Proration
+not applied", without the quantities.
+
+Run one version at a time for this upgrade. A copy of the previous version
+that keeps running fails on every subscription it reads: the migration drops
+`subscription_items.quantity` and `billing_intervals.quantity`, which it
+reads.
 
 ### Payment methods saved with no card details
 

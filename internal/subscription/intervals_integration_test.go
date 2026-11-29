@@ -28,7 +28,6 @@ var (
 
 type ivRead struct {
 	planID   string
-	quantity int64
 	startsAt time.Time
 	endsAt   *time.Time
 	source   string
@@ -42,7 +41,7 @@ func readItemIntervals(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 	}
 	defer postgres.Rollback(tx)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT plan_id, quantity, starts_at, ends_at, source
+		SELECT plan_id, starts_at, ends_at, source
 		FROM billing_intervals WHERE subscription_item_id = $1 ORDER BY starts_at, created_at`, itemID)
 	if err != nil {
 		t.Fatalf("read intervals: %v", err)
@@ -51,7 +50,7 @@ func readItemIntervals(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 	var out []ivRead
 	for rows.Next() {
 		var r ivRead
-		if err := rows.Scan(&r.planID, &r.quantity, &r.startsAt, &r.endsAt, &r.source); err != nil {
+		if err := rows.Scan(&r.planID, &r.startsAt, &r.endsAt, &r.source); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
 		out = append(out, r)
@@ -128,7 +127,7 @@ func TestIntervals_CreateActiveOpensPerItem(t *testing.T) {
 	store := NewPostgresStore(db)
 
 	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-create", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 2}, {PlanID: planB.ID, Quantity: 1},
+		{PlanID: planA.ID}, {PlanID: planB.ID},
 	})
 
 	for _, it := range sub.Items {
@@ -137,7 +136,7 @@ func TestIntervals_CreateActiveOpensPerItem(t *testing.T) {
 			t.Fatalf("item %s: want 1 interval, got %d", it.ID, len(ivs))
 		}
 		iv := ivs[0]
-		if !iv.startsAt.Equal(ivPS) || iv.endsAt != nil || iv.source != "create" || iv.planID != it.PlanID || iv.quantity != it.Quantity {
+		if !iv.startsAt.Equal(ivPS) || iv.endsAt != nil || iv.source != "create" || iv.planID != it.PlanID {
 			t.Errorf("item %s: unexpected interval %+v", it.ID, iv)
 		}
 	}
@@ -145,7 +144,7 @@ func TestIntervals_CreateActiveOpensPerItem(t *testing.T) {
 
 // TestIntervals_ScheduledPlanApply: the boundary apply of a scheduled plan
 // change ends the item's open interval at the gate and opens its successor on
-// the new plan at the same quantity. An apply at an instant before the open
+// the new plan. An apply at an instant before the open
 // interval starts is a writer bug: it fails, and nothing is written.
 func TestIntervals_ScheduledPlanApply(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -155,7 +154,7 @@ func TestIntervals_ScheduledPlanApply(t *testing.T) {
 	planA := ivPlan(t, db, ctx, tenantID, "iv-sch-a", 1000)
 	planB := ivPlan(t, db, ctx, tenantID, "iv-sch-b", 2000)
 	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-sch", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 3}})
+	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-sch", []domain.SubscriptionItem{{PlanID: planA.ID}})
 	itemID := sub.Items[0].ID
 
 	if _, err := schedulePending(ctx, store, tenantID, itemID, planB.ID, ivPE); err != nil {
@@ -166,9 +165,9 @@ func TestIntervals_ScheduledPlanApply(t *testing.T) {
 	}
 	ivs := readItemIntervals(t, db, ctx, tenantID, itemID)
 	if len(ivs) != 2 ||
-		ivs[0].planID != planA.ID || ivs[0].quantity != 3 || !ivs[0].startsAt.Equal(ivPS) || !ivEndEq(ivs[0].endsAt, ivPE) ||
-		ivs[1].planID != planB.ID || ivs[1].quantity != 3 || !ivs[1].startsAt.Equal(ivPE) || ivs[1].endsAt != nil || ivs[1].source != "plan_scheduled" {
-		t.Fatalf("intervals after the apply: %+v, want [A×3 ivPS..ivPE) then [B×3 ivPE..open, plan_scheduled]", ivs)
+		ivs[0].planID != planA.ID || !ivs[0].startsAt.Equal(ivPS) || !ivEndEq(ivs[0].endsAt, ivPE) ||
+		ivs[1].planID != planB.ID || !ivs[1].startsAt.Equal(ivPE) || ivs[1].endsAt != nil || ivs[1].source != "plan_scheduled" {
+		t.Fatalf("intervals after the apply: %+v, want [A ivPS..ivPE) then [B ivPE..open, plan_scheduled]", ivs)
 	}
 
 	// A change due before the open interval starts: the apply refuses it.
@@ -196,7 +195,7 @@ func TestIntervals_CancelClosesAll(t *testing.T) {
 	// Immediate mid-period cancel: every open interval seals at the
 	// cancel instant.
 	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl1", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 2},
+		{PlanID: planA.ID}, {PlanID: planB.ID},
 	})
 	at := ivPS.Add(15 * 24 * time.Hour)
 	if _, err := cancelNow(clock.WithEffectiveNow(ctx, at), store, tenantID, sub.ID); err != nil {
@@ -210,7 +209,7 @@ func TestIntervals_CancelClosesAll(t *testing.T) {
 	}
 
 	// Cancel firing past the period end caps at the period end.
-	sub2 := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl2", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	sub2 := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl2", []domain.SubscriptionItem{{PlanID: planA.ID}})
 	late := ivPE.Add(48 * time.Hour)
 	if _, err := cancelNow(clock.WithEffectiveNow(ctx, late), store, tenantID, sub2.ID); err != nil {
 		t.Fatalf("late cancel: %v", err)
@@ -222,7 +221,7 @@ func TestIntervals_CancelClosesAll(t *testing.T) {
 
 	// A backdated fire (ADR-097 contracted-instant shape) predating the
 	// open zero-widths the interval instead of minting a negative range.
-	sub3 := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl3", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	sub3 := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl3", []domain.SubscriptionItem{{PlanID: planA.ID}})
 	fresh3, err := store.Get(ctx, tenantID, sub3.ID)
 	if err != nil {
 		t.Fatalf("get sub3: %v", err)
@@ -246,7 +245,7 @@ func TestIntervals_ConstraintsRejectWriterBugs(t *testing.T) {
 	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_con")
 	planA := ivPlan(t, db, ctx, tenantID, "iv-con-a", 1000)
 	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-con", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-con", []domain.SubscriptionItem{{PlanID: planA.ID}})
 	itemID := sub.Items[0].ID
 
 	exec := func(q string, args ...any) error {
@@ -262,18 +261,18 @@ func TestIntervals_ConstraintsRejectWriterBugs(t *testing.T) {
 	}
 
 	// Second open interval for the same item — one_open must reject.
-	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1,$2,$3,$4,1,$5,'test')`, tenantID, sub.ID, itemID, planA.ID, ivPS.Add(time.Hour)); err == nil {
+	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1,$2,$3,$4,$5,'test')`, tenantID, sub.ID, itemID, planA.ID, ivPS.Add(time.Hour)); err == nil {
 		t.Error("second open interval must violate billing_intervals_one_open")
 	}
 	// Range overlapping the open interval — no_overlap must reject.
-	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, ends_at, source)
-		VALUES ($1,$2,$3,$4,1,$5,$6,'test')`, tenantID, sub.ID, itemID, planA.ID, ivPS.Add(time.Hour), ivPS.Add(2*time.Hour)); err == nil {
+	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, ends_at, source)
+		VALUES ($1,$2,$3,$4,$5,$6,'test')`, tenantID, sub.ID, itemID, planA.ID, ivPS.Add(time.Hour), ivPS.Add(2*time.Hour)); err == nil {
 		t.Error("overlapping range must violate billing_intervals_no_overlap")
 	}
 	// ends before starts — range_check must reject.
-	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, ends_at, source)
-		VALUES ($1,$2,'it_other',$3,1,$4,$5,'test')`, tenantID, sub.ID, planA.ID, ivPS, ivPS.Add(-time.Minute)); err == nil {
+	if err := exec(`INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, ends_at, source)
+		VALUES ($1,$2,'it_other',$3,$4,$5,'test')`, tenantID, sub.ID, planA.ID, ivPS, ivPS.Add(-time.Minute)); err == nil {
 		t.Error("negative range must violate billing_intervals_range_check")
 	}
 }
@@ -304,7 +303,7 @@ func TestIntervals_ItemAnEarlierReleaseRemoved_IsNotLive(t *testing.T) {
 	planC := ivPlan(t, db, ctx, tenantID, "iv-removed-c", 3000)
 	store := NewPostgresStore(db)
 	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-removed", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 1},
+		{PlanID: planA.ID}, {PlanID: planB.ID},
 	})
 	removed := sub.Items[1].ID
 	testutil.EarlierReleaseItemRemoval(t, ctx, db, tenantID, removed, ivPS.Add(10*24*time.Hour))

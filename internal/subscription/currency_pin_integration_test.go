@@ -53,7 +53,7 @@ func TestCurrencyPin(t *testing.T) {
 	create := func(code string, planIDs ...string) (domain.Subscription, error) {
 		items := make([]CreateItemInput, 0, len(planIDs))
 		for _, pid := range planIDs {
-			items = append(items, CreateItemInput{PlanID: pid, Quantity: 1})
+			items = append(items, CreateItemInput{PlanID: pid})
 		}
 		return svc.Create(ctx, tenantID, CreateInput{
 			Code: code, DisplayName: code, CustomerID: cust.ID,

@@ -35,7 +35,7 @@ export interface InvoiceLineItem {
   meter_unit?: string;
   /**
      * The line's text as printed on the invoice. A base fee reads like
-     * "Pro - base fee (qty 1)"; a usage line names the meter and its
+     * "Pro - base fee"; a usage line names the meter and its
      * unit, or the labels its price takes, like "Tokens (tokens)".
      */
   description: string;

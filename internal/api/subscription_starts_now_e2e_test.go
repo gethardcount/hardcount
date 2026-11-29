@@ -42,7 +42,7 @@ var updateStartsNowGolden = flag.Bool("update-starts-now-golden", false, "rewrit
 func (r *lagRig) startsNowBody(code, billingTime string, extra map[string]any) map[string]any {
 	body := map[string]any{
 		"code": code, "display_name": code, "customer_id": r.custID, "billing_time": billingTime,
-		"items": []map[string]any{{"plan_id": r.planA, "quantity": 1}, {"plan_id": r.planC, "quantity": 2}},
+		"items": []map[string]any{{"plan_id": r.planA}, {"plan_id": r.planC}},
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -155,11 +155,12 @@ func (r *lagRig) startsNowSnapshot(subID string) []byte {
 	// API may list them in either order. Sort them by what tells them apart
 	// before ids are numbered.
 	if m, ok := sub.(map[string]any); ok {
-		sortByKey(m["items"], "quantity")
+		planCodes := map[any]string{r.planA: "plan_a", r.planC: "plan_c"}
+		sortBy(m["items"], func(it map[string]any) string { return planCodes[it["plan_id"]] })
 	}
 	for _, doc := range invs {
 		if m, ok := doc.(map[string]any); ok {
-			sortByKey(m["line_items"], "description")
+			sortBy(m["line_items"], func(li map[string]any) string { return fmt.Sprint(li["description"]) })
 		}
 	}
 	seen := map[string]string{}
@@ -177,8 +178,8 @@ func (r *lagRig) startsNowSnapshot(subID string) []byte {
 	return out.Bytes()
 }
 
-// sortByKey sorts a JSON array of objects by the printed value of key.
-func sortByKey(v any, key string) {
+// sortBy sorts a JSON array of objects by the key each one gives.
+func sortBy(v any, key func(map[string]any) string) {
 	arr, ok := v.([]any)
 	if !ok {
 		return
@@ -186,7 +187,7 @@ func sortByKey(v any, key string) {
 	sort.SliceStable(arr, func(i, j int) bool {
 		a, _ := arr[i].(map[string]any)
 		b, _ := arr[j].(map[string]any)
-		return fmt.Sprint(a[key]) < fmt.Sprint(b[key])
+		return key(a) < key(b)
 	})
 }
 
@@ -239,9 +240,9 @@ func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
 			open := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals bi
 				JOIN subscription_items si ON si.id = bi.subscription_item_id
 				WHERE bi.subscription_id = $1 AND bi.starts_at = $2 AND bi.ends_at IS NULL
-				AND bi.plan_id = si.plan_id AND bi.quantity = si.quantity`, subID, periodStart)
+				AND bi.plan_id = si.plan_id`, subID, periodStart)
 			if all != 2 || open != 2 {
-				t.Fatalf("billing intervals: %d, of which %d open from %s on the item's plan and quantity; want one per item (2) and both open from the period start", all, open, periodStart)
+				t.Fatalf("billing intervals: %d, of which %d open from %s on the item's plan; want one per item (2) and both open from the period start", all, open, periodStart)
 			}
 			checkStartsNowGolden(t, billingTime, r.startsNowSnapshot(subID))
 		})

@@ -255,7 +255,7 @@ func seedDraftInvoiceWithLines(t *testing.T, db *postgres.DB, tenantID string, l
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)

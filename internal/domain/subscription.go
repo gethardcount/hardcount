@@ -330,15 +330,14 @@ type BillingThresholds struct {
 }
 
 // SubscriptionItem is a single priced line on a subscription. A subscription
-// holds one or more items; each item pairs a plan with a quantity and carries
-// its own pending-plan-change state so upgrades and downgrades can schedule
+// holds one or more items; each item bills one plan and carries its own
+// pending-plan-change state so upgrades and downgrades can schedule
 // independently per line.
 type SubscriptionItem struct {
 	ID             string `json:"id"`
 	TenantID       string `json:"tenant_id,omitempty"`
 	SubscriptionID string `json:"subscription_id"`
 	PlanID         string `json:"plan_id"`
-	Quantity       int64  `json:"quantity"`
 	// Metadata is the item's stored JSON object. Nil when the object is
 	// empty, so the field is left out.
 	Metadata               json.RawMessage `json:"metadata,omitempty"`
@@ -354,12 +353,11 @@ type SubscriptionItem struct {
 
 // ItemInterval is one row from billing_intervals (ADR-101): a
 // policy-applied billable lifetime slice [StartsAt, EndsAt) for one
-// (item, plan, quantity). EndsAt nil = still open. (Named ItemInterval
+// (item, plan). EndsAt nil = still open. (Named ItemInterval
 // because BillingInterval is the monthly/yearly cadence enum.)
 type ItemInterval struct {
 	SubscriptionItemID string     `json:"subscription_item_id"`
 	PlanID             string     `json:"plan_id"`
-	Quantity           int64      `json:"quantity"`
 	StartsAt           time.Time  `json:"starts_at"`
 	EndsAt             *time.Time `json:"ends_at,omitempty"`
 	// ItemCreatedAt is the item's created_at: the instant an item added

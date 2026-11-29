@@ -388,7 +388,7 @@ func TestCycleClose_CollectsAtThePeriodBoundary(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1", Quantity: 1}},
+				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,

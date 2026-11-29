@@ -184,15 +184,15 @@ func (f *customerUsageFixture) seedSubIn(
 		t.Fatalf("insert sub: %v", err)
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 	`, itemID, f.tenantID, subID, plan.ID, now)
 	if err != nil {
 		t.Fatalf("insert sub item: %v", err)
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1, $2, $3, $4, 1, $5, 'create')
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, $5, 'create')
 	`, f.tenantID, subID, itemID, plan.ID, cycleStart)
 	if err != nil {
 		t.Fatalf("insert billing interval: %v", err)

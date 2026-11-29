@@ -68,7 +68,7 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 			meter := callsMeter(t, f)
 			proPlan := mkPlan(t, f, pro, 9900, domain.BillingMonthly, timing, meter.ID)
 			basicPlan := mkPlan(t, f, basic, 2900, domain.BillingMonthly, timing)
-			sub := f.activeSub(t, "sub-"+pro, parityPS, domain.SubscriptionItem{PlanID: proPlan.ID, Quantity: 1})
+			sub := f.activeSub(t, "sub-"+pro, parityPS, domain.SubscriptionItem{PlanID: proPlan.ID})
 			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, basicPlan.ID, parityPE); err != nil {
 				t.Fatalf("schedule change: %v", err)
 			}
@@ -118,7 +118,7 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 					Code: "sub-a5-ym", DisplayName: "sub-a5-ym", CustomerID: f.custID,
 					Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, BillingAnchorDay: 13,
 					StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
-					Items: []domain.SubscriptionItem{{PlanID: yearly.ID, Quantity: 1}},
+					Items: []domain.SubscriptionItem{{PlanID: yearly.ID}},
 				})
 				if err != nil {
 					t.Fatalf("create sub: %v", err)

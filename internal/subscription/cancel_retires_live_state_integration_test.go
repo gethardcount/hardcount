@@ -58,7 +58,7 @@ func (r *liveStateRig) seed(code string) domain.Subscription {
 		Code: code, DisplayName: code, CustomerID: r.custID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &start, CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end, NextBillingAt: &end,
-		Items: []domain.SubscriptionItem{{PlanID: r.planA.ID, Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: r.planA.ID}},
 	}
 	sub, err := r.store.Create(r.ctx, r.tenantID, in)
 	if err != nil {
@@ -119,7 +119,7 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 // subscription with a cancel schedule and a pending plan change. Each must
 // hand back, and store, a row with no schedule and no pending plan change,
 // without opening a billing interval (clearing the pending columns is no
-// plan or quantity change). Each writer queues one subscription.canceled
+// plan change). Each writer queues one subscription.canceled
 // whose subscription is the stored row (ADR-131): queued before the retire,
 // it would still show the pending plan change, and on the operator cancel
 // the schedule.

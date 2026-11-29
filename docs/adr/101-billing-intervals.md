@@ -221,3 +221,11 @@ successor, and a cancel seals them all. The readers do not change: a period
 open at the upgrade can hold intervals a mid-period change wrote, and its
 close bills each segment as before. Migration `00254` drops the
 `subscription_item_changes` log with its trigger and function.
+
+## Amendment 2026-11-29: an item has no quantity
+
+An item is charged its plan's base fee once, so an interval is an item's
+lifetime on one plan. Migration `00258` drops `billing_intervals.quantity`
+with `subscription_items.quantity`. The reader merges touching segments of an
+item on the same plan, so a period an earlier release split by a quantity
+change bills as one line.

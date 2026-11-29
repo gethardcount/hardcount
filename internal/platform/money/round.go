@@ -16,8 +16,8 @@ package money
 // IEEE 754 default, Python 3's round(), .NET decimal and most financial and
 // GAAP-adjacent systems use this rule.
 //
-// Requires denom > 0. num may be negative: proration for a downgrade or a
-// quantity reduction passes a negative numerator. The rounding works on the
+// Requires denom > 0. num may be negative: proration for a downgrade passes
+// a negative numerator. The rounding works on the
 // magnitude and puts the sign back, so negatives round symmetrically (half
 // to even on the absolute value). Go's integer division truncates toward
 // zero. Used alone, it would round every negative result toward zero and

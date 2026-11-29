@@ -50,7 +50,7 @@ function subscribe(customerId: string, planId: string): Promise<Subscription> {
     code: `e2e-act-${id}`,
     display_name: `E2E Activity ${id}`,
     customer_id: customerId,
-    items: [{ plan_id: planId, quantity: 1 }],
+    items: [{ plan_id: planId }],
     billing_time: 'anniversary',
   })
 }

@@ -33,7 +33,7 @@ func (s releaseSubs) ListLiveByCustomer(context.Context, string, string) ([]doma
 
 // ListItemIntervals answers the item on its plan since before the period.
 func (s releaseSubs) ListItemIntervals(context.Context, string, string) ([]domain.ItemInterval, error) {
-	return []domain.ItemInterval{{SubscriptionItemID: "si_release", PlanID: "pln_release", Quantity: 1, StartsAt: s.start.Add(-time.Hour)}}, nil
+	return []domain.ItemInterval{{SubscriptionItemID: "si_release", PlanID: "pln_release", StartsAt: s.start.Add(-time.Hour)}}, nil
 }
 
 // ListCustomerMeterCoverageEnds answers no other subscription.

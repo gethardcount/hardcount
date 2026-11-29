@@ -126,7 +126,7 @@ const subCols = `id, tenant_id, code, display_name, customer_id, status, billing
 
 // itemCols reads an empty metadata object ('{}', the column default) as NULL,
 // so an item with no metadata leaves the field out of the JSON.
-const itemCols = `id, tenant_id, subscription_id, plan_id, quantity, NULLIF(metadata, '{}'::jsonb),
+const itemCols = `id, tenant_id, subscription_id, plan_id, NULLIF(metadata, '{}'::jsonb),
 	COALESCE(pending_plan_id,''), pending_plan_effective_at, plan_changed_at,
 	created_at, updated_at`
 
@@ -233,16 +233,12 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	// plan_id) constraint rejects duplicate plans in the same request.
 	inserted := make([]domain.SubscriptionItem, 0, len(sub.Items))
 	for _, it := range sub.Items {
-		qty := it.Quantity
-		if qty <= 0 {
-			qty = 1
-		}
 		var stored domain.SubscriptionItem
 		err := tx.QueryRowContext(ctx, `
-			INSERT INTO subscription_items (tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,'')::jsonb,'{}'::jsonb),$6,$6)
+			INSERT INTO subscription_items (tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+			VALUES ($1,$2,$3,COALESCE(NULLIF($4,'')::jsonb,'{}'::jsonb),$5,$5)
 			RETURNING `+itemCols,
-			tenantID, sub.ID, it.PlanID, qty, string(it.Metadata), now,
+			tenantID, sub.ID, it.PlanID, string(it.Metadata), now,
 		).Scan(scanItemDest(&stored)...)
 		if err != nil {
 			if postgres.UniqueViolationConstraint(err) != "" {
@@ -1963,7 +1959,7 @@ func hydrateThresholds(ctx context.Context, tx *sql.Tx, sub *domain.Subscription
 
 func scanItemDest(it *domain.SubscriptionItem) []any {
 	return []any{
-		&it.ID, &it.TenantID, &it.SubscriptionID, &it.PlanID, &it.Quantity, (*[]byte)(&it.Metadata),
+		&it.ID, &it.TenantID, &it.SubscriptionID, &it.PlanID, (*[]byte)(&it.Metadata),
 		&it.PendingPlanID, &it.PendingPlanEffectiveAt, &it.PlanChangedAt,
 		&it.CreatedAt, &it.UpdatedAt,
 	}

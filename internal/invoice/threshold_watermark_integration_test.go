@@ -72,7 +72,7 @@ func TestThresholdWatermarkReads_WriteOffKeepsWindow(t *testing.T) {
 				Code: fmt.Sprintf("sub-wm-%d", i), DisplayName: "WM", CustomerID: cust.ID,
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &p0,
 				CurrentBillingPeriodStart: &p0, CurrentBillingPeriodEnd: &p1,
-				Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+				Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 			})
 			if err != nil {
 				t.Fatalf("create subscription: %v", err)

@@ -119,7 +119,7 @@ follows.
   and [the decision](adr/122-hold-and-release-usage-for-unknown-customers.md)
 - **plan**: A price package you sell: a currency, a billing interval
   (monthly or yearly), an optional fixed base fee, and its usage prices. Its meters
-  are the meters it has a price for. A subscription has one or more items, each a plan with a quantity.
+  are the meters it has a price for. A subscription has one or more items, each one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
   built-in ones are `anthropic_style`, `openai_style` and
@@ -136,7 +136,7 @@ follows.
 ## Subscriptions and invoices
 
 - **subscription**: A customer's agreement to pay for one or more plans,
-  period after period. It holds items (each a plan and a quantity). Its
+  period after period. It holds items, each one plan. Its
   status is active or canceled.
   [More](concepts/subscriptions.md)
 - **billing period**: The dates one subscription invoice covers. The start

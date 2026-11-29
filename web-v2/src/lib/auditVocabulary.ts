@@ -112,7 +112,8 @@ export function describeAction(entry: AuditEntry): string {
     case 'subscription.item_updated':
       // A plan change is scheduled for the period's end. A row with
       // immediate, and a quantity change, were written only by earlier
-      // releases, which changed items at once; kept so those rows still read.
+      // releases, which changed items at once; kept so those rows still
+      // read, without the plan or quantity they carry.
       if (metaAction === 'item_plan_changed' && entry.metadata?.immediate === true) return `Changed plan${label ? ` for ${label}` : ''}`
       if (metaAction === 'item_plan_changed') return `Scheduled plan change${label ? ` for ${label}` : ''}`
       if (metaAction === 'item_quantity_changed') return `Changed quantity${label ? ` for ${label}` : ''}`

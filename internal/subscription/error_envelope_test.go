@@ -43,8 +43,8 @@ func TestSetBillingThresholds_MultiCurrencyErrorEnvelope(t *testing.T) {
 		CurrentBillingPeriodStart: &start,
 		CurrentBillingPeriodEnd:   &end,
 		Items: []domain.SubscriptionItem{
-			{PlanID: "plan_usd", Quantity: 1},
-			{PlanID: "plan_eur", Quantity: 1},
+			{PlanID: "plan_usd"},
+			{PlanID: "plan_eur"},
 		},
 	}, nil)
 	if err != nil {

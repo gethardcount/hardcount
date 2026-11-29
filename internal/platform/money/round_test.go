@@ -27,7 +27,7 @@ func TestRoundHalfToEven(t *testing.T) {
 		{"banker's diverges from half-up at 2.5", 25, 10, 2},
 		{"banker's diverges from half-up at 4.5", 45, 10, 4},
 
-		// Negative numerators (downgrade / quantity-reduction proration credits).
+		// Negative numerators (downgrade proration credits).
 		// Pre-fix these truncated toward zero, understating the credit by up to
 		// 1 cent. Must mirror the positive cases by magnitude with the sign
 		// reapplied (half to even on the absolute value).

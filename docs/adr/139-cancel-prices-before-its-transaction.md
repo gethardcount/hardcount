@@ -88,3 +88,11 @@ SHARE`, then the tenant's invoice number row. It takes no credit-note lock,
 so it never waits for one while it holds the number row. Dunning's cancel
 no longer runs as the owner of the invoice's charge hold: nothing in it
 voids that invoice.
+
+## Amendment 2026-11-29: an item has no quantity
+
+Items have no quantity, so the cancel compares less: the live items on item
+and plan (`sameItems`), and the billing-interval rows on item, plan and start
+(`sameIntervals`). Both checks stay, as neither implies the other: a removed
+item only ends its interval, which `sameIntervals` leaves out, and an item
+added then removed leaves the live items as they were.

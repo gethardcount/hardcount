@@ -609,14 +609,16 @@ func TestDescribe_CancelRowsWithAProratedCreditStillRead(t *testing.T) {
 }
 
 // TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead: no release writes a
-// row for an added or removed item, a quantity change or a plan changed at
-// once any more, but a database upgraded from one that did still holds them,
-// and its history must name them. They read as a title alone: the proration
-// figures those rows carry are not shown.
+// row for an added or removed item, a quantity change, a plan changed at once
+// or a proration that failed any more, but a database upgraded from one that
+// did still holds them, and its history must name them. They read as a title
+// alone, and a failed proration with its problem line: the quantities and the
+// proration figures those rows carry are not shown.
 func TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead(t *testing.T) {
 	proration := map[string]any{"proration_type": "invoice", "proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_1"}
 	row := func(fields map[string]any) map[string]any {
-		meta := map[string]any{"item_id": "si_1", "plan_id": "pln_seat", "old_plan_id": "pln_starter", "new_plan_id": "pln_pro", "old_quantity": float64(3), "quantity": float64(5)}
+		meta := map[string]any{"item_id": "si_1", "plan_id": "pln_seat", "old_plan_id": "pln_starter", "new_plan_id": "pln_pro",
+			"old_quantity": float64(3), "new_quantity": float64(5), "quantity": float64(5)}
 		for k, v := range proration {
 			meta[k] = v
 		}
@@ -627,18 +629,21 @@ func TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead(t *testing.T) {
 	}
 	labels := lineLabels{invoices: map[string]string{"hc_inv_1": "HC-000123"}}
 	for _, c := range []struct {
-		action string
-		meta   map[string]any
-		title  string
+		action  string
+		meta    map[string]any
+		title   string
+		problem string
 	}{
-		{domain.AuditActionUpdate, row(map[string]any{"action": "item_added"}), "Item added"},
-		{domain.AuditActionUpdate, row(map[string]any{"action": "item_removed"}), "Item removed"},
-		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": "item_quantity_changed", "immediate": true}), "Quantity changed"},
-		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": domain.SubAuditItemPlanChanged, "immediate": true}), "Plan changed"},
+		{domain.AuditActionUpdate, row(map[string]any{"action": "item_added"}), "Item added", ""},
+		{domain.AuditActionUpdate, row(map[string]any{"action": "item_removed"}), "Item removed", ""},
+		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": "item_quantity_changed", "immediate": true}), "Quantity changed", ""},
+		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": domain.SubAuditItemPlanChanged, "immediate": true}), "Plan changed", ""},
+		{domain.AuditActionSubscriptionProrationFailed, row(map[string]any{"change_type": "quantity", "error": "pq: deadlock detected"}), "Proration not applied",
+			"The quantity changed, but the prorated difference was not billed or credited."},
 	} {
 		l := describeSubscriptionAction(c.action, c.meta, labels)
-		if l.Title != c.title || len(l.Detail) != 0 || l.Problem != "" {
-			t.Errorf("%s row %v reads %q with meta %v and problem %q, want %q alone", c.action, c.meta["action"], l.Title, lineText(l), l.Problem, c.title)
+		if l.Title != c.title || len(l.Detail) != 0 || l.Problem != c.problem {
+			t.Errorf("%s row %v reads %q with meta %v and problem %q, want %q alone with problem %q", c.action, c.meta["action"], l.Title, lineText(l), l.Problem, c.title, c.problem)
 		}
 	}
 }

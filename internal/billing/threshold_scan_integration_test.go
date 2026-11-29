@@ -175,8 +175,8 @@ func (f *thresholdFixture) insertSubscription(t *testing.T, ctx context.Context,
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 	`, itemID, f.tenantID, subID, f.planID, now)
 	if err != nil {
 		t.Fatalf("insert sub item: %v", err)
@@ -184,8 +184,8 @@ func (f *thresholdFixture) insertSubscription(t *testing.T, ctx context.Context,
 	// Raw-SQL fixture bypasses the ADR-101 interval writer — mirror it:
 	// the item's billable lifetime opens at the cycle start.
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1, $2, $3, $4, 1, $5, 'create')
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, $5, 'create')
 	`, f.tenantID, subID, itemID, f.planID, f.cycleStart)
 	if err != nil {
 		t.Fatalf("insert billing interval: %v", err)
@@ -755,14 +755,14 @@ func (f *thresholdFixture) seedThresholdFleet(t *testing.T, ctx context.Context,
 			t.Fatalf("insert fleet sub %d: %v", i, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+			INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 		`, itemID, f.tenantID, subID, plan.ID, now); err != nil {
 			t.Fatalf("insert fleet item %d: %v", i, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-			VALUES ($1, $2, $3, $4, 1, $5, 'create')
+			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+			VALUES ($1, $2, $3, $4, $5, 'create')
 		`, f.tenantID, subID, itemID, plan.ID, f.cycleStart); err != nil {
 			t.Fatalf("insert fleet interval %d: %v", i, err)
 		}
@@ -1118,14 +1118,14 @@ func TestThresholdCycle_DeferredMax_FullWindowOnce(t *testing.T) {
 			t.Fatalf("insert sub %d: %v", i, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+			INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 		`, fmt.Sprintf("hc_si_dmax_%d", i), f.tenantID, subID, plan.ID, f.cycleStart); err != nil {
 			t.Fatalf("insert item %d: %v", i, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-			VALUES ($1, $2, $3, $4, 1, $5, 'create')
+			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+			VALUES ($1, $2, $3, $4, $5, 'create')
 		`, f.tenantID, subID, fmt.Sprintf("hc_si_dmax_%d", i), plan.ID, f.cycleStart); err != nil {
 			t.Fatalf("insert interval %d: %v", i, err)
 		}
@@ -1293,14 +1293,14 @@ func TestImmediateCancel_AfterThresholdFire_NoDoubleBill(t *testing.T) {
 		t.Fatalf("insert sub: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ('hc_si_cancel_fire', $1, $2, $3, 1, '{}'::jsonb, $4, $4)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ('hc_si_cancel_fire', $1, $2, $3, '{}'::jsonb, $4, $4)
 	`, f.tenantID, subID, plan.ID, f.cycleStart); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1, $2, 'hc_si_cancel_fire', $3, 1, $4, 'create')
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1, $2, 'hc_si_cancel_fire', $3, $4, 'create')
 	`, f.tenantID, subID, plan.ID, f.cycleStart); err != nil {
 		t.Fatalf("insert interval: %v", err)
 	}

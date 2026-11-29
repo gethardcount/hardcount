@@ -57,7 +57,7 @@ func setupThresholdEngine(thresholds *domain.BillingThresholds, usageQty int64) 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		Items: []domain.SubscriptionItem{
-			{ID: "subitem_1", PlanID: "pln_1", Quantity: 1},
+			{ID: "subitem_1", PlanID: "pln_1"},
 		},
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
@@ -520,7 +520,7 @@ func TestScanThresholds_DrainsPastBatchSize(t *testing.T) {
 			// Zero-padded ids so the id cursor (id > afterID, ORDER BY id) pages
 			// deterministically — sub_0051 sorts after sub_0050, not before.
 			ID: fmt.Sprintf("sub_%04d", i), TenantID: "t1", CustomerID: "cus_1",
-			Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1", Quantity: 1}},
+			Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1"}},
 			Status:                    domain.SubscriptionActive,
 			BillingTime:               domain.BillingTimeCalendar,
 			CurrentBillingPeriodStart: &periodStart,

@@ -189,13 +189,13 @@ func otherSubscriptionLeftTheMeter(t *testing.T, f *thresholdFixture, ctx contex
 		t.Fatalf("insert the other subscription: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)`, itemA, f.tenantID, subA, f.planID, f.cycleStart.Add(-24*time.Hour)); err != nil {
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)`, itemA, f.tenantID, subA, f.planID, f.cycleStart.Add(-24*time.Hour)); err != nil {
 		t.Fatalf("insert its item: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, ends_at, source)
-		VALUES ($1, $2, $3, $4, 1, $5, $6, 'create')`, f.tenantID, subA, itemA, f.planID, f.cycleStart.Add(-24*time.Hour), endedAt); err != nil {
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, ends_at, source)
+		VALUES ($1, $2, $3, $4, $5, $6, 'create')`, f.tenantID, subA, itemA, f.planID, f.cycleStart.Add(-24*time.Hour), endedAt); err != nil {
 		t.Fatalf("insert its billing interval: %v", err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -111,7 +111,7 @@ func (e *Engine) estimateSegments(ctx context.Context, sub domain.Subscription, 
 
 // intervalSegmentsByItem derives segments from billing_intervals rows:
 // clip each row to the window, drop empty slices, merge adjacent
-// equal-(plan, qty) slices. No policy here — the day-grade decisions
+// slices on the same plan. No policy here — the day-grade decisions
 // were made at write time; this is the "dumb intersection" the ADR
 // promises. Each segment carries its item's creation.
 func intervalSegmentsByItem(rowsByItem map[string][]domain.ItemInterval, windowStart, windowEnd time.Time) map[string][]baseSegment {
@@ -130,7 +130,7 @@ func intervalSegmentsByItem(rowsByItem map[string][]domain.ItemInterval, windowS
 			if !end.After(start) {
 				continue
 			}
-			segs = append(segs, baseSegment{start: start, end: end, planID: iv.PlanID, quantity: iv.Quantity, itemCreatedAt: iv.ItemCreatedAt})
+			segs = append(segs, baseSegment{start: start, end: end, planID: iv.PlanID, itemCreatedAt: iv.ItemCreatedAt})
 		}
 		if merged := mergeEqualAdjacent(segs); len(merged) > 0 {
 			out[itemID] = merged
@@ -139,9 +139,8 @@ func intervalSegmentsByItem(rowsByItem map[string][]domain.ItemInterval, windowS
 	return out
 }
 
-// mergeEqualAdjacent collapses touching segments with identical
-// (plan, qty) — defensive normalization so a semantically-identical
-// split never bills as two lines. Input is start-ordered (store sort)
+// mergeEqualAdjacent collapses touching segments on the same plan, so a
+// split that changes nothing billed never bills as two lines. Input is start-ordered (store sort)
 // and non-overlapping (DB exclusion constraint).
 func mergeEqualAdjacent(segs []baseSegment) []baseSegment {
 	if len(segs) < 2 {
@@ -150,7 +149,7 @@ func mergeEqualAdjacent(segs []baseSegment) []baseSegment {
 	out := segs[:1]
 	for _, s := range segs[1:] {
 		last := &out[len(out)-1]
-		if s.planID == last.planID && s.quantity == last.quantity && s.start.Equal(last.end) {
+		if s.planID == last.planID && s.start.Equal(last.end) {
 			last.end = s.end
 			continue
 		}
