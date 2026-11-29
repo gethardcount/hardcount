@@ -65,6 +65,12 @@ type InvoiceResolver interface {
 	GetWithLineItems(ctx context.Context, tenantID, id string) (domain.Invoice, []domain.InvoiceLineItem, error)
 }
 
+// TopupGrantReader reads the credit a paid top-up granted: the amount and
+// the expiry (nil: never); found is false when it granted none.
+type TopupGrantReader interface {
+	TopupGrant(ctx context.Context, tenantID, invoiceID string) (amountCents int64, expiresAt *time.Time, found bool, err error)
+}
+
 // CustomerGetter resolves the bill-to block for the hosted invoice.
 type CustomerGetter interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
@@ -117,6 +123,7 @@ type Handler struct {
 	customers   CustomerGetter
 	settings    SettingsGetter
 	creditNotes CreditNoteLister
+	topupGrants TopupGrantReader
 	stripe      CheckoutSessionCreator
 	stripeReady StripeReadiness
 	// baseURL is the hosted invoice page's origin (HOSTED_INVOICE_BASE_URL),
@@ -134,6 +141,9 @@ type Deps struct {
 	Customers   CustomerGetter
 	Settings    SettingsGetter
 	CreditNotes CreditNoteLister
+	// TopupGrants reads the grant a paid top-up funded, whose expiry the
+	// page states. Required. Satisfied by credit.PostgresStore.
+	TopupGrants TopupGrantReader
 	Stripe      CheckoutSessionCreator
 	// StripeReady is optional; nil treats a wired Stripe adapter as ready.
 	StripeReady StripeReadiness
@@ -141,11 +151,15 @@ type Deps struct {
 }
 
 func New(deps Deps) *Handler {
+	if deps.TopupGrants == nil {
+		panic("hostedinvoice.New: TopupGrants is required: a paid top-up's page states its grant's expiry")
+	}
 	return &Handler{
 		invoices:    deps.Invoices,
 		customers:   deps.Customers,
 		settings:    deps.Settings,
 		creditNotes: deps.CreditNotes,
+		topupGrants: deps.TopupGrants,
 		stripe:      deps.Stripe,
 		stripeReady: deps.StripeReady,
 		baseURL:     deps.BaseURL,
@@ -275,12 +289,18 @@ func toViewCreditNotes(notes []domain.CreditNote) []viewCreditNote {
 type viewTopup struct {
 	CreditCents int64 `json:"credit_cents"`
 	// CreditValidDays is how long the credit stays usable after the payment;
-	// null: it never expires. Validity is the sentence that says so.
+	// null: it never expires. Validity is the sentence that says so: on a
+	// paid top-up, its grant's expiry.
 	CreditValidDays *int   `json:"credit_valid_days"`
 	Validity        string `json:"validity"`
 }
 
-func toViewTopup(inv domain.Invoice, items []domain.InvoiceLineItem) *viewTopup {
+// paidGrant is the grant a paid top-up funded, read from the credit ledger.
+type paidGrant struct {
+	expiresAt *time.Time
+}
+
+func toViewTopup(inv domain.Invoice, items []domain.InvoiceLineItem, grant *paidGrant, now time.Time) *viewTopup {
 	if inv.BillingReason != domain.BillingReasonTopup {
 		return nil
 	}
@@ -288,7 +308,24 @@ func toViewTopup(inv domain.Invoice, items []domain.InvoiceLineItem) *viewTopup 
 	if !ok {
 		return nil
 	}
-	return &viewTopup{CreditCents: c.CreditCents, CreditValidDays: c.ValidDays, Validity: domain.CreditValidityLine(c.ValidDays)}
+	v := &viewTopup{CreditCents: c.CreditCents, CreditValidDays: c.ValidDays, Validity: domain.CreditValidityLine(c.ValidDays)}
+	if grant != nil {
+		v.Validity = domain.CreditExpiryLine(grant.expiresAt, now, domain.LoadLocationOrUTC(inv.BillingTimezone))
+	}
+	return v
+}
+
+// paidTopupGrant reads the grant of a paid top-up, whose credit lasts as long
+// as the grant does: its line is only the offer. nil for any other invoice.
+func (h *Handler) paidTopupGrant(ctx context.Context, inv domain.Invoice) (*paidGrant, error) {
+	if !inv.IsPaidTopup() {
+		return nil, nil
+	}
+	_, expires, found, err := h.topupGrants.TopupGrant(ctx, inv.TenantID, inv.ID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &paidGrant{expiresAt: expires}, nil
 }
 
 type viewLineItem struct {
@@ -460,6 +497,12 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	grant, err := h.paidTopupGrant(r.Context(), inv)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "hostedinvoice: read the top-up's grant", "invoice_id", inv.ID, "error", err)
+		respond.InternalError(w, r)
+		return
+	}
 	belowMinimum := inv.BelowStripeMinimum()
 	respond.JSON(w, r, http.StatusOK, HostedInvoicePayload{
 		Invoice:              toViewInvoice(inv),
@@ -468,7 +511,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		Branding:             branding,
 		CreditNotes:          toViewCreditNotes(notes),
 		PayEnabled:           owed && online && !belowMinimum,
-		Topup:                toViewTopup(inv, items),
+		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
 		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum),
 		// resolveToken pinned the row's livemode onto the request ctx.
 		Livemode: live,

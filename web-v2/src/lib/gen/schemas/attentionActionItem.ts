@@ -23,4 +23,10 @@ export interface AttentionActionItem {
      * instead. Absent when there is none.
      */
   label?: string;
+  /**
+     * What the action acts on when the invoice alone does not say: the
+     * dispute's id (`hc_dsp_…`) for `record_dispute_loss`, the refund's
+     * Stripe id (`re_…`) for `record_stripe_refund`. Absent otherwise.
+     */
+  target_id?: string;
 }

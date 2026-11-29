@@ -25,8 +25,8 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { collectionPausedNow, finalizeConfirmLines, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
-import { creditLastsText, hasDocument, invoiceLabel, isUnpaidTopup, issueDates, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
+import { collectionPausedNow, finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
+import { creditLastsText, hasDocument, invoiceLabel, isUnpaidTopup, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { useNowResolver } from '@/hooks/useNow'
@@ -961,7 +961,11 @@ export default function InvoiceDetailPage() {
               <div className="min-w-0 px-6 py-4 md:flex-1">
                 <p className="text-sm text-muted-foreground">Credit</p>
                 <p className="mt-1 text-sm font-medium tabular-nums text-foreground">{formatCents(credit.creditCents, invoice.currency)}</p>
-                <p className="text-xs text-muted-foreground">{creditLastsText(credit.validDays)}</p>
+                <p className="text-xs text-muted-foreground">
+                  {invoiceData?.credit_grant
+                    ? paidCreditLastsText(invoiceData.credit_grant.expires_at ?? null, invoice.billing_timezone, now)
+                    : creditLastsText(credit.validDays)}
+                </p>
               </div>
             ) : (
               <div className="min-w-0 px-6 py-4 md:flex-1">
@@ -1098,7 +1102,7 @@ export default function InvoiceDetailPage() {
               invoice={invoice}
               refunds={flaggedRefunds}
               creditNotes={allCreditNotes}
-              primary={(invoice.attention?.actions?.length ?? 0) === 0}
+              primary={genericActions(invoice.attention?.actions).length === 0}
               onChanged={invalidateAll}
             />
           ) : undefined}

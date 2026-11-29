@@ -386,7 +386,7 @@ func TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue(t *testing.T) {
 // live in none, and the sweep lists it.
 //
 // Fails before the fix: all three treated expires_at itself as expired.
-// Mutations: put `expires_at > $3` back in ReadTopupGrantAndBalance, or
+// Mutations: put `expires_at > $3` back in commitGrantStateSQL, or
 // `expires_at <= $3` back in GetSpendableBalance.
 func TestLivenessAtTheExpiryInstant_DrainSpendableExposureAgree(t *testing.T) {
 	db, ctx, tenantID, cust, store, svc, invoiceStore := expirySetup(t, "expiry_boundary_agree")
@@ -408,7 +408,12 @@ func TestLivenessAtTheExpiryInstant_DrainSpendableExposureAgree(t *testing.T) {
 	}
 	drawable := func(at time.Time) int64 {
 		t.Helper()
-		g, _, found, err := svc.TopupGrantAndBalance(ctx, tenantID, fundingID, at)
+		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer postgres.Rollback(tx)
+		g, _, found, err := svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, fundingID, at)
 		if err != nil || !found {
 			t.Fatalf("top-up grant at %v: found %v, %v", at, found, err)
 		}

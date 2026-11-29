@@ -315,10 +315,11 @@ func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, te
 	return topupGrant(st), spendable[st.Currency], true, nil
 }
 
-// TopupGrantAndBalance is LockTopupGrantAndBalanceTx read with no lock, for
-// display (PostgresStore.ReadTopupGrantAndBalance).
-func (s *Service) TopupGrantAndBalance(ctx context.Context, tenantID, invoiceID string, at time.Time) (TopupGrant, int64, bool, error) {
-	st, spendable, found, err := s.store.ReadTopupGrantAndBalance(ctx, tenantID, invoiceID, at)
+// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with no
+// lock, for display and the refund's preview
+// (PostgresStore.ReadTopupGrantAndBalanceTx).
+func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (TopupGrant, int64, bool, error) {
+	st, spendable, found, err := s.store.ReadTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
 		return TopupGrant{}, 0, found, err
 	}

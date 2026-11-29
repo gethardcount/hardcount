@@ -196,6 +196,7 @@ func newTestHandler(fi InvoiceResolver, fc CustomerGetter, fs SettingsGetter, st
 		Customers:   fc,
 		Settings:    fs,
 		CreditNotes: fakeCreditNotes{},
+		TopupGrants: fixedGrant{},
 		Stripe:      stripe,
 		BaseURL:     "https://app.hardcount.dev",
 	})

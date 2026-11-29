@@ -251,8 +251,8 @@ func (a *creditGrantAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx 
 	return creditnote.TopupGrant(g), spendable, found, err
 }
 
-func (a *creditGrantAdapter) TopupGrantAndBalance(ctx context.Context, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.TopupGrantAndBalance(ctx, tenantID, invoiceID, at)
+func (a *creditGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(g), spendable, found, err
 }
 

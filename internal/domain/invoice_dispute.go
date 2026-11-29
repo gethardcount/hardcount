@@ -45,6 +45,12 @@ func (s DisputeStatus) Closed() bool {
 	return s.stage() == disputeStageClosed
 }
 
+// OpenChargebackStatuses are the statuses of a chargeback the bank holds:
+// not an inquiry, not closed, an appeal included.
+func OpenChargebackStatuses() []DisputeStatus {
+	return []DisputeStatus{DisputeNeedsResponse, DisputeUnderReview, DisputeAppealNeedsResponse, DisputeAppealUnderReview}
+}
+
 // Inquiry reports whether s is an inquiry, not a chargeback: the card
 // network asks about the payment, and no money has left yet.
 func (s DisputeStatus) Inquiry() bool {

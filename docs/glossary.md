@@ -239,10 +239,14 @@ follows.
   was due, the extra part gives back credit that the invoice used. On a
   paid one,
   its total is split between a refund to the card, credit to the
-  customer's balance, and money returned outside Hardcount (out of band). Its
+  customer's balance, and money returned another way (out of band). Its
   status is draft, issued or voided; only a draft can be voided.
   [More](concepts/invoices.md#credit-notes), and
   [the decision](adr/038-credit-note-three-channel-allocation.md)
+- **returned another way**: Money paid back to the customer outside Stripe:
+  cash, a bank transfer, or the customer's bank reversing a payment in a lost
+  dispute. A credit note records it as `out_of_band_amount_cents`; nothing
+  goes to the card.
 - **recorded from Stripe**: A credit note whose card refund is a refund made
   in Stripe outside Hardcount, for example in the Stripe dashboard
   (`recorded_from_stripe`). Hardcount writes it from the refund's Stripe

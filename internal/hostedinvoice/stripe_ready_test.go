@@ -34,7 +34,7 @@ func readyHandler(t *testing.T, token string, ready bool, mutate func(*domain.In
 	}
 	stripe := &fakeCheckout{}
 	h := New(Deps{
-		Invoices: fi, Customers: fc, Settings: fs, CreditNotes: fakeCreditNotes{},
+		Invoices: fi, Customers: fc, Settings: fs, CreditNotes: fakeCreditNotes{}, TopupGrants: fixedGrant{},
 		Stripe: stripe, StripeReady: &fakeReady{ready: ready}, BaseURL: "https://app.hardcount.dev",
 	})
 	return h, stripe, fi

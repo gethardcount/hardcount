@@ -38,14 +38,18 @@ type outsideRig struct {
 	n        int
 }
 
-// switchableUnbilled is billing's unbilled usage, which can fail on demand.
-type switchableUnbilled struct{ fail atomic.Bool }
+// switchableUnbilled is billing's unbilled usage in USD, which can fail on
+// demand.
+type switchableUnbilled struct {
+	fail atomic.Bool
+	usd  atomic.Int64
+}
 
 func (u *switchableUnbilled) UnbilledUsage(context.Context, string, string) (map[string]int64, error) {
 	if u.fail.Load() {
 		return nil, errors.New("live balance: one subscription could not be rated")
 	}
-	return map[string]int64{}, nil
+	return map[string]int64{"USD": u.usd.Load()}, nil
 }
 
 func newOutsideRig(t *testing.T, name string) *outsideRig {
@@ -538,6 +542,49 @@ func TestTopupLostDispute_UnbilledReadFails(t *testing.T) {
 	}
 	if _, err := r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, inv.ID, d.ID); !errors.Is(err, errs.ErrInvalidState) {
 		t.Errorf("a second record-loss: %v, want 409", err)
+	}
+}
+
+// TestTopupLostDispute_WonLater: when Stripe records a top-up's lost dispute
+// as won later, the invoice keeps an Info notice if the loss had its credit
+// note, which stands, so the operator sells the credit again. A loss that
+// never got its note leaves nothing to do, and no notice.
+func TestTopupLostDispute_WonLater(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		withNote bool
+	}{
+		{"with its credit note", true},
+		{"without a credit note", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newOutsideRig(t, "Outside Loss Won "+tc.name)
+			r.h.invSvc.SetTopupCreditReader(r.svc)
+			inv, pi := r.topup(t, 9000, 10000, 0)
+			r.unbilled.fail.Store(!tc.withNote)
+			if d := r.dispute(t, "du_won_later", pi, domain.DisputeLost, 9000, "usd"); (d.CreditNoteID != "") != tc.withNote {
+				t.Fatalf("lost dispute's note %q, want one: %v", d.CreditNoteID, tc.withNote)
+			}
+			r.unbilled.fail.Store(false)
+			r.dispute(t, "du_won_later", pi, domain.DisputeWon, 9000, "usd")
+
+			got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			att := got.Attention
+			if !tc.withNote {
+				if att != nil {
+					t.Errorf("notice = %+v, want none", att)
+				}
+				return
+			}
+			want := "Stripe recorded this top-up's lost dispute as won, so the money is back in your Stripe balance.\n" +
+				"The credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
+			if att == nil || att.Severity != domain.AttentionSeverityInfo || att.Reason != domain.AttentionReasonDisputeWonAfterLoss || att.Message != want {
+				t.Errorf("notice = %+v, want an Info dispute_won_after_loss saying %q", att, want)
+			}
+		})
 	}
 }
 

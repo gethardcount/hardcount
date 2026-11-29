@@ -2,7 +2,8 @@
 // (it used to show "HARDCOUNT" / "Your Company" and "Issued Oct 16" on a draft).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { creditLastsText, hasDocument, issueDates, sellerBlock, sellerMissing, showsActivity, topupCredit } from '../src/lib/invoiceDocument.ts'
+import { creditLastsText, hasDocument, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit } from '../src/lib/invoiceDocument.ts'
+import type { EffectiveNow } from '../src/lib/effectiveNow.ts'
 
 const fmt = (iso: string) => iso.slice(0, 10)
 
@@ -78,4 +79,13 @@ test("a top-up's page says the credit it sells and how long it lasts", () => {
   assert.equal(creditLastsText(null), 'Never expires')
   assert.equal(creditLastsText(1), 'Lasts 1 day after payment')
   assert.equal(creditLastsText(365), 'Lasts 365 days after payment')
+})
+
+// A paid top-up's credit is its grant: a top-up from before credit_valid_days
+// has no validity on its line, and its grant may expire all the same.
+test("a paid top-up's credit lasts as long as its grant", () => {
+  const now = Date.parse('2026-11-29T12:00:00Z') as EffectiveNow
+  assert.equal(paidCreditLastsText('2027-03-01T00:00:00Z', 'UTC', now), 'Expires Mar 1, 2027')
+  assert.equal(paidCreditLastsText('2026-03-01T00:00:00Z', 'UTC', now), 'Expired Mar 1, 2026')
+  assert.equal(paidCreditLastsText(null, 'UTC', now), 'Never expires')
 })

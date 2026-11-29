@@ -24,7 +24,7 @@ type failingGranterTx struct{}
 func (failingGranterTx) GrantForCreditNoteTx(context.Context, *sql.Tx, string, string, creditnote.CreditGrantInput) error {
 	return errors.New("injected in-tx grant failure")
 }
-func (failingGranterTx) TopupGrantAndBalance(context.Context, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
+func (failingGranterTx) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	return creditnote.TopupGrant{}, 0, false, nil
 }
 func (failingGranterTx) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
@@ -128,7 +128,7 @@ type okGranterTx struct{}
 func (okGranterTx) GrantForCreditNoteTx(context.Context, *sql.Tx, string, string, creditnote.CreditGrantInput) error {
 	return nil
 }
-func (okGranterTx) TopupGrantAndBalance(context.Context, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
+func (okGranterTx) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	return creditnote.TopupGrant{}, 0, false, nil
 }
 func (okGranterTx) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {

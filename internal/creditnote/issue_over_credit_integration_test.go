@@ -29,7 +29,7 @@ func (g ledgerGranter) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 	_, err := g.svc.GrantForCreditNoteTx(ctx, tx, tenantID, cnID, g.in(i))
 	return err
 }
-func (g ledgerGranter) TopupGrantAndBalance(context.Context, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
+func (g ledgerGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	panic("commit relief is not exercised by these tests")
 }
 func (g ledgerGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {

@@ -57,9 +57,9 @@ type CreditNote struct {
 	// out-of-band money is the bank's, and the customer's documents say so.
 	ReturnedByBank bool `json:"-"`
 	// ReturnedAnotherWayAt is when the operator marked the note's failed card
-	// refund as paid back outside Stripe, which moved it to out_of_band. Nil
-	// on every other note.
-	ReturnedAnotherWayAt *time.Time   `json:"-"`
+	// refund as returned another way, which moved it to out_of_band. Nil on
+	// every other note.
+	ReturnedAnotherWayAt *time.Time   `json:"returned_another_way_at,omitempty"`
 	Currency             string       `json:"currency"`
 	IssuedAt             *time.Time   `json:"issued_at,omitempty"`
 	VoidedAt             *time.Time   `json:"voided_at,omitempty"`
@@ -144,4 +144,48 @@ type CreditNoteLineItem struct {
 	UnitAmountCents   int64     `json:"unit_amount_cents"`
 	AmountCents       int64     `json:"amount_cents"`
 	CreatedAt         time.Time `json:"created_at"`
+}
+
+// TopupRefundAsk is how much unused credit a refund of a paid top-up takes
+// back, in commit relief's words: all of it (RetireAll), or RetireCents.
+type TopupRefundAsk struct {
+	RetireAll   bool
+	RetireCents int64
+}
+
+// TopupRefundPreview is what refunding a paid top-up's unused credit would
+// do (GET /v1/invoices/{id}/unused-credit), worked out by relief's own steps.
+type TopupRefundPreview struct {
+	Currency string `json:"currency"`
+	// UnusedCreditCents is the credit the customer can still spend from the
+	// top-up: what is left of its grant, less the usage not invoiced yet.
+	UnusedCreditCents int64 `json:"unused_credit_cents"`
+	// RefundCents is the cash for all the unused credit, or for the credit
+	// asked for, at the price paid.
+	RefundCents int64 `json:"refund_cents"`
+	// TakesAll is true when that refund returns the last of the payment, so
+	// it takes all the unused credit.
+	TakesAll bool `json:"takes_all"`
+	// RoomCents is what the payment's documents still allow to return.
+	RoomCents int64 `json:"room_cents"`
+	// CardCents is what the card can still take; 0 without a card payment
+	// or after a lost dispute.
+	CardCents  int64 `json:"card_cents"`
+	PaidByCard bool  `json:"paid_by_card"`
+	// RefundAmountCents and OutOfBandAmountCents split RefundCents as relief
+	// is then sent it: the smaller of the refund and CardCents to the card,
+	// the rest returned another way.
+	RefundAmountCents    int64 `json:"refund_amount_cents"`
+	OutOfBandAmountCents int64 `json:"out_of_band_amount_cents"`
+	// AlreadyReturnedCents is what earlier notes and refunds made in Stripe
+	// that no note holds already returned on the payment.
+	AlreadyReturnedCents int64 `json:"already_returned_cents"`
+	// Refused is set when relief would refuse, with its code and sentence.
+	Refused *PreviewRefusal `json:"refused,omitempty"`
+}
+
+// PreviewRefusal is a refusal a preview reports instead of answering it.
+type PreviewRefusal struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }

@@ -78,6 +78,11 @@
  *   Stripe took, the date to respond by and the unused credit. Pause
  *   the customer's key at your gateway while it is open. It clears
  *   when the dispute closes.
+ * - `dispute_won_after_loss`: Stripe recorded a top-up's lost dispute
+ *   as won after Hardcount wrote the loss's credit note. Info: the money
+ *   is back in your Stripe balance and the credit note stands, so sell
+ *   the credit again as a top-up and record its payment as paid outside
+ *   Hardcount.
  * - `refunded_in_stripe`: a refund of the invoice's payment was made
  *   in Stripe outside Hardcount, and Hardcount did not record it as a
  *   credit note: the invoice was not paid yet, the currency differs,
@@ -124,6 +129,7 @@ export const AttentionReason = {
   collection_paused: 'collection_paused',
   dispute_lost: 'dispute_lost',
   dispute_open: 'dispute_open',
+  dispute_won_after_loss: 'dispute_won_after_loss',
   refunded_in_stripe: 'refunded_in_stripe',
   amount_below_minimum: 'amount_below_minimum',
 } as const;

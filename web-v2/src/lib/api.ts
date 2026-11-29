@@ -778,6 +778,7 @@ export type AttentionReason =
   | 'collection_paused'
   | 'dispute_lost'
   | 'dispute_open'
+  | 'dispute_won_after_loss'
   | 'refunded_in_stripe'
   | 'amount_below_minimum'
 
@@ -795,10 +796,13 @@ export type AttentionAction =
   | 'update_payment_method'
   | 'connect_tax_provider'
   | 'void_invoice'
+  | 'record_dispute_loss'
+  | 'record_stripe_refund'
 
 export interface AttentionActionItem {
   code: AttentionAction
   label?: string
+  target_id?: string
 }
 
 

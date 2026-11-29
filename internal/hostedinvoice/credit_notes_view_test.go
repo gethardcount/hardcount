@@ -25,7 +25,7 @@ func viewWithNotes(t *testing.T, lister CreditNoteLister) *httptest.ResponseReco
 	fi, fc, fs := newFakeInvoices(), newFakeCustomers(), newFakeSettings()
 	token := "hc_pinv_cn_view"
 	seedFinalized(t, fi, fc, fs, token)
-	h := New(Deps{Invoices: fi, Customers: fc, Settings: fs, CreditNotes: lister, Stripe: &fakeCheckout{}, BaseURL: "https://app.hardcount.dev"})
+	h := New(Deps{Invoices: fi, Customers: fc, Settings: fs, CreditNotes: lister, TopupGrants: fixedGrant{}, Stripe: &fakeCheckout{}, BaseURL: "https://app.hardcount.dev"})
 	w := httptest.NewRecorder()
 	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token, nil))
 	return w

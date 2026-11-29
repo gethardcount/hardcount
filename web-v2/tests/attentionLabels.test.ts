@@ -18,6 +18,7 @@ test('a refund made in Stripe that is not recorded has a label', () => {
 test('the dispute notices have labels', () => {
   assert.equal(attentionReasonLabel('dispute_open', 'payment.dispute_open'), 'Payment disputed')
   assert.equal(attentionReasonLabel('dispute_lost', 'payment.dispute_lost'), 'Dispute lost')
+  assert.equal(attentionReasonLabel('dispute_won_after_loss', 'payment.dispute_won_after_loss'), 'Dispute won after loss')
 })
 
 test('a charge being confirmed has a label', () => {

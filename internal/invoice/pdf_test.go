@@ -668,7 +668,7 @@ func TestCNChannelDescription_RefundStateAnnotated(t *testing.T) {
 				t.Errorf("channel line = %q asserts an unannotated card settlement", got)
 			}
 			// The settled legs render regardless of the card leg's state.
-			if !strings.Contains(got, "$20.00 to credit") || !strings.Contains(got, "$5.00 out of band") {
+			if !strings.Contains(got, "$20.00 to credit") || !strings.Contains(got, "$5.00 returned another way") {
 				t.Errorf("channel line = %q lost a settled channel", got)
 			}
 		})
