@@ -12,6 +12,7 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { LimitParameter } from './limitParameter';
+import type { ListInvoicesAttention } from './listInvoicesAttention';
 import type { ListInvoicesDir } from './listInvoicesDir';
 import type { ListInvoicesPaymentStatus } from './listInvoicesPaymentStatus';
 import type { ListInvoicesSort } from './listInvoicesSort';
@@ -64,6 +65,19 @@ to?: string;
  * no filter. The dashboard's Past due view uses it.
  */
 overdue?: boolean;
+/**
+ * Keeps only the invoices that need one kind of action; with
+ * `limit=1`, `total` counts them. Another value is a 422.
+ * `dispute_open`: a paid top-up whose own payment the customer's
+ * bank holds in a chargeback, an appeal included (not an inquiry).
+ * `outside_return_unrecorded`: a paid top-up with money returned
+ * outside Hardcount whose credit note is not written yet, so the
+ * customer can still spend its credit: a refund made in Stripe
+ * flagged `credit_note_not_written`, or a lost dispute that
+ * `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` can
+ * still record.
+ */
+attention?: ListInvoicesAttention;
 /**
  * Comma-separated invoice IDs to fetch exactly.
  */

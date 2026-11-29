@@ -231,7 +231,7 @@ func cnChannelDescription(cn CreditNoteInfo, symbol string) string {
 		channels = append(channels, formatCentsIn(symbol, cn.CreditAmountCents)+" to credit")
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		channels = append(channels, formatCentsIn(symbol, cn.OutOfBandAmountCents)+" out of band")
+		channels = append(channels, formatCentsIn(symbol, cn.OutOfBandAmountCents)+" returned another way")
 	}
 	return strings.Join(channels, " | ")
 }

@@ -55,7 +55,7 @@ export function creditNoteBackText(cn: HostedCreditNote, money: (cents: number) 
   const parts: string[] = []
   if (cn.refunded_cents) parts.push(`${money(cn.refunded_cents)} refunded to your card`)
   if (cn.credited_cents) parts.push(`${money(cn.credited_cents)} added to your account credit`)
-  if (cn.settled_outside_cents) parts.push(`${money(cn.settled_outside_cents)} settled with you directly`)
+  if (cn.settled_outside_cents) parts.push(`${money(cn.settled_outside_cents)} returned to you another way`)
   if (cn.returned_by_bank_cents) parts.push(`${money(cn.returned_by_bank_cents)} returned to you by your bank in a dispute`)
   return parts.join(' · ')
 }

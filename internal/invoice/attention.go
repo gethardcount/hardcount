@@ -182,6 +182,11 @@ type attentionContext struct {
 	OpenChargeback    *domain.InvoiceDispute
 	UnusedCreditCents *int64
 
+	// WonAfterLoss is a top-up's lost dispute whose credit note was written
+	// and which Stripe later recorded as won; nil when there is none, or the
+	// invoice has a lost or open dispute.
+	WonAfterLoss *domain.InvoiceDispute
+
 	// Location is the zone a date in a notice is shown in, the invoice's
 	// display zone. decorateInvoice always sets it (invoiceDisplayLocCached
 	// never returns nil).
@@ -281,6 +286,8 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyOpenChargeback(inv, *open, atc)
 	case refund != nil:
 		return classifyRefundedInStripe(inv, *refund)
+	case atc.WonAfterLoss != nil:
+		return classifyDisputeWonAfterLoss(inv, *atc.WonAfterLoss)
 	}
 	// A BAD-DEBT RECOVERY charge in flight pierces the early-return, for the
 	// same reason the anomaly does: the state lives only on a row the return
@@ -1154,7 +1161,7 @@ func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attent
 		Message: "The customer's bank took back " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) +
 			" after a lost dispute, so record it with a credit note or write it off in your books.",
 		Detail: detail + " Hardcount leaves the invoice paid and moves no money." +
-			" To record the loss, issue a credit note with the amount as money returned outside Hardcount, not as a card refund: the bank already returned it.",
+			" To record the loss, issue a credit note with the amount as returned another way (out_of_band_amount_cents), not as a card refund: the bank already returned it.",
 		DocURL: docURL("dispute-lost"),
 		Since:  &since,
 	}
@@ -1219,8 +1226,8 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		if atc.LossRoomCents != nil {
 			att.Message += twice(d.AmountCents - *atc.LossRoomCents)
 		}
-		att.Detail = detail + " Hardcount could not read the customer's credit when the loss arrived. To record it: POST /v1/invoices/" + inv.ID +
-			"/disputes/" + d.ID + "/record-loss. It writes one credit note for the money the bank returned and takes back the unused credit it paid for."
+		att.Detail = detail + " Hardcount could not read the customer's credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordDisputeLoss, TargetID: d.ID}}
 	}
 	return att
 }
@@ -1231,10 +1238,37 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 // refusal say it.
 const takeBackAnotherCurrency = "To take back the credit this payment bought, send commit relief with its money as out_of_band_amount_cents, since the bank returned it."
 
-// lateDisputeWin is what the operator does when Stripe records a lost dispute
-// as won later: the money came back to the account, and the loss's credit
-// note stands.
-const lateDisputeWin = "If Stripe later records the dispute as won, the credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
+// resellAfterWin is what the operator does when Stripe records a lost
+// dispute as won later: the money came back to the account, and the loss's
+// credit note stands. The lost notice says it ahead (lateDisputeWin), and
+// the won-after-loss notice when it happens.
+const resellAfterWin = "the credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
+
+const lateDisputeWin = "If Stripe later records the dispute as won, " + resellAfterWin
+
+// classifyDisputeWonAfterLoss is the notice on a top-up whose lost dispute
+// Stripe later recorded as won, after Hardcount wrote the loss's credit note.
+// Info: nothing is wrong, and the note is not undone; the operator sells the
+// credit again if the customer should have it. It stays for good, shown
+// whenever no other notice outranks it: the note keeps recording money the
+// bank gave back, so whoever reads the invoice later needs the reason, and an
+// Info notice asks nothing of the operator.
+func classifyDisputeWonAfterLoss(inv domain.Invoice, d domain.InvoiceDispute) *domain.Attention {
+	since := inv.UpdatedAt
+	if d.ClosedAt != nil {
+		since = *d.ClosedAt
+	}
+	return &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonDisputeWonAfterLoss,
+		Code:     "payment.dispute_won_after_loss",
+		Message: "Stripe recorded this top-up's lost dispute as won, so the money is back in your Stripe balance.\n" +
+			strings.ToUpper(resellAfterWin[:1]) + resellAfterWin[1:],
+		Detail: "Stripe dispute " + d.StripeDisputeID + " closed as won after it was lost.",
+		DocURL: docURL("dispute-lost"),
+		Since:  &since,
+	}
+}
 
 // classifyOpenChargeback reports a chargeback open on a top-up's own payment
 // (an appeal included): Stripe took the money, and the credit it bought can
@@ -1315,6 +1349,23 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 	detail := "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". " +
 		"To record it: POST /v1/credit-notes with stripe_refund_id and refund_amount_cents set to the refund's amount; Hardcount calls nothing at Stripe for it. " +
 		"To dismiss it: POST /v1/invoices/" + inv.ID + "/stripe-refunds/" + r.StripeRefundID + "/dismiss with a note."
+	if r.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
+		// The notice's action records it.
+		detail = "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". " +
+			"Record it as a credit note to take back the credit this refund paid for. The customer can spend it until then."
+	}
+	// The refunds the server would record carry the action that records
+	// them, naming the refund, so the dashboard needs no second read. The
+	// others are refused by the record's checks.
+	var actions []domain.AttentionActionItem
+	switch r.ReviewReason {
+	case domain.StripeRefundReviewSeenLate, domain.StripeRefundReviewCreditNoteRefundFailed, domain.StripeRefundReviewCreditNoteNotWritten:
+		actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordStripeRefund, TargetID: r.StripeRefundID}}
+	case domain.StripeRefundReviewInvoiceNotPaid:
+		if inv.Status == domain.InvoicePaid && inv.PaymentStatus == domain.PaymentSucceeded {
+			actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordStripeRefund, TargetID: r.StripeRefundID}}
+		}
+	}
 	if r.ReviewReason == domain.StripeRefundReviewCreditNoteRefundFailed {
 		detail += " To attach it to the credit note whose refund failed: POST /v1/credit-notes/{id}/attach-stripe-refund with stripe_refund_id; the amounts must match."
 	}
@@ -1328,6 +1379,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		Code:     "payment.refunded_in_stripe." + string(r.ReviewReason),
 		Message:  "A refund of " + amount + " was made in Stripe and not recorded here: " + why + ". " + record,
 		Detail:   detail,
+		Actions:  actions,
 		DocURL:   docURL("refunded-in-stripe"),
 		Since:    &since,
 	}

@@ -474,7 +474,7 @@ func (f *fakeCreditGranter) GrantForCreditNoteTx(_ context.Context, _ *sql.Tx, _
 }
 
 // Relief is proven on real Postgres; the unit double holds no commit grant.
-func (f *fakeCreditGranter) TopupGrantAndBalance(context.Context, string, string, time.Time) (TopupGrant, int64, bool, error) {
+func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
 	return TopupGrant{}, 0, false, nil
 }
 func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {

@@ -31,7 +31,7 @@ export type CreateCreditNoteBody = {
   refund_amount_cents?: number;
   /** Part of the total added to the customer's credit balance, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief. */
   credit_amount_cents?: number;
-  /** Part of the total paid back outside Hardcount, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief. */
+  /** Part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief. */
   out_of_band_amount_cents?: number;
   /**
      * Older single-channel form. On a paid invoice whose three
@@ -69,7 +69,7 @@ export type CreateCreditNoteBody = {
      * relief's split goes in here, not at the top level: a top-level
      * `refund_amount_cents`, `out_of_band_amount_cents` or
      * `refund_type` is a 422. Example, all the unused credit
-     * refunded outside Stripe:
+     * returned another way (outside Stripe):
      * `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
      */
   commit_relief?: CreateCreditNoteBodyCommitRelief;

@@ -106,6 +106,7 @@ import type {
   GetEmailSettings200,
   GetHealth200,
   GetInvitation200,
+  GetInvoiceUnusedCreditParams,
   GetPublicCostDashboard200,
   GetSubscriptionTimeline200,
   GetWebhookEndpointStats200,
@@ -234,6 +235,7 @@ import type {
   SwitchSessionModeBody,
   TenantSettings,
   TenantSettingsInput,
+  TopupRefundPreview,
   UnauthorizedResponse,
   UpdateCustomerBody,
   UpdateMeterBody,
@@ -3036,8 +3038,8 @@ export const getCreateCreditNoteUrl = () => {
  *   most the amount due plus the customer credit applied.
  * - On a paid invoice, split the note's total across
  *   `refund_amount_cents` (back to the card), `credit_amount_cents` (to
- *   the customer's credit balance) and `out_of_band_amount_cents` (paid
- *   back outside Hardcount). The three must add up to the total. With
+ *   the customer's credit balance) and `out_of_band_amount_cents`
+ *   (returned another way, outside Stripe). The three must add up to the total. With
  *   all three 0, the whole note goes to the credit balance, or to the
  *   channel `refund_type` names. The refund part can be at most what
  *   was paid by card less the refunds on earlier notes.
@@ -8395,7 +8397,9 @@ export const getGetInvoiceUrl = (id: string,) => {
 
 /**
  * Returns the invoice and its lines as two keys, `invoice` and
- * `line_items`. The invoice carries its `attention`, if any.
+ * `line_items`, and on a paid top-up a third, `credit_grant`: the
+ * credit its payment granted and when that credit expires. The
+ * invoice carries its `attention`, if any.
  * @summary Get an invoice with its line items
  */
 export const getInvoice = async (id: string, options?: RequestInit): Promise<InvoiceWithLineItems> => {
@@ -9540,6 +9544,133 @@ export function useGetInvoicePaymentTimeline<TData = Awaited<ReturnType<typeof g
 
 
 
+export const getGetInvoiceUnusedCreditUrl = (id: string,
+    params?: GetInvoiceUnusedCreditParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/invoices/${id}/unused-credit?${stringifiedParams}` : `/v1/invoices/${id}/unused-credit`
+}
+
+/**
+ * Says what refunding a paid top-up's unused credit with commit relief
+ * (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
+ * it, or `credit_cents` of it. Hardcount works it out with relief's own
+ * steps and writes nothing. It states the split to send:
+ * `refund_amount_cents` to the card and `out_of_band_amount_cents`
+ * returned another way (outside Stripe). Call relief with those two
+ * amounts in `commit_relief`, and `retire_all` (or `retire_cents` set to
+ * `credit_cents`). When relief would refuse, `refused` carries relief's
+ * code and sentence, and the figures are what was worked out before the
+ * refusal. The credit can change before the refund runs; the refund
+ * checks again.
+ * @summary Preview refunding a top-up's unused credit
+ */
+export const getInvoiceUnusedCredit = async (id: string,
+    params?: GetInvoiceUnusedCreditParams, options?: RequestInit): Promise<TopupRefundPreview> => {
+
+  return orvalClient<TopupRefundPreview>(getGetInvoiceUnusedCreditUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetInvoiceUnusedCreditQueryKey = (id: string,
+    params?: GetInvoiceUnusedCreditParams,) => {
+    return [
+    `/v1/invoices/${id}/unused-credit`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetInvoiceUnusedCreditQueryOptions = <TData = Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(id: string,
+    params?: GetInvoiceUnusedCreditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetInvoiceUnusedCreditQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>> = () => getInvoiceUnusedCredit(id,params, requestOptions);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetInvoiceUnusedCreditQueryResult = NonNullable<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>>
+export type GetInvoiceUnusedCreditQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
+
+
+export function useGetInvoiceUnusedCredit<TData = Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
+ id: string,
+    params: undefined |  GetInvoiceUnusedCreditParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInvoiceUnusedCredit>>,
+          TError,
+          Awaited<ReturnType<typeof getInvoiceUnusedCredit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetInvoiceUnusedCredit<TData = Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
+ id: string,
+    params?: GetInvoiceUnusedCreditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInvoiceUnusedCredit>>,
+          TError,
+          Awaited<ReturnType<typeof getInvoiceUnusedCredit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetInvoiceUnusedCredit<TData = Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
+ id: string,
+    params?: GetInvoiceUnusedCreditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Preview refunding a top-up's unused credit
+ */
+
+export function useGetInvoiceUnusedCredit<TData = Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
+ id: string,
+    params?: GetInvoiceUnusedCreditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvoiceUnusedCredit>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetInvoiceUnusedCreditQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getListInvoiceDisputesUrl = (id: string,
     params?: ListInvoiceDisputesParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -9678,8 +9809,8 @@ export const getRecordInvoiceDisputeLossUrl = (id: string,
  * payment, when Hardcount could not write it as the loss arrived (it
  * could not read the customer's usage not invoiced yet). The note is
  * for the money the customer's bank returned, no more than the
- * payment's credit notes still allow, recorded as returned out of band
- * (not a card refund, not emailed), and it takes back the unused credit
+ * payment's credit notes still allow, recorded as returned another way
+ * (outside Stripe: not a card refund, not emailed), and it takes back the unused credit
  * that money paid for. It is the same step Hardcount runs on a loss,
  * once per dispute. No request body. A dispute not on the invoice is a
  * 404 before any other answer.

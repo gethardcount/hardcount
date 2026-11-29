@@ -1781,7 +1781,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -1794,7 +1794,7 @@
     },
     "text": [
       "Credit note issued · $3.00",
-      "meta: CN-000012 · Billing error · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -1843,7 +1843,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -1857,7 +1857,7 @@
     "text": [
       "Credit note issued · $18.00",
       "problem: Card refund failed.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 returned another way · by alice@example.com",
       "tone: failure"
     ]
   },
@@ -1905,7 +1905,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -1918,7 +1918,7 @@
     },
     "text": [
       "Credit note issued · $8.00",
-      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -1978,7 +1978,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -1992,7 +1992,7 @@
     "text": [
       "Credit note issued · $23.00",
       "problem: Card refund failed.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: failure"
     ]
   },
@@ -2233,7 +2233,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2246,7 +2246,7 @@
     },
     "text": [
       "Credit note issued · $3.00",
-      "meta: CN-000012 · Billing error · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -2295,7 +2295,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2309,7 +2309,7 @@
     "text": [
       "Credit note issued · $18.00",
       "problem: No refund was sent to the payment provider.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },
@@ -2357,7 +2357,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2370,7 +2370,7 @@
     },
     "text": [
       "Credit note issued · $8.00",
-      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -2430,7 +2430,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2444,7 +2444,7 @@
     "text": [
       "Credit note issued · $23.00",
       "problem: No refund was sent to the payment provider.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },
@@ -2685,7 +2685,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2698,7 +2698,7 @@
     },
     "text": [
       "Credit note issued · $3.00",
-      "meta: CN-000012 · Billing error · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -2747,7 +2747,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2761,7 +2761,7 @@
     "text": [
       "Credit note issued · $18.00",
       "problem: The card refund is waiting on the payment provider.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },
@@ -2809,7 +2809,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2822,7 +2822,7 @@
     },
     "text": [
       "Credit note issued · $8.00",
-      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -2882,7 +2882,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -2896,7 +2896,7 @@
     "text": [
       "Credit note issued · $23.00",
       "problem: The card refund is waiting on the payment provider.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },
@@ -3133,7 +3133,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3146,7 +3146,7 @@
     },
     "text": [
       "Credit note issued · $3.00",
-      "meta: CN-000012 · Billing error · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3194,7 +3194,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3207,7 +3207,7 @@
     },
     "text": [
       "Credit note issued · $18.00",
-      "meta: CN-000012 · Billing error · $15.00 refunded to card · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 refunded to card · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3255,7 +3255,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3268,7 +3268,7 @@
     },
     "text": [
       "Credit note issued · $8.00",
-      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3327,7 +3327,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3340,7 +3340,7 @@
     },
     "text": [
       "Credit note issued · $23.00",
-      "meta: CN-000012 · Billing error · $15.00 refunded to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 refunded to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3581,7 +3581,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3594,7 +3594,7 @@
     },
     "text": [
       "Credit note issued · $3.00",
-      "meta: CN-000012 · Billing error · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3643,7 +3643,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3657,7 +3657,7 @@
     "text": [
       "Credit note issued · $18.00",
       "problem: The payment provider did not say whether the card refund went through.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },
@@ -3705,7 +3705,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3718,7 +3718,7 @@
     },
     "text": [
       "Credit note issued · $8.00",
-      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: success"
     ]
   },
@@ -3778,7 +3778,7 @@
             }
           },
           {
-            "text": " refunded outside Hardcount"
+            "text": " returned another way"
           }
         ]
       ],
@@ -3792,7 +3792,7 @@
     "text": [
       "Credit note issued · $23.00",
       "problem: The payment provider did not say whether the card refund went through.",
-      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com",
+      "meta: CN-000012 · Billing error · $15.00 to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com",
       "tone: warning"
     ]
   },

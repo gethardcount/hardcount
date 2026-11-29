@@ -1039,9 +1039,31 @@ func (g commitGrantState) Remaining() int64 { return g.AmountCents - g.ConsumedC
 // found=false when the invoice funded no grant; the relief callers treat
 // that as corruption, since cash is about to move.
 func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error) {
+	g, found, err := findCommitGrantTx(ctx, tx, tenantID, invoiceID)
+	if err != nil || !found {
+		return commitGrantState{}, found, err
+	}
+	// The advisory lock comes before the row lock: grant-path writers
+	// serialize on it, not on row locks.
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		tenantID+":"+g.CustomerID,
+	); err != nil {
+		return commitGrantState{}, false, fmt.Errorf("acquire credit ledger lock: %w", err)
+	}
+	// Re-read under the row lock — the pre-lock snapshot is stale by
+	// construction (a concurrent drain can bump consumed_cents between
+	// the lookup and the lock).
+	if err := readCommitGrantStateTx(ctx, tx, commitGrantStateSQL+` FOR UPDATE OF g`, tenantID, at, &g); err != nil {
+		return commitGrantState{}, false, err
+	}
+	return g, true, nil
+}
+
+// findCommitGrantTx locates the commit grant invoiceID funded, with no lock.
+// At most one row: idx_credit_ledger_commit_fund_dedup.
+func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (commitGrantState, bool, error) {
 	var g commitGrantState
-	// Find the funded grant. No FOR UPDATE yet — the advisory lock comes
-	// first (grant-path writers serialize on it, not on row locks).
 	err := tx.QueryRowContext(ctx, `
 		SELECT id, customer_id, currency, amount_cents, consumed_cents, cn_retired_cents
 		FROM customer_credit_ledger
@@ -1053,33 +1075,31 @@ func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenan
 	if err != nil {
 		return commitGrantState{}, false, fmt.Errorf("find commit grant for invoice %s: %w", invoiceID, err)
 	}
+	return g, true, nil
+}
 
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+g.CustomerID,
-	); err != nil {
-		return commitGrantState{}, false, fmt.Errorf("acquire credit ledger lock: %w", err)
-	}
+// commitGrantStateSQL reads a grant's figures, its liveness at $3 and the
+// oldest issued invoice still to draw on it. LockCommitGrantTx adds the row
+// lock to its end.
+var commitGrantStateSQL = `
+		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
+		       d.*
+		FROM customer_credit_ledger g
+		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g", "$3::timestamptz") + `) d ON true
+		WHERE g.tenant_id = $1 AND g.id = $2`
 
-	// Re-read under the row lock — the pre-lock snapshot is stale by
-	// construction (a concurrent drain can bump consumed_cents between
-	// the lookup and the lock).
+// readCommitGrantStateTx runs query, commitGrantStateSQL with or without the
+// row lock at its end, for grant g, filling its figures, Live and
+// PendingDraw.
+func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, query, tenantID string, at time.Time, g *commitGrantState) error {
 	var (
 		drawNumber, drawStatus, drawTZ sql.NullString
 		drawStart, drawEnd             sql.NullTime
 		drawPaused                     sql.NullBool
 	)
-	err = tx.QueryRowContext(ctx, `
-		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
-		       d.*
-		FROM customer_credit_ledger g
-		LEFT JOIN LATERAL (`+domain.CreditDrawPendingInvoiceSQL("g", "$3::timestamptz")+`) d ON true
-		WHERE g.tenant_id = $1 AND g.id = $2
-		FOR UPDATE OF g
-	`, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
-		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ, &drawPaused)
-	if err != nil {
-		return commitGrantState{}, false, fmt.Errorf("re-read commit grant %s under lock: %w", g.GrantID, err)
+	if err := tx.QueryRowContext(ctx, query, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
+		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ, &drawPaused); err != nil {
+		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)
 	}
 	if drawStatus.Valid { // NULL only when the lateral join found no invoice
 		g.PendingDraw = &domain.PendingCreditDraw{
@@ -1087,33 +1107,23 @@ func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenan
 			PeriodStart: drawStart.Time, PeriodEnd: drawEnd.Time, Timezone: drawTZ.String, CollectionPaused: drawPaused.Bool,
 		}
 	}
-	return g, true, nil
+	return nil
 }
 
-// ReadTopupGrantAndBalance reads, with no lock, the grant the top-up
-// invoiceID funded and the customer's spendable balance in its currency, both
-// at `at` (liveness as in LockCommitGrantTx). It is a display read for the
-// open-chargeback notice, so it takes neither the customer's lock nor the
-// row lock and can be a moment stale beside a draw; every path that moves the
-// credit reads it under them. found=false when the invoice funded no grant.
-func (s *PostgresStore) ReadTopupGrantAndBalance(ctx context.Context, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
+// ReadTopupGrantAndBalanceTx reads, on tx and with no lock, the grant the
+// top-up invoiceID funded and the customer's spendable balance in its
+// currency, both at `at` (liveness and the pending draw as in
+// LockCommitGrantTx). It is a read for display and the refund's preview, so
+// it takes neither the customer's lock nor the row lock and can be a moment
+// stale beside a draw; every path that moves the credit reads it under them.
+// found=false when the invoice funded no grant.
+func (s *PostgresStore) ReadTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error) {
+	g, found, err := findCommitGrantTx(ctx, tx, tenantID, invoiceID)
+	if err != nil || !found {
+		return commitGrantState{}, 0, found, err
+	}
+	if err := readCommitGrantStateTx(ctx, tx, commitGrantStateSQL, tenantID, at, &g); err != nil {
 		return commitGrantState{}, 0, false, err
-	}
-	defer postgres.Rollback(tx)
-	var g commitGrantState
-	// At most one row: idx_credit_ledger_commit_fund_dedup.
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, customer_id, currency, amount_cents, consumed_cents, cn_retired_cents, (expires_at IS NULL OR expires_at >= $3)
-		FROM customer_credit_ledger
-		WHERE tenant_id = $1 AND source_invoice_id = $2 AND grant_kind = 'commit'
-	`, tenantID, invoiceID, at).Scan(&g.GrantID, &g.CustomerID, &g.Currency, &g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live)
-	if err == sql.ErrNoRows {
-		return commitGrantState{}, 0, false, nil
-	}
-	if err != nil {
-		return commitGrantState{}, 0, false, fmt.Errorf("read the top-up grant of invoice %s: %w", invoiceID, err)
 	}
 	spendable, err := s.GetSpendableBalanceTx(ctx, tx, tenantID, g.CustomerID, at)
 	if err != nil {

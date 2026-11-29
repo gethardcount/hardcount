@@ -46,7 +46,7 @@ func RefundParts(refundCents, creditCents, outOfBandCents int64, currency string
 		out = append(out, Segment{M(creditCents, currency), T(" to credit balance")})
 	}
 	if outOfBandCents > 0 {
-		out = append(out, Segment{M(outOfBandCents, currency), T(" refunded outside Hardcount")})
+		out = append(out, Segment{M(outOfBandCents, currency), T(" returned another way")})
 	}
 	return out
 }

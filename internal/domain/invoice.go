@@ -150,6 +150,13 @@ func (i Invoice) HasCardPayment() bool {
 	return i.StripePaymentIntentID != ""
 }
 
+// IsPaidTopup reports a top-up its payment has issued: it granted its credit
+// in that payment's transaction, and stays paid (a paid invoice is never
+// voided).
+func (i Invoice) IsPaidTopup() bool {
+	return i.BillingReason == BillingReasonTopup && i.Status == InvoicePaid
+}
+
 // CardRefundableCents is what the card that paid the invoice has left, in
 // arithmetic: what it settled, less committedCents, what has gone or may
 // still go back to it (CardRefundsSQL). It is zero when no card backs the
@@ -701,6 +708,19 @@ func CreditValidityLine(validDays *int) string {
 		return "It is valid for 1 day after payment."
 	default:
 		return fmt.Sprintf("It is valid for %d days after payment.", *validDays)
+	}
+}
+
+// CreditExpiryLine says how long a paid top-up's credit stays usable, from
+// its grant's expiry (nil: never), as of now, in the invoice's zone loc.
+func CreditExpiryLine(expiresAt *time.Time, now time.Time, loc *time.Location) string {
+	switch {
+	case expiresAt == nil:
+		return "It never expires."
+	case expiresAt.Before(now):
+		return "It expired on " + expiresAt.In(loc).Format("Jan 2, 2006") + "."
+	default:
+		return "It expires on " + expiresAt.In(loc).Format("Jan 2, 2006") + "."
 	}
 }
 

@@ -13,6 +13,7 @@
  */
 import type { Invoice } from './invoice';
 import type { InvoiceLineItem } from './invoiceLineItem';
+import type { InvoiceWithLineItemsCreditGrant } from './invoiceWithLineItemsCreditGrant';
 
 /**
  * What `GET /v1/invoices/{id}` returns: the invoice and its lines, as
@@ -22,4 +23,11 @@ export interface InvoiceWithLineItems {
   invoice: Invoice;
   /** The invoice's lines. An empty list when it has none. */
   line_items: InvoiceLineItem[];
+  /**
+     * On a paid top-up only: the credit its payment granted. Its
+     * `expires_at` says how long the credit lasts; the line's
+     * `credit_valid_days` is only what the top-up offered, and a top-up
+     * from before that field has none.
+     */
+  credit_grant?: InvoiceWithLineItemsCreditGrant;
 }

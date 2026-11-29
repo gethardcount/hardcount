@@ -10,6 +10,9 @@
 // - A draft is not issued. Its issue (and, for a composed invoice, due) date
 //   is set when it is finalized, so the page says "Draft — not issued"
 //   instead of a date the customer will never see.
+import { formatInvoiceDate } from './dates'
+import type { EffectiveNow } from './effectiveNow'
+
 
 export interface SupplierFields {
   name?: string
@@ -189,4 +192,17 @@ export function topupCredit(
 export function creditLastsText(validDays: number | null): string {
   if (validDays == null) return 'Never expires'
   return validDays === 1 ? 'Lasts 1 day after payment' : `Lasts ${validDays} days after payment`
+}
+
+/**
+ * How long a paid top-up's credit lasts: as long as the grant its payment
+ * funded (`credit_grant.expires_at`, null: never). The line's days are only
+ * the offer, and a top-up from before them has none. While now is not known
+ * it gives the date alone.
+ */
+export function paidCreditLastsText(expiresAt: string | null, billingTimezone: string | null | undefined, now: EffectiveNow | undefined): string {
+  if (expiresAt == null) return 'Never expires'
+  const day = formatInvoiceDate(expiresAt, billingTimezone)
+  if (now === undefined) return `Expiry ${day}`
+  return Date.parse(expiresAt) < now ? `Expired ${day}` : `Expires ${day}`
 }

@@ -1,6 +1,7 @@
 package invoice
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -1831,7 +1832,9 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
 			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
-			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded"}, []string{"/v1/invoices/hc_inv_t/disputes/" + lostDispute(closedAt).ID + "/record-loss"}, []string{"twice"}},
+			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded"},
+			[]string{"Hardcount could not read the customer's credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
+			[]string{"twice", "POST", "/v1/"}},
 		{"not recorded yet, after a refund", lost(9000, "USD", ""), nil, room(4000), domain.AttentionSeverityCritical,
 			[]string{"not recorded", twice(5000)}, nil, nil},
 	} {
@@ -1858,6 +1861,15 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 			}
 			if att.Since == nil || !att.Since.Equal(closedAt) {
 				t.Errorf("since = %v, want the close", att.Since)
+			}
+			// Only a loss record-loss can still write carries its action,
+			// with the dispute's id.
+			var want []domain.AttentionActionItem
+			if tc.severity == domain.AttentionSeverityCritical {
+				want = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordDisputeLoss, TargetID: tc.dispute.ID}}
+			}
+			if fmt.Sprint(att.Actions) != fmt.Sprint(want) {
+				t.Errorf("actions %+v, want %+v", att.Actions, want)
 			}
 		})
 	}
@@ -2009,8 +2021,24 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		if !strings.Contains(att.Message, word) || !strings.Contains(att.Message, "40.00 EUR") {
 			t.Errorf("%s: message %q should name %q and the amount", reason, att.Message, word)
 		}
-		if !strings.Contains(att.Detail, "re_1") || !strings.Contains(att.Detail, "/v1/invoices/inv_1/stripe-refunds/re_1/dismiss") {
+		if reason == domain.StripeRefundReviewCreditNoteNotWritten {
+			// The notice's action records it; no API route in the words.
+			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to take back the credit this refund paid for. The customer can spend it until then."; att.Detail != want {
+				t.Errorf("%s: detail %q, want %q", reason, att.Detail, want)
+			}
+		} else if !strings.Contains(att.Detail, "re_1") || !strings.Contains(att.Detail, "/v1/invoices/inv_1/stripe-refunds/re_1/dismiss") {
 			t.Errorf("%s: detail %q should name the refund and the dismiss route", reason, att.Detail)
+		}
+		// A refund the server would record carries the action that records
+		// it, with the refund's id, so the dashboard needs no second read.
+		var want []domain.AttentionActionItem
+		switch reason {
+		case domain.StripeRefundReviewSeenLate, domain.StripeRefundReviewInvoiceNotPaid,
+			domain.StripeRefundReviewCreditNoteRefundFailed, domain.StripeRefundReviewCreditNoteNotWritten:
+			want = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordStripeRefund, TargetID: "re_1"}}
+		}
+		if fmt.Sprint(att.Actions) != fmt.Sprint(want) {
+			t.Errorf("%s: actions %+v, want %+v", reason, att.Actions, want)
 		}
 		if att.Since == nil || !att.Since.Equal(r.RefundCreatedAt) {
 			t.Errorf("%s: since %v, want the refund's creation", reason, att.Since)

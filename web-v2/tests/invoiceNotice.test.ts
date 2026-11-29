@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   collectionPausedNow,
   finalizeConfirmLines,
+  genericActions,
   messageLines,
   pickInvoiceNotice,
   stripePaymentUrl,
@@ -196,4 +197,12 @@ test('the finalize confirmation names the pause end when it cannot tell whether 
   assert.match(until[1], /Collection is paused on this subscription until Oct 28, 2026/)
   assert.match(until[1], /once it resumes, Hardcount collects payment/i)
   assert.doesNotMatch(until[1], /nothing is charged now/)
+})
+
+// The record actions name a refund or a dispute the notice's own buttons act
+// on; the generic row leaves them out, so no button shows twice or disabled.
+test('the generic action row leaves out the record actions', () => {
+  const actions = [{ code: 'record_stripe_refund', target_id: 're_1' }, { code: 'retry_payment' }, { code: 'record_dispute_loss', target_id: 'hc_dsp_1' }]
+  assert.deepEqual(genericActions(actions), [{ code: 'retry_payment' }])
+  assert.deepEqual(genericActions(undefined), [])
 })

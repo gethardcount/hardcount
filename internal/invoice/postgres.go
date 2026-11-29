@@ -4586,6 +4586,28 @@ func buildInvWhere(f ListFilter) (string, []any) {
 			string(domain.PaymentUnknown))
 		idx += 4
 	}
+	switch f.Attention {
+	case AttentionDisputeOpen:
+		clauses = append(clauses, fmt.Sprintf(`(billing_reason = 'topup' AND status = 'paid' AND EXISTS (
+			SELECT 1 FROM invoice_disputes d WHERE d.invoice_id = invoices.id
+			  AND d.stripe_payment_intent_id = invoices.stripe_payment_intent_id AND d.status = ANY($%d)))`, idx))
+		args = append(args, openChargebackStatuses())
+		idx++
+	case AttentionOutsideReturnUnrecorded:
+		// A lost dispute counts while record-loss can still write its note:
+		// the payment's documents leave room, the rule creditnote's
+		// documentsRoom works out (what was paid, less the notes not voided,
+		// less the refunds made in Stripe that no note holds).
+		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND (
+			EXISTS (SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
+			  AND r.outcome = 'needs_review' AND r.review_reason = 'credit_note_not_written')
+			OR EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.invoice_id = invoices.id
+			  AND d.stripe_payment_intent_id = invoices.stripe_payment_intent_id
+			  AND d.status = 'lost' AND d.credit_note_id IS NULL AND upper(d.currency) = upper(invoices.currency)
+			  AND invoices.total_amount_cents
+			    - (SELECT COALESCE(SUM(n.total_cents), 0) FROM credit_notes n WHERE n.invoice_id = invoices.id AND n.status <> 'voided')
+			    - (SELECT c.stripe_cents FROM (SELECT `+domain.CardRefundsSQL("invoices", "NULL")+`) c) > 0)))`)
+	}
 	if len(f.IDs) > 0 {
 		// ids=... filter — same shape as customer.ListFilter.IDs.
 		// Lets CreditNotes-and-similar pages fetch the exact invoices
