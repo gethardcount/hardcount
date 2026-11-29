@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
@@ -93,7 +95,7 @@ func NewHandler(users *Service, cookie session.CookieConfig, emailSender EmailSe
 		users:            users,
 		cookie:           cookie,
 		email:            emailSender,
-		dashboardBaseURL: strings.TrimRight(strings.TrimSpace(dashboardBaseURL), "/"),
+		dashboardBaseURL: strings.TrimSpace(dashboardBaseURL),
 		smtpConfigured:   smtpConfigured,
 	}
 }
@@ -376,15 +378,18 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 		// email is on file, you'll get a link" to avoid email
 		// enumeration. SMTP misconfiguration shows up as a logged
 		// SendPasswordReset error.
-		resetLink, ok := h.buildResetLink(plaintext)
-		if !ok {
+		resetLink, err := h.buildResetLink(plaintext)
+		switch {
+		case errors.Is(err, errNoDashboardBaseURL):
 			// DASHBOARD_BASE_URL is unset. Refuse to derive the link origin
 			// from the request Host header — a poisoned Host would email the
 			// victim a reset link pointing at an attacker domain, leaking the
 			// token. Fail safe: don't send a poisonable link. Operator must
 			// set DASHBOARD_BASE_URL to enable password-reset emails.
 			slog.Error("password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
-		} else {
+		case err != nil:
+			slog.Error("password reset link not built", "tenant_id", tenantID, "error", err)
+		default:
 			// This handler runs pre-auth (the /v1/auth group has no session
 			// middleware), so ctx carries no livemode. The reset email is
 			// account-plane, and the production email path is the outbox, whose
@@ -534,13 +539,18 @@ func retryAfterSeconds(wait time.Duration) int {
 // derives the origin from the request (Host header, X-Forwarded-Proto):
 // a password-reset link is a security-token carrier, and a poisoned Host
 // header would let an attacker email the victim a link pointing at their
-// own domain to capture the token. Returns ok=false when
-// DASHBOARD_BASE_URL is unset so the caller can fail safe rather than
-// send a poisonable link. Single-origin prod deployments still set
+// own domain to capture the token. Returns errNoDashboardBaseURL when
+// DASHBOARD_BASE_URL is unset, so the caller can fail safe rather than send
+// a poisonable link. Its other error is a value that does not parse, which
+// start-up refuses. Single-origin prod deployments still set
 // DASHBOARD_BASE_URL to their canonical dashboard URL.
-func (h *Handler) buildResetLink(token string) (string, bool) {
+func (h *Handler) buildResetLink(token string) (string, error) {
 	if h.dashboardBaseURL == "" {
-		return "", false
+		return "", errNoDashboardBaseURL
 	}
-	return h.dashboardBaseURL + "/reset-password?token=" + token, true
+	return weblink.Build(h.dashboardBaseURL, url.Values{"token": {token}}, "reset-password")
 }
+
+// errNoDashboardBaseURL is buildResetLink's answer with DASHBOARD_BASE_URL
+// unset: no link is built at all.
+var errNoDashboardBaseURL = errors.New("DASHBOARD_BASE_URL is unset")

@@ -1,6 +1,7 @@
 package invoice
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestBuildInvWhere_CreatedRange(t *testing.T) {
 
 func TestBuildInvWhere_Overdue(t *testing.T) {
 	where, args := buildInvWhere(ListFilter{Overdue: true})
-	for _, frag := range []string{"status = $1", "due_at IS NOT NULL", "due_at < now()", "payment_status NOT IN ($2, $3, $4)"} {
+	for _, frag := range []string{"status = $1", "due_at IS NOT NULL", "due_at < now()", "payment_status <> ALL($2::text[])"} {
 		if !strings.Contains(where, frag) {
 			t.Fatalf("overdue clause missing %q in %q", frag, where)
 		}
@@ -71,9 +72,10 @@ func TestBuildInvWhere_Overdue(t *testing.T) {
 	// mid-payment", and IsInFlight means processing or unknown. An invoice
 	// whose charge is unresolved is not past-due and chaseable: its money may
 	// already have left the customer's account.
-	if len(args) != 4 || args[0] != "finalized" || args[1] != "succeeded" ||
-		args[2] != "processing" || args[3] != "unknown" {
-		t.Fatalf("want [finalized succeeded processing unknown] args, got %v", args)
+	statuses, _ := args[len(args)-1].([]string)
+	if len(args) != 2 || args[0] != "finalized" ||
+		!slices.Equal(statuses, []string{"succeeded", "processing", "unknown"}) {
+		t.Fatalf("want [finalized [succeeded processing unknown]] args, got %v", args)
 	}
 }
 
@@ -92,13 +94,14 @@ func TestBuildInvWhere_ComposedPlaceholderNumbering(t *testing.T) {
 		IDs:           []string{"inv_a", "inv_b"},
 	})
 	// 1 customer + 1 status + 1 payment_status + 2 search (pattern and
-	// matched customers) + 1 from + 4 overdue + 2 ids = 12 args.
-	if len(args) != 12 {
-		t.Fatalf("want 12 args, got %d: %v", len(args), args)
+	// matched customers) + 1 from + 2 overdue (status and the payment
+	// statuses) + 1 ids array = 9 args.
+	if len(args) != 9 {
+		t.Fatalf("want 9 args, got %d: %v", len(args), args)
 	}
 	// The highest placeholder must equal the arg count.
-	if !strings.Contains(where, "$12") || strings.Contains(where, "$13") {
-		t.Fatalf("placeholder numbering does not end at $12: %q", where)
+	if !strings.Contains(where, "id = ANY($9::text[])") || strings.Contains(where, "$10") {
+		t.Fatalf("placeholder numbering does not end at the ids array, $9: %q", where)
 	}
 	if !strings.Contains(where, "customer_id = $1") {
 		t.Fatalf("first clause should bind customer_id to $1: %q", where)

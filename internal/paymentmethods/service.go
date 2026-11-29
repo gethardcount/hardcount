@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 // StripeAPI is the narrow subset of Stripe we need. Declared here instead
@@ -111,7 +113,7 @@ func NewService(store Store, stripe StripeAPI, _ any) *Service {
 // return_url. Empty means there is no such page, so CreateSetupSession
 // refuses those calls.
 func (s *Service) SetPortalBaseURL(u string) {
-	s.portalBaseURL = strings.TrimRight(strings.TrimSpace(u), "/")
+	s.portalBaseURL = strings.TrimSpace(u)
 }
 
 // SetAuditLogger wires the audit-log writer. Without it, paymentmethods
@@ -148,6 +150,30 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	if returnURL == "" && s.portalBaseURL == "" {
 		return "", "", errs.ReturnAddressNotSet("CUSTOMER_PORTAL_URL")
 	}
+	// A caller's own return_url is the caller's input: one Stripe cannot send
+	// a customer back to is refused here, before any Stripe call.
+	if returnURL != "" && !isFullURL(returnURL) {
+		return "", "", errs.Invalid("return_url", "must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added")
+	}
+	// The default return URL is the public success page on the dashboard
+	// address. The path must be a route the SPA has, or the customer lands
+	// on a blank page after Stripe.
+	if returnURL == "" {
+		if returnURL, err = weblink.Build(s.portalBaseURL, nil, setupCompletePath); err != nil {
+			return "", "", err
+		}
+	}
+	// Split success vs. cancel into separate URLs via ?status= so the
+	// landing page can render the right copy without a separate route.
+	// Stripe Checkout calls one of the two URLs depending on outcome.
+	successURL, err := weblink.Build(returnURL, url.Values{"status": {"success"}})
+	if err != nil {
+		return "", "", err
+	}
+	cancelURL, err := weblink.Build(returnURL, url.Values{"status": {"cancel"}})
+	if err != nil {
+		return "", "", err
+	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return "", "", err
@@ -162,17 +188,6 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 		}
 		return "", "", fmt.Errorf("ensure stripe customer: %w", err)
 	}
-	// The default return URL is the public success page on the dashboard
-	// address. The path must be a route the SPA has, or the customer lands
-	// on a blank page after Stripe.
-	if returnURL == "" {
-		returnURL = s.portalBaseURL + setupCompletePath
-	}
-	// Split success vs. cancel into separate URLs via ?status= so the
-	// landing page can render the right copy without a separate route.
-	// Stripe Checkout calls one of the two URLs depending on outcome.
-	successURL := appendQuery(returnURL, "status=success")
-	cancelURL := appendQuery(returnURL, "status=cancel")
 	metadata := map[string]string{
 		"hardcount_tenant_id":   tenantID,
 		"hardcount_customer_id": customerID,
@@ -216,16 +231,11 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	return checkoutURL, sessionID, nil
 }
 
-// appendQuery appends a key=value query fragment to the given URL,
-// using '?' if no query exists or '&' otherwise. Used to add
-// ?status=success / ?status=cancel without pulling net/url for what's
-// a one-token append. We don't need full URL parsing here because
-// the inputs come from operator config + the constant setupCompletePath.
-func appendQuery(rawURL, kv string) string {
-	if strings.Contains(rawURL, "?") {
-		return rawURL + "&" + kv
-	}
-	return rawURL + "?" + kv
+// isFullURL reports whether s is an absolute http or https URL with a host,
+// the rule start-up applies to CUSTOMER_PORTAL_URL.
+func isFullURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // SetDefault flips is_default atomically in payment_methods AND refreshes

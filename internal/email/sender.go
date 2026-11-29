@@ -23,6 +23,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 // ErrSMTPNotConfigured is returned by every send path when SMTP_HOST
@@ -459,7 +460,15 @@ func (s *Sender) hostedInvoiceURL(publicToken string) string {
 	if publicToken == "" || s.hostedInvoiceBaseURL == "" {
 		return ""
 	}
-	return strings.TrimRight(s.hostedInvoiceBaseURL, "/") + "/invoice/" + publicToken
+	link, err := weblink.Build(s.hostedInvoiceBaseURL, nil, "invoice", publicToken)
+	if err != nil {
+		// Start-up refuses a set HOSTED_INVOICE_BASE_URL that is not a URL,
+		// so only a process that skipped that check gets here. The email
+		// goes without the link, as with no address.
+		slog.Error("hosted invoice link not built", "error", err)
+		return ""
+	}
+	return link
 }
 
 // ---- Customer-facing emails (HTML + plaintext multipart) ----

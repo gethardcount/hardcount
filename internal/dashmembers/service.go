@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
@@ -122,7 +124,7 @@ func NewService(store *PostgresStore, users UserDirectory, sessions SessionWrite
 	}
 	return &Service{
 		store: store, users: users, sessions: sessions, audit: auditor, email: email, tenants: tenants,
-		clock: clk, dashboardBaseURL: strings.TrimRight(strings.TrimSpace(dashboardBaseURL), "/"),
+		clock: clk, dashboardBaseURL: strings.TrimSpace(dashboardBaseURL),
 	}
 }
 
@@ -208,7 +210,10 @@ func (s *Service) Invite(ctx context.Context, tenantID, inviterUserID, email str
 		return Invitation{}, err
 	}
 	tenantName := s.tenantName(ctx, tenantID)
-	acceptURL := s.dashboardBaseURL + "/accept-invite?token=" + rawToken
+	acceptURL, err := weblink.Build(s.dashboardBaseURL, url.Values{"token": {rawToken}}, "accept-invite")
+	if err != nil {
+		return Invitation{}, fmt.Errorf("build accept link: %w", err)
+	}
 	now := s.clock.Now(ctx)
 	// A pending invitation with no email is a dead end for the invitee and
 	// blocks the retry, so a failed enqueue or audit row fails the invite and

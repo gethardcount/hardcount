@@ -10836,8 +10836,9 @@ paths:
                 return_url:
                   type: string
                   description: |
-                    Where Stripe sends the customer afterwards. Defaults to
-                    `/payment-method-added` on the server's
+                    Where Stripe sends the customer afterwards: a full
+                    `http://` or `https://` URL, or the call answers 422.
+                    Defaults to `/payment-method-added` on the server's
                     `CUSTOMER_PORTAL_URL`. With neither, the call answers 409
                     `return_address_not_set`.
             example:
@@ -10901,7 +10902,10 @@ paths:
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
-          description: The body has an unknown field (`param` names it).
+          description: |
+            The body has an unknown field, or `return_url` is not a full
+            `http://` or `https://` URL. `param` names the field. Nothing is
+            created at Stripe.
           content:
             application/json:
               schema:
@@ -10910,9 +10914,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: unknown field "success_url"
+                  message: must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: success_url
+                  param: return_url
         "429":
           $ref: "#/components/responses/RateLimited"
 
