@@ -550,7 +550,7 @@ func TestRetryRefund_NoneResendsTheIssueRequest(t *testing.T) {
 // Stripe refused the API key) is logged as a refund not made, never as one
 // Stripe refused: Stripe saw no refund to refuse. A refusal is logged as one.
 // Not parallel: it swaps the default logger.
-func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
+func TestCreateRefund_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -560,8 +560,8 @@ func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 		err       error
 		said, not string
 	}{
-		{errRefundNotRun, "refund not made: Stripe ran nothing for it", "stripe refused"},
-		{errRefundRefused, "stripe refused the refund", "refund not made"},
+		{errRefundNotRun, refundNotMadeLog, refundRefusedLog},
+		{errRefundRefused, refundRefusedLog, refundNotMadeLog},
 	} {
 		logs.Reset()
 		svc, _, _, refunder := setupRefundSvc(t)
@@ -570,8 +570,8 @@ func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 		if err != nil || cn.RefundStatus != domain.RefundFailed {
 			t.Fatalf("%v: note %q, err %v; want the note issued with its refund failed", tc.err, cn.RefundStatus, err)
 		}
-		if !strings.Contains(logs.String(), tc.said) || strings.Contains(logs.String(), tc.not) {
-			t.Errorf("%v: logged %q, want %q and not %q", tc.err, logs.String(), tc.said, tc.not)
+		if !strings.Contains(logs.String(), "level=ERROR msg=\""+tc.said) || strings.Contains(logs.String(), tc.not) {
+			t.Errorf("%v: logged %q, want %q at ERROR and not %q", tc.err, logs.String(), tc.said, tc.not)
 		}
 	}
 }

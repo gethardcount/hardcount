@@ -192,13 +192,21 @@ func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + credi
 // the next retry settles by search or by the same resend.
 const refundOutcomeWriteTimeout = 10 * time.Second
 
+// The two lines for a refund that failed: Stripe refused it, or Stripe ran
+// nothing for it.
+const (
+	refundRefusedLog = "stripe refused the refund; the credit note's refund is 'failed' until Retry refund"
+	refundNotMadeLog = "refund not made: Stripe ran nothing for it (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'failed' until Retry refund"
+)
+
 // afterRefundCall is the context for recording what a Stripe refund call
 // did. It keeps ctx's values (tenant, livemode, bound instant, actor) and drops
 // its cancellation. Issue and Retry refund asked for through the API
 // (POST /v1/credit-notes/{id}/issue, /retry-refund) run on the request
 // context, which the route's Timeout middleware ends after 30 seconds
-// (internal/api/router.go); a refund (CreateRefund) runs on its stepsBudget
-// ctx, whose deadline can end the same way. The Stripe client also allows 30
+// (internal/api/router.go); a refund (CreateRefund) and a top-up's relief
+// (CreateAndIssueCommitRelief) run on their stepsBudget ctx, whose deadline
+// can end the same way. The Stripe client also allows 30
 // seconds, but its clock starts later, so when Stripe hangs, the ctx can end
 // during the call. Stripe may have made the refund by then, and a write on the
 // ended context is refused: the note would keep a status that says less, or
@@ -1048,7 +1056,10 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 // per credit. ONE transaction creates the credit note, issues it and takes
 // the credit back (issueNoteTx), so a crash leaves nothing or all of it,
 // and credit is retired before cash leaves. Only the Stripe refund and the
-// tax reversal run after the commit, idempotency-keyed and swept.
+// tax reversal run after the commit. The refund is keyed hardcount_cn_<id>,
+// and nothing sweeps it: if it never runs, the note's refund stays 'none',
+// which the needs-attention list shows after an hour, and only Retry refund
+// sends it. The tax reversal is swept.
 // Deliberately create-and-issue (no draft): a draft would neither reserve the
 // cap nor survive Issue()'s re-derived allocation.
 //
@@ -2113,10 +2124,12 @@ func (s *Service) holdIssue(ctx context.Context, tenantID string, cn domain.Cred
 
 // runPostIssueExternalLegs runs the POST-COMMIT external effects shared by
 // Issue() and CreateAndIssueCommitRelief (ADR-080): the Stripe refund leg
-// (idempotency-keyed hardcount_cn_<id>, refund_status persisted, RetryRefund
-// recovers) and the upstream tax reversal (partial mode, sweep-recovered).
-// Both are idempotent + recoverable, so a crash after the coordinator tx
-// commits self-heals. Returns the current row with the leg statuses.
+// (idempotency-keyed hardcount_cn_<id>, refund_status persisted) and the
+// upstream tax reversal (partial mode, sweep-recovered). A crash after the
+// coordinator tx commits leaves the tax reversal to its sweep. Nothing sweeps
+// the refund: the note's refund stays as last written, which the
+// needs-attention list shows, and only Retry refund sends it. Returns the
+// current row with the leg statuses.
 func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
 
 	// Paid-branch Stripe refund (EXTERNAL — cannot share the DB tx, per "no
@@ -2143,13 +2156,15 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 				cn.RefundStatus = domain.RefundUnknown
 				unknownKey = idempotencyKey
 			case err != nil:
-				msg := "stripe refused the refund; the credit note's refund is 'failed' until Retry refund"
+				// ERROR either way: the customer's money stays unreturned
+				// until the operator acts.
+				msg := refundRefusedLog
 				if refundRequestNotRun(err) {
 					// Nothing reached Stripe, or Stripe refused the API key
 					// before running the request.
-					msg = "refund not made: Stripe ran nothing for it (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'failed' until Retry refund"
+					msg = refundNotMadeLog
 				}
-				slog.WarnContext(ctx, msg, "credit_note_id", cn.ID, "error", err)
+				slog.ErrorContext(ctx, msg, "credit_note_id", cn.ID, "error", err)
 				cn.RefundStatus = domain.RefundFailed
 			default:
 				cn.StripeRefundID = refundID

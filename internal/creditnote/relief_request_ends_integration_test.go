@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -107,8 +108,12 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			if err != nil || len(notes) != 1 {
 				t.Fatalf("notes %v, err %v; want the one relief note", notes, err)
 			}
-			if n := stripeAPI.refunds.Load(); n != 1 || notes[0].RefundStatus != domain.RefundSucceeded {
-				t.Errorf("Stripe got %d refunds and the note's refund is %q; want 1 and succeeded", n, notes[0].RefundStatus)
+			if rec.Code != http.StatusCreated {
+				t.Errorf("relief answered %d %s, want 201", rec.Code, rec.Body.String())
+			}
+			keys := stripeAPI.keys()
+			if len(keys) != 1 || keys[0] != "hardcount_cn_"+notes[0].ID || notes[0].RefundStatus != domain.RefundSucceeded {
+				t.Errorf("Stripe got refunds keyed %q and the note's refund is %q; want one keyed hardcount_cn_%s, and succeeded", keys, notes[0].RefundStatus, notes[0].ID)
 			}
 		})
 	}
@@ -130,12 +135,23 @@ func (c *endingCreds) GetPlaintext(ctx context.Context, tenantID string, livemod
 }
 
 // refundsAPI answers Stripe's create-refund call with a succeeded refund and
-// counts the calls.
-type refundsAPI struct{ refunds atomic.Int64 }
+// keeps each call's Idempotency-Key.
+type refundsAPI struct {
+	mu         sync.Mutex
+	refundKeys []string
+}
+
+func (a *refundsAPI) keys() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.refundKeys...)
+}
 
 func (a *refundsAPI) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method == http.MethodPost && req.URL.Path == "/v1/refunds" {
-		a.refunds.Add(1)
+		a.mu.Lock()
+		a.refundKeys = append(a.refundKeys, req.Header.Get("Idempotency-Key"))
+		a.mu.Unlock()
 	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
