@@ -2,14 +2,15 @@ package credit_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -123,52 +124,31 @@ func TestDrainAttribution_PersistedInMetadata(t *testing.T) {
 	}
 }
 
-// TestGrantTx_CarriesGrantKind pins the one-liner the reassessment found
-// riding this file: GrantTx's entry literal omitted GrantKind, so every
-// in-tx grant (the CN / proration path) minted a NULL-kind block —
-// misclassified into the paid drain class and invisible to kind-scoped
-// reporting. Also pins that GrantTx now enforces the same 'commit is
-// reserved' gate as Grant.
-func TestGrantTx_CarriesGrantKind(t *testing.T) {
+// TestGrant_CarriesGrantKind: a grant stores the kind it is given, and
+// 'commit' is refused: only a top-up's payment grants commit credit.
+func TestGrant_CarriesGrantKind(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	creditStore := credit.NewPostgresStore(db)
 	svc := credit.NewService(creditStore)
-	tenantID := testutil.CreateTestTenant(t, db, "GrantTx Kind")
+	tenantID := testutil.CreateTestTenant(t, db, "Grant Kind")
 
 	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_granttx_kind", DisplayName: "GrantTx Kind",
+		ExternalID: "cus_grant_kind", DisplayName: "Grant Kind",
 	})
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	runInTx := func(fn func(tx *sql.Tx) error) {
-		t.Helper()
-		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-		if err != nil {
-			t.Fatalf("begin tx: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		if err := fn(tx); err != nil {
-			t.Fatalf("in-tx: %v", err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit: %v", err)
-		}
-	}
-
-	var entry domain.CreditLedgerEntry
-	runInTx(func(tx *sql.Tx) error {
-		var err error
-		entry, err = svc.GrantTx(ctx, tx, tenantID, credit.GrantInput{
-			Currency:   "USD",
-			CustomerID: cust.ID, AmountCents: 1000, Description: "promo in-tx",
-			GrantKind: domain.GrantKindPromotional,
-		})
-		return err
+	entry, err := svc.Grant(ctx, tenantID, credit.GrantInput{
+		Currency:   "USD",
+		CustomerID: cust.ID, AmountCents: 1000, Description: "promo",
+		GrantKind: domain.GrantKindPromotional,
 	})
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
 
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -182,21 +162,15 @@ func TestGrantTx_CarriesGrantKind(t *testing.T) {
 		t.Fatalf("read grant_kind: %v", err)
 	}
 	if kind != string(domain.GrantKindPromotional) {
-		t.Fatalf("grant_kind: got %q, want promotional (pre-fix: silently NULL)", kind)
+		t.Fatalf("grant_kind: got %q, want promotional", kind)
 	}
 
-	// 'commit' stays reserved on the Tx path too.
-	tx2, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin tx2: %v", err)
-	}
-	defer postgres.Rollback(tx2)
-	if _, err := svc.GrantTx(ctx, tx2, tenantID, credit.GrantInput{
+	if _, err := svc.Grant(ctx, tenantID, credit.GrantInput{
 		Currency:   "USD",
-		CustomerID: cust.ID, AmountCents: 1000, Description: "sneaky commit",
+		CustomerID: cust.ID, AmountCents: 1000, Description: "commit by hand",
 		GrantKind: domain.GrantKindCommit,
-	}); err == nil {
-		t.Fatal("GrantTx must reject grant_kind=commit (reserved for invoice-finalize funding)")
+	}); !errors.Is(err, errs.ErrValidation) {
+		t.Fatalf("grant with grant_kind=commit: err = %v, want a validation error", err)
 	}
 }
 

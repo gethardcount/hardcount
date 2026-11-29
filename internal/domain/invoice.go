@@ -496,9 +496,8 @@ type Invoice struct {
 }
 
 // ItemChangeType names the kind of an item change an earlier release
-// recorded: on a credit ledger entry (CreditEntry.SourceChangeType) and on a
-// proration_failed audit row. The values mirror the CHECK constraint in
-// migration 0027.
+// recorded in a proration_failed audit row (change_type in its metadata).
+// A subscription's activity reads it to describe that row.
 type ItemChangeType string
 
 const (

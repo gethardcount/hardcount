@@ -14,7 +14,6 @@
 import type { CreditLedgerEntryEntryType } from './creditLedgerEntryEntryType';
 import type { CreditLedgerEntryGrantKind } from './creditLedgerEntryGrantKind';
 import type { CreditLedgerEntryMetadata } from './creditLedgerEntryMetadata';
-import type { ItemChangeType } from './itemChangeType';
 
 /**
  * One entry in a customer's credit ledger: credit added (`grant`, or a
@@ -108,22 +107,6 @@ export interface CreditLedgerEntry {
      * Absent on other entries.
      */
   source_invoice_id?: string;
-  /**
-     * Not sent by any route in this version: no ledger entry is
-     * written with it, so it is always absent.
-     */
-  source_subscription_id?: string;
-  /**
-     * Not sent by any route in this version: no ledger entry is
-     * written with it, so it is always absent.
-     */
-  source_subscription_item_id?: string;
-  /**
-     * Not sent by any route in this version: no ledger entry is
-     * written with it, so it is always absent.
-     */
-  source_plan_changed_at?: string;
-  source_change_type?: ItemChangeType;
   /**
      * Recorded on credit that a credit note gave back, but not sent by
      * any route in this version: the ledger list does not return it,

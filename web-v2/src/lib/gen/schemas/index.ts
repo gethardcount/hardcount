@@ -251,7 +251,6 @@ export * from './invoiceTimelineEventSource';
 export * from './invoiceTimelineEventStatus';
 export * from './invoiceWithLineItems';
 export * from './invoiceWithLineItemsCreditGrant';
-export * from './itemChangeType';
 export * from './limitParameter';
 export * from './listApiKeys200';
 export * from './listApiKeysParams';
