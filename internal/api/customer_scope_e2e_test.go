@@ -543,12 +543,9 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}
 	}
 
-	// Credit grant: fixed. The body used to be decoded into the service's
-	// input, which also carries invoice and source_* ids the engine sets on
-	// its own grants, so a caller could stamp any of them on a ledger row.
-	// The endpoint now reads only its documented fields and refuses any
-	// other key (422): no grant is made and none of those ids reach the
-	// database.
+	// Credit grant: the endpoint reads only its documented fields and
+	// refuses any other key (422), so an invoice or source id in the body
+	// makes no grant and never reaches the database.
 	for _, f := range foreign {
 		t.Run("fixed: credit grant refuses engine-only ids/"+f.name, func(t *testing.T) {
 			ids := []string{f.refs.draftInv, f.refs.creditNote}

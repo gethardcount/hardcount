@@ -1,10 +1,8 @@
 -- +goose Up
--- A credit ledger row no longer names an item change. Items no longer change
--- in the middle of a period (00254), so nothing grants a proration credit for
--- one. The four source columns go, with their CHECK, their foreign key to the
--- item and the unique index that kept a retried change from granting twice.
--- A proration credit an earlier release granted stays a grant with its
--- amount, description and date; no row is deleted or rewritten.
+-- A credit ledger row no longer names an item change. The four source
+-- columns go, with their CHECK, their foreign key to the item and their
+-- unique index. No release wrote them, so they are empty on every row. No
+-- row is deleted or rewritten.
 DROP INDEX idx_credit_ledger_proration_dedup;
 ALTER TABLE customer_credit_ledger DROP CONSTRAINT customer_credit_ledger_source_subscription_item_id_fkey;
 ALTER TABLE customer_credit_ledger DROP CONSTRAINT credit_ledger_source_change_type_check;

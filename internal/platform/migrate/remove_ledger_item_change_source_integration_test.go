@@ -9,10 +9,10 @@ import (
 // 00255_remove_ledger_item_change_source.sql.
 const removeLedgerItemChangeSourceVersion = 255
 
-// removeLedgerItemChangeSourceSeed is a customer with a proration credit an
-// earlier release granted for a plan change, naming the change in the four
-// source columns, and a usage row that drew part of it. Only raw SQL can write
-// the source columns: no code path sets them.
+// removeLedgerItemChangeSourceSeed is a customer with a grant that names an
+// item change in the four source columns, and a usage row that drew part of
+// it. No release wrote those columns, so only raw SQL can: the row stands for
+// the worst case, a database where something did.
 const removeLedgerItemChangeSourceSeed = `
 INSERT INTO tenants (id, name) VALUES ('ten_rls', 'Remove ledger source');
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('cus_rls', 'ten_rls', 'rls', 'RLS');
@@ -32,15 +32,15 @@ INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type, curr
 // ledgerSourceColumns are the four columns 00255 drops.
 var ledgerSourceColumns = []string{"source_subscription_id", "source_subscription_item_id", "source_plan_changed_at", "source_change_type"}
 
-// TestRemoveLedgerItemChangeSource_UpAndDown: after 00255 a proration credit
-// an earlier release granted stands as it was, less the four source columns:
+// TestRemoveLedgerItemChangeSource_UpAndDown: after 00255 a grant that named
+// an item change stands as it was, less the four source columns:
 // its type, amount, balance after, drawn part, description and date, and the
 // customer's balance. The columns, their CHECK and foreign key, and the
 // index are gone; the ledger's other unique indexes stay. The Down puts the
 // columns, the CHECK, the foreign key and the index back, with every column
 // empty. The Up then runs again.
 //
-// Mutation: an Up that deletes the proration credit's row, or rewrites its
+// Mutation: an Up that deletes that grant's row, or rewrites its
 // amount, fails on the kept rows; one that keeps a source column fails on
 // the columns.
 func TestRemoveLedgerItemChangeSource_UpAndDown(t *testing.T) {

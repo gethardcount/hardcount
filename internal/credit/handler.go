@@ -34,11 +34,9 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// GrantRequest is the POST /v1/credits/grant body. It carries only the
-// documented fields. GrantInput also has invoice and source_* ids the engine
-// sets on its own grants; decoding the body straight into it let a caller
-// stamp those onto a ledger row unchecked, including ids from another tenant
-// or the other mode.
+// GrantRequest is the POST /v1/credits/grant body: the documented fields and
+// no others. It is its own type so that a field GrantInput gains for a caller
+// inside Hardcount never becomes one an API caller can send.
 type GrantRequest struct {
 	CustomerID  string           `json:"customer_id"`
 	Currency    string           `json:"currency"`

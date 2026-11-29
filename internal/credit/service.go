@@ -98,14 +98,7 @@ type GrantInput struct {
 	Currency    string     `json:"currency"`
 	AmountCents int64      `json:"amount_cents"`
 	Description string     `json:"description"`
-	InvoiceID   string     `json:"invoice_id,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-
-	// SourceCreditNoteID dedups grants created by credit-note Issue()
-	// (GrantForCreditNoteTx sets it): a second grant for the same credit
-	// note hits the unique partial index (migration 0093) and the store
-	// returns ErrAlreadyExists.
-	SourceCreditNoteID string `json:"source_credit_note_id,omitempty"`
 
 	// GrantKind classifies the grant's cost basis (ADR-078). Operator/API
 	// callers may set 'promotional' (free marketing credits — drained
@@ -150,19 +143,10 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	if len(desc) > 500 {
 		return domain.CreditLedgerEntry{}, errs.Invalid("description", "must be at most 500 characters")
 	}
-	// Reject past expires_at — a grant that's already expired at
-	// creation time is dead-on-arrival: it briefly inflates the
-	// balance, then the next expiry sweep retires it (with my
-	// fullCycleDays/consumed-aware fixes, net effect is $0). But the
-	// operator clearly didn't intend this — they likely picked the
-	// wrong year/date. Industry parity: Stripe credit-grant API
-	// returns 422 on past expires_at.
-	//
-	// Compare against the request's instant, which the ledger entry's
-	// created_at carries too. Internal engine callers
-	// (cancel / plan-swap relief, CN Issue) don't set
-	// ExpiresAt on their grants, so this gate doesn't affect refund
-	// flows — only operator-driven and SDK-driven Grant calls.
+	// A grant that has already expired is refused: it would raise the
+	// balance until the next expiry sweep took it back, and the caller most
+	// likely picked the wrong date. The compare is against the request's
+	// instant, which the ledger entry's created_at carries too.
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(clock.Now(ctx)) {
 		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
 			"must be in the future — a grant that expires at or before now is dead on arrival")
@@ -179,15 +163,13 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	}
 
 	return s.store.AppendEntryAudited(ctx, tenantID, domain.CreditLedgerEntry{
-		CustomerID:         input.CustomerID,
-		EntryType:          domain.CreditGrant,
-		Currency:           currency,
-		AmountCents:        input.AmountCents,
-		Description:        desc,
-		InvoiceID:          input.InvoiceID,
-		ExpiresAt:          input.ExpiresAt,
-		SourceCreditNoteID: input.SourceCreditNoteID,
-		GrantKind:          input.GrantKind,
+		CustomerID:  input.CustomerID,
+		EntryType:   domain.CreditGrant,
+		Currency:    currency,
+		AmountCents: input.AmountCents,
+		Description: desc,
+		ExpiresAt:   input.ExpiresAt,
+		GrantKind:   input.GrantKind,
 	}, s.grantEmission(ctx))
 }
 
