@@ -2,9 +2,16 @@ package paymentmethods
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
@@ -85,5 +92,34 @@ func TestCreateSetupSession_CallerReturnURL_NoPortalNeeded(t *testing.T) {
 	}
 	if stripe.successURL != "https://app.example.test/customers/cus_1?status=success" {
 		t.Errorf("success = %q, want the caller's return_url with ?status=success", stripe.successURL)
+	}
+}
+
+// A caller's return_url that is not a full http or https URL is the
+// caller's error: the route answers 422 naming return_url, before any Stripe
+// call, so no Stripe customer is created.
+func TestCreateSetupSession_BadReturnURL_Refused(t *testing.T) {
+	for _, bad := range []string{"https://app.example.test:port/done", "app.example.test/done", "ftp://app.example.test/done"} {
+		stripe := &returnStripe{}
+		r := chi.NewRouter()
+		r.Mount("/customers/{customer_id}/payment-methods", NewHandler(NewService(newMemStore(), stripe, nil)).OperatorRoutes())
+		ctx := postgres.WithLivemode(auth.WithTenantID(context.Background(), "ten_1"), false)
+		req := httptest.NewRequest(http.MethodPost, "/customers/cus_1/payment-methods/setup-session",
+			strings.NewReader(`{"return_url":"`+bad+`"}`)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		var body struct {
+			Error struct {
+				Param string `json:"param"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusUnprocessableEntity || body.Error.Param != "return_url" {
+			t.Errorf("return_url %q: %d %s, want 422 with param return_url", bad, rec.Code, rec.Body.String())
+		}
+		if stripe.ensures != 0 || stripe.sessions != 0 {
+			t.Errorf("return_url %q: Stripe calls ensure=%d session=%d, want none", bad, stripe.ensures, stripe.sessions)
+		}
 	}
 }

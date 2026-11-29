@@ -150,6 +150,11 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	if returnURL == "" && s.portalBaseURL == "" {
 		return "", "", errs.ReturnAddressNotSet("CUSTOMER_PORTAL_URL")
 	}
+	// A caller's own return_url is the caller's input: one Stripe cannot send
+	// a customer back to is refused here, before any Stripe call.
+	if returnURL != "" && !isFullURL(returnURL) {
+		return "", "", errs.Invalid("return_url", "must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added")
+	}
 	// The default return URL is the public success page on the dashboard
 	// address. The path must be a route the SPA has, or the customer lands
 	// on a blank page after Stripe.
@@ -224,6 +229,13 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 		}
 	}
 	return checkoutURL, sessionID, nil
+}
+
+// isFullURL reports whether s is an absolute http or https URL with a host,
+// the rule start-up applies to CUSTOMER_PORTAL_URL.
+func isFullURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // SetDefault flips is_default atomically in payment_methods AND refreshes

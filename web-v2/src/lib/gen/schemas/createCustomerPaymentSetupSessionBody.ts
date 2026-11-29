@@ -14,8 +14,9 @@
 
 export type CreateCustomerPaymentSetupSessionBody = {
   /**
-     * Where Stripe sends the customer afterwards. Defaults to
-     * `/payment-method-added` on the server's
+     * Where Stripe sends the customer afterwards: a full
+     * `http://` or `https://` URL, or the call answers 422.
+     * Defaults to `/payment-method-added` on the server's
      * `CUSTOMER_PORTAL_URL`. With neither, the call answers 409
      * `return_address_not_set`.
      */
