@@ -29,6 +29,7 @@ original text.
 - **Every trialing subscription is canceled and billed nothing,** one whose trial has ended but not yet converted included: to keep one, end its trial before you upgrade, which bills its first period ([steps](docs/upgrades.md#migration-00249-trialing-subscriptions-are-canceled)).
 - **Every cancel scheduled on a date other than the end of the subscription's current period is removed,** and that subscription goes on billing: cancel each one before you upgrade if its date has come, or note its date and cancel it then ([steps](docs/upgrades.md#migration-00252-a-cancel-on-a-chosen-date-is-removed)).
 - **A subscription's items no longer change in the middle of a period:** an integration that changed them at once schedules a plan change for the period's end, or cancels now and creates a new subscription. An active subscription with no item left, which releases up to v0.9.3 could leave, is canceled ([what changes](docs/upgrades.md#migration-00254-item-changes-in-the-middle-of-a-period-are-removed)).
+- **Start-up stops on a `CORS_ALLOWED_ORIGINS` entry that is not an origin, and names it:** one with no scheme (`app.example.com`), or with a path, query or fragment (`https://app.example.com/`). No browser sends such an origin, so the entry allowed nothing. Write each entry as `scheme://host[:port]`.
 
 ### Added
 

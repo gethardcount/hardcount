@@ -507,17 +507,19 @@ func ParseTrustProxy(spec string) ([]*net.IPNet, error) {
 // CSRF guard, so a value cannot pass the first and mean something else to
 // the others.
 //
-// Three values are errors:
+// Four values are errors:
 //   - A set value with no origin in it, such as spaces or a lone comma: it
 //     would allow no origin, where unset allows the local dashboard's.
 //   - An entry with a * inside it, such as https://*.example.com. Both
 //     consumers match origins exactly, so it would allow nothing.
+//   - An entry that is not an origin (isOrigin), such as app.example.com or
+//     https://app.example.com/. No browser sends it, so it would allow nothing.
 //   - "*" beside other origins. "*" allows every origin without the sign-in
 //     cookie, which would stop a listed dashboard from signing in.
 //
 // The error names the entries; the usable entries are returned with it.
 func ParseCORSOrigins(spec string) ([]string, error) {
-	var origins, patterns []string
+	var origins, patterns, notOrigins []string
 	wildcard := false
 	for _, o := range strings.Split(spec, ",") {
 		switch o = strings.TrimSpace(o); {
@@ -526,12 +528,17 @@ func ParseCORSOrigins(spec string) ([]string, error) {
 			wildcard = true
 		case strings.Contains(o, "*"):
 			patterns = append(patterns, strconv.Quote(o))
+		case !isOrigin(o):
+			notOrigins = append(notOrigins, strconv.Quote(o))
 		default:
 			origins = append(origins, o)
 		}
 	}
 	if len(patterns) > 0 {
 		return origins, fmt.Errorf("CORS_ALLOWED_ORIGINS has entries with a * inside: %s. Hardcount matches origins exactly, so list each one in full, such as https://billing.example.com", strings.Join(patterns, ", "))
+	}
+	if len(notOrigins) > 0 {
+		return origins, fmt.Errorf("CORS_ALLOWED_ORIGINS has entries that are not origins: %s. An origin is a scheme and a host, with an optional port and no path (not even a trailing /), query or fragment, such as https://billing.example.com", strings.Join(notOrigins, ", "))
 	}
 	if wildcard && len(origins) > 0 {
 		return origins, fmt.Errorf("CORS_ALLOWED_ORIGINS has * beside other origins. * allows every origin without the sign-in cookie, so the listed ones could not sign in either: list only the origins, or set * on its own")
@@ -543,6 +550,16 @@ func ParseCORSOrigins(spec string) ([]string, error) {
 		return nil, fmt.Errorf("CORS_ALLOWED_ORIGINS=%q names no origin: list the origins, or leave it unset for the local dashboard's", spec)
 	}
 	return origins, nil
+}
+
+// isOrigin reports whether s is an origin by the rule Go's
+// http.CrossOriginProtection.AddTrustedOrigin applies: a scheme and a host,
+// with an optional port and no path, query or fragment. That is the form of
+// a browser's Origin header, which CORS and the CSRF guard match exactly.
+func isOrigin(s string) bool {
+	u, err := neturl.Parse(s)
+	return err == nil && u.Scheme != "" && u.Host != "" &&
+		u.Path == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 // ParseSMTPTLS reads SMTP_TLS, the email transport: starttls (STARTTLS on

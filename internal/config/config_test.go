@@ -487,10 +487,11 @@ func TestLoad_TrustProxyMustParse(t *testing.T) {
 }
 
 // An origin with a * inside it, such as https://*.example.com, is not a
-// pattern: Hardcount matches origins exactly, so it would allow nothing. "*"
-// beside other origins turns the sign-in cookie off for them too. A set value
-// with no origin in it would allow none. All three stop start-up, in every
-// environment.
+// pattern: Hardcount matches origins exactly, so it would allow nothing. So
+// would an entry that is not an origin, such as app.example.com or
+// https://app.example.com/. "*" beside other origins turns the sign-in cookie
+// off for them too. A set value with no origin in it would allow none. Each
+// stops start-up, in every environment.
 func TestLoad_CORSAllowedOriginsMustBeUsable(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
@@ -500,7 +501,7 @@ func TestLoad_CORSAllowedOriginsMustBeUsable(t *testing.T) {
 
 	for _, env := range []string{"production", "local"} {
 		t.Setenv("APP_ENV", env)
-		for _, bad := range []string{"https://*.example.com", "h*", "https://app.example.com,*.example.com", "**", "*,https://app.example.com", "https://app.example.com, *", "   ", " , "} {
+		for _, bad := range []string{"https://*.example.com", "h*", "https://app.example.com,*.example.com", "**", "*,https://app.example.com", "https://app.example.com, *", "   ", " , ", "app.example.com", "https://app.example.com/"} {
 			t.Setenv("CORS_ALLOWED_ORIGINS", bad)
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), "CORS_ALLOWED_ORIGINS") {
@@ -531,6 +532,13 @@ func TestParseCORSOrigins(t *testing.T) {
 		{"*,*", []string{"*"}, ""},
 		{"https://a.example.com, https://*.example.com, h*", []string{"https://a.example.com"}, `"https://*.example.com", "h*"`},
 		{"*, https://a.example.com", []string{"https://a.example.com"}, "* beside other origins"},
+		// Not an origin, by AddTrustedOrigin's rule: no Origin header matches.
+		{"https://a.example.com, app.example.com", []string{"https://a.example.com"}, `"app.example.com"`}, // no scheme
+		{"localhost:5173", nil, `"localhost:5173"`},                                                        // no host
+		{"https://app.example.com/", nil, `"https://app.example.com/"`},                                    // a path
+		{"https://app.example.com?env=prod", nil, `"https://app.example.com?env=prod"`},                    // a query
+		{"https://app.example.com#top", nil, `"https://app.example.com#top"`},                              // a fragment
+		{"https://app.example.com:https", nil, `"https://app.example.com:https"`},                          // does not parse
 	} {
 		got, err := ParseCORSOrigins(tc.spec)
 		if !slices.Equal(got, tc.want) {
