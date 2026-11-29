@@ -1,9 +1,12 @@
 # ADR-050: Unpaid-source proration — block charges, adjust credits
 
 **Date:** 2026-06-08
-**Status:** Accepted (amended 2026-10-12; amended 2026-10-22: the net-credit side uses the one crediting rule of ADR-118; amended 2026-10-23: a written-off invoice is unpaid; amended 2026-11-10: ADR-137; amended 2026-11-29: item changes in the middle of a period are removed)
+**Status:** Deprecated (2026-11-29: a cancel keeps a fee billed in advance, so no change credits an unpaid invoice; see the [amendment](#amendment-2026-11-29-a-cancel-credits-no-unpaid-invoice)). Accepted (amended 2026-10-12; amended 2026-10-22: the net-credit side uses the one crediting rule of ADR-118; amended 2026-10-23: a written-off invoice is unpaid; amended 2026-11-10: ADR-137; amended 2026-11-29: item changes in the middle of a period are removed)
 
 ## Summary
+
+**Not in force since 2026-11-29:** no change charges or credits against an
+unpaid invoice of the period. It is kept as the record of what was decided.
 
 When a mid-period change prorates against an `in_advance` invoice that is still unpaid, the direction of the change decides. A change that would charge more (upgrade, added item, higher quantity) is refused with 409 `unpaid_invoice_blocks_change` until that invoice is paid or voided. A change that gives money back (downgrade, removed item, lower quantity) issues an adjustment credit note that reduces the invoice's amount due, with no cash refund. Amended 2026-10-12: the note is capped at the amount due plus customer credits applied to the invoice, and the credits it displaces return to the balance. Status: active, amended; cancel and cross-interval swaps settle an unpaid invoice the same way.
 
@@ -331,3 +334,14 @@ stays is the cancel's side: `FindFundingInvoicesForPeriod` still returns a
 written-off invoice, and a cancel credits it as it credits an unpaid one
 (amendment 2026-10-23, net credit), its drafts released as the amendment of
 2026-11-10 says.
+
+## Amendment 2026-11-29: a cancel credits no unpaid invoice
+
+A cancel keeps a fee billed in advance
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+so the cancel's side of this record is removed with
+`FindFundingInvoicesForPeriod`: an unpaid or written-off invoice of the
+period stays owed in full. One rule of the amendment of 2026-10-23 stays
+for an operator's note: a note drafted on a finalized invoice that is then
+written off issues on the unpaid branch and lowers what the invoice asks
+for. A new note on a written-off invoice is still refused.

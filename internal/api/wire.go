@@ -292,7 +292,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
 	invoiceSvc.SetDunningResolver(dunningSvc)
 	creditNoteSvc.SetCheckoutExpirer(stripeAdapter)
-	invoiceSvc.SetHeldReliefIssuer(heldReliefIssuerAdapter{svc: creditNoteSvc})
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
 	dunningSvc.SetInvoiceUncollectibleMarker(&invoiceUncollectibleAdapter{svc: invoiceSvc})
 	dunningSvc.SetChargeHoldClaimer(invoiceStore)
@@ -431,11 +430,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	subSvc.SetBiller(engine)
 	subSvc.SetDueBiller(engine)
 	subSvc.SetInvoiceGrace(o.invoiceGrace)
-	// The relief for the unused part of an in_advance period, on a cancel,
-	// is a credit note or a void (ADR-031, ADR-118).
-	engine.SetInvoiceVoider(invoiceSvc)
-	engine.SetCreditNoteAdjuster(creditNoteSvc)
-	engine.SetCreditHeadroomReader(creditNoteSvc)
 	// Commit relief counts usage not invoiced yet as credit already used.
 	creditNoteSvc.SetUnbilledUsageReader(unbilledUsageAdapter{engine: engine})
 	invoiceSvc.SetCustomerReader(customerStore)

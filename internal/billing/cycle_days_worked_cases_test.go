@@ -1,7 +1,6 @@
 package billing
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -51,62 +50,6 @@ func TestCycleDays_WorkedCases_InArrearsClose(t *testing.T) {
 			}
 			if subtotal != 10000 {
 				t.Errorf("subtotal = %d, want the fee, 10000", subtotal)
-			}
-		})
-	}
-}
-
-// The unused base fee a cancel or a swap credits (R4).
-func TestCycleDays_WorkedCases_UnusedBase(t *testing.T) {
-	ist, err := time.LoadLocation("Asia/Kolkata")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &Engine{pricing: &mockPricing{plans: map[string]domain.Plan{
-		"pln": {ID: "pln", BaseAmountCents: 10000, BaseBillTiming: domain.BillInAdvance, BillingInterval: domain.BillingMonthly},
-	}}}
-	cases := []struct {
-		name       string
-		bt         domain.SubscriptionBillingTime
-		start, end time.Time
-		anchor     int
-		at         time.Time
-		want       int64
-	}{
-		// Seam from day 29-31: the close rolled a 1-day period in UTC from
-		// IST's Feb 1 boundary on anchor 1. Before, its cycle was the seam
-		// itself (1 day), so a cancel at its start refunded the whole fee,
-		// 10000. Now one month from Jan 31, clamped: 1/28.
-		{"a cancel at the start of a 1-day seam", domain.BillingTimeAnniversary,
-			utcAt(2027, 1, 31, 18, 30), utcAt(2027, 2, 1, 18, 30), 1, utcAt(2027, 1, 31, 18, 30), 357},
-		// Seam: a period opened in IST on anchor 15, read after the tenant
-		// moved to UTC, starts on Jan 14 there. Before: 32 days (to Feb 15
-		// in UTC), 10/32 = 3125. Now its own 31 days: 10/31.
-		{"a cancel 10 days before the end of a period opened in another zone", domain.BillingTimeAnniversary,
-			time.Date(2027, 1, 15, 0, 0, 0, 0, ist), time.Date(2027, 2, 15, 0, 0, 0, 0, ist), 15,
-			time.Date(2027, 2, 5, 0, 0, 0, 0, ist), 3226},
-		// Calendar after a yearly change: the anchor of the old yearly plan
-		// (15) stays on the row. Before: Apr 1 to May 15, 44 days, 15/44 =
-		// 3409. Now April's 30 days: 15/30.
-		{"a cancel on Apr 16 of a calendar month with a stale yearly anchor", domain.BillingTimeCalendar,
-			utcAt(2027, 4, 1, 0, 0), utcAt(2027, 5, 1, 0, 0), 15, utcAt(2027, 4, 16, 0, 0), 5000},
-		// The period's end decides: Feb 28 to Mar 31 on anchor 31 is a full
-		// 31-day cycle, so 15 days left are 15/31. With any other end the
-		// period would read as cut short and count 28 days from the 28th
-		// (5357).
-		{"a cancel on Mar 16 of Feb 28 to Mar 31 on anchor 31", domain.BillingTimeAnniversary,
-			utcAt(2027, 2, 28, 0, 0), utcAt(2027, 3, 31, 0, 0), 31, utcAt(2027, 3, 16, 0, 0), 4839},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sub := domain.Subscription{TenantID: "t1", BillingTime: tc.bt, BillingAnchorDay: tc.anchor,
-				Items: []domain.SubscriptionItem{{PlanID: "pln", Quantity: 1}}}
-			got, err := e.unusedBaseForPeriod(context.Background(), sub, tc.start, tc.end, tc.at, time.UTC)
-			if err != nil {
-				t.Fatalf("unusedBaseForPeriod: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("unused base = %d, want %d", got, tc.want)
 			}
 		})
 	}

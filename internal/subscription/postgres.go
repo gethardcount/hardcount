@@ -438,12 +438,12 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 }
 
 // CancelAtomicWithBill cancels the subscription at `at` AND runs billFn — the
-// final-on-cancel invoice and the relief the caller planned — in the SAME
-// transaction, so a billing failure rolls the cancel back rather than leaving
-// a canceled sub with an uninvoiced partial period (a revenue leak: there is
-// no final-on-cancel reconciler). ADR-056 coordinator pattern. The external
-// finalize (tax commit + auto-charge) and the relief's legs run
-// post-commit via the caller (FinalizeOnCreateInvoice / FinishRelief). billFn
+// final-on-cancel invoice the caller planned — in the SAME transaction, so a
+// billing failure rolls the cancel back rather than leaving a canceled sub
+// with an uninvoiced partial period (a revenue leak: there is no
+// final-on-cancel reconciler). ADR-056 coordinator pattern. The external
+// finalize (tax commit + auto-charge) runs post-commit via the caller
+// (FinalizeOnCreateInvoice). billFn
 // may be nil. billFn gets the row as the flip left it; the row returned, and
 // the one subscription.canceled carries, is the retired one (finishCancelTx).
 //
@@ -994,9 +994,9 @@ func (s *PostgresStore) SetDunningPause(ctx context.Context, tenantID, subID, in
 // invoice.DunningPauseReleaser). When a dunning pause on the invoice's
 // subscription waits for this invoice's payment, it locks the subscription
 // row before the caller locks the invoice, so the release keeps the order
-// every writer of both takes (lockSubscriptionRow): a cancel that holds the
-// subscription and then relieves the invoice is waited for,
-// not deadlocked with. Any other subscription is not locked, so a payment
+// every writer of both takes (lockSubscriptionRow): SetDunningPause, which
+// holds the subscription and then locks the invoice, is waited for, not
+// deadlocked with. Any other subscription is not locked, so a payment
 // waits behind nothing it did not wait behind before.
 //
 // A pause dunning sets after this read usually cannot need the lock:

@@ -48,8 +48,8 @@ const (
 	BillingReasonSubscriptionCancel InvoiceBillingReason = "subscription_cancel"
 	// BillingReasonSubscriptionUpdate is the invoice an earlier release cut
 	// when a subscription's items changed in the middle of a period. Nothing
-	// writes it now; the invoices that carry it keep it, and it still marks
-	// them out of the period's one-invoice slot and in its funding set.
+	// writes it now; the invoices that carry it keep it, and it still keeps
+	// them out of the period's one-invoice slot.
 	BillingReasonSubscriptionUpdate InvoiceBillingReason = "subscription_update"
 	BillingReasonManual             InvoiceBillingReason = "manual"
 	BillingReasonThreshold          InvoiceBillingReason = "threshold"
@@ -81,7 +81,7 @@ const (
 //
 // Any path that changes an invoice must refuse or defer while this is true.
 // That covers void, mark-uncollectible, record-offline-payment, and a credit
-// note or clawback that lowers amount_due. Changing an invoice with an open
+// note that lowers amount_due. Changing an invoice with an open
 // payment strands captured money, reverses tax on a sale that may complete,
 // or records too little amount_paid against a lowered amount_due. Stripe
 // enforces the same rule ("you can't void, edit, or mark uncollectible an
@@ -97,7 +97,7 @@ func (s InvoicePaymentStatus) IsInFlight() bool {
 // that may still take money, so its outcome is not known yet. Every action
 // that must refuse or wait while that is true asks here. These are void,
 // write-off, offline payment, credit notes, Collect, invoice emails, the
-// hosted Pay button, proration's credit path and dunning's final action.
+// hosted Pay button and dunning's final action.
 //
 // The answer is the payment status alone (IsInFlight). It does not read the
 // charge hold, which a charge writes on the invoice before its PaymentIntent
@@ -192,16 +192,6 @@ func CardRefundsSQL(inv, except string) string {
 		  AND sr.status IN ('succeeded', 'pending', 'requires_action') AND sr.credit_note_id IS NULL
 		  AND sr.stripe_refund_id IS DISTINCT FROM ` + except + `
 		  AND NOT EXISTS (SELECT 1 FROM credit_notes h WHERE h.tenant_id = sr.tenant_id AND h.stripe_refund_id = sr.stripe_refund_id)) AS stripe_cents`
-}
-
-// PricedCents is the invoice's amount in the terms its prices were in: its
-// total when they included tax, its subtotal when they did not. A share of a
-// price is compared with it.
-func (i Invoice) PricedCents() int64 {
-	if i.TaxInclusive {
-		return i.TotalAmountCents
-	}
-	return i.SubtotalCents
 }
 
 // UnpaidRelievableCents is the most a credit note can relieve on an invoice

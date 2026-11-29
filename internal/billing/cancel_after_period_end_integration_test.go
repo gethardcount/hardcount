@@ -2,6 +2,7 @@ package billing_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,15 +14,15 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
+	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
 // Issue #991: an immediate cancel whose canceled_at was at or after
@@ -67,13 +68,9 @@ func newCancelRig(t *testing.T, name string) *cancelRig {
 	f.ingestUsage(t, ctx, 100, 10)
 
 	// The cancel's collaborators, as internal/api/router.go wires them.
-	creditNoteSvc := creditnote.NewService(creditnote.NewPostgresStore(f.db), f.invStore, nil, &cnGrantAdapter{r.credit})
-	creditNoteSvc.SetNumberGenerator(f.settings)
-	f.engine.SetInvoiceVoider(invoice.NewService(f.invStore, clock.Real(), f.settings))
-	f.engine.SetCreditNoteAdjuster(creditNoteSvc)
-	f.engine.SetCreditHeadroomReader(creditNoteSvc)
 	f.subSvc.SetBiller(f.engine)
 	f.subSvc.SetDueBiller(f.engine)
+	f.subSvc.SetPlanReader(pricing.NewPostgresStore(f.db))
 	return r
 }
 
@@ -203,7 +200,7 @@ func TestImmediateCancel_AfterPeriodEnd_EndedPeriodIsInvoiced(t *testing.T) {
 	r := newCancelRig(t, "991 cancel after period end")
 	cancelAt := r.f.cycleEnd.Add(time.Hour)
 
-	canceled, _, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
+	canceled, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -261,7 +258,7 @@ func TestImmediateCancel_MidPeriod_FinalInvoice_Control(t *testing.T) {
 	r := newCancelRig(t, "991 cancel mid period control")
 	cancelAt := r.f.cycleStart.Add(15 * 24 * time.Hour)
 
-	if _, _, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID); err != nil {
+	if _, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	if gen, failures := r.f.engine.RunCycleForTenant(r.at(r.f.cycleEnd.Add(time.Hour)), r.f.tenantID, 50); gen != 0 || len(failures) != 0 {
@@ -302,7 +299,7 @@ func TestImmediateCancel_TwoPeriodsBehind_EachPeriodInvoicedOnce(t *testing.T) {
 	cancelAt := p1.AddDate(0, 1, 10)
 	r.ingestAt(t, p1.Add(time.Hour), 50, 4)           // 200c in [P1, P2)
 	r.ingestAt(t, cancelAt.Add(-48*time.Hour), 30, 1) // 30c in [P2, tc)
-	canceled, _, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
+	canceled, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -348,104 +345,163 @@ func TestImmediateCancel_TwoPeriodsBehind_EachPeriodInvoicedOnce(t *testing.T) {
 	assertUsageBilledOnce(t, r.base)
 }
 
-// payingBiller is the due biller whose collection succeeds: after the real
-// attempt it marks every unpaid invoice paid, as an inline auto-charge would.
-type payingBiller struct {
-	r    *cancelRig
-	t    *testing.T
-	at   time.Time
-	next subscription.DueBiller
+// inAdvanceGap makes the rig's plan bill its base in advance and bills its
+// day-1 invoice for [P0, P1), paid. It returns that invoice.
+func (r *cancelRig) inAdvanceGap(t *testing.T) domain.Invoice {
+	t.Helper()
+	p0 := r.f.cycleStart
+	r.exec(t, `UPDATE plans SET base_bill_timing = 'in_advance' WHERE id = $1`, r.f.planID)
+	day1, err := r.f.engine.BillOnCreate(r.at(p0), r.sub(t))
+	if err != nil || day1.SubtotalCents != cancelFixtureBaseCents {
+		t.Fatalf("day-1 invoice: %v subtotal=%dc, want %dc", err, day1.SubtotalCents, cancelFixtureBaseCents)
+	}
+	if _, err := r.f.invStore.MarkPaid(r.base, r.f.tenantID, day1.ID, "pi_day1", p0); err != nil {
+		t.Fatalf("pay day-1 invoice: %v", err)
+	}
+	r.f.subStore.SetOutboxEnqueuer(webhook.NewOutboxStore(r.f.db))
+	return day1
 }
 
-func (b payingBiller) BillDue(ctx context.Context, tenantID, id string, grace time.Duration) (int, error) {
-	n, err := b.next.BillDue(ctx, tenantID, id, grace)
-	for _, inv := range b.r.f.listInvoices(b.t, b.r.base) {
-		if inv.PaymentStatus != domain.PaymentSucceeded && inv.Status != domain.InvoiceVoided {
-			if _, perr := b.r.f.invStore.MarkPaid(b.r.base, tenantID, inv.ID, "pi_"+inv.ID, b.at); perr != nil {
-				b.t.Errorf("mark %s paid: %v", inv.ID, perr)
-			}
+// events lists the subscription's lifecycle events in the order they were
+// queued.
+func (r *cancelRig) events(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	if err := r.f.db.WithTenantTx(r.base, r.f.tenantID, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(r.base, `SELECT event_type FROM webhook_outbox
+			WHERE event_type LIKE 'subscription.%' AND payload->'subscription'->>'id' = $1 ORDER BY created_at, id`, r.f.subID)
+		if err != nil {
+			return err
 		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var e string
+			if err := rows.Scan(&e); err != nil {
+				return err
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("read events: %v", err)
 	}
-	return n, err
+	return out
 }
 
-// TestImmediateCancel_InAdvance_AfterPeriodEnd_KeepsEndedPeriodUsage: on a
-// plan whose base is billed in advance, the pre-step's close writes ONE
-// invoice headed [P1, P2) that carries the ended period's 1000c usage and the
-// next period's 5000c base. The cancel an hour into [P1, P2) owes that base
-// back and nothing else. Paid or unpaid, the usage must stay billed.
+// TestImmediateCancel_InAdvance_AfterPeriodEnd_TakesEffectAtTheBoundary: on a
+// plan whose 5000c base is billed in advance, the period [P0, P1) has ended,
+// its day-1 invoice paid the 5000c, and the billing run has not closed it yet
+// (it waits the invoice grace). A cancel that arrives in that gap takes effect
+// at P1: the close bills [P0, P1)'s 1000c usage and no base, cancels the
+// subscription at P1, and bills no fee for [P1, P2). The 7c of usage between
+// P1 and the request is outside the subscription. Nothing is credited, and the
+// day-1 invoice keeps its 5000c.
 //
-// Unpaid is the row the relief used to get wrong: it voided the whole invoice
-// as a "fully unused prebill", usage lines included.
+// Dunning's cancel waits for the grace, and changes nothing while it waits: a
+// customer who pays inside it is not canceled. When the close cannot run
+// (billing is failing), the cancel is refused with unbilled_period and leaves
+// no cancel scheduled behind it.
 //
-// Mutation seam: drop the onlyPrepaidBase check in planRelief → the unpaid row
-// has no live invoice carrying the usage.
-func TestImmediateCancel_InAdvance_AfterPeriodEnd_KeepsEndedPeriodUsage(t *testing.T) {
-	for _, paid := range []bool{false, true} {
-		name := "renewal invoice unpaid"
-		if paid {
-			name = "renewal invoice paid"
+// Mutation seam: in subscription.Service.closeEndedPeriodsForCancel, always
+// take the closeEndedPeriods branch → the close bills the 5000c fee for
+// [P1, P2) and the cancel lands at the request's instant.
+func TestImmediateCancel_InAdvance_AfterPeriodEnd_TakesEffectAtTheBoundary(t *testing.T) {
+	t.Run("the operator's cancel", func(t *testing.T) {
+		r := newCancelRig(t, "A1 operator cancel in the gap")
+		p0, p1 := r.f.cycleStart, r.f.cycleEnd
+		day1 := r.inAdvanceGap(t)
+		cancelAt := p1.Add(time.Hour)
+		r.ingestAt(t, p1.Add(10*time.Minute), 7, 1) // 7c in [P1, cancelAt): not billed
+
+		canceled, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
+		if err != nil {
+			t.Fatalf("cancel: %v", err)
 		}
-		t.Run(name, func(t *testing.T) {
-			r := newCancelRig(t, "991 in advance "+name)
-			p0, p1 := r.f.cycleStart, r.f.cycleEnd
-			cancelAt := p1.Add(time.Hour)
-			r.exec(t, `UPDATE plans SET base_bill_timing = 'in_advance' WHERE id = $1`, r.f.planID)
-			// The day-1 invoice that prepaid [P0, P1), paid.
-			day1, err := r.f.engine.BillOnCreate(r.at(p0), r.sub(t))
-			if err != nil || day1.SubtotalCents != cancelFixtureBaseCents {
-				t.Fatalf("day-1 invoice: %v subtotal=%dc, want %dc", err, day1.SubtotalCents, cancelFixtureBaseCents)
-			}
-			if _, err := r.f.invStore.MarkPaid(r.base, r.f.tenantID, day1.ID, "pi_day1", p0); err != nil {
-				t.Fatalf("pay day-1 invoice: %v", err)
-			}
-			if paid {
-				r.f.subSvc.SetDueBiller(payingBiller{r: r, t: t, at: p1, next: r.f.engine})
-			}
+		if canceled.Status != domain.SubscriptionCanceled || canceled.CanceledAt == nil || !canceled.CanceledAt.Equal(p1) ||
+			canceled.CancelAtPeriodEnd {
+			t.Fatalf("cancel: status=%s canceled_at=%v cancel_at_period_end=%v, want canceled at the boundary %v with no schedule left",
+				canceled.Status, canceled.CanceledAt, canceled.CancelAtPeriodEnd, p1)
+		}
+		r.runWritesNothing(t, cancelAt.Add(2*time.Hour))
 
-			canceled, credited, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
-			if err != nil {
-				t.Fatalf("cancel: %v", err)
+		invs, lines := r.liveInvoices(t)
+		if len(invs) != 2 {
+			t.Fatalf("live invoices = %d, want 2: the day-1 invoice and the close of [P0, P1)", len(invs))
+		}
+		var closeInv domain.Invoice
+		for _, inv := range invs {
+			if inv.ID != day1.ID {
+				closeInv = inv
 			}
-			if canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(cancelAt) {
-				t.Fatalf("cancel: status=%s canceled_at=%v, want canceled at %v", canceled.Status, canceled.CanceledAt, cancelAt)
-			}
-			p2 := *canceled.CurrentBillingPeriodEnd
-			r.runWritesNothing(t, cancelAt.Add(time.Hour))
+		}
+		usage, base := sumLines(lines[closeInv.ID])
+		if closeInv.BillingReason != domain.BillingReasonSubscriptionCycle || usage != 1000 || base != 0 || closeInv.TotalAmountCents != 1000 {
+			t.Errorf("close of the ended period: reason=%s usage=%dc base=%dc total=%dc, want a cycle invoice of 1000c usage and no base fee for [P1, P2)",
+				closeInv.BillingReason, usage, base, closeInv.TotalAmountCents)
+		}
+		if d := invoiceFor(t, invs, p0, p1); d.ID != day1.ID || d.Status != domain.InvoicePaid || d.AmountPaidCents != cancelFixtureBaseCents {
+			t.Errorf("day-1 invoice: id=%s status=%s amount_paid=%dc, want %s paid at %dc", d.ID, d.Status, d.AmountPaidCents, day1.ID, cancelFixtureBaseCents)
+		}
+		bal, err := testutil.BalanceUSD(r.credit.GetBalance(r.base, r.f.tenantID, r.f.customerID))
+		if err != nil {
+			t.Fatalf("credit balance: %v", err)
+		}
+		if bal.BalanceCents != 0 {
+			t.Errorf("credit balance = %dc, want 0: nothing is credited", bal.BalanceCents)
+		}
+		want := []string{domain.EventSubscriptionCancelScheduled, domain.EventSubscriptionCanceled}
+		if got := r.events(t); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("events = %v, want %v", got, want)
+		}
+	})
 
-			invs, lines := r.liveInvoices(t)
-			if len(invs) != 2 {
-				t.Fatalf("live invoices = %d, want 2: the day-1 invoice and the renewal that carries the ended period's usage", len(invs))
-			}
-			renewal := invoiceFor(t, invs, p1, p2)
-			usage, base := sumLines(lines[renewal.ID])
-			if usage != 1000 || base != cancelFixtureBaseCents || renewal.TotalAmountCents != 1000+cancelFixtureBaseCents {
-				t.Fatalf("renewal invoice: usage=%dc base=%dc total=%dc, want 1000 + %d", usage, base, renewal.TotalAmountCents, cancelFixtureBaseCents)
-			}
-			bal, err := testutil.BalanceUSD(r.credit.GetBalance(r.base, r.f.tenantID, r.f.customerID))
-			if err != nil {
-				t.Fatalf("credit balance: %v", err)
-			}
-			if paid {
-				// The whole unused base comes back as balance; the usage stays paid.
-				if credited != cancelFixtureBaseCents || bal.BalanceCents != cancelFixtureBaseCents || renewal.AmountPaidCents != 1000+cancelFixtureBaseCents {
-					t.Errorf("paid: credited=%dc balance=%dc amount_paid=%dc, want %d, %d and %d",
-						credited, bal.BalanceCents, renewal.AmountPaidCents, cancelFixtureBaseCents, cancelFixtureBaseCents, 1000+cancelFixtureBaseCents)
-				}
-			} else {
-				// The unused base comes off what is owed; the usage stays owed.
-				if credited != 0 || bal.BalanceCents != 0 || renewal.AmountDueCents != 1000 || renewal.AmountPaidCents != 0 {
-					t.Errorf("unpaid: credited=%dc balance=%dc amount_due=%dc amount_paid=%dc, want 0, 0, 1000 and 0",
-						credited, bal.BalanceCents, renewal.AmountDueCents, renewal.AmountPaidCents)
-				}
-			}
-			// The day-1 invoice paid for a period that ran to its end.
-			if d := invoiceFor(t, invs, p0, p1); d.ID != day1.ID || d.AmountPaidCents != cancelFixtureBaseCents {
-				t.Errorf("day-1 invoice: id=%s amount_paid=%dc, want %s untouched at %dc", d.ID, d.AmountPaidCents, day1.ID, cancelFixtureBaseCents)
-			}
-			assertUsageBilledOnce(t, r.base)
-		})
-	}
+	t.Run("dunning's cancel waits for the grace, then takes effect at the boundary", func(t *testing.T) {
+		r := newCancelRig(t, "A1 dunning cancel in the gap")
+		p1 := r.f.cycleEnd
+		r.inAdvanceGap(t)
+		r.f.subSvc.SetInvoiceGrace(time.Hour)
+
+		_, err := r.f.subSvc.CancelForDunning(r.at(p1.Add(30*time.Minute)), r.f.tenantID, r.f.subID)
+		var wait *subscription.InsideInvoiceGraceError
+		if !errors.As(err, &wait) || !wait.Until.Equal(p1.Add(time.Hour)) {
+			t.Fatalf("dunning's cancel inside the grace: %v, want *InsideInvoiceGraceError until %v", err, p1.Add(time.Hour))
+		}
+		if sub := r.sub(t); sub.Status != domain.SubscriptionActive || sub.CancelAtPeriodEnd || len(r.f.listInvoices(t, r.base)) != 1 {
+			t.Fatalf("after the wait answer: status=%s cancel_at_period_end=%v invoices=%d, want active, unscheduled and only the day-1 invoice",
+				sub.Status, sub.CancelAtPeriodEnd, len(r.f.listInvoices(t, r.base)))
+		}
+
+		canceled, err := r.f.subSvc.CancelForDunning(r.at(p1.Add(time.Hour+time.Minute)), r.f.tenantID, r.f.subID)
+		if err != nil || canceled.Status != domain.SubscriptionCanceled || canceled.CanceledAt == nil || !canceled.CanceledAt.Equal(p1) {
+			t.Fatalf("dunning's cancel after the grace: %v status=%s canceled_at=%v, want canceled at the boundary %v", err, canceled.Status, canceled.CanceledAt, p1)
+		}
+		invs, lines := r.liveInvoices(t)
+		var base int64
+		for _, inv := range invs {
+			_, b := sumLines(lines[inv.ID])
+			base += b
+		}
+		if len(invs) != 2 || base != cancelFixtureBaseCents {
+			t.Errorf("live invoices = %d with %dc of base fee in all, want 2 and only the day-1 invoice's %dc", len(invs), base, cancelFixtureBaseCents)
+		}
+	})
+
+	t.Run("billing is failing: refused, and no cancel is left scheduled", func(t *testing.T) {
+		r := newCancelRig(t, "A1 cancel in the gap while billing fails")
+		p1 := r.f.cycleEnd
+		r.inAdvanceGap(t)
+		r.f.invAdapter.createTxErr = errors.New("invoice insert refused (test)")
+
+		_, err := r.f.subSvc.Cancel(r.at(p1.Add(time.Hour)), r.f.tenantID, r.f.subID)
+		wantUnbilledPeriod(t, err)
+		if sub := r.sub(t); sub.Status != domain.SubscriptionActive || sub.CancelAtPeriodEnd || sub.CanceledAt != nil {
+			t.Fatalf("after the refusal: status=%s cancel_at_period_end=%v canceled_at=%v, want active with no cancel scheduled",
+				sub.Status, sub.CancelAtPeriodEnd, sub.CanceledAt)
+		}
+		if n := len(r.f.listInvoices(t, r.base)); n != 1 {
+			t.Errorf("%d invoices after a refused cancel, want only the day-1 invoice", n)
+		}
+	})
 }
 
 // cancelHTTP calls POST /{id}/cancel on the real handler at the given instant.
@@ -502,7 +558,7 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 				!strings.Contains(body, "retry billing for this subscription, then cancel again") {
 				t.Fatalf("POST cancel: %d %s, want 409 unbilled_period telling the operator to retry billing", code, body)
 			}
-			_, _, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+			_, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
 			wantUnbilledPeriod(t, err)
 			after := r.sub(t)
 			if after.Status != domain.SubscriptionActive || after.CanceledAt != nil ||
@@ -521,7 +577,7 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 				// The wait is over and billing still fails: the pre-step is a real,
 				// counted attempt, and the cancel is still refused.
 				now = now.Add(billLadder[0])
-				_, _, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+				_, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
 				wantUnbilledPeriod(t, err)
 				if bf := r.sub(t).BillingFailure; bf == nil || bf.Attempts != 2 || r.sub(t).Status != domain.SubscriptionActive {
 					t.Fatalf("after a cancel whose own bill failed: billing failure = %+v status=%s, want attempts 2 and active", bf, r.sub(t).Status)
@@ -535,7 +591,7 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 			if err != nil || res.InvoicesGenerated != 1 {
 				t.Fatalf("retry billing: %v, generated=%d, want 1", err, res.InvoicesGenerated)
 			}
-			canceled, _, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+			canceled, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
 			if err != nil || canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(now) {
 				t.Fatalf("cancel after the retry: %v status=%s canceled_at=%v, want canceled at %v", err, canceled.Status, canceled.CanceledAt, now)
 			}
@@ -576,12 +632,12 @@ func TestImmediateCancel_ExactlyAtPeriodEnd(t *testing.T) {
 	r := newCancelRig(t, "991 cancel exactly at period end")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
 
-	canceled, credited, err := r.f.subSvc.Cancel(r.at(p1), r.f.tenantID, r.f.subID)
+	canceled, err := r.f.subSvc.Cancel(r.at(p1), r.f.tenantID, r.f.subID)
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
-	if canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(p1) || credited != 0 {
-		t.Fatalf("cancel: status=%s canceled_at=%v credited=%dc, want canceled at %v with no credit", canceled.Status, canceled.CanceledAt, credited, p1)
+	if canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(p1) {
+		t.Fatalf("cancel: status=%s canceled_at=%v, want canceled at %v", canceled.Status, canceled.CanceledAt, p1)
 	}
 	r.runWritesNothing(t, p1.Add(time.Hour))
 
@@ -604,12 +660,12 @@ func TestImmediateCancel_ExactlyAtPeriodEnd(t *testing.T) {
 func TestImmediateCancel_AlreadyCanceled_StillRefused(t *testing.T) {
 	r := newCancelRig(t, "991 cancel twice")
 	first := r.f.cycleStart.Add(15 * 24 * time.Hour)
-	if _, _, err := r.f.subSvc.Cancel(r.at(first), r.f.tenantID, r.f.subID); err != nil {
+	if _, err := r.f.subSvc.Cancel(r.at(first), r.f.tenantID, r.f.subID); err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
 	before, _ := r.liveInvoices(t)
 
-	_, _, err := r.f.subSvc.Cancel(r.at(r.f.cycleEnd.Add(time.Hour)), r.f.tenantID, r.f.subID)
+	_, err := r.f.subSvc.Cancel(r.at(r.f.cycleEnd.Add(time.Hour)), r.f.tenantID, r.f.subID)
 	if err == nil || !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) == "unbilled_period" ||
 		!strings.Contains(err.Error(), "already terminated") {
 		t.Fatalf("second cancel: %v (code %q), want the existing already-terminated error", err, errs.Code(err))
@@ -639,12 +695,12 @@ func TestImmediateCancel_AtPeriodEndFlag_AfterBoundary_ReturnsCanceledRow(t *tes
 		t.Fatalf("schedule cancel at period end: %v", err)
 	}
 
-	canceled, credited, err := r.f.subSvc.Cancel(r.at(p1.Add(time.Hour)), r.f.tenantID, r.f.subID)
+	canceled, err := r.f.subSvc.Cancel(r.at(p1.Add(time.Hour)), r.f.tenantID, r.f.subID)
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
-	if canceled.Status != domain.SubscriptionCanceled || canceled.CanceledAt == nil || !canceled.CanceledAt.Equal(p1) || credited != 0 {
-		t.Fatalf("cancel: status=%s canceled_at=%v credited=%dc, want canceled at the scheduled boundary %v", canceled.Status, canceled.CanceledAt, credited, p1)
+	if canceled.Status != domain.SubscriptionCanceled || canceled.CanceledAt == nil || !canceled.CanceledAt.Equal(p1) {
+		t.Fatalf("cancel: status=%s canceled_at=%v, want canceled at the scheduled boundary %v", canceled.Status, canceled.CanceledAt, p1)
 	}
 	r.runWritesNothing(t, p1.Add(2*time.Hour))
 

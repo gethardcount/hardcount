@@ -12,7 +12,6 @@ in the table, then follow its Check, Fix and Verify. Back to the
 | `reconciler error` in the logs with `get payment intent`, on every billing run for the same invoice | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
 | An invoice says "Stripe still hasn't confirmed this payment", its payment is `processing`, or its activity shows "Payment retry N is processing" for days | [Processing for days](#processing-for-days) |
 | An invoice stays Pending or Failed for more than two hours and refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe", or `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising | [A charge hold that does not clear](#a-charge-hold-that-does-not-clear) |
-| `hardcount_creditnote_pending_issue_drafts` growing over days | [Clawback drafts waiting](#clawback-drafts-waiting) |
 | Incomplete payments in the Stripe dashboard that Hardcount never confirmed | [How a charge reaches Stripe](#how-a-charge-reaches-stripe) |
 
 ## How a charge reaches Stripe
@@ -168,8 +167,7 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
      later.
    - It moves no money. A payment Stripe took still settles the invoice
      later: it moves from uncollectible to paid.
-   - It closes the invoice's dunning run. A clawback draft held on the
-     invoice still waits while its payment is `unknown`.
+   - It closes the invoice's dunning run.
    - When Stripe can never show the PI, the reconciler still tries to read
      it on each run, and logs a `reconciler error` line for it each time.
 4. A write-off closes the invoice's dunning run without the policy's final
@@ -318,24 +316,6 @@ charge sends a new idempotency key.
 - The query above no longer lists the invoice.
 - `hardcount_stale_charge_hold_resolutions_total` shows `released` or
   `cleared` for the run that cleared it.
-
-## Clawback drafts waiting
-
-A clawback is a credit note Hardcount issues when a paid, in-advance period is
-cut short by a cancel. Hardcount writes it as a draft first, and
-a draft whose source payment is still unclear waits for it.
-
-**Symptom:** `hardcount_creditnote_pending_issue_drafts` grows over days.
-
-**Check and fix:** each draft waits while its invoice's payment is
-`processing` or `unknown`, and issues once that payment ends. An `unknown`
-payment older than an hour: follow
-[Unconfirmed](#unconfirmed-with-a-paymentintent). A `processing` one older
-than a day: follow [Processing for days](#processing-for-days). Drafts behind
-younger payments need no action.
-
-**Verify:** the drafts drain on the next reconciler pass after their
-payments end.
 
 Related: [card payment failure handling](../../payments.md),
 [ADR-137](../../adr/137-charge-stamps-invoice-before-confirming.md),

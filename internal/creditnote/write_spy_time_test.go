@@ -79,21 +79,26 @@ func spiedWrites() []spiedWrite {
 			}
 			return store.at
 		}},
-		{"a finalize's held relief, two notes: each dunning close and tax reversal", 4, func(t *testing.T, ctx context.Context) []time.Time {
+		{"an issue that pays the invoice: its dunning close and tax reversal", 2, func(t *testing.T, ctx context.Context) []time.Time {
 			store := newMemStore()
-			for _, id := range []string{"hc_cn_held_1", "hc_cn_held_2"} {
-				store.notes[id] = domain.CreditNote{
-					ID: id, TenantID: "t1", InvoiceID: "inv_card", CustomerID: "cus_1",
-					Status: domain.CreditNoteIssued, Currency: "USD", TotalCents: 1000, RefundStatus: domain.RefundNone,
-				}
+			store.notes["hc_cn_settles"] = domain.CreditNote{
+				ID: "hc_cn_settles", TenantID: "t1", InvoiceID: "inv_card", CustomerID: "cus_1",
+				Status: domain.CreditNoteDraft, Currency: "USD", TotalCents: 5362, RefundStatus: domain.RefundNone,
 			}
+			// The invoice is unpaid and owes exactly the note, so the issue
+			// marks it paid (the dunning close) and reverses its tax.
 			inv := cardInvoice()
+			inv.Status, inv.PaymentStatus, inv.AmountPaidCents, inv.AmountDueCents = domain.InvoiceFinalized, domain.PaymentPending, 0, 5362
+			inv.TaxStatus = domain.InvoiceTaxOK
 			inv.TaxTransactionID = "tax_inv_card"
 			svc := cnService(store, inv, nil)
 			d, rev := &instantDunning{}, &instantReverser{}
 			svc.SetDunningResolver(d)
 			svc.SetTaxReverser(rev)
-			svc.FinishHeldRelief(ctx, "t1", []HeldRelief{{CreditNoteID: "hc_cn_held_1", Settled: true}, {CreditNoteID: "hc_cn_held_2", Settled: true}})
+			got, err := svc.Issue(ctx, "t1", "hc_cn_settles")
+			if err != nil || got.Status != domain.CreditNoteIssued {
+				t.Fatalf("Issue: status %s, err %v; want issued", got.Status, err)
+			}
 			return append(d.at, rev.at...)
 		}},
 		{"a credit note's email", 1, func(t *testing.T, ctx context.Context) []time.Time {

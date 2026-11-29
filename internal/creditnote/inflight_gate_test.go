@@ -14,8 +14,7 @@ import (
 // must not reduce amount_due while the invoice's payment is in flight
 // (processing/unknown) — else MarkPaid at settle records amount_paid off the
 // lowered amount_due, under-sizing the refund cap (invoice/postgres.go KNOWN
-// EDGE). The AUTOMATED clawback (CreateAndIssueAdjustment, ADR-050) must STILL
-// proceed — it calls create() directly, bypassing the gate.
+// EDGE).
 func TestCreate_InFlightPaymentGate(t *testing.T) {
 	ctx := context.Background()
 	line := []CreditLineInput{{Description: "adj", Quantity: 1, UnitAmountCents: 1000}}
@@ -66,146 +65,121 @@ func TestCreate_InFlightPaymentGate(t *testing.T) {
 			t.Errorf("paid invoice CN must be allowed, got %v", err)
 		}
 	})
-
-	t.Run("automated clawback on a processing source DEFERS: drafts but does not issue (ADR-059)", func(t *testing.T) {
-		s, store, reader := newSvc(mk("inv_auto", domain.PaymentProcessing, domain.InvoiceFinalized))
-		cn, err := s.CreateAndIssueAdjustment(ctx, "t1", "inv_auto", 4000, "subscription_cancellation", "unused prebill")
-		if err != nil {
-			t.Fatalf("automated clawback must proceed (defer) on a processing source, got %v", err)
-		}
-		// The automated path must create the clawback but DEFER issuance while the
-		// source charge is in flight — else amount_due is reduced before MarkPaid
-		// records the captured amount (under-record). The note stays a recoverable
-		// draft (issue_pending); amount_due is untouched.
-		if cn.Status != domain.CreditNoteDraft {
-			t.Errorf("status: got %q, want draft (deferred until settle)", cn.Status)
-		}
-		if !cn.IssuePending {
-			t.Error("deferred draft must be issue_pending so the reconciler re-drives it")
-		}
-		if due := reader.invoices["inv_auto"].AmountDueCents; due != 10000 {
-			t.Errorf("amount_due must be UNCHANGED while in flight; got %d, want 10000", due)
-		}
-		if len(store.notes) != 1 {
-			t.Errorf("clawback draft should exist, got %d notes", len(store.notes))
-		}
-	})
 }
 
-// TestAutomatedClawback_DeferUntilSettleCycle proves the full ADR-059 e2e flow:
-// an automated clawback against an in-flight source is drafted-not-issued, the
-// reconciler SKIPS it while in flight, and once the source settles the reconciler
-// issues it down the correct channel — credit when the source settled PAID,
-// amount_due reduction when it settled FAILED. Reuses the real Issue() chokepoint
-// + RetryPendingClawbackIssue reconciler (per the "verify the real path" rule).
-func TestAutomatedClawback_DeferUntilSettleCycle(t *testing.T) {
+// TestOperatorDraft_InFlightHoldUntilSettleCycle proves the in-flight arm of
+// the issue hold (ADR-059) end to end: an operator's draft whose invoice's
+// charge went in flight after the draft was created is held by Issue (it stays
+// a draft, amount_due untouched), and once the charge settles a second Issue
+// takes the right channel — credit when the invoice settled PAID, amount_due
+// reduction when it settled FAILED — or voids the draft when the invoice was
+// voided instead (the orphan arm).
+func TestOperatorDraft_InFlightHoldUntilSettleCycle(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	setup := func(ps domain.InvoicePaymentStatus, st domain.InvoiceStatus) (*Service, *memStore, *memInvoiceReader) {
+	setup := func() (*Service, *memInvoiceReader) {
 		store := newMemStore()
 		reader := &memInvoiceReader{invoices: map[string]domain.Invoice{
 			"inv_1": {
 				ID: "inv_1", TenantID: "t1", CustomerID: "cus_1",
-				Status: st, PaymentStatus: ps, Currency: "USD",
+				Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 				TotalAmountCents: 10000, AmountDueCents: 10000,
 			},
 		}}
 		s := NewService(store, reader, nil)
 		s.SetNumberGenerator(&fakeCNNumbers{})
-		return s, store, reader
+		return s, reader
 	}
 
-	// Create the clawback while the source is processing → drafted, not issued.
-	draftOn := func(s *Service) domain.CreditNote {
-		cn, err := s.CreateAndIssueAdjustment(ctx, "t1", "inv_1", 4000, "subscription_cancellation", "unused prebill")
+	// The operator drafts the note while no charge is in flight; then a charge
+	// starts, and the operator's Issue is held.
+	draftThenCharge := func(s *Service, reader *memInvoiceReader) domain.CreditNote {
+		cn, err := s.Create(ctx, "t1", CreateInput{
+			InvoiceID: "inv_1", Reason: "order_change",
+			Lines: []CreditLineInput{{Description: "over-billed seat", Quantity: 1, UnitAmountCents: 4000}},
+		})
 		if err != nil {
-			t.Fatalf("automated clawback (defer) failed: %v", err)
+			t.Fatalf("operator draft: %v", err)
 		}
-		if cn.Status != domain.CreditNoteDraft || !cn.IssuePending {
-			t.Fatalf("want deferred draft (draft+issue_pending), got status=%q pending=%v", cn.Status, cn.IssuePending)
+		if cn.Status != domain.CreditNoteDraft {
+			t.Fatalf("operator draft: status=%q, want draft", cn.Status)
 		}
-		return cn
-	}
-
-	t.Run("source settles PAID → reconciler issues down the credit channel, amount_due stays full", func(t *testing.T) {
-		s, _, reader := setup(domain.PaymentProcessing, domain.InvoiceFinalized)
-		draft := draftOn(s)
-
-		// Reconciler tick WHILE still in flight: even if the draft is scanned, the
-		// Issue() chokepoint no-ops it — draft stays draft+issue_pending and
-		// amount_due is untouched. (Production's SQL source-terminal gate also
-		// excludes it from the scan; the memStore can't model that cross-table
-		// join, so we assert the chokepoint's effect directly — integration covers
-		// the SQL gate.)
-		if issued, _ := s.RetryPendingClawbackIssue(ctx, 100); issued != 0 {
-			t.Errorf("a held draft counted as issued: %d, want 0", issued)
+		inv := reader.invoices["inv_1"]
+		inv.PaymentStatus = domain.PaymentProcessing
+		reader.invoices["inv_1"] = inv
+		held, err := s.Issue(ctx, "t1", cn.ID)
+		if err != nil {
+			t.Fatalf("Issue while the charge is in flight: %v", err)
 		}
-		if got, _ := s.Get(ctx, "t1", draft.ID); got.Status != domain.CreditNoteDraft || !got.IssuePending {
-			t.Fatalf("draft must stay draft+pending while in flight, got status=%q pending=%v", got.Status, got.IssuePending)
+		if held.Status != domain.CreditNoteDraft {
+			t.Fatalf("Issue while the charge is in flight: status=%q, want draft (held)", held.Status)
 		}
 		if due := reader.invoices["inv_1"].AmountDueCents; due != 10000 {
 			t.Fatalf("amount_due must be untouched while in flight; got %d, want 10000", due)
 		}
+		return cn
+	}
 
-		// Source settles PAID (MarkPaid would set succeeded + amount_paid=full).
+	t.Run("invoice settles PAID → Issue credits the balance, amount_due stays full", func(t *testing.T) {
+		s, reader := setup()
+		draft := draftThenCharge(s, reader)
+
+		// The invoice settles PAID (MarkPaid would set succeeded + amount_paid=full).
 		inv := reader.invoices["inv_1"]
 		inv.PaymentStatus = domain.PaymentSucceeded
 		inv.Status = domain.InvoicePaid
 		reader.invoices["inv_1"] = inv
 
-		issued, errs := s.RetryPendingClawbackIssue(ctx, 100)
-		if len(errs) != 0 || issued != 1 {
-			t.Fatalf("after settle PAID, reconciler should issue 1; got issued=%d errs=%v", issued, errs)
+		got, err := s.Issue(ctx, "t1", draft.ID)
+		if err != nil {
+			t.Fatalf("Issue after settle PAID: %v", err)
 		}
-		got, _ := s.Get(ctx, "t1", draft.ID)
 		if got.Status != domain.CreditNoteIssued {
 			t.Errorf("status after settle: got %q, want issued", got.Status)
 		}
 		// Paid branch credits the customer — it must NOT reduce amount_due.
 		if due := reader.invoices["inv_1"].AmountDueCents; due != 10000 {
-			t.Errorf("paid-source clawback must credit (not reduce amount_due); amount_due=%d, want 10000", due)
+			t.Errorf("a note on a paid invoice must credit (not reduce amount_due); amount_due=%d, want 10000", due)
 		}
 	})
 
-	t.Run("source settles FAILED → reconciler issues down the reduce channel", func(t *testing.T) {
-		s, _, reader := setup(domain.PaymentProcessing, domain.InvoiceFinalized)
-		draft := draftOn(s)
+	t.Run("invoice settles FAILED → Issue reduces amount_due", func(t *testing.T) {
+		s, reader := setup()
+		draft := draftThenCharge(s, reader)
 
 		inv := reader.invoices["inv_1"]
 		inv.PaymentStatus = domain.PaymentFailed
 		reader.invoices["inv_1"] = inv
 
-		issued, errs := s.RetryPendingClawbackIssue(ctx, 100)
-		if len(errs) != 0 || issued != 1 {
-			t.Fatalf("after settle FAILED, reconciler should issue 1; got issued=%d errs=%v", issued, errs)
+		got, err := s.Issue(ctx, "t1", draft.ID)
+		if err != nil {
+			t.Fatalf("Issue after settle FAILED: %v", err)
 		}
-		got, _ := s.Get(ctx, "t1", draft.ID)
 		if got.Status != domain.CreditNoteIssued {
 			t.Errorf("status: got %q, want issued", got.Status)
 		}
-		// Unpaid branch reduces amount_due to the consumed portion.
 		if due := reader.invoices["inv_1"].AmountDueCents; due != 6000 {
-			t.Errorf("failed-source clawback must reduce amount_due to consumed; got %d, want 6000 (10000-4000)", due)
+			t.Errorf("a note on an unpaid invoice must reduce amount_due; got %d, want 6000 (10000-4000)", due)
 		}
 	})
 
-	t.Run("source VOIDED before settle → reconciler voids the orphan draft, never applies", func(t *testing.T) {
-		s, _, reader := setup(domain.PaymentProcessing, domain.InvoiceFinalized)
-		draft := draftOn(s)
+	t.Run("invoice VOIDED before settle → Issue voids the orphan draft, never applies", func(t *testing.T) {
+		s, reader := setup()
+		draft := draftThenCharge(s, reader)
 
 		inv := reader.invoices["inv_1"]
 		inv.Status = domain.InvoiceVoided
 		inv.PaymentStatus = domain.PaymentFailed
 		reader.invoices["inv_1"] = inv
 
-		// Reconciler picks it up (source no longer in flight) → Issue() orphan guard
-		// voids the draft instead of re-reversing tax the void already handled.
-		if _, errs := s.RetryPendingClawbackIssue(ctx, 100); len(errs) != 0 {
-			t.Fatalf("orphan handling should not error; got %v", errs)
+		// Issue's orphan guard voids the draft instead of re-reversing tax the
+		// void already handled.
+		got, err := s.Issue(ctx, "t1", draft.ID)
+		if err != nil {
+			t.Fatalf("orphan handling should not error; got %v", err)
 		}
-		got, _ := s.Get(ctx, "t1", draft.ID)
 		if got.Status != domain.CreditNoteVoided {
-			t.Errorf("orphaned draft (voided source) must be voided; got %q", got.Status)
+			t.Errorf("orphaned draft (voided invoice) must be voided; got %q", got.Status)
 		}
 		if due := reader.invoices["inv_1"].AmountDueCents; due != 10000 {
 			t.Errorf("orphan must not apply to amount_due; got %d, want 10000", due)

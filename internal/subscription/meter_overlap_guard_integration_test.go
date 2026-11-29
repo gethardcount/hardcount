@@ -137,7 +137,7 @@ func TestMeterOverlapGuard(t *testing.T) {
 
 	// Canceling frees the meter: after subA terminates, the meter is
 	// billable by a new sub again.
-	if _, _, err := svc.Cancel(ctx, tenantID, subA.ID); err != nil {
+	if _, err := svc.Cancel(ctx, tenantID, subA.ID); err != nil {
 		t.Fatalf("cancel subA: %v", err)
 	}
 	subD, err := create("guard-sub-d", planTokB.ID)

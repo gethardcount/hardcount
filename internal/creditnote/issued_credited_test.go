@@ -8,9 +8,9 @@ import (
 )
 
 // A void reverses the invoice's tax minus what ISSUED credit notes already
-// reversed. A still-pending draft reversed nothing and is voided along with the
-// invoice, so it must not be subtracted — counting it under-reversed the
-// tenant's output tax by the draft's share.
+// reversed. A draft reversed nothing, and is voided when it next meets the
+// voided invoice, so it must not be subtracted — counting it under-reversed
+// the tenant's output tax by the draft's share.
 func TestIssuedCreditedCents_CountsOnlyIssued(t *testing.T) {
 	store := newMemStore()
 	for id, st := range map[string]domain.CreditNoteStatus{

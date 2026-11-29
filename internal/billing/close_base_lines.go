@@ -179,9 +179,8 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 
 	// Pass 2: items removed mid-period (in the segment map but not on
 	// sub.Items now). Bill the pre-remove segments at their own rates.
-	// in_arrears only — in_advance items removed mid-period already
-	// paid upfront for the period; refund flows through the cancel-
-	// proration / removed-item credit path (not this loop).
+	// in_arrears only — an in_advance item removed mid-period already
+	// paid upfront for the period.
 	// Skipped when this cycle's threshold invoice carries a base — same
 	// double-bill guard as Pass 1 (an item removed after such a fire had
 	// its full base on the threshold invoice).
@@ -198,9 +197,8 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 				continue
 			}
 			// Removed-item segments are always in_arrears-style billing
-			// (period consumed before remove). in_advance items would
-			// have been refunded via the cancel-proration credit path,
-			// not billed here.
+			// (period consumed before remove). An in_advance item's base
+			// was billed at the period's start, not here.
 			if segPlan.BaseBillTiming == domain.BillInAdvance {
 				continue
 			}

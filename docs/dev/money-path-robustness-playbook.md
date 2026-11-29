@@ -45,7 +45,7 @@ A charge key built from `updated_at` moved on an unrelated write and started a s
 
 A cancel committed, and a crash lost its final bill.
 
-3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx` ([ADR-118](../adr/118-cancel-and-swap-relief-in-the-change-transaction.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `no_pm_notified_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
+3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx`, as a period close writes its invoice on the transaction that moves the period ([ADR-115](../adr/115-one-closer-for-the-billing-period.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `no_pm_notified_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
 
 ### C. Wrong source of truth
 
@@ -73,7 +73,7 @@ A panic on one row stopped billing and dunning for every tenant.
 
 A credit read one invoice for a period that had two.
 
-11. **Does an effect that covers a set read the whole set?** No `LIMIT 1`, no single-row lookup, and no status filter that drops a paid, void or uncollectible sibling. Several invoices can bill one period, its funding invoices: read them with `FindFundingInvoicesForPeriod`, which lint enforces in two packages ([code standard](code-standard.md#go-rules-a-tool-checks)). A question about every row ("does any subscription bill in another currency?") is one query with no page limit.
+11. **Does an effect that covers a set read the whole set?** No `LIMIT 1`, no single-row lookup, and no status filter that drops a paid, void or uncollectible sibling. Several invoices can bill one period, such as a spend-threshold invoice and the period's close: an effect over the period reads every one of them. A question about every row ("does any subscription bill in another currency?") is one query with no page limit.
 
 ### G. Never ends
 
@@ -108,6 +108,6 @@ A race or a crash between two writes always gets an automated test. A money rule
 2. **Real Postgres (items 3, 13).** Make a transaction's second write fail and assert the first is gone. For tenant isolation, write as two tenants and read as one with no `WHERE`: it must see only its own rows. Copy: `internal/platform/postgres/rls_isolation_test.go`.
 3. **A fake that races (items 5, 7).** A concurrent-resolver fake commits the competing change at the external call, or between the read and the write. Assert by count that the winner fired once and the loser changed nothing. Copy: `resolvingCanceler` and `resolvingRetrier` in `internal/dunning/resolve_on_settle_test.go`.
 4. **Break it once.** Remove the `WHERE` condition, the rows-changed check, the re-read or the line the fix added, and watch a test fail. A line no test misses is not proven.
-5. **A race for each pair of writers (item 8).** Two writers that lock the same rows get one real-Postgres test that runs them together. Copy: `internal/payment/settle_once_concurrent_integration_test.go:TestSettleSucceeded_ConcurrentSources_RecordsOnce`, `internal/creditnote/number_lock_order_integration_test.go`.
+5. **A race for each pair of writers (item 8).** Two writers that lock the same rows get one real-Postgres test that runs them together. Copy: `internal/payment/settle_once_concurrent_integration_test.go:TestSettleSucceeded_ConcurrentSources_RecordsOnce`.
 6. **Compare with today (a change to an amount or a date).** Run the old and the new calculation over the shapes real writers produce. Every difference falls in a class you name, each with one case worked by hand and its expected value. No case may get worse than today: where the new rule cannot be right, keep today's answer and name the case.
 7. **Walk a paged list (item 12).** Make the key order differ from insert order and from update order across a page boundary, and leave rows that stay listed. Assert every row comes back once and the walk ends.

@@ -41,7 +41,7 @@ func TestScheduler_ReconcilerPanic_LaterStepsStillRun(t *testing.T) {
 		batch:             50,
 		paymentReconciler: panickingPayments{},
 		taxRetrier:        &fakeTaxRetrier{order: &order},
-		clawbackRetrier:   &fakeClawbackRetrier{order: &order},
+		cnTaxReversals:    &fakeCNTaxReversals{order: &order},
 	}
 
 	recovered := func() (r any) {
@@ -53,7 +53,7 @@ func TestScheduler_ReconcilerPanic_LaterStepsStillRun(t *testing.T) {
 	if recovered != "payment reconciler: nil invoice (live)" {
 		t.Fatalf("recovered %v, want the first panic (live) raised again at the end of the tick", recovered)
 	}
-	pass := []string{"tax_retry", "tax_commit", "tax_reversal", "clawback_issue", "cn_tax_reversal"}
+	pass := []string{"tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal"}
 	if want := append(append([]string{}, pass...), pass...); !reflect.DeepEqual(order, want) {
 		t.Fatalf("sweeps run after the panic: %v, want every later sweep in both modes %v", order, want)
 	}

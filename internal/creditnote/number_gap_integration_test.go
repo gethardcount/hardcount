@@ -2,6 +2,7 @@ package creditnote_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
@@ -12,9 +13,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A credit note created on a caller's transaction that rolls back (a cancel
-// whose relief write failed) must give its number back: the next credit note
-// takes the same number, so the tenant's sequence has no gap.
+// A credit note created on a caller's transaction that rolls back (the
+// linked-refund path, when its issue on the same transaction fails) must give
+// its number back: the next credit note takes the same number, so the
+// tenant's sequence has no gap.
 func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -22,16 +24,25 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	_, inv := seedInvoiceForCN(t, db, tenantID, "number-gap", domain.InvoiceFinalized, domain.PaymentPending, "")
 
 	store := creditnote.NewPostgresStore(db)
+	settings := tenant.NewSettingsStore(db)
 	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
-	svc.SetNumberGenerator(tenant.NewSettingsStore(db))
+	svc.SetNumberGenerator(settings)
 
 	tx, err := store.BeginTx(ctx, tenantID)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	rolledBack, err := svc.CreateAdjustmentDraftTx(ctx, tx, tenantID, inv.ID, 100, "cancel_relief", "unused time")
+	rolledBack, err := store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, nil,
+		func(lockTx *sql.Tx, _ []domain.CreditNote) (domain.CreditNote, error) {
+			number, err := settings.NextCreditNoteNumberTx(ctx, lockTx, tenantID)
+			return domain.CreditNote{
+				InvoiceID: inv.ID, CustomerID: inv.CustomerID, CreditNoteNumber: number,
+				Status: domain.CreditNoteDraft, Reason: "order_change",
+				SubtotalCents: 100, TotalCents: 100, Currency: "USD", RefundStatus: domain.RefundNone,
+			}, err
+		}, nil)
 	if err != nil {
-		t.Fatalf("CreateAdjustmentDraftTx: %v", err)
+		t.Fatalf("create on the caller's tx: %v", err)
 	}
 	postgres.Rollback(tx)
 

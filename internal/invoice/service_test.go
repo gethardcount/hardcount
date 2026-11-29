@@ -118,10 +118,25 @@ func (m *memStore) UpdateStatus(_ context.Context, tenantID, id string, status d
 	return inv, nil
 }
 
-// Prior variant: the fake's "locked" row is the current in-memory invoice —
-// exact, since the fake is single-threaded.
+// Prior variant: the fake ignores tx; the closure sees the current in-memory
+// invoice as the locked row — exact, since the fake is single-threaded — and
+// an error restores it (the rollback).
 func (m *memStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	return m.UpdateStatusWithReversalPriorTx(ctx, nil, tenantID, id, status, fn)
+	prev, ok := m.invoices[id]
+	if !ok || prev.TenantID != tenantID {
+		return domain.Invoice{}, errs.ErrNotFound
+	}
+	inv, err := m.UpdateStatus(ctx, tenantID, id, status)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if fn != nil {
+		if err := fn(nil, prev); err != nil {
+			m.invoices[id] = prev
+			return domain.Invoice{}, err
+		}
+	}
+	return inv, nil
 }
 
 // ChargeHeldTx: the fake does not model the charge lease (its claims ignore
@@ -167,26 +182,6 @@ func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidA
 	}
 	paid, err := m.MarkPaid(ctx, tenantID, id, "", paidAt)
 	return paid, err == nil, err
-}
-
-// Tx variant: the fake ignores tx; the closure sees the current in-memory
-// invoice as the locked prior, and an error restores it (the rollback).
-func (m *memStore) UpdateStatusWithReversalPriorTx(ctx context.Context, _ *sql.Tx, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, prior domain.Invoice) error) (domain.Invoice, error) {
-	prev, ok := m.invoices[id]
-	if !ok || prev.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv, err := m.UpdateStatus(ctx, tenantID, id, status)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if fn != nil {
-		if err := fn(nil, prev); err != nil {
-			m.invoices[id] = prev
-			return domain.Invoice{}, err
-		}
-	}
-	return inv, nil
 }
 
 func (m *memStore) FinalizeWithDates(_ context.Context, tenantID, id string, issuedAt, dueAt time.Time, taxedLineIDs []string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
@@ -1067,16 +1062,11 @@ func TestVoid_PartialTaxReversalAfterPriorCreditNote(t *testing.T) {
 }
 
 type fakeCreditNoteTotaler struct {
-	credited   int64
-	unrelieved int64
+	credited int64
 }
 
 func (f *fakeCreditNoteTotaler) IssuedCreditedCents(_ context.Context, _, _ string) (int64, error) {
 	return f.credited, nil
-}
-
-func (f *fakeCreditNoteTotaler) UnreliefedClawbackCents(_ context.Context, _, _ string) (int64, error) {
-	return f.unrelieved, nil
 }
 
 // TestVoid_CreditApplied_TaxNotUnderReversed is the audit's void-tax regression:

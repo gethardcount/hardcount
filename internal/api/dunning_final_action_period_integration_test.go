@@ -19,10 +19,10 @@ import (
 // run's final retry declines at S and takes the exhaustion lease, and the
 // process stops before the final actions. The subscription renews five
 // minutes later, inside the lease, and the run is re-driven at the lease. The
-// cancel is dated at the re-drive, after the renewal, so the renewal's
-// prebill is relieved: at day grade none of its period was used, and it is
-// voided. Real router, real Postgres; the billing and dunning ticks run on a
-// fake clock.
+// cancel is dated at the re-drive, after the renewal, so it cancels inside the
+// renewed period. A cancel changes no invoice that exists: the renewal's 4900c
+// fee billed in advance is kept, finalized and owed in full. Real router, real
+// Postgres; the billing and dunning ticks run on a fake clock.
 func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T) {
 	start := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	wall := clock.NewFake(start)
@@ -83,8 +83,8 @@ func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T
 	if err != nil {
 		t.Fatalf("read renewal invoice: %v", err)
 	}
-	if renewalInv.Status != domain.InvoiceVoided {
-		t.Errorf("renewal invoice is %s (amount due %d), want voided: canceled with none of its period used", renewalInv.Status, renewalInv.AmountDueCents)
+	if renewalInv.Status != domain.InvoiceFinalized || renewalInv.AmountDueCents != 4900 {
+		t.Errorf("renewal invoice is %s with %dc due, want finalized with 4900c due: the cancel keeps the fee billed in advance", renewalInv.Status, renewalInv.AmountDueCents)
 	}
 }
 

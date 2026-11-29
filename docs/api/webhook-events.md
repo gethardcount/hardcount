@@ -1207,6 +1207,11 @@ A subscription was canceled. `canceled_by` says who canceled it:
 cancel set for later), `dunning` (Hardcount's automatic payment retries ran
 out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
 
+A cancel now that finds a period ended and not billed yet, on a
+subscription whose plans bill a base fee in advance, takes effect at the end
+of that period. Its event says `schedule`, and `subscription.cancel_scheduled`
+comes first, whoever asked for the cancel.
+
 **Also in `data`:** `canceled_by`.
 
 <details>
@@ -1260,7 +1265,9 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
 
 ### `subscription.cancel_scheduled`
 
-A cancel at period end was scheduled.
+A cancel at period end was scheduled. A cancel now that takes effect at
+the end of a period that has already ended sends it too, just before
+`subscription.canceled`.
 
 **Also in `data`:** nothing.
 
@@ -1315,7 +1322,8 @@ A cancel at period end was scheduled.
 ### `subscription.cancel_cleared`
 
 A scheduled cancel was removed. Clearing when no cancel is scheduled sends
-nothing.
+nothing. A cancel now that scheduled itself for an ended period it then
+could not bill also sends it, and is refused with `unbilled_period`.
 
 **Also in `data`:** nothing.
 

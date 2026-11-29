@@ -14,11 +14,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Two routes read what an invoice's credit notes add up to: a refund with
-// no amount refunds what is left, and a written-off invoice owed a credit
-// that was never applied carries a warning. Both counted only the first page
-// of 50 notes. Each case puts 101 notes on one invoice, one past the largest
-// page the store list returns (100), over the real router and database.
+// A refund with no amount refunds what is left of an invoice's payment, which
+// is what its credit notes add up to. It counted only the first page of 50
+// notes. The case puts 101 notes on one invoice, one past the largest page the
+// store list returns (100), over the real router and database.
 func TestCreditNoteSums_Routes_CountEveryNote(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil,
@@ -79,28 +78,6 @@ func TestCreditNoteSums_Routes_CountEveryNote(t *testing.T) {
 			want(t, 200, "refund with no amount")
 		if got := flowInt(resp.body, "refund_amount_cents"); got != 10000-101 {
 			t.Errorf("refund_amount_cents = %d, want %d: 100.00 paid less the 1.01 already on refund notes", got, 10000-101)
-		}
-	})
-
-	t.Run("written-off invoice owed a credit that was never applied warns", func(t *testing.T) {
-		invoiceID := flowStr(call("POST", "/v1/invoices", flowReq{body: map[string]any{
-			"customer_id": customerID,
-			"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": 10000}},
-		}}).want(t, 201, "create invoice").body, "id")
-		call("POST", "/v1/invoices/"+invoiceID+"/finalize", flowReq{}).want(t, 200, "finalize")
-
-		// The oldest note is a draft voided before it issued: 1.00 the
-		// invoice was owed and never got. Then 100 issued notes of 0.01.
-		draft := flowStr(creditNote(invoiceID, 100, map[string]any{}).body, "id")
-		call("POST", "/v1/credit-notes/"+draft+"/void", flowReq{}).want(t, 200, "void the draft")
-		for range 100 {
-			creditNote(invoiceID, 1, map[string]any{"auto_issue": true})
-		}
-		call("POST", "/v1/invoices/"+invoiceID+"/mark-uncollectible", flowReq{}).want(t, 200, "write off")
-
-		inv := flowObj(call("GET", "/v1/invoices/"+invoiceID, flowReq{}).want(t, 200, "get invoice").body, "invoice")
-		if code := flowStr(inv, "recovery_warning", "code"); code != "relief_not_reissued" {
-			t.Errorf("recovery_warning code = %q, want relief_not_reissued: the voided draft's 1.00 was never applied", code)
 		}
 	})
 }

@@ -167,11 +167,11 @@ follows.
   [the decision](adr/031-per-plan-base-bill-timing.md)
 - **proration**: Charging only for the whole days a price was active in a
   billing period. A short first period is prorated when billed, and a
-  cancel inside a period bills a fee billed in arrears for the days used
-  and gives back the unused days of one billed in advance. A
-  subscription's items do not change in the middle of a period, so nothing
-  else is prorated. A period that an earlier release changed in the middle
-  is still billed part by part when it closes.
+  cancel inside a period bills a fee billed in arrears for the days used.
+  A fee billed in advance is not prorated at a cancel: the cancel keeps it.
+  A subscription's items do not change in the middle of a period, so
+  nothing else is prorated. A period that an earlier release changed in the
+  middle is still billed part by part when it closes.
   [More](concepts/subscriptions.md#cancel), and
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **spend threshold**: A limit on one subscription that issues an invoice
@@ -255,16 +255,8 @@ follows.
   request to Stripe for it.
   [More](ops/runbook/refund-made-in-stripe.md), and
   [the decision](adr/134-refunds-made-in-stripe-are-recorded.md)
-- **clawback**: Has two meanings. In subscriptions: a cancel cuts short a
-  period billed in advance. Hardcount then issues a credit note for the
-  unused amount, tax
-  included, and reverses that tax. The part already paid goes to the
-  customer's credit balance; an unpaid part lowers what the open invoice
-  asks for. In the
-  credit ledger: a negative `adjustment` entry that removes credit that
-  was granted.
-  [More](concepts/subscriptions.md#cancel), and
-  [the decision](adr/048-credit-clawback-tax-reversal.md)
+- **clawback**: A negative `adjustment` entry in the credit ledger that
+  removes credit that was granted. [More](concepts/credits.md)
 
 ## Payments and collection
 
@@ -334,10 +326,8 @@ follows.
   not reversed, but you can still record a payment made outside Stripe.
   Hardcount asks Stripe to close a Checkout page still open for it; if Stripe
   refuses, the page stays payable until it expires, at most an hour after
-  it opened. If the invoice billed its subscription's current period, it
-  still counts as unpaid for a cancel: the cancel's credit lowers what it
-  asks for ([Cancel](concepts/subscriptions.md#cancel)). An operator, or
-  dunning's final action, writes an invoice off.
+  it opened. A cancel of its subscription leaves it as it is. An operator,
+  or dunning's final action, writes an invoice off.
   [More](concepts/invoices.md#how-an-invoice-changes), and
   [the decision](adr/110-written-off-invoices-close-self-service-payment.md)
 

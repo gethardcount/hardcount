@@ -71,7 +71,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [028](028-billing-engine-period-loop-and-disjoint-flows.md) | 2026-05-05 | Accepted | Billing | Bill every due period in one call; cron and test-clock catch-up bill separate subscriptions |
 | [029](029-fully-disjoint-test-clock-flows.md) | 2026-05-08 | Accepted | Test clocks & simulated time | Every time-driven job has separate wall-clock and per-test-clock flows |
 | [030](030-simulated-time-everywhere-on-clock-pinned-entities.md) | 2026-05-08 | Accepted | Test clocks & simulated time | Every action on a clock-pinned entity runs on the clock's simulated time |
-| [031](031-per-plan-base-bill-timing.md) | 2026-05-14 | Accepted (amended); ADR-130 changes the default timing (built in #1386) | Pricing & usage | Each plan bills its base fee in advance or arrears; usage always bills in arrears |
+| [031](031-per-plan-base-bill-timing.md) | 2026-05-14 | Accepted (amended); ADR-130 changes the default timing (built in #1386) | Pricing & usage | Each plan bills its base fee in advance or arrears; usage always bills in arrears; a cancel keeps a fee billed in advance |
 | [032](032-public-cost-dashboard-projection.md) | 2026-05-14 | Accepted (amended) | Integrations | A token-protected public JSON endpoint shows one customer's costs, with sanitized fields |
 | [033](033-litellm-spend-adapter.md) | 2026-05-14 | Accepted (amended) | Integrations | LiteLLM pushes each call's spend to a Hardcount endpoint, which records it as usage events |
 | [034](034-plan-billing-field-immutability.md) | 2026-05-15 | Accepted; ADR-130 removes the meter lock (built in #1386) and changes the base-fee lock (not built yet) | Pricing & usage | A plan's billing fields freeze once a live subscription uses it; names stay editable |
@@ -88,18 +88,18 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [045](045-decimal-per-unit-pricing-rates.md) | 2026-06-01 | Accepted; amended 2026-10-24 (rate limits); ADR-130 changes the rate fields (built in #1381) | Pricing & usage | Per-unit price rates are decimals (new rates: at most 12 places, under 10^18 cents); invoice amounts stay integer cents |
 | [046](046-manual-tax-largest-remainder-apportionment.md) | 2026-06-03 | Accepted | Tax | Manual tax rounds the document total once and spreads the cents by largest remainder |
 | [047](047-invoice-tax-rate-displays-statutory-not-effective.md) | 2026-06-05 | Accepted | Tax | Invoices show the statutory tax rate when taxed lines share one; else the effective rate |
-| [048](048-credit-clawback-tax-reversal.md) | 2026-06-06 | Accepted | Credits | Credit clawbacks go through a credit note, so the proportional tax is reversed too |
+| [048](048-credit-clawback-tax-reversal.md) | 2026-06-06 | Deprecated (2026-11-29) | Credits | Credit clawbacks go through a credit note, so the proportional tax is reversed too |
 | [049](049-payment-settlement-primitive.md) | 2026-06-07 | Accepted | Payments | One idempotent settle step owns each Stripe charge's paid or failed outcome and side effects |
-| [050](050-unpaid-source-proration-policy.md) | 2026-06-08 | Accepted (amended) | Subscriptions | While the period invoice is unpaid, block changes that charge more; adjust ones that credit |
+| [050](050-unpaid-source-proration-policy.md) | 2026-06-08 | Deprecated (2026-11-29) | Subscriptions | While the period invoice is unpaid, block changes that charge more; adjust ones that credit |
 | [051](051-remove-customer-self-serve-portal.md) | 2026-06-09 | Accepted | Product scope | Remove the customer self-serve portal; it is a B2C pattern our users do not need |
 | [052](052-customer-tax-status-engine-determined-vs-override.md) | 2026-06-15 | Accepted | Tax | The tax engine decides tax status by default; manual reverse-charge or exempt overrides it |
 | [053](053-explicit-payment-method-at-charge.md) | 2026-06-17 | Accepted | Payments | Hardcount picks the card to charge and names it on the charge; Stripe never chooses |
 | [054](054-effective-unit-price-decimal-display.md) | 2026-06-17 | Accepted | Invoices | Show per-unit prices at full precision; one backend function picks the billed or effective rate |
 | [055](055-anniversary-month-end-anchor.md) | 2026-06-18 | Accepted | Billing | Anniversary billing keeps the original day of month, clamped to each month's last day |
 | [056](056-atomic-cross-interval-plan-swap.md) | 2026-06-19 | Accepted (amended) | Subscriptions | An immediate plan swap across billing intervals restructured the cycle in one transaction; the swap is removed (2026-11-29), its first-invoice factoring stays |
-| [057](057-atomic-recoverable-downgrade-clawback.md) | 2026-06-20 | Accepted (amended) | Credits | A downgrade's clawback credit note is created in the change transaction and issued with retry |
+| [057](057-atomic-recoverable-downgrade-clawback.md) | 2026-06-20 | Deprecated (2026-11-29) | Credits | A downgrade's clawback credit note is created in the change transaction and issued with retry |
 | [058](058-billing-date-math-tenant-timezone.md) | 2026-06-09 | Accepted | Timezones | All month and year billing date math is anchored in the tenant timezone |
-| [059](059-guard-invoice-mutations-while-payment-in-flight.md) | 2026-06-22 | Accepted | Payments | In-flight payments block void, offline payment and write-off (parked excepted); clawbacks wait |
+| [059](059-guard-invoice-mutations-while-payment-in-flight.md) | 2026-06-22 | Accepted (amended) | Payments | In-flight payments block void, offline payment and write-off (parked excepted); a credit note's issue waits |
 | [060](060-no-payment-method-dunning-enrollment.md) | 2026-06-23 | Accepted (amended) | Dunning | Invoices with no payment method enter dunning, like declined charges |
 | [061](061-credit-note-issue-atomicity.md) | 2026-06-24 | Accepted (amended); ADR-132 decides what kind of credit comes back | Credits | Issuing a credit note commits internal effects in one transaction; external effects retry |
 | [062](062-async-obligation-backbone.md) | 2026-06-25 | Accepted (amended) | Platform & ops | Move the retry sweeps onto one separate in-database obligations queue; the build is deferred |
@@ -157,7 +157,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [115](115-one-closer-for-the-billing-period.md) | 2026-08-30 | Accepted (amended) | Billing | Every period write locks the subscription and rechecks its period snapshot first |
 | [116](116-collection-intent-at-finalize-one-collector.md) | 2026-10-08 | Accepted (amended) | Payments | Finalize queues the invoice in the same write; one collector charges every queued invoice |
 | [117](117-one-payment-intent-per-invoice-deferred.md) | 2026-10-11 | Proposed | Payments | One PaymentIntent per invoice considered and deferred; Hardcount keeps one per charge attempt |
-| [118](118-cancel-and-swap-relief-in-the-change-transaction.md) | 2026-10-12 | Accepted (amended) | Credits | Credit for unused time on cancel or plan swap is written in the same transaction |
+| [118](118-cancel-and-swap-relief-in-the-change-transaction.md) | 2026-10-12 | Deprecated (2026-11-29) | Credits | Credit for unused time on cancel or plan swap is written in the same transaction |
 | [119](119-billing-failure-record-keyed-to-the-due-instant.md) | 2026-10-12 | Accepted | Billing | Billing failures are saved on the subscription; retries back off and park after eight |
 | [120](120-invoice-grace-period-for-late-usage.md) | 2026-10-14 | Accepted (amended); ADR-130 changed the after_close rule and counter (built in PR-2 and PR-6) | Billing | Invoices are built after a grace period (default 1h); later usage is not billed automatically |
 | [121](121-customer-usage-cards-open-on-the-billing-period.md) | 2026-10-16 | Accepted | Pricing & usage | The customer page's Activity and Margin cards open on the current billing period |
@@ -177,7 +177,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [135](135-restore-refuses-to-serve-until-caught-up.md) | 2026-11-09 | Accepted | Platform & ops | A restored database is marked, and serve refuses to start until `hardcount restore catch-up` has applied Stripe's events since the backup; a payment whose invoice was lost is listed for the operator |
 | [136](136-deadlock-loser-answers-409-at-its-handler.md) | 2026-11-09 | Accepted (amended 2026-11-10, 2026-11-29) | Platform & ops | A request that loses a database deadlock, or whose lock wait Postgres ended, answers `409` `concurrent_change` on twelve routes, so the same idempotency key runs again; Hardcount does not retry it itself |
 | [137](137-charge-stamps-invoice-before-confirming.md) | 2026-11-10 | Accepted | Payments | A charge creates its PaymentIntent unconfirmed, puts it on the invoice as an unknown outcome in one compare-and-set, then confirms; an unclear answer always names the payment, so nothing is parked, nothing waits 24 hours, and the stale-hold sweep asks Stripe nothing |
-| [139](139-cancel-prices-before-its-transaction.md) | 2026-11-10 | Accepted | Billing | A cancel prices its final invoice and plans its relief before its transaction, proves the plan on it (period compare-and-set, items, billing intervals, watermark) and plans again once when it moved; the tax call holds no lock or connection |
+| [139](139-cancel-prices-before-its-transaction.md) | 2026-11-10 | Accepted (amended) | Billing | A cancel prices its final invoice before its transaction, proves the plan on it (period compare-and-set, items, billing intervals, watermark) and plans again once when it moved; the tax call holds no lock or connection |
 | [140](140-test-clock-catchup-is-a-leader-role.md) | 2026-11-11 | Accepted | Test clocks & simulated time | The test-clock catch-up is a leader-leased role (`testclock_catchup`): Advance only marks the clock, one replica runs every advancing clock on a 2s tick, and its writes to the clock row prove the lease, so a deploy no longer strands or doubles an advance |
 | [141](141-api-key-storage-and-rotation.md) | 2026-11-14 | Accepted | Auth & security | An API key is a shape the database states, stored as a salted hash and changed in one transaction with its audit row |
 
@@ -203,13 +203,12 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 Work an ADR deliberately scoped out, as **thin pointers** — the authoritative
 rationale and revisit trigger live in each ADR's *Consequences/Deferred* section;
 this table only makes the open items discoverable in one place. Remove a row when
-its follow-up ships. (None of the first three is a regression; each is guarded today and
+its follow-up ships. (None of the first two is a regression; each is guarded today and
 gated on a named trigger — see `feedback_pre_launch_scoping`. The rest are activity
 lines that ADR-128 left out.)
 
 | Follow-up | ADR | Code site | Revisit trigger |
 |---|---|---|---|
-| **Stale-deferred-draft alarm** — Part B (ADR-059) defers an automated clawback against an in-flight source until the charge settles. If the charge *never* settles (a wedged `requires_action` PI nobody authenticates/cancels), the deferred draft waits unissued. It is **not lost** (durably captured, auto-issues on settle) and a wedged payment is independently visible (stuck `processing` invoice, tenant unpaid), so this is an *observability* gap, not a correctness one: surface a draft deferred > N days so an operator can cancel/await the PI (which auto-resolves the clawback). | [059](059-guard-invoice-mutations-while-payment-in-flight.md) §Deferred | `internal/creditnote/service.go` · `RetryPendingClawbackIssue` | operability hardening / first ACH-SEPA design partner |
 | **`amount_paid` edge — Part C: record from captured** — `MarkPaid` records `amount_paid = amount_due` at settle. Under Hardcount's PaymentIntent-only **full-capture** model this equals the captured amount, so it is **not reachable today** (Hardcount exposes no partial/manual-capture flow). If partial capture is ever added, record from the PI's `amount_received` (the processor's captured amount) instead. | [059](059-guard-invoice-mutations-while-payment-in-flight.md) §Consequences | `internal/invoice/postgres.go` · `MarkPaid` | partial-capture support |
 | **Per-customer balance_low threshold** — `credit.balance_low` fires only on the single tenant-level threshold; consumers cannot implement per-customer low alerts from it (falsified 2026-07-06 — the design doc's consumer-side mitigation was impossible). Workaround: smallest-customer tenant threshold + always-per-customer `balance_depleted` + polling `GET /v1/credits/grants/{id}`. Since ADR-129 the one threshold applies in each currency's own units. | [078](078-prepaid-commits-phase-1.md) §D8 (amended), [129](129-credit-carries-its-own-currency.md) | `internal/credit/postgres.go` · `emitBalanceCrossings` | first DP with heterogeneous commit sizes asking for per-customer low alerts, or a tenant asking for a threshold per currency |
 | **A customer-level activity timeline** — customer events (profile, cards, setup links, credit grants) show only in the audit log. | [128](128-activity-line-standard.md) §Consequences | — | an operator asks "what happened to this customer" and the audit log filter is not enough |
@@ -220,6 +219,7 @@ lines that ADR-128 left out.)
 
 ### Resolved follow-ups
 
+- Stale-deferred-draft alarm: no longer needed since 2026-11-29. Hardcount writes no clawback, so no draft waits to issue by itself. See [059](059-guard-invoice-mutations-while-payment-in-flight.md).
 - Clawback post-flip partial-issue window: resolved by ADR-061 (#313). See [057](057-atomic-recoverable-downgrade-clawback.md) and [061](061-credit-note-issue-atomicity.md).
 - Cross-interval swap refund lost or double-credited on crash-retry: resolved 2026-07-05 (#381). See [056](056-atomic-cross-interval-plan-swap.md).
 - `SettleFailed` event, email and dunning in-tx, plus dunning recovery: resolved. See [064](064-dunning-run-creation-derived-from-invoice-state.md).

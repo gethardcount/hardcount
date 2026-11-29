@@ -39,9 +39,9 @@ import (
 // the same key replays it.
 
 // errDeadlockLost is the error Postgres gives the transaction it stops to
-// break a deadlock, wrapped as a store wraps it.
+// break a deadlock, wrapped as the writer that met it wraps it.
 func errDeadlockLost() error {
-	return fmt.Errorf("lock invoice for status flip: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
+	return fmt.Errorf("mint invoice number on cancel: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
 }
 
 // deadlockOnceStore is the real store, except that the first cancel or the
@@ -52,8 +52,8 @@ type deadlockOnceStore struct {
 }
 
 // CancelAtomicWithBill runs the real cancel transaction. When armed, its
-// bill step (the relief's void, where the deadlock happens) fails, so the
-// flip it made is rolled back.
+// bill step fails as a write that lost a deadlock does, so the flip it made
+// is rolled back.
 func (s *deadlockOnceStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	if s.cancel.CompareAndSwap(true, false) {
 		billFn = func(*sql.Tx, domain.Subscription) error { return errDeadlockLost() }

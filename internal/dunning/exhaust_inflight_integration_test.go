@@ -48,7 +48,7 @@ func (m dunningMovers) PauseCollection(ctx context.Context, tenantID, subID, inv
 }
 
 func (m dunningMovers) Cancel(ctx context.Context, tenantID, id string) error {
-	_, _, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)
+	_, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)
 	return err
 }
 

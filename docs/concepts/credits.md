@@ -47,9 +47,8 @@ There are three ways:
   `amount_cents`. An adjustment down that is larger than the balance is
   refused with `422`.
 
-Hardcount also adds credit itself: for the unused part of a period paid in
-advance, after a cancel, and for a credit note that gives
-credit to the balance.
+Hardcount also adds credit itself, for a credit note that gives credit to
+the balance.
 
 ## The order credit is spent
 

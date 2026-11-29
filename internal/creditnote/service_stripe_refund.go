@@ -143,7 +143,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("lock invoice %s: %w", invoiceID, err)
 	}
-	if err := s.store.LockInvoicesTx(ctx, tx, tenantID, []string{invoiceID}); err != nil {
+	if err := s.store.LockInvoiceTx(ctx, tx, tenantID, invoiceID); err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
 
@@ -886,7 +886,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	if _, err := s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, fmt.Errorf("lock invoice: %w", err)
 	}
-	if err := s.store.LockInvoicesTx(ctx, tx, tenantID, []string{cn.InvoiceID}); err != nil {
+	if err := s.store.LockInvoiceTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
 	}
 	if holder, found, err := s.refunds.CreditNoteByStripeRefundTx(ctx, tx, stripeRefundID); err != nil {

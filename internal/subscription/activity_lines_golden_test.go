@@ -356,7 +356,6 @@ func goldenActionCases(t *testing.T) []actionCase {
 		case domain.AuditActionCancel:
 			for _, by := range []string{"operator", "customer", "schedule", "dunning", "system", ""} {
 				add("cancel/canceled_by="+by, action, map[string]any{"canceled_by": by})
-				add("cancel/canceled_by="+by+"/credit", action, map[string]any{"canceled_by": by, "prorated_credit_cents": float64(1200), "currency": "CAD"})
 			}
 		case domain.AuditActionSubscriptionPendingChangeApplied:
 			add(action, action, map[string]any{"item_id": "si_1", "old_plan_id": "pln_pro", "new_plan_id": "pln_basic"})
@@ -566,6 +565,30 @@ func TestDescribeUpdate_TrialRowsOfEarlierReleasesStillRead(t *testing.T) {
 	for action, title := range map[string]string{"trial_ended": "Trial ended", "trial_extended": "Trial extended"} {
 		if l := describeUpdate(map[string]any{"action": action}, lineLabels{}); l.Title != title {
 			t.Errorf("update row %q reads %q, want %q", action, l.Title, title)
+		}
+	}
+}
+
+// TestDescribe_CancelRowsWithAProratedCreditStillRead: no release writes a
+// cancel's prorated credit any more, but a database upgraded from one that
+// did still holds cancel rows with prorated_credit_cents, and its history
+// says a credit was given, without the figure. A cancel row without it, or
+// with only the uncredited rest an earlier release recorded, has no such
+// detail.
+func TestDescribe_CancelRowsWithAProratedCreditStillRead(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		meta map[string]any
+		want string
+	}{
+		{"earlier release, credit given", map[string]any{"canceled_by": "operator", "prorated_credit_cents": float64(1200), "uncredited_cents": float64(300), "currency": "CAD"}, "Prorated credit"},
+		{"earlier release, credit given by a scheduled cancel", map[string]any{"canceled_by": "schedule", "prorated_credit_cents": float64(1200), "currency": "USD"}, "Scheduled cancellation · Prorated credit"},
+		{"earlier release, nothing credited", map[string]any{"canceled_by": "operator", "uncredited_cents": float64(300), "currency": "CAD"}, ""},
+		{"this release", map[string]any{"canceled_by": "operator", "customer_id": "cus_1"}, ""},
+	} {
+		l := describeSubscriptionAction(domain.AuditActionCancel, c.meta, lineLabels{})
+		if detail, _ := legacyDetail(l); l.Title != "Subscription canceled" || detail != c.want {
+			t.Errorf("%s: cancel row reads %q with detail %q, want \"Subscription canceled\" with %q", c.name, l.Title, detail, c.want)
 		}
 	}
 }

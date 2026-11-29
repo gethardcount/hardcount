@@ -41,36 +41,22 @@ type CustomerReader interface {
 // again. Any other error rolls the change back. After commit the caller runs
 // afterCommit (never nil on success: it counts usage the invoice left
 // unpriced, which a rolled-back, retried change must not count twice), then
-// FinishRelief, then FinalizeOnCreateInvoice.
-type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (inv domain.Invoice, r domain.Relief, afterCommit func(), err error)
+// FinalizeOnCreateInvoice.
+type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (inv domain.Invoice, afterCommit func(), err error)
 
-// Biller is the narrow shape used after Create + Cancel to handle
-// the in_advance bill_timing artifacts (ADR-031): day-1 invoice on
-// create, cancel proration credit on mid-period cancel. Optional —
-// nil-safe; without it, in_advance subs silently behave like
-// in_arrears (no day-1 invoice, no cancel proration). Implemented
+// Biller is the narrow shape used by Create and Cancel to bill what the
+// subscription owes at those moments: the day-1 invoice of a plan billed in
+// advance on create (ADR-031), and the final invoice on cancel. Implemented
 // by *billing.Engine.
 type Biller interface {
-	// PlanCancelBill prices a cancel's final invoice and plans its relief
-	// (ADR-056, ADR-118), with no transaction open: sub is the row the
-	// cancel read, priced as canceled at at. The tax call (a network call
-	// for a Stripe Tax tenant) runs here, so no lock waits on it. The writer
-	// it returns writes the relief (credit-note drafts, issue_pending, for
-	// paid and partly-used unpaid funding invoices, and an in-place void of
-	// a fully-unused unpaid one) and then numbers and inserts the final
-	// invoice, so the relief's credit-note locks come before the tenant's
-	// number row, the order every credit-note writer keeps. It refuses
-	// (InvalidState, code unbilled_period) a cancel at or after
-	// current_period_end: that period ended unbilled, and no billing run
-	// bills a canceled subscription. An error names the step that failed
-	// (the final invoice or the relief).
+	// PlanCancelBill prices a cancel's final invoice (ADR-056), with no
+	// transaction open: sub is the row the cancel read, priced as canceled
+	// at at. The tax call (a network call for a Stripe Tax tenant) runs
+	// here, so no lock waits on it. The writer it returns numbers and
+	// inserts the final invoice. It refuses (InvalidState, code
+	// unbilled_period) a cancel at or after current_period_end: that period
+	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
-	// FinishRelief runs a committed relief's post-commit legs (issue the
-	// drafts; the voids' tax reversal). Each leg is durable and recovered by
-	// its own sweep. Each void's invoice.voided committed with the relief. It
-	// returns an error when an Issue call returned one and the note is not
-	// issued: that note has reduced nothing yet.
-	FinishRelief(ctx context.Context, sub domain.Subscription, r domain.Relief) error
 	// BillOnCreateTx is the in-tx variant of BillOnCreate: it inserts the day-1
 	// in_advance invoice on the caller's tx (no finalize). ok=false means there
 	// was nothing to bill (no in_advance items / zero subtotal) or an idempotent
@@ -1048,60 +1034,25 @@ func sameIntervals(a, b []domain.ItemInterval) bool {
 	return true
 }
 
-// finishReliefThenCollect runs the post-commit legs of a committed cancel, in
-// this order (ADR-118, amended 2026-10-19):
+// collectFinalInvoice runs the post-commit legs of a committed cancel's final
+// invoice: FinalizeOnCreateInvoice commits its tax and collects it, credits
+// first, then the card (ADR-088). inv is empty when the cancel billed nothing.
 //
-//  1. FinishRelief issues the relief's credit notes. A paid share's note puts
-//     its credit on the customer's balance.
-//  2. FinalizeOnCreateInvoice commits the tax of the invoice the change wrote,
-//     if it wrote one, and collects it. Collection applies the balance before
-//     it charges the card (ADR-088), so the relief reduces this invoice.
-//
-// In the other order a card on file was charged the whole final invoice of a
-// cancel, and the relief was left on the balance of a customer with no
-// subscription. With no card, the no-card email and no-payment dunning went
-// out for the whole amount.
-//
-// If a step fails here, the credit notes, the tax commit and the collection
-// are each picked up by their own sweep (RetryPendingClawbackIssue,
-// RetryPendingTaxCommit, the auto-charge sweep). The final invoice's
-// invoice.finalized and each relief void's invoice.voided need none: they
-// committed with the change.
-func (s *Service) finishReliefThenCollect(ctx context.Context, sub domain.Subscription, r domain.Relief, inv domain.Invoice) {
-	// The change has committed, so both legs run to the end even if the
+// If a leg fails here, the tax commit and the collection are each picked up
+// by their own sweep (RetryPendingTaxCommit, the auto-charge sweep: the
+// invoice was queued for collection when it was created). Its
+// invoice.finalized needs none: it committed with the cancel.
+func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
+	// The cancel has committed, so collection runs to the end even if the
 	// caller's context ends now: an API request's timeout or a client
-	// disconnect, a billing run stopping on shutdown or a lost lease, a
-	// dunning tick stopping. Collection already ignores the caller's
-	// cancellation (CollectInvoice). If the relief did not, Issue failed on
-	// its first database call, and the card was charged the whole final
-	// invoice with the credit left on the balance (#1286 review). Each Stripe
-	// call is bounded by the client's own 30s timeout, and shutdown's
-	// published budget bounds how long the process waits for this.
+	// disconnect, a dunning tick stopping. Each Stripe call is bounded by the
+	// client's own 30s timeout, and shutdown's published budget bounds how
+	// long the process waits for this.
 	ctx = context.WithoutCancel(ctx)
-	if s.biller == nil {
+	if s.biller == nil || inv.ID == "" {
 		return
 	}
-	if err := s.biller.FinishRelief(ctx, sub, r); err != nil {
-		// An Issue call returned an error and the note is not issued, so it
-		// has reduced nothing yet. This call then does not collect the
-		// change's invoice: collected now, the card would be charged the
-		// whole of it, and the credit would reach the balance later. The
-		// invoice was queued for collection when it was created, and its tax
-		// commit has a sweep. A billing run issues relief drafts before it
-		// collects queued invoices (clawback_issue before the auto-charge
-		// step). Not covered: a note
-		// that keeps failing is followed by a full charge on the next run; a
-		// run already inside its auto-charge step when this commits
-		// charges the invoice before the note is retried; and a draft Issue
-		// holds (its source is a draft, or its payment is in flight) is not
-		// an error, so the invoice is collected in full here, as before.
-		slog.ErrorContext(ctx, "relief credit note not issued; this call does not collect the change's invoice",
-			"subscription_id", sub.ID, "invoice_id", inv.ID, "error", err)
-		return
-	}
-	if inv.ID != "" {
-		s.biller.FinalizeOnCreateInvoice(ctx, sub, inv)
-	}
+	s.biller.FinalizeOnCreateInvoice(ctx, sub, inv)
 }
 
 // CancelPendingItemChange clears a scheduled plan change on a single item.
@@ -1306,24 +1257,24 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 	return sub, nil
 }
 
-// Cancel returns the canceled subscription, the cents-amount of any
-// cancel-proration credit granted (0 when none — in_arrears sub,
-// clean cancel, unpaid source invoice), and an error. The cancel's own
-// audit row, written in the cancel transaction (ADR-090), carries the
-// credit amount so the activity timeline shows "Subscription canceled ·
-// Prorated credit $X.XX" (industry standard — Stripe / Lago / Chargebee /
-// Orb all surface the credit on the subscription timeline, not just the
-// customer's credit balance).
+// Cancel cancels the subscription now and returns it. Its final invoice bills
+// what was used and not yet billed: usage, and a base fee billed in arrears,
+// prorated to the cancel. A base fee billed in advance is kept, and no
+// invoice that already exists changes. The cancel's audit row is written in
+// its transaction (ADR-090).
 //
 // It is the operator's cancel: an ended period is closed now, inside its
-// invoice grace or not. Dunning cancels through CancelForDunning.
+// invoice grace or not. Dunning cancels through CancelForDunning. A cancel
+// that finds an ended period not billed yet, on a subscription whose plans
+// bill a fee in advance, takes effect at the end of that period
+// (closeEndedPeriodsForCancel).
 //
-// The final invoice and the relief are priced before the cancel's
-// transaction (ADR-139). When the subscription changes in between twice in a
-// row (its period, a threshold invoice, its items), the cancel writes nothing
-// and returns ErrWatermarkMoved; the handler answers 409 concurrent_change.
-// An ended period that an attempt closed first stays billed.
-func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, int64, error) {
+// The final invoice is priced before the cancel's transaction (ADR-139).
+// When the subscription changes in between twice in a row (its period, a
+// threshold invoice, its items), the cancel writes nothing and returns
+// ErrWatermarkMoved; the handler answers 409 concurrent_change. An ended
+// period that an attempt closed first stays billed.
+func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.cancel(ctx, tenantID, id, 0)
 }
 
@@ -1334,7 +1285,7 @@ func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subsc
 // bound to its instant, so both attempts cancel at that instant; a period
 // moved past it answers ErrWatermarkMoved, and dunning runs the action again
 // later with a new instant.
-func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (domain.Subscription, int64, error) {
+func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.cancel(ctx, tenantID, id, s.invoiceGrace)
 }
 
@@ -1349,19 +1300,18 @@ const cancelAttempts = 2
 // cancel runs cancelOnce up to cancelAttempts times, each on the caller's
 // instant (a request's or dunning's), so a second attempt cancels at the
 // same instant as the first.
-func (s *Service) cancel(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, int64, error) {
+func (s *Service) cancel(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, error) {
 	var err error
 	for attempt := 1; attempt <= cancelAttempts; attempt++ {
 		var canceled domain.Subscription
-		var credited int64
-		canceled, credited, err = s.cancelOnce(ctx, tenantID, id, grace)
+		canceled, err = s.cancelOnce(ctx, tenantID, id, grace)
 		if !errors.Is(err, ErrWatermarkMoved) {
-			return canceled, credited, err
+			return canceled, err
 		}
 		slog.InfoContext(ctx, "cancel: the subscription changed while the cancel was priced; nothing was written",
 			"subscription_id", id, "tenant_id", tenantID, "attempt", attempt)
 	}
-	return domain.Subscription{}, 0, err
+	return domain.Subscription{}, err
 }
 
 // errAlreadyTerminated is a cancel's answer for a row that is not active.
@@ -1406,139 +1356,183 @@ func (s *Service) planCancel(ctx context.Context, tenantID string, sub domain.Su
 // billing-interval rows read on tx must be the ones read before the plan
 // (sameIntervals). Either change answers ErrWatermarkMoved, and nothing is
 // written. Then the writer writes the plan.
-func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, locked domain.Subscription) (domain.Invoice, domain.Relief, func(), error) {
+func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
-		return domain.Invoice{}, domain.Relief{}, func() {}, nil
+		return domain.Invoice{}, func() {}, nil
 	}
 	if !sameItems(locked.Items, pc.sub.Items) {
-		return domain.Invoice{}, domain.Relief{}, nil, ErrWatermarkMoved
+		return domain.Invoice{}, nil, ErrWatermarkMoved
 	}
 	onTx, err := store.ListItemIntervalsTx(ctx, tx, locked.ID)
 	if err != nil {
-		return domain.Invoice{}, domain.Relief{}, nil, fmt.Errorf("read billing intervals on the cancel's transaction: %w", err)
+		return domain.Invoice{}, nil, fmt.Errorf("read billing intervals on the cancel's transaction: %w", err)
 	}
 	if !sameIntervals(onTx, pc.intervals) {
-		return domain.Invoice{}, domain.Relief{}, nil, ErrWatermarkMoved
+		return domain.Invoice{}, nil, ErrWatermarkMoved
 	}
 	return pc.write(ctx, tx, locked)
+}
+
+// closeEndedPeriodsForCancel is closeEndedPeriods for a cancel. A cancel
+// creates no fee billed in advance: when the subscription's current period
+// has ended unbilled and its plans bill a fee in advance (cancelsAtPeriodEnd),
+// the cancel takes effect at the end of that period. It schedules the cancel
+// for the period's end (ScheduleCancellation, which queues
+// subscription.cancel_scheduled), then closes the period: the close bills it,
+// cancels the subscription at its end (FireScheduledCancellationTx) and bills
+// no fee for the next period. Usage after that boundary is outside the
+// subscription, as for any cancel at the period's end.
+//
+// closed reports whether a close ran or canceled the subscription; sub is the
+// row read after it. When the close does not cancel it (billing is failing,
+// or the attempt left the period unbilled), the schedule is cleared
+// (subscription.cancel_cleared) and the cancel is refused with
+// unbilled_period, so a refused cancel leaves no cancel behind it.
+func (s *Service) closeEndedPeriodsForCancel(ctx context.Context, tenantID, id string, grace time.Duration) (sub domain.Subscription, closed bool, err error) {
+	sub, err = s.store.Get(ctx, tenantID, id)
+	if err != nil {
+		return domain.Subscription{}, false, err
+	}
+	atEnd, err := s.cancelsAtPeriodEnd(ctx, sub, grace)
+	if err != nil {
+		return domain.Subscription{}, false, err
+	}
+	if !atEnd {
+		return s.closeEndedPeriods(ctx, tenantID, id, grace)
+	}
+	if _, err := s.store.ScheduleCancellation(ctx, tenantID, id); err != nil {
+		return domain.Subscription{}, false, err
+	}
+	sub, _, err = s.closeEndedPeriods(ctx, tenantID, id, grace)
+	if err == nil && sub.Status == domain.SubscriptionCanceled {
+		return sub, true, nil
+	}
+	if _, clearErr := s.store.ClearScheduledCancellation(ctx, tenantID, id); clearErr != nil && !errors.Is(clearErr, ErrNoScheduledCancel) {
+		return domain.Subscription{}, false, errors.Join(err, fmt.Errorf("clear the cancel scheduled for the ended period: %w", clearErr))
+	}
+	if err != nil {
+		return domain.Subscription{}, false, err
+	}
+	return domain.Subscription{}, false, errUnbilledPeriod()
+}
+
+// cancelsAtPeriodEnd reports whether a cancel of sub takes effect at the end
+// of its current period rather than now: the period has ended and is not
+// billed, its invoice grace has passed (grace 0 waits for none), no cancel is
+// scheduled for its end already (the close fires that one by itself), and a
+// plan bills a fee in advance, which the period's close would bill for the
+// next period. A period inside its grace is left alone: dunning's cancel waits
+// for the grace, so a customer who pays inside it is not canceled.
+func (s *Service) cancelsAtPeriodEnd(ctx context.Context, sub domain.Subscription, grace time.Duration) (bool, error) {
+	now := s.clock.Now(ctx)
+	if s.dueBiller == nil || sub.CancelAtPeriodEnd || !domain.BillingDueAt(sub, now) || insideInvoiceGrace(sub, now, grace) {
+		return false, nil
+	}
+	for _, it := range sub.Items {
+		plan, err := s.plans.GetPlan(ctx, sub.TenantID, it.PlanID)
+		if err != nil {
+			return false, fmt.Errorf("read plan %s: %w", it.PlanID, err)
+		}
+		if plan.BillsBaseInAdvance() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // cancelOnce is one attempt of a cancel: read, plan, then write in one
 // transaction. ErrWatermarkMoved means nothing was written and the cancel can
 // plan again.
-func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, int64, error) {
+func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, error) {
 	// A cancel can arrive after the period ended and before the billing run
 	// closed it. No run bills a canceled subscription, so the ended periods
 	// are closed first, through the run's own attempt (period CAS, catch-up
 	// over several periods, failure record). The cancel below then lands
-	// inside the current period, as if the run had gone first.
+	// inside the current period, as if the run had gone first; or, for a
+	// plan billed in advance, the close itself cancels at the period's end.
 	//
 	// The attempt's error is not returned: the engine has logged and saved
 	// it, and the final-invoice step below refuses the cancel (code
 	// unbilled_period) for as long as a period is left unbilled.
-	sub, closed, err := s.closeEndedPeriods(ctx, tenantID, id, grace)
+	sub, closed, err := s.closeEndedPeriodsForCancel(ctx, tenantID, id, grace)
 	if err != nil {
-		return domain.Subscription{}, 0, err
+		return domain.Subscription{}, err
 	}
 	if sub.Status == domain.SubscriptionCanceled {
 		if closed {
-			// A cancel scheduled for the period's end fired when the attempt
-			// closed that period, with its own invoice, audit row and event.
-			// The subscription is canceled, which is what was asked for.
-			return sub, 0, nil
+			// The close of the ended period canceled the subscription at
+			// that period's end (a cancel scheduled for it), with its own
+			// invoice, audit row and event. The subscription is canceled,
+			// which is what was asked for.
+			return sub, nil
 		}
-		return domain.Subscription{}, 0, errAlreadyTerminated(sub.Status)
+		return domain.Subscription{}, errAlreadyTerminated(sub.Status)
 	}
 
 	// The cancel instant is the caller's (a request's or dunning's). Priced
 	// from a row whose period starts after it, the final invoice would bill
-	// nothing and the relief would skip the new period's prebill, while the
-	// compare-and-set passes on that row: the subscription would be canceled
-	// with the new period unrelieved. So that row is not
-	// planned. The next attempt, on the same instant, refuses it again, and
-	// the cancel answers ErrWatermarkMoved (a 409); a new request takes a new
-	// instant.
+	// nothing for a period the subscription is already in, while the
+	// compare-and-set passes on that row. So that row is not planned. The
+	// next attempt, on the same instant, refuses it again, and the cancel
+	// answers ErrWatermarkMoved (a 409); a new request takes a new instant.
 	at := clock.Now(ctx)
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(at) {
-		return domain.Subscription{}, 0, ErrWatermarkMoved
+		return domain.Subscription{}, ErrWatermarkMoved
 	}
 
 	// The final partial-period invoice (in_arrears prorated base and usage
-	// from current_period_start to canceled_at) and the relief are priced
-	// first, with no transaction open, so the tax call holds no lock
-	// (ADR-139). They are written in the cancel's tx (ADR-056, ADR-118),
-	// whose first statement is a compare-and-set on the period this plan was
-	// priced from. A billing failure then rolls the cancel back: a canceled
-	// subscription with an uninvoiced partial period is revenue that no
-	// reconciler recovers. That includes a period that ended unbilled
-	// (canceled_at at or after current_period_end): the biller refuses it.
-	// The writer writes the relief before it numbers the final invoice, the
-	// lock order every credit-note writer keeps. Neither write applies
-	// credits. After commit the relief is issued first and the final invoice
-	// collected second, so the relief's balance credit reduces this invoice
-	// (finishReliefThenCollect).
+	// from current_period_start to canceled_at) is priced first, with no
+	// transaction open, so the tax call holds no lock (ADR-139). It is
+	// written in the cancel's tx (ADR-056), whose first statement is a
+	// compare-and-set on the period this plan was priced from. A billing
+	// failure then rolls the cancel back: a canceled subscription with an
+	// uninvoiced partial period is revenue that no reconciler recovers. That
+	// includes a period that ended unbilled (canceled_at at or after
+	// current_period_end): the biller refuses it. The write applies no
+	// credits; the invoice is collected after commit (collectFinalInvoice).
 	plan, err := s.planCancel(ctx, tenantID, sub, at)
 	if err != nil {
-		return domain.Subscription{}, 0, err
+		return domain.Subscription{}, err
 	}
 	var finalInv domain.Invoice
 	afterBillCommit := func() {}
-	var relief domain.Relief
 	canceled, err := s.store.CancelAtomicWithBill(ctx, tenantID, id, SnapshotOf(sub), at, func(tx *sql.Tx, c domain.Subscription) error {
-		// ADR-090 in-tx emission runs at the END of this closure (emitCancelAudit)
-		// so the atomic-path credit amount can ride the row — but it fires
-		// UNCONDITIONALLY: audit coverage must not be conditioned on the
-		// unrelated biller dependency (a biller-less construction still
-		// flips the sub to canceled).
-		emitCancelAudit := func(r domain.Relief, currency string) error {
-			if s.audit == nil {
-				return nil
-			}
-			meta := map[string]any{
-				"customer_id": c.CustomerID,
-				"plan_ids":    planIDsFromItems(c.Items),
-				"canceled_by": cancelActorLabel(ctx),
-			}
-			addReliefMeta(meta, r, currency)
-			if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionCancel,
-				ResourceType:  "subscription",
-				ResourceID:    c.ID,
-				ResourceLabel: c.Code,
-				Metadata:      meta,
-			}); auditErr != nil {
-				return fmt.Errorf("audit emission: %w", auditErr)
-			}
-			return nil
-		}
-		// The writer's error names the step that failed: the final invoice or
-		// the relief. Any failure rolls the whole cancel back.
-		inv, r, afterCommit, billErr := plan.writeTx(ctx, tx, s.store, c)
+		// Any failure rolls the whole cancel back.
+		inv, afterCommit, billErr := plan.writeTx(ctx, tx, s.store, c)
 		if billErr != nil {
 			return billErr
 		}
-		finalInv, relief, afterBillCommit = inv, r, afterCommit
-
-		return emitCancelAudit(r, inv.Currency)
+		finalInv, afterBillCommit = inv, afterCommit
+		// ADR-090 in-tx emission. It fires whether or not a biller is wired:
+		// audit coverage does not depend on it, and a cancel with no biller
+		// still cancels.
+		if s.audit == nil {
+			return nil
+		}
+		if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
+			Action:        domain.AuditActionCancel,
+			ResourceType:  "subscription",
+			ResourceID:    c.ID,
+			ResourceLabel: c.Code,
+			Metadata: map[string]any{
+				"customer_id": c.CustomerID,
+				"plan_ids":    planIDsFromItems(c.Items),
+				"canceled_by": cancelActorLabel(ctx),
+			},
+		}); auditErr != nil {
+			return fmt.Errorf("audit emission: %w", auditErr)
+		}
+		return nil
 	})
 	if err != nil {
-		return domain.Subscription{}, 0, err
+		return domain.Subscription{}, err
 	}
 	afterBillCommit()
 
-	// Post-commit legs; Stripe calls must never ride a DB tx. The relief and
-	// the final invoice are durable and atomic with the cancel. The relief's
-	// credit notes are issued first, then the final invoice's tax is
-	// committed and it is collected, so the relief's balance credit reduces
-	// it (ADR-088; ADR-118 amendment of 2026-10-19).
-	s.finishReliefThenCollect(ctx, canceled, relief, finalInv)
-
-	// The credited amount stamps the timeline's "Prorated credit $X.XX" line.
-	var prorationCreditCents int64
-	if s.biller != nil {
-		prorationCreditCents = relief.CreditedCents
-	}
-	return canceled, prorationCreditCents, nil
+	// Post-commit legs; Stripe calls must never ride a DB tx. The final
+	// invoice is durable and atomic with the cancel.
+	s.collectFinalInvoice(ctx, canceled, finalInv)
+	return canceled, nil
 }
 
 // RetryBillingResult is what one retry-billing call did.
@@ -2054,21 +2048,4 @@ func (s *Service) SetBillingThresholds(ctx context.Context, tenantID, id string,
 // the unchanged subscription.
 func (s *Service) ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.store.ClearBillingThresholds(ctx, tenantID, id)
-}
-
-// addReliefMeta stamps a cancel's relief on its audit row: the balance credit
-// ("Prorated credit $X") and the unused time the funding invoices had no room
-// left for (uncredited_cents, ADR-118 amendment 2026-10-22). The currency is
-// the final invoice's, built in the same tx; a cancel with no final invoice
-// omits it and the timeline falls back to its default rendering.
-func addReliefMeta(meta map[string]any, r domain.Relief, currency string) {
-	if r.CreditedCents > 0 {
-		meta["prorated_credit_cents"] = r.CreditedCents
-	}
-	if r.UncreditedCents > 0 {
-		meta["uncredited_cents"] = r.UncreditedCents
-	}
-	if (r.CreditedCents > 0 || r.UncreditedCents > 0) && currency != "" {
-		meta["currency"] = currency
-	}
 }

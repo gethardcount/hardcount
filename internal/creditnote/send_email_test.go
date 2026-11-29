@@ -68,9 +68,8 @@ func cnSendReq(t *testing.T, h *Handler, id, body string, base ...context.Contex
 
 // TestCreditNoteSendEmail (ADR-082 rider): issued-only guard, PDF
 // attached, applied-invoice number + amount threaded, stored-CC
-// default, and the no-sender 409. CNs previously had NO send surface —
-// engine-issued clawback CNs moved money with no document reaching the
-// customer.
+// default, and the no-sender 409. A note that moves money sends the
+// customer its document.
 func TestCreditNoteSendEmail(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()

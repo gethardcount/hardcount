@@ -28,7 +28,7 @@ import (
 //	active    on an open invoice           $100  at risk
 //	escalated on an open invoice           $200  at risk (final action: none)
 //	escalated on a written-off invoice     $400  not at risk
-//	active    on a voided invoice          $800  not at risk (a cancel's void, sweep A1)
+//	active    on a voided invoice          $800  not at risk (a void whose run close has not run yet)
 //	resolved  payment_recovered, paid $50  $0    recovered
 //	resolved  payment_recovered, waived    $0    resolved, not recovered (paid $0)
 //	resolved  invoice_voided               $16   resolved, not recovered

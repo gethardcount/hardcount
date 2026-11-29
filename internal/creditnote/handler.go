@@ -563,10 +563,9 @@ type SendEmailRequest struct {
 }
 
 // sendEmail emails the credit-note document with PDF attached (ADR-082
-// rider — CNs previously had NO send surface at all: engine-auto-issued
-// clawback CNs and card-refund CNs moved real money with no document
-// reaching the customer). Issued-only: drafts aren't final documents
-// and voided CNs are retracted ones.
+// rider: a note that moves money sends the customer its document).
+// Issued-only: drafts aren't final documents and voided CNs are retracted
+// ones.
 func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")

@@ -48,22 +48,13 @@ type TaxRetrier interface {
 	RetryPendingTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
-// ClawbackRetrier re-issues subscription downgrade/removal/qty-decrease clawback
-// credit notes whose post-commit Issue() failed (created as drafts IN the
-// atomic item-change tx, marked issue_pending). Implemented by
-// *creditnote.Service. Idempotent — the Stripe Tax reversal + the ledger credit
-// are deduped, so a re-issue converges rather than double-credits. Without this
-// hook a transient Issue() failure leaves the customer un-credited for a
-// removed/downgraded item until manual reconciliation (ADR-056 follow-up).
-type ClawbackRetrier interface {
-	RetryPendingClawbackIssue(ctx context.Context, batch int) (int, []error)
-	// RetryPendingCreditNoteTaxReversal makes the upstream tax reversal for
-	// issued credit notes that still owe one (tax_reversal_pending, set when
-	// the note is issued).
-	// The CN-path counterpart to RetryPendingTaxReversal, which only scans
-	// voided/uncollectible invoices and so can't see a reversal stamped on a
-	// finalized/paid invoice by an issued credit note. Implemented by
-	// *creditnote.Service.
+// CreditNoteTaxReversalRetrier makes the upstream tax reversal for issued
+// credit notes that still owe one (tax_reversal_pending, set when the note is
+// issued). It is the credit-note counterpart to RetryPendingTaxReversal, which
+// only scans voided/uncollectible invoices and so can't see a reversal owed by
+// an issued credit note on a finalized/paid invoice. Implemented by
+// *creditnote.Service.
+type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
@@ -111,7 +102,7 @@ type Scheduler struct {
 	idempotencyClean  IdempotencyCleaner
 	loginThrottle     LoginThrottleCleaner
 	taxRetrier        TaxRetrier
-	clawbackRetrier   ClawbackRetrier
+	cnTaxReversals    CreditNoteTaxReversalRetrier
 	pauseResumer      PauseResumer
 	paymentReconciler PaymentReconciler
 	gate              leader.Gate
@@ -168,12 +159,11 @@ func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }
 
-// SetClawbackRetrier wires the background reconciler that re-issues clawback
-// credit-note drafts whose post-commit Issue() failed. Without this hook a
-// transient Issue() failure leaves the draft un-issued (customer un-credited)
-// until an operator reconciles manually (ADR-056 follow-up).
-func (s *Scheduler) SetClawbackRetrier(r ClawbackRetrier) {
-	s.clawbackRetrier = r
+// SetCreditNoteTaxReversalRetrier wires the background reconciler that makes
+// the tax reversal an issued credit note still owes. Without it, a reversal
+// whose inline attempt failed is never made and the tenant over-remits.
+func (s *Scheduler) SetCreditNoteTaxReversalRetrier(r CreditNoteTaxReversalRetrier) {
+	s.cnTaxReversals = r
 }
 
 // SetPauseResumer wires the pause-resume phase. Without it, subs whose

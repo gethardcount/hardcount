@@ -37,10 +37,10 @@ export const PAUSE_DIALOG_SENTENCE =
 
 // The "Immediately" choice and the typed confirm after it. Cancelling now
 // bills a final invoice for time and usage so far (billing.Engine
-// priceFinalOnCancel) and credits unused prepaid time, so the words name
-// that final charge.
+// priceFinalOnCancel), and keeps a fee billed in advance and every invoice
+// already made as they are, so the words name both.
 export const CANCEL_IMMEDIATELY_SENTENCE =
-  "Ends the subscription now. Time and usage so far go on a final invoice; unused prepaid time is credited. This can't be undone."
+  "Ends the subscription now. Time and usage so far go on a final invoice. Fees already billed stay billed, and unpaid invoices stay owed. This can't be undone."
 
 // "Change plan" moves the item at the end of the current period: the period
 // close bills the period on the current plan, then applies the change

@@ -181,8 +181,8 @@ export default function SubscriptionDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['customer-overview', sub.customer_id] })
       queryClient.invalidateQueries({ queryKey: ['customer-subs-upcoming', sub.customer_id] })
     }
-    // A cancel's relief can credit the customer's balance — refresh the
-    // balance-bearing families (2026-07-21 audit).
+    // A cancel's final invoice can spend the customer's credit balance —
+    // refresh the balance-bearing families (2026-07-21 audit).
     invalidateMoneySurfaces(queryClient, { customerId: sub?.customer_id })
   }
 

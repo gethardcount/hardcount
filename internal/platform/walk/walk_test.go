@@ -295,7 +295,7 @@ func TestWalk_AListThatDoesNotMoveOnIsAnError(t *testing.T) {
 			}
 			// On an operator's screen it is an internal error; the detail is
 			// for the log.
-			wrapped := fmt.Errorf("issue the clock's held relief notes: %w", errs[0])
+			wrapped := fmt.Errorf("list the clock's invoices: %w", errs[0])
 			if got, want := herrs.SummarizeForOperator([]error{wrapped}, ""), "An internal error occurred. See server logs for details."; got != want {
 				t.Errorf("operator reads %q, want %q", got, want)
 			}

@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"context"
 	"time"
 )
 
@@ -86,31 +85,4 @@ const (
 type StaleChargeHold struct {
 	Invoice Invoice
 	Hold    time.Time
-}
-
-type chargeHoldOwnerKey struct{}
-
-type chargeHoldOwner struct {
-	invoiceID string
-	until     time.Time
-}
-
-// WithChargeHoldOwner marks ctx as running under the hold h on invoiceID.
-// Dunning's final action takes the hold for the subscription cancel. The
-// cancel can void this same invoice when it is a wholly unused prebill (an
-// invoice billed in advance for time not used at all, ADR-118). The void
-// refuses while a hold is set. Without this mark, the cancel would refuse its
-// own owner's hold and fail on every attempt.
-func WithChargeHoldOwner(ctx context.Context, invoiceID string, h ChargeHold) context.Context {
-	if !h.Held() {
-		return ctx
-	}
-	return context.WithValue(ctx, chargeHoldOwnerKey{}, chargeHoldOwner{invoiceID: invoiceID, until: h.Until})
-}
-
-// OwnsChargeHold reports whether ctx runs under exactly the hold until on
-// invoiceID, the value read under the invoice's row lock.
-func OwnsChargeHold(ctx context.Context, invoiceID string, until time.Time) bool {
-	o, ok := ctx.Value(chargeHoldOwnerKey{}).(chargeHoldOwner)
-	return ok && o.invoiceID == invoiceID && o.until.Equal(until)
 }

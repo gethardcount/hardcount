@@ -262,8 +262,7 @@ the period it is in. The migration does two things:
   changes.
 - Every other cancel date is removed, and its subscription goes on billing.
   The migration cannot cancel it: a cancel needs Hardcount to make the final
-  invoice and give back the unused part of a fee paid in advance. No webhook
-  is sent and no audit log entry is written.
+  invoice. No webhook is sent and no audit log entry is written.
 
 Before you upgrade, on the release you run now, deal with each subscription
 whose cancel date is not the end of its current period:
@@ -377,9 +376,7 @@ of change it was.
 
 A change made before the upgrade, in a billing period that is still open,
 is billed at that period's close as it would have been: each part of the
-period at its own plan and quantity, for its own days. A cancel in that
-period still gives back the unused part of a fee billed in advance across
-every invoice that billed it, the change's invoice included.
+period at its own plan and quantity, for its own days.
 
 To move a customer to another plan in the middle of a period, do one of:
 
@@ -389,13 +386,83 @@ To move a customer to another plan in the middle of a period, do one of:
   plan.
 - **Cancel now and create a new subscription:** **Cancel**, then
   **Immediately**, or `POST /v1/subscriptions/{id}/cancel`. The cancel bills
-  the usage so far and gives back the unused part of a fee billed in
-  advance. Then create a subscription on the other plan.
+  the usage so far and keeps a fee billed in advance. Then create a
+  subscription on the other plan.
 
 Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every invoice it reads or makes, which name the
 three dropped columns, and on every upcoming-invoice preview, which reads the
 dropped log.
+
+### Migration 00256: a cancel keeps a fee billed in advance
+
+The release with migration `00256_remove_cancel_refund` removes the credit a
+cancel gave for the unused part of a fee billed in advance. A cancel now keeps
+that fee, paid or not, and credits nothing. An unpaid invoice of the
+subscription stays owed in full, and its payment retries go on.
+
+The earlier release wrote that credit as a credit note that issued by itself,
+after the cancel: at once, when the invoice's charge settled, or when a draft
+invoice was finalized. The migration voids every such note still waiting to
+issue. A waiting note has moved no money, so voiding it changes no invoice and
+no credit balance. No webhook is sent and no audit log entry is written.
+
+Before you upgrade, on the release you run now, let the waiting notes issue:
+
+1. List them in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one
+   VM).
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT cn.id, cn.credit_note_number, cn.tenant_id, cn.livemode, cn.customer_id,
+          cn.invoice_id, i.invoice_number, i.status AS invoice_status, i.payment_status,
+          cn.total_cents, cn.currency, cn.reason, cn.created_at
+   FROM credit_notes cn
+   JOIN invoices i ON i.id = cn.invoice_id
+   WHERE cn.status = 'draft' AND cn.issue_pending
+   ORDER BY cn.created_at;
+   ```
+
+   **You see:** one row for each credit note still waiting to issue, or
+   `(0 rows)`.
+2. Most issue by themselves within minutes, at the next billing run. One
+   whose invoice's charge is still running (`payment_status` `processing` or
+   `unknown`) issues when the charge settles. One on a draft invoice
+   (`invoice_status` `draft`) issues when that invoice is finalized: finalize
+   it (**Finalize** on its page, or `POST /v1/invoices/{id}/finalize`), or
+   void it, which voids the note at the next billing run.
+
+   **You see:** step 1's query answers `(0 rows)`.
+3. Take the backup (step 2 of [Before you upgrade](#before-you-upgrade)) and
+   upgrade as the rest of this page says.
+
+The upgrade voids each note still left. Note its customer, amount and
+currency from step 1 first: to give that credit after the upgrade, grant it
+by hand (`POST /v1/credits/grant`), or issue a credit note on its invoice.
+
+What else changes:
+
+- **A cancel that finds an ended period not billed yet**, on a subscription
+  whose plans bill a fee in advance, takes effect at the end of that period.
+  That period is billed, the subscription is canceled at its end, and no fee
+  is billed for the next period. The cancel sends
+  `subscription.cancel_scheduled`, then `subscription.canceled` with
+  `canceled_by` `schedule`. A plan billed in arrears is canceled at the
+  request's time, as before.
+- **What an API client loses:** `issue_pending` on credit notes; the error
+  code `funding_invoice_tax_pending`; the recovery warning
+  `relief_not_reissued`.
+- **What an operator loses:** the `hardcount_creditnote_pending_issue_drafts`
+  gauge, the `clawback_issue` reconciler, and the doctor checks
+  `cn_issue_pending_cleared_on_transition` and `cn_deferred_draft_stale`. In a
+  subscription's activity, a cancel from an earlier release that gave a credit
+  keeps the line "Prorated credit", without its amount: the credit note holds
+  it.
+
+Run one version at a time for this upgrade. A copy of the previous version
+that keeps running fails on every credit note it reads: the migration drops
+`issue_pending`, which it reads.
 
 ### Coming from Velox
 

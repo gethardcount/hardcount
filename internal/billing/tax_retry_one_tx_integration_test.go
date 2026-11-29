@@ -101,22 +101,29 @@ func (s *cutCommitInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoi
 	return inv, nil
 }
 
-// failingRelief fails finalize's held-relief step, on the finalize's
-// transaction.
-type failingRelief struct{}
+// failingFinalizeAudit fails the finalize audit row, the step finalize's hook
+// writes on the finalize's transaction. Every other row goes to the real
+// logger.
+type failingFinalizeAudit struct{ *audit.Logger }
 
-func (failingRelief) IssueHeldReliefTx(context.Context, *sql.Tx, string, domain.Invoice) (func(context.Context), error) {
-	return nil, errors.New("relief credit note insert failed")
+func (a failingFinalizeAudit) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+	if e.Action == domain.AuditActionFinalize {
+		return errors.New("finalize audit row insert failed")
+	}
+	return a.Logger.LogInTx(ctx, tx, e)
 }
 
-// stalledRelief waits in finalize's held-relief step until the transaction's
-// ctx is done: a lock wait or a slow database that outlasts the write's
-// budget.
-type stalledRelief struct{}
+// stalledFinalizeAudit waits in the finalize audit row's write until the
+// transaction's ctx is done: a lock wait or a slow database that outlasts
+// the write's budget.
+type stalledFinalizeAudit struct{ *audit.Logger }
 
-func (stalledRelief) IssueHeldReliefTx(ctx context.Context, _ *sql.Tx, _ string, _ domain.Invoice) (func(context.Context), error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
+func (a stalledFinalizeAudit) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+	if e.Action == domain.AuditActionFinalize {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return a.Logger.LogInTx(ctx, tx, e)
 }
 
 type oneTxRig struct {
@@ -264,7 +271,7 @@ func TestRetryTax_CancelledDuringCommit_InvoiceIsFinalized(t *testing.T) {
 }
 
 // TestRetryTax_FinalizeFails_TaxStaysPendingAndTheTryIsCounted: the finalize
-// riding on the tax write fails (its held-relief step), so the tax write
+// riding on the tax write fails (its audit row), so the tax write
 // rolls back with it. The row is still a draft with tax pending, which is
 // true; the try is counted and backed off, so the 8-try cap and the backoff
 // hold; and nothing of a finalize is left (no token, event or audit row).
@@ -274,11 +281,11 @@ func TestRetryTax_CancelledDuringCommit_InvoiceIsFinalized(t *testing.T) {
 // swallows the finalize error; RecordTaxRetryAttempt dropped.
 func TestRetryTax_FinalizeFails_TaxStaysPendingAndTheTryIsCounted(t *testing.T) {
 	r := newOneTxRig(t, "P129 Finalize Fails")
-	r.svc.SetHeldReliefIssuer(failingRelief{})
+	r.svc.SetAuditLogger(failingFinalizeAudit{audit.NewLogger(r.db)})
 	d := r.draft("P129-FAIL-1")
 
 	_, err := r.svc.RetryTax(r.ctx, r.tenantID, d.ID)
-	if err == nil || !strings.Contains(err.Error(), "could not be finalized") || !strings.Contains(err.Error(), "relief credit note insert failed") {
+	if err == nil || !strings.Contains(err.Error(), "could not be finalized") || !strings.Contains(err.Error(), "finalize audit row insert failed") {
 		t.Fatalf("RetryTax error = %v, want one naming the failed finalize and its cause", err)
 	}
 	got := r.get(d.ID)
@@ -456,7 +463,7 @@ func TestRetryTaxForInvoice_PassesTheHook(t *testing.T) {
 func TestRetryTax_FinalizeOutlastsItsBudget_TheTryIsStillCounted(t *testing.T) {
 	billing.ShortenCommitBudget(t, 300*time.Millisecond)
 	r := newOneTxRig(t, "P129 Budget Spent")
-	r.svc.SetHeldReliefIssuer(stalledRelief{})
+	r.svc.SetAuditLogger(stalledFinalizeAudit{audit.NewLogger(r.db)})
 	d := r.draft("P129-BUDGET-1")
 
 	if _, err := r.svc.RetryTax(r.ctx, r.tenantID, d.ID); err == nil {

@@ -19,10 +19,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// The four sums below add up an invoice's credit notes: what is credited
-// (the credit cap), what is issued (the tax a void still reverses), what was
-// owed but never applied (the written-off invoice's warning), and what was
-// refunded (the default amount of a direct refund). They used to page through
+// The three sums below add up an invoice's credit notes: what is credited
+// (the credit cap), what is issued (the tax a void still reverses), and what
+// was refunded (the default amount of a direct refund). They used to page through
 // the store's list, which returns 50 notes unless asked for more, so an
 // invoice with more than 50 credit notes was under-counted.
 //
@@ -131,12 +130,12 @@ func TestInvoiceSums_CountEveryNote(t *testing.T) {
 		r.note(t, inv.ID, 1, true, true)
 	}
 
-	credited, err := r.svc.CreditedCents(r.ctx, r.tenantID, inv.ID)
+	sums, err := creditnote.NewPostgresStore(r.db).InvoiceSums(r.ctx, r.tenantID, inv.ID)
 	if err != nil {
-		t.Fatalf("CreditedCents: %v", err)
+		t.Fatalf("InvoiceSums: %v", err)
 	}
-	if credited != moreThanAPage {
-		t.Errorf("CreditedCents = %d, want %d: every note not voided counts toward the credit cap", credited, moreThanAPage)
+	if sums.CreditedCents != moreThanAPage {
+		t.Errorf("CreditedCents = %d, want %d: every note not voided counts toward the credit cap", sums.CreditedCents, moreThanAPage)
 	}
 	issued, err := r.svc.IssuedCreditedCents(r.ctx, r.tenantID, inv.ID)
 	if err != nil {
@@ -144,13 +143,6 @@ func TestInvoiceSums_CountEveryNote(t *testing.T) {
 	}
 	if issued != moreThanAPage {
 		t.Errorf("IssuedCreditedCents = %d, want %d: every issued note reversed its own tax", issued, moreThanAPage)
-	}
-	unrelieved, err := r.svc.UnreliefedClawbackCents(r.ctx, r.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("UnreliefedClawbackCents: %v", err)
-	}
-	if unrelieved != 2*moreThanAPage {
-		t.Errorf("UnreliefedClawbackCents = %d, want %d: every note voided before it issued", unrelieved, 2*moreThanAPage)
 	}
 
 	// A direct refund with no amount refunds what is left: 100.00 paid less

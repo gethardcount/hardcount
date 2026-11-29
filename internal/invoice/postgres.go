@@ -478,6 +478,10 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 // permanently record the wrong provenance (ADR-090 PR4 review), and a refusal
 // decided on it misses a charge that started after the read (#975). A closure
 // error rolls the flip back.
+//
+// Last, it queues the move's event on tx (invoice.voided or
+// invoice.marked_uncollectible) and returns the invoice as tx leaves it, the
+// closure's writes included (statusChangedTx).
 func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -485,27 +489,6 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 	}
 	defer postgres.Rollback(tx)
 
-	inv, err := s.UpdateStatusWithReversalPriorTx(ctx, tx, tenantID, id, status, fn)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Invoice{}, err
-	}
-	return inv, nil
-}
-
-// UpdateStatusWithReversalPriorTx is the flip on the CALLER's tx: it locks the
-// row, hands the closure the invoice as it is UNDER THE LOCK (so a caller can
-// re-check what its earlier snapshot assumed), then flips the status and runs
-// the closure's writes on the same tx. The billing engine voids a fully-unused
-// unpaid prebill this way inside the cancel's transaction, so the relief
-// commits — or rolls back — with the cancel.
-//
-// Last, it queues the move's event on tx (invoice.voided,
-// invoice.marked_uncollectible or invoice.finalized) and returns the
-// invoice as tx leaves it, the closure's writes included (statusChangedTx).
-func (s *PostgresStore) UpdateStatusWithReversalPriorTx(ctx context.Context, tx *sql.Tx, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, prior domain.Invoice) error) (domain.Invoice, error) {
 	// Row lock + the true prior state; same row the CAS below updates, so no
 	// new lock ordering edge.
 	var prior domain.Invoice
@@ -517,22 +500,28 @@ func (s *PostgresStore) UpdateStatusWithReversalPriorTx(ctx context.Context, tx 
 		}
 		return domain.Invoice{}, fmt.Errorf("lock invoice for status flip: %w", err)
 	}
-	inv, err := s.updateStatusInTx(ctx, tx, id, status)
-	if err != nil {
+	if _, err := s.updateStatusInTx(ctx, tx, id, status); err != nil {
 		return domain.Invoice{}, err
 	}
-	// The closure's error aborts the caller's tx, flip included.
+	// The closure's error aborts the tx, flip included.
 	if fn != nil {
 		if err := fn(tx, prior); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
-	return s.statusChangedTx(ctx, tx, tenantID, inv.ID, status)
+	inv, err := s.statusChangedTx(ctx, tx, tenantID, id, status)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Invoice{}, err
+	}
+	return inv, nil
 }
 
 // updateStatusInTx is the shared body: the status flip without owning the tx.
-// UpdateStatusWithReversalPriorTx runs it on the caller's tx, between the row
-// lock and the closure's writes; FinalizeDraft runs it on the tx it opens.
+// UpdateStatusWithReversalPrior runs it between the row lock and the
+// closure's writes; FinalizeDraft runs it on the tx it opens.
 //
 // The UPDATE carries an in-SQL allowed-source CAS (ADR-078 D5). The service
 // guards (Void's paid/in-flight checks, Finalize's draft check,
@@ -695,7 +684,7 @@ func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id stri
 	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
 		return domain.Invoice{}, err
 	}
-	if inv, err = s.runOnFinalizedTx(ctx, tx, inv, onFinalized); err != nil {
+	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
 		return domain.Invoice{}, err
 	}
 	if inv, err = s.finalizedTx(ctx, tx, tenantID, inv); err != nil {
@@ -709,8 +698,7 @@ func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id stri
 
 // FinalizeDraft flips a draft (a cycle invoice kept as a draft) to finalized
 // and runs onFinalized on the same tx before it commits, as FinalizeWithDates
-// does for an operator-composed invoice. Finalize issues the relief held on
-// the draft there (release plan row 13). The token and invoice.finalized
+// does for an operator-composed invoice. The token and invoice.finalized
 // ride the same tx (finalizedTx).
 func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -737,28 +725,20 @@ func (s *PostgresStore) FinalizeDraftTx(ctx context.Context, tx *sql.Tx, tenantI
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if inv, err = s.runOnFinalizedTx(ctx, tx, inv, onFinalized); err != nil {
+	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
 		return domain.Invoice{}, err
 	}
 	return s.finalizedTx(ctx, tx, tenantID, inv)
 }
 
-// runOnFinalizedTx runs a finalize hook on the finalize tx and returns the row
-// as the hook left it (a relief note lowers amount_due, or marks it paid). A
-// hook error rolls the finalize back: the invoice stays a draft and nothing
-// is charged.
-func (s *PostgresStore) runOnFinalizedTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+// runOnFinalizedTx runs a finalize hook (the finalize audit row) on the
+// finalize tx. A hook error rolls the finalize back: the invoice stays a
+// draft and nothing is charged.
+func runOnFinalizedTx(tx *sql.Tx, inv domain.Invoice, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) error {
 	if onFinalized == nil {
-		return inv, nil
+		return nil
 	}
-	if err := onFinalized(tx, inv); err != nil {
-		return domain.Invoice{}, err
-	}
-	var after domain.Invoice
-	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, inv.ID).Scan(s.scanInvDest(&after)...); err != nil {
-		return domain.Invoice{}, fmt.Errorf("read the invoice after its finalize hook: %w", err)
-	}
-	return after, nil
+	return onFinalized(tx, inv)
 }
 
 // StampChargeOutcome records a charge attempt's outcome on the invoice:
@@ -1525,10 +1505,9 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// == the captured amount for both the operator and the automated path:
 	//   PART A — creditnote.Service.Create rejects an amount_due-reducing CN while
 	//     the payment is in flight (operator 409).
-	//   PART B — the AUTOMATED clawback (CreateAndIssueAdjustment, ADR-050
-	//     unpaid-source) no longer reduces amount_due on an in-flight source: it
-	//     creates the clawback as a draft and Issue() DEFERS until the source
-	//     settles, so amount_due stays full through this settle.
+	//   PART B — creditnote.Service.Issue leaves a note drafted before the
+	//     charge started a draft until the payment settles, so amount_due
+	//     stays full through this settle.
 	// PART C remains, but is NOT reachable today: recording amount_paid from the
 	// PI's amount_received (vs re-reading amount_due) is only load-bearing under
 	// PARTIAL capture, and Hardcount is PaymentIntent-only full-capture (no
@@ -1688,10 +1667,11 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 // add up to the note's total.
 //
 // An open receivable is a finalized or written-off (uncollectible) invoice
-// not yet paid: a write-off ends collection, not what is owed, so a relief
-// note lowers what a written-off invoice asks for as it does an unpaid one's
-// (ADR-050 amendment 2026-10-23). A written-off invoice left with nothing due
-// stays written off: SettleZeroDueTx settles only a finalized one.
+// not yet paid: a write-off ends collection, not what is owed, so a note
+// drafted before the write-off lowers what a written-off invoice asks for as
+// it does an unpaid one's (ADR-050 amendment 2026-10-23). A written-off
+// invoice left with nothing due stays written off: SettleZeroDueTx settles
+// only a finalized one.
 //
 // Both subtractions are exact. A note that asks for more than is due, or to
 // take back more credits than are applied, is refused with
@@ -1723,9 +1703,9 @@ func (s *PostgresStore) ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenan
 		// Either no such invoice, or it is no longer an open receivable: the
 		// caller (credit-note Issue) chose the "reduce amount due" branch from
 		// a read taken before its tx, and a payment (or a finalize/void) landed
-		// since. Refuse, so its tx rolls back and the reconciler re-drives the
-		// note against the invoice's current state (a paid one is credited to
-		// the balance instead of losing the relief).
+		// since. Refuse, so its tx rolls back and the note stays a draft; the
+		// next Issue decides from the invoice's current state (a paid one is
+		// credited to the balance).
 		var status, payment string
 		var due, applied int64
 		rerr := tx.QueryRowContext(ctx, `SELECT status, payment_status, amount_due_cents, credits_applied_cents FROM invoices WHERE id = $1`, id).Scan(&status, &payment, &due, &applied)
@@ -1769,11 +1749,11 @@ func (s *PostgresStore) ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenan
 // caller holds the invoice row lock on tx.
 //
 // It settles only a finalized invoice whose payment is pending or failed, with
-// nothing due, tax ok, and no charge hold. Any hold refuses, its own owner's
-// included: dunning's final action issues the cancel's relief note under its
-// hold, and an invoice paid in the middle of that would turn the write-off
-// into a failed final action and the cancel into "payment recovered". A stale
-// hold refuses too (ADR-127): its charge may have taken the money.
+// nothing due, tax ok, and no charge hold. Any hold refuses: dunning's final
+// action holds the invoice while it cancels or pauses the subscription and
+// writes the invoice off, and an invoice paid in the middle of that would turn
+// the write-off into a failed final action. A stale hold refuses too
+// (ADR-127): its charge may have taken the money.
 //
 // Not settling is an answer, not an error: it returns the row and false, so
 // the caller's transaction (a credit note's issue) still commits. paid
@@ -2451,8 +2431,8 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 }
 
 // createWithLineItemsInTx is the shared body. The exported wrappers
-// differ only in tx ownership. Every invoice the engine or a proration
-// creates goes through it, and it queues invoice.finalized for one born
+// differ only in tx ownership. Every invoice the engine creates goes
+// through it, and it queues invoice.finalized for one born
 // finalized (bornFinalizedTx).
 func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	id := postgres.NewID("hc_inv")
@@ -3036,10 +3016,6 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 // (SettleZeroDueTx), so this claim meets an open $0 invoice only when a note
 // was issued under a hold, or when credits covered a retry whose mark-paid
 // failed.
-// The cancel runs under domain.WithChargeHoldOwner so it can still void this
-// invoice when it is a wholly unused prebill. Its relief credit note, issued
-// under this hold, leaves the invoice open even when nothing is left due:
-// the write-off that follows needs it open.
 func (s *PostgresStore) ClaimChargeHoldForFinalAction(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
 		  AND status = 'finalized'`))
@@ -4111,95 +4087,6 @@ func (s *PostgresStore) GetByPublicToken(ctx context.Context, token string) (dom
 	return inv, livemode, nil
 }
 
-// baseFundsPeriod is the status predicate of FindFundingInvoicesForPeriod for
-// "this invoice charged the period's in_advance base": every status but
-// voided. A void annuls the charge. A write-off does not: it ends collection,
-// not the sale (ADR-111), so a written-off invoice is billed but unpaid, and a
-// cancel's relief treats it exactly as it treats an unpaid one (ADR-050
-// amendment 2026-10-23). The threshold watermark keeps a written-off invoice
-// for the same reason (thresholdBillsWindow).
-const baseFundsPeriod = `i.status <> 'voided'`
-
-// FindFundingInvoicesForPeriod returns EVERY non-voided invoice that
-// prepaid the cycle [periodStart, periodEnd) for a subscription — the base
-// invoice AND any plan-change invoice (billing_reason subscription_update)
-// an earlier release issued against the same cycle. A plan-change invoice's
-// base-fee LINES carry no billing_period_start (only its header is stamped,
-// from the change), so a cancel's credit, sized off the current base, would
-// overrun the base invoice's credit-note cap alone. The owed credit is
-// fanned across the full funding set, each piece capped at its own invoice.
-// See ADR-031/ADR-048.
-//
-// Two predicates, UNION'd (deduped per invoice row):
-//   - base invoice: a base_fee line whose billing_period_start = periodStart.
-//   - plan-change invoice: identified by its HEADER —
-//     billing_reason='subscription_update', billing_period_start (the
-//     change) in [periodStart, periodEnd), billing_period_end = periodEnd.
-//     (Its base-fee lines' billing_period_start is NULL, so the line
-//     predicate can't see it — the header is the reliable key.)
-//
-// A written-off (uncollectible) invoice is kept (baseFundsPeriod): it is
-// billed but unpaid, so a cancel credits it as it
-// credits an unpaid one, lowering what it asks for, and a later payment pays
-// only the time used (ADR-050 amendment 2026-10-23).
-//
-// Ordered base-first (subscription_update sorts last) then created_at ASC, then
-// id for invoices that share a created_at, so a
-// caller allocating a fixed total across the set has a deterministic order for
-// residual-cent assignment. Returns ErrNotFound when nothing funded the period
-// (pure in_arrears) so callers keep their existing no-op behavior.
-func (s *PostgresStore) FindFundingInvoicesForPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.Invoice, error) {
-	if subscriptionID == "" {
-		return nil, errs.ErrNotFound
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+invCols+` FROM invoices i
-		WHERE i.subscription_id = $1
-		  AND `+baseFundsPeriod+`
-		  AND (
-		    EXISTS (
-		      SELECT 1 FROM invoice_line_items li
-		      WHERE li.invoice_id = i.id
-		        AND li.line_type = 'base_fee'
-		        AND li.billing_period_start = $2
-		    )
-		    OR (
-		      i.billing_reason = 'subscription_update'
-		      AND i.billing_period_start >= $2
-		      AND i.billing_period_start < $3
-		      AND i.billing_period_end = $3
-		    )
-		  )
-		ORDER BY (i.billing_reason = 'subscription_update'), i.created_at ASC, i.id ASC
-	`, subscriptionID, periodStart, periodEnd)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.Invoice
-	for rows.Next() {
-		var inv domain.Invoice
-		if err := rows.Scan(s.scanInvDest(&inv)...); err != nil {
-			return nil, err
-		}
-		out = append(out, inv)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, errs.ErrNotFound
-	}
-	return out, nil
-}
-
 // thresholdBillsWindow is the one predicate for "this threshold invoice
 // billed its window": every status but voided (ADR-066 amendment
 // 2026-10-23). A write-off ends collection, not the sale (ADR-111, ADR-113),
@@ -4295,7 +4182,7 @@ func (s *PostgresStore) GetLatestThresholdInvoiceForCycle(ctx context.Context, t
 // closer can prove the watermark it built its lines against is still the
 // watermark, and roll back if a fire landed in between. The lock does the
 // same for a void (ADR-066 amendment 2026-10-23). A void locks the invoice
-// FOR UPDATE (UpdateStatusWithReversalPriorTx), which conflicts with this
+// FOR UPDATE (UpdateStatusWithReversalPrior), which conflicts with this
 // lock. A void that holds the row when the read runs is waited for: the row
 // is re-checked after it commits, a voided row no longer matches, and the
 // closer bills the reopened window. A void that arrives after the read waits

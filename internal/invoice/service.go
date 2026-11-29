@@ -68,11 +68,6 @@ type TaxReverser interface {
 // the amount_paid+amount_due proxy. Satisfied by *creditnote.Service.
 type CreditNoteTotaler interface {
 	IssuedCreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
-	// UnreliefedClawbackCents sums clawback relief this invoice was owed but
-	// never received (issue_pending drafts that were voided before issuing).
-	// Non-zero means amount_due is stale-HIGH — bad-debt recovery refuses,
-	// because charging would over-collect by exactly that much.
-	UnreliefedClawbackCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
 }
 
 // stepsBudget bounds the steps after a commit that run on a context their
@@ -193,7 +188,6 @@ type Service struct {
 	creditNotes    CreditNoteTotaler
 	creditReverser CreditReverser
 	taxRetrier     TaxRetrier
-	heldRelief     HeldReliefIssuer
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
 	customerReader CustomerReader
@@ -409,21 +403,6 @@ func (s *Service) SetCreditNoteTotaler(c CreditNoteTotaler) {
 // no credits (correct for tenants that never apply customer credit).
 func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
-}
-
-// HeldReliefIssuer issues the relief credit notes held on a draft (a cancel,
-// plan swap or decrease while collection was paused, ADR-118) on the finalize
-// transaction, so the invoice becomes chargeable only at the relieved amount.
-// The credit-note service implements it (wired in api); the returned finish
-// runs after the finalize commits. Without it, finalize charged the full
-// amount and the relief came later as account credit (release plan row 13).
-type HeldReliefIssuer interface {
-	IssueHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (finish func(context.Context), err error)
-}
-
-// SetHeldReliefIssuer wires finalize's held-relief step.
-func (s *Service) SetHeldReliefIssuer(h HeldReliefIssuer) {
-	s.heldRelief = h
 }
 
 // SetTaxRetrier wires the orchestrator behind the retry-tax endpoint.
@@ -968,9 +947,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // invoiced. The line keeps the tenant's credit validity as it is now, so a
 // later change of the setting leaves this top-up as it was.
 //
-// It takes no subscription, which would put it among a period's invoices for
-// relief and credit notes. Payment terms do not apply: nothing is owed until
-// it is paid, so it is stored with none.
+// It takes no subscription: it bills no period. Payment terms do not apply:
+// nothing is owed until it is paid, so it is stored with none.
 func (s *Service) createTopup(ctx context.Context, tenantID string, input CreateInput, ts domain.TenantSettings, billingLoc *time.Location, periodStart, periodEnd time.Time, line domain.InvoiceLineItem) (domain.Invoice, error) {
 	if input.SubscriptionID != "" {
 		return domain.Invoice{}, errs.Invalid("subscription_id", "a top-up buys credit for the customer, so it takes no subscription_id")
@@ -1527,23 +1505,11 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	inv.Attention = classifyInvoiceAttention(inv, atc)
 
 	// What an operator must know BEFORE recording a wire against a
-	// written-off invoice (tax already reported as uncollected / threshold
-	// usage re-billed / unapplied clawback relief). Not a refusal — the money
-	// arrived, and refusing to record it would only make the books wrong too —
-	// but the consequence goes unreconciled and nothing downstream will flag
-	// it. Guarded to uncollectible: no other status can carry the warning, and
-	// the credit-note read is the only cost. (The charge-blocking twin this
-	// read once also fed was removed by ADR-113 — nothing initiates money
-	// against a written-off invoice anymore.)
-	if inv.Status == domain.InvoiceUncollectible {
-		var unrelieved int64
-		if s.creditNotes != nil && inv.ID != "" {
-			if n, err := s.creditNotes.UnreliefedClawbackCents(ctx, inv.TenantID, inv.ID); err == nil {
-				unrelieved = n
-			}
-		}
-		inv.RecoveryWarning = domain.RecoveryWarnsOnOfflinePayment(inv, unrelieved)
-	}
+	// written-off invoice (tax already reported as uncollected). Not a
+	// refusal — the money arrived, and refusing to record it would only make
+	// the books wrong too — but the consequence goes unreconciled and nothing
+	// downstream will flag it.
+	inv.RecoveryWarning = domain.RecoveryWarnsOnOfflinePayment(inv)
 
 	inv.BillingPeriodDisplay = s.periodDisplay(ctx, inv, tenantLoc)
 	return inv
@@ -1732,8 +1698,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	// bound on ctx. Net term is the value the draft was created with. A
 	// cycle draft keeps the dates the engine built it with (the
 	// FinalizeDraft branch).
-	var finishRelief func(context.Context)
-	onFinalized := s.finalizeHook(ctx, tenantID, &finishRelief)
+	onFinalized := s.finalizeHook(ctx, tenantID)
 	var finalized domain.Invoice
 	if isOperatorComposed(inv) {
 		issuedAt := s.clock.Now(ctx)
@@ -1745,31 +1710,20 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	return s.afterFinalize(ctx, tenantID, finalized, finishRelief), nil
+	return s.afterFinalize(ctx, tenantID, finalized), nil
 }
 
 // finalizeHook builds the hook a finalize transaction runs after the flip,
 // for an operator's Finalize and for a tax retry that finalizes (RetryTax).
-// On that transaction it:
-//   - issues the relief held on the draft, so the invoice is never chargeable
-//     at its full amount (release plan row 13); finish receives the relief's
-//     steps after the commit, which afterFinalize runs;
-//   - writes the finalize audit row (ADR-090), so every finalize through
-//     this service leaves exactly one row, and a finalize without its row
-//     does not commit. The actor comes from ctx: the operator on the HTTP
-//     path, system on a sweep.
+// On that transaction it writes the finalize audit row (ADR-090), so every
+// finalize through this service leaves exactly one row, and a finalize
+// without its row does not commit. The actor comes from ctx: the operator on
+// the HTTP path, system on a sweep.
 //
 // A failure rolls the finalize back: the invoice stays a draft and nothing is
 // charged. ctx is the transaction's.
-func (s *Service) finalizeHook(ctx context.Context, tenantID string, finish *func(context.Context)) func(tx *sql.Tx, inv domain.Invoice) error {
+func (s *Service) finalizeHook(ctx context.Context, tenantID string) func(tx *sql.Tx, inv domain.Invoice) error {
 	return func(tx *sql.Tx, flipped domain.Invoice) error {
-		if s.heldRelief != nil {
-			f, err := s.heldRelief.IssueHeldReliefTx(ctx, tx, tenantID, flipped)
-			if err != nil {
-				return fmt.Errorf("issue the relief held on this draft: %w", err)
-			}
-			*finish = f
-		}
 		if s.audit != nil {
 			if err := s.audit.LogInTx(ctx, tx, audit.Entry{
 				Action:        domain.AuditActionFinalize,
@@ -1806,21 +1760,15 @@ func (s *Service) finalizeHook(ctx context.Context, tenantID string, finish *fun
 // tax_commit sweep commits it later. An already-committed calculation (the
 // build-time commit succeeded) has nothing left to commit.
 //
-// Then the held relief's own steps: its tax reversal needs the invoice's tax
-// transaction, committed just above.
-//
 // If the final read fails, the row the finalize committed is returned: the
 // finalize stands.
-func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized domain.Invoice, finishRelief func(context.Context)) domain.Invoice {
+func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized domain.Invoice) domain.Invoice {
 	if s.taxCommitter != nil && finalized.TaxCalculationID != "" && finalized.TaxTransactionID == "" {
 		if err := s.taxCommitter.CommitTax(ctx, tenantID, finalized.ID, finalized.TaxCalculationID); err != nil {
 			slog.Warn("invoice: tax commit failed at finalize",
 				"error", err, "tenant_id", tenantID, "invoice_id", finalized.ID,
 				"tax_provider", finalized.TaxProvider, "calculation_id", finalized.TaxCalculationID)
 		}
-	}
-	if finishRelief != nil {
-		finishRelief(ctx)
 	}
 	current, err := s.store.Get(ctx, tenantID, finalized.ID)
 	if err != nil {
@@ -1850,9 +1798,8 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 // primary record and must stay flippable even if upstream is unreachable.
 //
 // Reverses only the portion NOT already reversed by prior credit notes. A
-// finalized-unpaid invoice can have adjustment credit notes (ADR-050 downgrade /
-// cancel relief), each of which already fired its own ModePartial reversal for
-// its gross slice; an unconditional ModeFull here would double-reverse that
+// finalized-unpaid invoice can have credit notes, each of which already fired
+// its own ModePartial reversal for its gross slice; an unconditional ModeFull here would double-reverse that
 // slice and under-remit the tenant's output tax. The remaining un-reversed gross
 // = total − Σ(non-voided credit-note totals), read via the optional creditNotes
 // reader. INVARIANT (guarded by this code, enforced by the reader): tax is
@@ -2031,20 +1978,13 @@ func voidRefusal(inv domain.Invoice) error {
 //
 // Since ADR-127 a stale hold refuses void and offline payment too, until the
 // stale-hold sweep clears it at the next billing tick at least ten minutes
-// after it ended; an operator (or a cancel's prebill void, R3) waits up to
-// that long after a charge that stopped before confirming. Write-off stays
-// allowed on a stale hold (see domain.PaymentBlocksActionHeld).
-//
-// The hold's own owner passes: dunning's final action takes the hold for the
-// subscription cancel, and the cancel's prebill void runs under that ctx
-// (domain.WithChargeHoldOwner).
+// after it ended; an operator waits up to that long after a charge that
+// stopped before confirming. Write-off stays allowed on a stale hold (see
+// domain.PaymentBlocksActionHeld).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
-	state, hold, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
+	state, _, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
 	if err != nil {
 		return err
-	}
-	if state == domain.ChargeHoldLive && domain.OwnsChargeHold(ctx, locked.ID, hold.Until) {
-		state = domain.ChargeHoldNone
 	}
 	if b := domain.PaymentBlocksActionHeld(locked, action, state); b.Blocked {
 		return errs.InvalidState(b.Message).WithCode(b.Code)
@@ -2052,40 +1992,8 @@ func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked 
 	return nil
 }
 
-// VoidUnchangedTx voids snapshot's invoice on the CALLER's transaction — the
-// billing engine relieving a fully-unused unpaid prebill inside the cancel /
-// plan-swap transaction, so the relief commits or rolls back with the change.
-// The engine decided to void from snapshot; under the row lock the invoice
-// must still be exactly that (status, payment state, amounts), else it returns
-// an error and the caller's transaction rolls back — the retry re-reads and
-// decides again (a payment that landed meanwhile turns the void into a credit
-// note). After the caller commits it must call AfterVoid.
-func (s *Service) VoidUnchangedTx(ctx context.Context, tx *sql.Tx, tenantID string, snapshot domain.Invoice) (domain.Invoice, error) {
-	return s.store.UpdateStatusWithReversalPriorTx(ctx, tx, tenantID, snapshot.ID, domain.InvoiceVoided, func(tx *sql.Tx, locked domain.Invoice) error {
-		if err := voidRefusal(locked); err != nil {
-			return err
-		}
-		// A fully-unused prebill is voided on its period's first day, which is
-		// when the first automatic charge fires: refuse while a charge holds
-		// it (#975), so the cancel or plan swap rolls back and is retried.
-		// A stale hold refuses too (ADR-127): the retry succeeds once the
-		// stale-hold sweep has cleared it, up to about an hour later
-		// (residual R3).
-		if err := s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionVoid); err != nil {
-			return err
-		}
-		if locked.Status != snapshot.Status || locked.PaymentStatus != snapshot.PaymentStatus ||
-			locked.AmountDueCents != snapshot.AmountDueCents || locked.AmountPaidCents != snapshot.AmountPaidCents ||
-			locked.TotalAmountCents != snapshot.TotalAmountCents {
-			return errs.InvalidState(fmt.Sprintf("invoice %s changed while it was being voided; retry", snapshot.ID)).WithCode("invoice_changed")
-		}
-		return s.voidEffectsTx(ctx, tx, tenantID, locked, locked.Status)
-	})
-}
-
-// voidEffectsTx is the in-tx half of a void, shared by Void and
-// VoidUnchangedTx: hand back the consumed customer credits and write the
-// audit row, both on the void's transaction.
+// voidEffectsTx is the in-tx half of Void: hand back the consumed customer
+// credits and write the audit row, both on the void's transaction.
 func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, prior domain.InvoiceStatus) error {
 	var reversed domain.CreditReturn
 	if s.creditReverser != nil && inv.CustomerID != "" {
@@ -2095,10 +2003,9 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 			return rerr
 		}
 	}
-	// ADR-090 in-tx emission — one canonical void row for BOTH the
-	// operator endpoint and engine-triggered voids (unpaid-prebill
-	// relief). The reversal amounts ride the row so the ledger effects of
-	// the void are readable without cross-referencing the ledger.
+	// ADR-090 in-tx emission — one canonical void row. The reversal amounts
+	// ride the row so the ledger effects of the void are readable without
+	// cross-referencing the ledger.
 	if s.audit != nil {
 		meta := map[string]any{
 			"invoice_number":     inv.InvoiceNumber,
@@ -2133,12 +2040,8 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 	return nil
 }
 
-// AfterVoid runs a committed void's post-commit legs, the same for every
-// void: Void calls it itself, and a caller of VoidUnchangedTx (the cancel and
-// plan-swap relief, Engine.FinishRelief) calls it once its transaction
-// commits. Before 2026-10-22 the Stripe and dunning legs ran only in the two
-// HTTP handlers, so a relief void left the invoice payable on a live
-// Checkout session and its dunning run active until the run's next due tick.
+// AfterVoid runs a committed void's post-commit legs. Void calls it once its
+// transaction commits.
 //
 // invoice.voided is not one of these legs: the void's own transaction
 // queued it, with the row the void committed (the store's
@@ -2159,8 +2062,7 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 // on the run resolves it (processRun reads the voided invoice).
 func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.Invoice) {
 	// The void has committed, so every leg runs to the end even if the
-	// caller's context ends now (an API timeout, a client disconnect, a
-	// dunning tick stopping): the same rule as finishReliefThenCollect.
+	// caller's context ends now (an API timeout, a client disconnect).
 	ctx = context.WithoutCancel(ctx)
 	if s.collectionStopper != nil {
 		s.collectionStopper.StopCollection(ctx, tenantID, voided)
@@ -2364,20 +2266,13 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	// a bad money event (the card path gates these), never refuse to RECORD one
 	// that already happened, because refusing only makes the books wrong too.
 	//
-	// But silence is not the alternative to refusal. Both conditions below mean
-	// the recorded payment does not reconcile with what the tenant has told the
-	// tax authority or already billed elsewhere, and nothing downstream will
-	// notice: MarkPaid flips status to 'paid', which drops the invoice OUT of
-	// the tax-reversal sweep's predicate (status IN ('voided','uncollectible')),
-	// so the discrepancy becomes permanently invisible the instant it is
-	// created.
-	var unrelievedRelief int64
-	if s.creditNotes != nil {
-		if n, cerr := s.creditNotes.UnreliefedClawbackCents(ctx, tenantID, inv.ID); cerr == nil {
-			unrelievedRelief = n
-		}
-	}
-	if w := domain.RecoveryWarnsOnOfflinePayment(inv, unrelievedRelief); w != nil {
+	// But silence is not the alternative to refusal. The warning means the
+	// recorded payment does not reconcile with what the tenant has told the
+	// tax authority, and nothing downstream will notice: MarkPaid flips status
+	// to 'paid', which drops the invoice OUT of the tax-reversal sweep's
+	// predicate (status IN ('voided','uncollectible')), so the discrepancy
+	// becomes permanently invisible the instant it is created.
+	if w := domain.RecoveryWarnsOnOfflinePayment(inv); w != nil {
 		slog.WarnContext(ctx, "offline payment recorded on a written-off invoice with an unreconciled consequence — "+w.Message,
 			"invoice_id", inv.ID, "invoice_number", inv.InvoiceNumber, "code", w.Code,
 			"amount_cents", inv.AmountDueCents, "currency", inv.Currency)
@@ -2660,9 +2555,8 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 		return domain.Invoice{}, errs.InvalidState("tax retry is not configured")
 	}
 	var (
-		finalized    bool
-		hookErr      error
-		finishRelief func(context.Context)
+		finalized bool
+		hookErr   error
 	)
 	then := func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error {
 		if !shouldAutoFinalizeAfterRetry(taxed) {
@@ -2687,7 +2581,7 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 				"tenant_id", tenantID, "invoice_id", invoiceID, "subscription_id", taxed.SubscriptionID)
 			return nil
 		}
-		if _, err := s.store.FinalizeDraftTx(ctx, tx, tenantID, taxed.ID, s.finalizeHook(ctx, tenantID, &finishRelief)); err != nil {
+		if _, err := s.store.FinalizeDraftTx(ctx, tx, tenantID, taxed.ID, s.finalizeHook(ctx, tenantID)); err != nil {
 			hookErr = fmt.Errorf("finalize: %w", err)
 			return hookErr
 		}
@@ -2708,7 +2602,7 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	}
 	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
 	defer cancel()
-	final := s.afterFinalize(stepsCtx, tenantID, inv, finishRelief)
+	final := s.afterFinalize(stepsCtx, tenantID, inv)
 	// Nothing owed after finalize (a $0 invoice): settle it now so the
 	// operator who clicked Retry tax sees it paid. The auto-charge sweep
 	// would settle it too (it is queued), just a tick later. Credits are not

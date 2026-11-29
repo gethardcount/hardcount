@@ -42,16 +42,12 @@ func (f *fakeTaxRetrier) RetryPendingTaxReversal(ctx context.Context, b int) (in
 	return f.reversal.run(ctx, b)
 }
 
-type fakeClawbackRetrier struct {
-	issue, cnRev fakeSweep
-	order        *[]string
+type fakeCNTaxReversals struct {
+	cnRev fakeSweep
+	order *[]string
 }
 
-func (f *fakeClawbackRetrier) RetryPendingClawbackIssue(ctx context.Context, b int) (int, []error) {
-	*f.order = append(*f.order, "clawback_issue")
-	return f.issue.run(ctx, b)
-}
-func (f *fakeClawbackRetrier) RetryPendingCreditNoteTaxReversal(ctx context.Context, b int) (int, []error) {
+func (f *fakeCNTaxReversals) RetryPendingCreditNoteTaxReversal(ctx context.Context, b int) (int, []error) {
 	*f.order = append(*f.order, "cn_tax_reversal")
 	return f.cnRev.run(ctx, b)
 }
@@ -76,7 +72,7 @@ func TestScheduler_ReconcilerOrder(t *testing.T) {
 	s := &Scheduler{
 		paymentReconciler: &fakePaymentReconciler{order: &order},
 		taxRetrier:        &fakeTaxRetrier{order: &order},
-		clawbackRetrier:   &fakeClawbackRetrier{order: &order},
+		cnTaxReversals:    &fakeCNTaxReversals{order: &order},
 		engine:            &Engine{}, // wires dunning_backfill (Name() only; never Reconcile'd here)
 	}
 
@@ -85,7 +81,7 @@ func TestScheduler_ReconcilerOrder(t *testing.T) {
 		got = append(got, r.Name())
 	}
 	// dunning_backfill runs LAST — an order-independent backstop on already-failed invoices.
-	want := []string{"payment_unknown", "tax_retry", "tax_commit", "tax_reversal", "clawback_issue", "cn_tax_reversal", "dunning_backfill"}
+	want := []string{"payment_unknown", "tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal", "dunning_backfill"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("reconciler order:\n got %v\nwant %v", got, want)
 	}

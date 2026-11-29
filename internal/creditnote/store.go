@@ -21,33 +21,25 @@ type Store interface {
 	// in-tx emission: emit runs on the insert's own tx with the CREATED row, so
 	// the credit note and its `create` evidence commit or roll back together.
 	CreateUnderInvoiceLockAudited(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error)
-	// CreateUnderInvoiceLockTx is CreateUnderInvoiceLock on the CALLER's tx
-	// (coordinator-owned, ADR-056) so the credit note commits atomically with
-	// the caller's other writes (e.g. a subscription item delete) — the caller
-	// owns Begin/Commit/Rollback.
-	CreateUnderInvoiceLockTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error)
-	// CreateUnderInvoiceLockTxAudited is the caller-tx create with the same
-	// in-tx emission — the create row rides the caller's coordinator tx, so
-	// both create paths carry identical evidence (ADR-090 §3).
+	// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLockAudited on the
+	// CALLER's tx (coordinator-owned, ADR-056), so the credit note commits
+	// atomically with the caller's other writes — the caller owns
+	// Begin/Commit/Rollback. The create row rides the caller's tx, so both
+	// create paths carry identical evidence (ADR-090 §3).
 	CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error)
 	// CreateUnderInvoiceLockDynamicTx: build returns the header AND lines —
 	// for callers whose amounts derive from state read under locks taken
 	// inside build (a note on a top-up takes the customer's credit lock).
 	// The store numbers the note after build returns, then inserts it.
 	CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error)
-	// ListPendingClawbackDrafts returns auto-issue clawback drafts whose
-	// post-commit Issue() hasn't succeeded yet (issue_pending, status='draft'),
-	// cross-tenant + scoped by livemode, for RetryPendingClawbackIssue.
-	ListPendingClawbackDrafts(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error)
 	// ListPendingCreditNoteTaxReversal returns issued credit notes that still
 	// owe their upstream tax reversal (tax_reversal_pending) and whose invoice
 	// has a tax transaction to reverse against,
 	// cross-tenant + scoped by livemode, for RetryPendingCreditNoteTaxReversal.
 	ListPendingCreditNoteTaxReversal(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error)
-	// LockInvoicesTx takes the per-invoice credit-note lock for each invoice,
-	// in sorted order, on the caller's tx — called before the first create by
-	// a transaction that writes credit notes on several invoices.
-	LockInvoicesTx(ctx context.Context, tx *sql.Tx, tenantID string, invoiceIDs []string) error
+	// LockInvoiceTx takes the invoice's credit-note lock on the caller's tx,
+	// held to commit.
+	LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error
 	// CardRefundsTx reads what has gone or may still go back to the card
 	// that paid the invoice (domain.CardRefundsSQL), leaving out the refund
 	// made in Stripe exceptRefundID, on the caller's tx under its
@@ -91,10 +83,6 @@ type Store interface {
 	// TransitionStatusTx is TransitionStatus on the caller's coordinator tx, so
 	// the CAS commits atomically with Issue()'s internal money effect.
 	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error)
-	// ListHeldReliefTx returns the relief notes held on one invoice
-	// (issue_pending drafts), row-locked on the caller's tx: finalize issues
-	// them before the invoice can be charged.
-	ListHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.CreditNote, error)
 	UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error
 	// UpdateRefundStatusAudited is UpdateRefundStatus with the ADR-090 in-tx
 	// emission for the operator refund RETRY: `prior` is read under the row
@@ -168,9 +156,6 @@ type InvoiceSums struct {
 	// IssuedCents is the total of the issued notes, each of which reversed
 	// its own share of the invoice's tax.
 	IssuedCents int64
-	// UnrelievedCents is the total of the notes voided before they were
-	// issued: relief the invoice was owed and never got.
-	UnrelievedCents int64
 }
 
 // RefundNeedsAttention is the list's refund_status value for the notes whose

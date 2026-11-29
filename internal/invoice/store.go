@@ -37,9 +37,6 @@ type Store interface {
 	// snapshot; #975: refusals re-run there). A closure error rolls the flip
 	// back.
 	UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
-	// UpdateStatusWithReversalPriorTx is the same flip on the caller's tx; the
-	// closure receives the invoice as read under the row lock.
-	UpdateStatusWithReversalPriorTx(ctx context.Context, tx *sql.Tx, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, prior domain.Invoice) error) (domain.Invoice, error)
 	// FinalizeWithDates flips status to finalized AND re-stamps issued_at +
 	// due_at to the finalize moment. Used for operator-composed (manual)
 	// invoices so the issue/due dates anchor to issuance, not draft-create

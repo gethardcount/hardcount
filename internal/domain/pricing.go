@@ -296,6 +296,13 @@ type Plan struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// BillsBaseInAdvance reports whether the plan bills a base fee at the start of
+// each period, for the period ahead (ADR-031). A period's close then bills the
+// next period's fee.
+func (p Plan) BillsBaseInAdvance() bool {
+	return p.BaseBillTiming == BillInAdvance && p.BaseAmountCents > 0
+}
+
 // UsageClaim is one price's claim on a meter's events, for the usage
 // aggregation (usage.Store.AggregateClaims). An event belongs to the first
 // claim in the list whose Match its labels contain, so the list is in claim

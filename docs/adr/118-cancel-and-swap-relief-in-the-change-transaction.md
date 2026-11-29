@@ -1,7 +1,10 @@
 # ADR-118: Cancel and plan-swap relief is written in the change's transaction
 
 **Date:** 2026-10-12
-**Status:** Accepted. Amendments:
+**Status:** Deprecated (2026-11-29: a cancel writes no relief, so nothing
+below is in the code; see the
+[amendment](#amendment-2026-11-29-a-cancel-writes-no-relief)). Accepted
+2026-10-12. Amendments:
 - 2026-10-19: after a cancel commits, the relief is issued before the final
   invoice is collected, so the relief reduces the final invoice
   ([amendment](#amendment-2026-10-19-the-relief-is-issued-before-the-final-invoice-is-collected)).
@@ -19,6 +22,10 @@
   ([amendment](#amendment-2026-11-29-only-a-cancel-writes-relief)).
 
 ## Summary
+
+**Not in force since 2026-11-29:** a cancel keeps a fee billed in advance,
+paid or not, and changes no invoice that already exists. It is kept as the
+record of what was decided.
 
 A mid-period cancel or immediate cross-interval plan swap owes the customer
 relief for the unused, prepaid part of the period. Hardcount now writes all of it
@@ -623,3 +630,28 @@ changes that credited unused time. The cancel is the only change that writes
 relief, and everything decided here for it stands: every funding share is
 written in the cancel's transaction, paid or unpaid, by the one crediting
 rule.
+
+## Amendment 2026-11-29: a cancel writes no relief
+
+A cancel no longer gives back the unused part of a fee billed in advance.
+A paid invoice is not credited, an unpaid one is neither reduced nor voided
+and stays owed with its payment retries, and a draft stays a draft. The
+cancel still writes its final invoice in its own transaction (usage, and the
+in-arrears base fee prorated to the cancel) and collects it after the
+commit. An operator who wants to give money back issues a credit note.
+
+Removed with the relief: its planner and writer, the void of an unchanged
+invoice, the funding-invoice lookup, the crediting rule, the notes that
+waited to issue (`issue_pending`) with their sweep, finalize's issue of a
+note held on a draft, the `funding_invoice_tax_pending` refusal, the cancel
+audit row's `prorated_credit_cents` and `uncredited_cents`, and the warning
+for a credit never applied. Migration 00256 voids the notes still waiting
+to issue at the upgrade.
+
+A cancel creates no fee billed in advance either. When it finds an ended
+period not billed yet, on a subscription whose plans bill a fee in advance,
+it schedules a cancel at that period's end (`cancel_at_period_end`) and
+closes the period: the close bills it, cancels the subscription at its end
+and bills no fee for the next period. If the close does not cancel, the
+schedule is cleared and the cancel is refused with `unbilled_period`.
+Dunning's cancel does this only after the invoice grace has passed.

@@ -18,15 +18,15 @@ import (
 // idempotency layer does not store it, and the same request with the same
 // Idempotency-Key then cancels once (ADR-136).
 //
-// The deadlock is the one a cancel meets with a payment (subscription
-// PostgresStore.LockDunningPauseTx): the payment holds the invoice and waits
-// for the subscription, and the cancel holds the subscription and waits for
-// the invoice. The test's own session plays the payment. It holds the unpaid,
-// wholly unused first invoice, which the cancel voids, and waits for the
-// cancel to queue on it. Then it asks for the subscription row the cancel
-// holds. The test's session waits 10s before its deadlock check and the
-// server's sessions 1s, so the cancel's check runs first and Postgres aborts
-// the cancel.
+// The cancel holds the subscription row from its first statement and takes
+// the account's invoice-number row when it numbers its final invoice. The
+// test's own session holds that number row, waits for the cancel to queue on
+// it, then asks for the subscription row the cancel holds. The test's session
+// waits 10s before its deadlock check and the server's sessions 1s, so the
+// cancel's check runs first and Postgres aborts the cancel.
+//
+// Fixture (lagRig): plan A 3000c billed in arrears, period [Apr 1, May 1).
+// The cancel on Apr 11 bills 10 of April's 30 days: a 1000c final invoice.
 //
 // It also proves the driver's 40P01 reaches the handler with its chain
 // intact: a layer that swallowed it and ran another statement would turn it
@@ -35,42 +35,53 @@ import (
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler →
 // the first answer is a 500, and the same key replays it.
 func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
-	invID := r.firstInvoiceID()
-	cancelAt := lagP0.Add(2 * time.Hour) // the period's first day: nothing used, so the cancel voids it
+	r := newLagRig(t, "in_arrears", false)
+	cancelAt := lagP0.AddDate(0, 0, 10)
 	const key = "idem-e2e-cancel-deadlock"
 	path := "/v1/subscriptions/" + r.subID + "/cancel"
 	canceledEvents := func() int {
 		return flowCount(t, r.db, `SELECT count(*) FROM webhook_outbox
 			WHERE event_type = $1 AND payload->'subscription'->>'id' = $2`, domain.EventSubscriptionCanceled, r.subID)
 	}
+	finalInvoices := func() []lagInvoice {
+		var out []lagInvoice
+		for _, inv := range r.invoices() {
+			if inv.reason == string(domain.BillingReasonSubscriptionCancel) {
+				out = append(out, inv)
+			}
+		}
+		return out
+	}
 
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
-	payment, err := admin.BeginTx(ctx, nil)
+	numbers, err := admin.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	defer func() { _ = payment.Rollback() }()
-	if _, err := payment.ExecContext(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
+	defer func() { _ = numbers.Rollback() }()
+	if _, err := numbers.ExecContext(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
 		t.Fatalf("deadlock_timeout: %v", err)
 	}
 	var pid int
-	if err := payment.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+	if err := numbers.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatalf("backend pid: %v", err)
 	}
-	if _, err := payment.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, invID); err != nil {
-		t.Fatalf("lock the invoice: %v", err)
+	// The upsert locks the account's number row whether or not it exists yet.
+	if _, err := numbers.ExecContext(ctx, `
+		INSERT INTO tenant_settings (tenant_id) VALUES ($1)
+		ON CONFLICT (tenant_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id`, r.tenantID); err != nil {
+		t.Fatalf("lock the invoice-number row: %v", err)
 	}
 
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- r.doKey(http.MethodPost, path, key, cancelAt, nil) }()
 	waitBlockedBy(t, ctx, admin, pid)
 	// Closes the cycle. Postgres aborts the cancel, which frees the row.
-	if _, err := payment.ExecContext(ctx, `UPDATE subscriptions SET updated_at = updated_at WHERE id = $1`, r.subID); err != nil {
+	if _, err := numbers.ExecContext(ctx, `UPDATE subscriptions SET updated_at = updated_at WHERE id = $1`, r.subID); err != nil {
 		t.Fatalf("the test's own session was chosen as the deadlock victim (the interleaving was not reached): %v", err)
 	}
-	if err := payment.Rollback(); err != nil {
+	if err := numbers.Rollback(); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 
@@ -92,8 +103,9 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	if s := r.sub(); s.Status != domain.SubscriptionActive {
 		t.Fatalf("after the lost cancel: subscription %s, want active", s.Status)
 	}
-	if status, due, _ := r.invoiceMoney(invID, cancelAt); status != string(domain.InvoiceFinalized) || due != 3000 {
-		t.Fatalf("after the lost cancel: invoice %s with %dc due, want finalized with 3000c due", status, due)
+	if invs := finalInvoices(); len(invs) != 0 {
+		r.logInvoices(invs)
+		t.Fatalf("%d final invoices after the lost cancel, want 0", len(invs))
 	}
 	if n := canceledEvents(); n != 0 {
 		t.Fatalf("%d subscription.canceled rows after the lost cancel, want 0", n)
@@ -107,8 +119,9 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 		t.Fatalf("after the resend: subscription %s, want canceled", s.Status)
 	}
-	if status, _, _ := r.invoiceMoney(invID, cancelAt); status != string(domain.InvoiceVoided) {
-		t.Fatalf("after the resend: invoice %s, want voided", status)
+	if invs := finalInvoices(); len(invs) != 1 || invs[0].subtotal != 1000 {
+		r.logInvoices(invs)
+		t.Fatalf("after the resend: %d final invoices, want one of 1000c (10 of 30 days of 3000c)", len(invs))
 	}
 	if n := canceledEvents(); n != 1 {
 		t.Fatalf("%d subscription.canceled rows, want 1", n)

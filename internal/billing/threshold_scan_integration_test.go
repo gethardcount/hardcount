@@ -582,7 +582,7 @@ func TestThresholdScan_CanceledSubscriptionNotScanned(t *testing.T) {
 		t.Fatalf("set threshold: %v", err)
 	}
 	f.subSvc.SetBiller(f.engine)
-	if canceled, _, err := f.subSvc.Cancel(ctx, f.tenantID, f.subID); err != nil || canceled.Status != domain.SubscriptionCanceled {
+	if canceled, err := f.subSvc.Cancel(ctx, f.tenantID, f.subID); err != nil || canceled.Status != domain.SubscriptionCanceled {
 		t.Fatalf("cancel: status %s, err %v; want canceled", canceled.Status, err)
 	}
 

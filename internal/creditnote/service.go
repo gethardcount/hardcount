@@ -65,9 +65,9 @@ type InvoiceReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	// GetTx and ListLineItemsTx read on the caller's transaction, with no
-	// lock. create uses them when it writes on a caller's transaction, so a
-	// cancel's or an item change's transaction needs no second connection
-	// while it holds its locks (ADR-139).
+	// lock. create uses them when it writes on a caller's transaction (a
+	// note that records a refund made in Stripe), so that transaction needs
+	// no second connection while it holds its locks (ADR-139).
 	GetTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
 	ListLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	// LockForCreditNoteTx locks the invoice row on Issue()'s coordinator tx and
@@ -294,10 +294,7 @@ type Service struct {
 	//   - a Stripe refund event, its request's on the webhook route; with
 	//     none bound (the restore catch-up), the service itself, with one read of
 	//     this clock (RecordStripeRefund, ApplyRefundWebhook);
-	//   - the relief at a subscription's cancel or plan swap and a
-	//     subscription's clawback drafts, the subscription action's time; a
-	//     finalize's held relief, the finalize's time;
-	//   - the clawback job, each note its own instant.
+	//   - the tax-reversal job, each note its own instant.
 	// Each entry point keeps that time. Work that arrives with no instant
 	// bound reads this clock once (clock.EnsureEffectiveNow). Without that
 	// read, two reads of the time in one action could differ, and a store's
@@ -316,7 +313,7 @@ type Service struct {
 
 // AuditEmitter is the narrow in-tx audit seam (ADR-090). Issue() emits the
 // credit_note.issued row on its own coordinator tx — one canonical row for
-// operator issues, engine adjustments and reconciler retries.
+// every issue.
 type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
@@ -418,14 +415,6 @@ type CreateInput struct {
 	// explicit *_cents fields directly.
 	RefundType string `json:"refund_type,omitempty"`
 	AutoIssue  bool   `json:"auto_issue"` // create + issue atomically
-	// IssuePending marks an AUTO-ISSUE clawback draft (migration 0121): created
-	// in-tx with a subscription downgrade/removal/qty-decrease via a tx-accepting
-	// create, then issued post-commit. If Issue() never runs (crash in the
-	// post-commit window, status still 'draft') RetryPendingClawbackIssue
-	// re-issues it; a post-flip partial failure is not auto-recovered (see that
-	// method). Set only by CreateAdjustmentDraftTx; operator HTTP creates leave
-	// it false. NOT a JSON/API field — callers set it in Go.
-	IssuePending bool `json:"-"`
 	// StripeRefundID links a refund made in Stripe outside Hardcount as this
 	// note's card refund (ADR-134): refund_amount_cents must be the refund's
 	// amount, the refund must be of this invoice's payment and not made by
@@ -456,14 +445,11 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	//
 	// payment_status is the sufficient signal: a PAID invoice reads 'succeeded'
 	// and takes the refund/credit-balance branch (never reduces amount_due), so
-	// it is never gated. The AUTOMATED clawback paths (ADR-050 unpaid-source:
-	// CreateAndIssueAdjustment / CreateAdjustmentDraftTx) call create() DIRECTLY,
-	// bypassing this 409 gate — they cannot bounce a cancel/downgrade back to a
-	// human. Instead they DEFER: Issue() leaves the draft unissued while the
-	// source is in-flight and the reconciler issues it once the source settles
-	// (ADR-059). Not-found falls through to create(), which raises the
-	// canonical not-found/validation error; any other read error fails — the
-	// gate cannot be skipped on a read it could not make.
+	// it is never gated. A draft created before the charge started is held by
+	// Issue() instead, until the payment settles (ADR-059). Not-found falls
+	// through to create(), which raises the canonical not-found/validation
+	// error; any other read error fails — the gate cannot be skipped on a read
+	// it could not make.
 	if input.InvoiceID != "" {
 		inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
 		switch {
@@ -492,11 +478,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // (the operator HTTP path). A non-nil tx threads the credit-note insert into
 // the CALLER's transaction (coordinator-owned *sql.Tx, ADR-056) so the note
 // commits ATOMICALLY with the caller's other writes — used by
-// CreateAdjustmentDraftTx so a subscription item delete and its clawback
-// obligation roll back together. With a tx, the invoice and its lines are
-// read on it too (ADR-139): the caller holds its locks while create runs, and
-// a read on another connection would hold them while it waits for one, the
-// pool stall P1-23 removed.
+// createAndIssueLinked, which issues the note on the same transaction. With a
+// tx, the invoice and its lines are read on it too (ADR-139): the caller
+// holds its locks while create runs, and a read on another connection would
+// hold them while it waits for one, the pool stall P1-23 removed.
 func (s *Service) create(ctx context.Context, tenantID string, input CreateInput, tx *sql.Tx) (domain.CreditNote, error) {
 	getInvoice := func() (domain.Invoice, error) {
 		if tx != nil {
@@ -528,20 +513,9 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 	if inv.Status == domain.InvoiceVoided {
 		return domain.CreditNote{}, errs.InvalidState("cannot create credit notes for voided invoices")
 	}
-	// Two more sources are allowed, for the engine's issue_pending relief
-	// note only (a cancel, plan swap or decrease crediting unused time):
-	//   - a DRAFT funding invoice (pause_collection keep_as_draft). Issue
-	//     holds the note until the invoice is finalized, and voids it if the
-	//     draft is voided instead (ADR-118). An operator credit note still
-	//     needs an issued invoice — a draft is edited, not credited.
-	//   - a WRITTEN-OFF (uncollectible) funding invoice. It is billed but
-	//     unpaid, so the note lowers what it asks for, as on an unpaid one, and
-	//     a later payment pays only the time used (ADR-050 amendment
-	//     2026-10-23). An operator credit note on a written-off invoice is
-	//     still refused here.
-	reliefOnDraft := input.IssuePending && inv.Status == domain.InvoiceDraft
-	reliefOnWrittenOff := input.IssuePending && inv.Status == domain.InvoiceUncollectible
-	if inv.Status != domain.InvoiceFinalized && inv.Status != domain.InvoicePaid && !reliefOnDraft && !reliefOnWrittenOff {
+	// A draft is edited, not credited, and a written-off invoice takes no new
+	// note.
+	if inv.Status != domain.InvoiceFinalized && inv.Status != domain.InvoicePaid {
 		return domain.CreditNote{}, errs.InvalidState("can only create credit notes for finalized or paid invoices")
 	}
 	// ADR-078 D4: an invoice that bought prepaid credit is a cash instrument
@@ -549,12 +523,10 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 	// while the credit stays drawable (a credit-settled one would add a
 	// second grant), and line caps are wrong where cash differs from face on
 	// a discounted commit. Only a paid top-up gets here with a commit line:
-	// a top-up is issued by its payment, and a relief or clawback never takes
-	// one as its source (it has no subscription). Its notes take credit back:
-	// commit relief, and a refund made in Stripe linked at create, which
-	// passes here and takes its credit back in buildFn. Checked in the shared
-	// core so the operator path and the automated clawback paths carry the
-	// same rule.
+	// a top-up is issued by its payment. Its notes take credit back: commit
+	// relief, and a refund made in Stripe linked at create, which passes here
+	// and takes its credit back in buildFn. Checked in the shared core so both
+	// create paths carry the same rule.
 	if inv.BillingReason == domain.BillingReasonTopup && input.linked == nil {
 		return domain.CreditNote{}, errs.InvalidState(
 			"This invoice sold prepaid credit, so refund it with a commit_relief block on POST /v1/credit-notes, which refunds the unused credit at the price paid; to record a refund made in Stripe on it, send that refund's stripe_refund_id.")
@@ -597,14 +569,13 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 		if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
 			return domain.CreditNote{}, err
 		}
-		// For unpaid invoices (a written-off one is unpaid), a credit note
-		// cannot exceed what the invoice can still be relieved of: the amount
-		// due plus the customer credits applied to it (Issue returns the
-		// credits a note displaces).
+		// For unpaid invoices, a credit note cannot exceed what the invoice can
+		// still be relieved of: the amount due plus the customer credits
+		// applied to it (Issue returns the credits a note displaces).
 		// This is an early refusal, not a guarantee: a draft reserves nothing,
 		// and both figures can move before the draft is issued. Issue() is
 		// where the note is fitted to the invoice as it then stands.
-		if (inv.Status == domain.InvoiceFinalized || inv.Status == domain.InvoiceUncollectible) && subtotal > inv.UnpaidRelievableCents() {
+		if inv.Status == domain.InvoiceFinalized && subtotal > inv.UnpaidRelievableCents() {
 			return domain.CreditNote{}, errs.Invalid("lines", fmt.Sprintf(
 				"credit note amount (%s) exceeds what this invoice can still be credited (%s due plus %s of applied credits)",
 				moneyText(subtotal, inv.Currency), moneyText(inv.AmountDueCents, inv.Currency), moneyText(inv.CreditsAppliedCents, inv.Currency)))
@@ -652,7 +623,7 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 
 	// ADR-090 in-tx emission. The `create` row rides the SAME transaction as the
 	// header+lines insert — the store's own tx on the operator HTTP path, the
-	// caller's coordinator tx on the in-tx clawback path — so a credit note can
+	// caller's coordinator tx on the linked-refund path — so a credit note can
 	// never commit without its evidence (nor evidence without the note), and
 	// both create paths carry the identical row (the own-tx/caller-tx divergence
 	// ADR-090 §3 closed for grants).
@@ -697,7 +668,7 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 	var cn domain.CreditNote
 	if tx != nil {
 		// Coordinator-owned tx: the credit note commits atomically with the
-		// caller's other writes (e.g. a subscription item delete).
+		// caller's other writes (its issue, on the linked-refund path).
 		cn, err = s.store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, input.InvoiceID, lineRows, buildFn, emit)
 	} else {
 		cn, err = s.store.CreateUnderInvoiceLockAudited(ctx, tenantID, input.InvoiceID, lineRows, buildFn, emit)
@@ -783,119 +754,6 @@ func fitsCreditable(inv domain.Invoice, subtotal, existingTotal int64) error {
 		return errs.InvalidState("invoice has already been fully credited")
 	}
 	return errs.Invalid("lines", fmt.Sprintf("credit note amount exceeds remaining creditable amount (%s)", moneyText(remaining, inv.Currency)))
-}
-
-// CreateAndIssueAdjustment creates and immediately issues an adjustment credit
-// note that reduces an unpaid, finalized invoice's amount_due by grossCents
-// (a tax-inclusive amount). The billing engine calls it on mid-period
-// subscription cancel to settle an unpaid in-advance invoice down to the
-// consumed portion (#22): the unconsumed prebill is removed from the
-// receivable, and because the invoice is unpaid no customer-balance credit or
-// card refund is produced — Issue's unpaid branch simply lowers amount_due and
-// reverses the proportional output tax. The note is a single gross-amount
-// line; Create caps grossCents at the invoice's current amount_due. Returns the
-// issued credit note. Idempotency is the caller's responsibility; a second call
-// would create a second adjustment and is rejected by Create's amount_due cap
-// once the first lands.
-func (s *Service) CreateAndIssueAdjustment(ctx context.Context, tenantID, invoiceID string, grossCents int64, reason, description string) (domain.CreditNote, error) {
-	// Calls the create() CORE directly (not the public Create) so the automated
-	// ADR-050 unpaid-source clawback BYPASSES the operator in-flight 409 gate in
-	// Create. Unlike the operator (who is told to settle/cancel the charge and
-	// retry), the automated cancel/downgrade has no human to bounce to, so it
-	// must proceed — but it DEFERS rather than reduces: Issue() leaves the draft
-	// unissued while the source is in-flight (ADR-059), and the reconciler issues
-	// it once the source settles. issue_pending=true makes that deferred draft
-	// (and any post-commit Issue() failure) recoverable by RetryPendingClawbackIssue.
-	cn, err := s.create(ctx, tenantID, CreateInput{
-		InvoiceID: invoiceID,
-		Reason:    reason,
-		Lines: []CreditLineInput{{
-			Description:     description,
-			Quantity:        1,
-			UnitAmountCents: grossCents,
-		}},
-		IssuePending: true,
-	}, nil)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	return s.Issue(ctx, tenantID, cn.ID)
-}
-
-// CreateAdjustmentDraftTx creates the clawback adjustment credit note as a
-// DRAFT inside the CALLER's transaction (coordinator-owned *sql.Tx, ADR-056),
-// marked issue_pending. It commits atomically with the caller's other writes
-// (e.g. a subscription item delete), so a credit-note failure rolls back the
-// item change — closing the post-commit fire-and-forget gap where a removed
-// item could leave the customer un-credited. The caller issues it post-commit
-// via Issue(); if that fails the note stays draft+issue_pending and
-// RetryPendingClawbackIssue re-issues it. Returns the DRAFT (not yet issued),
-// so the caller can collect its id for the post-commit Issue.
-func (s *Service) CreateAdjustmentDraftTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, grossCents int64, reason, description string) (domain.CreditNote, error) {
-	return s.create(ctx, tenantID, CreateInput{
-		InvoiceID: invoiceID,
-		Reason:    reason,
-		Lines: []CreditLineInput{{
-			Description:     description,
-			Quantity:        1,
-			UnitAmountCents: grossCents,
-		}},
-		IssuePending: true,
-	}, tx)
-}
-
-// LockInvoicesForDraftsTx takes the credit-note lock of every invoice the
-// caller is about to write a draft on with CreateAdjustmentDraftTx, on the same
-// transaction. Call it once, before the first draft, whenever one transaction
-// credits more than one invoice: the first draft locks the tenant's number
-// sequence to commit, and asking for another invoice's lock after that
-// deadlocks with a concurrent credit note on that invoice.
-func (s *Service) LockInvoicesForDraftsTx(ctx context.Context, tx *sql.Tx, tenantID string, invoiceIDs []string) error {
-	return s.store.LockInvoicesTx(ctx, tx, tenantID, invoiceIDs)
-}
-
-// RetryPendingClawbackIssue re-issues auto-clawback drafts whose post-commit
-// Issue() NEVER RAN — the note is still status='draft' AND issue_pending (the
-// common case: a crash or transient error in the post-commit window before
-// Issue() flipped the status). Cross-tenant + scoped to the ctx's livemode,
-// mirroring RetryPendingTaxCommit. Because the scan requires status='draft',
-// re-issue is safe by construction: nothing has applied yet, so Issue() runs
-// fresh — no double-reverse, no double-credit. Once Issue() succeeds the note
-// leaves status='draft' and drops out of the scan.
-//
-// No partial-INTERNAL-issue window to recover (ADR-061): Issue() is a coordinator
-// tx — the draft→issued CAS AND the internal effect (balance credit / amount_due
-// reduction) commit together, so a failed internal effect rolls the flip back and
-// the note stays status='draft' for this scan to re-issue. The only post-commit
-// leg is the EXTERNAL tax reversal. The note carries tax_reversal_pending from
-// the issue statement until that reversal is stored, and
-// RetryPendingCreditNoteTaxReversal makes it — not something this sweep
-// chases. Per-row errors are collected, not aborted-on.
-func (s *Service) RetryPendingClawbackIssue(ctx context.Context, batch int) (int, []error) {
-	livemode, err := postgres.Livemode(ctx)
-	if err != nil {
-		return 0, []error{err}
-	}
-	drafts, err := s.store.ListPendingClawbackDrafts(ctx, batch, livemode)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list pending clawback drafts: %w", err)}
-	}
-	var errsOut []error
-	issued := 0
-	for _, cn := range drafts {
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this note's work; the tick binds none
-		note, err := s.Issue(ctx, cn.TenantID, cn.ID)
-		if err != nil {
-			errsOut = append(errsOut, fmt.Errorf("re-issue clawback credit note %s: %w", cn.ID, err))
-			continue
-		}
-		// A note still held (its invoice is a draft, or settles later) comes
-		// back unissued and is not counted.
-		if note.Status == domain.CreditNoteIssued {
-			issued++
-		}
-	}
-	return issued, errsOut
 }
 
 // RetryPendingCreditNoteTaxReversal makes the upstream tax reversal for issued
@@ -1122,10 +980,6 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTo
 		OutOfBandAmountCents: outOfBandAmount,
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,
-		// IssuePending: an auto-issue clawback draft to be issued post-commit and
-		// retried by the reconciler if Issue() fails (migration 0121). Only the
-		// in-tx clawback create (CreateAdjustmentDraftTx) sets this.
-		IssuePending: input.IssuePending,
 	}, nil
 }
 
@@ -1907,47 +1761,12 @@ func (s *Service) Stats(ctx context.Context, tenantID string) (Stats, error) {
 	return s.store.Stats(ctx, tenantID)
 }
 
-// UnreliefedClawbackCents sums the credit notes on the invoice that were
-// voided before they were issued: relief the invoice was owed and never got.
-// Issue() is what applies relief, so such a note never reduced amount_due, and
-// the invoice asks for more than is owed by exactly this sum.
-//
-// Since 2026-10-23 a write-off no longer voids a relief draft (it issues on
-// the written-off invoice, ADR-050 amendment), so on a written-off invoice
-// this is a draft an operator voided before it issued. The invoice read and an
-// offline payment on a written-off invoice warn with it
-// (domain.RecoveryWarnsOnOfflinePayment).
-//
-// The test is the status and issued_at, not issue_pending: the status
-// transition clears issue_pending in the same statement
-// (creditnote/postgres.go), so no voided row still holds it.
-func (s *Service) UnreliefedClawbackCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
-	sums, err := s.store.InvoiceSums(ctx, tenantID, invoiceID)
-	if err != nil {
-		return 0, err
-	}
-	return sums.UnrelievedCents, nil
-}
-
-// CreditedCents returns the total of every credit note on the invoice that is
-// not voided, drafts included — i.e. how much of the invoice has been credited. The
-// remaining creditable headroom is inv.TotalAmountCents - CreditedCents. The
-// billing engine's headroom-aware multi-invoice credit fan-out uses it so a
-// share never overruns an invoice whose creditable amount a prior credit note
-// (e.g. an earlier downgrade clawback) already consumed.
-func (s *Service) CreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
-	sums, err := s.store.InvoiceSums(ctx, tenantID, invoiceID)
-	if err != nil {
-		return 0, err
-	}
-	return sums.CreditedCents, nil
-}
-
 // IssuedCreditedCents sums the ISSUED credit notes against an invoice — the
 // ones whose tax reversal is filed under their own reference. A void reverses
-// the rest of the invoice's tax, so a still-pending draft must not be counted:
-// it reverses nothing and is voided with the invoice (the orphan guard in
-// Issue). Counting it under-reversed the tenant's output tax by its share.
+// the rest of the invoice's tax, so a draft must not be counted: it reverses
+// nothing and is voided when it next meets the voided invoice (the orphan
+// guard in Issue). Counting it under-reversed the tenant's output tax by its
+// share.
 func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
 	sums, err := s.store.InvoiceSums(ctx, tenantID, invoiceID)
 	if err != nil {
@@ -1986,8 +1805,8 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 	// Coordinator transaction (ADR-056 / ADR-061). The draft→issued CAS and the
 	// INTERNAL money effect — amount_due reduction (unpaid) or credit grant
 	// (paid) — commit ATOMICALLY on this one tx:
-	//   - crash mid-tx  → both roll back; the note stays 'draft' and the
-	//     reconciler (RetryPendingClawbackIssue) re-drives cleanly.
+	//   - crash mid-tx  → both roll back; the note stays 'draft' and a second
+	//     Issue runs cleanly.
 	//   - crash post-commit → the note is 'issued' AND the effect is applied
 	//     together; a re-entry loses the CAS (won=false) and never re-applies.
 	// So the reduction/grant is idempotent BY CONSTRUCTION — there is exactly
@@ -2124,8 +1943,7 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 // issueUnpaidTx is Issue's unpaid branch on the caller's tx, after the
 // draft→issued CAS: it lowers what the invoice asks for, returns credits the
 // note relieves beyond that, and marks the invoice paid when nothing is left
-// due. It is the one caller of ApplyCreditNoteTx (ADR-061), shared by Issue
-// and finalize's IssueHeldReliefTx.
+// due. It is the one caller of ApplyCreditNoteTx (ADR-061).
 func (s *Service) issueUnpaidTx(ctx context.Context, tx *sql.Tx, tenantID string, cn domain.CreditNote, inv domain.Invoice) (dueReduced, creditsReturned int64, settled bool, err error) {
 	// Invoice not yet paid — reduce amount_due IN the coordinator tx. The
 	// draft→issued CAS guarantees exactly one caller reaches here per credit
@@ -2166,7 +1984,7 @@ func (s *Service) issueUnpaidTx(ctx context.Context, tx *sql.Tx, tenantID string
 	// paid). Before, the invoice stayed open at $0: no charge path takes a
 	// $0 invoice, and dunning closed the run as recovered with the invoice
 	// still unpaid, or ran its final action on it. The store leaves the
-	// invoice open while a charge hold is set, the hold's owner included.
+	// invoice open while a charge hold is set.
 	if applied.AmountDueCents == 0 {
 		if _, settled, err = s.invoices.SettleZeroDueTx(ctx, tx, tenantID, cn.InvoiceID, clock.Now(ctx)); err != nil {
 			return 0, 0, false, fmt.Errorf("mark the invoice paid: %w", err)
@@ -2182,8 +2000,7 @@ func (s *Service) emitIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credit
 	// ADR-090 in-tx emission — rides the coordinator tx with the CAS and
 	// the internal effect, and only on the CAS-won path (lost CAS, defers,
 	// and orphan-void produce no new issue fact). One canonical row for
-	// operator issues, engine adjustments and reconciler retries
-	// — the background paths previously left no audit trail at all.
+	// every issue.
 	return s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents":      cn.RefundAmountCents,
 		"credit_amount_cents":      cn.CreditAmountCents,
@@ -2223,119 +2040,31 @@ func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credi
 	return nil
 }
 
-// HeldRelief is a relief note IssueHeldReliefTx issued on finalize's tx.
-// FinishHeldRelief runs what has to wait for that tx to commit.
-type HeldRelief struct {
-	CreditNoteID string
-	// Settled: the note left nothing due and marked the invoice paid.
-	Settled bool
-}
-
-// IssueHeldReliefTx issues the relief notes held on a draft invoice (a cancel,
-// plan swap or decrease while collection was paused, ADR-118) on the finalize
-// transaction: after the flip to finalized, before commit. The invoice then
-// becomes chargeable only at the relieved amount. Before, finalize charged the
-// full amount at once and the reconciler issued the note up to an hour later
-// on a paid invoice, so the relief became account credit instead of coming off
-// the charge (release plan row 13).
-//
-// inv is the invoice as finalized, locked by the caller's tx. Each note goes
-// through the same CAS and unpaid branch as Issue, so the reconciler can never
-// apply it a second time. Once a note leaves nothing due, the rest stay held:
-// the invoice is paid, and the reconciler issues them on the paid branch, as
-// account credit.
-func (s *Service) IssueHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) ([]HeldRelief, error) {
-	notes, err := s.store.ListHeldReliefTx(ctx, tx, tenantID, inv.ID)
-	if err != nil {
-		return nil, err
-	}
-	var issued []HeldRelief
-	cur := inv
-	for _, cn := range notes {
-		won, err := s.store.TransitionStatusTx(ctx, tx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
-		if err != nil {
-			return nil, fmt.Errorf("claim issue of held relief %s: %w", cn.CreditNoteNumber, err)
-		}
-		if !won {
-			continue
-		}
-		dueReduced, creditsReturned, settled, err := s.issueUnpaidTx(ctx, tx, tenantID, cn, cur)
-		if err != nil {
-			return nil, fmt.Errorf("issue held relief %s: %w", cn.CreditNoteNumber, err)
-		}
-		if err := s.emitIssuedTx(ctx, tx, cn, dueReduced, creditsReturned, settled); err != nil {
-			return nil, err
-		}
-		issued = append(issued, HeldRelief{CreditNoteID: cn.ID, Settled: settled})
-		if settled {
-			break
-		}
-		// The next note sees what this one left due.
-		if cur, err = s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, inv.ID); err != nil {
-			return nil, fmt.Errorf("read the invoice after held relief %s: %w", cn.CreditNoteNumber, err)
-		}
-	}
-	return issued, nil
-}
-
-// FinishHeldRelief runs, after finalize commits, what Issue runs after its
-// own commit for each note IssueHeldReliefTx issued: the external legs (the
-// upstream tax reversal; an unpaid-branch note has no refund leg) and, when a
-// note marked the invoice paid, closing its dunning run. Best-effort like
-// Issue's: each leg is recorded and recovered by its own sweep.
-func (s *Service) FinishHeldRelief(ctx context.Context, tenantID string, issued []HeldRelief) {
-	for _, h := range issued {
-		cn, err := s.store.Get(ctx, tenantID, h.CreditNoteID)
-		if err != nil {
-			slog.WarnContext(ctx, "held relief issued at finalize, but reading it back for its tax reversal failed; the reversal sweep retries it",
-				"credit_note_id", h.CreditNoteID, "error", err)
-			continue
-		}
-		inv, err := s.invoices.Get(ctx, tenantID, cn.InvoiceID)
-		if err != nil {
-			slog.WarnContext(ctx, "held relief issued at finalize, but reading its invoice failed; the reversal sweep retries it",
-				"credit_note_id", cn.ID, "error", err)
-			continue
-		}
-		if h.Settled && s.dunning != nil {
-			if err := s.dunning.ResolveByInvoice(ctx, tenantID, cn.InvoiceID, domain.ResolutionPaymentRecovered); err != nil {
-				slog.WarnContext(ctx, "held relief marked the invoice paid but closing its dunning run failed",
-					"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "error", err)
-			}
-		}
-		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv); err != nil {
-			slog.WarnContext(ctx, "held relief issued at finalize; its external legs failed and are retried by their sweeps",
-				"credit_note_id", cn.ID, "error", err)
-		}
-	}
-}
-
 // issueHeld reports whether a draft credit note cannot issue against its
-// source invoice as it stands: the source was voided, its charge is still in
-// flight, or it is still a draft. holdIssue carries out the matching outcome.
+// source invoice as it stands: the source was voided, or its charge is still
+// in flight. holdIssue carries out the matching outcome. An operator reaches
+// both with a draft created on a finalized invoice and issued later: the
+// invoice can be voided, or a charge can start, in between.
 //
 // A written-off (uncollectible) source is not held: it is billed but unpaid,
-// so the note issues on the unpaid branch and lowers what it asks for (ADR-050
-// amendment 2026-10-23). A write-off reverses no tax (ADR-111), so the note's
-// own tax reversal is the first for its slice. Until 2026-10-23 the note was
-// voided here as an orphan, and a customer who later paid the written-off
-// invoice paid for the time the note was for.
+// so a note drafted before the write-off issues on the unpaid branch and
+// lowers what it asks for (ADR-050 amendment 2026-10-23). A write-off
+// reverses no tax (ADR-111), so the note's own tax reversal is the first for
+// its slice.
 func issueHeld(inv domain.Invoice) bool {
-	return inv.Status == domain.InvoiceVoided ||
-		inv.PaymentInFlight() || inv.Status == domain.InvoiceDraft
+	return inv.Status == domain.InvoiceVoided || inv.PaymentInFlight()
 }
 
 // holdIssue is what Issue() does instead of issuing when issueHeld(inv): void
-// an orphaned draft, or leave the draft for the reconciler to re-drive. It runs
-// outside the coordinator tx.
+// an orphaned draft, or leave the draft for a later Issue. It runs outside the
+// coordinator tx.
 func (s *Service) holdIssue(ctx context.Context, tenantID string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
 	// Orphan guard. The source was voided after this draft was created — Void
 	// already reversed the invoice's tax and zeroed its receivable, so there
 	// is nothing left to relieve. Issuing now would (unpaid branch) re-reverse
 	// the same tax transaction (double under-remit) against a terminal
-	// invoice. Void the draft so it leaves the reconciler scan and never
-	// applies. Pure status flip on a never-applied draft — no money movement,
-	// no tax call.
+	// invoice. Void the draft so it never applies. Pure status flip on a
+	// never-applied draft — no money movement, no tax call.
 	if inv.Status == domain.InvoiceVoided {
 		// The draft→voided flip is a REAL committed mutation on a money
 		// document — it carries its evidence in the same tx (ADR-090;
@@ -2359,9 +2088,9 @@ func (s *Service) holdIssue(ctx context.Context, tenantID string, cn domain.Cred
 			}
 		}
 		if _, terr := s.store.TransitionStatusAudited(ctx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteVoided, emit); terr != nil {
-			return domain.CreditNote{}, fmt.Errorf("void orphaned clawback draft (source %s %s): %w", cn.InvoiceID, inv.Status, terr)
+			return domain.CreditNote{}, fmt.Errorf("void orphaned credit note draft (source %s %s): %w", cn.InvoiceID, inv.Status, terr)
 		}
-		slog.InfoContext(ctx, "voided orphaned clawback draft (source annulled before issue)",
+		slog.InfoContext(ctx, "voided orphaned credit note draft (source annulled before issue)",
 			"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "source_status", string(inv.Status))
 		return s.store.Get(ctx, tenantID, cn.ID)
 	}
@@ -2370,27 +2099,11 @@ func (s *Service) holdIssue(ctx context.Context, tenantID string, cn domain.Cred
 	// (processing/unknown) — its captured amount is unknown. Issuing now would
 	// either reduce amount_due before MarkPaid records the captured amount
 	// (under-record / undersized refund cap) or relieve a charge that may yet
-	// succeed. Leave the draft status='draft' + issue_pending so the reconciler
-	// re-drives it once the source reaches a terminal payment state, at which
-	// point the paid/unpaid branch below selects the correct channel. This is
-	// the single chokepoint for ALL issue triggers (engine CreateAndIssueAdjustment,
-	// the post-commit issueClawbackDrafts, and the reconciler), so the automated
-	// clawback paths defer here rather than each gating their own create site.
-	if inv.PaymentInFlight() {
-		slog.InfoContext(ctx, "deferring clawback issue until source payment settles",
-			"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "payment_status", string(inv.PaymentStatus))
-		return cn, nil
-	}
-	// Same defer for a source that is still a DRAFT (a relief note written by
-	// a cancel or plan swap while collection was paused, ADR-118): nothing is
-	// owed on a draft yet, so the note waits — the reconciler re-drives it,
-	// and it applies once the invoice is finalized (or the orphan guard above
-	// voids it if the draft is voided).
-	if inv.Status == domain.InvoiceDraft {
-		slog.InfoContext(ctx, "deferring clawback issue until the source invoice is finalized",
-			"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID)
-		return cn, nil
-	}
+	// succeed. Leave the note a draft: the caller issues it again once the
+	// source reaches a terminal payment state, and the paid/unpaid branch then
+	// selects the correct channel.
+	slog.InfoContext(ctx, "credit note issue deferred until the source payment settles",
+		"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "payment_status", string(inv.PaymentStatus))
 	return cn, nil
 }
 
@@ -3066,7 +2779,7 @@ func (s *Service) MarkRefundReturnedAnotherWay(ctx context.Context, tenantID, id
 		return domain.CreditNote{}, err
 	}
 	defer postgres.Rollback(tx)
-	if err := s.store.LockInvoicesTx(ctx, tx, tenantID, []string{cn.InvoiceID}); err != nil {
+	if err := s.store.LockInvoiceTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
 	}
 	// Read under the credit-note lock, which the Stripe refund recorder takes

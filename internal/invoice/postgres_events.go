@@ -43,9 +43,7 @@ func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantI
 // finalizedTx is the last step of every write that takes a draft out of
 // draft. It gives the invoice its hosted-page token if it has none, then
 // queues invoice.finalized with the row as tx leaves it, and returns that
-// row. The event is sent even when a finalize hook has already marked the
-// invoice paid (a held relief that covers it): the invoice was finalized
-// first.
+// row.
 func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (domain.Invoice, error) {
 	inv, err := s.mintPublicTokenTx(ctx, tx, inv)
 	if err != nil {

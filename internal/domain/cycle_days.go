@@ -40,10 +40,10 @@ type CyclePeriod struct {
 //     counted from that day: 28 where its cycle (anchor 31) was 31. When the
 //     cut-short period is longer than that, its own length caps it at one
 //     fee, which is not the right split either.
-//   - A period charged in one zone and refunded or prorated in another can be
-//     divided by two numbers a day or a few apart, toward an under-refund: a
-//     calendar month Feb 1 to Mar 1 opened in Asia/Kolkata is charged over
-//     28 and, read in UTC, refunded over 31.
+//   - A period opened in one zone and prorated in another (a cancel's
+//     in-arrears base after the tenant changed its zone) can be divided by a
+//     number a day or a few off: a calendar month Feb 1 to Mar 1 opened in
+//     Asia/Kolkata is 28 days, and read in UTC it is prorated over 31.
 //   - A full cycle opened on anchor 29 to 31 east of the current zone counts
 //     a day more than its own length: Jan 31 to Feb 28 opened in Asia/Kolkata
 //     on anchor 31, read in UTC, counts 29 where its own 28 days are a full

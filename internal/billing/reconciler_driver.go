@@ -25,8 +25,7 @@ import (
 //
 //  2. CO-TRANSACTIONAL MARKER — a flag written in the SAME tx as the
 //     obligation it describes, so it cannot be absent while the obligation
-//     exists. clawback_issue's issue_pending is created in-tx with the item
-//     change; tax_retry's tax_status/tax_error_code are set on the invoice
+//     exists. tax_retry's tax_status/tax_error_code are set on the invoice
 //     struct before its INSERT; cn_tax_reversal's tax_reversal_pending is set
 //     by the statement that issues the credit note. Equivalent safety:
 //     partial state is unreachable, so there is nothing for a backstop to
@@ -105,11 +104,8 @@ func (s *Scheduler) reconcilers() []Reconciler {
 			reconcilerFunc{"tax_reversal", s.taxRetrier.RetryPendingTaxReversal},
 		)
 	}
-	if s.clawbackRetrier != nil {
-		rs = append(rs,
-			reconcilerFunc{"clawback_issue", s.clawbackRetrier.RetryPendingClawbackIssue},
-			reconcilerFunc{"cn_tax_reversal", s.clawbackRetrier.RetryPendingCreditNoteTaxReversal},
-		)
+	if s.cnTaxReversals != nil {
+		rs = append(rs, reconcilerFunc{"cn_tax_reversal", s.cnTaxReversals.RetryPendingCreditNoteTaxReversal})
 	}
 	if s.engine != nil {
 		// dunning_backfill runs LAST — an order-independent backstop. The invoice
