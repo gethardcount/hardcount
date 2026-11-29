@@ -1623,8 +1623,9 @@ export const getListCustomerPaymentMethodsUrl = (customerId: string,
 }
 
 /**
- * Saved cards that are not detached, default first, then newest. Paged
- * with `limit` and `offset`; `total` counts every saved card.
+ * Saved payment methods that are not detached, default first, then
+ * newest. Paged with `limit` and `offset`; `total` counts every saved
+ * payment method.
  * @summary List the customer's payment methods
  */
 export const listCustomerPaymentMethods = async (customerId: string,
@@ -1902,10 +1903,10 @@ export const getDetachCustomerPaymentMethodUrl = (customerId: string,
 }
 
 /**
- * Detaches the card in Stripe and marks it detached in Hardcount. If it
- * was the default, the newest remaining card becomes the default in the
- * same step, and that change is copied to Stripe (best effort). Both
- * changes are written to the audit log. A Stripe error on the detach,
+ * Detaches the payment method in Stripe and marks it detached in
+ * Hardcount. If it was the default, the newest remaining chargeable one
+ * becomes the default in the same step, and that change is copied to
+ * Stripe (best effort). Both changes are written to the audit log. A Stripe error on the detach,
  * including Stripe not being connected for this mode, returns 500 and
  * leaves the card attached. Send no body.
  * @summary Detach a payment method
@@ -1984,7 +1985,8 @@ export const getSetCustomerDefaultPaymentMethodUrl = (customerId: string,
  * Makes this card the one Hardcount charges and clears the flag on the
  * others. The change is copied to the Stripe customer (best effort; a
  * Stripe failure is recorded on the audit row and does not fail the
- * call). Send no body.
+ * call). A payment method that isn't `chargeable` can't be the
+ * default. Send no body.
  * @summary Make a payment method the default
  */
 export const setCustomerDefaultPaymentMethod = async (customerId: string,

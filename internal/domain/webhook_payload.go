@@ -170,11 +170,13 @@ func CreditBalanceWebhookData(b CreditBalance, extra map[string]any) map[string]
 
 // PaymentMethodView is a saved payment method as the API returns it (the
 // rows of GET /v1/customers/{id}/payment-methods) and as payment_method.*
-// events carry it.
+// events carry it. Type is the method's type as Stripe names it, and
+// Chargeable is PaymentMethodChargeable(Type).
 type PaymentMethodView struct {
 	ID         string    `json:"id"`
 	CustomerID string    `json:"customer_id"`
 	Type       string    `json:"type"`
+	Chargeable bool      `json:"chargeable"`
 	CardBrand  string    `json:"card_brand,omitempty"`
 	CardLast4  string    `json:"card_last4,omitempty"`
 	CardExpMo  int       `json:"card_exp_month,omitempty"`

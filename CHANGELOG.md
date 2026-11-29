@@ -33,6 +33,7 @@ original text.
 - **Start-up stops on a `CORS_ALLOWED_ORIGINS` entry that is not an origin, and names it:** one with no scheme (`app.example.com`), or with a path, query or fragment (`https://app.example.com/`). No browser sends such an origin, so the entry allowed nothing. Write each entry as `scheme://host[:port]`.
 - **Start-up stops on an address setting that is not a full `http://` or `https://` address with a host, and names it:** `DASHBOARD_BASE_URL`, `CUSTOMER_PORTAL_URL`, `HOSTED_INVOICE_BASE_URL`, `PAYMENT_UPDATE_URL`, `PAYMENT_UPDATE_RETURN_URL` or `HARDCOUNT_API_BASE_URL`, such as `app.example.com`. Links and Stripe return addresses are built from them. A path or a query does not stop start-up.
 - **A webhook endpoint at a reserved address can't be saved and gets no deliveries:** multicast, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, the IPv6 ranges `::/96`, `::ffff:0:0:0/96`, `64:ff9b:1::/48` and `fec0::/10`, Teredo `2001::/32`, 6to4 `2002::/16`, and an address in `64:ff9b::/96` (NAT64) whose IPv4 address is refused ([webhooks](docs/webhooks.md#managing-endpoints)).
+- **Payment methods an earlier release saved as a card with no brand or last 4 digits (a Link method) stay as they are.** After upgrading, list them with the query in the [upgrade notes](docs/upgrades.md#payment-methods-saved-with-no-card-details), send each customer a setup link for a card, then remove the blank one.
 
 ### Added
 
@@ -57,6 +58,8 @@ original text.
 
 ### Changed
 
+- **A saved payment method that isn't a card is stored with its Stripe type, and Hardcount never charges it.** `GET /v1/customers/{id}/payment-methods` and the `payment_method.*` events add `chargeable`, true for a card. A method that isn't chargeable never becomes the default, and **Set as default** refuses it with `409`. The customer page says when no saved method can be charged.
+- **Checkout pages Hardcount opens no longer offer Link.** The hosted invoice's payment page, the setup link and the add-a-card link take cards only, the one method Hardcount charges.
 - **A setup session's `return_url` must be a full `http://` or `https://` URL.** Another value answers `422` naming `return_url`, before anything is created at Stripe.
 - **Refunding a top-up's credit is refused while the customer's bank disputes the payment.** Commit relief answers `409` `payment_disputed` while the bank holds a chargeback, an appeal included, `stripe_refund_unresolved` while a refund made in Stripe on it is not settled, and `dispute_loss_unrecorded` while a lost dispute's note is not written. It refunds no more than the credit notes leave, never to the card after a lost dispute.
 - **Commit relief says when the payment is spent.** With nothing left to return it answers `409` "This payment has already been returned in full." A `retire_cents` whose money is the rest of the payment answers `422` asking for `retire_all`, which takes all the unused credit.

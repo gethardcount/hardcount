@@ -13,18 +13,27 @@
  */
 
 /**
- * A card saved for a customer in Stripe, which Hardcount can charge.
- * The payment-method routes under
+ * A payment method saved for a customer in Stripe. Hardcount charges
+ * only a chargeable one, a card. The payment-method routes under
  * `/v1/customers/{customer_id}/payment-methods` return it, and the
  * `payment_method.*` webhook events carry it.
  */
 export interface PaymentMethod {
   /** The payment method's ID in Hardcount, `hc_pm_` and 24 hex characters. */
   id: string;
-  /** The customer the card belongs to. */
+  /** The customer the payment method belongs to. */
   customer_id: string;
-  /** The kind of payment method. Always `card` today. */
+  /**
+     * The payment method's type as Stripe names it, such as `card` or
+     * `link`. Any type Stripe saves is listed, including ones Hardcount
+     * does not know.
+     */
   type: string;
+  /**
+     * Whether Hardcount can charge this payment method: true for a card.
+     * One that isn't is listed and never becomes the default.
+     */
+  chargeable: boolean;
   /**
      * The card network as Stripe names it, such as `visa` or
      * `mastercard`. Absent when Stripe sent none.
@@ -37,10 +46,10 @@ export interface PaymentMethod {
   /** The card's expiry year, such as `2029`. Absent when Stripe sent none. */
   card_exp_year?: number;
   /**
-     * Whether this is the card Hardcount charges. A customer with saved
-     * cards has one default.
+     * Whether this is the card Hardcount charges. A customer with a
+     * chargeable payment method has one default.
      */
   is_default: boolean;
-  /** When the card was saved. */
+  /** When the payment method was saved. */
   created_at: string;
 }

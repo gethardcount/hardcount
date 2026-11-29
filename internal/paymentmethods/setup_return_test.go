@@ -33,8 +33,8 @@ func (f *returnStripe) EnsureStripeCustomer(context.Context, string, string) (st
 	return "cus_fake", nil
 }
 func (f *returnStripe) DetachPaymentMethod(context.Context, string) error { return nil }
-func (f *returnStripe) FetchPaymentMethodCard(context.Context, string) (CardMetadata, error) {
-	return CardMetadata{}, errors.New("not used")
+func (f *returnStripe) FetchPaymentMethod(context.Context, string) (MethodDetails, error) {
+	return MethodDetails{}, errors.New("not used")
 }
 func (f *returnStripe) SetDefaultPaymentMethod(context.Context, string, string, string) error {
 	return nil

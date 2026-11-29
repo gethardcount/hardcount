@@ -4635,22 +4635,30 @@ components:
     PaymentMethod:
       type: object
       description: |
-        A card saved for a customer in Stripe, which Hardcount can charge.
-        The payment-method routes under
+        A payment method saved for a customer in Stripe. Hardcount charges
+        only a chargeable one, a card. The payment-method routes under
         `/v1/customers/{customer_id}/payment-methods` return it, and the
         `payment_method.*` webhook events carry it.
-      required: [id, customer_id, type, is_default, created_at]
+      required: [id, customer_id, type, chargeable, is_default, created_at]
       properties:
         id:
           type: string
           description: The payment method's ID in Hardcount, `hc_pm_` and 24 hex characters.
         customer_id:
           type: string
-          description: The customer the card belongs to.
+          description: The customer the payment method belongs to.
         type:
           type: string
           example: card
-          description: The kind of payment method. Always `card` today.
+          description: |
+            The payment method's type as Stripe names it, such as `card` or
+            `link`. Any type Stripe saves is listed, including ones Hardcount
+            does not know.
+        chargeable:
+          type: boolean
+          description: |
+            Whether Hardcount can charge this payment method: true for a card.
+            One that isn't is listed and never becomes the default.
         card_brand:
           type: string
           description: |
@@ -4668,16 +4676,17 @@ components:
         is_default:
           type: boolean
           description: |
-            Whether this is the card Hardcount charges. A customer with saved
-            cards has one default.
+            Whether this is the card Hardcount charges. A customer with a
+            chargeable payment method has one default.
         created_at:
           type: string
           format: date-time
-          description: When the card was saved.
+          description: When the payment method was saved.
       example:
         id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b21
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
         type: card
+        chargeable: true
         card_brand: visa
         card_last4: "4242"
         card_exp_month: 12
@@ -10555,8 +10564,9 @@ paths:
       tags: [Customers]
       summary: List the customer's payment methods
       description: |
-        Saved cards that are not detached, default first, then newest. Paged
-        with `limit` and `offset`; `total` counts every saved card.
+        Saved payment methods that are not detached, default first, then
+        newest. Paged with `limit` and `offset`; `total` counts every saved
+        payment method.
       operationId: listCustomerPaymentMethods
       parameters:
         - name: customer_id
@@ -10586,6 +10596,7 @@ paths:
                   - id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b21
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     type: card
+                    chargeable: true
                     card_brand: visa
                     card_last4: "4242"
                     card_exp_month: 12
@@ -10595,13 +10606,20 @@ paths:
                   - id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b35
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     type: card
+                    chargeable: true
                     card_brand: mastercard
                     card_last4: "4444"
                     card_exp_month: 3
                     card_exp_year: 2028
                     is_default: false
                     created_at: "2026-09-30T16:40:00Z"
-                total: 2
+                  - id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b49
+                    customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                    type: link
+                    chargeable: false
+                    is_default: false
+                    created_at: "2026-09-28T09:12:00Z"
+                total: 3
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -10916,10 +10934,10 @@ paths:
       tags: [Customers]
       summary: Detach a payment method
       description: |
-        Detaches the card in Stripe and marks it detached in Hardcount. If it
-        was the default, the newest remaining card becomes the default in the
-        same step, and that change is copied to Stripe (best effort). Both
-        changes are written to the audit log. A Stripe error on the detach,
+        Detaches the payment method in Stripe and marks it detached in
+        Hardcount. If it was the default, the newest remaining chargeable one
+        becomes the default in the same step, and that change is copied to
+        Stripe (best effort). Both changes are written to the audit log. A Stripe error on the detach,
         including Stripe not being connected for this mode, returns 500 and
         leaves the card attached. Send no body.
       operationId: detachCustomerPaymentMethod
@@ -10948,6 +10966,7 @@ paths:
                 id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b21
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 type: card
+                chargeable: true
                 card_brand: visa
                 card_last4: "4242"
                 card_exp_month: 12
@@ -11000,7 +11019,8 @@ paths:
         Makes this card the one Hardcount charges and clears the flag on the
         others. The change is copied to the Stripe customer (best effort; a
         Stripe failure is recorded on the audit row and does not fail the
-        call). Send no body.
+        call). A payment method that isn't `chargeable` can't be the
+        default. Send no body.
       operationId: setCustomerDefaultPaymentMethod
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -11028,6 +11048,7 @@ paths:
                 id: hc_pm_4f8a2c9e1b7d3a6f0c5e8b21
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 type: card
+                chargeable: true
                 card_brand: visa
                 card_last4: "4242"
                 card_exp_month: 12
@@ -11051,6 +11072,20 @@ paths:
                   type: invalid_request_error
                   code: not_found
                   message: payment_method not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            The payment method isn't `chargeable`, so it can't be the default.
+            Nothing changes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: invalid_state
+                  message: Hardcount charges cards only, so this payment method can't be the default. Send the customer a setup link to add a card.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"

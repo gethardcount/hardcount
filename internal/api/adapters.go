@@ -1547,8 +1547,11 @@ func hostedInvoiceCheckoutParams(
 			},
 		},
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
-		SuccessURL:         stripe.String(successURL),
-		CancelURL:          stripe.String(cancelURL),
+		WalletOptions: &stripe.CheckoutSessionCreateWalletOptionsParams{
+			Link: &stripe.CheckoutSessionCreateWalletOptionsLinkParams{Display: stripe.String(domain.CheckoutLinkDisplay)},
+		},
+		SuccessURL: stripe.String(successURL),
+		CancelURL:  stripe.String(cancelURL),
 		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{
 			Metadata:         meta,
 			Description:      stripe.String(productName),

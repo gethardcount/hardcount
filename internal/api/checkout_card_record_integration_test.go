@@ -35,8 +35,8 @@ func (s *pmCardStripe) EnsureStripeCustomer(context.Context, string, string) (st
 	return "", nil
 }
 func (s *pmCardStripe) DetachPaymentMethod(context.Context, string) error { return nil }
-func (s *pmCardStripe) FetchPaymentMethodCard(context.Context, string) (paymentmethods.CardMetadata, error) {
-	return paymentmethods.CardMetadata{Brand: "visa", Last4: s.last4, ExpMonth: 12, ExpYear: 2034, Fingerprint: s.fingerprint}, nil
+func (s *pmCardStripe) FetchPaymentMethod(context.Context, string) (paymentmethods.MethodDetails, error) {
+	return paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: s.last4, ExpMonth: 12, ExpYear: 2034, Fingerprint: s.fingerprint}, nil
 }
 func (s *pmCardStripe) SetDefaultPaymentMethod(context.Context, string, string, string) error {
 	return nil
