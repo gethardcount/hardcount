@@ -43,6 +43,21 @@ func TestDeclineCodeToOperatorMessage_UnknownFallsBackToTitleCase(t *testing.T) 
 	}
 }
 
+// TestHumanizeDeclineCode: underscores become spaces and the first letter is
+// upper-cased, for any code Stripe sends, a leading "_" included.
+func TestHumanizeDeclineCode(t *testing.T) {
+	for code, want := range map[string]string{
+		"_x":    " x",
+		"x":     "X",
+		"a_b_c": "A b c",
+		"":      "",
+	} {
+		if got := humanizeDeclineCode(code); got != want {
+			t.Errorf("humanizeDeclineCode(%q) = %q, want %q", code, got, want)
+		}
+	}
+}
+
 // TestDeclineCodeToOperatorMessage_EmptyReturnsEmpty asserts the empty
 // string short-circuits — caller decides what to do (typically falls
 // back to the "Payment provider rejected" generic message).
