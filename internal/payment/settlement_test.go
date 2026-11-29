@@ -400,12 +400,12 @@ func (r sequencedReceiptEmail) SendPaymentReceipt(ctx context.Context, _, _ stri
 
 type sequencedCardFetcher struct{ seq *callSequencer }
 
-func (f sequencedCardFetcher) FetchCardDetails(context.Context, string) (CardDetails, error) {
+func (f sequencedCardFetcher) FetchSavedPaymentMethod(context.Context, string) (CardDetails, error) {
 	return CardDetails{}, nil
 }
 func (f sequencedCardFetcher) FetchCardForPaymentIntent(ctx context.Context, _ string) (CardDetails, error) {
 	f.seq.record("card_fetch", ctx)
-	return CardDetails{Brand: "visa", Last4: "4242"}, nil
+	return CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
 }
 
 type sequencedDunningResolver struct{ seq *callSequencer }

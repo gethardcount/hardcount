@@ -96,12 +96,12 @@ func (f *settleRaceStripe) getCount(piID string) int {
 
 type settleRaceCard struct{}
 
-func (settleRaceCard) FetchCardDetails(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{Brand: "visa", Last4: "4242"}, nil
+func (settleRaceCard) FetchSavedPaymentMethod(context.Context, string) (payment.CardDetails, error) {
+	return payment.CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
 }
 
 func (settleRaceCard) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{Brand: "visa", Last4: "4242"}, nil
+	return payment.CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
 }
 
 // settleRaceEmails resolves the receipt recipient from the real customer row,

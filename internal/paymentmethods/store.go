@@ -23,9 +23,11 @@ type Store interface {
 	// made the default in the same tx when makeDefault is set (a card saved
 	// through a setup flow becomes the default, ADR-021), when the customer
 	// has no active default, or when the bank refused the current default
-	// for good (ADR-126). replacedDefault reports that another card was the
-	// default and this one took its place. A card already removed (detached)
-	// stays removed: the row is returned unchanged.
+	// for good (ADR-126), and only when it is chargeable: a method Hardcount
+	// can't charge is saved and never the default. replacedDefault reports
+	// that another card was the default and this one took its place. A card
+	// already removed (detached) stays removed: the row is returned
+	// unchanged.
 	//
 	// eventType ("" for none) is the payment_method.* webhook event the write
 	// reports, queued in its transaction with the card and extra as its
@@ -34,18 +36,20 @@ type Store interface {
 
 	// SetDefault atomically clears any existing default for (customerID)
 	// and flags pmID as the new default. Fails with ErrNotFound if pmID is
-	// detached or not owned by customerID. Safe to call concurrently: it
+	// detached or not owned by customerID, and with ErrInvalidState if it
+	// is a method Hardcount can't charge. Safe to call concurrently: it
 	// waits for any other change to the customer's default.
 	SetDefault(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error)
 
 	// DetachAndRebalance detaches pmID and, in the SAME transaction,
-	// promotes the newest remaining active PM to default when the detached
-	// card was the default — so there is never a committed "active cards
-	// but no default" window (a transient failure on the promote rolls the
-	// detach back too). Returns the detached row plus the promoted default
-	// (nil when the detached card wasn't the default, or no active PM
-	// remained to promote). Idempotent: re-detaching an already-detached
-	// row promotes nothing (a detached row is never the default). Safe to
+	// promotes the newest remaining active chargeable PM to default when the
+	// detached card was the default — so there is never a committed "active
+	// cards but no default" window (a transient failure on the promote rolls
+	// the detach back too). Returns the detached row plus the promoted
+	// default (nil when the detached card wasn't the default, or no active
+	// chargeable PM remained to promote). Idempotent: re-detaching an
+	// already-detached row promotes nothing (a detached row is never the
+	// default). Safe to
 	// call concurrently: it waits for any other change to the customer's
 	// default, so two removals at once still leave one default.
 	DetachAndRebalance(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, *PaymentMethod, error)
@@ -177,6 +181,11 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (Payment
 // makes the card the default. If no active default exists for the customer,
 // the new row is promoted to default in the same tx (enforces "first PM is
 // default").
+//
+// Every rule below that makes the row the default applies only to a
+// chargeable method (PaymentMethod.Chargeable): one Hardcount can't charge
+// is saved with its type and never becomes the default, so the default is
+// always a method a charge can use.
 //
 // A card saved through a setup flow becomes the default (makeDefault, ADR-021):
 // the customer, or the operator for them, gave this card to be charged, and
@@ -328,13 +337,14 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 		)`, tenantID, pm.CustomerID).Scan(&hasDefault); err != nil {
 		return PaymentMethod{}, false, fmt.Errorf("check default: %w", err)
 	}
-	promote := !hasDefault || carryDefault
+	chargeable := pm.Chargeable()
+	promote := chargeable && (!hasDefault || carryDefault)
 
 	// The current default was refused for good on one of this customer's
 	// invoices: the card being saved takes its place. Asked only when this
 	// attach would otherwise leave the current default in place.
 	replaceRefused := false
-	if !makeDefault && hasDefault && !carryDefault {
+	if chargeable && !makeDefault && hasDefault && !carryDefault {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM payment_methods pm
@@ -352,7 +362,7 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 	}
 	// This card takes the default: clear the others first, in this tx, so
 	// the one-default-per-customer index never sees two.
-	force := makeDefault || replaceRefused
+	force := chargeable && (makeDefault || replaceRefused)
 	replacedDefault := false
 	if force {
 		res, err := tx.ExecContext(ctx, `
@@ -400,7 +410,7 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 		-- and rolls back, and the webhook's retry finds the card removed.
 		WHERE payment_methods.detached_at IS NULL
 		RETURNING `+pmSelectCols,
-		tenantID, pm.CustomerID, pm.StripePaymentMethodID, defaultString(pm.Type, "card"),
+		tenantID, pm.CustomerID, pm.StripePaymentMethodID, pm.Type,
 		pm.CardBrand, pm.CardLast4, pm.CardExpMonth, pm.CardExpYear,
 		pm.CardFingerprint,
 		promote, force), &out); err != nil {
@@ -443,6 +453,22 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 
 	if err := lockCustomerCards(ctx, tx, tenantID, customerID); err != nil {
 		return PaymentMethod{}, err
+	}
+
+	// Only a chargeable method can be the default: refuse before the
+	// current default is cleared.
+	var target PaymentMethod
+	if err := scanPM(tx.QueryRowContext(ctx, `
+		SELECT `+pmSelectCols+` FROM payment_methods
+		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3 AND detached_at IS NULL`,
+		tenantID, customerID, pmID), &target); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PaymentMethod{}, errs.ErrNotFound
+		}
+		return PaymentMethod{}, fmt.Errorf("read payment method: %w", err)
+	}
+	if !target.Chargeable() {
+		return PaymentMethod{}, errs.InvalidState("Hardcount charges cards only, so this payment method can't be the default. Send the customer a setup link to add a card.")
 	}
 
 	// Clear any other default for this customer first. Postgres validates
@@ -517,25 +543,27 @@ func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, custom
 
 	var newDefault *PaymentMethod
 	if wasDefault {
-		// Promote the newest remaining active card; the just-detached row is
-		// excluded. Under the customer's card lock no other removal commits
-		// between the subquery's read and the UPDATE. The outer
+		// Promote the newest remaining active chargeable method; the
+		// just-detached row is excluded, and a method Hardcount can't charge
+		// is never promoted. Under the customer's card lock no other removal
+		// commits between the subquery's read and the UPDATE. The outer
 		// detached_at IS NULL still keeps the promote off a removed card,
 		// the state the doctor's payment_methods_detached_but_still_default
 		// check flags. The old default is already cleared, so the one-default
-		// unique index sees no other default. ErrNoRows means no active card
-		// is left, and the customer has no default.
+		// unique index sees no other default. ErrNoRows means no active
+		// chargeable method is left, and the customer has no default.
 		var nd PaymentMethod
 		err := scanPM(tx.QueryRowContext(ctx, `
 			UPDATE payment_methods SET is_default = true, updated_at = now()
 			WHERE tenant_id = $1 AND customer_id = $2 AND detached_at IS NULL AND id = (
 			    SELECT id FROM payment_methods
 			    WHERE tenant_id = $1 AND customer_id = $2 AND detached_at IS NULL
+			      AND type = $3
 			    ORDER BY created_at DESC, id DESC
 			    LIMIT 1
 			)
 			RETURNING `+pmSelectCols,
-			tenantID, customerID), &nd)
+			tenantID, customerID, domain.ChargeablePaymentMethodType), &nd)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, nil, fmt.Errorf("promote replacement default: %w", err)
 		}
@@ -565,13 +593,6 @@ func lockCustomerCards(ctx context.Context, tx *sql.Tx, tenantID, customerID str
 		return fmt.Errorf("acquire payment method lock: %w", err)
 	}
 	return nil
-}
-
-func defaultString(s, d string) string {
-	if s == "" {
-		return d
-	}
-	return s
 }
 
 // Compile-time assertion that PostgresStore satisfies Store.

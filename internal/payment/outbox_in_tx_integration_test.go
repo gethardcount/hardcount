@@ -73,8 +73,8 @@ func (o *pevOutbox) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType
 // is the row the settle committed.
 type pevCards struct{ savedPM string }
 
-func (c *pevCards) FetchCardDetails(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{PaymentMethodID: c.savedPM, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
+func (c *pevCards) FetchSavedPaymentMethod(context.Context, string) (payment.CardDetails, error) {
+	return payment.CardDetails{PaymentMethodID: c.savedPM, Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
 }
 
 func (c *pevCards) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {
@@ -97,8 +97,8 @@ func (pevPMStripe) DetachPaymentMethod(context.Context, string) error { return n
 
 func (pevPMStripe) SetDefaultPaymentMethod(context.Context, string, string, string) error { return nil }
 
-func (pevPMStripe) FetchPaymentMethodCard(_ context.Context, pmID string) (paymentmethods.CardMetadata, error) {
-	return paymentmethods.CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_" + pmID}, nil
+func (pevPMStripe) FetchPaymentMethod(_ context.Context, pmID string) (paymentmethods.MethodDetails, error) {
+	return paymentmethods.MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_" + pmID}, nil
 }
 
 const pevStripeCustomer = "cus_stripe_pev"

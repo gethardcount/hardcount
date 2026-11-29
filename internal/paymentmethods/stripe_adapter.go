@@ -264,23 +264,22 @@ func (a *StripeAdapter) SetDefaultPaymentMethod(ctx context.Context, tenantID, c
 	return nil
 }
 
-func (a *StripeAdapter) FetchPaymentMethodCard(ctx context.Context, stripePaymentMethodID string) (CardMetadata, error) {
+func (a *StripeAdapter) FetchPaymentMethod(ctx context.Context, stripePaymentMethodID string) (MethodDetails, error) {
 	sc, err := a.client(ctx)
 	if err != nil {
-		return CardMetadata{}, err
+		return MethodDetails{}, err
 	}
 	pm, err := sc.V1PaymentMethods.Retrieve(ctx, stripePaymentMethodID, nil)
 	if err != nil {
-		return CardMetadata{}, fmt.Errorf("stripe retrieve pm: %w", err)
+		return MethodDetails{}, fmt.Errorf("stripe retrieve pm: %w", err)
 	}
-	if pm.Card == nil {
-		return CardMetadata{}, nil
+	d := MethodDetails{Type: string(pm.Type)}
+	if pm.Card != nil {
+		d.Brand = string(pm.Card.Brand)
+		d.Last4 = pm.Card.Last4
+		d.ExpMonth = int(pm.Card.ExpMonth)
+		d.ExpYear = int(pm.Card.ExpYear)
+		d.Fingerprint = pm.Card.Fingerprint
 	}
-	return CardMetadata{
-		Brand:       string(pm.Card.Brand),
-		Last4:       pm.Card.Last4,
-		ExpMonth:    int(pm.Card.ExpMonth),
-		ExpYear:     int(pm.Card.ExpYear),
-		Fingerprint: pm.Card.Fingerprint,
-	}, nil
+	return d, nil
 }

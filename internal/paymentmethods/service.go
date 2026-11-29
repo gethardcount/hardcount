@@ -49,18 +49,19 @@ type StripeAPI interface {
 	// commits (local-wins, per Lago / Recurly / Chargebee).
 	SetDefaultPaymentMethod(ctx context.Context, tenantID, customerID, stripePaymentMethodID string) error
 
-	// FetchPaymentMethodCard looks up card metadata for a Stripe PM —
-	// brand / last4 / exp / fingerprint. Used by the webhook handler
-	// when persisting a newly attached PM. Fingerprint drives
-	// dedupe-on-attach (see PostgresStore.Upsert).
-	FetchPaymentMethodCard(ctx context.Context, stripePaymentMethodID string) (CardMetadata, error)
+	// FetchPaymentMethod looks up a Stripe PM's type and, for a card, its
+	// brand / last4 / exp / fingerprint. Used by the webhook handler when
+	// persisting a newly attached PM. Fingerprint drives dedupe-on-attach
+	// (see PostgresStore.Upsert).
+	FetchPaymentMethod(ctx context.Context, stripePaymentMethodID string) (MethodDetails, error)
 }
 
-// CardMetadata bundles the card facts the Stripe adapter returns at
-// attach time. Fingerprint is the dedupe key — Stripe's stable hash
-// of the card number (CVC + expiry don't affect it). Empty when the
-// PM isn't a card type (legacy / bank account / etc.).
-type CardMetadata struct {
+// MethodDetails bundles the facts the Stripe adapter returns at attach
+// time. Type is the method's type as Stripe names it. The card fields are
+// set only for a card; Fingerprint is the dedupe key — Stripe's stable hash
+// of the card number (CVC + expiry don't affect it).
+type MethodDetails struct {
+	Type        string
 	Brand       string
 	Last4       string
 	ExpMonth    int
@@ -411,19 +412,19 @@ func (s *Service) AttachFromSetupIntent(ctx context.Context, tenantID, customerI
 // attach is AttachFromSetupIntent with the webhook event the store queues in
 // the attach's transaction ("" for none).
 func (s *Service) attach(ctx context.Context, tenantID, customerID, stripePaymentMethodID string, makeDefault bool, eventType string, extra map[string]any) (PaymentMethod, error) {
-	card, err := s.stripe.FetchPaymentMethodCard(ctx, stripePaymentMethodID)
+	details, err := s.stripe.FetchPaymentMethod(ctx, stripePaymentMethodID)
 	if err != nil {
-		return PaymentMethod{}, fmt.Errorf("fetch card metadata: %w", err)
+		return PaymentMethod{}, fmt.Errorf("fetch payment method: %w", err)
 	}
 	pm, replacedDefault, err := s.store.Upsert(ctx, tenantID, PaymentMethod{
 		CustomerID:            customerID,
 		StripePaymentMethodID: stripePaymentMethodID,
-		Type:                  "card",
-		CardBrand:             card.Brand,
-		CardLast4:             card.Last4,
-		CardExpMonth:          card.ExpMonth,
-		CardExpYear:           card.ExpYear,
-		CardFingerprint:       card.Fingerprint,
+		Type:                  details.Type,
+		CardBrand:             details.Brand,
+		CardLast4:             details.Last4,
+		CardExpMonth:          details.ExpMonth,
+		CardExpYear:           details.ExpYear,
+		CardFingerprint:       details.Fingerprint,
 	}, makeDefault, eventType, extra)
 	if err != nil {
 		return PaymentMethod{}, err
@@ -449,8 +450,9 @@ func (s *Service) attach(ctx context.Context, tenantID, customerID, stripePaymen
 		meta := map[string]any{
 			"action":      "attached",
 			"customer_id": customerID,
-			"card_brand":  card.Brand,
-			"card_last4":  card.Last4,
+			"type":        details.Type,
+			"card_brand":  details.Brand,
+			"card_last4":  details.Last4,
 			"is_default":  pm.IsDefault,
 		}
 		if stripeSyncErr != "" {

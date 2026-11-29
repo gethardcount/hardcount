@@ -173,7 +173,7 @@ func (r *hardDeclineRig) setupIntentSucceeded(evtID, stripeCustomerID, pm string
 // payment that saved pm on the Stripe customer (setup_future_usage, ADR-021).
 func (r *hardDeclineRig) hostedPayCompleted(evtID, custID, stripeCustomerID, pm string) {
 	r.t.Helper()
-	r.cards.card = payment.CardDetails{PaymentMethodID: pm, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
+	r.cards.card = payment.CardDetails{PaymentMethodID: pm, Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
 	r.pmStripe.last4, r.pmStripe.fingerprint = "4242", "fp_"+pm
 	body, _ := json.Marshal(map[string]any{"id": evtID, "type": "checkout.session.completed", "data": map[string]any{"object": map[string]any{
 		"id": "cs_" + evtID, "mode": "payment", "customer": stripeCustomerID,

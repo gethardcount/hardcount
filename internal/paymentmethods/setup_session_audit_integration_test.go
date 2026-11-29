@@ -34,8 +34,8 @@ func (s *sessionStripe) DetachPaymentMethod(context.Context, string) error { ret
 func (s *sessionStripe) SetDefaultPaymentMethod(context.Context, string, string, string) error {
 	return nil
 }
-func (s *sessionStripe) FetchPaymentMethodCard(context.Context, string) (CardMetadata, error) {
-	return CardMetadata{}, errors.New("not used")
+func (s *sessionStripe) FetchPaymentMethod(context.Context, string) (MethodDetails, error) {
+	return MethodDetails{}, errors.New("not used")
 }
 
 // erroringAudit fails every write — the residual-own-tx analogue of an emit

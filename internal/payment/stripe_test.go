@@ -1423,11 +1423,11 @@ func TestHandleWebhook_SetupIntent_ResolverTransientErrorRedelivers(t *testing.T
 	}
 }
 
-// fixedCardFetcher answers FetchCardDetails with one card, as Stripe does
+// fixedCardFetcher answers FetchSavedPaymentMethod with one card, as Stripe does
 // after a Checkout session saved it (the newest card on the customer).
 type fixedCardFetcher struct{ card CardDetails }
 
-func (f fixedCardFetcher) FetchCardDetails(context.Context, string) (CardDetails, error) {
+func (f fixedCardFetcher) FetchSavedPaymentMethod(context.Context, string) (CardDetails, error) {
 	return f.card, nil
 }
 func (f fixedCardFetcher) FetchCardForPaymentIntent(context.Context, string) (CardDetails, error) {
@@ -1447,7 +1447,7 @@ func TestHandleWebhook_CheckoutCompleted_NeverAsksForTheDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewStripe(nil, nil, newMockWebhookStore(), nopSetups{})
-			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{PaymentMethodID: "pm_saved", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
+			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{PaymentMethodID: "pm_saved", Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
 			attacher := &recordingAttacher{}
 			s.SetPaymentMethodAttacher(attacher)
 

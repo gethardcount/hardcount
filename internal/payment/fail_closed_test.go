@@ -43,7 +43,7 @@ func TestStripeClient_CredentialReadErrorIsTransient(t *testing.T) {
 
 type cardFetcherStub struct{ err error }
 
-func (c cardFetcherStub) FetchCardDetails(context.Context, string) (CardDetails, error) {
+func (c cardFetcherStub) FetchSavedPaymentMethod(context.Context, string) (CardDetails, error) {
 	return CardDetails{}, c.err
 }
 func (c cardFetcherStub) FetchCardForPaymentIntent(context.Context, string) (CardDetails, error) {
@@ -71,7 +71,7 @@ func TestRecordCheckoutCard_LookupErrorFailsNoCardSkips(t *testing.T) {
 	if err := s.RecordCheckoutCard(context.Background(), "t1", "cus_1", "cus_stripe", PurposeHostedInvoicePay); !errors.Is(err, errBlip) {
 		t.Fatalf("lookup error: err = %v, want it returned", err)
 	}
-	s.SetCardFetcher(cardFetcherStub{err: ErrNoSavedCard})
+	s.SetCardFetcher(cardFetcherStub{err: ErrNoSavedPaymentMethod})
 	if err := s.RecordCheckoutCard(context.Background(), "t1", "cus_1", "cus_stripe", PurposeHostedInvoicePay); err != nil {
 		t.Fatalf("no saved card: err = %v, want nil", err)
 	}

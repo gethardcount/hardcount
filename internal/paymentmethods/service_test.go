@@ -235,8 +235,8 @@ func (f *fakeStripe) DetachPaymentMethod(_ context.Context, _ string) error {
 	f.detachCalls++
 	return f.detachErr
 }
-func (f *fakeStripe) FetchPaymentMethodCard(_ context.Context, _ string) (CardMetadata, error) {
-	return CardMetadata{Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_fake_4242"}, nil
+func (f *fakeStripe) FetchPaymentMethod(_ context.Context, _ string) (MethodDetails, error) {
+	return MethodDetails{Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030, Fingerprint: "fp_fake_4242"}, nil
 }
 func (f *fakeStripe) SetDefaultPaymentMethod(_ context.Context, _, _, stripePMID string) error {
 	f.setDefaultCalls++

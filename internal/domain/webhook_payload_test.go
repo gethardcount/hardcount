@@ -117,7 +117,7 @@ func goldenCustomer() Customer {
 
 func goldenPaymentMethod() PaymentMethodView {
 	return PaymentMethodView{
-		ID: "hc_pm_golden", CustomerID: "hc_cus_golden", Type: "card",
+		ID: "hc_pm_golden", CustomerID: "hc_cus_golden", Type: "card", Chargeable: true,
 		CardBrand: "visa", CardLast4: "4242", CardExpMo: 12, CardExpYr: 2030,
 		IsDefault: true, CreatedAt: goldenAt,
 	}

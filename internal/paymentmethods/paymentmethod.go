@@ -22,7 +22,7 @@ type PaymentMethod struct {
 	Livemode              bool
 	CustomerID            string
 	StripePaymentMethodID string
-	Type                  string // "card" for now; other Stripe PM types later
+	Type                  string // the method's type as Stripe names it; see Chargeable
 	CardBrand             string
 	CardLast4             string
 	CardExpMonth          int
@@ -46,7 +46,7 @@ type PaymentMethod struct {
 // payment_method.* webhooks carry it.
 func (p PaymentMethod) View() domain.PaymentMethodView {
 	return domain.PaymentMethodView{
-		ID: p.ID, CustomerID: p.CustomerID, Type: p.Type,
+		ID: p.ID, CustomerID: p.CustomerID, Type: p.Type, Chargeable: p.Chargeable(),
 		CardBrand: p.CardBrand, CardLast4: p.CardLast4,
 		CardExpMo: p.CardExpMonth, CardExpYr: p.CardExpYear,
 		IsDefault: p.IsDefault, CreatedAt: p.CreatedAt,
@@ -55,3 +55,8 @@ func (p PaymentMethod) View() domain.PaymentMethodView {
 
 // IsActive — convenience for "attached and usable".
 func (p PaymentMethod) IsActive() bool { return p.DetachedAt == nil }
+
+// Chargeable reports whether Hardcount can charge this method
+// (domain.PaymentMethodChargeable). One that isn't is saved and listed, and
+// is never the customer's default.
+func (p PaymentMethod) Chargeable() bool { return domain.PaymentMethodChargeable(p.Type) }

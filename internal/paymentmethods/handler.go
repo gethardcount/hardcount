@@ -194,11 +194,7 @@ func (h *Handler) operatorSetDefault(w http.ResponseWriter, r *http.Request) {
 	}
 	pm, err := h.svc.SetDefault(r.Context(), tenantID, customerID, pmID)
 	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			respond.NotFound(w, r, "payment_method")
-			return
-		}
-		respond.InternalError(w, r)
+		respond.FromError(w, r, err, "payment_method")
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, toResp(pm))

@@ -13,6 +13,7 @@ import type { APIKey } from './gen/schemas/aPIKey'
 import type { APIKeyCreated } from './gen/schemas/aPIKeyCreated'
 import type { APIKeyRotation } from './gen/schemas/aPIKeyRotation'
 import type { RecipeDetail } from './gen/schemas/recipeDetail'
+import type { PaymentMethod } from './gen/schemas/paymentMethod'
 import type { ListCreditBalancesBalance } from './gen/schemas/listCreditBalancesBalance'
 import type { RecipePreviewResult } from './gen/schemas/recipePreviewResult'
 import type { RecipeInstance } from './gen/schemas/recipeInstance'
@@ -1057,19 +1058,10 @@ export interface CreditGrantsResponse {
   remaining_by_currency: CreditRemaining[]
 }
 
-// CustomerPaymentMethod mirrors the operator-facing JSON shape from
-// GET /v1/customers/{id}/payment-methods. Card metadata is the
-// PCI-safe subset (brand + last4 + exp); we never receive raw PAN.
-export interface CustomerPaymentMethod {
-  id: string
-  type: string
-  card_brand?: string
-  card_last4?: string
-  card_exp_month?: number
-  card_exp_year?: number
-  is_default: boolean
-  created_at: string
-}
+// CustomerPaymentMethod is a row of GET /v1/customers/{id}/payment-methods,
+// as the spec defines it. Card metadata is the PCI-safe subset (brand +
+// last4 + exp); we never receive raw PAN.
+export type CustomerPaymentMethod = PaymentMethod
 
 export interface CreditLedgerEntry {
   id: string
