@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 type Handler struct {
@@ -379,15 +380,18 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	publicURL := "/v1/public/cost-dashboard/" + token
-	if h.apiBaseURL != "" {
-		publicURL = strings.TrimRight(h.apiBaseURL, "/") + publicURL
-	}
-
 	if h.auditLogger != nil {
 		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "customer", id, "", map[string]any{
 			"surface": "cost_dashboard_token",
 		})
+	}
+
+	publicURL := "/v1/public/cost-dashboard/" + token
+	if h.apiBaseURL != "" {
+		if publicURL, err = weblink.Build(h.apiBaseURL, nil, publicURL); err != nil {
+			respond.FromError(w, r, err, "customer")
+			return
+		}
 	}
 
 	respond.JSON(w, r, http.StatusOK, map[string]string{

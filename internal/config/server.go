@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	neturl "net/url"
 	"os"
 	"strings"
 )
@@ -72,16 +73,20 @@ func ServerFromEnv() Server {
 	}
 }
 
-// Check refuses a set TRUST_PROXY, CORS_ALLOWED_ORIGINS or
-// HARDCOUNT_ENCRYPTION_KEY the server could not use, with the setting's name:
-// an entry that does not parse, a value that names nothing, or a key that is
-// not 64 hex characters. Load calls it, and so does api.NewServer, so a
+// Check refuses a set TRUST_PROXY, CORS_ALLOWED_ORIGINS,
+// HARDCOUNT_ENCRYPTION_KEY or public address the server could not use, with
+// the setting's name: an entry that does not parse, a value that names
+// nothing, a key that is not 64 hex characters, or an address that is not a
+// full http or https URL. Load calls it, and so does api.NewServer, so a
 // server built without Load refuses the same values instead of dropping them.
 func (s Server) Check() error {
 	if _, err := ParseTrustProxy(s.TrustProxy); err != nil {
 		return fmt.Errorf("%w — set TRUST_PROXY to the balancer/ingress IP(s) or CIDR(s), comma-separated (e.g. 10.0.0.0/8,127.0.0.1), or TRUST_PROXY=none if replicas accept client connections directly (docs/ops/high-availability.md)", err)
 	}
 	if _, err := ParseCORSOrigins(s.CORSAllowedOrigins); err != nil {
+		return fmt.Errorf("%w (docs/settings.md)", err)
+	}
+	if err := s.checkPublicAddresses(); err != nil {
 		return fmt.Errorf("%w (docs/settings.md)", err)
 	}
 	if key := s.EncryptionKey; key != "" {
@@ -111,6 +116,25 @@ func (s Server) CORSOrigins() []string {
 	}
 	origins, _ := ParseCORSOrigins(raw)
 	return origins
+}
+
+// checkPublicAddresses refuses the first set public address that is not an
+// absolute http or https URL with a host. Hardcount builds emailed links and
+// Stripe return addresses from these, and app.example.com parses as a path,
+// so it would put a broken link in every email. A path or a query passes.
+func (s Server) checkPublicAddresses() error {
+	addresses := s.publicAddresses()
+	for _, name := range publicAddressSettings {
+		v := addresses[name]
+		if v == "" {
+			continue
+		}
+		u, err := neturl.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return fmt.Errorf("%s=%q is not a full address: write it with http:// or https:// and a host, such as https://billing.example.com", name, v)
+		}
+	}
+	return nil
 }
 
 // publicAddresses pairs each public-address setting with its value.

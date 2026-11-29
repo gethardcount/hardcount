@@ -20,7 +20,8 @@ import (
 func TestE2E_PaymentUpdateLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	const returnURL = "https://billing.update-flow.test/payment-method-added"
-	t.Setenv("PAYMENT_UPDATE_URL", "https://billing.update-flow.test/update-payment")
+	// The page's address carries a query of its own, which the link keeps.
+	t.Setenv("PAYMENT_UPDATE_URL", "https://billing.update-flow.test/update-payment?src=email")
 	t.Setenv("PAYMENT_UPDATE_RETURN_URL", returnURL)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
@@ -58,6 +59,9 @@ func TestE2E_PaymentUpdateLink(t *testing.T) {
 		t.Errorf("sent emails = %v, want one payment_setup_request to %s for %s", sent, customerEmail, flowStr(inv, "invoice_number"))
 	}
 
+	if link := flowEmailLink(t, db, "payment_setup_request", "update_url"); link.Path != "/update-payment" || link.Query().Get("src") != "email" {
+		t.Errorf("update link %s, want /update-payment with src=email kept", link)
+	}
 	token := flowEmailLinkToken(t, db, "payment_setup_request", "update_url")
 	page := func() flowResp {
 		t.Helper()

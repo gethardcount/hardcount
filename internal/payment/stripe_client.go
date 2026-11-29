@@ -91,20 +91,16 @@ func (e *PaymentError) OperatorErrorCode() string {
 	return ""
 }
 
-// humanizeDeclineCode converts Stripe's snake_case decline codes
-// ("card_declined", "insufficient_funds") into title-case English.
-// Used as a fallback by declineCodeToOperatorMessage when a code
-// isn't in the curated map.
+// humanizeDeclineCode turns a Stripe snake_case decline code into a phrase
+// ("card_declined" → "Card declined"): underscores become spaces and the
+// first letter is upper-cased. declineCodeToOperatorMessage falls back to it
+// for a code not in the curated map.
 func humanizeDeclineCode(code string) string {
-	if code == "" {
+	s := strings.ReplaceAll(code, "_", " ")
+	if s == "" {
 		return ""
 	}
-	parts := strings.Split(code, "_")
-	if len(parts) == 0 {
-		return code
-	}
-	parts[0] = strings.ToUpper(parts[0][:1]) + parts[0][1:]
-	return strings.Join(parts, " ")
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // ErrPaymentTransient signals that this charge request charged nothing, so

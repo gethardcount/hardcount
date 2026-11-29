@@ -450,16 +450,7 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 	sort.Strings(aggs)
 
 	for _, agg := range aggs {
-		meterIDs := byAgg[agg]
-		sort.Strings(meterIDs)
-
-		args := []any{tenantID, customerID, from, to}
-		placeholders := make([]string, len(meterIDs))
-		for i, id := range meterIDs {
-			placeholders[i] = fmt.Sprintf("$%d", i+5)
-			args = append(args, id)
-		}
-		in := strings.Join(placeholders, ",")
+		args := []any{tenantID, customerID, from, to, byAgg[agg]}
 
 		// tenant_id is in the WHERE clause even though the tx is already
 		// RLS-scoped. The policy is an OR (bypass_rls OR tenant match),
@@ -477,7 +468,7 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 				FROM usage_events
 				WHERE tenant_id = $1 AND customer_id = $2
 				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id IN (` + in + `)
+				  AND meter_id = ANY($5::text[])
 				ORDER BY meter_id, timestamp DESC, id DESC`
 		} else {
 			aggFunc := "SUM"
@@ -491,8 +482,8 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 				FROM usage_events
 				WHERE tenant_id = $1 AND customer_id = $2
 				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id IN (%s)
-				GROUP BY meter_id`, aggFunc, in)
+				  AND meter_id = ANY($5::text[])
+				GROUP BY meter_id`, aggFunc)
 		}
 
 		// Propagate query errors — swallowing them silently drops the
@@ -545,13 +536,6 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		return nil, nil
 	}
 
-	placeholders := make([]string, len(meterIDs))
-	args := []any{tenantID, customerID, from, to}
-	for i, id := range meterIDs {
-		placeholders[i] = fmt.Sprintf("$%d", i+5)
-		args = append(args, id)
-	}
-
 	// tenant_id predicate: see AggregateForBillingPeriodByAgg — RLS alone
 	// cannot drive an index scan here.
 	rows, err := tx.QueryContext(ctx, `
@@ -563,9 +547,9 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		  AND customer_id = $2
 		  AND timestamp >= $3
 		  AND timestamp < $4
-		  AND meter_id IN (`+strings.Join(placeholders, ",")+`)
+		  AND meter_id = ANY($5::text[])
 		GROUP BY 1, 2
-	`, args...)
+	`, tenantID, customerID, from, to, meterIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -594,22 +578,15 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 		return result, nil
 	}
 
-	placeholders := make([]string, len(meterIDs))
-	args := []any{tenantID, customerID, from, to}
-	for i, id := range meterIDs {
-		placeholders[i] = fmt.Sprintf("$%d", i+5)
-		args = append(args, id)
-	}
-
 	// tenant_id predicate: see AggregateForBillingPeriodByAgg.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT meter_id, COALESCE(SUM(quantity), 0)
 		FROM usage_events
 		WHERE tenant_id = $1 AND customer_id = $2
 			AND timestamp >= $3 AND timestamp < $4
-			AND meter_id IN (`+strings.Join(placeholders, ",")+`)
+			AND meter_id = ANY($5::text[])
 		GROUP BY meter_id
-	`, args...)
+	`, tenantID, customerID, from, to, meterIDs)
 	if err != nil {
 		return nil, err
 	}

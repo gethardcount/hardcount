@@ -272,12 +272,12 @@ func dialControl(allowLoopback bool) func(network, address string, _ syscall.Raw
 		if err != nil {
 			return fmt.Errorf("refusing to dial unparseable address %q: %w", address, err)
 		}
-		ip := net.IP(ap.Addr().AsSlice())
-		if allowLoopback && ip.IsLoopback() {
+		addr := ap.Addr()
+		if allowLoopback && addr.IsLoopback() {
 			return nil
 		}
-		if isBlockedIP(ip) {
-			return fmt.Errorf("refusing to dial private/internal address %s", ip)
+		if isBlockedIP(addr) {
+			return fmt.Errorf("refusing to dial private/internal address %s", addr)
 		}
 		return nil
 	}
@@ -300,12 +300,12 @@ var lookupIP = net.LookupIP
 // blocked even in dev — the exception exists so a local receiver on
 // 127.0.0.1 is reachable, not so a dev deployment can probe its LAN.
 func assertDialAddrAllowed(host string, allowLoopback bool) error {
-	if ip := net.ParseIP(host); ip != nil {
-		if allowLoopback && ip.IsLoopback() {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if allowLoopback && addr.IsLoopback() {
 			return nil
 		}
-		if isBlockedIP(ip) {
-			return fmt.Errorf("refusing to dial private/internal address %s", ip)
+		if isBlockedIP(addr) {
+			return fmt.Errorf("refusing to dial private/internal address %s", addr)
 		}
 		return nil
 	}
@@ -314,31 +314,44 @@ func assertDialAddrAllowed(host string, allowLoopback bool) error {
 		return fmt.Errorf("resolve %q: %w", host, err)
 	}
 	for _, ip := range ips {
-		if allowLoopback && ip.IsLoopback() {
+		addr, _ := netip.AddrFromSlice(ip) // not an address: the zero Addr, which isBlockedIP refuses
+		if allowLoopback && addr.IsLoopback() {
 			continue
 		}
-		if isBlockedIP(ip) {
+		if isBlockedIP(addr) {
 			return fmt.Errorf("refusing to dial private/internal address %s (resolved from %q)", ip, host)
 		}
 	}
 	return nil
 }
 
-// isBlockedIP returns true if ip is private, link-local, loopback, or
-// otherwise reserved — covering both the IPv4 privateRanges table and the
-// IPv6 equivalents (::1, fe80::/10, fc00::/7) that the IPv4-only table misses.
-// An IPv4-mapped IPv6 address (::ffff:a.b.c.d) is judged as its IPv4 address.
+// isBlockedIP reports whether a webhook must not reach addr: a loopback,
+// private, link-local, multicast or unspecified address, one in
+// blockedPrefixes, or the zero Addr. An IPv4-mapped IPv6 address
+// (::ffff:a.b.c.d), and an address in nat64Prefix, is judged as the IPv4
+// address it carries.
+//
 // It is the only address predicate: create-time validation, the dial
-// pre-check and dialControl all call it. The range table is not exposed on
-// its own because create once used it alone and accepted IPv6 private
-// addresses that every delivery then refused (audit finding A3).
-func isBlockedIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsPrivate() || ip.IsUnspecified() {
+// pre-check and dialControl all call it, and nothing else reads
+// blockedPrefixes or nat64Prefix, so create refuses exactly what delivery
+// refuses.
+func isBlockedIP(addr netip.Addr) bool {
+	if !addr.IsValid() {
 		return true
 	}
-	for _, r := range privateRanges {
-		if r.Contains(ip) {
+	// A prefix matches no IPv4-mapped address, the form a 16-byte net.IP
+	// from the resolver converts to, and no address with a zone.
+	addr = addr.Unmap().WithZone("")
+	if nat64Prefix.Contains(addr) {
+		b := addr.As16()
+		addr = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() ||
+		addr.IsPrivate() || addr.IsUnspecified() {
+		return true
+	}
+	for _, p := range blockedPrefixes {
+		if p.Contains(addr) {
 			return true
 		}
 	}
@@ -374,23 +387,27 @@ func NewTestService(store Store, client HTTPClient) *Service {
 	return svc
 }
 
-// privateRanges defines CIDR blocks that webhook URLs must not resolve to.
-var privateRanges = []net.IPNet{
-	parseCIDR("10.0.0.0/8"),     // RFC 1918
-	parseCIDR("172.16.0.0/12"),  // RFC 1918
-	parseCIDR("192.168.0.0/16"), // RFC 1918
-	parseCIDR("127.0.0.0/8"),    // Loopback
-	parseCIDR("169.254.0.0/16"), // Link-local
-	parseCIDR("100.64.0.0/10"),  // Carrier-grade NAT (RFC 6598)
-	parseCIDR("0.0.0.0/8"),      // "This" network
-}
+// nat64Prefix is the NAT64 well-known prefix (RFC 6052). Behind DNS64 an
+// IPv4-only receiver resolves into it, and the gateway delivers to the IPv4
+// address in its last four bytes.
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
-func parseCIDR(s string) net.IPNet {
-	_, ipNet, err := net.ParseCIDR(s)
-	if err != nil {
-		panic("invalid CIDR: " + s)
-	}
-	return *ipNet
+// blockedPrefixes are the reserved ranges isBlockedIP refuses beyond those
+// netip.Addr's own predicates name. The IPv6 ones carry or reach an IPv4
+// address in a layout the guard cannot judge, or are deprecated local
+// ranges, so they are refused whole.
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network (RFC 1122)
+	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT (RFC 6598)
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking (RFC 2544)
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved (RFC 1112), with the broadcast address
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible (RFC 4291, deprecated)
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (RFC 6145)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64 (RFC 8215): its layout is the operator's
+	netip.MustParsePrefix("fec0::/10"),       // site-local (RFC 3879, deprecated)
+	netip.MustParsePrefix("2001::/32"),       // Teredo (RFC 4380)
+	netip.MustParsePrefix("2002::/16"),       // 6to4 (RFC 3056)
 }
 
 // isLoopbackHost reports whether host names the local machine: the literal
@@ -440,7 +457,8 @@ func validateWebhookURL(rawURL string, allowLoopback bool) error {
 		return errs.Invalid("url", fmt.Sprintf("can't be reached: no address was found for %s", host))
 	}
 	for _, ip := range ips {
-		if isBlockedIP(ip) {
+		addr, _ := netip.AddrFromSlice(ip) // not an address: the zero Addr, which isBlockedIP refuses
+		if isBlockedIP(addr) {
 			return errs.Invalid("url", fmt.Sprintf("points to a private network address (%s). Use a public address", ip))
 		}
 	}
