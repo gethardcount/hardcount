@@ -2,10 +2,13 @@ package invoice_test
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/customer"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -103,5 +106,48 @@ func TestList_SearchMatchesTheCustomer(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Fatalf("customer Globex + search acme: want none, got %d", len(list))
+	}
+}
+
+// TestList_IDsFilterTakesALongList: the ids filter answers a list longer
+// than the 65,535 parameters a Postgres query takes, with exactly the listed
+// invoices.
+func TestList_IDsFilterTakesALongList(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Long IDs")
+	store := invoice.NewPostgresStore(db)
+	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_long_ids", DisplayName: "Long IDs"})
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	create := func(num string) string {
+		t.Helper()
+		inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+			CustomerID: cust.ID, InvoiceNumber: num,
+			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+			Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
+			BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+			BillingPeriodEnd:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
+		}, nil)
+		if err != nil {
+			t.Fatalf("create invoice %s: %v", num, err)
+		}
+		return inv.ID
+	}
+	listed := create("HC-IDS-1")
+	create("HC-IDS-2") // not listed
+
+	ids := make([]string, 70_000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("hc_inv_absent_%05d", i)
+	}
+	ids[35_000] = listed
+	got, total, err := store.List(ctx, invoice.ListFilter{TenantID: tenantID, IDs: ids})
+	if err != nil {
+		t.Fatalf("list by %d ids: %v", len(ids), err)
+	}
+	if total != 1 || len(got) != 1 || got[0].ID != listed {
+		t.Fatalf("list by %d ids: total %d, %d rows; want only %s", len(ids), total, len(got), listed)
 	}
 }

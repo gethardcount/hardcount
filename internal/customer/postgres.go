@@ -1191,16 +1191,10 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 	if len(f.IDs) > 0 {
 		// ids=... filter used by other list pages to fetch exactly the
 		// customers their primary rows reference (avoids the
-		// "list-then-client-side-join" pagination bug). Bounded by
-		// the upstream limit cap — 100 rows max keeps the IN clause
-		// short and the query plan predictable.
-		placeholders := make([]string, len(f.IDs))
-		for i, id := range f.IDs {
-			placeholders[i] = fmt.Sprintf("$%d", idx)
-			args = append(args, id)
-			idx++
-		}
-		clauses = append(clauses, "id IN ("+strings.Join(placeholders, ",")+")")
+		// "list-then-client-side-join" pagination bug). One array
+		// parameter, so the list's length meets no parameter limit.
+		clauses = append(clauses, fmt.Sprintf("id = ANY($%d)", idx))
+		args = append(args, f.IDs)
 	}
 
 	if len(clauses) == 0 {

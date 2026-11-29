@@ -261,3 +261,34 @@ func TestPostgresStore_SearchBeyondFirstPage(t *testing.T) {
 		t.Fatalf("search beyond page: got %d rows (%v), want exactly Padding Corp 057", len(res), res)
 	}
 }
+
+// TestPostgresStore_ListIDsTakesALongList: the ids filter answers a list
+// longer than the 65,535 parameters a Postgres query takes, with exactly the
+// listed customers.
+func TestPostgresStore_ListIDsTakesALongList(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	store := customer.NewPostgresStore(db)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Long IDs")
+	var created []string
+	for _, ext := range []string{"listed", "not-listed"} {
+		c, err := store.Create(ctx, tenantID, domain.Customer{ExternalID: ext, DisplayName: ext})
+		if err != nil {
+			t.Fatalf("create %s: %v", ext, err)
+		}
+		created = append(created, c.ID)
+	}
+
+	ids := make([]string, 70_000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("hc_cus_absent_%05d", i)
+	}
+	ids[35_000] = created[0]
+	got, total, err := store.List(ctx, customer.ListFilter{TenantID: tenantID, IDs: ids})
+	if err != nil {
+		t.Fatalf("list by %d ids: %v", len(ids), err)
+	}
+	if total != 1 || len(got) != 1 || got[0].ID != created[0] {
+		t.Fatalf("list by %d ids: total %d, %d rows; want only %s", len(ids), total, len(got), created[0])
+	}
+}

@@ -4463,14 +4463,12 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		// charge path will touch it and its money may already have been
 		// taken. The filter said what it meant; the SQL did not match it.
 		clauses = append(clauses, fmt.Sprintf(
-			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status NOT IN ($%d, $%d, $%d))",
-			idx, idx+1, idx+2, idx+3))
+			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status <> ALL($%d))",
+			idx, idx+1))
 		args = append(args,
 			string(domain.InvoiceFinalized),
-			string(domain.PaymentSucceeded),
-			string(domain.PaymentProcessing),
-			string(domain.PaymentUnknown))
-		idx += 4
+			[]string{string(domain.PaymentSucceeded), string(domain.PaymentProcessing), string(domain.PaymentUnknown)})
+		idx += 2
 	}
 	switch f.Attention {
 	case AttentionDisputeOpen:
@@ -4498,14 +4496,10 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		// ids=... filter — same shape as customer.ListFilter.IDs.
 		// Lets CreditNotes-and-similar pages fetch the exact invoices
 		// their primary rows reference without depending on the
-		// default-pagination of an unrelated invoice list.
-		placeholders := make([]string, len(f.IDs))
-		for i, id := range f.IDs {
-			placeholders[i] = fmt.Sprintf("$%d", idx)
-			args = append(args, id)
-			idx++
-		}
-		clauses = append(clauses, "id IN ("+strings.Join(placeholders, ",")+")")
+		// default-pagination of an unrelated invoice list. One array
+		// parameter, so the list's length meets no parameter limit.
+		clauses = append(clauses, fmt.Sprintf("id = ANY($%d)", idx))
+		args = append(args, f.IDs)
 	}
 
 	if len(clauses) == 0 {
