@@ -3956,9 +3956,8 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 	}
 	// pending is the classic retry shape. The second admitted shape
 	// is a draft whose calculation SUCCEEDED at build time but has since
-	// expired at the provider (a Stripe Tax calculation lasts 90 days), such
-	// as a draft an earlier release made while collection was paused on its
-	// subscription. Finalize refuses
+	// expired at the provider (a Stripe Tax calculation lasts 90 days).
+	// Finalize refuses
 	// those with "retry tax to refresh, then finalize" (the expiry
 	// pre-check), so the refresh it names must be performable; recomputing
 	// a DRAFT's tax is always safe, its totals are not yet issued.

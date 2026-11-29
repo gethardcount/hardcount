@@ -306,17 +306,13 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
 		return classifyAmountBelowMinimum(inv)
-	// no_payment_method beats payment_scheduled: when both flags are
-	// set (engine queued for retry but PM is still missing), the
-	// scheduler will keep skipping until a PM is attached. The
-	// operator-facing reality is "no PM" — that's the actionable
-	// reason. Surfacing payment_scheduled instead would falsely tell
-	// the operator "engine will retry on its next tick" when the
-	// retry will skip again until a PM is attached.
-	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && !atc.HasPaymentMethod:
+	// Before payment_scheduled: "no card" is the reason to act on, not the
+	// next tick's retry, which skips again until a card is added.
+	case queuedWithNoCard(inv, atc.HasPaymentMethod):
 		return classifyNoPaymentMethod(inv, atc)
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && inv.AutoChargePending:
 		return classifyPaymentScheduled(inv)
+	// Not queued: nothing charges it on its own, with a card or without.
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
 		return classifyAwaitingPayment(inv)
 	}

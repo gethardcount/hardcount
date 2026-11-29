@@ -265,6 +265,12 @@ The Chargebee/Recurly e2e shape (paused_at + resume_at + remaining_pause_cycles 
 - If a DP asks for hard pause, the design starting point is Chargebee/Recurly's API shape outlined above. Don't reinherit the old `/pause` endpoint — design the new one to take `pause_option` / `resume_option` / `unbilled_charges` upfront.
 - The in_advance scheduled-cancel-at-period-end overcharge (flagged separately in the cancel-flow audit) is the same shape of bug that a future hard-pause implementation would need to guard against: in_advance base lines should NOT be emitted at a cycle close where the sub is about to transition out (cancel or pause activation). Single fix would cover both cases.
 
+## Amendment 2026-11-29: no pause of collection either
+
+Pausing collection (`pause_collection`), which the 2026-05-18 amendment
+named as what Hardcount offers in place of a hard pause, is removed
+(migration 00257). A subscription bills each period or is canceled.
+
 ## References
 
 - Related ADRs: [ADR-028](028-billing-engine-period-loop-and-disjoint-flows.md)

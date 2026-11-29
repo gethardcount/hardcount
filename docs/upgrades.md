@@ -474,7 +474,8 @@ does nothing to it. The migration does four things:
   collection is paused with no end date or an end date still to come. The
   upgrade charges none of these invoices. Each one waits for you, shown as
   awaiting payment: "This invoice hasn't been charged yet; use Charge now,
-  or email the customer a payment link."
+  or email the customer a payment link." A card the customer adds later
+  does not charge it either.
 - It changes a retry policy whose final subscription action is `pause` to
   `none`.
 - It deletes a webhook endpoint that listened only to
@@ -514,12 +515,14 @@ subscription should do:
    **Immediately**, on the subscription's page, or
    `POST /v1/subscriptions/{id}/cancel` with an API key of its account and
    mode. From its next period, a subscription that was paused is invoiced
-   and charged like any other, and a spend threshold it crosses before then
-   bills it at once.
+   and charged like any other. One whose spend is already over its
+   threshold, or crosses it before then, is invoiced and charged at the
+   first billing run after the upgrade.
 
    **You see:** the subscription's status is `canceled`.
-3. Void each draft whose `tax_status` is `pending` and that must not be
-   charged: **Void** on the invoice's page, or
+3. Run step 1's query again: a cancel writes a final invoice, and under a
+   pause that invoice is a draft. Void each draft whose `tax_status` is
+   `pending` and that must not be charged: **Void** on the invoice's page, or
    `POST /v1/invoices/{id}/void`. After the upgrade, such a draft is
    finalized and charged as soon as its tax is worked out. Any other draft
    stays a draft until you finalize or void it.
@@ -538,8 +541,10 @@ saved card, or void it or write it off (**Mark uncollectible**) if it must
 not be charged. A payment recorded outside Hardcount still marks it paid. A
 payment retry run already open on a held invoice keeps its schedule, as it
 did while collection was paused. While a held invoice waits, the customer's
-credit is not kept for it: credit that expires before you charge the invoice
-does not pay it.
+credit is not kept for it: credit that has expired, or expires before you
+charge the invoice, does not pay it. To pay a held invoice from credit that
+was live when it was issued, use **Charge now** on it before you upgrade; it
+works while collection is paused.
 
 What else changes:
 

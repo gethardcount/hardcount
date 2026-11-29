@@ -407,6 +407,28 @@ func TestClassifyInvoiceAttention_AwaitingPayment(t *testing.T) {
 	}
 }
 
+// TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment: an invoice that
+// is not queued for the automatic charge is charged by nothing when a card
+// is added, so with no card on file it reads as awaiting payment, never as
+// "charged automatically once the customer adds a card". Migration 00257
+// leaves such invoices.
+func TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment(t *testing.T) {
+	inv := draft()
+	inv.Status = domain.InvoiceFinalized
+	inv.PaymentStatus = domain.PaymentPending
+	inv.UpdatedAt = time.Now()
+
+	for _, escalated := range []bool{false, true} {
+		att := classifyInvoiceAttention(inv, attentionContext{CustomerHasEmail: true, StripeConnected: true, DunningEscalated: escalated})
+		if att == nil || att.Reason != domain.AttentionReasonAwaitingPayment {
+			t.Fatalf("escalated=%v: attention = %+v, want %s", escalated, att, domain.AttentionReasonAwaitingPayment)
+		}
+		if strings.Contains(att.Message, "charged automatically") {
+			t.Errorf("escalated=%v: message promises an automatic charge: %q", escalated, att.Message)
+		}
+	}
+}
+
 // TestClassifyInvoiceAttention_NoPaymentMethod pins the operator-
 // actionable distinction: a finalized invoice with no PaymentSetup
 // surfaces no_payment_method (warning, action: add_payment_method),
@@ -417,6 +439,7 @@ func TestClassifyInvoiceAttention_NoPaymentMethod(t *testing.T) {
 	inv := draft()
 	inv.Status = domain.InvoiceFinalized
 	inv.PaymentStatus = domain.PaymentPending
+	inv.AutoChargePending = true
 	inv.UpdatedAt = time.Now()
 
 	// Customer HAS an email → the engine emailed a setup link, so the banner
@@ -471,6 +494,7 @@ func TestClassifyInvoiceAttention_NoPaymentMethod_NoEmail(t *testing.T) {
 	inv := draft()
 	inv.Status = domain.InvoiceFinalized
 	inv.PaymentStatus = domain.PaymentPending
+	inv.AutoChargePending = true
 	inv.UpdatedAt = time.Now()
 
 	att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: false, CustomerHasEmail: false, StripeConnected: true})
@@ -660,6 +684,7 @@ func TestClassifyInvoiceAttention_DunningExhausted(t *testing.T) {
 	inv := draft()
 	inv.Status = domain.InvoiceFinalized
 	inv.PaymentStatus = domain.PaymentPending
+	inv.AutoChargePending = true
 	inv.UpdatedAt = time.Now()
 
 	att := classifyInvoiceAttention(inv, attentionContext{

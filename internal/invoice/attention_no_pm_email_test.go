@@ -56,11 +56,12 @@ func (readyPMReader) PaymentReadyCustomers(_ context.Context, _ string, ids []st
 
 func finalizedUnpaidNoPM() domain.Invoice {
 	return domain.Invoice{
-		ID:            "inv_1",
-		TenantID:      "t1",
-		CustomerID:    "cus_1",
-		Status:        domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentPending,
+		ID:                "inv_1",
+		TenantID:          "t1",
+		CustomerID:        "cus_1",
+		Status:            domain.InvoiceFinalized,
+		PaymentStatus:     domain.PaymentPending,
+		AutoChargePending: true,
 	}
 }
 

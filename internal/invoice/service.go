@@ -1153,10 +1153,11 @@ func (s *Service) attachAttentionAll(ctx context.Context, invs []domain.Invoice)
 	return invs
 }
 
-// awaitsPaymentNoCard is the precondition of the classifier's no-card
-// branches: finalized, payment pending, no ready payment method.
-func awaitsPaymentNoCard(inv domain.Invoice, ready bool) bool {
-	return !ready && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending
+// queuedWithNoCard is the precondition of the classifier's no-card notice:
+// finalized, payment pending, queued for the automatic charge, and no ready
+// payment method. The charge runs once a card is added.
+func queuedWithNoCard(inv domain.Invoice, ready bool) bool {
+	return !ready && inv.AutoChargePending && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending
 }
 
 // readAttentionFacts reads one tenant's attention facts for a page of
@@ -1201,7 +1202,7 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// customer's email state, so the banner is honest even when undetermined.
 	if s.customerReader != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if awaitsPaymentNoCard(inv, f.paymentReady[inv.CustomerID]) {
+			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
 				return inv.CustomerID
 			}
 			return ""
@@ -1254,7 +1255,7 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// never run.
 	if s.dunningReader != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if awaitsPaymentNoCard(inv, f.paymentReady[inv.CustomerID]) || f.refusedCard[inv.ID] != "" {
+			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) || f.refusedCard[inv.ID] != "" {
 				return inv.ID
 			}
 			return ""
@@ -1404,7 +1405,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	// staleness is a real-world duration (the provider settles in wall-clock).
 	atc := attentionContext{Now: time.Now().UTC()} //nolint:forbidigo // wall-clock: processing-staleness is a real-world duration (provider settles in wall-clock)
 	atc.HasPaymentMethod = inv.CustomerID != "" && f.paymentReady[inv.CustomerID]
-	if awaitsPaymentNoCard(inv, atc.HasPaymentMethod) {
+	if queuedWithNoCard(inv, atc.HasPaymentMethod) {
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 		atc.DunningEscalated = f.escalated[inv.ID]
 	}

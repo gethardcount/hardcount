@@ -125,10 +125,12 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		inv := domain.Invoice{
 			ID: fmt.Sprintf("inv_%02d", i), TenantID: "t1", CustomerID: custID, SubscriptionID: subID,
 			InvoiceNumber: fmt.Sprintf("INV-%02d", i), Status: status, PaymentStatus: pay,
-			Currency: "USD", AmountDueCents: 1000, AutoChargePending: i%7 == 0,
+			Currency: "USD", AmountDueCents: 1000,
+			// Every finalize queues its invoice for the automatic charge.
+			AutoChargePending: status == domain.InvoiceFinalized && pay == domain.PaymentPending,
 		}
 		store.invoices[inv.ID] = inv
-		if i%3 == 0 || i%7 == 0 { // i=14: card on file AND queued
+		if i%3 == 0 || i%7 == 0 { // a card on file
 			pms.ready[custID] = true
 		}
 		if i%2 == 0 {
@@ -192,7 +194,7 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	store := newMemStore()
 	store.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", SubscriptionID: "sub_1", InvoiceNumber: "INV-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD", AmountDueCents: 1000,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, AutoChargePending: true, Currency: "USD", AmountDueCents: 1000,
 	}
 	svc := NewService(store, nil, newMemNumberer())
 	svc.SetCustomerReader(&countingCustomers{email: map[string]string{"cus_1": "a@acme.test"}})

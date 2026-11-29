@@ -19,7 +19,9 @@
 --    no longer sent. An endpoint that listed only those events is deleted;
 --    every other list loses the names.
 -- 5. The pause columns go, with their CHECKs and index. A draft made under
---    a pause stays a draft until it is finalized or voided.
+--    a pause stays a draft until it is finalized or voided, except one whose
+--    tax is pending: the tax retry finalizes and queues it once its tax is
+--    worked out, as it does any draft.
 -- hardcount:blocking-ddl-ok: dunning_policies holds at most one row per account and mode, so checking every row takes no time
 SET LOCAL app.bypass_rls = 'on';
 

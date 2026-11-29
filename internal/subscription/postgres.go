@@ -1017,9 +1017,9 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // (lockCustomerRulesTx). A writer that references more than one
 // plan takes them after that (lockPlansTx); item rows, billing_intervals and
 // invoices come after. So a change that read the state under this lock
-// (LockForItemChangeTx) has seen every item write that committed before it. A transaction that already holds the
-// row (a plan change after LockForItemChangeTx) takes it again without
-// waiting.
+// (LockForItemChangeTx) has seen every item write that committed before it.
+// A transaction that already holds the row (a plan change after
+// LockForItemChangeTx) takes it again without waiting.
 func lockSubscriptionRow(ctx context.Context, tx *sql.Tx, subscriptionID string) error {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, subscriptionID).Scan(&id)
