@@ -57,6 +57,7 @@ original text.
 
 ### Changed
 
+- **The one-VM Compose stack keeps each container's log to five compressed 10 MB files** (Docker's `local` logging driver), so logs cannot fill the disk. Older lines roll off: restart `hardcount-api` to see its start-up warnings again ([Other start-up warnings](docs/production-one-vm.md#other-start-up-warnings)).
 - **A setup session's `return_url` must be a full `http://` or `https://` URL.** Another value answers `422` naming `return_url`, before anything is created at Stripe.
 - **Refunding a top-up's credit is refused while the customer's bank disputes the payment.** Commit relief answers `409` `payment_disputed` while the bank holds a chargeback, an appeal included, `stripe_refund_unresolved` while a refund made in Stripe on it is not settled, and `dispute_loss_unrecorded` while a lost dispute's note is not written. It refunds no more than the credit notes leave, never to the card after a lost dispute.
 - **Commit relief says when the payment is spent.** With nothing left to return it answers `409` "This payment has already been returned in full." A `retire_cents` whose money is the rest of the payment answers `422` asking for `retire_all`, which takes all the unused credit.

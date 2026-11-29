@@ -187,6 +187,8 @@ Hardcount logs a few more warnings when it starts. To list them all:
 docker compose logs hardcount-api | grep '"level":"WARN"'
 ```
 
+Each container keeps at most five compressed 10 MB log files (Docker's `local` logging driver), so on a busy server the start-up lines roll off: restart `hardcount-api` to see them again.
+
 | Warning starts with | What it means | Do you need to act? |
 |---|---|---|
 | `SMTP NOT CONFIGURED` | No email is sent. | Yes. [Step 5](#5-connect-email) fixes it. |
