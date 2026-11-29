@@ -778,7 +778,7 @@ func (a *subscriptionCancelerAdapter) Cancel(ctx context.Context, tenantID, id s
 	ctx = subscription.WithCancelOrigin(ctx, "dunning")
 	// CancelForDunning, not the operator's Cancel: it waits for the invoice
 	// grace rather than closing the ended period now.
-	_, _, err := a.svc.CancelForDunning(ctx, tenantID, id)
+	_, err := a.svc.CancelForDunning(ctx, tenantID, id)
 	return dunningGraceWait(err)
 }
 
@@ -2008,19 +2008,4 @@ func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context,
 		plans = append(plans, s.Currency)
 	}
 	return profile, plans, nil
-}
-
-// heldReliefIssuerAdapter adapts creditnote.Service to
-// invoice.HeldReliefIssuer: finalize issues the relief notes held on a draft
-// on its own transaction, and runs their after-commit steps once it commits.
-type heldReliefIssuerAdapter struct {
-	svc *creditnote.Service
-}
-
-func (a heldReliefIssuerAdapter) IssueHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (func(context.Context), error) {
-	issued, err := a.svc.IssueHeldReliefTx(ctx, tx, tenantID, inv)
-	if err != nil || len(issued) == 0 {
-		return nil, err
-	}
-	return func(ctx context.Context) { a.svc.FinishHeldRelief(ctx, tenantID, issued) }, nil
 }

@@ -279,7 +279,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
 
-	sub, prorationCreditCents, err := h.svc.Cancel(r.Context(), tenantID, id)
+	sub, err := h.svc.Cancel(r.Context(), tenantID, id)
 	if err != nil {
 		// A cancel whose subscription changed twice while it was priced wrote
 		// nothing (ADR-139), and answers 409 concurrent_change here only:
@@ -294,13 +294,9 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The cancel audit row rides the cancel transaction itself (ADR-090,
-	// Service.Cancel emission), with the proration credit in its metadata —
-	// dunning-driven cancels record identically instead of being invisible.
-	_ = prorationCreditCents
-
-	// subscription.canceled is enqueued IN the cancel tx (store-level
-	// DispatchTx subset) — do not also fire it here.
+	// The cancel audit row and subscription.canceled ride the cancel
+	// transaction itself (ADR-090, Service.Cancel), so dunning's cancels
+	// record identically. Do not write either here.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,14 +109,6 @@ func (m *memStore) createUnderInvoiceLock(ctx context.Context, tenantID, invoice
 	return created, nil
 }
 
-// CreateUnderInvoiceLockTx delegates to CreateUnderInvoiceLock — the in-memory
-// double has no real transaction, so it can't model rollback. The atomicity
-// (a clawback-create failure rolling back the caller's item delete) is
-// exercised by the real-Postgres integration test, not this double.
-func (m *memStore) CreateUnderInvoiceLockTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	return m.CreateUnderInvoiceLock(ctx, tenantID, invoiceID, lines, build)
-}
-
 // CreateUnderInvoiceLockDynamicTx mirrors the real store's dynamic-lines
 // variant on the in-memory double (no real locks — the relief lock
 // discipline is proven against real Postgres).
@@ -151,18 +142,6 @@ func (m *memStore) CardRefundsTx(_ context.Context, _ *sql.Tx, invoiceID, _ stri
 	for _, cn := range m.notes {
 		if cn.InvoiceID == invoiceID && cn.Status != domain.CreditNoteVoided {
 			out.NotesCents += cn.RefundAmountCents
-		}
-	}
-	return out, nil
-}
-
-// ListPendingClawbackDrafts returns the in-memory auto-issue clawback drafts
-// (issue_pending, still draft). livemode/batch are ignored in the double.
-func (m *memStore) ListPendingClawbackDrafts(_ context.Context, _ int, _ bool) ([]domain.CreditNote, error) {
-	var out []domain.CreditNote
-	for _, cn := range m.notes {
-		if cn.IssuePending && cn.Status == domain.CreditNoteDraft {
-			out = append(out, cn)
 		}
 	}
 	return out, nil
@@ -232,9 +211,6 @@ func (m *memStore) InvoiceSums(_ context.Context, tenantID, invoiceID string) (I
 		}
 		if cn.Status == domain.CreditNoteIssued {
 			sums.IssuedCents += cn.TotalCents
-		}
-		if cn.Status == domain.CreditNoteVoided && cn.IssuedAt == nil {
-			sums.UnrelievedCents += cn.TotalCents
 		}
 	}
 	return sums, nil
@@ -434,11 +410,8 @@ func (m *memStore) ListLineItems(_ context.Context, _, creditNoteID string) ([]d
 	return m.lineItems[creditNoteID], nil
 }
 
-// BeginTx returns a nil *sql.Tx: the in-memory double has no real DB, so the
-// coordinator-tx ATOMICITY is exercised by the real-Postgres test, not here.
-// Issue() guards Commit/Rollback on tx != nil and the *Tx methods below ignore
-// the (nil) tx, mutating the map directly — so the logic still runs end-to-end.
-func (m *memStore) LockInvoicesTx(context.Context, *sql.Tx, string, []string) error { return nil }
+// LockInvoiceTx takes no lock: the in-memory double is single-threaded.
+func (m *memStore) LockInvoiceTx(context.Context, *sql.Tx, string, string) error { return nil }
 
 // The relief's card sum and the move of a failed refund are SQL rules,
 // proven on the real store; the in-memory double holds neither.
@@ -455,19 +428,12 @@ func (m *memStore) ReturnRefundAnotherWayTx(context.Context, *sql.Tx, string, in
 	return false, fmt.Errorf("memStore: returned another way is proven on the real store")
 }
 
+// BeginTx returns a nil *sql.Tx: the in-memory double has no real DB, so the
+// coordinator-tx ATOMICITY is exercised by the real-Postgres test, not here.
+// Issue() guards Commit/Rollback on tx != nil and the *Tx methods below ignore
+// the (nil) tx, mutating the map directly — so the logic still runs end-to-end.
 func (m *memStore) BeginTx(_ context.Context, _ string) (*sql.Tx, error) {
 	return nil, nil
-}
-
-func (m *memStore) ListHeldReliefTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID string) ([]domain.CreditNote, error) {
-	var out []domain.CreditNote
-	for _, cn := range m.notes {
-		if cn.TenantID == tenantID && cn.InvoiceID == invoiceID && cn.IssuePending && cn.Status == domain.CreditNoteDraft {
-			out = append(out, cn)
-		}
-	}
-	slices.SortFunc(out, func(a, b domain.CreditNote) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	return out, nil
 }
 
 func (m *memStore) TransitionStatusTx(ctx context.Context, _ *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {

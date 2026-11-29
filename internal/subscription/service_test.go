@@ -655,16 +655,11 @@ func TestCreate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		if _, _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err != nil {
+		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
 		if fb.finalCalls != 1 {
 			t.Errorf("final invoice billed %d times, want 1", fb.finalCalls)
-		}
-		// The proration relief also still runs — the two are independent
-		// operations (invoice vs credit).
-		if fb.finishCalls != 1 {
-			t.Errorf("FinishRelief called %d times, want 1 (independent of the final invoice)", fb.finishCalls)
 		}
 	})
 
@@ -687,7 +682,8 @@ func TestCreate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		if _, _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
+		finalizedBefore := fb.finalizeCalls
+		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
 			t.Fatal("a final-on-cancel billing failure must fail Cancel (atomic), not leave an uninvoiced canceled sub")
 		}
 		// The cancel must have rolled back — the sub is still active, not canceled.
@@ -698,36 +694,16 @@ func TestCreate(t *testing.T) {
 		if after.Status != domain.SubscriptionActive {
 			t.Errorf("cancel must roll back on a final-invoice failure; status=%q, want active", after.Status)
 		}
-		// The relief's post-commit legs must NOT run when the cancel didn't commit.
-		if fb.finishCalls != 0 {
-			t.Errorf("FinishRelief must not run when the cancel rolled back; got %d", fb.finishCalls)
+		// The collection after commit must NOT run when the cancel didn't commit.
+		if fb.finalizeCalls != finalizedBefore {
+			t.Errorf("FinalizeOnCreateInvoice ran %d time(s) after a rolled-back cancel, want 0", fb.finalizeCalls-finalizedBefore)
 		}
 	})
 
-	t.Run("ADR-031 cancel relief runs on Cancel", func(t *testing.T) {
-		svcWithBiller := NewService(newMemStore(), nil)
-		fb := &fakeBiller{}
-		svcWithBiller.SetBiller(fb)
-		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-cancel-active", DisplayName: "Active to cancel",
-			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if _, _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err != nil {
-			t.Fatalf("cancel: %v", err)
-		}
-		if fb.finishCalls != 1 {
-			t.Errorf("FinishRelief called %d times, want 1", fb.finishCalls)
-		}
-	})
-
-	t.Run("ADR-118 a relief error fails the cancel and rolls it back", func(t *testing.T) {
-		// It used to be logged while the cancel stood — the customer's relief
-		// lost with no retry. Now the relief is written in the cancel tx, so its
-		// failure is the cancel's failure; the caller retries.
+	t.Run("ADR-056 a write failure in the cancel tx fails the cancel and rolls it back", func(t *testing.T) {
+		// The final invoice is written in the cancel tx, so a failure there is
+		// the cancel's failure: nothing commits and nothing runs after commit;
+		// the caller retries.
 		store := newMemStore()
 		svcWithBiller := NewService(store, nil)
 		fb := &fakeBiller{}
@@ -740,19 +716,21 @@ func TestCreate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		fb.draftTxErr = fmt.Errorf("credit-note draft insert failed")
-		if _, _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
-			t.Fatal("a relief error must fail the cancel")
+		fb.writeErr = fmt.Errorf("invoice insert failed")
+		finalizedBefore := fb.finalizeCalls
+		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
+			t.Fatal("a write error in the cancel tx must fail the cancel")
 		}
 		after, gerr := store.Get(ctx, "t1", sub.ID)
 		if gerr != nil {
 			t.Fatalf("get after rollback: %v", gerr)
 		}
 		if after.Status != domain.SubscriptionActive {
-			t.Errorf("status %q after a failed relief, want active (rolled back)", after.Status)
+			t.Errorf("status %q after a failed write, want active (rolled back)", after.Status)
 		}
-		if fb.finishCalls != 0 {
-			t.Errorf("FinishRelief ran %d time(s) on a rolled-back cancel", fb.finishCalls)
+		if fb.finalizeCalls != finalizedBefore || fb.afterCommitCalls != 0 {
+			t.Errorf("after a rolled-back cancel: collection ran %d time(s), unpriced count %d time(s); want 0 and 0 (#981)",
+				fb.finalizeCalls-finalizedBefore, fb.afterCommitCalls)
 		}
 	})
 
@@ -787,11 +765,33 @@ func TestCreate(t *testing.T) {
 	})
 }
 
+// After a cancel commits, its final invoice is collected
+// (FinalizeOnCreateInvoice), and the caller's context ending right after the
+// commit does not stop that: the API request's timeout or a client disconnect
+// for Cancel, the dunning tick stopping for dunning's cancel.
+//
+// Mutation: collect on the caller's ctx → the leg sees context.Canceled.
+func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := NewService(newMemStore(), nil)
+	fb := &fakeBiller{}
+	svc.SetBiller(fb)
+	id := seedActiveSub(t, svc, fb)
+	fb.finalCancelInv = domain.Invoice{ID: "inv_final", Currency: "USD"}
+	fb.onAfterCommit = cancel // the request ends as the cancel commits
+
+	if _, err := svc.Cancel(ctx, "t1", id); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if !slices.Equal(fb.postCommit, []string{"finalize:inv_final"}) || !slices.Equal(fb.postCommitCtxErr, []error{nil}) {
+		t.Errorf("post-commit legs %v saw ctx.Err() = %v, want [finalize:inv_final] with no error: the final invoice must be collected whatever the caller does", fb.postCommit, fb.postCommitCtxErr)
+	}
+}
+
 // fakeBiller captures the billing calls a subscription change makes, for the
-// ADR-031 / ADR-118 tests.
+// ADR-031 / ADR-056 tests.
 type fakeBiller struct {
-	// finishErr is what FinishRelief returns: a relief note that was not issued.
-	finishErr      error
 	finalCalls     int
 	finalCancelErr error
 	finalCancelInv domain.Invoice
@@ -801,12 +801,10 @@ type fakeBiller struct {
 	createTxInv    domain.Invoice
 	createTxErr    error
 	finalizeCalls  int
-	// Cancel relief (PlanCancelBill's writer): what it returns, and how often
-	// it ran in the cancel tx.
-	draftTxCalls int
-	draftIDs     []string
-	draftCredit  int64
-	draftTxErr   error
+	// The cancel's writer (PlanCancelBill's): how often it ran in the cancel
+	// tx, and the error it fails with.
+	writeCalls int
+	writeErr   error
 	// planAts is the instant of each PlanCancelBill call and plannedFrom the
 	// row it priced; writeMoved is how many writer calls answer
 	// ErrWatermarkMoved first. onPlan, when set, runs inside each
@@ -816,14 +814,11 @@ type fakeBiller struct {
 	plannedFrom []domain.Subscription
 	writeMoved  int
 	onPlan      func()
-	// FinishRelief: post-commit runs and the draft ids they issued.
-	finishCalls    int
-	finishedDrafts []string
 	// afterCommitCalls counts runs of the cancel writer's
 	// afterCommit (the unpriced-usage count, #981): post-commit only.
 	afterCommitCalls int
-	// postCommit is the order of the post-commit legs: "relief" per
-	// FinishRelief, "finalize:<invoice id>" per FinalizeOnCreateInvoice.
+	// postCommit is the post-commit legs in order: "finalize:<invoice id>"
+	// per FinalizeOnCreateInvoice.
 	postCommit []string
 	// onAfterCommit runs inside the cancel writer's afterCommit,
 	// right after the cancel commits; a test ends the caller's context here.
@@ -835,8 +830,8 @@ type fakeBiller struct {
 
 // PlanCancelBill counts the plan in finalCalls, records its instant in
 // planAts and its row in plannedFrom, and runs onPlan; it fails with
-// finalCancelErr. Its writer counts the relief write in draftTxCalls and fails
-// with draftTxErr. While writeMoved is above zero, the writer answers
+// finalCancelErr. Its writer counts its writes in writeCalls and fails with
+// writeErr. While writeMoved is above zero, the writer answers
 // ErrWatermarkMoved instead, once per call, as a change that committed while
 // the cancel was priced would.
 func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, at time.Time) (BillWriter, error) {
@@ -849,14 +844,14 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 	if f.finalCancelErr != nil {
 		return nil, f.finalCancelErr
 	}
-	return func(context.Context, *sql.Tx, domain.Subscription) (domain.Invoice, domain.Relief, func(), error) {
+	return func(context.Context, *sql.Tx, domain.Subscription) (domain.Invoice, func(), error) {
 		if f.writeMoved > 0 {
 			f.writeMoved--
-			return domain.Invoice{}, domain.Relief{}, nil, ErrWatermarkMoved
+			return domain.Invoice{}, nil, ErrWatermarkMoved
 		}
-		f.draftTxCalls++
-		if f.draftTxErr != nil {
-			return domain.Invoice{}, domain.Relief{}, nil, f.draftTxErr
+		f.writeCalls++
+		if f.writeErr != nil {
+			return domain.Invoice{}, nil, f.writeErr
 		}
 		afterCommit := func() {
 			f.afterCommitCalls++
@@ -864,16 +859,8 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 				f.onAfterCommit()
 			}
 		}
-		return f.finalCancelInv, domain.Relief{DraftIDs: f.draftIDs, CreditedCents: f.draftCredit}, afterCommit, nil
+		return f.finalCancelInv, afterCommit, nil
 	}, nil
-}
-
-func (f *fakeBiller) FinishRelief(ctx context.Context, _ domain.Subscription, r domain.Relief) error {
-	f.finishCalls++
-	f.finishedDrafts = append(f.finishedDrafts, r.DraftIDs...)
-	f.postCommit = append(f.postCommit, "relief")
-	f.postCommitCtxErr = append(f.postCommitCtxErr, ctx.Err())
-	return f.finishErr
 }
 
 func (f *fakeBiller) BillOnCreateTx(_ context.Context, _ *sql.Tx, _ domain.Subscription, _ time.Time) (domain.Invoice, bool, error) {
@@ -1003,7 +990,7 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 	})
 
 	t.Run("cancel active", func(t *testing.T) {
-		canceled, _, err := svc.Cancel(ctx, "t1", sub.ID)
+		canceled, err := svc.Cancel(ctx, "t1", sub.ID)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1013,7 +1000,7 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 	})
 
 	t.Run("cannot cancel canceled", func(t *testing.T) {
-		_, _, err := svc.Cancel(ctx, "t1", sub.ID)
+		_, err := svc.Cancel(ctx, "t1", sub.ID)
 		if err == nil {
 			t.Fatal("expected error canceling already canceled")
 		}
@@ -1643,7 +1630,7 @@ func TestSetBillingThresholds(t *testing.T) {
 	t.Run("rejects on canceled sub", func(t *testing.T) {
 		svc, sub := newSubFixture(t)
 		// Cancel the subscription so we can verify the terminal-state guard.
-		if _, _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
+		if _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
 			t.Fatalf("setup cancel: %v", err)
 		}
 		_, err := svc.SetBillingThresholds(ctx, "t1", sub.ID, BillingThresholdsInput{
@@ -1855,7 +1842,7 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 	// CanceledAt) on the returned domain object must equal frozen.
 	t.Run("Cancel", func(t *testing.T) {
 		svc, sub := newPinned(t, domain.SubscriptionActive)
-		out, _, err := svc.Cancel(decided, "t1", sub.ID)
+		out, err := svc.Cancel(decided, "t1", sub.ID)
 		if err != nil {
 			t.Fatalf("Cancel: %v", err)
 		}

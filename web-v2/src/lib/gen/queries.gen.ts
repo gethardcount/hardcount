@@ -6273,19 +6273,21 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * subscription. Takes no body.
  *
  * In the transaction that cancels it, Hardcount writes the final
- * invoice for the part of the current period that has been used
- * (usage, and base fees billed in arrears, prorated to the cancel),
- * and the relief for any base fee billed in advance: a credit note
- * for the unused part, written as a draft, or a void of an unpaid
- * invoice of which nothing was used. After the transaction commits,
- * the credit notes are issued, which is when the balance credit and
- * the tax reversal happen (a failed issue is retried), and then the
- * final invoice is collected, so that credit reduces it.
+ * invoice for the part of the current period that has been used:
+ * usage, and base fees billed in arrears, prorated to the cancel.
+ * After the transaction commits, the final invoice is collected. A
+ * base fee billed in advance is kept, paid or not, and no invoice
+ * that already exists changes: an unpaid one stays owed, and its
+ * payment retries go on. To give money back, issue a credit note.
  *
- * If a billing period has already ended, it is billed first. If a
- * cancel was scheduled at the end of that period, it takes effect then
- * and the canceled subscription is returned. The canceled
- * subscription keeps its last `current_billing_period_*` and
+ * If a billing period has already ended, it is billed first, as the
+ * billing run would bill it. With plans that bill a base fee in
+ * advance, that bills the fee for the period the cancel lands in,
+ * and the fee is kept: to end a subscription without it, cancel
+ * before the period ends, or schedule the cancel at the period's end.
+ * If a cancel was already scheduled at the end of that period, it
+ * takes effect then, and the canceled subscription is returned. The
+ * canceled subscription keeps its last `current_billing_period_*` and
  * `next_billing_at`; nothing is billed at that time.
  *
  * Sends the `subscription.canceled` webhook event.
@@ -8776,13 +8778,7 @@ export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
  * invoice. If Stripe refuses or cannot be reached, the session stays
  * payable until it expires, at most an hour after it opened.
  *
- * If the invoice billed its subscription's current period in advance,
- * it still counts as unpaid for that subscription. A cancel lowers
- * what it asks for by the unused time; a cancel on the period's first
- * day voids it instead, if nothing is paid on it, no charge on it is
- * being confirmed with Stripe and it bills nothing else. A written-off
- * invoice from an earlier period, or one not tied to a subscription's
- * period, is not affected by a cancel.
+ * A cancel of its subscription does not change it.
  *
  * An invoice whose payment is `unknown` (a charge whose answer from
  * Stripe was unclear) can be written off once that charge is no longer
@@ -10192,11 +10188,8 @@ export const getIssueCreditNoteUrl = (id: string,) => {
  *   `failed`. A refund with no clear answer from Stripe returns 200
  *   with `unknown`: the customer may already be refunded. Retry either
  *   with `POST /v1/credit-notes/{id}/retry-refund`.
- * - If the invoice's charge is still running, or the invoice is still
- *   a draft, nothing changes and the note stays `draft`. Hardcount
- *   issues it later on its own only when `issue_pending` is true (a
- *   note Hardcount created); otherwise issue it again once the charge
- *   has settled.
+ * - If the invoice's charge is still running, nothing changes and the
+ *   note stays `draft`. Issue it again once the charge has settled.
  * - If the invoice was voided, the draft is voided instead and
  *   returned with `status` `voided`.
  * @summary Issue a draft credit note

@@ -1,9 +1,13 @@
 # ADR-057: Downgrade/removal clawback credit note — created atomically, issued recoverably
 
 **Date:** 2026-06-20
-**Status:** Accepted (amended 2026-11-29)
+**Status:** Deprecated (2026-11-29: a cancel writes no clawback; see the [amendment](#amendment-2026-11-29-no-clawback-is-written)). Accepted 2026-06-20, amended 2026-11-29.
 
 ## Summary
+
+**Not in force since 2026-11-29:** nothing writes a clawback credit note, so
+the drafts with `issue_pending` and `RetryPendingClawbackIssue` are removed.
+It is kept as the record of what was decided.
 
 A downgrade, item removal or quantity decrease against a paid invoice gives unused prepayment back as a clawback credit note. On the atomic path, that note is now created as a `draft` with `issue_pending=true` inside the item-change transaction, so a create failure rolls the item change back. The non-atomic fallback still creates and issues the note inline. The note is issued after commit, and `RetryPendingClawbackIssue` re-issues any pending draft on the scheduler tick. The in_advance mid-period cancel credit uses the same pattern, but only when every funding source is paid; there, a draft-create failure rolls back the whole cancel. If any source is unpaid, the whole cancel credit stays on the older post-commit path. Amended 2026-06-25: ADR-061 made `Issue()` atomic, so a failure partway through issuing is now safe to retry. Amended 2026-11-05: the non-atomic fallback is deleted. It ran only when the handler had no database wired, which production never did, so every clawback note is now created as a draft in the item-change transaction. Amended 2026-11-09: the cancel credit is written before the cancel's final invoice is numbered (ADR-118).
 
@@ -95,3 +99,12 @@ item change writes a clawback. The cancel's relief (the extension of
 2026-06-24, as ADR-118 writes it) keeps the shape decided here: drafts with
 `issue_pending`, created in the change's transaction and issued after it,
 with `RetryPendingClawbackIssue` to issue a draft whose issue failed.
+
+## Amendment 2026-11-29: no clawback is written
+
+The cancel's relief, the last writer of the shape decided here, is removed
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)).
+Nothing drafts a note in another change's transaction to issue it later, so
+`CreateAdjustmentDraftTx`, `issue_pending` and `RetryPendingClawbackIssue`
+are removed. Migration 00256 voids the drafts still waiting to issue at the
+upgrade.

@@ -562,7 +562,7 @@ func TestThresholdVoid_vs_ImmediateCancel_VoidAfterRead(t *testing.T) {
 			})
 			svc := subscription.NewService(r.f.subStore, nil)
 			svc.SetBiller(r.closer.engine)
-			if _, _, err := svc.Cancel(r.at(r.tc), r.f.tenantID, r.f.subID); err != nil {
+			if _, err := svc.Cancel(r.at(r.tc), r.f.tenantID, r.f.subID); err != nil {
 				t.Fatalf("cancel: %v", err)
 			}
 			if v == nil {

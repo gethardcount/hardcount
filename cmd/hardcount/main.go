@@ -214,12 +214,8 @@ func serve() {
 	scheduler.SetIdempotencyCleaner(mw.NewIdempotencyCleaner(db))
 	scheduler.SetLoginThrottleCleaner(server.LoginThrottle)
 	scheduler.SetTaxRetrier(server.InvoiceSvc)
-	// Retry clawback credit-note drafts whose Issue() failed after commit. A
-	// subscription downgrade or item removal writes the draft in the same
-	// transaction as the change, and issues it after the commit. This retry
-	// issues a draft whose first attempt failed. The retry is a follow-up to
-	// ADR-056.
-	scheduler.SetClawbackRetrier(server.CreditNoteSvc)
+	// Make the tax reversal an issued credit note still owes.
+	scheduler.SetCreditNoteTaxReversalRetrier(server.CreditNoteSvc)
 	// Pause resume on the real clock: clear pause_collection on subscriptions
 	// whose resumes_at has passed. It runs after the billing run, and it skips
 	// a subscription that still owes a period close before resumes_at, so the

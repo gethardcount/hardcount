@@ -58,19 +58,15 @@ type SettingsReader interface {
 // It coordinates across domain boundaries (subscription, usage, pricing, invoice)
 // without those domains knowing about each other.
 type Engine struct {
-	subs     SubscriptionReader
-	usage    UsageAggregator
-	pricing  PricingReader
-	invoices InvoiceWriter
-	credits  CreditApplier
-	// #22: settle an UNPAID in_advance prebill at mid-period cancel.
-	invoiceVoider      InvoiceVoider
-	creditNoteAdjuster CreditNoteAdjuster
-	creditHeadroom     CreditHeadroomReader
-	settings           SettingsReader
-	paymentSetups      PaymentReadiness
-	charger            InvoiceCharger
-	profiles           BillingProfileReader
+	subs          SubscriptionReader
+	usage         UsageAggregator
+	pricing       PricingReader
+	invoices      InvoiceWriter
+	credits       CreditApplier
+	settings      SettingsReader
+	paymentSetups PaymentReadiness
+	charger       InvoiceCharger
+	profiles      BillingProfileReader
 	// Issue #1019: the two reads LiveCreditBalance composes (live_balance.go).
 	creditBalances  CreditBalanceReader
 	customerSubs    CustomerSubscriptionLister
@@ -185,24 +181,6 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 	return e.auditLogger.LogInTx(ctx, tx, entry)
 }
 
-// SetInvoiceVoider / SetCreditNoteAdjuster wire the two issuers the cancel's
-// relief writes through (#22, ADR-118): a void when an unpaid
-// invoice's period was not used at all, an adjustment credit note otherwise. Both REQUIRED — boot fails closed if
-// unwired (#442); the old "unwired → leave for dunning" fallback arms are
-// deleted, so a missing issuer can never silently dun a customer for a
-// canceled period again.
-func (e *Engine) SetInvoiceVoider(v InvoiceVoider) {
-	e.invoiceVoider = v
-}
-
-func (e *Engine) SetCreditNoteAdjuster(a CreditNoteAdjuster) {
-	e.creditNoteAdjuster = a
-}
-
-func (e *Engine) SetCreditHeadroomReader(r CreditHeadroomReader) {
-	e.creditHeadroom = r
-}
-
 // NoPaymentMethodNotifier dispatches a customer-facing email when an
 // invoice finalizes for a customer with no PaymentSetup ready. Without
 // this, the customer would never know to add a card and the invoice
@@ -292,54 +270,6 @@ type DunningResolver interface {
 // updated_at with at, the collection's instant the engine passes.
 type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
-}
-
-// InvoiceVoider annuls a finalized, unpaid invoice inside a cancel's
-// transaction: the relief for an in_advance prebill the customer never used any
-// of (#22). VoidUnchangedTx voids on the caller's tx, with its invoice.voided
-// event, and refuses if the invoice changed since the engine read it;
-// AfterVoid runs every void's post-commit legs (stop collection at Stripe,
-// tax reversal, close the dunning run). Implemented by *invoice.Service.
-// Narrow on purpose so billing keeps coordinating through a domain-typed
-// interface, not an invoice import.
-type InvoiceVoider interface {
-	VoidUnchangedTx(ctx context.Context, tx *sql.Tx, tenantID string, snapshot domain.Invoice) (domain.Invoice, error)
-	AfterVoid(ctx context.Context, tenantID string, voided domain.Invoice)
-}
-
-// CreditNoteAdjuster writes the cancel's relief as adjustment credit
-// notes: on a PAID source the note credits the customer's balance, on an UNPAID
-// one it reduces amount_due to the used portion (proportional tax reversed in
-// both). The amount is gross (tax-inclusive). Implemented by
-// *creditnote.Service.
-type CreditNoteAdjuster interface {
-	// CreateAdjustmentDraftTx creates the adjustment credit note as an
-	// issue_pending DRAFT on the caller's coordinator tx (ADR-057), to be issued
-	// post-commit. Used by the atomic cancel-proration-credit path.
-	CreateAdjustmentDraftTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, grossCents int64, reason, description string) (domain.CreditNote, error)
-	// LockInvoicesForDraftsTx takes every listed invoice's credit-note lock
-	// before the first draft, so drafts on several invoices in one tx cannot
-	// deadlock with a concurrent credit note on one of them.
-	LockInvoicesForDraftsTx(ctx context.Context, tx *sql.Tx, tenantID string, invoiceIDs []string) error
-	// Issue issues a previously-created draft credit note (the post-commit relay
-	// of CreateAdjustmentDraftTx). Both already exist on *creditnote.Service.
-	Issue(ctx context.Context, tenantID, id string) (domain.CreditNote, error)
-	// Get reads a credit note. FinishRelief reads a note whose Issue returned
-	// an error: the clawback sweep may have issued it first, or Issue's own
-	// read after its commit failed.
-	Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error)
-}
-
-// CreditHeadroomReader reports how much of an invoice has already been credited
-// (sum of non-voided credit-note totals). OPTIONAL — when wired, the
-// multi-invoice credit fan-out caps each funding invoice's share at its
-// REMAINING creditable headroom (TotalAmountCents - credited) and water-fills
-// the overflow onto invoices that still have room, so a prior credit note can't
-// make a later cancel overrun a single invoice's credit-note cap. Unwired (narrow tests) → headroom defaults to the
-// full invoice total, i.e. the pre-headroom-aware behavior. Implemented by
-// *creditnote.Service.CreditedCents.
-type CreditHeadroomReader interface {
-	CreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
 }
 
 // BillingProfileReader reads customer billing profiles for tax exemption checks.
@@ -488,15 +418,6 @@ type InvoiceWriter interface {
 	// atomically with the change.
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	// FindFundingInvoicesForPeriod returns EVERY non-voided invoice that
-	// prepaid the period (a written-off one counts: billed but unpaid) — the
-	// base invoice AND any plan-change invoice (billing_reason
-	// subscription_update) issued against the same cycle. A cancel's unused
-	// credit is sized off the current base, which can exceed the single base
-	// invoice's total; fanning the credit across the full funding set lets
-	// each piece stay within its own invoice's credit-note cap. ErrNotFound when nothing funded the period (pure
-	// in_arrears) so callers keep their existing no-op behavior.
-	FindFundingInvoicesForPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.Invoice, error)
 	// GetLatestThresholdInvoiceForCycle returns the threshold watermark: the
 	// newest threshold-fired invoice whose billing_period_start falls inside
 	// [periodStart, periodEnd) and that still bills its window — any status
@@ -570,12 +491,11 @@ type InvoiceWriter interface {
 // after the last Set* — so a production boot with a missing collaborator
 // fails closed at startup instead of silently changing money math at 3am
 // (the 2026-07-10 design review found ~10 prod paths whose nil-collaborator
-// arms diverge on money: a nil creditNoteAdjuster skips a tax reversal, a
-// nil creditHeadroom disables the #276-#278 overcharge cap).
+// arms diverge on money).
 //
 // Why boot-time and not construction-time: the engine and its peer services
 // are mutually referential (invoiceSvc needs the engine as tax committer;
-// the engine needs invoiceSvc as invoice voider), so a fully-populated
+// the engine needs the invoice emailer, built on invoiceSvc), so a fully-populated
 // construction-time deps struct is not achievable without restructuring the
 // services — the setters exist BECAUSE of that cycle. Boot-validate is the
 // minimal complete mechanism: same guarantee, no restructuring. Tests that
@@ -1175,9 +1095,7 @@ func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscriptio
 // segment's own length, makes a period's segments add up to the period
 // whatever the change instants (#1274): rounded one by one, two mid-day
 // changes billed 29 or 31 days of a 30-day period, and so did one change at
-// an exact half day or in a period that crosses a DST change. The in-advance
-// proration (daysLeftInPeriod) rounds from the period end instead, so the two
-// can count a day apart for the same change instant in those same cases.
+// an exact half day or in a period that crosses a DST change.
 func emitBaseSegmentLine(seg baseSegment, plan domain.Plan, period domain.CyclePeriod, currency string, lineItems *[]domain.InvoiceLineItem, subtotal *int64) error {
 	segDays := roundDays(seg.end.Sub(period.Start)) - roundDays(seg.start.Sub(period.Start))
 	if segDays <= 0 {
@@ -3074,26 +2992,23 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, nil)
 }
 
-// PlanCancelBill prices a cancel's final invoice and plans its relief, with no
-// transaction open (ADR-139). sub is the row the cancel read; at is the cancel
-// instant, which becomes canceled_at. The plan is priced from sub as canceled
-// at at. It reads the threshold watermark, the lines and their usage, and
-// calls the tax provider: a network call for a Stripe Tax tenant. The relief
-// is planned last, right before the caller opens its transaction, so the room
-// it reads on each funding invoice is as fresh as it can be.
+// PlanCancelBill prices a cancel's final invoice, with no transaction open
+// (ADR-139). sub is the row the cancel read; at is the cancel instant, which
+// becomes canceled_at. The plan is priced from sub as canceled at at. It
+// reads the threshold watermark, the lines and their usage, and calls the
+// tax provider: a network call for a Stripe Tax tenant.
 //
 // It refuses (InvalidState, code unbilled_period) a cancel at or after
 // current_period_end: that period ended unbilled, and no billing run bills a
-// canceled subscription. An error names the step that failed (the final
-// invoice or the relief).
+// canceled subscription.
 //
 // The writer it returns writes the plan on the caller's transaction, after
 // the caller's compare-and-set has proved the period and its own checks have
 // proved the items (see writePlanned). inv is empty when there is nothing to
-// bill. Neither write applies credits: after commit the caller runs
-// afterCommit, then FinishRelief, then FinalizeOnCreateInvoice. afterCommit
-// counts the usage the invoice left unpriced (#981), which a cancel that rolls
-// back and runs again must not count twice (ADR-119).
+// bill. The write applies no credits: after commit the caller runs
+// afterCommit, then FinalizeOnCreateInvoice, which collects the invoice.
+// afterCommit counts the usage the invoice left unpriced (#981), which a
+// cancel that rolls back and runs again must not count twice (ADR-119).
 func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3110,20 +3025,16 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 	if err != nil {
 		return nil, fmt.Errorf("final-on-cancel invoice: %w", err)
 	}
-	relief, err := e.planCancelRelief(ctx, canceled)
-	if err != nil {
-		return nil, fmt.Errorf("cancel proration relief: %w", err)
-	}
-	return func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, domain.Relief, func(), error) {
-		inv, r, err := e.writePlanned(ctx, tx, locked, final, relief)
+	return func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
+		inv, err := e.writePlanned(ctx, tx, locked, final)
 		if err != nil {
-			return domain.Invoice{}, domain.Relief{}, nil, err
+			return domain.Invoice{}, nil, err
 		}
-		return inv, r, func() { unpriced.record(live) }, nil
+		return inv, func() { unpriced.record(live) }, nil
 	}, nil
 }
 
-// writePlanned writes a planned final invoice and relief on tx, the cancel's
+// writePlanned writes a planned final invoice on tx, the cancel's
 // transaction, after its compare-and-set (ADR-139). locked is the row that
 // statement returned. In this order:
 //  1. The threshold watermark, read again on tx and held FOR KEY SHARE. A
@@ -3131,18 +3042,15 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 //     subscription.ErrWatermarkMoved, and nothing is written. A void that
 //     comes after this read waits for the commit, and the window it covered
 //     is forgiven (ADR-066 amendment 2026-10-23).
-//  2. The relief (writeReliefTx). It takes the credit-note lock of each
-//     invoice it credits, then the tenant's number row for each note.
-//  3. The final invoice: its number, the insert, the finalize audit row and
-//     the usage-below-zero row. Its status follows the collection pause of
-//     locked, not of the row the plan read.
+//  2. The final invoice: the tenant's invoice number row, the insert, the
+//     finalize audit row and the usage-below-zero row. Its status follows
+//     the collection pause of locked, not of the row the plan read.
 //
-// The relief comes before the invoice number because every credit-note
-// writer takes an invoice's credit-note lock before the number row. Holding
-// the number row while asking for a credit-note lock deadlocks with a credit
-// note on that invoice (ADR-118 amendment 2026-11-09). Nothing here calls a
-// provider or reads off tx.
-func (e *Engine) writePlanned(ctx context.Context, tx *sql.Tx, locked domain.Subscription, final finalOnCancel, relief reliefPlan) (domain.Invoice, domain.Relief, error) {
+// This is the period close's order (commitPeriodClose): the subscription row,
+// the threshold invoice, then the number row. The cancel takes no credit-note
+// lock, so it never waits for one while holding the number row. Nothing here
+// calls a provider or reads off tx.
+func (e *Engine) writePlanned(ctx context.Context, tx *sql.Tx, locked domain.Subscription, final finalOnCancel) (domain.Invoice, error) {
 	if final.watermarkRead {
 		var current *time.Time
 		wm, err := e.invoices.GetLatestThresholdInvoiceForCycleTx(ctx, tx, locked.TenantID, locked.ID, final.periodStart, final.periodEnd)
@@ -3151,25 +3059,21 @@ func (e *Engine) writePlanned(ctx context.Context, tx *sql.Tx, locked domain.Sub
 			end := wm.BillingPeriodEnd
 			current = &end
 		case !errors.Is(err, errs.ErrNotFound):
-			return domain.Invoice{}, domain.Relief{}, fmt.Errorf("final-on-cancel invoice: re-read threshold watermark: %w", err)
+			return domain.Invoice{}, fmt.Errorf("final-on-cancel invoice: re-read threshold watermark: %w", err)
 		}
 		if !sameInstant(current, final.builtAgainst) {
-			return domain.Invoice{}, domain.Relief{}, subscription.ErrWatermarkMoved
+			return domain.Invoice{}, subscription.ErrWatermarkMoved
 		}
-	}
-	r, err := e.writeReliefTx(ctx, tx, locked, relief)
-	if err != nil {
-		return domain.Invoice{}, domain.Relief{}, fmt.Errorf("cancel proration relief: %w", err)
 	}
 	inv, err := e.writeFinalOnCancel(ctx, tx, locked, final)
 	if err != nil {
-		return domain.Invoice{}, domain.Relief{}, fmt.Errorf("final-on-cancel invoice: %w", err)
+		return domain.Invoice{}, fmt.Errorf("final-on-cancel invoice: %w", err)
 	}
-	return inv, r, nil
+	return inv, nil
 }
 
-// startFinalOnCancelSpan starts the trace span for planning a cancel: its
-// final invoice and its relief (PlanCancelBill).
+// startFinalOnCancelSpan starts the trace span for planning a cancel's final
+// invoice (PlanCancelBill).
 func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscription) (context.Context, trace.Span) {
 	return telemetry.Tracer("billing").Start(ctx, name,
 		trace.WithAttributes(
@@ -3197,9 +3101,8 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	// Build base lines: segment-aware in_arrears billing over the
 	// partial period [periodStart, canceledAt]. in_advance items are
 	// explicitly skipped — their base for the just-canceled period
-	// was already paid at period start (BillOnCreate or prior cycle),
-	// and the unused portion is relieved by the cancel's relief
-	// (planCancelRelief).
+	// was billed at period start (BillOnCreate or prior cycle), and the
+	// cancel keeps it.
 	//
 	// Segment-aware: if the customer changed plan or quantity (or
 	// added/removed an item) between periodStart and canceledAt, each
@@ -3575,371 +3478,6 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		return domain.Invoice{}, fmt.Errorf("usage below zero row (cancel tx): %w", err)
 	}
 	return created, nil
-}
-
-// cancelCreditInputs is the setup for the in_advance cancel-proration
-// credit: the funding-period bounds, the net unused base, and the human
-// description. Computed by prepareCancelCredit and consumed by planRelief.
-type cancelCreditInputs struct {
-	PeriodStart, PeriodEnd, CancelAt time.Time
-	TotalUnused                      int64
-	Desc                             string
-}
-
-// unusedBaseForPeriod is the unused-base arithmetic of a cancel's relief, for
-// a cancel inside the period. Day-based math to
-// avoid int64 overflow — nanosecond math overflows for ~$36+ base fees on
-// a full-month proration. It divides by the period's cycle
-// (domain.CyclePeriod.CycleDays), as the base lines that charged it do.
-func (e *Engine) unusedBaseForPeriod(ctx context.Context, sub domain.Subscription, periodStart, periodEnd, at time.Time, billingLoc *time.Location) (int64, error) {
-	unusedDays := roundDays(periodEnd.Sub(at))
-	if unusedDays <= 0 {
-		return 0, nil
-	}
-	totalUnused := int64(0)
-	for _, it := range sub.Items {
-		plan, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return 0, fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		if plan.BaseBillTiming != domain.BillInAdvance || plan.BaseAmountCents <= 0 {
-			continue
-		}
-		cycleDays := domain.CyclePeriod{
-			Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime,
-			Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
-		}.CycleDays()
-		baseFee, err := baseFeeCents(plan, it.Quantity)
-		if err != nil {
-			return 0, err
-		}
-		unused, err := prorateCents(baseFee, unusedDays, cycleDays)
-		if err != nil {
-			return 0, err
-		}
-		if unused > 0 {
-			if totalUnused, err = addCents(totalUnused, unused); err != nil {
-				return 0, fmt.Errorf("unused base: %w", err)
-			}
-		}
-	}
-	return totalUnused, nil
-}
-
-// cancelReliefDesc formats the customer-facing credit-note / ledger
-// description of a cancel's base-fee refund. Civil-day dates render in the
-// tenant billing timezone (loc), NOT UTC (ADR-077) — a raw UTC render prints
-// the prior calendar day for a positive-offset billing zone.
-func cancelReliefDesc(subCode string, periodStart, periodEnd, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("Cancel proration — unused portion of %s base fee (period %s to %s, canceled %s)",
-		subCode,
-		periodStart.In(loc).Format("2006-01-02"),
-		periodEnd.In(loc).Format("2006-01-02"),
-		at.In(loc).Format("2006-01-02"))
-}
-
-// prepareCancelCredit runs the guards + day-based unused-base math for a
-// mid-period cancel. ok=false means there is nothing to credit (not
-// canceled, a cancel at/after period end, no in_advance items, or zero
-// unused) — both cancel-credit paths no-op. Error only on a malformed sub
-// (canceled with no canceled_at), a tenant-timezone lookup failure, or a
-// plan lookup failure.
-func (e *Engine) prepareCancelCredit(ctx context.Context, sub domain.Subscription) (cancelCreditInputs, bool, error) {
-	if sub.Status != domain.SubscriptionCanceled {
-		return cancelCreditInputs{}, false, nil
-	}
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return cancelCreditInputs{}, false, nil
-	}
-	if sub.CanceledAt == nil {
-		return cancelCreditInputs{}, false, fmt.Errorf("canceled sub has no canceled_at")
-	}
-
-	periodStart := *sub.CurrentBillingPeriodStart
-	periodEnd := *sub.CurrentBillingPeriodEnd
-	cancelAt := *sub.CanceledAt
-
-	// At or after period end there is no unused portion to relieve (and the
-	// final-invoice step has already refused the cancel unless nothing was
-	// owed). A cancel at exactly the period's start is a real case with
-	// nothing consumed (the cancel came in the instant the period opened):
-	// the whole prepaid period is relieved. Only a cancel before the
-	// period's start is refused.
-	if !cancelAt.Before(periodEnd) || cancelAt.Before(periodStart) {
-		return cancelCreditInputs{}, false, nil
-	}
-
-	// One zone for the refund amount and its description.
-	loc, err := e.tenantLocation(ctx, sub.TenantID)
-	if err != nil {
-		return cancelCreditInputs{}, false, err
-	}
-	totalUnused, err := e.unusedBaseForPeriod(ctx, sub, periodStart, periodEnd, cancelAt, loc)
-	if err != nil {
-		return cancelCreditInputs{}, false, err
-	}
-	if totalUnused <= 0 {
-		return cancelCreditInputs{}, false, nil
-	}
-
-	// Civil-day dates on the customer-facing credit-note / ledger description
-	// render in the tenant billing timezone (ADR-077), not UTC — a raw UTC
-	// render prints the prior calendar day for a positive-offset billing zone.
-	desc := cancelReliefDesc(sub.Code, periodStart, periodEnd, cancelAt, loc)
-
-	return cancelCreditInputs{
-		PeriodStart: periodStart,
-		PeriodEnd:   periodEnd,
-		CancelAt:    cancelAt,
-		TotalUnused: totalUnused,
-		Desc:        desc,
-	}, true, nil
-}
-
-// planCancelRelief plans the cancel-proration relief (ADR-057, completed by
-// ADR-118) from sub, the row as the cancel will write it, with no transaction
-// open. writePlanned writes it on the cancel's transaction: every funding
-// share, paid or unpaid, so the relief commits, or rolls back, with the
-// cancel. Any error rolls the cancel back: never a canceled subscription whose
-// relief was lost. The caller runs FinishRelief after commit.
-func (e *Engine) planCancelRelief(ctx context.Context, sub domain.Subscription) (reliefPlan, error) {
-	in, ok, err := e.prepareCancelCredit(ctx, sub)
-	if err != nil {
-		return reliefPlan{}, err // malformed sub or plan lookup failure → roll the cancel back
-	}
-	if !ok {
-		return reliefPlan{}, nil // nothing to credit
-	}
-	return e.planRelief(ctx, sub, in)
-}
-
-// The cancel's relief: the reason its credit notes carry, and the words its
-// log lines and errors begin with.
-const (
-	cancelReliefReason = "subscription_cancellation"
-	cancelReliefWhat   = "cancel proration"
-)
-
-// reliefPlan is a relief as planRelief planned it, with nothing written:
-// the invoices to void, each as it was read, and the credit-note share of
-// each invoice to credit. The zero value relieves nothing.
-type reliefPlan struct {
-	desc       string
-	voids      []domain.Invoice
-	shares     []domain.CreditShare
-	uncredited int64
-}
-
-// planRelief is the read half of a cancel's relief: funding lookup → which
-// invoices to void → allocation of the rest. It reads off any transaction
-// and writes nothing; writeReliefTx writes the plan.
-//
-// Every share is written, paid or unpaid (ADR-118). Until then an UNPAID
-// funding source sent the whole relief to a post-commit path whose failure was
-// only logged — the cancel stood and the customer's relief was lost, with no
-// retry. Any error now rolls the change back; callers retry (dunning and the
-// scheduled-cancel scan do it on their own).
-//
-// What the plan read is proved under the locks writeReliefTx takes: a void
-// requires the invoice unchanged (VoidUnchangedTx), and each draft re-checks
-// its invoice's room under that invoice's credit-note lock
-// (CreateAdjustmentDraftTx). A payment, a void or a credit note that lands
-// after the plan therefore rolls the change back (invoice_changed, a cap
-// refusal) and it is retried, or the note fits the room left.
-func (e *Engine) planRelief(ctx context.Context, sub domain.Subscription, in cancelCreditInputs) (reliefPlan, error) {
-	p := reliefPlan{desc: in.Desc}
-	sources, err := e.invoices.FindFundingInvoicesForPeriod(ctx, sub.TenantID, sub.ID, in.PeriodStart, in.PeriodEnd)
-	if errors.Is(err, errs.ErrNotFound) {
-		// No in_advance invoice funded this period — nothing to relieve.
-		slog.InfoContext(ctx, cancelReliefWhat+": no in_advance invoice for period; no relief to apply",
-			"subscription_id", sub.ID, "customer_id", sub.CustomerID, "period_start", in.PeriodStart)
-		return reliefPlan{}, nil
-	}
-	if err != nil {
-		return reliefPlan{}, fmt.Errorf("%s: look up funding invoices: %w", cancelReliefWhat, err)
-	}
-
-	// An unpaid source whose whole window is unused (zero used days at the
-	// relief math's day granularity — the change lands on its period start's
-	// day), with nothing paid and no charge in flight, is
-	// voided outright: the void relieves its full total — its amount due AND
-	// the customer credits applied to it, which it hands back. It leaves the
-	// allocation, so its share cannot also spill onto a paid source as balance
-	// credit (that was a double relief whenever credits had been applied).
-	//
-	// Only an invoice that is nothing but that prepaid base is voided. An
-	// in_advance renewal invoice also carries the period that just ended
-	// (its usage, any in_arrears base); voiding it would unbill that period,
-	// and nothing bills it again once the subscription is canceled. Such an
-	// invoice takes the partly-used path below, which relieves the base share
-	// and leaves the rest due.
-	var allocate []domain.Invoice
-	totalUnused := in.TotalUnused
-	for _, src := range sources {
-		voidable := src.PaymentStatus != domain.PaymentSucceeded && src.AmountPaidCents == 0 &&
-			roundDays(in.CancelAt.Sub(src.BillingPeriodStart)) <= 0 &&
-			!domain.PaymentBlocksAction(src, domain.ActionVoid).Blocked
-		if voidable {
-			voidable, err = e.onlyPrepaidBase(ctx, sub.TenantID, src, in.PeriodStart)
-			if err != nil {
-				return reliefPlan{}, fmt.Errorf("%s: read lines of %s: %w", cancelReliefWhat, src.ID, err)
-			}
-		}
-		if voidable {
-			p.voids = append(p.voids, src)
-			totalUnused = max(0, totalUnused-src.PricedCents())
-			continue
-		}
-		allocate = append(allocate, src)
-	}
-	if len(allocate) == 0 || totalUnused <= 0 {
-		return p, nil
-	}
-
-	// One crediting rule (ADR-118, amended 2026-10-22): the newest charging
-	// invoice first, each capped at its room. The headroom read MUST stay off
-	// the change's tx: it counts drafts, so an on-tx read would let this
-	// change's own drafts shrink their room. CreateAdjustmentDraftTx re-checks
-	// the cap under the invoice lock.
-	credited := make(map[string]int64, len(allocate))
-	for _, src := range allocate {
-		c, cerr := e.creditHeadroom.CreditedCents(ctx, sub.TenantID, src.ID)
-		if cerr != nil {
-			return reliefPlan{}, fmt.Errorf("%s: read creditable headroom for %s: %w", cancelReliefWhat, src.ID, cerr)
-		}
-		credited[src.ID] = c
-	}
-	shares, unplaced := domain.AllocateUnusedCredit(allocate, credited, totalUnused)
-	// What did not fit is not owed (every invoice is credited up to its total,
-	// or relieved of all it asks for); the change records it.
-	p.uncredited = unplaced
-	// A draft whose tax is not settled has no final total to size its note
-	// against: refuse, so the change is retried once the tax retry resolves it
-	// (normally minutes) rather than relieving a wrong amount.
-	if src, pending := domain.TaxPendingShare(allocate, shares); pending {
-		return reliefPlan{}, errs.InvalidState(fmt.Sprintf(
-			"%s: funding invoice %s is a draft whose tax is still %s; retry once it is calculated", cancelReliefWhat, src.ID, src.TaxStatus)).
-			WithCode("funding_invoice_tax_pending")
-	}
-	p.shares = shares
-	return p, nil
-}
-
-// writeReliefTx is the write half of a relief: it writes p on tx, the
-// change's transaction, in this order, and reads nothing off tx:
-//  1. Void each invoice p voids. VoidUnchangedTx locks its row and refuses
-//     (invoice_changed) when it is no longer the invoice planRelief read.
-//  2. Take the credit-note lock of every invoice p credits, in one call,
-//     before the first draft numbers a note.
-//  3. Write one issue_pending credit-note draft per share.
-//
-// Any error rolls the change back.
-func (e *Engine) writeReliefTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, p reliefPlan) (domain.Relief, error) {
-	r := domain.Relief{UncreditedCents: p.uncredited}
-	for _, src := range p.voids {
-		voided, err := e.invoiceVoider.VoidUnchangedTx(ctx, tx, sub.TenantID, src)
-		if err != nil {
-			return domain.Relief{}, fmt.Errorf("%s: void fully-unused %s: %w", cancelReliefWhat, src.ID, err)
-		}
-		r.Voided = append(r.Voided, voided)
-	}
-	if len(p.shares) == 0 {
-		return r, nil
-	}
-
-	shareIDs := make([]string, 0, len(p.shares))
-	for _, sh := range p.shares {
-		shareIDs = append(shareIDs, sh.InvoiceID)
-	}
-	if err := e.creditNoteAdjuster.LockInvoicesForDraftsTx(ctx, tx, sub.TenantID, shareIDs); err != nil {
-		return domain.Relief{}, fmt.Errorf("%s: lock funding invoices: %w", cancelReliefWhat, err)
-	}
-	for _, sh := range p.shares {
-		// A credit-note cap rejection here (a concurrent operator credit note
-		// shrank the source's headroom after planRelief read it) rolls the
-		// change back too; the retry re-reads the smaller headroom. A draft or
-		// in-flight source gets its note too: Issue holds it until the invoice
-		// is finalized or the charge settles (and voids it if the source is
-		// voided instead).
-		cn, err := e.creditNoteAdjuster.CreateAdjustmentDraftTx(ctx, tx, sub.TenantID, sh.InvoiceID, sh.GrossCents, cancelReliefReason, p.desc)
-		if err != nil {
-			return domain.Relief{}, fmt.Errorf("%s: credit-note draft on %s: %w", cancelReliefWhat, sh.InvoiceID, err)
-		}
-		r.DraftIDs = append(r.DraftIDs, cn.ID)
-		if sh.ToBalance {
-			if r.CreditedCents, err = addCents(r.CreditedCents, sh.GrossCents); err != nil {
-				return domain.Relief{}, fmt.Errorf("%s: credited total: %w", cancelReliefWhat, err)
-			}
-		}
-	}
-	return r, nil
-}
-
-// onlyPrepaidBase reports whether every line of the invoice is base fee for
-// the period starting at periodStart, or for a later slice of it. An invoice
-// with no lines is not one.
-//
-// A plan-change invoice (billing_reason subscription_update) has base-fee
-// lines with no period of their own; its header's period, which starts at the
-// change, says which slice they cover. So a line with no period counts only
-// on such an invoice whose change falls at or after periodStart.
-func (e *Engine) onlyPrepaidBase(ctx context.Context, tenantID string, src domain.Invoice, periodStart time.Time) (bool, error) {
-	lines, err := e.invoices.ListLineItems(ctx, tenantID, src.ID)
-	if err != nil {
-		return false, err
-	}
-	proration := src.BillingReason == domain.BillingReasonSubscriptionUpdate &&
-		!src.BillingPeriodStart.Before(periodStart)
-	for _, li := range lines {
-		if li.LineType != domain.LineTypeBaseFee {
-			return false, nil
-		}
-		if li.BillingPeriodStart == nil {
-			if !proration {
-				return false, nil
-			}
-			continue
-		}
-		if li.BillingPeriodStart.Before(periodStart) {
-			return false, nil
-		}
-	}
-	return len(lines) > 0, nil
-}
-
-// FinishRelief runs a committed Relief's post-commit legs: issue the
-// credit-note drafts (Stripe tax reversal + customer-balance grant, or the
-// amount_due reduction) and each void's AfterVoid, the same legs an operator
-// void runs (stop collection at Stripe, tax reversal, close the dunning run).
-// Each void's invoice.voided already committed with the relief's
-// transaction. Every leg runs whatever another one did.
-//
-// It returns, joined, the error of each draft whose Issue call returned one
-// and that is not issued when read back: the clawback sweep may have issued
-// it first, or Issue's own read after its commit failed, and either is a
-// success. Issue returns an error only when the note was not issued; its
-// legs after the commit (the refund, the tax reversal) log and are recovered
-// by their own sweeps. A draft that Issue holds (its source invoice is a
-// draft, or its payment is in flight) is not an error and is not reported.
-// A note that was not issued has reduced nothing yet, so the caller must not
-// collect the change's invoice now (subscription's finishReliefThenCollect).
-// It does not log; the caller does, once. The voids' legs return nothing.
-func (e *Engine) FinishRelief(ctx context.Context, sub domain.Subscription, r domain.Relief) error {
-	var issueErrs []error
-	for _, id := range r.DraftIDs {
-		_, err := e.creditNoteAdjuster.Issue(ctx, sub.TenantID, id)
-		if err == nil {
-			continue
-		}
-		if cn, gerr := e.creditNoteAdjuster.Get(ctx, sub.TenantID, id); gerr == nil && cn.Status == domain.CreditNoteIssued {
-			continue
-		}
-		issueErrs = append(issueErrs, fmt.Errorf("issue relief credit note %s: %w", id, err))
-	}
-	for _, inv := range r.Voided {
-		e.invoiceVoider.AfterVoid(ctx, sub.TenantID, inv)
-	}
-	return errors.Join(issueErrs...)
 }
 
 // RetryPendingCharges visits every invoice queued for auto-charge, once per

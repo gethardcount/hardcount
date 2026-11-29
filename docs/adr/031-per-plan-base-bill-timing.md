@@ -1,6 +1,6 @@
 # ADR-031: Per-plan base bill_timing (in_advance vs in_arrears)
 
-**Status:** Accepted (amended 2026-06-01); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (`base_bill_timing` has no default above a base of 0; `in_advance` at a base of 0 is refused), built in PR-4 (#1386)
+**Status:** Accepted (amended 2026-06-01; amended 2026-11-29: a cancel keeps the fee billed in advance); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (`base_bill_timing` has no default above a base of 0; `in_advance` at a base of 0 is refused), built in PR-4 (#1386)
 **Date:** 2026-05-14
 **Related**: ADR-028 (period loop), `project_billing_timing_model.md`, `feedback_stripe_parity_framing.md`
 
@@ -8,7 +8,7 @@
 
 ## Summary
 
-Each plan has a `base_bill_timing`: `in_arrears` (the default) bills the base fee at the end of each period, and `in_advance` bills it at the start, with a first invoice when the subscription is created. Usage always bills in arrears, because its quantity is unknown until the period ends. On a mid-period cancel of an `in_advance` plan, the unused base of a paid invoice is credited back. Amended 2026-06-01: an unpaid prebilled invoice is voided when no time was used, or else reduced to the used part with a credit note. Status: active, amended; [ADR-048](048-credit-clawback-tax-reversal.md) and [ADR-118](118-cancel-and-swap-relief-in-the-change-transaction.md) later changed how this relief is written.
+Each plan has a `base_bill_timing`: `in_arrears` (the default) bills the base fee at the end of each period, and `in_advance` bills it at the start, with a first invoice when the subscription is created. Usage always bills in arrears, because its quantity is unknown until the period ends. On a mid-period cancel of an `in_advance` plan, the unused base of a paid invoice is credited back. Amended 2026-06-01: an unpaid prebilled invoice is voided when no time was used, or else reduced to the used part with a credit note. Status: active, amended; [ADR-048](048-credit-clawback-tax-reversal.md) and [ADR-118](118-cancel-and-swap-relief-in-the-change-transaction.md) later changed how this relief is written. Amended 2026-11-29: a cancel keeps the fee billed in advance, paid or not, and credits nothing; the relief is removed.
 
 ## Context
 
@@ -93,3 +93,12 @@ This ADR's "Negative" list flagged "dunning interaction when the in_advance invo
 **Dunning posture:** the consumed-portion residual stays collectible (it is legitimately owed); dunning's existing terminal `mark_uncollectible` covers the eventual-give-up case. Not paused on cancel.
 
 **Scope held for v1** (per pre-launch scoping): hardcoded default, no `Skip/Reduce/Void/Refund` tenant setting (Chargebee/Lago expose one — revisit on a named DP request). Idempotency relies on `CancelAtomic` refusing to re-cancel an already-canceled sub, so `BillOnCancel` runs once. No new webhook event types; `invoice.voided` / credit-note events from the underlying services cover it. Wiring: `engine.SetInvoiceVoider` / `engine.SetCreditNoteAdjuster` (narrow domain-typed interfaces, mirroring `SetCreditGranter`).
+
+## Amendment 2026-11-29: a cancel keeps the fee billed in advance
+
+The relief this record and its amendment of 2026-06-01 describe is removed
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)).
+A cancel keeps a base fee billed in advance, paid or not, and bills only
+what was used and not yet billed. A cancel that finds an ended period not
+billed yet bills it first, as the billing run would: the fee in advance
+for the period the cancel lands in is billed and kept.

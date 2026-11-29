@@ -137,12 +137,6 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		SQL:    `SELECT id, tenant_id, credit_note_number, status, total_cents, refund_amount_cents, credit_amount_cents, out_of_band_amount_cents, commit_retired_cents FROM credit_notes WHERE refund_amount_cents < 0 OR credit_amount_cents < 0 OR out_of_band_amount_cents < 0 OR (refund_amount_cents + credit_amount_cents + out_of_band_amount_cents) NOT IN (0, total_cents);`,
 	},
 	{
-		Name:   "cn_issue_pending_cleared_on_transition",
-		Domain: "credit-notes",
-		Why:    "issue_pending must clear in the same statement as the status transition (the #740 class)",
-		SQL:    `SELECT id, tenant_id, credit_note_number, status, issue_pending, issued_at, voided_at FROM credit_notes WHERE issue_pending AND status <> 'draft' AND recorded_at IS NOT NULL;`,
-	},
-	{
 		Name:   "cn_status_timestamp_coherence",
 		Domain: "credit-notes",
 		Why:    "issued=>issued_at, voided=>voided_at on credit notes",
@@ -289,16 +283,6 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Domain: "customers",
 		Why:    "customers.cost_dashboard_token_hash must hold a SHA-256 blind index, never the credential itself; an hc_pcd_-prefixed value means some writer stored the raw public-dashboard token and a DB read yields a replayable URL (migration 0172)",
 		SQL:    `SELECT id, tenant_id, livemode, external_id, cost_dashboard_token_hash, updated_at FROM customers WHERE cost_dashboard_token_hash IS NOT NULL AND (cost_dashboard_token_hash LIKE 'hc_%' OR length(cost_dashboard_token_hash) <> 64)`,
-	},
-	{
-		Name:   "cn_deferred_draft_stale",
-		Domain: "credit-notes",
-		Why:    "an issue_pending draft waiting on an in-flight charge should resolve in minutes (ADR-059); one waiting days means the charge wedged and the relief is silently unissued",
-		SQL: `SELECT id, tenant_id, credit_note_number, invoice_id, status, created_at
-		FROM credit_notes
-		WHERE issue_pending = true
-		  AND status = 'draft'
-		  AND created_at < now() - interval '7 days'`,
 	},
 	{
 		Name:   "invoice_tax_calculated_never_committed",

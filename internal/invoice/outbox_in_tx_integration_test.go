@@ -195,13 +195,18 @@ func TestCreateWithLineItemsTx_FinalizedInvoiceQueuesItsEventInTheSameTx(t *test
 	}
 }
 
-// endAfterCommit is a held-relief issuer that issues nothing. Its post-commit
-// step, the first that runs after the finalize commits, ends the caller's
-// context.
+// endAfterCommit is a tax committer that commits nothing. Its CommitTax, the
+// first step that runs after the finalize commits for a draft whose tax
+// calculation is not committed yet, ends the caller's context.
 type endAfterCommit struct{ end context.CancelFunc }
 
-func (r endAfterCommit) IssueHeldReliefTx(context.Context, *sql.Tx, string, domain.Invoice) (func(context.Context), error) {
-	return func(context.Context) { r.end() }, nil
+func (endAfterCommit) CheckTaxCalculationUsable(context.Context, string, string, string) error {
+	return nil
+}
+
+func (r endAfterCommit) CommitTax(context.Context, string, string, string) error {
+	r.end()
+	return nil
 }
 
 // TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued: finalizing a
@@ -228,14 +233,18 @@ func TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) 
 			draft := seedInvoice(t, db, base, tenantID, domain.Invoice{
 				InvoiceNumber: tc.num, Status: domain.InvoiceDraft, BillingReason: tc.reason,
 				SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+				TaxFacts: domain.TaxFacts{TaxCalculationID: "taxcalc_" + tc.num},
 			})
 			ctx, cancel := context.WithCancel(base)
 			defer cancel()
-			svc.SetHeldReliefIssuer(endAfterCommit{end: cancel})
+			svc.SetTaxCommitter(endAfterCommit{end: cancel})
 
 			returned, err := svc.Finalize(ctx, tenantID, draft.ID)
 			if err != nil {
 				t.Fatalf("finalize: %v", err)
+			}
+			if ctx.Err() == nil {
+				t.Fatal("the caller's context did not end after the commit: the tax commit step never ran")
 			}
 			data := oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceFinalized, draft.ID, nil)
 			inv, _ := data[domain.WebhookResourceInvoice].(map[string]any)
@@ -284,26 +293,20 @@ func TestFinalize_InvoiceFinalizedIsSentOnce(t *testing.T) {
 	}
 }
 
-// coveringRelief is a held-relief issuer whose note covers the whole draft.
-// On the finalize transaction it makes the writes a relief note makes to the
-// invoice (ApplyCreditNoteTx, then SettleZeroDueTx), so the invoice is paid
-// before the finalize commits. With fail set, it fails after those writes.
-type coveringRelief struct {
-	store *invoice.PostgresStore
-	fail  bool
+// failingFinalizeAudit is an audit logger whose in-tx write writes the real
+// audit row on the caller's transaction, then fails: the finalize hook's own
+// write is made before its error.
+type failingFinalizeAudit struct{ real *audit.Logger }
+
+func (a failingFinalizeAudit) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
+	return a.real.Log(ctx, tenantID, action, resourceType, resourceID, resourceLabel, metadata)
 }
 
-func (r coveringRelief) IssueHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (func(context.Context), error) {
-	if _, err := r.store.ApplyCreditNoteTx(ctx, tx, tenantID, inv.ID, inv.AmountDueCents, 0); err != nil {
-		return nil, err
+func (a failingFinalizeAudit) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+	if err := a.real.LogInTx(ctx, tx, e); err != nil {
+		return err
 	}
-	if _, settled, err := r.store.SettleZeroDueTx(ctx, tx, tenantID, inv.ID, time.Now().UTC()); err != nil || !settled {
-		return nil, fmt.Errorf("settle the covered invoice: settled %v, error %v", settled, err)
-	}
-	if r.fail {
-		return nil, errors.New("the relief note could not be issued")
-	}
-	return nil, nil
+	return errors.New("the finalize audit row could not be written")
 }
 
 // finalizeDrafts are the two kinds of draft a finalize takes out of draft:
@@ -317,53 +320,17 @@ var finalizeDrafts = []struct {
 	{"subscription draft", domain.BillingReasonSubscriptionCycle},
 }
 
-// TestFinalize_HeldReliefPaysTheDraft_InvoiceFinalizedIsStillQueued: a held
-// relief note that covers the draft marks it paid inside the finalize
-// transaction. The invoice was finalized first, so that transaction queues
-// one invoice.finalized beside the one invoice.paid, and invoice.finalized
-// is the row the transaction committed.
-func TestFinalize_HeldReliefPaysTheDraft_InvoiceFinalizedIsStillQueued(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Finalize Relief Pays")
-	store, svc := eventsWired(db)
-	svc.SetHeldReliefIssuer(coveringRelief{store: store})
-
-	for i, tc := range finalizeDrafts {
-		t.Run(tc.name, func(t *testing.T) {
-			draft := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-				InvoiceNumber: fmt.Sprintf("HC-OHR-%d", i), Status: domain.InvoiceDraft, BillingReason: tc.reason,
-				SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-			})
-			if _, err := svc.Finalize(ctx, tenantID, draft.ID); err != nil {
-				t.Fatalf("finalize: %v", err)
-			}
-			row, err := store.Get(ctx, tenantID, draft.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if row.Status != domain.InvoicePaid {
-				t.Fatalf("status = %s, want paid: the relief covers the draft", row.Status)
-			}
-			oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceFinalized, draft.ID, nil)
-			if got := queuedEvents(t, db, tenantID, domain.EventInvoicePaid, draft.ID); len(got) != 1 {
-				t.Errorf("%d invoice.paid rows, want 1", len(got))
-			}
-		})
-	}
-}
-
 // TestFinalize_HookFails_NothingIsQueued: a finalize hook error rolls the
-// whole finalize back, the hook's own writes included. The invoice stays a
-// draft with no hosted-page token, and no event about it is queued: no
-// invoice.finalized, and no invoice.paid from the relief that paid it before
-// failing.
+// whole finalize back, the hook's own writes included. The hook writes the
+// finalize audit row and then fails. The invoice stays a draft with no
+// hosted-page token, no event about it is queued (no invoice.finalized), and
+// the audit row the hook wrote before failing is gone too.
 func TestFinalize_HookFails_NothingIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Finalize Hook Fails")
 	store, svc := eventsWired(db)
-	svc.SetHeldReliefIssuer(coveringRelief{store: store, fail: true})
+	svc.SetAuditLogger(failingFinalizeAudit{real: audit.NewLogger(db)})
 
 	for i, tc := range finalizeDrafts {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,8 +351,26 @@ func TestFinalize_HookFails_NothingIsQueued(t *testing.T) {
 			if n := outboxRowsAbout(t, db, tenantID, draft.ID); n != 0 {
 				t.Errorf("%d webhook_outbox rows about the invoice, want 0: the finalize rolled back", n)
 			}
+			if n := auditRowsAbout(t, db, tenantID, draft.ID); n != 0 {
+				t.Errorf("%d audit_log rows about the invoice, want 0: the hook's own write rolled back with the finalize", n)
+			}
 		})
 	}
+}
+
+// auditRowsAbout counts the audit_log rows about the invoice, read under the
+// tenant's row-level security.
+func auditRowsAbout(t *testing.T, db *postgres.DB, tenantID, invoiceID string) int {
+	t.Helper()
+	ctx := postgres.WithLivemode(context.Background(), false)
+	var n int
+	if err := db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM audit_log WHERE resource_type = 'invoice' AND resource_id = $1`, invoiceID).Scan(&n)
+	}); err != nil {
+		t.Fatalf("count audit rows: %v", err)
+	}
+	return n
 }
 
 // outboxRowsAbout counts the webhook_outbox rows of any event type whose data
@@ -565,44 +550,6 @@ func TestVoid_ProcessStopsAfterCommit_InvoiceVoidedIsQueued(t *testing.T) {
 	}
 }
 
-// TestVoidUnchangedTx_EventCommitsWithTheCallerTx: the relief void of a
-// cancel or plan swap runs on the caller's transaction, and so does its
-// invoice.voided. The caller rolling back removes the event with the void;
-// the caller committing saves both, before anything runs after the commit.
-func TestVoidUnchangedTx_EventCommitsWithTheCallerTx(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Relief Void")
-	store, svc := eventsWired(db)
-	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-		InvoiceNumber: "HC-ORV-1", Status: domain.InvoiceFinalized,
-		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-	})
-	voidOnCallerTx := func(commit bool) {
-		t.Helper()
-		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		if _, err := svc.VoidUnchangedTx(ctx, tx, tenantID, inv); err != nil {
-			t.Fatalf("void on the caller's tx: %v", err)
-		}
-		if commit {
-			if err := tx.Commit(); err != nil {
-				t.Fatalf("commit: %v", err)
-			}
-		}
-	}
-
-	voidOnCallerTx(false)
-	if got := queuedEvents(t, db, tenantID, domain.EventInvoiceVoided, inv.ID); len(got) != 0 {
-		t.Errorf("%d invoice.voided rows after the caller rolled back, want 0", len(got))
-	}
-	voidOnCallerTx(true)
-	oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceVoided, inv.ID, nil)
-}
-
 // crashingAudit is an audit logger whose post-commit Log panics: the process
 // dies at the first step after a write-off commits.
 type crashingAudit struct{ invoice.AuditLogger }
@@ -696,23 +643,20 @@ func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T)
 	}
 }
 
-// writeOffMidway is a credit-note reader that, when the offline payment asks
-// it, writes the invoice off: a write-off committed after the payment read
-// the invoice and before it locked the row.
+// writeOffMidway is the invoice store with a write-off committed when the
+// offline payment asks it to lock the row: after the payment read the invoice
+// and before it locked the row.
 type writeOffMidway struct {
-	store    *invoice.PostgresStore
+	*invoice.PostgresStore
+	writeOff *invoice.PostgresStore
 	tenantID string
 }
 
-func (w writeOffMidway) IssuedCreditedCents(context.Context, string, string) (int64, error) {
-	return 0, nil
-}
-
-func (w writeOffMidway) UnreliefedClawbackCents(ctx context.Context, _, invoiceID string) (int64, error) {
-	if _, err := w.store.UpdateStatusWithReversalPrior(ctx, w.tenantID, invoiceID, domain.InvoiceUncollectible, nil); err != nil {
-		return 0, err
+func (w writeOffMidway) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+	if _, err := w.writeOff.UpdateStatusWithReversalPrior(ctx, w.tenantID, id, domain.InvoiceUncollectible, nil); err != nil {
+		return domain.Invoice{}, err
 	}
-	return 0, nil
+	return w.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check)
 }
 
 // TestRecordOfflinePayment_RecoveredFromIsTheStatusUnderTheLock: recovered_from
@@ -723,12 +667,13 @@ func TestRecordOfflinePayment_RecoveredFromIsTheStatusUnderTheLock(t *testing.T)
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Race")
-	store, svc := eventsWired(db)
+	store, _ := eventsWired(db)
 	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
 		InvoiceNumber: "HC-OOR-1", Status: domain.InvoiceFinalized,
 		SubtotalCents: 3000, TotalAmountCents: 3000, AmountDueCents: 3000,
 	})
-	svc.SetCreditNoteTotaler(writeOffMidway{store: invoice.NewPostgresStore(db), tenantID: tenantID})
+	svc := invoice.NewService(writeOffMidway{PostgresStore: store, writeOff: invoice.NewPostgresStore(db), tenantID: tenantID},
+		nil, tenant.NewSettingsStore(db))
 
 	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, ""); err != nil {
 		t.Fatalf("record offline payment: %v", err)

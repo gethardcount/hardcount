@@ -64,7 +64,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		{"aud_below_zero", "subscription.net_negative_usage", "system", "", map[string]any{
 			"meters": []any{map[string]any{"meter_id": "mtr_1", "event_name": "api_calls", "meter_name": "API calls", "quantity": "-120"}}}},
 		{"aud_canceled", domain.AuditActionCancel, "system", "", map[string]any{
-			"canceled_by": "schedule", "prorated_credit_cents": float64(1200), "currency": "USD"}},
+			"canceled_by": "schedule"}},
 		{"aud_item_added", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
 			"action": "item_added", "plan_id": "plan_b", "quantity": float64(3), "proration_type": "invoice",
 			"proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_gone"}},
@@ -133,7 +133,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		"aud_below_zero": {title: "Usage below zero billed as zero", status: "warning", detail: "API calls -120",
 			problem: "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
 			actor:   "automatic/"},
-		"aud_canceled":       {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation · Prorated credit $12.00", actor: "automatic/"},
+		"aud_canceled":       {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation", actor: "automatic/"},
 		"aud_item_added":     {title: "Item added", status: "neutral", actor: "person/alice@example.com"},
 		"aud_unknown":        {title: "Subscription changed", status: "neutral", actor: "automatic/"},
 		"aud_cancel_cleared": {title: "Scheduled cancellation cleared", status: "neutral", actor: "person/alice@example.com"},

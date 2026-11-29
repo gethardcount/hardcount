@@ -158,7 +158,6 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `funding_invoice_tax_pending` | A cancel, which credits unused time, while the invoice that billed that time is a draft whose tax is not worked out yet | Try again later |
 | `item_changed` | The subscription's items changed while the request ran | Read it again, then retry |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
@@ -174,7 +173,7 @@ first:
 | `invoice_not_collectible` | You asked to resend a payment link for an invoice that is not unpaid or written off | Do not retry |
 | `invoice_not_sendable` | You asked to email a draft or voided invoice | Finalize it first, or do not send it |
 | `no_email_on_file` | You asked to resend a payment link to a customer with no email | Add an email to the customer |
-| `invoice_changed`, `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
+| `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
 | `invoice_not_manual` | You tried to add a line to a draft invoice that billing made for a subscription. That invoice keeps the lines and tax that billing gave it. | Bill the charge on its own one-off invoice |
 | `credit_note_exceeds_invoice`, `invoice_not_open_receivable` | A credit note no longer fits the invoice, which changed while the request ran | Read the invoice, then retry with the right amount |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |

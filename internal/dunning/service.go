@@ -1215,10 +1215,6 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	// and it matches Stripe's causality (there the subscription setting is
 	// what marks the invoice uncollectible).
 	//
-	// The action runs as the hold's owner: a cancel can void this very
-	// invoice (a wholly unused prebill, ADR-118), and that void refuses while
-	// a hold is set unless the caller owns it.
-	subCtx := domain.WithChargeHoldOwner(ctx, run.InvoiceID, hold)
 	// invoiceSettled: the pause found the invoice no longer owed, so a
 	// payment (or a void) committed after the late re-check above.
 	invoiceSettled := false
@@ -1231,7 +1227,7 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 				"run_id", run.ID, "invoice_id", run.InvoiceID)
 		} else {
 			subApplied, subFailed, subSettled, subWait := s.applySubscriptionAction(
-				subCtx, tenantID, policy.FinalSubscriptionAction, inv.SubscriptionID, run.InvoiceID)
+				ctx, tenantID, policy.FinalSubscriptionAction, inv.SubscriptionID, run.InvoiceID)
 			if subFailed {
 				actionFailed = true
 			}
@@ -1295,25 +1291,6 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	// `inv` is the zero value when unread, whose Status is not
 	// `uncollectible`, so the skip-if-done check simply does not fire and the
 	// write-off is attempted — the pre-ADR-112 behaviour.
-	// The cancel can change the invoice: its relief is written in the cancel's
-	// transaction (ADR-118), and an invoice whose period was wholly unused is
-	// voided there. That void resolves this run itself (invoice AfterVoid),
-	// so with no invoice action the escalation below finds the run resolved
-	// and writes nothing. With one, re-read the invoice before the
-	// write-off: a voided invoice resolves the run here (a no-op CAS when
-	// the void already did) instead of failing MarkUncollectible.
-	if !actionFailed && outcome.SubscriptionCanceled && invRead && policy.FinalInvoiceAction != domain.InvActionNone {
-		fresh, err := s.invoiceGet.Get(ctx, tenantID, run.InvoiceID)
-		if err != nil {
-			slog.Warn("failed to re-read invoice after the dunning cancel", "invoice_id", run.InvoiceID, "error", err)
-			actionFailed = true
-		} else if fresh.Status == domain.InvoiceVoided {
-			_, rerr := s.resolveListedRun(ctx, tenantID, run, domain.ResolutionInvoiceVoided, "invoice_voided", nil)
-			return rerr
-		} else {
-			inv = fresh
-		}
-	}
 	if !actionFailed {
 		// When dunning writes the invoice off itself, the escalation commits
 		// in the write-off's transaction (ADR-112 amendment 2026-11-09). Two

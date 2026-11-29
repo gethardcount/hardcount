@@ -172,9 +172,9 @@ func inFlightMessage(action InvoiceAction) string {
 // record it would only make the books wrong as well, on top of a payment
 // that exists either way.
 //
-// Recording the payment can still call for a warning. Both conditions below
-// mean the recorded payment does not reconcile with what the tenant has told
-// the tax authority, or with what was already billed elsewhere. Nothing
+// Recording the payment can still call for a warning. The condition below
+// means the recorded payment does not reconcile with what the tenant has told
+// the tax authority. Nothing
 // downstream will notice: MarkPaid sets status to 'paid', which takes the
 // invoice out of the tax-reversal sweep's own predicate
 // (status IN ('voided','uncollectible')). The mismatch becomes permanently
@@ -182,7 +182,7 @@ func inFlightMessage(action InvoiceAction) string {
 // acting, on the invoice, not in a log line an engineer reads later.
 //
 // It returns nil when there is nothing to say, which is almost always.
-func RecoveryWarnsOnOfflinePayment(inv Invoice, unreliefedClawbackCents int64) *PaymentBlock {
+func RecoveryWarnsOnOfflinePayment(inv Invoice) *PaymentBlock {
 	if inv.Status != InvoiceUncollectible {
 		return nil
 	}
@@ -202,17 +202,5 @@ func RecoveryWarnsOnOfflinePayment(inv Invoice, unreliefedClawbackCents int64) *
 	// No threshold case. A written-off threshold invoice keeps its window
 	// billed (ADR-066 amendment 2026-10-23). No later invoice bills that
 	// usage again, so a payment on it settles the window once.
-	if unreliefedClawbackCents > 0 {
-		return &PaymentBlock{
-			Code: "relief_not_reissued",
-			// The message is phrased for the moment it is read. By the time an
-			// operator records a wire, the customer has already sent whatever
-			// they were invoiced. So the over-collection has happened and
-			// cannot be prevented here. What can still be acted on is the debt
-			// it creates in the other direction. That is why the sentence ends
-			// on issuing the credit, not on stopping the payment.
-			Message: "This invoice is owed a credit that was never applied, so the amount shown is higher than what the customer actually owed. If they paid this amount they have overpaid — issue the credit so it is returned or offset against their next invoice.",
-		}
-	}
 	return nil
 }

@@ -261,66 +261,6 @@ func TestChargeHold_ChargeStillSettlesItself(t *testing.T) {
 	}
 }
 
-// TestChargeHold_ReliefVoidRefused: the engine's relief void (VoidUnchangedTx,
-// run inside a cancel or plan swap) voids a prepaid invoice on its period's
-// first day — when the first automatic charge fires. It must refuse while a
-// charge holds the invoice, or the charge succeeds on a voided invoice.
-func TestChargeHold_ReliefVoidRefused(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Charge Hold Relief Void")
-	store := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
-
-	reliefVoid := func(t *testing.T, id string) (domain.Invoice, error) {
-		t.Helper()
-		snap, err := store.Get(ctx, tenantID, id)
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		got, verr := svc.VoidUnchangedTx(ctx, tx, tenantID, snap)
-		if verr != nil {
-			return got, verr
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit: %v", err)
-		}
-		return got, nil
-	}
-
-	t.Run("live hold: refused", func(t *testing.T) {
-		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HOLD-RELIEF-LIVE")
-		claimAuto(t, store, ctx, tenantID, inv.ID)
-		got, err := reliefVoid(t, inv.ID)
-		requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
-	})
-
-	// 17. A lost charge's stale hold refuses the cancel's or plan swap's void
-	// too (residual R3): the change rolls back and is retried, and the retry
-	// voids once the stale-hold sweep has cleared the hold.
-	t.Run("expired hold: refused, then voided once the hold clears", func(t *testing.T) {
-		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HOLD-RELIEF-EXP")
-		claimAuto(t, store, ctx, tenantID, inv.ID)
-		expireLease(t, db, inv.ID)
-		got, err := reliefVoid(t, inv.ID)
-		requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
-
-		clearHoldForTest(t, db, inv.ID) // what the sweep does when Stripe has nothing
-		got, err = reliefVoid(t, inv.ID)
-		if err != nil {
-			t.Fatalf("after the hold cleared, the retried void was refused: %v", err)
-		}
-		if got.Status != domain.InvoiceVoided {
-			t.Fatalf("status %s, want voided", got.Status)
-		}
-	})
-}
-
 // TestRecordOfflinePayment_CardSettledAfterReadIsRefused: a card charge that
 // settles between the service's read and the row lock leaves the row paid. The
 // paid transition is then a no-op, so without a refusal under the lock the

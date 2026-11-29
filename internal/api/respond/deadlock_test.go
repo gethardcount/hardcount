@@ -23,7 +23,7 @@ import (
 // route, on a line that names which of the two it was. Every other error
 // passes through unchanged.
 func TestConcurrentChangeAsConflict_DeadlockAndLockWaitAnswer409(t *testing.T) {
-	deadlock := fmt.Errorf("cancel proration relief: %w", &pgconn.PgError{
+	deadlock := fmt.Errorf("cancel final invoice: %w", &pgconn.PgError{
 		Code:    "40P01",
 		Message: "deadlock detected",
 		Detail:  "Process 101 waits for ShareLock on transaction 7; blocked by process 202.",
@@ -59,7 +59,7 @@ func TestConcurrentChangeAsConflict_DeadlockAndLockWaitAnswer409(t *testing.T) {
 			name:       "deadlock",
 			err:        deadlock,
 			wantMsg:    "request lost a database deadlock; answering 409",
-			wantErr:    []string{"40P01", "cancel proration relief"},
+			wantErr:    []string{"40P01", "cancel final invoice"},
 			wantDetail: "blocked by process 202",
 		},
 		{
@@ -115,7 +115,7 @@ func TestConcurrentChangeAsConflict_DeadlockAndLockWaitAnswer409(t *testing.T) {
 		rec := serve(deadlock)
 		body := decodeError(t, rec)
 		lower := strings.ToLower(body.Message)
-		for _, leak := range []string{"sqlstate", "deadlock", "40p01", "55p03", "lock", "timeout", "process", "relief", "idempotency"} {
+		for _, leak := range []string{"sqlstate", "deadlock", "40p01", "55p03", "lock", "timeout", "process", "final invoice", "idempotency"} {
 			if strings.Contains(lower, leak) {
 				t.Errorf("message %q carries %q: the dashboard shows it to an operator", body.Message, leak)
 			}

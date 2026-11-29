@@ -31,26 +31,22 @@ func (r *taxCalls) grossReversed(t *testing.T, total int64) int64 {
 	return sum
 }
 
-// A relief note on a written-off invoice reverses its own slice of tax, and
-// whatever follows reverses the rest at most once (ADR-050 amendment
+// A credit note issued on a written-off invoice reverses its own slice of tax,
+// and whatever follows reverses the rest at most once (ADR-050 amendment
 // 2026-10-23, ADR-111):
 //   - a later void reverses what no note reversed, so the invoice's tax is
 //     reversed exactly once in total;
-//   - a later payment reverses nothing more: the used part was sold and paid.
+//   - a later payment reverses nothing more: the rest was sold and paid.
 //
 // The invoice is 100.00 with 10.00 of Stripe Tax and 30.00 of customer credits
-// applied (70.00 due). It is written off (no tax leg), then a cancel's 50.00
-// relief note issues on the unpaid path: 50.00 off what is asked, 70.00 due
-// becomes 20.00, no credits displaced.
-//
-// The engine's relief writes the same draft (CreateAdjustmentDraftTx) on the
-// change's transaction; the HTTP e2e tests in internal/api run that path
-// without tax.
+// applied (70.00 due). An operator drafts a 50.00 note, the invoice is written
+// off (no tax leg), then the note issues on the unpaid path: 50.00 off what is
+// asked, 70.00 due becomes 20.00, no credits displaced.
 //
 // Mutations: make the void reverse the full transaction (ModeFull) → the void
 // case reverses 150.00 of gross on a 100.00 invoice; skip the note's own
 // reversal on a written-off invoice → both cases are red.
-func TestWrittenOff_ReliefNoteThenVoidOrPayment_TaxReversedOnce(t *testing.T) {
+func TestWrittenOff_NoteThenVoidOrPayment_TaxReversedOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		then       string
@@ -72,6 +68,7 @@ func TestWrittenOff_ReliefNoteThenVoidOrPayment_TaxReversedOnce(t *testing.T) {
 			r.invSvc.SetTaxReverser(rev)
 			r.invSvc.SetCreditNoteTotaler(r.notes)
 
+			draft := r.draft(t, 5000)
 			if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, r.inv.ID); err != nil {
 				t.Fatalf("write off: %v", err)
 			}
@@ -79,17 +76,6 @@ func TestWrittenOff_ReliefNoteThenVoidOrPayment_TaxReversedOnce(t *testing.T) {
 				t.Fatalf("the write-off reversed tax (%d calls), want none (ADR-111)", len(rev.calls))
 			}
 
-			tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			draft, err := r.notes.CreateAdjustmentDraftTx(r.ctx, tx, r.tenantID, r.inv.ID, 5000, "subscription_cancellation", "unused time")
-			if err != nil {
-				t.Fatalf("relief draft on a written-off invoice: %v", err)
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatalf("commit draft: %v", err)
-			}
 			cn, err := r.notes.Issue(r.ctx, r.tenantID, draft.ID)
 			if err != nil {
 				t.Fatalf("Issue: %v", err)

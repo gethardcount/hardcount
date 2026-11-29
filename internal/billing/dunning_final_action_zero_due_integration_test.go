@@ -29,10 +29,11 @@ import (
 
 // A credit note that leaves a dunned invoice with nothing due marks it paid in
 // its own transaction, unless a charge hold is set (G3, loops review
-// 2026-10-19). These two tests run it against dunning's final action, on real
-// Postgres with the cancel and its relief wired as internal/api/router.go
-// wires them: a policy that cancels the subscription and writes the invoice
-// off when retries run out.
+// 2026-10-19). This test runs it against dunning's final action, on real
+// Postgres with the cancel wired as internal/api/router.go wires it: a policy
+// that cancels the subscription and writes the invoice off when retries run
+// out. The hold check itself is pinned by
+// TestIssue_ToZeroUnderStaleHold_IssuesWithoutSettling in internal/creditnote.
 
 // An operator waives the invoice of a run whose final action failed and is due
 // to be tried again. Before, the note left the invoice open at $0, the next
@@ -66,47 +67,6 @@ func TestExhaustOnEntry_AfterCreditNoteToZero_NoFinalAction(t *testing.T) {
 	}
 	if got := r.run(runID); got.State != domain.DunningResolved || got.Resolution != domain.ResolutionPaymentRecovered {
 		t.Errorf("run %s/%q, want resolved as payment_recovered", got.State, got.Resolution)
-	}
-}
-
-// The real trigger for the hold check. Customer credits paid part of the
-// invoice, and dunning's final action cancels the subscription. The cancel's
-// relief note, issued under the final action's own hold, takes the invoice to
-// $0. It must not mark the invoice paid: the write-off would then fail on a
-// paid invoice, the run would go to action_failed and close a day later as
-// payment_recovered, and the canceled customer would never get the
-// escalation email. Passes before the fix too (nothing marked it paid then).
-//
-// Mutation seams in invoice.PostgresStore.SettleZeroDueTx: drop the
-// ChargeHeldTx check, or let the hold's owner through
-// (domain.OwnsChargeHold, as refuseWhileChargeHeld does) → red.
-func TestDunningFinalCancel_ReliefToZeroUnderItsHold_WritesOffNotPaid(t *testing.T) {
-	r := newZeroDueFinalActionRig(t, "Zero Due Final Cancel")
-	if _, err := r.creditSvc.Grant(r.ctx, r.tenantID, credit.GrantInput{Currency: "USD", CustomerID: r.cust.ID, AmountCents: 4000, Description: "goodwill"}); err != nil {
-		t.Fatalf("grant credit: %v", err)
-	}
-	if applied, err := r.creditSvc.ApplyToInvoice(r.ctx, r.tenantID, r.cust.ID, r.day1.ID, r.day1.AmountDueCents); err != nil || applied != 4000 {
-		t.Fatalf("apply credit = %d, %v; want 4000 applied", applied, err)
-	}
-	runID := r.dueRun("")
-
-	r.tick()
-
-	if got := r.subscription(); got.Status != domain.SubscriptionCanceled {
-		t.Fatalf("subscription %s, want canceled by the final action", got.Status)
-	}
-	inv := r.invoice()
-	if inv.Status != domain.InvoiceUncollectible || inv.AmountDueCents != 0 {
-		t.Errorf("invoice %s/%s with %d due, want written off with nothing due (the relief cleared it)", inv.Status, inv.PaymentStatus, inv.AmountDueCents)
-	}
-	if n := r.outboxEvents(domain.EventInvoicePaid, "invoice_id", r.day1.ID); n != 0 {
-		t.Errorf("%d invoice.paid events queued, want none: the relief was issued under the final action's hold", n)
-	}
-	if got := r.run(runID); got.State != domain.DunningEscalated || got.Resolution != domain.ResolutionRetriesExhausted {
-		t.Errorf("run %s/%q, want escalated as retries_exhausted", got.State, got.Resolution)
-	}
-	if n := r.escalationEmails(); n != 1 {
-		t.Errorf("%d escalation emails queued, want 1", n)
 	}
 }
 
@@ -163,8 +123,8 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 		t.Fatalf("create plan: %v", err)
 	}
 
-	// The period began 15 days ago, so a cancel now leaves about half of it
-	// unused: the relief is a credit note, not a void.
+	// The period began 15 days ago and has not ended, so a final action's
+	// cancel would take effect now.
 	periodStart := time.Now().UTC().AddDate(0, 0, -15).Truncate(time.Second)
 	periodEnd := periodStart.AddDate(0, 1, 0)
 	clk := clock.NewFake(periodStart.Add(time.Minute))
@@ -180,9 +140,6 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	e.SetDunningResolver(&testDunningResolver{})
-	e.SetInvoiceVoider(invoice.NewService(r.invStore, clock.Real(), settings))
-	e.SetCreditNoteAdjuster(r.cnSvc)
-	e.SetCreditHeadroomReader(r.cnSvc)
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-zero-due", DisplayName: "Zero Due", CustomerID: r.cust.ID,
@@ -281,11 +238,6 @@ func (r *zeroDueFinalActionRig) outboxEvents(eventType, key, id string) int {
 	r.t.Helper()
 	return r.count(`SELECT count(*) FROM webhook_outbox WHERE tenant_id = $1 AND event_type = $2 AND payload->>($3::text) = $4`,
 		r.tenantID, eventType, key, id)
-}
-
-func (r *zeroDueFinalActionRig) escalationEmails() int {
-	r.t.Helper()
-	return r.count(`SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, r.tenantID, email.TypeDunningEscalation)
 }
 
 func (r *zeroDueFinalActionRig) exec(query string, args ...any) {

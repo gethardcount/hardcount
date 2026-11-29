@@ -390,8 +390,8 @@ func TestUnpricedUsage_MaxMeter_ThresholdLeavesItToClose(t *testing.T) {
 // TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted runs the cancel's
 // production path (the caller's transaction): the final invoice carries the
 // priced usage and the unpriced quantity is counted, once, after the commit.
-// A first attempt whose transaction rolls back (as a refused relief does,
-// and the billing run then retries it) counts nothing.
+// A first attempt whose transaction rolls back (a later step of the caller
+// fails, and the cancel is tried again) counts nothing.
 func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 	f := newThresholdFixture(t, "Unpriced Cancel Tx")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
@@ -425,7 +425,7 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET status = 'canceled', canceled_at = $1 WHERE id = $2`, canceledAt, subID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
-		inv, _, afterCommit, err := f.engine.BillCancelOnTx(ctx, tx, sub)
+		inv, afterCommit, err := f.engine.BillCancelOnTx(ctx, tx, sub)
 		if err != nil {
 			t.Fatalf("bill final (tx): %v", err)
 		}

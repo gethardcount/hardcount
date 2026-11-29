@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +49,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
 	currency, issued_at, voided_at, refund_status, COALESCE(stripe_refund_id,''),
 	COALESCE(refund_unknown_key,''), recorded_from_stripe,
-	COALESCE(tax_transaction_id,''), issue_pending,
+	COALESCE(tax_transaction_id,''),
 	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
 	bill_to_snapshot, supplier_snapshot,
@@ -65,7 +64,7 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 		&cn.RefundAmountCents, &cn.CreditAmountCents, &cn.OutOfBandAmountCents,
 		&cn.Currency, &cn.IssuedAt, &cn.VoidedAt, &cn.RefundStatus, &cn.StripeRefundID,
 		&cn.RefundUnknownKey, &cn.RecordedFromStripe,
-		&cn.TaxTransactionID, &cn.IssuePending,
+		&cn.TaxTransactionID,
 		&cn.TaxReversalPending, &cn.CommitRetiredCents, &cn.ReturnedAnotherWayAt,
 		metaJSON, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &cn.BillToSnapshot, Open: func(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
@@ -140,23 +139,15 @@ func (s *PostgresStore) CreateUnderInvoiceLockAudited(ctx context.Context, tenan
 	return created, nil
 }
 
-// CreateUnderInvoiceLockTx is CreateUnderInvoiceLock on the CALLER's transaction
-// (coordinator-owned *sql.Tx, ADR-056) — so the credit note + its lines commit
-// ATOMICALLY with the caller's other writes (e.g. a subscription item delete in
-// atomicRemoveItemWithProration). A failure on either side rolls back both: the
-// item change AND the clawback obligation, closing the post-commit
-// fire-and-forget gap where a removed item could leave the customer
-// un-credited. The per-invoice advisory lock is taken on the caller's tx and
-// releases when it commits. The caller owns Begin/Commit/Rollback.
-func (s *PostgresStore) CreateUnderInvoiceLockTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	return s.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, invoiceID, lines, build, nil)
-}
-
-// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLockTx with the ADR-090
-// in-tx emission: the create row rides the CALLER's coordinator tx, exactly as
-// the credit note itself does — so the own-tx and caller-tx create paths carry
-// the same evidence (the own-tx/caller-tx divergence ADR-090 §3 closed for
-// grants), and an emission failure rolls the caller's whole change back.
+// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLock on the CALLER's
+// transaction (coordinator-owned *sql.Tx, ADR-056), so the credit note and its
+// lines commit with the caller's other writes; the caller owns
+// Begin/Commit/Rollback, and the per-invoice advisory lock releases when it
+// commits. emit is the ADR-090 in-tx emission: the create row rides the
+// caller's tx, exactly as the credit note itself does — so the own-tx and
+// caller-tx create paths carry the same evidence (the own-tx/caller-tx
+// divergence ADR-090 §3 closed for grants), and an emission failure rolls the
+// caller's whole change back.
 func (s *PostgresStore) CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error) {
 	created, err := s.createUnderInvoiceLockInTx(ctx, tx, tenantID, invoiceID, lines, build)
 	if err != nil {
@@ -181,30 +172,18 @@ func lockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) 
 	return nil
 }
 
-// LockInvoicesTx takes the per-invoice credit-note lock for every invoice in
-// invoiceIDs, in sorted order, on the caller's transaction. A transaction that
-// writes credit notes on several invoices calls it BEFORE the first create:
-// each create allocates its number on the tenant's sequence row, which stays
-// locked to commit, so taking a second invoice's lock after that row deadlocks
-// with a concurrent create on that invoice (it holds the invoice lock and
-// waits for the row).
-func (s *PostgresStore) LockInvoicesTx(ctx context.Context, tx *sql.Tx, tenantID string, invoiceIDs []string) error {
-	ids := slices.Clone(invoiceIDs)
-	slices.Sort(ids)
-	for _, id := range slices.Compact(ids) {
-		if err := lockInvoiceTx(ctx, tx, tenantID, id); err != nil {
-			return err
-		}
-	}
-	return nil
+// LockInvoiceTx takes the per-invoice credit-note lock on the caller's
+// transaction, held to commit: the lock every writer of the invoice's notes
+// takes first.
+func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
+	return lockInvoiceTx(ctx, tx, tenantID, invoiceID)
 }
 
 // lockInvoiceForNoteTx takes the per-invoice credit-note lock, then the
 // invoice's row FOR KEY SHARE, before the caller numbers the note. The
 // insert's foreign-key check takes that row lock anyway, but only after the
-// tenant's number row. A cancel or plan swap that voids this invoice holds
-// its row FOR UPDATE and then waits for the number row, so taking the row
-// after the number row deadlocks with it. FOR KEY SHARE does not conflict
+// tenant's number row; taking it here keeps one order for a note's writers:
+// the invoice row before the number row. FOR KEY SHARE does not conflict
 // with the FOR NO KEY UPDATE that Issue, the refund paths and the dispute
 // recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
 // insert's foreign-key check.
@@ -299,109 +278,6 @@ func nextNumberTx(ctx context.Context, tx *sql.Tx, tenantID string, numbers Numb
 	return n, nil
 }
 
-// ListPendingClawbackDrafts returns auto-issue clawback drafts (issue_pending,
-// still status='draft') that are READY to issue, for the RetryPendingClawbackIssue
-// reconciler. Cross-tenant (TxBypass) + scoped by livemode, mirroring
-// ListPendingTaxCommit; each row carries its TenantID so the service re-issues
-// under the right tenant.
-//
-// "Ready" = the source invoice's payment is NOT in flight (processing/unknown).
-// This is the defer-until-settle gate (ADR-059): an automated clawback against a
-// source whose charge is still settling is created as a draft but NOT issued —
-// issuing it now would reduce amount_due before MarkPaid records the captured
-// amount (under-record) or relieve a charge that may yet succeed. The draft waits
-// here until the source reaches a terminal payment state, at which point Issue()'s
-// payment_status branch picks the right channel (paid→credit, failed→reduce).
-//
-// There is deliberately NO time window: an off-session SCA source can sit
-// 'processing' for days, so a fixed horizon (the prior 24h bound) would age a
-// legitimately-deferred draft out of the scan and silently drop the customer's
-// relief. The NOT-EXISTS source-terminal gate is the only eligibility predicate;
-// once a draft's source settles it becomes eligible regardless of draft age.
-//
-// THE STATUS TERM. A voided source defers nothing: Issue()'s orphan guard
-// voids its draft ("source annulled before issue", audited, no money
-// movement). A written-off source is billed but unpaid, so its draft issues
-// and lowers what the invoice asks for (ADR-050 amendment). A draft on a
-// written-off source whose charge is in flight waits like any other, and
-// Issue picks the channel once the payment status is known.
-//
-// OBSERVABILITY (2026-07-06 truth pass): a draft deferred behind an
-// in-flight source is EXCLUDED by the NOT-EXISTS above, so it never
-// reaches RetryPendingClawbackIssue's per-row logging — deferred drafts
-// produce NO error logs by design (the prior claim here that
-// repeated ERROR logs surface them was false). The
-// hardcount_creditnote_pending_issue_drafts gauge is the surface: alert on
-// sustained growth/age (see docs/ops/runbook/unclear-charge.md), not presence.
-func (s *PostgresStore) ListPendingClawbackDrafts(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error) {
-	if batch <= 0 {
-		batch = 50
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `SELECT `+cnReadCols+`
-		FROM credit_notes
-		WHERE livemode = $1
-		  AND issue_pending
-		  AND status = 'draft'
-		  AND NOT EXISTS (
-		    SELECT 1 FROM invoices i
-		    WHERE i.id = credit_notes.invoice_id
-		      AND i.tenant_id = credit_notes.tenant_id
-		      AND i.payment_status IN ('processing', 'unknown')
-		      AND i.status <> 'voided'
-		  )
-		ORDER BY updated_at ASC
-		LIMIT $2`, livemode, batch)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
-}
-
-// ListHeldReliefTx returns the issue_pending draft notes on one invoice, in
-// the order they were written, locked FOR UPDATE on the caller's tx. Finalize
-// calls it with the invoice row already locked, the same order Issue takes
-// (invoice row, then the note), so it cannot deadlock with the reconciler.
-func (s *PostgresStore) ListHeldReliefTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.CreditNote, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+cnReadCols+`
-		FROM credit_notes
-		WHERE tenant_id = $1 AND invoice_id = $2 AND issue_pending AND status = 'draft'
-		ORDER BY created_at, id
-		FOR UPDATE`, tenantID, invoiceID)
-	if err != nil {
-		return nil, fmt.Errorf("list held relief notes: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
-}
-
 func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, cn domain.CreditNote) (domain.CreditNote, error) {
 	id := postgres.NewID("hc_cn")
 	now := clock.Now(ctx)
@@ -414,14 +290,14 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		INSERT INTO credit_notes (id, tenant_id, invoice_id, customer_id, credit_note_number,
 			status, reason, subtotal_cents, tax_amount_cents, total_cents,
 			refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
-			currency, refund_status, issue_pending, commit_retired_cents, metadata, created_at, updated_at, recorded_at,
+			currency, refund_status, commit_retired_cents, metadata, created_at, updated_at, recorded_at,
 			stripe_refund_id, recorded_from_stripe)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$19,now(),NULLIF($20,''),$21)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,now(),NULLIF($19,''),$20)
 		RETURNING `+cnReadCols,
 		id, tenantID, cn.InvoiceID, cn.CustomerID, cn.CreditNoteNumber,
 		cn.Status, cn.Reason, cn.SubtotalCents, cn.TaxAmountCents, cn.TotalCents,
 		cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents,
-		cn.Currency, cn.RefundStatus, cn.IssuePending, cn.CommitRetiredCents, metaJSON, now,
+		cn.Currency, cn.RefundStatus, cn.CommitRetiredCents, metaJSON, now,
 		cn.StripeRefundID, cn.RecordedFromStripe,
 	).Scan(s.cnScanDest(&cn, &metaJSON)...)
 	if err != nil {
@@ -567,11 +443,10 @@ func (s *PostgresStore) InvoiceSums(ctx context.Context, tenantID, invoiceID str
 	if err := tx.QueryRowContext(ctx, `
 		SELECT
 		    COALESCE(SUM(total_cents) FILTER (WHERE status <> 'voided'), 0)::bigint,
-		    COALESCE(SUM(total_cents) FILTER (WHERE status = 'issued'), 0)::bigint,
-		    COALESCE(SUM(total_cents) FILTER (WHERE status = 'voided' AND issued_at IS NULL), 0)::bigint
+		    COALESCE(SUM(total_cents) FILTER (WHERE status = 'issued'), 0)::bigint
 		FROM credit_notes
 		WHERE invoice_id = $1
-	`, invoiceID).Scan(&sums.CreditedCents, &sums.IssuedCents, &sums.UnrelievedCents); err != nil {
+	`, invoiceID).Scan(&sums.CreditedCents, &sums.IssuedCents); err != nil {
 		return InvoiceSums{}, fmt.Errorf("sum the credit notes on invoice %s: %w", invoiceID, err)
 	}
 	return sums, nil
@@ -751,12 +626,7 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 		voidedAt = &now
 	}
 
-	// issue_pending's job ("draft awaiting auto-issue") ends with any exit
-	// from draft, but nothing cleared it — every reader gates on
-	// status='draft' so behavior was unaffected, yet the API served
-	// issue_pending=true on issued CNs forever (FLOW B17 walk, 2026-07-21).
-	//
-	// Issuing also records that a tax reversal is owed, in this statement:
+	// Issuing records that a tax reversal is owed, in this statement:
 	// a note with an amount owes Stripe a reversal from the moment it is
 	// issued when Stripe Tax calculated or recorded its invoice (a
 	// calculation id, or a transaction id), with or without tax on it. A
@@ -776,7 +646,7 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at),
-			voided_at=COALESCE($3, voided_at), issue_pending=false, updated_at=$4,
+			voided_at=COALESCE($3, voided_at), updated_at=$4,
 			tax_reversal_pending = CASE WHEN $7 THEN (
 				total_cents > 0 AND EXISTS (
 					SELECT 1 FROM invoices i

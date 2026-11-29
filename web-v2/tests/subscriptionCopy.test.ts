@@ -64,6 +64,12 @@ test('cancel immediately names the final invoice', () => {
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /Stops billing right now/)
 })
 
+test('cancel immediately says a fee billed in advance is kept, not credited', () => {
+  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /Fees already billed stay billed/)
+  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /unpaid invoices stay owed/)
+  assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /credited|refund/i)
+})
+
 test('plan change toast names when the change takes effect', () => {
   assert.deepEqual(planChangeToast('Nov 1, 2026'), {
     title: 'Plan change scheduled',

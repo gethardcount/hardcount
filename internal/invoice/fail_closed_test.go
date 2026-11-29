@@ -17,10 +17,6 @@ func (failingCreditNoteTotaler) IssuedCreditedCents(context.Context, string, str
 	return 0, errBlip
 }
 
-func (failingCreditNoteTotaler) UnreliefedClawbackCents(context.Context, string, string) (int64, error) {
-	return 0, nil
-}
-
 // An unreadable credit-noted total fails the tax reversal (marker stays NULL,
 // the sweep re-drives it). It used to fall back to amount_paid + amount_due,
 // which under-reverses when customer credit was applied, and the short

@@ -1,7 +1,7 @@
 # ADR-139: A cancel prices before its transaction, then proves the plan on it
 
 **Date:** 2026-11-10
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned)
 
 ## Summary
 
@@ -72,3 +72,19 @@ A cancel on a chosen date is removed, so the scheduled cancel this record
 prices beside the immediate cancel (its `at` at `cancel_at`, and its
 compare-and-set on `cancel_at`) no longer exists. The immediate cancel and
 dunning's cancel are the only callers of this planning.
+
+## Amendment 2026-11-29: no relief is planned
+
+A cancel writes no relief
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+so `PlanCancelBill` prices only the final invoice, and its writer re-reads
+the threshold watermark and writes that invoice. The funding reads, the
+`funding_invoice_tax_pending` refusal, and the proof rows for the funding
+invoices (`invoice_changed`, each draft's room) are gone.
+
+The cancel's transaction takes its locks in the period close's order: the
+subscription row (the compare-and-set), the threshold invoice `FOR KEY
+SHARE`, then the tenant's invoice number row. It takes no credit-note lock,
+so it never waits for one while it holds the number row. Dunning's cancel
+no longer runs as the owner of the invoice's charge hold: nothing in it
+voids that invoice.

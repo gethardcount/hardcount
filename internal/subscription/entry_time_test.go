@@ -95,14 +95,14 @@ func subEntries() []subEntry {
 			return created.CreatedAt
 		}},
 		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			out, _, err := svc.Cancel(ctx, "t1", sub.ID)
+			out, err := svc.Cancel(ctx, "t1", sub.ID)
 			if err != nil {
 				t.Fatalf("Cancel: %v", err)
 			}
 			return *out.CanceledAt
 		}},
 		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			out, _, err := svc.CancelForDunning(ctx, "t1", sub.ID)
+			out, err := svc.CancelForDunning(ctx, "t1", sub.ID)
 			if err != nil {
 				t.Fatalf("CancelForDunning: %v", err)
 			}
@@ -219,63 +219,42 @@ func TestSubscriptionEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 	}
 }
 
-// reliefTimeBiller is the fake biller that also records the instant the ctx
-// of each relief's finish carries (the relief credit note is issued on that
-// ctx: creditnote.Service.Issue stamps issued_at from its time).
-type reliefTimeBiller struct {
-	*fakeBiller
-	at []time.Time
-}
-
-func (b *reliefTimeBiller) FinishRelief(ctx context.Context, sub domain.Subscription, r domain.Relief) error {
-	at, _ := clock.EffectiveNow(ctx)
-	b.at = append(b.at, at)
-	return b.fakeBiller.FinishRelief(ctx, sub, r)
-}
-
-// reliefEntry is a subscription entry point that writes a relief and issues
-// its credit note through the biller's FinishRelief.
-type reliefEntry struct {
+// collectEntry is a subscription entry point whose final invoice is collected
+// after its commit, through the biller's FinalizeOnCreateInvoice.
+type collectEntry struct {
 	name string
 	run  func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription)
 }
 
-func reliefEntries() []reliefEntry {
-	return []reliefEntry{
+func collectEntries() []collectEntry {
+	return []collectEntry{
 		{"Cancel (the cancel route; dunning's final cancel through Cancel)", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
-			if _, _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
+			if _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
 				t.Fatalf("Cancel: %v", err)
 			}
 		}},
 		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
-			if _, _, err := svc.CancelForDunning(ctx, "t1", sub.ID); err != nil {
+			if _, err := svc.CancelForDunning(ctx, "t1", sub.ID); err != nil {
 				t.Fatalf("CancelForDunning: %v", err)
 			}
 		}},
 	}
 }
 
-func withReliefBiller(svc *Service) *reliefTimeBiller {
-	b := &reliefTimeBiller{fakeBiller: &fakeBiller{
-		draftIDs: []string{"cn_relief"}, draftCredit: 2500,
-		finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"},
-	}}
-	svc.SetBiller(b)
-	return b
-}
-
-// A cancel's relief credit note is issued on the time its caller bound: the
+// A cancel's final invoice is collected on the time its caller bound: the
 // cancel route's (its request's) or dunning's final action's (its run). The
-// server's clock is not read.
-func TestSubscriptionRelief_IsIssuedOnTheDecidedTime(t *testing.T) {
-	for _, e := range reliefEntries() {
+// collection applies credits and stamps the ledger entry and the invoice with
+// that time (CollectInvoice). The server's clock is not read.
+func TestSubscriptionCancel_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T) {
+	for _, e := range collectEntries() {
 		t.Run(e.name, func(t *testing.T) {
 			server := &subSteppingClock{at: subDecidedAt.Add(30 * 24 * time.Hour)}
 			svc, _, sub := newSubTimeSvc(t, subDecidedAt, server)
-			b := withReliefBiller(svc)
+			fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
+			svc.SetBiller(fb)
 			e.run(t, subAtDecidedTime(), svc, sub)
-			if len(b.at) != 1 || !b.at[0].Equal(subDecidedAt) || server.reads != 0 {
-				t.Errorf("relief issued at %v; server clock reads %d; want once at %v, none", b.at, server.reads, subDecidedAt)
+			if len(fb.finalizedAt) != 1 || !fb.finalizedAt[0].Equal(subDecidedAt) || server.reads != 0 {
+				t.Errorf("final invoice collected at %v; server clock reads %d; want once at %v, none", fb.finalizedAt, server.reads, subDecidedAt)
 			}
 		})
 	}

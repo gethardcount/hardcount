@@ -36,10 +36,9 @@ var cycleOracles = map[string]func(domain.CyclePeriod) int{
 		}
 		return roundDays(domain.AddBillingInterval(p.Start, p.Interval, p.Loc, p.StoredAnchor).Sub(p.Start))
 	},
-	// R3: onCreateBaseLines; R4: unusedBaseForPeriod; R5: the handler's
-	// fullBillingCycleDays. All three advance on the stored anchor.
+	// R3: onCreateBaseLines; R5: the handler's fullBillingCycleDays. Both
+	// advance on the stored anchor.
 	"R3": storedAnchorCycle,
-	"R4": storedAnchorCycle,
 	"R5": storedAnchorCycle,
 }
 
@@ -59,7 +58,6 @@ var readerSees = map[string][]string{
 	"R1": {"plain", "calendar", "calendar-stub", "calendar-stale", "cut-short", "seam", "zone-changed", "no-anchor", "swap"},
 	"R2": {"plain", "calendar", "calendar-stale", "seam", "no-anchor"},
 	"R3": {"plain", "calendar", "calendar-stub"},
-	"R4": {"plain", "calendar", "calendar-stub", "calendar-stale", "seam", "zone-changed", "no-anchor", "swap"},
 	"R5": {"plain", "calendar", "calendar-stub", "calendar-stale", "seam", "zone-changed", "no-anchor", "swap"},
 }
 
@@ -171,10 +169,6 @@ var changed = map[[2]string]int{
 	{"R2", "longer than one interval"}:       17800,
 	{"R2", "off the anchor, from day 29-31"}: 200,
 	{"R2", "calendar after yearly"}:          200,
-	{"R4", "off the anchor"}:                 16780,
-	{"R4", "calendar after yearly"}:          5600,
-	{"R4", "off the anchor, from day 29-31"}: 1790,
-	{"R4", "longer than one interval"}:       580,
 	{"R5", "off the anchor"}:                 16780,
 	{"R5", "calendar after yearly"}:          5600,
 	{"R5", "off the anchor, from day 29-31"}: 1790,

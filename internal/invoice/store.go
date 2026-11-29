@@ -37,9 +37,6 @@ type Store interface {
 	// snapshot; #975: refusals re-run there). A closure error rolls the flip
 	// back.
 	UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
-	// UpdateStatusWithReversalPriorTx is the same flip on the caller's tx; the
-	// closure receives the invoice as read under the row lock.
-	UpdateStatusWithReversalPriorTx(ctx context.Context, tx *sql.Tx, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, prior domain.Invoice) error) (domain.Invoice, error)
 	// FinalizeWithDates flips status to finalized AND re-stamps issued_at +
 	// due_at to the finalize moment. Used for operator-composed (manual)
 	// invoices so the issue/due dates anchor to issuance, not draft-create
@@ -75,9 +72,9 @@ type Store interface {
 	// error. paid reports whether this call settled it. Service uses it for
 	// a settle that holds no charge claim (SettleZeroDueWithoutClaim).
 	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error)
-	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127) — and
-	// its value. Caller holds the row lock on tx.
-	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, domain.ChargeHold, error)
+	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
+	// holds the row lock on tx.
+	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
 	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
 	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
 

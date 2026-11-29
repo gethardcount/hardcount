@@ -1,7 +1,7 @@
 # ADR-059: Guard invoice mutations while a payment is in flight
 
 **Date:** 2026-06-22
-**Status:** Accepted
+**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits)
 
 ## Summary
 
@@ -156,3 +156,14 @@ hold is set, so it no longer meets this refusal on its own invoice.
 | Part C — record `amount_paid` from the PI's `amount_received` | No (not reachable: full-capture only) | partial-capture support |
 | `reverseInvoiceTax` failure recovery (ADR-057 §Deferred b) | Yes, on a transient reversal failure | first real tax-filing customer |
 | ADR-057 partial-issue window (non-idempotent `ApplyCreditNote` after the status flip) — Part B **inherits, does not widen** it (the reconciler only re-drives `status='draft'`) | Yes, on a side-effect failure after the CAS | making `ApplyCreditNote` idempotent (separate PR) |
+
+## Amendment 2026-11-29: no automatic clawback waits
+
+A cancel keeps a fee billed in advance
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+so Hardcount writes no clawback, and Part B's waiting drafts and the job
+that issued them are removed. The guards on void, write-off and offline
+payment stand. A credit note an operator drafted before a charge started
+is held the same way: `Issue` leaves it a draft while the payment is in
+flight, and the operator issues it again once the payment settles. The
+stale-deferred-draft alarm under the follow-ups has nothing left to watch.

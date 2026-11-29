@@ -45,34 +45,6 @@
     ]
   },
   {
-    "case": "cancel/canceled_by=operator/credit",
-    "line": {
-      "id": "cancel/canceled_by=operator/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Prorated credit CA$12.00",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "cancel/canceled_by=customer",
     "line": {
       "id": "cancel/canceled_by=customer",
@@ -84,34 +56,6 @@
     },
     "text": [
       "Subscription canceled",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "cancel/canceled_by=customer/credit",
-    "line": {
-      "id": "cancel/canceled_by=customer/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Prorated credit CA$12.00",
       "tone: neutral"
     ]
   },
@@ -138,39 +82,6 @@
     ]
   },
   {
-    "case": "cancel/canceled_by=schedule/credit",
-    "line": {
-      "id": "cancel/canceled_by=schedule/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Scheduled cancellation"
-          }
-        ],
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Scheduled cancellation · Prorated credit CA$12.00",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "cancel/canceled_by=dunning",
     "line": {
       "id": "cancel/canceled_by=dunning",
@@ -193,39 +104,6 @@
     ]
   },
   {
-    "case": "cancel/canceled_by=dunning/credit",
-    "line": {
-      "id": "cancel/canceled_by=dunning/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Payment retries ran out"
-          }
-        ],
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Payment retries ran out · Prorated credit CA$12.00",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "cancel/canceled_by=system",
     "line": {
       "id": "cancel/canceled_by=system",
@@ -241,34 +119,6 @@
     ]
   },
   {
-    "case": "cancel/canceled_by=system/credit",
-    "line": {
-      "id": "cancel/canceled_by=system/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Prorated credit CA$12.00",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "cancel/canceled_by=",
     "line": {
       "id": "cancel/canceled_by=",
@@ -280,34 +130,6 @@
     },
     "text": [
       "Subscription canceled",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "cancel/canceled_by=/credit",
-    "line": {
-      "id": "cancel/canceled_by=/credit",
-      "kind": "subscription.canceled",
-      "title": "Subscription canceled",
-      "detail": [
-        [
-          {
-            "text": "Prorated credit "
-          },
-          {
-            "money": {
-              "cents": 1200,
-              "currency": "CAD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription canceled",
-      "meta: Prorated credit CA$12.00",
       "tone: neutral"
     ]
   },

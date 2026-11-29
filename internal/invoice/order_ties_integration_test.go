@@ -15,7 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Invoices that share a created_at come back from these three reads in one
+// Invoices that share a created_at come back from these two reads in one
 // order on every read: by created_at, then by id. Two invoices are created on
 // one instant, and each read runs with their rows stored in both orders: a
 // tie the query leaves open comes back in the order Postgres reads the rows,
@@ -49,11 +49,9 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 		t.Fatalf("create subscription: %v", err)
 	}
 
-	// Two drafts on one created_at, each carrying the period's base line: the
-	// shape of a base re-issued within one action. Their headers differ by a
-	// day, as one subscription's invoices for one period must (the billing
-	// idempotency index); the funding read matches the base line, not the
-	// header.
+	// Two drafts on one created_at, each carrying the period's base line.
+	// Their headers differ by a day, as one subscription's invoices for one
+	// period must (the billing idempotency index).
 	at := time.Date(2026, 4, 1, 0, 0, 1, 0, time.UTC)
 	create := func(num string, headerEnd time.Time) domain.Invoice {
 		t.Helper()
@@ -104,15 +102,6 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 		}
 	}
 
-	t.Run("the funding invoices of a period come lower id first", func(t *testing.T) {
-		each(t, func(t *testing.T) []string {
-			invs, err := store.FindFundingInvoicesForPeriod(ctx, tenantID, sub.ID, ps, pe)
-			if err != nil {
-				t.Fatalf("FindFundingInvoicesForPeriod: %v", err)
-			}
-			return idsOf(invs)
-		}, []string{lo, hi})
-	})
 	t.Run("the provider-configuration retry list comes lower id first", func(t *testing.T) {
 		bypassExec(t, db, `UPDATE invoices SET tax_status = 'pending', tax_error_code = 'provider_not_configured' WHERE id IN ($1, $2)`, lo, hi)
 		each(t, func(t *testing.T) []string {

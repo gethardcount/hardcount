@@ -10,7 +10,7 @@ over deferral) and it shipped.
 
 ## Summary
 
-`creditnote.Service.Issue()` commits the `draft` to `issued` status change and the internal money effect in one database transaction: a credit grant for a paid invoice, or an `amount_due` reduction for an unpaid one. If the effect fails, both roll back and the note stays `draft`, so a customer is never shown a credit they did not receive. The external effects (Stripe refund, tax reversal at the provider) run after commit with idempotency keys. Amended 2026-06-25: tax reversal does not use `webhook_outbox`, because its rows would reach customer endpoints. A scheduler sweep, `RetryPendingCreditNoteTaxReversal`, retries failed reversals with the same key. Amended 2026-10-19: a note that leaves an unpaid invoice with nothing due marks it paid in the same transaction, unless a charge hold is set. Amended 2026-11-09: `create()` takes its invoice row `FOR KEY SHARE` before it numbers the note, so it keeps one lock order with a cancel's or plan swap's relief void.
+`creditnote.Service.Issue()` commits the `draft` to `issued` status change and the internal money effect in one database transaction: a credit grant for a paid invoice, or an `amount_due` reduction for an unpaid one. If the effect fails, both roll back and the note stays `draft`, so a customer is never shown a credit they did not receive. The external effects (Stripe refund, tax reversal at the provider) run after commit with idempotency keys. Amended 2026-06-25: tax reversal does not use `webhook_outbox`, because its rows would reach customer endpoints. A scheduler sweep, `RetryPendingCreditNoteTaxReversal`, retries failed reversals with the same key. Amended 2026-10-19: a note that leaves an unpaid invoice with nothing due marks it paid in the same transaction, unless a charge hold is set. Amended 2026-11-09: `create()` takes its invoice row `FOR KEY SHARE` before it numbers the note, so it keeps one lock order with a cancel's or plan swap's relief void. Amended 2026-11-29: no note waits on a draft invoice; `Issue` holds a draft only while its invoice is voided or its charge is in flight.
 
 ## Context
 
@@ -372,3 +372,20 @@ Now both paths place what fits and log the rest at ERROR: the example returns th
 - The amount-due cap is still only an early refusal: the lock reserves nothing.
 
 Commit relief (`CreateUnderInvoiceLockDynamicTx`) does not take the row early. It runs only on a paid commit invoice, which no void can take.
+
+## Amendment 2026-11-29: no note waits on a draft invoice
+
+A cancel no longer credits unused time
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+and with it go the notes Hardcount drafted to issue later
+(`issue_pending`, the sweep that issued them, finalize's issue of a note
+held on a draft). Two things follow here.
+
+- **The issue hold has two arms.** `Issue` voids a draft whose invoice was
+  voided, and leaves a draft whose invoice's charge is in flight for a
+  later `Issue`. An operator reaches both with a note drafted on a
+  finalized invoice and issued later. No note meets a draft invoice:
+  `create()` refuses a draft and a written-off invoice.
+- **The `FOR KEY SHARE` of 2026-11-09 stays.** The relief void it ordered
+  against is gone. The lock still gives a note's writers one order: the
+  invoice row, then the tenant's number row.

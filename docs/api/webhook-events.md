@@ -1260,7 +1260,9 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
 
 ### `subscription.cancel_scheduled`
 
-A cancel at period end was scheduled.
+A cancel at period end was scheduled. A cancel now that takes effect at
+the end of a period that has already ended sends it too, just before
+`subscription.canceled`.
 
 **Also in `data`:** nothing.
 
@@ -1315,7 +1317,8 @@ A cancel at period end was scheduled.
 ### `subscription.cancel_cleared`
 
 A scheduled cancel was removed. Clearing when no cancel is scheduled sends
-nothing.
+nothing. A cancel now that scheduled itself for an ended period it then
+could not bill also sends it, and is refused with `unbilled_period`.
 
 **Also in `data`:** nothing.
 

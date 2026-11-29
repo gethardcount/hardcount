@@ -57,7 +57,6 @@ var txBypassUsers = map[string]string{
 	// Background jobs: sweeps across tenants, start-up recovery and backfill.
 	"internal/api/middleware/idempotency_cleaner.go IdempotencyCleaner.Cleanup":              "background",
 	"internal/credit/postgres.go PostgresStore.ListExpiredGrants":                            "background",
-	"internal/creditnote/postgres.go PostgresStore.ListPendingClawbackDrafts":                "background",
 	"internal/creditnote/postgres.go PostgresStore.ListPendingCreditNoteTaxReversal":         "background",
 	"internal/customer/postgres.go PostgresStore.FindByEmailBlindIndex":                      "background", // email suppression check and bounce reports
 	"internal/email/outbox.go OutboxStore.claimBatch":                                        "background",

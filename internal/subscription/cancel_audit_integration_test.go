@@ -91,15 +91,12 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 		svc := NewService(store, nil)
 		svc.SetAuditLogger(logger)
 
-		canceled, credited, err := svc.Cancel(ctx, tenantID, sub.ID)
+		canceled, err := svc.Cancel(ctx, tenantID, sub.ID)
 		if err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
 		if canceled.Status != domain.SubscriptionCanceled {
 			t.Fatalf("status: got %q, want canceled", canceled.Status)
-		}
-		if credited != 0 {
-			t.Errorf("credited: got %d, want 0 (no biller wired)", credited)
 		}
 
 		after, err := store.Get(ctx, tenantID, sub.ID)
@@ -137,7 +134,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 		svc := NewService(store, nil)
 		svc.SetAuditLogger(failingCancelEmitter{})
 
-		if _, _, err := svc.Cancel(ctx, tenantID, sub.ID); err == nil {
+		if _, err := svc.Cancel(ctx, tenantID, sub.ID); err == nil {
 			t.Fatal("cancel must fail when its audit emission fails (shared fate)")
 		}
 
@@ -204,7 +201,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 				svc := NewService(outboxStore, nil)
 				svc.SetAuditLogger(logger)
 
-				if _, _, err := svc.Cancel(ctx, tenantID, sub.ID); err != nil {
+				if _, err := svc.Cancel(ctx, tenantID, sub.ID); err != nil {
 					t.Fatalf("cancel: %v", err)
 				}
 

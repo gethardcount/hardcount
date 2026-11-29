@@ -1134,9 +1134,9 @@ export interface Plan {
   billing_interval: string
   status: string
   base_amount_cents: number
-  // ADR-031: when the recurring base bills. 'in_advance' opts the plan
-  // into first-invoice-on-create + cancel-proration. A plan with no base
-  // fee is 'in_arrears'. Usage lines are always arrears.
+  // ADR-031: when the recurring base bills. 'in_advance' bills it at each
+  // period's start, the first on create; a cancel keeps it. A plan with no
+  // base fee is 'in_arrears'. Usage lines are always arrears.
   base_bill_timing: BillTiming
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.

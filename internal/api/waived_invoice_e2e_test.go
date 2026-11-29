@@ -2,10 +2,8 @@ package api
 
 import (
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -13,50 +11,9 @@ import (
 )
 
 // An operator waives an invoice with a credit note for what is due, and the
-// invoice is marked paid (G3, #1306). Two readers route on a paid invoice and
-// assume the customer paid money for it. These tests drive the real server
-// over real Postgres through what an operator does next (review of #1306).
-
-// TestE2E_CancelAfterWaive_NoFurtherCredit: the operator waives the
-// subscription's first in-advance invoice, then cancels later in the same
-// period. The waiver already credited the whole invoice, so nothing more is
-// owed: the cancel goes through with no second credit note (ADR-118).
-//
-// The control is the same cancel on an invoice paid with money: it is
-// credited the unused days, which shows the cancel reaches the credit path in
-// both arms.
-//
-// Mutation seam: in billing's planRelief, return an error when
-// domain.AllocateUnusedCredit places no share → the waived arm fails.
-func TestE2E_CancelAfterWaive_NoFurtherCredit(t *testing.T) {
-	cancelAt := lagP0.AddDate(0, 0, 10)
-
-	t.Run("control: paid with money, the cancel is credited", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", false)
-		invID := r.firstInvoiceID()
-		r.must(http.MethodPost, "/v1/invoices/"+invID+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
-
-		r.cancelNow(cancelAt)
-		if n := r.creditNotesOn(invID); n != 1 {
-			t.Errorf("%d credit notes on the paid invoice after the cancel, want 1 (the unused days)", n)
-		}
-	})
-
-	t.Run("waived: the cancel goes through with no further credit", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", false)
-		invID := r.firstInvoiceID()
-		r.waive(invID, lagP0.Add(time.Hour))
-		inv := flowObj(r.must(http.MethodGet, "/v1/invoices/"+invID, lagP0.Add(time.Hour), nil, http.StatusOK), "invoice")
-		if s := flowStr(inv, "status"); s != string(domain.InvoicePaid) {
-			t.Fatalf("waived invoice is %s, want paid", s)
-		}
-
-		r.cancelNow(cancelAt)
-		if n := r.creditNotesOn(invID); n != 1 {
-			t.Errorf("%d credit notes on the waived invoice, want 1 (the waiver): it was already credited in full", n)
-		}
-	})
-}
+// invoice is marked paid (G3, #1306). Revenue routes on a paid invoice and
+// must not assume the customer paid money for it. This test drives the real
+// server over real Postgres.
 
 // TestE2E_Revenue_CountsWhatPaidTheInvoice: Revenue and the revenue chart
 // count what customers paid for each invoice, not its total. A credit note lowers an unpaid invoice's amount
@@ -143,24 +100,4 @@ func (r *lagRig) firstInvoiceID() string {
 	r.logInvoices(r.invoices())
 	r.t.Fatalf("no subscription_create invoice")
 	return ""
-}
-
-// waive issues a credit note for everything due on the invoice, as an
-// operator waiving it does from the dashboard.
-func (r *lagRig) waive(invID string, at time.Time) {
-	r.t.Helper()
-	due := flowInt(r.must(http.MethodGet, "/v1/invoices/"+invID, at, nil, http.StatusOK), "invoice", "amount_due_cents")
-	if due <= 0 {
-		r.t.Fatalf("invoice %s has %d due, want an amount to waive", invID, due)
-	}
-	r.must(http.MethodPost, "/v1/credit-notes", at, map[string]any{
-		"invoice_id": invID, "reason": "Waived", "auto_issue": true,
-		"lines": []map[string]any{{"description": "Waived", "quantity": 1, "unit_amount_cents": due}},
-	}, http.StatusCreated)
-}
-
-// creditNotesOn counts the invoice's credit notes that are not voided.
-func (r *lagRig) creditNotesOn(invID string) int {
-	r.t.Helper()
-	return flowCount(r.t, r.db, `SELECT count(*) FROM credit_notes WHERE invoice_id = $1 AND status <> 'voided'`, invID)
 }

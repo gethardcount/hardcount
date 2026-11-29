@@ -190,6 +190,15 @@ func (r *lagRig) sub() domain.Subscription {
 	return s
 }
 
+// cancelNow cancels the subscription immediately at the instant at.
+func (r *lagRig) cancelNow(at time.Time) {
+	r.t.Helper()
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", at, nil, http.StatusOK)
+	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
+		r.t.Fatalf("status = %s after the cancel, want canceled", s.Status)
+	}
+}
+
 func (r *lagRig) ingest(ts time.Time, qty int64) {
 	r.t.Helper()
 	r.eventSeq++

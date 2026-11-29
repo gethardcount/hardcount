@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed))
 
 ## Summary
 
@@ -167,3 +167,13 @@ change for the period's end. It still answers a lost deadlock or an ended
 lock wait with `409 concurrent_change`: the only thing it commits before its
 change is `CloseEndedPeriodFirst`'s invoice, and the change returns no error
 once its transaction has committed.
+
+## Amendment 2026-11-29 (later): a cancel no longer answers `invoice_changed`
+
+This record gives `409` `invoice_changed` as what a cancel already answered
+when a payment landed between its funding read and its void. A cancel now
+changes no invoice that exists
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+so it makes neither that read nor that void, and the code is gone. A cancel
+that loses a deadlock or an ended lock wait still answers `409`
+`concurrent_change`.

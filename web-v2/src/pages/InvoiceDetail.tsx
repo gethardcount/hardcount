@@ -141,8 +141,8 @@ function aggregateTaxByJurisdiction(items: LineItem[]): { label: string; amount:
   for (const item of items) {
     const amount = item.tax_amount_cents || 0
     // Skip only zero-tax lines; INCLUDE negative-tax lines (the credit line of
-    // a two-line plan-change invoice reverses tax on the unused old slice —
-    // ADR-048 Phase C). Mirrors the PDF's `== 0` skip so the per-jurisdiction rows sum
+    // a two-line plan-change invoice an earlier release wrote reverses tax on
+    // the unused old slice — ADR-048 Phase C). Mirrors the PDF's `== 0` skip so the per-jurisdiction rows sum
     // to invoice.tax_amount_cents on both surfaces.
     if (amount === 0) continue
     const label = item.tax_jurisdiction || ''

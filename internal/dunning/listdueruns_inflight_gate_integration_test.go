@@ -34,7 +34,8 @@ import (
 // best-effort, documented as relying on dunning scanning invoice status "on next
 // tick anyway". An exclusion that also hid written-off invoices would delete
 // that backstop and strand the run active forever — which is precisely the bug
-// the clawback scan had. Fixing one starvation by creating another is the
+// an earlier release's scan of credit notes waiting to issue had. Fixing one
+// starvation by creating another is the
 // failure mode this test exists to prevent.
 //
 // WHY unknown-WITH-AN-ID IS HERE. This test first asserted the OPPOSITE for that

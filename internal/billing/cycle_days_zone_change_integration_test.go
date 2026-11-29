@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/billing"
-	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -47,8 +45,7 @@ func newZoneChangeRig(t *testing.T) *zoneChangeRig {
 	db := testutil.SetupTestDB(t)
 	r := &zoneChangeRig{t: t, ctx: postgres.WithLivemode(context.Background(), false), db: db,
 		invoices: invoice.NewPostgresStore(db), subs: subscription.NewPostgresStore(db), clk: clock.NewFake(zcStart.Add(time.Hour))}
-	settings := tenant.NewSettingsStore(db)
-	r.tenantID = testutil.CreateTestTenant(t, db, "Zone Change Refund")
+	r.tenantID = testutil.CreateTestTenant(t, db, "Zone Change Seam")
 	r.setZone("Asia/Kolkata")
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(r.ctx, r.tenantID, domain.Plan{
 		Code: "adv", Name: "Advance", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
@@ -57,12 +54,7 @@ func newZoneChangeRig(t *testing.T) *zoneChangeRig {
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	creditNoteSvc := creditnote.NewService(creditnote.NewPostgresStore(db), r.invoices, nil, &cnGrantAdapter{credit.NewService(credit.NewPostgresStore(db))})
-	creditNoteSvc.SetNumberGenerator(settings)
 	r.engine = newRealEngine(db, r.clk)
-	r.engine.SetInvoiceVoider(invoice.NewService(r.invoices, clock.Real(), settings))
-	r.engine.SetCreditNoteAdjuster(creditNoteSvc)
-	r.engine.SetCreditHeadroomReader(creditNoteSvc)
 
 	cust, err := customer.NewPostgresStore(db).Create(r.ctx, r.tenantID, domain.Customer{ExternalID: "cus_zc", DisplayName: "ZC"})
 	if err != nil {
@@ -111,112 +103,11 @@ func (r *zoneChangeRig) pay(invID string, at time.Time) {
 	}
 }
 
-// cancelCredit writes the relief of a cancel at `at` on the subscription as
-// it stands, and returns what it credits.
-func (r *zoneChangeRig) cancelCredit(at time.Time) int64 {
-	r.t.Helper()
-	sub, err := r.subs.Get(r.ctx, r.tenantID, r.sub.ID)
-	if err != nil {
-		r.t.Fatalf("read sub: %v", err)
-	}
-	sub.Status, sub.CanceledAt = domain.SubscriptionCanceled, &at
-	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-	if err != nil {
-		r.t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	relief, err := r.engine.WriteCancelReliefTx(r.ctx, tx, sub)
-	if err != nil {
-		r.t.Fatalf("WriteCancelReliefTx: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		r.t.Fatalf("commit the relief: %v", err)
-	}
-	return relief.CreditedCents
-}
-
-// offAnchorQuery is the operator's query in #1709 and the CHANGELOG: the
-// credit notes and proration invoices of the periods whose start is off the
-// subscription's billing day, read in the tenant's current zone. It finds a
-// proration invoice by its billing_period_start, the instant of its change.
-const offAnchorQuery = `WITH periods AS (
-  SELECT ci.id AS invoice_id, ci.subscription_id, ci.billing_period_start AS ps, ci.billing_period_end AS pe
-  FROM invoices ci
-  JOIN subscriptions s ON s.id = ci.subscription_id
-  JOIN tenant_settings ts ON ts.tenant_id = ci.tenant_id
-  CROSS JOIN LATERAL (
-    SELECT ci.billing_period_start AT TIME ZONE COALESCE(NULLIF(ts.timezone, ''), 'UTC') AS local_start
-  ) z
-  WHERE ci.billing_reason IN ('subscription_create', 'subscription_cycle')
-    AND ci.status <> 'voided'
-    AND s.billing_anchor_day > 0
-    AND extract(day FROM z.local_start) <> least(s.billing_anchor_day,
-          extract(day FROM date_trunc('month', z.local_start) + interval '1 month - 1 day'))
-),
-funding AS (
-  SELECT p.subscription_id, p.invoice_id FROM periods p
-  UNION
-  SELECT p.subscription_id, i.id FROM periods p
-  JOIN invoices i ON i.subscription_id = p.subscription_id
-   AND i.billing_reason = 'subscription_update'
-   AND i.billing_period_start >= p.ps AND i.billing_period_start < p.pe
-)
-SELECT 'credit_note' AS kind, cn.id, cn.credit_note_number AS number, cn.total_cents AS cents, f.subscription_id
-FROM funding f
-JOIN credit_notes cn ON cn.invoice_id = f.invoice_id
-WHERE cn.status <> 'voided'
-UNION ALL
-SELECT 'proration_invoice', i.id, i.invoice_number, i.total_amount_cents, i.subscription_id
-FROM funding f
-JOIN invoices i ON i.id = f.invoice_id
-WHERE i.billing_reason = 'subscription_update'
-ORDER BY 5, 1, 2`
-
-// offAnchorRows returns the kinds of the rows offAnchorQuery lists for the
-// rig's subscription.
-func (r *zoneChangeRig) offAnchorRows() []string {
-	r.t.Helper()
-	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
-	if err != nil {
-		r.t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	rows, err := tx.QueryContext(r.ctx, `SELECT kind FROM (`+offAnchorQuery+`) q WHERE q.subscription_id = $1`, r.sub.ID)
-	if err != nil {
-		r.t.Fatalf("the operator's query: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var kinds []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			r.t.Fatalf("scan: %v", err)
-		}
-		kinds = append(kinds, k)
-	}
-	return kinds
-}
-
-// After the move, the month read in UTC starts on Dec 31, off anchor 1. The
-// refund divided by the stored anchor's advance from that start, Dec 31 18:30
-// to Jan 1 18:30: one day. So a cancel with 16 days left refunded 16 days of
-// a 1-day cycle, the whole invoice (10000). The month is 31 days: 16/31.
-func TestRefund_AfterAZoneChange_CreditsTheDaysLeftOfTheMonth(t *testing.T) {
-	r := newZoneChangeRig(t)
-	if got := r.cancelCredit(time.Date(2027, 1, 15, 18, 30, 0, 0, time.UTC)); got != 5161 {
-		t.Errorf("credited %d, want 5161 (10000 × 16/31)", got)
-	}
-	if got := r.offAnchorRows(); len(got) != 1 || got[0] != "credit_note" {
-		t.Errorf("the operator's query lists %v, want the cancel's credit note", got)
-	}
-}
-
 // The close at the end of the month rolls, in UTC, from IST's Feb 1 boundary
 // (Jan 31 18:30 UTC) to Feb 1 18:30 on anchor 1: a 1-day seam. Its renewal
 // bills one day of a month from Jan 31, 1/28 (357; before, 1/31 by AddDate,
-// 323), and a cancel at its start refunds exactly that one day, 357 (before,
-// the whole renewal through a 1-day cycle).
-func TestRefund_TheSeamAfterAZoneChange_RenewsAndRefundsOneDayOf28(t *testing.T) {
+// 323).
+func TestClose_TheSeamAfterAZoneChange_RenewsOneDayOf28(t *testing.T) {
 	r := newZoneChangeRig(t)
 	r.clk.Set(zcEnd.Add(time.Hour))
 	if _, fails := r.engine.RunCycleForTenant(r.ctx, r.tenantID, 50); len(fails) > 0 {
@@ -246,13 +137,6 @@ func TestRefund_TheSeamAfterAZoneChange_RenewsAndRefundsOneDayOf28(t *testing.T)
 		}
 	}
 	if base != 357 {
-		t.Fatalf("the seam's renewal base = %d, want 357 (10000 × 1/28)", base)
-	}
-	r.pay(renewal.ID, zcEnd)
-	if got := r.cancelCredit(zcEnd); got != 357 {
-		t.Errorf("credited %d, want 357 (the seam's one day, 10000 × 1/28)", got)
-	}
-	if got := r.offAnchorRows(); len(got) != 1 || got[0] != "credit_note" {
-		t.Errorf("the operator's query lists %v, want the cancel's credit note on the seam's renewal", got)
+		t.Errorf("the seam's renewal base = %d, want 357 (10000 × 1/28)", base)
 	}
 }

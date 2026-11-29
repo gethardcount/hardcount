@@ -54,7 +54,9 @@ type graceFixture struct {
 }
 
 // newGraceFixture is an active subscription whose period ends at periodEnd,
-// served at now with a 1h invoice grace.
+// served at now with a 1h invoice grace. Its plan bills its base fee in
+// arrears, so a cancel in the gap after the period's end closes the period
+// and cancels now.
 func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	t.Helper()
 	store := newMemStore()
@@ -67,6 +69,9 @@ func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	biller := &periodBiller{store: store, clk: clk}
 	svc := NewService(store, clk)
 	svc.SetDueBiller(biller)
+	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
+		"plan_a": {ID: "plan_a", BaseAmountCents: 1000, BaseBillTiming: domain.BillInArrears},
+	}})
 	svc.SetInvoiceGrace(testGrace)
 	return &graceFixture{store: store, svc: svc, biller: biller, subID: subID}
 }
@@ -80,7 +85,7 @@ func (f *graceFixture) dunningAction(action string) error {
 		_, err := f.svc.PauseCollectionForDunning(ctx, "t1", f.subID, "inv_1")
 		return err
 	}
-	_, _, err := f.svc.CancelForDunning(ctx, "t1", f.subID)
+	_, err := f.svc.CancelForDunning(ctx, "t1", f.subID)
 	return err
 }
 
@@ -136,7 +141,7 @@ func TestOperatorWrites_InsideTheGrace_CloseNow(t *testing.T) {
 	})
 	t.Run("cancel", func(t *testing.T) {
 		f := newGraceFixture(t, graceB, now)
-		if _, _, err := f.svc.Cancel(context.Background(), "t1", f.subID); err != nil {
+		if _, err := f.svc.Cancel(context.Background(), "t1", f.subID); err != nil {
 			t.Fatalf("Cancel: %v", err)
 		}
 		if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || f.sub().Status != domain.SubscriptionCanceled {

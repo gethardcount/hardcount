@@ -155,7 +155,7 @@ type Store interface {
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
 	// CancelAtomicWithBill cancels the subscription at `at` AND runs billFn
-	// (the final-on-cancel invoice and the relief, planned before this call)
+	// (the final-on-cancel invoice, planned before this call)
 	// in the SAME transaction, so a billing failure rolls the cancel back
 	// rather than leaving a canceled sub with an uninvoiced partial period (a
 	// revenue leak — no final-on-cancel reconciler exists). billFn may be nil.

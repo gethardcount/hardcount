@@ -1,10 +1,14 @@
 # ADR-048: Credit clawbacks reverse proportional tax via the credit-note primitive
 
-- Status: Accepted (amended 2026-11-29)
+- Status: Deprecated (2026-11-29: a cancel keeps a fee billed in advance, so nothing writes a clawback; see the [amendment](#amendment-2026-11-29-a-cancel-claws-nothing-back)). Accepted 2026-06-06, amended 2026-11-29.
 - Date: 2026-06-06
 - Supersedes/relates: ADR-039 (credits = the discount primitive), ADR-042 (integer proration math), the cancel/prebill-relief work (#22)
 
 ## Summary
+
+**Not in force since 2026-11-29:** no change credits unused time, so no
+clawback is written. Its tax invariant stands: a void or a write-off
+reverses only the tax its credit notes have not reversed.
 
 A clawback credits a customer for unused time on a paid, taxed `in_advance` charge after a downgrade, a mid-cycle cancel, or a plan swap. Hardcount issues each clawback as a credit note (`creditnote.Service.CreateAndIssueAdjustment`), not as a bare net grant to the credit ledger. The credit note adds the gross amount the customer paid to their balance and reverses the matching output tax against the invoice that was paid. A net-only grant left the customer short by the tax, and the tenant over-reported tax. Amended 2026-06-15: a period can be funded by several invoices (the base invoice plus any mid-period upgrade invoice), so clawbacks find the full set with `invoice.FindFundingInvoicesForPeriod` and issue one credit note per invoice, each reversing tax against its own invoice. Cancel and swap split one authoritative unused total across those invoices rather than recomputing it per invoice. A plan downgrade takes the credit from the newest invoice first, and quantity or item changes split it proportionally, each piece capped at what that invoice can still be credited. Voiding or marking an invoice uncollectible reverses only the tax that its credit notes have not already reversed, because only credit notes reverse tax.
 
@@ -94,4 +98,14 @@ note that reverses the proportional tax, fanned across every invoice that
 funded the period. The reasons of the removed changes
 (`subscription_downgrade`, `subscription_quantity_decrease`,
 `subscription_item_removed`, `subscription_plan_change`) stay on the notes
+already issued.
+
+## Amendment 2026-11-29: a cancel claws nothing back
+
+A cancel no longer credits the unused part of a fee billed in advance
+([ADR-118 amendment](118-cancel-and-swap-relief-in-the-change-transaction.md#amendment-2026-11-29-a-cancel-writes-no-relief)),
+so nothing writes a clawback, and `FindFundingInvoicesForPeriod` is
+removed. A credit note an operator issues still reverses its proportional
+tax, and a void or a write-off still reverses only what the issued credit
+notes have not. The `subscription_cancellation` reason stays on the notes
 already issued.

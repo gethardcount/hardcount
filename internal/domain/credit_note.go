@@ -89,27 +89,6 @@ type CreditNote struct {
 	// reverse: the provider is manual or none, or the invoice is a legacy one
 	// from before invoice.tax_transaction_id.
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
-	// IssuePending marks an auto-issue clawback draft. The draft is created
-	// in the same transaction as a subscription downgrade, item removal or
-	// quantity decrease, so the item change and the clawback obligation
-	// commit together. It is issued after the commit. The flag is set to true
-	// only at create, and any exit from draft clears it: the status
-	// transition in creditnote/postgres.go sets issue_pending=false with the
-	// new status. So the API never serves issue_pending=true on an issued
-	// note, and `issue_pending AND status='voided'` can never be true. To
-	// find a credit note whose relief never applied, test
-	// `status='voided' AND issued_at IS NULL` instead.
-	//
-	// RetryPendingClawbackIssue recovers a draft whose post-commit Issue()
-	// never ran, for example after a crash before issuance. It scans
-	// status='draft' AND issue_pending, so an issued note drops out by its
-	// status, not by this flag. Issue() commits the status change and the
-	// internal money effect in one transaction (ADR-061), so no issued note
-	// has an internal effect still to apply. The external legs recover
-	// through their own sweeps, RetryRefund and
-	// RetryPendingCreditNoteTaxReversal. The flag is always false on
-	// operator-created drafts.
-	IssuePending bool `json:"issue_pending"`
 	// TaxReversalPending marks an issued credit note that still owes its
 	// upstream tax reversal. The statement that issues the note sets it, for
 	// a note with an amount on an invoice Stripe Tax calculated or recorded

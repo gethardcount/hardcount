@@ -10,6 +10,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
+// seedActiveSub creates an active subscription through Create, for the cancel
+// tests, and zeroes the create's counters so the cancel's are clean.
+func seedActiveSub(t *testing.T, svc *Service, fb *fakeBiller) string {
+	t.Helper()
+	created, err := svc.Create(context.Background(), "t1", CreateInput{
+		Code: "sub-cancel-wire", DisplayName: "Wire", CustomerID: "cus_1",
+		Items: []CreateItemInput{{PlanID: "pln_1"}},
+	})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	fb.createTxCalls = 0
+	return created.ID
+}
+
 // The cancel's attempts (ADR-139), with the memory store and a fake biller
 // whose writer can answer ErrWatermarkMoved as a change that committed while
 // the cancel was priced would. The real-Postgres races are in
@@ -25,15 +40,15 @@ func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
 	id := seedActiveSub(t, svc, fb)
 	fb.writeMoved = 1
 
-	canceled, _, err := svc.Cancel(context.Background(), "t1", id)
+	canceled, err := svc.Cancel(context.Background(), "t1", id)
 	if err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	if canceled.Status != domain.SubscriptionCanceled {
 		t.Fatalf("status = %s, want canceled", canceled.Status)
 	}
-	if fb.finalCalls != 2 || fb.draftTxCalls != 1 || fb.afterCommitCalls != 1 {
-		t.Errorf("plans=%d writes=%d after-commit=%d, want 2 plans, 1 write, 1 after-commit", fb.finalCalls, fb.draftTxCalls, fb.afterCommitCalls)
+	if fb.finalCalls != 2 || fb.writeCalls != 1 || fb.afterCommitCalls != 1 {
+		t.Errorf("plans=%d writes=%d after-commit=%d, want 2 plans, 1 write, 1 after-commit", fb.finalCalls, fb.writeCalls, fb.afterCommitCalls)
 	}
 }
 
@@ -48,11 +63,11 @@ func TestCancel_SnapshotMovedTwice_ReturnsErrWatermarkMoved(t *testing.T) {
 	id := seedActiveSub(t, svc, fb)
 	fb.writeMoved = 2
 
-	if _, _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrWatermarkMoved) {
+	if _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrWatermarkMoved) {
 		t.Fatalf("Cancel: %v, want ErrWatermarkMoved", err)
 	}
-	if fb.finalCalls != 2 || fb.draftTxCalls != 0 || fb.finishCalls != 0 || fb.afterCommitCalls != 0 {
-		t.Errorf("plans=%d writes=%d finish=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.draftTxCalls, fb.finishCalls, fb.afterCommitCalls)
+	if fb.finalCalls != 2 || fb.writeCalls != 0 || fb.finalizeCalls != 0 || fb.afterCommitCalls != 0 {
+		t.Errorf("plans=%d writes=%d collected=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.writeCalls, fb.finalizeCalls, fb.afterCommitCalls)
 	}
 	if sub, err := store.Get(context.Background(), "t1", id); err != nil || sub.Status != domain.SubscriptionActive {
 		t.Errorf("subscription: %v status=%s, want active", err, sub.Status)
@@ -77,7 +92,7 @@ func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 	server.reads = 0
 
 	at := noon.Add(time.Minute)
-	if _, _, err := svc.Cancel(clock.WithEffectiveNow(context.Background(), at), "t1", id); err != nil {
+	if _, err := svc.Cancel(clock.WithEffectiveNow(context.Background(), at), "t1", id); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	if len(fb.planAts) != 2 || !fb.planAts[0].Equal(at) || !fb.planAts[1].Equal(at) || server.reads != 0 {
@@ -86,8 +101,8 @@ func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 }
 
 // An active row whose period starts after the cancel instant is not planned:
-// priced from it, the final invoice would bill nothing and the relief would
-// skip the new period's prebill, while the compare-and-set passes. Both
+// priced from it, the final invoice would bill nothing for a period the
+// subscription is already in, while the compare-and-set passes. Both
 // attempts refuse it (each runs on the caller's instant), and the cancel
 // returns ErrWatermarkMoved with nothing planned or written.
 //
@@ -105,7 +120,7 @@ func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	}
 	ctx := clock.WithEffectiveNow(context.Background(), sub.CurrentBillingPeriodStart.Add(-time.Minute))
 
-	if _, _, err := svc.Cancel(ctx, "t1", id); !errors.Is(err, ErrWatermarkMoved) {
+	if _, err := svc.Cancel(ctx, "t1", id); !errors.Is(err, ErrWatermarkMoved) {
 		t.Fatalf("Cancel: %v, want ErrWatermarkMoved", err)
 	}
 	if fb.finalCalls != 0 {
@@ -123,11 +138,11 @@ func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc, fb)
-	if _, _, err := svc.Cancel(context.Background(), "t1", id); err != nil {
+	if _, err := svc.Cancel(context.Background(), "t1", id); err != nil {
 		t.Fatalf("first Cancel: %v", err)
 	}
 	plans := fb.finalCalls
-	if _, _, err := svc.Cancel(context.Background(), "t1", id); err == nil || errors.Is(err, ErrWatermarkMoved) {
+	if _, err := svc.Cancel(context.Background(), "t1", id); err == nil || errors.Is(err, ErrWatermarkMoved) {
 		t.Fatalf("second Cancel: %v, want already terminated", err)
 	}
 	if fb.finalCalls != plans {

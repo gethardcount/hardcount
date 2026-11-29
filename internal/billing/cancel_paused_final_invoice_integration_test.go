@@ -21,13 +21,13 @@ func TestCancel_PausedSub_FinalInvoiceStaysDraft(t *testing.T) {
 
 	cancels := []struct {
 		name string
-		run  func(*reliefCancelRig, *testing.T)
+		run  func(*prepaidCancelRig, *testing.T)
 	}{
-		{"immediate cancel", (*reliefCancelRig).cancelImmediately},
+		{"immediate cancel", (*prepaidCancelRig).cancelImmediately},
 	}
 	for _, c := range cancels {
 		t.Run(c.name, func(t *testing.T) {
-			r := newReliefCancelRig(t, db, "Paused Cancel "+c.name, reliefRigOpts{card: true, usageUnits: 3000})
+			r := newPrepaidCancelRig(t, db, "Paused Cancel "+c.name, prepaidRigOpts{card: true, usageUnits: 3000})
 			store := subscription.NewPostgresStore(db)
 			if _, err := store.SetPauseCollection(r.ctx, r.tenantID, r.subID, domain.PauseCollection{
 				Behavior: domain.PauseCollectionKeepAsDraft,

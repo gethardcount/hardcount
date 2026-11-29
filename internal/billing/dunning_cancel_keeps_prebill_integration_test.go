@@ -3,22 +3,15 @@ package billing_test
 import (
 	"context"
 	"database/sql"
-	"io"
-	"net/http"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/dunning"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
@@ -28,20 +21,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
-	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// prebillVoidRig is a flat in_advance subscription whose period began an hour
-// ago, with its unpaid day-1 prebill and a dunning run on it, on real
-// Postgres. A cancel or plan swap now leaves the period wholly unused, so its
-// relief voids the prebill (ADR-118). The engine, the subscription service,
-// the invoice service and dunning are wired as internal/api/router.go wires
-// them; only Stripe is a recording fake (the collection stopper), until
-// declinedAtStripe puts the real one in its place.
-type prebillVoidRig struct {
+// prebillRig is a flat in_advance subscription (4900c a month) whose period
+// began an hour ago, with its unpaid day-1 prebill and a dunning run on it, on
+// real Postgres. The engine, the subscription service, the invoice service and
+// dunning are wired as internal/api/router.go wires them; only Stripe is a
+// recording fake (the collection stopper).
+type prebillRig struct {
 	t        *testing.T
 	ctx      context.Context
 	db       *postgres.DB
@@ -52,7 +42,6 @@ type prebillVoidRig struct {
 	subSvc   *subscription.Service
 	invStore *invoice.PostgresStore
 	invSvc   *invoice.Service
-	cn       *creditnote.Service
 	dstore   *dunning.PostgresStore
 	dsvc     *dunning.Service
 	stopper  *recordingCollectionStopper
@@ -77,29 +66,28 @@ func (p *hookedPricing) GetPlan(ctx context.Context, tenantID, id string) (domai
 }
 
 // recordingCollectionStopper is the Stripe leg of a void (expire the Checkout
-// session, cancel the PaymentIntent), recorded.
+// session, cancel the PaymentIntent), recorded: nothing here voids, so a call
+// is a failure.
 type recordingCollectionStopper struct{ stopped []string }
 
 func (r *recordingCollectionStopper) StopCollection(_ context.Context, _ string, inv domain.Invoice) {
 	r.stopped = append(r.stopped, inv.ID)
 }
 
-// ExpireCheckoutSessions is a write-off's leg; these tests void.
+// ExpireCheckoutSessions is a write-off's leg.
 func (*recordingCollectionStopper) ExpireCheckoutSessions(context.Context, string, domain.Invoice) {}
 
-func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *prebillVoidRig {
+func newPrebillRig(t *testing.T, name string, policy domain.DunningPolicy) *prebillRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleDunning)
-	r := &prebillVoidRig{t: t, ctx: ctx, db: db, tenantID: testutil.CreateTestTenant(t, db, name)}
+	r := &prebillRig{t: t, ctx: ctx, db: db, tenantID: testutil.CreateTestTenant(t, db, name)}
 
 	pricingStore := pricing.NewPostgresStore(db)
 	r.subStore = subscription.NewPostgresStore(db)
 	r.invStore = invoice.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(db))
-	r.cn = creditnote.NewService(creditnote.NewPostgresStore(db), r.invStore, nil, &cnGrantAdapter{creditSvc})
-	r.cn.SetNumberGenerator(settings)
 
 	cust, err := customer.NewPostgresStore(db).Create(ctx, r.tenantID, domain.Customer{
 		ExternalID: "cus_prebill_void", DisplayName: "Prebill Void", Email: "ap@prebill-void.test",
@@ -115,7 +103,7 @@ func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	// The period began an hour ago, so a cancel now leaves it wholly unused.
+	// The period began an hour ago.
 	periodStart := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	periodEnd := periodStart.AddDate(0, 1, 0)
 
@@ -124,8 +112,8 @@ func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *
 	r.dstore.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	r.dsvc = dunning.NewService(r.dstore, nil, clock.Real())
 
-	// One invoice service, as router.go has: the engine's relief void, the
-	// write-off, and every void's post-commit legs.
+	// One invoice service, as router.go has: the write-off, and every void's
+	// post-commit legs.
 	r.stopper = &recordingCollectionStopper{}
 	invSvc := invoice.NewService(r.invStore, clock.Real(), settings)
 	invSvc.SetCollectionStopper(r.stopper)
@@ -146,9 +134,6 @@ func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	e.SetDunningResolver(&testDunningResolver{})
-	e.SetInvoiceVoider(invSvc)
-	e.SetCreditNoteAdjuster(r.cn)
-	e.SetCreditHeadroomReader(r.cn)
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-prebill-void", DisplayName: "Prebill Void", CustomerID: cust.ID,
@@ -191,7 +176,7 @@ func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *
 // insertRun writes the day-1 invoice's active dunning run. With attempts at
 // the policy's maximum it is due now, so the next tick exhausts it; with
 // fewer its next retry is 72 hours away, so no tick touches it before then.
-func (r *prebillVoidRig) insertRun(attempts int) {
+func (r *prebillRig) insertRun(attempts int) {
 	r.t.Helper()
 	now := time.Now().UTC()
 	attempt, next := 1, now.Add(72*time.Hour)
@@ -218,10 +203,10 @@ func (r *prebillVoidRig) insertRun(attempts int) {
 	}
 }
 
-func (r *prebillVoidRig) runID() string { return "run_" + r.day1.ID }
+func (r *prebillRig) runID() string { return "run_" + r.day1.ID }
 
 // invoice reads one of the rig's invoices.
-func (r *prebillVoidRig) invoice(id string) domain.Invoice {
+func (r *prebillRig) invoice(id string) domain.Invoice {
 	r.t.Helper()
 	inv, err := r.invStore.Get(r.ctx, r.tenantID, id)
 	if err != nil {
@@ -232,7 +217,7 @@ func (r *prebillVoidRig) invoice(id string) domain.Invoice {
 
 // makeRunDueNow moves the run's next action to a minute ago, so the next tick
 // takes it.
-func (r *prebillVoidRig) makeRunDueNow() {
+func (r *prebillRig) makeRunDueNow() {
 	r.t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -250,7 +235,7 @@ func (r *prebillVoidRig) makeRunDueNow() {
 
 // dunningEvents counts the queued webhook events of eventType about the run,
 // read under the tenant's row-level security.
-func (r *prebillVoidRig) dunningEvents(eventType string) int {
+func (r *prebillRig) dunningEvents(eventType string) int {
 	r.t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
 	if err != nil {
@@ -266,30 +251,13 @@ func (r *prebillVoidRig) dunningEvents(eventType string) int {
 	return n
 }
 
-// requireVoidedAndRunClosed: the prebill is voided, its run is resolved as
-// invoice_voided with one resolved timeline row and one dunning.resolved, it
-// never escalated, and collection was stopped at Stripe once for it.
-func (r *prebillVoidRig) requireVoidedAndRunClosed() {
+// runEvents counts the run's resolved and escalated timeline rows.
+func (r *prebillRig) runEvents() (resolved, escalated int) {
 	r.t.Helper()
-	inv, err := r.invStore.Get(r.ctx, r.tenantID, r.day1.ID)
-	if err != nil {
-		r.t.Fatalf("read invoice: %v", err)
-	}
-	if inv.Status != domain.InvoiceVoided {
-		r.t.Fatalf("day-1 invoice is %s, want voided: nothing of the period was used and nothing paid", inv.Status)
-	}
-	run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
-	if err != nil {
-		r.t.Fatalf("read run: %v", err)
-	}
-	if run.State != domain.DunningResolved || run.Resolution != domain.ResolutionInvoiceVoided {
-		r.t.Errorf("run state=%s resolution=%q, want resolved/invoice_voided: the run of a voided invoice must close when it is voided, not at its next due tick", run.State, run.Resolution)
-	}
 	evs, err := r.dstore.ListEvents(r.ctx, r.tenantID, r.runID())
 	if err != nil {
 		r.t.Fatalf("list run events: %v", err)
 	}
-	resolved, escalated := 0, 0
 	for _, e := range evs {
 		switch e.EventType {
 		case domain.DunningEventResolved:
@@ -298,110 +266,21 @@ func (r *prebillVoidRig) requireVoidedAndRunClosed() {
 			escalated++
 		}
 	}
-	if resolved != 1 || escalated != 0 {
-		r.t.Errorf("run events: %d resolved, %d escalated; want 1 resolved and no escalation", resolved, escalated)
-	}
-	if n := r.dunningEvents(domain.EventDunningResolved); n != 1 {
-		r.t.Errorf("dunning.resolved sent %d times, want 1", n)
-	}
-	if n := r.dunningEvents(domain.EventDunningEscalated); n != 0 {
-		r.t.Errorf("dunning.escalated sent %d times, want 0", n)
-	}
-	if len(r.stopper.stopped) != 1 || r.stopper.stopped[0] != r.day1.ID {
-		r.t.Errorf("StopCollection calls = %v, want one for %s: a voided invoice must not stay payable on a Checkout session", r.stopper.stopped, r.day1.ID)
-	}
+	return resolved, escalated
 }
 
-// stripeKeys holds one Stripe secret key per (tenant, livemode). Any other
-// lookup finds no key, as for a tenant that has not connected Stripe in that
-// mode, so a lookup with the wrong tenant or mode sends nothing.
-type stripeKeys map[stripeKeyFor]string
-
-type stripeKeyFor struct {
-	tenantID string
-	livemode bool
-}
-
-func (k stripeKeys) GetPlaintext(_ context.Context, tenantID string, livemode bool) (tenantstripe.PlaintextSecrets, error) {
-	key, ok := k[stripeKeyFor{tenantID, livemode}]
-	if !ok {
-		return tenantstripe.PlaintextSecrets{}, errs.ErrNotFound
-	}
-	return tenantstripe.PlaintextSecrets{SecretKey: key}, nil
-}
-
-// cancelingStripe answers every request as Stripe answers a PaymentIntent
-// cancel, and records each request as "METHOD path Authorization".
-type cancelingStripe struct {
-	mu       sync.Mutex
-	requests []string
-}
-
-func (s *cancelingStripe) RoundTrip(req *http.Request) (*http.Response, error) {
-	s.mu.Lock()
-	s.requests = append(s.requests, req.Method+" "+req.URL.Path+" "+req.Header.Get("Authorization"))
-	s.mu.Unlock()
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"id":"pi_day1_declined","object":"payment_intent","status":"canceled"}`)),
-		Request:    req,
-	}, nil
-}
-
-func (s *cancelingStripe) seen() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.requests...)
-}
-
-// rigStripeKey is the rig tenant's test-mode Stripe key.
-const rigStripeKey = "sk_test_prebill_void"
-
-// declinedAtStripe makes the day-1 prebill what a declined auto-charge leaves:
-// payment_status failed, with the declined PaymentIntent recorded on it. It
-// then puts router.go's collection stopper in place of the recording one: the
-// real payment.Stripe and Stripe client, holding the tenant's test-mode key
-// and sending through the returned stub.
-func (r *prebillVoidRig) declinedAtStripe() *cancelingStripe {
+// requireNothingVoidedOrCredited: the day-1 prebill was not voided, carries
+// no credit note, and collection was never stopped at Stripe.
+func (r *prebillRig) requireNothingVoidedOrCredited(inv domain.Invoice) {
 	r.t.Helper()
-	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-	if err != nil {
-		r.t.Fatalf("begin: %v", err)
+	if inv.Status == domain.InvoiceVoided || inv.VoidedAt != nil {
+		r.t.Errorf("day-1 invoice is %s (voided_at %v), want it not voided", inv.Status, inv.VoidedAt)
 	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.ExecContext(r.ctx, `
-		UPDATE invoices SET payment_status = 'failed', stripe_payment_intent_id = 'pi_day1_declined',
-			last_payment_error = 'Your card was declined.'
-		WHERE id = $1`, r.day1.ID); err != nil {
-		r.t.Fatalf("stamp the decline: %v", err)
+	if notes := creditNotesOn(r.t, r.ctx, r.db, r.tenantID, r.day1.ID); len(notes) != 0 {
+		r.t.Errorf("%d credit notes on the day-1 invoice, want none", len(notes))
 	}
-	if err := tx.Commit(); err != nil {
-		r.t.Fatalf("commit: %v", err)
-	}
-
-	api := &cancelingStripe{}
-	keys := stripeKeys{{r.tenantID, false}: rigStripeKey}
-	client := payment.NewLiveStripeClient(payment.NewStripeClientsWithHTTPClient(keys, &http.Client{Transport: api}))
-	r.invSvc.SetCollectionStopper(payment.NewStripe(client, r.invStore, payment.NewPostgresWebhookStore(r.db), nil))
-	return api
-}
-
-// requireVoidedAndPaymentIntentCanceled: the prebill is voided, and Stripe
-// received one request, the cancel of its declined PaymentIntent, sent with
-// the tenant's key.
-func (r *prebillVoidRig) requireVoidedAndPaymentIntentCanceled(api *cancelingStripe) {
-	r.t.Helper()
-	inv, err := r.invStore.Get(r.ctx, r.tenantID, r.day1.ID)
-	if err != nil {
-		r.t.Fatalf("read invoice: %v", err)
-	}
-	if inv.Status != domain.InvoiceVoided {
-		r.t.Fatalf("day-1 invoice is %s, want voided: nothing of the period was used and nothing paid", inv.Status)
-	}
-	want := "POST /v1/payment_intents/pi_day1_declined/cancel Bearer " + rigStripeKey
-	if got := api.seen(); len(got) != 1 || got[0] != want {
-		r.t.Errorf("Stripe requests = %q, want one %q: the voided invoice's declined PaymentIntent must be canceled with its tenant's key", got, want)
+	if len(r.stopper.stopped) != 0 {
+		r.t.Errorf("StopCollection calls = %v, want none: nothing was voided", r.stopper.stopped)
 	}
 }
 
@@ -414,47 +293,55 @@ func waitingPolicy() domain.DunningPolicy {
 	}
 }
 
-// The real trigger: a flat in_advance renewal, the day-1 charge fails, dunning
-// starts, and the operator cancels the same day. The cancel's relief voids the
-// prebill inside the cancel's transaction (VoidUnchangedTx). Before, that void
-// ran only the tax reversal and the webhook after commit: the run stayed
-// active until its next due tick (days away) and a live Checkout session
-// stayed payable. Every void now runs the same post-commit legs (AfterVoid).
-//
-// Mutation: drop ResolveByInvoice or StopCollection from AfterVoid.
-func TestCancel_VoidsUnusedPrebill_ClosesItsDunningRunAndStopsCollection(t *testing.T) {
-	t.Run("immediate cancel", func(t *testing.T) {
-		r := newPrebillVoidRig(t, "Cancel Voids Prebill Run", waitingPolicy())
-		if _, _, err := r.subSvc.Cancel(r.ctx, r.tenantID, r.sub.ID); err != nil {
-			t.Fatalf("cancel: %v", err)
-		}
-		r.requireVoidedAndRunClosed()
-	})
+// The operator cancels the same day the day-1 charge failed and a retry run
+// started. The prebill stays owed in full, 4900c due, and its run goes on as
+// scheduled: active, one attempt, its next retry still 72 hours away. Nothing
+// is voided or credited.
+func TestCancel_UnpaidPrebillWithARetryRun_StaysOwedAndTheRunGoesOn(t *testing.T) {
+	r := newPrebillRig(t, "R1 cancel keeps unpaid prebill", waitingPolicy())
+	runBefore, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
+	if err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	canceled, err := r.subSvc.Cancel(r.ctx, r.tenantID, r.sub.ID)
+	if err != nil || canceled.Status != domain.SubscriptionCanceled {
+		t.Fatalf("cancel: %v status=%s, want canceled", err, canceled.Status)
+	}
+
+	inv := r.invoice(r.day1.ID)
+	if inv.Status != domain.InvoiceFinalized || inv.PaymentStatus == domain.PaymentSucceeded ||
+		inv.TotalAmountCents != 4900 || inv.AmountDueCents != 4900 {
+		t.Errorf("day-1 invoice status=%s payment=%s total=%dc amount_due=%dc, want finalized, unpaid, 4900c owed in full",
+			inv.Status, inv.PaymentStatus, inv.TotalAmountCents, inv.AmountDueCents)
+	}
+	r.requireNothingVoidedOrCredited(inv)
+	run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
+	if err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	if run.State != domain.DunningActive || run.AttemptCount != runBefore.AttemptCount ||
+		run.NextActionAt == nil || runBefore.NextActionAt == nil || !run.NextActionAt.Equal(*runBefore.NextActionAt) {
+		t.Errorf("run state=%s attempts=%d next=%v, want active at %d attempts with its next retry still %v",
+			run.State, run.AttemptCount, run.NextActionAt, runBefore.AttemptCount, runBefore.NextActionAt)
+	}
+	if resolved, escalated := r.runEvents(); resolved != 0 || escalated != 0 {
+		t.Errorf("run events: %d resolved, %d escalated; want neither", resolved, escalated)
+	}
+	if n := r.dunningEvents(domain.EventDunningResolved); n != 0 {
+		t.Errorf("dunning.resolved sent %d times, want 0", n)
+	}
 }
 
-// Dunning's final action cancels a subscription whose only invoice is its
-// unpaid, wholly unused day-1 prebill (ADR-118: the cancel voids it).
-//
-// The final action takes the invoice's charge hold before the cancel
-// (ADR-127), and the relief's void (VoidUnchangedTx) refuses while a hold is
-// set unless the caller owns it. exhaustRun runs the cancel as the hold's
-// owner (domain.WithChargeHoldOwner). Without that, the void refused its own
-// owner's hold, the cancel rolled back, and the run failed its final action
-// every 24 hours, forever.
-//
-// The void now resolves the run itself (AfterVoid), so the run ends
-// resolved as invoice_voided under either final invoice action, with no
-// escalation: with mark_uncollectible there is nothing left to write off;
-// with none the run used to escalate over a voided invoice (ADR-118
-// amendment 2026-10-22).
-//
-// Mutation seam: in dunning.Service.exhaustRun, pass ctx instead of subCtx to
-// applySubscriptionAction → the subscription stays active and the run is
-// kept for a re-attempt.
-func TestDunningFinalCancel_VoidsTheUnusedPrebillUnderItsOwnHold(t *testing.T) {
+// The retry policy's final action cancels the subscription whose unpaid
+// day-1 prebill (4900c) it was chasing. The cancel changes nothing on that
+// invoice: the policy's invoice action decides it. With mark_uncollectible it
+// is written off at its whole 4900c; with none it stays finalized, 4900c due.
+// Either way the run escalates once and is not resolved, nothing is voided or
+// credited, and the final action's charge hold is released.
+func TestDunningFinalCancel_ThePrebillFollowsThePolicysInvoiceAction(t *testing.T) {
 	for _, action := range []domain.DunningInvoiceAction{domain.InvActionMarkUncollectible, domain.InvActionNone} {
 		t.Run(string(action), func(t *testing.T) {
-			r := newPrebillVoidRig(t, "Dunning Cancel Voids Prebill "+string(action), domain.DunningPolicy{
+			r := newPrebillRig(t, "R1 dunning cancel "+string(action), domain.DunningPolicy{
 				Enabled: true, RetryDays: []int{3},
 				FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: action,
 			})
@@ -467,9 +354,31 @@ func TestDunningFinalCancel_VoidsTheUnusedPrebillUnderItsOwnHold(t *testing.T) {
 				t.Fatalf("read subscription: %v", err)
 			}
 			if gotSub.Status != domain.SubscriptionCanceled {
-				t.Errorf("subscription is %s, want canceled: the final action's cancel was refused (its relief void met the final action's own hold?)", gotSub.Status)
+				t.Errorf("subscription is %s, want canceled by the final action", gotSub.Status)
 			}
-			r.requireVoidedAndRunClosed()
+			inv := r.invoice(r.day1.ID)
+			wantStatus := domain.InvoiceUncollectible
+			if action == domain.InvActionNone {
+				wantStatus = domain.InvoiceFinalized
+			}
+			if inv.Status != wantStatus || inv.TotalAmountCents != 4900 || inv.AmountDueCents != 4900 || inv.AmountPaidCents != 0 {
+				t.Errorf("day-1 invoice status=%s total=%dc amount_due=%dc amount_paid=%dc, want %s with its whole 4900c",
+					inv.Status, inv.TotalAmountCents, inv.AmountDueCents, inv.AmountPaidCents, wantStatus)
+			}
+			r.requireNothingVoidedOrCredited(inv)
+			run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
+			if err != nil {
+				t.Fatalf("read run: %v", err)
+			}
+			if run.State != domain.DunningEscalated {
+				t.Errorf("run state=%s resolution=%q, want escalated", run.State, run.Resolution)
+			}
+			if resolved, escalated := r.runEvents(); resolved != 0 || escalated != 1 {
+				t.Errorf("run events: %d resolved, %d escalated; want 0 and 1", resolved, escalated)
+			}
+			if n := r.dunningEvents(domain.EventDunningEscalated); n != 1 {
+				t.Errorf("dunning.escalated sent %d times, want 1", n)
+			}
 
 			var held bool
 			check, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
@@ -487,28 +396,6 @@ func TestDunningFinalCancel_VoidsTheUnusedPrebillUnderItsOwnHold(t *testing.T) {
 	}
 }
 
-// A void run by dunning cancels, at Stripe, the declined PaymentIntent
-// recorded on the invoice, with the invoice's tenant's key. It runs on a ctx
-// that holds livemode and no tenant, as r.ctx does. The Stripe client finds
-// the key by the tenant on ctx, so payment.Stripe.StopCollection names the
-// void's tenant itself.
-//
-// Mutation: delete the auth.WithTenantID line in
-// payment.Stripe.StopCollection → the subtest sees no Stripe request.
-func TestBackgroundVoid_CancelsTheDeclinedPaymentIntentAtStripe(t *testing.T) {
-	t.Run("dunning final cancel", func(t *testing.T) {
-		r := newPrebillVoidRig(t, "Background Void PI Cancel: dunning", domain.DunningPolicy{
-			Enabled: true, RetryDays: []int{3},
-			FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: domain.InvActionMarkUncollectible,
-		})
-		api := r.declinedAtStripe()
-		if _, tickErrs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(tickErrs) != 0 {
-			t.Fatalf("dunning tick: %v", tickErrs)
-		}
-		r.requireVoidedAndPaymentIntentCanceled(api)
-	})
-}
-
 // finalActionMovers is dunning's view of the subscription service, as the
 // adapters in internal/api/adapters.go give it.
 type finalActionMovers struct{ svc *subscription.Service }
@@ -518,7 +405,7 @@ func (m finalActionMovers) PauseCollection(ctx context.Context, tenantID, subID,
 }
 
 func (m finalActionMovers) Cancel(ctx context.Context, tenantID, id string) error {
-	_, _, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)
+	_, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)
 	return err
 }
 

@@ -1799,16 +1799,12 @@ components:
           type: string
           enum:
             - tax_reversed_unrecoverable
-            - relief_not_reissued
           description: |
             What will not reconcile.
             `tax_reversed_unrecoverable`: the invoice's Stripe Tax
             transaction was reversed, and recording the payment does not
             report it again, so the tax collected will not appear in your
             tax provider's records.
-            `relief_not_reissued`: a credit the invoice was owed was never
-            applied, so `amount_due_cents` is higher than what is owed and the
-            customer may have overpaid.
         message:
           type: string
           description: |
@@ -1823,8 +1819,8 @@ components:
         or a card payment Stripe shows succeeded.
       example:
         blocked: false
-        code: relief_not_reissued
-        message: This invoice is owed a credit that was never applied, so the amount shown is higher than what the customer actually owed. If they paid this amount they have overpaid — issue the credit so it is returned or offset against their next invoice.
+        code: tax_reversed_unrecoverable
+        message: This invoice's tax was reversed with the tax provider when it was written off. Recording this payment does not re-report it, so the tax collected here will not appear in your provider's records — correct it with your provider.
 
     AttentionAction:
       type: string
@@ -5512,7 +5508,6 @@ components:
         - out_of_band_amount_cents
         - currency
         - refund_status
-        - issue_pending
         - tax_reversal_pending
         - recorded_from_stripe
         - created_at
@@ -5648,9 +5643,6 @@ components:
             The tax provider's reversal transaction, set when the note is
             issued against an invoice whose tax the provider recorded.
             Absent otherwise.
-        issue_pending:
-          type: boolean
-          description: True on a draft that Hardcount will issue automatically, such as the credit for unused time after a plan downgrade.
         tax_reversal_pending:
           type: boolean
           description: True while the credit note's tax reversal at Stripe Tax is still owed. Set when a note with an amount is issued on an invoice Stripe Tax taxed, and cleared when the reversal is recorded, normally within the same request. It stays true while a failed reversal is retried, and while the invoice's own tax is not yet recorded at Stripe. If the invoice's tax is never recorded at Stripe, the flag stays true and no reversal is made.
@@ -5708,7 +5700,6 @@ components:
           state: TX
           postal_code: "78701"
           country: US
-        issue_pending: false
         tax_reversal_pending: false
         created_at: "2026-11-03T10:15:00Z"
         recorded_at: "2026-11-03T10:15:00Z"
@@ -12375,7 +12366,6 @@ paths:
                 currency: USD
                 refund_status: none
                 recorded_from_stripe: false
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-04T08:00:00Z"
                 recorded_at: "2026-11-04T08:00:00Z"
@@ -12617,7 +12607,6 @@ paths:
                       state: TX
                       postal_code: "78701"
                       country: US
-                    issue_pending: false
                     tax_reversal_pending: false
                     created_at: "2026-11-03T10:15:00Z"
                     recorded_at: "2026-11-03T10:15:00Z"
@@ -15583,19 +15572,21 @@ paths:
         subscription. Takes no body.
 
         In the transaction that cancels it, Hardcount writes the final
-        invoice for the part of the current period that has been used
-        (usage, and base fees billed in arrears, prorated to the cancel),
-        and the relief for any base fee billed in advance: a credit note
-        for the unused part, written as a draft, or a void of an unpaid
-        invoice of which nothing was used. After the transaction commits,
-        the credit notes are issued, which is when the balance credit and
-        the tax reversal happen (a failed issue is retried), and then the
-        final invoice is collected, so that credit reduces it.
+        invoice for the part of the current period that has been used:
+        usage, and base fees billed in arrears, prorated to the cancel.
+        After the transaction commits, the final invoice is collected. A
+        base fee billed in advance is kept, paid or not, and no invoice
+        that already exists changes: an unpaid one stays owed, and its
+        payment retries go on. To give money back, issue a credit note.
 
-        If a billing period has already ended, it is billed first. If a
-        cancel was scheduled at the end of that period, it takes effect then
-        and the canceled subscription is returned. The canceled
-        subscription keeps its last `current_billing_period_*` and
+        If a billing period has already ended, it is billed first, as the
+        billing run would bill it. With plans that bill a base fee in
+        advance, that bills the fee for the period the cancel lands in,
+        and the fee is kept: to end a subscription without it, cancel
+        before the period ends, or schedule the cancel at the period's end.
+        If a cancel was already scheduled at the end of that period, it
+        takes effect then, and the canceled subscription is returned. The
+        canceled subscription keeps its last `current_billing_period_*` and
         `next_billing_at`; nothing is billed at that time.
 
         Sends the `subscription.canceled` webhook event.
@@ -15661,9 +15652,7 @@ paths:
           description: |
             Code `invalid_state`: the subscription is already `canceled`.
             Code `unbilled_period`: a billing period ended and
-            could not be invoiced; retry billing first. Code
-            `funding_invoice_tax_pending`: an invoice the relief would credit
-            is a draft whose tax is not calculated yet; retry once it is.
+            could not be invoiced; retry billing first.
             Code `concurrent_change`: another change to the same records
             stopped the cancel, so the subscription is not canceled: Postgres
             broke a deadlock or ended a wait for a lock, or the subscription
@@ -18974,13 +18963,7 @@ paths:
         invoice. If Stripe refuses or cannot be reached, the session stays
         payable until it expires, at most an hour after it opened.
 
-        If the invoice billed its subscription's current period in advance,
-        it still counts as unpaid for that subscription. A cancel lowers
-        what it asks for by the unused time; a cancel on the period's first
-        day voids it instead, if nothing is paid on it, no charge on it is
-        being confirmed with Stripe and it bills nothing else. A written-off
-        invoice from an earlier period, or one not tied to a subscription's
-        period, is not affected by a cancel.
+        A cancel of its subscription does not change it.
 
         An invoice whose payment is `unknown` (a charge whose answer from
         Stripe was unclear) can be written off once that charge is no longer
@@ -19690,7 +19673,6 @@ paths:
                   state: TX
                   postal_code: "78701"
                   country: US
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-03T10:15:00Z"
                 recorded_at: "2026-11-03T10:15:00Z"
@@ -20527,7 +20509,6 @@ paths:
                   state: TX
                   postal_code: "78701"
                   country: US
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-03T10:15:00Z"
                 recorded_at: "2026-11-03T10:15:00Z"
@@ -20576,11 +20557,8 @@ paths:
           `failed`. A refund with no clear answer from Stripe returns 200
           with `unknown`: the customer may already be refunded. Retry either
           with `POST /v1/credit-notes/{id}/retry-refund`.
-        - If the invoice's charge is still running, or the invoice is still
-          a draft, nothing changes and the note stays `draft`. Hardcount
-          issues it later on its own only when `issue_pending` is true (a
-          note Hardcount created); otherwise issue it again once the charge
-          has settled.
+        - If the invoice's charge is still running, nothing changes and the
+          note stays `draft`. Issue it again once the charge has settled.
         - If the invoice was voided, the draft is voided instead and
           returned with `status` `voided`.
       parameters:
@@ -20633,7 +20611,6 @@ paths:
                   state: TX
                   postal_code: "78701"
                   country: US
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-04T08:00:00Z"
                 recorded_at: "2026-11-04T08:00:00Z"
@@ -20774,7 +20751,6 @@ paths:
                   state: TX
                   postal_code: "78701"
                   country: US
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-03T10:15:00Z"
                 recorded_at: "2026-11-03T10:15:00Z"
@@ -20909,7 +20885,6 @@ paths:
                   state: TX
                   postal_code: "78701"
                   country: US
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-03T10:15:00Z"
                 recorded_at: "2026-11-03T10:15:00Z"
@@ -21049,7 +21024,6 @@ paths:
                 refund_status: none
                 stripe_refund_id: re_3QHk7bLkdIwHu7ix2c3d4e5f
                 recorded_from_stripe: false
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-03T10:15:00Z"
                 recorded_at: "2026-11-03T10:15:00Z"
@@ -21153,7 +21127,6 @@ paths:
                 voided_at: "2026-11-04T09:00:00Z"
                 refund_status: none
                 recorded_from_stripe: false
-                issue_pending: false
                 tax_reversal_pending: false
                 created_at: "2026-11-04T08:00:00Z"
                 recorded_at: "2026-11-04T08:00:00Z"

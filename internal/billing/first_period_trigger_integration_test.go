@@ -28,8 +28,9 @@ import (
 //
 // Unlike TestFullBillingCycle_E2E (which backdates the period to a fixed
 // past date, so the creation instant falls outside it), this test derives
-// the period from the actual creation day's snap — never hardcode dates here
-// (see the time-bomb note in cancel_credit_atomic_integration_test.go).
+// the period from the actual creation day's snap — never hardcode dates here:
+// a test that stamps a wall-clock instant into a hardcoded period passes only
+// while real-now is inside that period.
 func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)

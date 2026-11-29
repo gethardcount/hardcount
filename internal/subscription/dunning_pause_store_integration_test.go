@@ -310,15 +310,15 @@ func waitForLockWait(t *testing.T) {
 	t.Fatal("no transaction waited for a lock within 5s")
 }
 
-// Lock order (finding 2 of the #1340 review). A cancel or a plan swap holds
-// the subscription row and then writes the overdue invoice (its relief).
-// The two A3 writers that touch both rows, a payment of the pausing invoice
-// and dunning's pause, take the subscription first too (the order
-// lockSubscriptionRow documents), so each waits behind the cancel instead
-// of holding the invoice the cancel needs. Mutation: take the invoice first
+// Lock order (finding 2 of the #1340 review). A writer that holds the
+// subscription row and then writes the overdue invoice keeps the order
+// lockSubscriptionRow documents. The two A3 writers that touch both rows, a
+// payment of the pausing invoice and dunning's pause, take the subscription
+// first too, so each waits behind such a writer instead of holding the
+// invoice it needs. Mutation: take the invoice first
 // in either writer, and Postgres aborts one side with "deadlock detected".
 func TestDunningPause_SubscriptionLockedBeforeInvoice(t *testing.T) {
-	// holdSubscriptionThenInvoice stands in for the cancel: it locks the
+	// holdSubscriptionThenInvoice stands in for that writer: it locks the
 	// subscription, waits until op blocks, then locks the invoice.
 	holdSubscriptionThenInvoice := func(t *testing.T, r *dunningPauseRig, invID string, op func() error) {
 		t.Helper()
@@ -335,13 +335,13 @@ func TestDunningPause_SubscriptionLockedBeforeInvoice(t *testing.T) {
 		go func() { done <- op() }()
 		waitForLockWait(t)
 		if err := tx.QueryRowContext(r.ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, invID).Scan(&one); err != nil {
-			t.Fatalf("the cancel's invoice lock: %v (want it granted: the other writer must wait on the subscription first)", err)
+			t.Fatalf("the first writer's invoice lock: %v (want it granted: the other writer must wait on the subscription first)", err)
 		}
 		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit the cancel: %v", err)
+			t.Fatalf("commit the first writer: %v", err)
 		}
 		if err := <-done; err != nil {
-			t.Fatalf("the writer behind the cancel: %v", err)
+			t.Fatalf("the writer behind the first: %v", err)
 		}
 	}
 

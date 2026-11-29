@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -276,24 +275,6 @@ func TestChargeHoldTiming(t *testing.T) {
 	}
 }
 
-// TestChargeHoldOwner: only the exact hold on the exact invoice is owned.
-func TestChargeHoldOwner(t *testing.T) {
-	until := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	ctx := WithChargeHoldOwner(context.Background(), "inv_1", ChargeHold{Until: until})
-	if !OwnsChargeHold(ctx, "inv_1", until) {
-		t.Error("the owner of a hold does not own it")
-	}
-	if OwnsChargeHold(ctx, "inv_2", until) {
-		t.Error("a hold on one invoice is owned on another")
-	}
-	if OwnsChargeHold(ctx, "inv_1", until.Add(time.Microsecond)) {
-		t.Error("another hold value on the same invoice is owned: a later owner's hold must not pass")
-	}
-	if OwnsChargeHold(WithChargeHoldOwner(context.Background(), "inv_1", ChargeHold{}), "inv_1", until) {
-		t.Error("a refused claim (zero hold) owns something")
-	}
-}
-
 // TestRecoveryWarnsOnOfflinePayment pins the offline-recording warning. Its
 // charge-blocking twin (RecoveryBlocksCharge) was removed by ADR-113; recording
 // money that already arrived is never refused, only warned about. Refuse to
@@ -310,7 +291,7 @@ func TestRecoveryWarnsOnOfflinePayment(t *testing.T) {
 	}
 
 	t.Run("tax reversed warns", func(t *testing.T) {
-		w := RecoveryWarnsOnOfflinePayment(taxReversed(), 0)
+		w := RecoveryWarnsOnOfflinePayment(taxReversed())
 		if w == nil || w.Code != "tax_reversed_unrecoverable" {
 			t.Fatalf("got %+v, want a tax_reversed_unrecoverable warning", w)
 		}
@@ -323,13 +304,13 @@ func TestRecoveryWarnsOnOfflinePayment(t *testing.T) {
 		// recovery_superseded warning said the opposite.
 		i := writtenOff()
 		i.BillingReason = BillingReasonThreshold
-		if w := RecoveryWarnsOnOfflinePayment(i, 0); w != nil {
+		if w := RecoveryWarnsOnOfflinePayment(i); w != nil {
 			t.Fatalf("warned on a written-off threshold invoice: %+v — its usage is billed nowhere else", w)
 		}
 	})
 
 	t.Run("ordinary written-off invoice says nothing", func(t *testing.T) {
-		if w := RecoveryWarnsOnOfflinePayment(writtenOff(), 0); w != nil {
+		if w := RecoveryWarnsOnOfflinePayment(writtenOff()); w != nil {
 			t.Fatalf("warned on a clean recovery: %+v — a warning on every offline payment is a warning nobody reads", w)
 		}
 	})
@@ -337,7 +318,7 @@ func TestRecoveryWarnsOnOfflinePayment(t *testing.T) {
 	t.Run("a FINALIZED invoice never warns", func(t *testing.T) {
 		i := taxReversed()
 		i.Status = InvoiceFinalized
-		if w := RecoveryWarnsOnOfflinePayment(i, 0); w != nil {
+		if w := RecoveryWarnsOnOfflinePayment(i); w != nil {
 			t.Fatalf("warned on an ordinary invoice: %+v", w)
 		}
 	})
@@ -348,29 +329,12 @@ func TestRecoveryWarnsOnOfflinePayment(t *testing.T) {
 		// with — warning there would train the operator to ignore this.
 		i := writtenOff()
 		i.TaxProvider, i.TaxAmountCents = "stripe_tax", 0
-		if w := RecoveryWarnsOnOfflinePayment(i, 0); w != nil {
+		if w := RecoveryWarnsOnOfflinePayment(i); w != nil {
 			t.Fatalf("warned with zero tax: %+v", w)
 		}
 		i.TaxProvider, i.TaxAmountCents = "manual", 725
-		if w := RecoveryWarnsOnOfflinePayment(i, 0); w != nil {
+		if w := RecoveryWarnsOnOfflinePayment(i); w != nil {
 			t.Fatalf("warned on a manual-provider invoice: %+v — the tenant files that tax themselves", w)
 		}
 	})
-
-	t.Run("unapplied credit warns — the arm that was UNSATISFIABLE until 2026-08-05", func(t *testing.T) {
-		// The predicate behind this sum used to test `issue_pending AND
-		// status='voided'`, which no row can satisfy: the status transition
-		// clears issue_pending in the same statement. The gate built on it
-		// could never fire, and it was written from a domain comment claiming
-		// the flag is "NEVER cleared" — itself false. Corrected to
-		// `voided AND issued_at IS NULL`.
-		w := RecoveryWarnsOnOfflinePayment(writtenOff(), 2500)
-		if w == nil || w.Code != "relief_not_reissued" {
-			t.Fatalf("got %+v, want a relief_not_reissued warning", w)
-		}
-		if RecoveryWarnsOnOfflinePayment(writtenOff(), 0) != nil {
-			t.Error("warned with zero unapplied relief — the negative control")
-		}
-	})
-
 }

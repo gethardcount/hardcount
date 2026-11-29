@@ -14,15 +14,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx is the real-Postgres proof
-// of the create-atomicity half of ADR-057: a clawback credit note created via
-// CreateUnderInvoiceLockTx rides the CALLER's transaction, so when the caller
-// rolls back (e.g. a later step in the item-change tx fails) the credit note is
-// gone too — the item change and the clawback obligation are all-or-nothing.
-// Pre-fix the clawback was created+issued post-commit, fire-and-forget, so a
-// removed item could be left with no credit note at all. The in-memory double
-// can't model rollback; this proves it against real tx semantics.
-func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
+// TestCreateUnderInvoiceLockTxAudited_RollsBackWithCallerTx is the
+// real-Postgres proof that a credit note created via
+// CreateUnderInvoiceLockTxAudited rides the CALLER's transaction (ADR-056), as
+// the linked-refund path's create-and-issue does: when the caller rolls back
+// (a later step in its tx fails) the credit note is gone too, and when it
+// commits the note persists. The in-memory double can't model rollback; this
+// proves it against real tx semantics.
+func TestCreateUnderInvoiceLockTxAudited_RollsBackWithCallerTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Tx Atomicity")
@@ -60,12 +59,11 @@ func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
 			CustomerID:       cust.ID,
 			CreditNoteNumber: "CN-CNTX-1",
 			Status:           domain.CreditNoteDraft,
-			Reason:           "subscription_downgrade",
+			Reason:           "order_change",
 			SubtotalCents:    5000,
 			TotalCents:       5000,
 			Currency:         "USD",
 			RefundStatus:     domain.RefundNone,
-			IssuePending:     true,
 		}, nil
 	}
 
@@ -74,7 +72,7 @@ func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	cn, err := store.CreateUnderInvoiceLockTx(ctx, tx, tenantID, inv.ID, nil, build)
+	cn, err := store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, nil, build, nil)
 	if err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("create under invoice lock tx: %v", err)
@@ -85,7 +83,7 @@ func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
 	} else if len(pre) != 0 {
 		t.Errorf("pre-commit pool read sees %d notes, want 0 (draft must be invisible until commit)", len(pre))
 	}
-	// Mirror the handler's deferred rollback when a later in-tx step fails.
+	// Mirror the caller's deferred rollback when a later in-tx step fails.
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -97,13 +95,12 @@ func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
 		t.Fatalf("after rollback: %d notes survive, want 0 — the draft create (id %s) must roll back with the caller's tx", len(after), cn.ID)
 	}
 
-	// --- Commit path (positive control): the same call DOES persist on commit,
-	// with issue_pending round-tripping through migration 0121. ---
+	// --- Commit path (positive control): the same call DOES persist on commit. ---
 	tx2, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatalf("begin tx2: %v", err)
 	}
-	committed, err := store.CreateUnderInvoiceLockTx(ctx, tx2, tenantID, inv.ID, nil, build)
+	committed, err := store.CreateUnderInvoiceLockTxAudited(ctx, tx2, tenantID, inv.ID, nil, build, nil)
 	if err != nil {
 		_ = tx2.Rollback()
 		t.Fatalf("create under invoice lock tx2: %v", err)
@@ -117,8 +114,5 @@ func TestCreateUnderInvoiceLockTx_RollsBackWithCallerTx(t *testing.T) {
 	}
 	if got.Status != domain.CreditNoteDraft {
 		t.Errorf("committed status: got %q, want draft", got.Status)
-	}
-	if !got.IssuePending {
-		t.Error("issue_pending must round-trip true through migration 0121")
 	}
 }

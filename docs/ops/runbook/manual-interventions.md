@@ -150,22 +150,6 @@ no email and writes no audit row, and the times it stamps are the machine's.
    [A charge's result is unclear](unclear-charge.md). Do not mark an
    invoice paid with SQL: an SQL update skips all of this.
 
-## A cancel credits a written-off invoice you re-invoiced
-
-A cancel in the middle of a period gives back the unused part of a base fee
-billed in advance. When the invoice that billed the period still has an
-amount due, written off or not, the credit lowers what that invoice asks
-for, with a credit note on it, instead of crediting the customer. On the
-period's first day the cancel voids the invoice instead, if nothing is paid
-on it, no charge on it is being confirmed with Stripe, and it bills nothing
-else.
-
-Hardcount does not link a new invoice you made to recover a written-off
-one. If the customer paid that new invoice, grant them the credit note's
-`total_cents` as credit (`POST /v1/credits/grant`). List the note with
-`GET /v1/credit-notes?invoice_id=<written-off invoice id>`. Do not record a
-payment on the written-off invoice: the money would be counted twice.
-
 ## A customer has no usable payment method on file
 
 Saved cards are stored in the `payment_methods` table. Hardcount writes it when
