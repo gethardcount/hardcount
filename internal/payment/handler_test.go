@@ -225,10 +225,11 @@ func TestWebhookHandler_NoHardcountMetadata(t *testing.T) {
 // TestWebhookHandler_ThinEventRefused: a thin event (top-level object
 // "v2.core.event") carries no event object to read, so the endpoint refuses
 // it with 400 snapshot_events_only, where Stripe shows the deliveries
-// failing, and records nothing. The first body is Stripe's documented
-// notification, whose created is a timestamp string; the second has no
-// created at all.
+// failing, records nothing, and logs one warning naming the account and the
+// event. The first body is Stripe's documented notification, whose created is
+// a timestamp string; the second has no created at all.
 func TestWebhookHandler_ThinEventRefused(t *testing.T) {
+	logs := captureLogs(t)
 	secret := "whsec_thin_test"
 	store := newMockWebhookStoreHandler()
 	handler := NewHandler(NewStripe(nil, newMockInvoiceUpdaterH(), store, nil), &stubResolver{rows: map[string]tenantstripe.EndpointLookup{
@@ -257,6 +258,17 @@ func TestWebhookHandler_ThinEventRefused(t *testing.T) {
 	}
 	if len(store.seen) != 0 {
 		t.Errorf("thin events were recorded: %v", store.seen)
+	}
+	for _, id := range []string{"evt_thin_doc", "evt_thin_min"} {
+		warnings := 0
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, "level=WARN") && strings.Contains(line, "tenant_id=t1") && strings.Contains(line, "stripe_event_id="+id) {
+				warnings++
+			}
+		}
+		if warnings != 1 {
+			t.Errorf("%s: %d warnings naming the account and the event, want 1:\n%s", id, warnings, logs.String())
+		}
 	}
 }
 
@@ -339,12 +351,13 @@ func TestWebhookHandler_SignatureRequired(t *testing.T) {
 	}}
 	handler := NewHandler(stripeAdapter, resolver)
 
-	req := httptest.NewRequest("POST", "/stripe/hc_spc_abc", strings.NewReader(`{"id":"evt_1"}`))
+	// A thin body too: the signature is checked first.
+	req := httptest.NewRequest("POST", "/stripe/hc_spc_abc", strings.NewReader(`{"id":"evt_1","object":"v2.core.event"}`))
 	rec := httptest.NewRecorder()
 	handler.Routes().ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("should reject unsigned webhook, got %d", rec.Code)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid signature"`) {
+		t.Errorf("should reject unsigned webhook as a bad signature, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 

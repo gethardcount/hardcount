@@ -196,10 +196,14 @@ command -v psql >/dev/null 2>&1 || die "psql not found in PATH." 1
 # tools get DATABASE_URL whole, and their errors are dropped because libpq
 # repeats a part of a URL it cannot parse, which can be the password.
 if command -v pg_isready >/dev/null 2>&1; then
-  pg_isready -d "$DATABASE_URL" -q 2>/dev/null || die "Database is not reachable." 1
+  pg_isready -d "$DATABASE_URL" -q 2>/dev/null \
+    || die "Database is not reachable. Run psql \"\$DATABASE_URL\" to see why." 1
 fi
-DB_NAME=$(psql "$DATABASE_URL" -X -tAc 'select current_database()' 2>/dev/null) \
+# psql names the database, host and port it connected to, and none of them
+# holds the password.
+CONNECTION=$(psql "$DATABASE_URL" -X -tA -c "\echo :DBNAME'\t':HOST'\t':PORT" 2>/dev/null) \
   || die "Cannot connect to the database. Run psql \"\$DATABASE_URL\" to see why." 1
+IFS=$'\t' read -r DB_NAME DB_HOST DB_PORT <<< "$CONNECTION"
 
 # pg_restore emits client-version SET commands (SET transaction_timeout is
 # PG17+) regardless of the archive's origin, so a pg_restore major newer
@@ -247,7 +251,7 @@ echo ""
 echo "================================================================"
 echo "  WARNING: This will OVERWRITE data in the target database."
 echo ""
-echo "  Target:  ${DB_NAME}"
+echo "  Target:  ${DB_NAME} @ ${DB_HOST}:${DB_PORT}"
 echo "  Source:   ${BACKUP_FILE}"
 echo "  Size:    $(numfmt --to=iec "$BACKUP_SIZE" 2>/dev/null || echo "${BACKUP_SIZE} bytes")"
 echo "================================================================"
@@ -414,7 +418,7 @@ echo ""
 log "========================================"
 log "Restore Summary"
 log "  Source:    ${BACKUP_FILE}"
-log "  Target:    ${DB_NAME}"
+log "  Target:    ${DB_NAME} @ ${DB_HOST}:${DB_PORT}"
 log "  Duration:  ${DURATION}s"
 log "  Rows:      ${PRE_COUNTS} (before) -> ${POST_COUNTS} (after)"
 log "  Tables:    All critical tables present"

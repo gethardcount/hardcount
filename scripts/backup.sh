@@ -82,11 +82,14 @@ mkdir -p "$BACKUP_DIR" || die "Cannot create backup directory: $BACKUP_DIR" 1
 # tools get DATABASE_URL whole, and their errors are dropped because libpq
 # repeats a part of a URL it cannot parse, which can be the password.
 if command -v pg_isready >/dev/null 2>&1; then
-  pg_isready -d "$DATABASE_URL" -q 2>/dev/null || die "Database is not reachable." 1
+  pg_isready -d "$DATABASE_URL" -q 2>/dev/null \
+    || die "Database is not reachable. Run psql \"\$DATABASE_URL\" to see why." 1
 fi
-# The backup is named after the database the URL connects to.
-DB_NAME=$(psql "$DATABASE_URL" -X -tAc 'select current_database()' 2>/dev/null) \
+# psql names the database, host and port it connected to, and none of them
+# holds the password. The backup is named after the database.
+CONNECTION=$(psql "$DATABASE_URL" -X -tA -c "\echo :DBNAME'\t':HOST'\t':PORT" 2>/dev/null) \
   || die "Cannot connect to the database. Run psql \"\$DATABASE_URL\" to see why." 1
+IFS=$'\t' read -r DB_NAME DB_HOST DB_PORT <<< "$CONNECTION"
 
 # A pg_dump whose MAJOR is newer than the server's produces archives the
 # server's own major cannot restore (the 2026-08-11 restore drill caught
@@ -201,7 +204,7 @@ ln -sf "$BACKUP_FILE" "${BACKUP_DIR}/latest.dump"
 
 log "========================================"
 log "Backup Summary"
-log "  Database:  ${DB_NAME}"
+log "  Database:  ${DB_NAME} @ ${DB_HOST}:${DB_PORT}"
 log "  File:      ${BACKUP_FILE}"
 log "  Size:      $(numfmt --to=iec "$BACKUP_SIZE" 2>/dev/null || echo "${BACKUP_SIZE} bytes")"
 log "  Duration:  ${DURATION}s"

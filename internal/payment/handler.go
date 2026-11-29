@@ -131,14 +131,14 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if head.Object != "event" {
-		slog.WarnContext(r.Context(), "stripe webhook is not a snapshot event: set the event destination's payload style to Snapshot",
+		slog.WarnContext(r.Context(), "stripe webhook is not a snapshot event: in Stripe, add an event destination with the Snapshot payload style, save its signing secret in Settings → Payments, and delete the thin one",
 			"endpoint_id", endpointID,
 			"tenant_id", lookup.TenantID,
 			"stripe_event_id", head.ID,
 			"object", head.Object,
 		)
 		respond.Error(w, r, http.StatusBadRequest, "snapshot_events_only",
-			"This endpoint takes snapshot events. In Stripe, set this event destination's payload style to Snapshot.")
+			"This endpoint takes snapshot events. In Stripe, add an event destination with the Snapshot payload style, save its signing secret in Settings → Payments, and delete this one.")
 		return
 	}
 

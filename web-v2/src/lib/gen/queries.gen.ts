@@ -4972,8 +4972,10 @@ export const getReceiveStripeWebhookUrl = (endpointId: string,) => {
  * that mode's signing secret, so save the secret first
  * (`PATCH /v1/settings/stripe/{mode}/webhook`). The body can be at
  * most 64 KB. It must be a snapshot event (top-level `object` is
- * `event`): set the Stripe event destination's payload style to
- * Snapshot. A thin event is refused with 400.
+ * `event`). A thin event is refused with 400. Stripe can't change an
+ * event destination's payload style, so add a destination with the
+ * Snapshot style, save its signing secret in Settings → Payments, and
+ * delete the thin one.
  *
  * An event whose object carries no Hardcount metadata is answered 200
  * with `status: skipped`, except setup, refund and dispute events,
