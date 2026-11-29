@@ -3,10 +3,11 @@
 // rule is pinned by tests/stripeRefunds.test.ts; the page only renders it.
 //
 // The buttons come from GET /v1/invoices/{id}/stripe-refunds, not from the
-// notice's actions: the server sends the refunded_in_stripe notice with no
-// actions, and on an invoice whose payment Hardcount also flagged, the notice
-// keeps that anomaly's reason and button and only names the refund. Reading
-// the refunds themselves covers both, and every refund the invoice holds.
+// notice's actions: the notice names one refund at most (record_stripe_refund),
+// and on an invoice whose payment Hardcount also flagged it keeps that
+// anomaly's reason and carries no refund action. Reading the refunds themselves
+// covers every refund the invoice holds. The notice's action only says whose
+// button leads (primaryRefundId).
 
 // The fields of a refund made in Stripe these rules read
 // (components["schemas"]["InvoiceStripeRefund"]).
@@ -41,9 +42,23 @@ export interface StripeRefundChoices {
 }
 
 // Refunds the operator still has to act on, oldest first as the API sends
-// them.
+// them, except that one whose credit note is not written yet comes first:
+// its customer can still spend the credit it paid for, and the notice shows
+// it before a newer refund flagged for another reason.
 export function flaggedStripeRefunds<T extends StripeRefundRow>(refunds: readonly T[] | undefined): T[] {
-  return (refunds ?? []).filter(r => r.outcome === 'needs_review')
+  const flagged = (refunds ?? []).filter(r => r.outcome === 'needs_review')
+  const unwritten = (r: T) => r.review_reason === 'credit_note_not_written'
+  return [...flagged.filter(unwritten), ...flagged.filter(r => !unwritten(r))]
+}
+
+// primaryRefundId is the refund whose first button leads: the one the
+// notice's record action names, else the first flagged.
+export function primaryRefundId(
+  flagged: readonly StripeRefundRow[],
+  noticeActions: readonly { code: string; target_id?: string }[],
+): string | undefined {
+  const named = noticeActions.find(a => a.code === 'record_stripe_refund')?.target_id
+  return flagged.find(r => r.stripe_refund_id === named)?.stripe_refund_id ?? flagged[0]?.stripe_refund_id
 }
 
 // Review reasons whose refund can be recorded as a credit note. The others
@@ -84,9 +99,15 @@ export function stripeRefundChoices(
 // paid for, and the note is final.
 export function recordConsequences(billingReason: string | undefined): string[] {
   const lines = ['The customer is not refunded again.']
-  if (billingReason === 'topup') lines.push('On this top-up, the credit note also takes back the unused credit the refund paid for.')
+  if (billingReason === 'topup') lines.push('On this top-up it also takes back the unused credit this refund paid for.')
   lines.push('The credit note is issued at once and can\u2019t be undone.')
   return lines
+}
+
+// dismissConsequences is what the Dismiss dialog adds on a top-up: no note
+// takes back the credit the refund paid for.
+export function dismissConsequences(billingReason: string | undefined): string[] {
+  return billingReason === 'topup' ? ['The customer keeps the credit this refund paid for.'] : []
 }
 
 // The reason a recorded note carries, as the webhook path writes it

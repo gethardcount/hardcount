@@ -47,5 +47,8 @@ export const orvalClient = async <T>(
   } else if (init?.body) {
     body = init.body
   }
-  return apiRequest<T>(method, path, body)
+  // A money call carries its Idempotency-Key in the headers; apiRequest sets
+  // Content-Type itself, so the key is the one header to pass on.
+  const idempotencyKey = new Headers(init?.headers).get('Idempotency-Key') ?? undefined
+  return apiRequest<T>(method, path, body, { idempotencyKey })
 }

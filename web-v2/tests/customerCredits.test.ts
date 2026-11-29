@@ -3,7 +3,7 @@
 // $4,160 sat beside a $4,660 invoice with no word about the credit.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { creditTotalsLine, grantState, grantUsedCents, invoiceCreditNote, ledgerEntryLabel, ledgerEntryTitle, outstandingIncludesCredit, splitGrants } from '../src/lib/customerCredits.ts'
+import { creditTotalsLine, grantState, grantTakenBackLine, grantUsedCents, invoiceCreditNote, ledgerEntryLabel, ledgerEntryTitle, outstandingIncludesCredit, splitGrants } from '../src/lib/customerCredits.ts'
 
 const NOW = Date.parse('2026-10-16T12:00:00Z')
 
@@ -22,12 +22,12 @@ test('expired credit is named, in the customer currency', () => {
   )
 })
 
-test('canceled and deducted credit are named, so the totals add up to granted', () => {
-  // After a commit void: granted $100, used $40, $60 canceled. Without the
-  // Canceled part the line left $60 unexplained.
+test('taken-back and deducted credit are named, so the totals add up to granted', () => {
+  // After a refund or a lost dispute: granted $100, used $40, $60 taken back.
+  // Without that part the line left $60 unexplained.
   assert.equal(
     creditTotalsLine({ balance_cents: 0, total_granted: 10000, total_used: 4000, total_expired: 0, total_retired: 6000, total_deducted: 0 }, 'USD'),
-    'Granted $100.00 · Used $40.00 · Canceled $60.00',
+    'Granted $100.00 · Used $40.00 · Taken back $60.00',
   )
   assert.equal(
     creditTotalsLine({ balance_cents: 2000, total_granted: 15000, total_used: 3000, total_expired: 1000, total_retired: 0, total_deducted: 9000 }, 'USD'),
@@ -97,16 +97,18 @@ test('"after credit applied" is said only when an unpaid invoice had credit', ()
   assert.equal(outstandingIncludesCredit([paid, openWithCredit]), true)
 })
 
-test('commit credit taken back with its invoice is "canceled", not used', () => {
+test('commit credit taken back by a refund or a lost dispute is "taken back", not used', () => {
   // A $100 commit, $40 drawn, then a credit note relieved all of it: the
   // relief retires the $60 left and bumps consumed to $100.
-  const retired = { amount_cents: 10000, consumed_cents: 10000, remaining_cents: 0, expired_cents: 0, retired_cents: 6000 }
-  assert.equal(grantState(retired, NOW), 'canceled')
+  const retired = { amount_cents: 10000, consumed_cents: 10000, remaining_cents: 0, expired_cents: 0, retired_cents: 6000, currency: 'USD' }
+  assert.equal(grantState(retired, NOW), 'taken_back')
+  assert.equal(grantTakenBackLine(retired), null, 'the badge says it')
   assert.equal(grantUsedCents(retired), 4000)
   // A credit note relieved $25 of a live commit: still active, $40 used.
   const relieved = { amount_cents: 10000, consumed_cents: 6500, remaining_cents: 3500, expired_cents: 0, retired_cents: 2500 }
   assert.equal(grantState(relieved, NOW), 'active')
   assert.equal(grantUsedCents(relieved), 4000)
+  assert.equal(grantTakenBackLine({ ...relieved, currency: 'USD' }), 'Taken back $25.00')
   // Relieved in part, then the rest expired: expiry ended it.
   const thenExpired = { amount_cents: 10000, consumed_cents: 10000, remaining_cents: 0, expired_cents: 3500, retired_cents: 2500, expires_at: '2026-10-01T00:00:00Z' }
   assert.equal(grantState(thenExpired, NOW), 'expired')

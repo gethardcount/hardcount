@@ -267,7 +267,7 @@ export function IssueCreditDialog({ invoice, existingCreditNotes, retryKeys, onC
                 {!hasCard && (
                   <p className="text-xs text-muted-foreground">
                     This invoice was paid outside Stripe, so there is no card to refund. Use
-                    Credit balance or Outside Stripe.
+                    Credit balance or Returned another way.
                   </p>
                 )}
                 {/* Name the rule that actually binds. Deliberately NOT phrased
@@ -312,7 +312,7 @@ export function IssueCreditDialog({ invoice, existingCreditNotes, retryKeys, onC
                 {creditErr && <p className="text-xs text-destructive">{creditErr}</p>}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="cn-oob">Outside Stripe (cash, ACH, manual)</Label>
+                <Label htmlFor="cn-oob">Returned another way (cash, bank transfer)</Label>
                 <Input
                   id="cn-oob"
                   type="text"

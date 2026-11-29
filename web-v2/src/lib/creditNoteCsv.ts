@@ -15,7 +15,7 @@ export interface CreditNoteCsvInput {
   created_at: string
 }
 
-export const CREDIT_NOTE_CSV_HEADERS = ['Number', 'Customer', 'Invoice', 'Status', 'Refund', 'Refund status', 'Credit', 'Out of band', 'Reason', 'Amount', 'Currency', 'Date']
+export const CREDIT_NOTE_CSV_HEADERS = ['Number', 'Customer', 'Invoice', 'Status', 'Refund', 'Refund status', 'Credit', 'Returned another way', 'Reason', 'Amount', 'Currency', 'Date']
 
 const amount = (cents: number) => (cents / 100).toFixed(2)
 

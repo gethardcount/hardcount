@@ -532,11 +532,14 @@ test('the credit notes page issues a note against an invoice, and issues or void
   await expect(page.getByRole('button', { name: /^Draft\s*\d+$/ })).toBeVisible()
   await page.getByRole('button', { name: /^All/ }).click()
 
-  await row(toIssue).getByRole('button', { name: 'Issue', exact: true }).click()
+  // A row's actions are in its "⋯" menu.
+  await row(toIssue).getByRole('button', { name: /^Actions for / }).click()
+  await page.getByRole('menuitem', { name: 'Issue', exact: true }).click()
   await page.getByRole('alertdialog', { name: 'Issue credit note' }).getByRole('button', { name: 'Issue credit note' }).click()
   await expect(row(toIssue)).toContainText('Issued')
 
-  await row(toVoid).getByRole('button', { name: 'Void', exact: true }).click()
+  await row(toVoid).getByRole('button', { name: /^Actions for / }).click()
+  await page.getByRole('menuitem', { name: 'Void', exact: true }).click()
   const voidDialog = page.getByRole('alertdialog', { name: 'Void credit note' })
   await voidDialog.getByLabel(/^Type VOID to confirm/).fill('VOID')
   await voidDialog.getByRole('button', { name: 'Void credit note' }).click()
@@ -1019,7 +1022,8 @@ async function finalizedOneOff() {
 }
 
 // Shows the invoice as paid by card, with the notice the server sends for a
-// refund made in Stripe that it flagged, and that refund.
+// refund made in Stripe that it flagged, its action to record that refund,
+// and the refund.
 async function stubPaidWithRefundNotice(page: Page, invoiceId: string, reviewReason: string) {
   await page.route(url => url.pathname === `/v1/invoices/${invoiceId}`, async route => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -1036,6 +1040,7 @@ async function stubPaidWithRefundNotice(page: Page, invoiceId: string, reviewRea
         reason: 'refunded_in_stripe',
         code: `payment.refunded_in_stripe.${reviewReason}`,
         message: 'A refund of $40.00 was made in Stripe and not recorded here. Record it with a credit note linked to the refund, or dismiss it if you handled it outside Hardcount.',
+        actions: [{ code: 'record_stripe_refund', target_id: STRIPE_REFUND_ID }],
       },
     })
     await route.fulfill({ response: answer, json: body })
@@ -1167,7 +1172,8 @@ test('a refund made in Stripe after a failed refund: Attach to the note, and Ret
     status: 409, json: { error: { type: 'invalid_request_error', code: 'stripe_refund_unresolved', message: refusal } },
   }))
   await page.goto('/credit-notes')
-  await page.getByRole('row').filter({ hasText: 'CN-E2E-FAILED' }).getByRole('button', { name: 'Retry refund' }).click()
+  await page.getByRole('row').filter({ hasText: 'CN-E2E-FAILED' }).getByRole('button', { name: 'Actions for CN-E2E-FAILED' }).click()
+  await page.getByRole('menuitem', { name: 'Retry refund' }).click()
   await expect(page.getByText('Refund not retried')).toBeVisible()
   await expect(page.getByText(refusal)).toBeVisible()
   await page.getByRole('button', { name: 'Open invoice' }).click()

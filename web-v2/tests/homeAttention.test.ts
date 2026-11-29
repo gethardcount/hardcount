@@ -1,7 +1,7 @@
 // Each Home line counts the rows of the list it opens (C-04).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { homeAttentionLines } from '../src/lib/homeAttention.ts'
+import { ATTENTION_LISTS, homeAttentionLines } from '../src/lib/homeAttention.ts'
 
 test('no counts, or zero counts: no lines', () => {
   assert.deepEqual(homeAttentionLines({}), [])
@@ -31,17 +31,17 @@ test('open invoices show the amount owed, and the count alone when nothing is', 
 
 // A row of the Credit list is one customer's balance in one currency, so the
 // lines count balances: a customer out of credit in two currencies is two rows.
-test('balances that ran out come first, open the Credit list filtered to them, singular and plural', () => {
-  const [line] = homeAttentionLines({ outOfCredit: 3, failed: 1 })
+test('balances that ran out open the Credit list filtered to them, singular and plural', () => {
+  const [line] = homeAttentionLines({ outOfCredit: 3 })
   assert.equal(line.text, '3 credit balances have run out')
   assert.equal(line.severity, 'warning')
   assert.equal(line.to, '/credits?balance=out')
   assert.equal(homeAttentionLines({ outOfCredit: 1 })[0].text, '1 credit balance has run out')
 })
 
-test('low balances come next, singular and plural', () => {
-  const lines = homeAttentionLines({ outOfCredit: 2, lowOnCredit: 1, retrying: 1 })
-  assert.deepEqual(lines.slice(0, 2).map(l => l.text), ['2 credit balances have run out', '1 credit balance is low'])
+test('low balances, singular and plural', () => {
+  const lines = homeAttentionLines({ outOfCredit: 2, lowOnCredit: 1 })
+  assert.deepEqual(lines.map(l => l.text), ['2 credit balances have run out', '1 credit balance is low'])
   assert.equal(lines[1].severity, 'info')
   assert.equal(lines[1].to, '/credits?balance=low')
   assert.equal(homeAttentionLines({ lowOnCredit: 4 })[0].text, '4 credit balances are low')
@@ -50,4 +50,36 @@ test('low balances come next, singular and plural', () => {
 test('no credit line at zero, while loading, or with no low-balance setting (the list is empty)', () => {
   assert.deepEqual(homeAttentionLines({ outOfCredit: 0, lowOnCredit: 0 }), [])
   assert.deepEqual(homeAttentionLines({ outOfCredit: undefined, lowOnCredit: undefined }), [])
+})
+
+// A disputed top-up and money returned outside Hardcount that is not recorded
+// yet each open the invoice list filtered the same way.
+test('the top-up lines open the invoice list filtered to them, singular and plural', () => {
+  const lines = homeAttentionLines({ disputedTopups: 1, unrecordedReturns: 3 })
+  assert.deepEqual(lines.map(l => [l.text, l.severity, l.to]), [
+    ['1 top-up payment is disputed', 'danger', '/invoices?attention=dispute_open'],
+    ['3 top-ups have a refund or lost dispute not recorded yet', 'danger', '/invoices?attention=outside_return_unrecorded'],
+  ])
+  assert.deepEqual(homeAttentionLines({ disputedTopups: 2, unrecordedReturns: 1 }).map(l => l.text), [
+    '2 top-up payments are disputed',
+    '1 top-up has a refund or lost dispute not recorded yet',
+  ])
+  assert.equal(ATTENTION_LISTS.disputedTopups.query, 'attention=dispute_open')
+  assert.equal(ATTENTION_LISTS.unrecordedReturns.query, 'attention=outside_return_unrecorded')
+})
+
+// Critical lines come first, then warnings, then information, each group in
+// the order below.
+test('the lines are ordered critical, then warning, then information', () => {
+  const lines = homeAttentionLines({ outOfCredit: 1, lowOnCredit: 2, disputedTopups: 3, unrecordedReturns: 4, failed: 5, retrying: 6, refunds: 7, open: 8 })
+  assert.deepEqual(lines.map(l => [l.severity, l.text]), [
+    ['danger', '3 top-up payments are disputed'],
+    ['danger', '4 top-ups have a refund or lost dispute not recorded yet'],
+    ['danger', '5 open invoices with a failed payment'],
+    ['danger', '7 refunds need attention'],
+    ['warning', '1 credit balance has run out'],
+    ['warning', '6 invoices in payment retry'],
+    ['info', '2 credit balances are low'],
+    ['info', '8 open invoices'],
+  ])
 })

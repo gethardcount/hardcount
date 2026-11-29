@@ -4,8 +4,10 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
+  dismissConsequences,
   dismissNoteError,
   flaggedStripeRefunds,
+  primaryRefundId,
   recordConsequences,
   recordStripeRefundRequest,
   stripeRefundChoices,
@@ -36,8 +38,21 @@ test('only flagged refunds get buttons', () => {
   assert.deepEqual(stripeRefundChoices(refund({ outcome: 'dismissed' }), paid, []), { attachTo: [], record: false, dismiss: false })
 })
 
-test('a refund seen late on a paid invoice can be recorded or dismissed', () => {
+// Record follows the server's own checks: the refund succeeded, the invoice
+// is paid, and its reason is one the server records. The notice's record
+// action, which names one refund at most, only says whose button leads.
+test('a recordable refund keeps Record without a notice action, and so does a second one', () => {
   assert.deepEqual(stripeRefundChoices(refund(), paid, []), { attachTo: [], record: true, dismiss: true })
+  const second = refund({ stripe_refund_id: 're_2', review_reason: 'credit_note_not_written' })
+  assert.equal(stripeRefundChoices(second, paid, []).record, true)
+})
+
+test('the refund the notice\'s record action names leads; without one, the first flagged', () => {
+  const rows = [refund({ stripe_refund_id: 're_1' }), refund({ stripe_refund_id: 're_2' })]
+  assert.equal(primaryRefundId(rows, [{ code: 'record_stripe_refund', target_id: 're_2' }]), 're_2')
+  assert.equal(primaryRefundId(rows, [{ code: 'record_stripe_refund', target_id: 're_gone' }]), 're_1')
+  assert.equal(primaryRefundId(rows, []), 're_1')
+  assert.equal(primaryRefundId([], []), undefined)
 })
 
 test('a refund on an invoice that is not paid can be recorded only once it is paid', () => {
@@ -51,10 +66,6 @@ test('refunds the server refuses to record offer Dismiss only', () => {
   for (const review_reason of ['exceeds_card_refundable', 'exceeds_creditable', 'currency_mismatch']) {
     assert.deepEqual(stripeRefundChoices(refund({ review_reason }), paid, [failedNote()]), { attachTo: [], record: false, dismiss: true }, review_reason)
   }
-})
-
-test('a refund whose credit note is not written yet can be recorded', () => {
-  assert.equal(stripeRefundChoices(refund({ review_reason: 'credit_note_not_written' }), paid, []).record, true)
 })
 
 test('a refund that no longer succeeded at Stripe is not recorded or attached', () => {
@@ -75,6 +86,17 @@ test('a refund that may replace a failed refund can be attached to that note, or
   assert.deepEqual(c.attachTo.map(n => n.credit_note_number), ['CN-0001'])
   assert.equal(c.record, true)
   assert.equal(c.dismiss, true)
+})
+
+// The notice shows a refund whose credit note is not written before a newer
+// one flagged for another reason, so its buttons come first too.
+test('a refund whose credit note is not written comes first', () => {
+  const rows = [
+    refund({ stripe_refund_id: 're_old_seen_late' }),
+    refund({ stripe_refund_id: 're_unwritten', review_reason: 'credit_note_not_written' }),
+    refund({ stripe_refund_id: 're_new_seen_late' }),
+  ]
+  assert.deepEqual(flaggedStripeRefunds(rows).map(r => r.stripe_refund_id), ['re_unwritten', 're_old_seen_late', 're_new_seen_late'])
 })
 
 test('Attach is offered only for the reason the server flags it for', () => {
@@ -113,8 +135,15 @@ test('the dismissal note is required and at most 1000 characters, as the server 
 })
 
 // On a top-up the Record dialog says the note takes back the credit the
-// refund paid for; on any other invoice it says nothing of credit.
-test('the Record dialog says a top-up\'s note takes back its credit', () => {
-  assert.ok(recordConsequences('topup').some(l => l.includes('takes back the unused credit')))
-  assert.ok(!recordConsequences('manual').some(l => l.includes('credit the refund')))
+// refund paid for, and Dismiss that the customer keeps it; on any other
+// invoice neither says anything of credit.
+test('the Record and Dismiss dialogs say what happens to a top-up\'s credit', () => {
+  assert.deepEqual(recordConsequences('topup'), [
+    'The customer is not refunded again.',
+    'On this top-up it also takes back the unused credit this refund paid for.',
+    'The credit note is issued at once and can\u2019t be undone.',
+  ])
+  assert.ok(!recordConsequences('manual').some(l => l.includes('unused credit')))
+  assert.deepEqual(dismissConsequences('topup'), ['The customer keeps the credit this refund paid for.'])
+  assert.deepEqual(dismissConsequences('manual'), [])
 })

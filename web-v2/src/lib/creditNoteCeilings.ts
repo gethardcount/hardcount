@@ -20,10 +20,19 @@ import { paymentIsUnresolved } from './status'
 
 // canIssueCreditNote is the server's rule for which invoices take a credit
 // note (creditnote.Service.Create): a finalized or paid invoice whose payment
-// is not in flight. The Credit Notes page lists only these invoices, and the
-// invoice page offers the action only on them.
-export function canIssueCreditNote(inv: { status: string; payment_status: string }): boolean {
+// is not in flight, and not a top-up, which refunds its unused credit instead
+// (canRefundUnusedCredit). The Credit Notes page lists only these invoices,
+// and the invoice page offers the action only on them.
+export function canIssueCreditNote(inv: { status: string; payment_status: string; billing_reason?: string }): boolean {
+  if (inv.billing_reason === 'topup') return false
   return (inv.status === 'finalized' || inv.status === 'paid') && !paymentIsUnresolved(inv.payment_status)
+}
+
+// canRefundUnusedCredit: a paid top-up offers "Refund unused credit" where
+// another invoice offers "Issue credit note". Unpaid, it is a draft that
+// granted nothing.
+export function canRefundUnusedCredit(inv: { status: string; billing_reason?: string }): boolean {
+  return inv.billing_reason === 'topup' && inv.status === 'paid'
 }
 
 /** Mirrors domain.Invoice.HasCardPayment: a card paid when a Stripe

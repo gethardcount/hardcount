@@ -1491,6 +1491,8 @@ export interface CreditNote {
   // (ADR-134): recorded from Stripe's webhook, or linked when the note was
   // created. Hardcount sent no refund of its own for it.
   recorded_from_stripe?: boolean
+  // When the note's failed card refund was marked as returned another way.
+  returned_another_way_at?: string
   currency: string
   issued_at?: string
   voided_at?: string

@@ -12,8 +12,13 @@ import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
 import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, dunningFinalStepNext, type DunningRun, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
-import { canIssueCreditNote } from '@/lib/creditNoteCeilings'
+import { canIssueCreditNote, canRefundUnusedCredit } from '@/lib/creditNoteCeilings'
 import { IssueCreditDialog } from '@/components/IssueCreditDialog'
+import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
+import { RecordLossAction } from '@/components/RecordLossAction'
+import { CardRefundActions } from '@/components/CardRefundActions'
+import { adjustmentNotes, cardPartState, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
+import { refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
 import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
@@ -68,7 +73,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 
-import { Loader2, Mail, CreditCard, Link2, RotateCw, MoreHorizontal, Download, Eye, XCircle, Receipt, AlertOctagon, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
+import { Loader2, Mail, CreditCard, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, AlertOctagon, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -181,9 +186,13 @@ export default function InvoiceDetailPage() {
   const [showRotatePublicTokenConfirm, setShowRotatePublicTokenConfirm] = useState(false)
   const [showEmailModal, setShowEmailModal] = useState(false)
   const [showCreditModal, setShowCreditModal] = useState(false)
+  const [showRefundCredit, setShowRefundCredit] = useState(false)
   // Issue credit note's Idempotency-Keys. They live here, not in the dialog,
   // so closing and reopening it after a result unknown keeps the key.
   const [creditNoteKeys] = useState(newRetryKeys)
+  // The refund's keys, kept as Issue credit note's are: a try after a result
+  // unknown, from the dialog opened again, sends the same key.
+  const [refundCreditKeys] = useState(newRetryKeys)
   const [showAddLineItem, setShowAddLineItem] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
 
@@ -412,6 +421,7 @@ export default function InvoiceDetailPage() {
     },
   })
   const flaggedRefunds = flaggedStripeRefunds(stripeRefundsData?.data)
+  const lossAction = invoice?.attention?.actions?.find(a => a.code === 'record_dispute_loss')
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['invoice', id] })
@@ -908,6 +918,13 @@ export default function InvoiceDetailPage() {
                   Issue credit note
                 </DropdownMenuItem>
               )}
+              {/* A paid top-up refunds its unused credit instead. */}
+              {canRefundUnusedCredit(invoice) && (
+                <DropdownMenuItem onClick={() => setShowRefundCredit(true)} disabled={acting}>
+                  <RotateCcw size={14} className="mr-2" />
+                  Refund unused credit
+                </DropdownMenuItem>
+              )}
 
               {/* Refused while the payment is unresolved: voiding an invoice
                   whose charge may have succeeded would annul something that was
@@ -1095,16 +1112,29 @@ export default function InvoiceDetailPage() {
           // where the consequences are spelled out.
           onVoidInvoice={() => setShowVoidConfirm(true)}
           // Record as credit note / Attach / Dismiss for each refund made in
-          // Stripe that Hardcount flagged. Drawn from the refunds themselves:
-          // the server sends this notice with no actions of its own.
-          extraActions={flaggedRefunds.length > 0 ? (
-            <StripeRefundActions
-              invoice={invoice}
-              refunds={flaggedRefunds}
-              creditNotes={allCreditNotes}
-              primary={genericActions(invoice.attention?.actions).length === 0}
-              onChanged={invalidateAll}
-            />
+          // Stripe that Hardcount flagged, and Record the loss for a lost
+          // dispute: the notice's record actions name what they act on.
+          extraActions={flaggedRefunds.length > 0 || lossAction ? (
+            <>
+              {lossAction?.target_id && (
+                <RecordLossAction
+                  invoiceId={invoice.id}
+                  disputeId={lossAction.target_id}
+                  primary={genericActions(invoice.attention?.actions).length === 0}
+                  onChanged={invalidateAll}
+                />
+              )}
+              {flaggedRefunds.length > 0 && (
+                <StripeRefundActions
+                  invoice={invoice}
+                  refunds={flaggedRefunds}
+                  creditNotes={allCreditNotes}
+                  noticeActions={invoice.attention?.actions ?? []}
+                  primary={genericActions(invoice.attention?.actions).length === 0 && !lossAction}
+                  onChanged={invalidateAll}
+                />
+              )}
+            </>
           ) : undefined}
           retrying={retryTaxMutation.isPending}
           charging={collectMutation.isPending}
@@ -1509,16 +1539,10 @@ export default function InvoiceDetailPage() {
                       <span className="font-mono tabular-nums">{formatCents(invoiceDueCents(invoice), invoice.currency)}</span>
                     </div>
 
-                    {/* Post-payment adjustments */}
+                    {/* Post-payment adjustments: notes that settled a part, and
+                        notes whose card refund has a button, with it. */}
                     {(() => {
-                      // Show CNs that have settled at least one channel.
-                      // Refund leg counts when refund_status=succeeded.
-                      // Credit / out-of-band are immediate at Issue time.
-                      const completedCNs = postPaymentCNs.filter(cn =>
-                        cn.credit_amount_cents > 0 ||
-                        (cn.out_of_band_amount_cents ?? 0) > 0 ||
-                        (cn.refund_amount_cents > 0 && cn.refund_status === 'succeeded')
-                      )
+                      const completedCNs = adjustmentNotes(postPaymentCNs, now)
                       const channelDescription = (cn: CreditNote): string => {
                         const parts: string[] = []
                         // A mixed-allocation CN reaches this list via its settled
@@ -1526,12 +1550,10 @@ export default function InvoiceDetailPage() {
                         // state — say so instead of printing "→ card" for cash that
                         // failed or hasn't moved.
                         if (cn.refund_amount_cents > 0) {
-                          const cardNote = cn.refund_status === 'succeeded' ? '' :
-                            cn.refund_status === 'failed' ? ' (refund failed)' : ' (refund pending)'
-                          parts.push(`${formatCents(cn.refund_amount_cents, invoice.currency)} → card${cardNote}`)
+                          parts.push(`${formatCents(cn.refund_amount_cents, invoice.currency)} → card${cardPartState(cn, now)}`)
                         }
                         if (cn.credit_amount_cents > 0) parts.push(`${formatCents(cn.credit_amount_cents, invoice.currency)} → credit`)
-                        if ((cn.out_of_band_amount_cents ?? 0) > 0) parts.push(`${formatCents(cn.out_of_band_amount_cents ?? 0, invoice.currency)} → out of band`)
+                        if ((cn.out_of_band_amount_cents ?? 0) > 0) parts.push(`${formatCents(cn.out_of_band_amount_cents ?? 0, invoice.currency)} returned another way`)
                         return parts.join(' · ')
                       }
                       return completedCNs.length > 0 ? (
@@ -1560,6 +1582,12 @@ export default function InvoiceDetailPage() {
                                   </div>
                                 )}
                                 <TaxReversedLine cn={cn} currency={invoice.currency} />
+                                {returnedAnotherWayBadge(cn) && (
+                                  <Badge variant="info" className="mt-1">{returnedAnotherWayBadge(cn)}</Badge>
+                                )}
+                                <div className="mt-1 flex flex-wrap gap-2 empty:hidden">
+                                  <CardRefundActions note={cn} onChanged={invalidateAll} />
+                                </div>
                               </div>
                             )
                           })}
@@ -1922,6 +1950,16 @@ export default function InvoiceDetailPage() {
           retryKeys={creditNoteKeys}
           onClose={() => setShowCreditModal(false)}
           onCreated={() => { setShowCreditModal(false); toast.success('Credit note issued'); invalidateAll() }}
+        />
+      )}
+
+      {showRefundCredit && (
+        <RefundUnusedCreditDialog
+          invoice={invoice}
+          customerName={customer?.display_name || invoice.bill_to_snapshot?.display_name || 'The customer'}
+          retryKeys={refundCreditKeys}
+          onClose={() => setShowRefundCredit(false)}
+          onRefunded={(cn) => { setShowRefundCredit(false); invalidateAll(); showOutcome(refundOutcome(cn)) }}
         />
       )}
 

@@ -14,7 +14,9 @@ import (
 // in Stripe flagged credit_note_not_written, or a lost dispute record-loss can
 // still write; not one whose note is written or whose payment is already
 // returned in full. Each invoice is in a filter exactly when its notice says
-// so: dispute_open, or the Critical refunded_in_stripe or dispute_lost.
+// so: dispute_open, or the Critical refunded_in_stripe or dispute_lost. A
+// credit_note_not_written refund stays the notice's when a newer flagged
+// refund of another reason arrives.
 func TestListInvoices_AttentionFilter(t *testing.T) {
 	r := newOutsideRig(t, "Attention Filter")
 	r.h.invSvc.SetTopupCreditReader(r.svc)
@@ -31,15 +33,22 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 	unrecorded, unrecordedPI := r.topup(t, 9000, 10000, 0)
 	full, fullPI := r.topup(t, 9000, 10000, 0)
 	r.refund(t, full.ID, fullPI, 9000, domain.StripeRefundSucceeded)
+	mixed, mixedPI := r.topup(t, 9000, 10000, 0)
 	r.unbilled.fail.Store(true)
 	r.refund(t, flagged.ID, flaggedPI, 4500, domain.StripeRefundSucceeded)
+	r.refund(t, mixed.ID, mixedPI, 4500, domain.StripeRefundSucceeded)
 	r.dispute(t, "du_af_unrecorded", unrecordedPI, domain.DisputeLost, 3000, "usd")
 	r.dispute(t, "du_af_full", fullPI, domain.DisputeLost, 9000, "usd")
 	r.unbilled.fail.Store(false)
+	// More than the payment has left after the 45.00 no note holds: flagged
+	// for another reason, and newer.
+	if row := r.refund(t, mixed.ID, mixedPI, 6000, domain.StripeRefundSucceeded); row.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten || row.Outcome != domain.StripeRefundNeedsReview {
+		t.Fatalf("second refund: %s (%s), want flagged for another reason", row.Outcome, row.ReviewReason)
+	}
 	recorded, recordedPI := r.topup(t, 9000, 10000, 0)
 	r.dispute(t, "du_af_recorded", recordedPI, domain.DisputeLost, 3000, "usd")
 
-	all := []string{open.ID, inquiry.ID, ordinary, flagged.ID, unrecorded.ID, full.ID, recorded.ID}
+	all := []string{open.ID, inquiry.ID, ordinary, flagged.ID, mixed.ID, unrecorded.ID, full.ID, recorded.ID}
 	for _, tc := range []struct {
 		attention string
 		want      []string
@@ -48,7 +57,7 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 		{invoice.AttentionDisputeOpen, []string{open.ID}, func(a *domain.Attention) bool {
 			return a.Reason == domain.AttentionReasonDisputeOpen
 		}},
-		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, unrecorded.ID}, func(a *domain.Attention) bool {
+		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, mixed.ID, unrecorded.ID}, func(a *domain.Attention) bool {
 			return a.Severity == domain.AttentionSeverityCritical &&
 				(a.Reason == domain.AttentionReasonRefundedInStripe || a.Reason == domain.AttentionReasonDisputeLost)
 		}},
