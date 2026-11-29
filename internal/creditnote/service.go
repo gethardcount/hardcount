@@ -1317,20 +1317,24 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 
 // reliefPlan is what a relief would do, as far as planReliefTx got: the
 // grant and the card it read, the room the payment's documents leave, and
-// the credit it takes back (taken) for its cash (x).
+// the credit it takes back (taken) for its cash (x). haveRoom says room was
+// worked out: before that, room 0 would read as a payment returned in full.
 type reliefPlan struct {
-	hold               topupHold
-	card               cardRoom
-	room               int64
-	taken, x           int64
-	haveCard, haveRoom bool
+	hold     topupHold
+	card     cardRoom
+	room     int64
+	taken, x int64
+	haveRoom bool
 }
 
-// planReliefTx runs relief's steps on tx, in relief's order: the dispute and
-// unsettled-refund guards, the card, the pending draw, the documents' room,
-// the unrecorded loss, and the credit and cash. hold is the top-up's grant,
-// which relief reads under its locks and the preview with none. It returns
-// the plan as far as it got and the first refusal.
+// planReliefTx runs relief's steps on tx: the dispute and unsettled-refund
+// guards, the card, the pending draw, the documents' room, the unrecorded
+// loss, and the credit and cash. hold is the top-up's grant, which relief
+// reads under its locks and the preview with none. Relief now takes that
+// hold (the customer's lock and the grant row) before these reads, not after
+// the card: no new lock and fresher reads, but a refusal for an open dispute
+// now waits for the customer's lock. It returns the plan as far as it got
+// and the first refusal.
 func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CommitReliefInput, existing []domain.CreditNote, hold topupHold) (reliefPlan, error) {
 	plan := reliefPlan{hold: hold}
 	if err := s.reliefMayRunTx(ctx, tx, tenantID, inv); err != nil {
@@ -1340,7 +1344,7 @@ func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string,
 	if err != nil {
 		return plan, err
 	}
-	plan.card, plan.haveCard = card, true
+	plan.card = card
 	if plan.hold.PendingDraw != nil {
 		return plan, pendingDrawRefusal(*plan.hold.PendingDraw)
 	}
@@ -1356,8 +1360,10 @@ func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string,
 }
 
 // PreviewCommitRelief works out what a relief of the top-up's unused credit
-// would do, by relief's own steps (reliefPrecheck, planReliefTx) on one
-// read-only transaction that reads the grant with no lock. A refusal relief
+// would do, by relief's own steps (reliefPrecheck, planReliefTx, reliefSplit)
+// on one read-only transaction that reads the grant with no lock. It states
+// the split relief is then sent: the smaller of the refund and what the card
+// can take to the card, the rest returned another way. A refusal relief
 // would answer is the preview's Refused, with relief's sentence; the figures
 // are what relief worked out before it. errs.ErrNotFound when there is no
 // such invoice.
@@ -1394,13 +1400,20 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 		PaidByCard:        inv.HasCardPayment(),
 		UnusedCreditCents: plan.hold.unused,
 		RefundCents:       plan.x,
-	}
-	if plan.haveCard && !plan.card.lost {
-		p.CardCents = plan.card.refundable
+		CardCents:         plan.card.sendable(),
 	}
 	if plan.haveRoom {
 		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
-		p.TakesAll = plan.x > 0 && plan.x >= plan.room
+		// x is 0 when relief refused before working out the cash.
+		p.TakesAll = plan.x > 0 && usesUpRoom(plan.x, plan.room)
+	}
+	if err == nil {
+		card := min(plan.x, p.CardCents)
+		oob := plan.x - card
+		split := input
+		split.RefundAmountCents, split.OutOfBandAmountCents = &card, &oob
+		failedNotes, failedCents := failedCardRefunds(existing)
+		p.RefundAmountCents, p.OutOfBandAmountCents, err = reliefSplit(split, inv, plan.x, plan.card, failedNotes, failedCents)
 	}
 	return refusedPreview(p, err)
 }
@@ -1510,8 +1523,8 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	}
 	taken := hold.takes(r, x, room)
 	if !input.RetireAll && taken > r {
-		// The figures go with the refusal: the preview says what retire_all
-		// would take.
+		// The figures go with the refusal, so the preview can answer
+		// takes_all and the cash (refund_cents) retire_all would refund.
 		return taken, x, errs.Invalid("retire_cents", fmt.Sprintf(
 			"This refund returns the last of the payment, so it takes all %s of unused credit; send retire_all.", amount(taken)))
 	}

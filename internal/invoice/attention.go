@@ -1249,8 +1249,10 @@ const lateDisputeWin = "If Stripe later records the dispute as won, " + resellAf
 // classifyDisputeWonAfterLoss is the notice on a top-up whose lost dispute
 // Stripe later recorded as won, after Hardcount wrote the loss's credit note.
 // Info: nothing is wrong, and the note is not undone; the operator sells the
-// credit again if the customer should have it. It stays while the dispute is
-// the invoice's newest.
+// credit again if the customer should have it. It stays for good, shown
+// whenever no other notice outranks it: the note keeps recording money the
+// bank gave back, so whoever reads the invoice later needs the reason, and an
+// Info notice asks nothing of the operator.
 func classifyDisputeWonAfterLoss(inv domain.Invoice, d domain.InvoiceDispute) *domain.Attention {
 	since := inv.UpdatedAt
 	if d.ClosedAt != nil {

@@ -28,10 +28,14 @@ export interface TopupRefundPreview {
   takes_all: boolean;
   /** What the payment's credit notes and refunds still leave to return. */
   room_cents: number;
-  /** What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it. The rest of a refund is returned another way (outside Stripe). */
+  /** What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it. */
   card_cents: number;
   /** True when a card paid the top-up. */
   paid_by_card: boolean;
+  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `commit_relief.refund_amount_cents`. 0 when relief would refuse. */
+  refund_amount_cents: number;
+  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `commit_relief.out_of_band_amount_cents`. 0 when relief would refuse. */
+  out_of_band_amount_cents: number;
   /** What earlier credit notes, and refunds made in Stripe that no note holds, already returned on the payment. */
   already_returned_cents: number;
   /** Set when relief would refuse, with relief's code and sentence. Absent otherwise. */

@@ -9564,10 +9564,14 @@ export const getGetInvoiceUnusedCreditUrl = (id: string,
  * Says what refunding a paid top-up's unused credit with commit relief
  * (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
  * it, or `credit_cents` of it. Hardcount works it out with relief's own
- * steps and writes nothing. When relief would refuse, `refused` carries
- * relief's code and sentence, and the figures are what was worked out
- * before the refusal. The credit can change before the refund runs;
- * the refund checks again.
+ * steps and writes nothing. It states the split to send:
+ * `refund_amount_cents` to the card and `out_of_band_amount_cents`
+ * returned another way (outside Stripe). Call relief with those two
+ * amounts in `commit_relief`, and `retire_all` (or `retire_cents` set to
+ * `credit_cents`). When relief would refuse, `refused` carries relief's
+ * code and sentence, and the figures are what was worked out before the
+ * refusal. The credit can change before the refund runs; the refund
+ * checks again.
  * @summary Preview refunding a top-up's unused credit
  */
 export const getInvoiceUnusedCredit = async (id: string,

@@ -150,6 +150,13 @@ func (i Invoice) HasCardPayment() bool {
 	return i.StripePaymentIntentID != ""
 }
 
+// IsPaidTopup reports a top-up its payment has issued: it granted its credit
+// in that payment's transaction, and stays paid (a paid invoice is never
+// voided).
+func (i Invoice) IsPaidTopup() bool {
+	return i.BillingReason == BillingReasonTopup && i.Status == InvoicePaid
+}
+
 // CardRefundableCents is what the card that paid the invoice has left, in
 // arithmetic: what it settled, less committedCents, what has gone or may
 // still go back to it (CardRefundsSQL). It is zero when no card backs the

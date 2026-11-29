@@ -1,26 +1,29 @@
 package domain
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
+
+// storedDisputeStatuses are the ten statuses Stripe documents for a Dispute.
+var storedDisputeStatuses = []DisputeStatus{
+	DisputeWarningNeedsResponse, DisputeWarningUnderReview, DisputeWarningClosed,
+	DisputeNeedsResponse, DisputeUnderReview, DisputeAppealNeedsResponse, DisputeAppealUnderReview,
+	DisputeWon, DisputeLost, DisputePrevented,
+}
 
 // TestDisputeStatus_ValidAndClosed: the ten statuses Stripe documents for a
 // Dispute are the ten Hardcount stores (the column's CHECK lists the same), and
 // exactly won, lost, warning_closed and prevented are closed.
 func TestDisputeStatus_ValidAndClosed(t *testing.T) {
-	closed := map[DisputeStatus]bool{
-		DisputeWarningNeedsResponse: false, DisputeWarningUnderReview: false,
-		DisputeNeedsResponse: false, DisputeUnderReview: false,
-		DisputeAppealNeedsResponse: false, DisputeAppealUnderReview: false,
-		DisputeWarningClosed: true, DisputeWon: true, DisputeLost: true, DisputePrevented: true,
-	}
-	for s, want := range closed {
+	closed := map[DisputeStatus]bool{DisputeWarningClosed: true, DisputeWon: true, DisputeLost: true, DisputePrevented: true}
+	for _, s := range storedDisputeStatuses {
 		if !s.Valid() {
 			t.Errorf("%s: not valid", s)
 		}
-		if s.Closed() != want {
-			t.Errorf("%s: closed = %v, want %v", s, s.Closed(), want)
+		if s.Closed() != closed[s] {
+			t.Errorf("%s: closed = %v, want %v", s, s.Closed(), closed[s])
 		}
 	}
 	for _, s := range []DisputeStatus{"", "charge_refunded", "under_arbitration"} {
@@ -88,5 +91,22 @@ func TestInvoiceDispute_SupersededBy(t *testing.T) {
 		if got := tc.row.SupersededBy(tc.s); got != tc.want {
 			t.Errorf("%s: SupersededBy = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestOpenChargebackStatuses_NeitherInquiryNorClosed: the statuses the
+// notices and the invoice list's dispute_open filter query are exactly those
+// of a dispute that is neither an inquiry nor closed.
+func TestOpenChargebackStatuses_NeitherInquiryNorClosed(t *testing.T) {
+	var want []DisputeStatus
+	for _, s := range storedDisputeStatuses {
+		if !s.Inquiry() && !s.Closed() {
+			want = append(want, s)
+		}
+	}
+	got := slices.Sorted(slices.Values(OpenChargebackStatuses()))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("OpenChargebackStatuses() = %v, want %v", got, want)
 	}
 }

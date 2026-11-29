@@ -172,6 +172,11 @@ type TopupRefundPreview struct {
 	// or after a lost dispute.
 	CardCents  int64 `json:"card_cents"`
 	PaidByCard bool  `json:"paid_by_card"`
+	// RefundAmountCents and OutOfBandAmountCents split RefundCents as relief
+	// is then sent it: the smaller of the refund and CardCents to the card,
+	// the rest returned another way.
+	RefundAmountCents    int64 `json:"refund_amount_cents"`
+	OutOfBandAmountCents int64 `json:"out_of_band_amount_cents"`
 	// AlreadyReturnedCents is what earlier notes and refunds made in Stripe
 	// that no note holds already returned on the payment.
 	AlreadyReturnedCents int64 `json:"already_returned_cents"`

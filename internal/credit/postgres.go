@@ -1079,23 +1079,24 @@ func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 }
 
 // commitGrantStateSQL reads a grant's figures, its liveness at $3 and the
-// oldest issued invoice still to draw on it.
-const commitGrantStateSQL = `
+// oldest issued invoice still to draw on it. LockCommitGrantTx adds the row
+// lock to its end.
+var commitGrantStateSQL = `
 		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
 		       d.*
 		FROM customer_credit_ledger g
-		LEFT JOIN LATERAL (%s) d ON true
+		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g", "$3::timestamptz") + `) d ON true
 		WHERE g.tenant_id = $1 AND g.id = $2`
 
-// readCommitGrantStateTx runs query, commitGrantStateSQL with or without a
-// row lock, for grant g, filling its figures, Live and PendingDraw.
+// readCommitGrantStateTx runs query, commitGrantStateSQL with or without the
+// row lock at its end, for grant g, filling its figures, Live and
+// PendingDraw.
 func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, query, tenantID string, at time.Time, g *commitGrantState) error {
 	var (
 		drawNumber, drawStatus, drawTZ sql.NullString
 		drawStart, drawEnd             sql.NullTime
 		drawPaused                     sql.NullBool
 	)
-	query = fmt.Sprintf(query, domain.CreditDrawPendingInvoiceSQL("g", "$3::timestamptz"))
 	if err := tx.QueryRowContext(ctx, query, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
 		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ, &drawPaused); err != nil {
 		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)

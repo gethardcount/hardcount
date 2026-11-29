@@ -38,14 +38,18 @@ type outsideRig struct {
 	n        int
 }
 
-// switchableUnbilled is billing's unbilled usage, which can fail on demand.
-type switchableUnbilled struct{ fail atomic.Bool }
+// switchableUnbilled is billing's unbilled usage in USD, which can fail on
+// demand.
+type switchableUnbilled struct {
+	fail atomic.Bool
+	usd  atomic.Int64
+}
 
 func (u *switchableUnbilled) UnbilledUsage(context.Context, string, string) (map[string]int64, error) {
 	if u.fail.Load() {
 		return nil, errors.New("live balance: one subscription could not be rated")
 	}
-	return map[string]int64{}, nil
+	return map[string]int64{"USD": u.usd.Load()}, nil
 }
 
 func newOutsideRig(t *testing.T, name string) *outsideRig {

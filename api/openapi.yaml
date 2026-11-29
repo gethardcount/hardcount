@@ -2939,7 +2939,7 @@ components:
       description: |
         What refunding a paid top-up's unused credit would do now
         (`GET /v1/invoices/{id}/unused-credit`).
-      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, already_returned_cents]
+      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, refund_amount_cents, out_of_band_amount_cents, already_returned_cents]
       properties:
         currency:
           type: string
@@ -2962,10 +2962,18 @@ components:
         card_cents:
           type: integer
           format: int64
-          description: What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it. The rest of a refund is returned another way (outside Stripe).
+          description: What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it.
         paid_by_card:
           type: boolean
           description: True when a card paid the top-up.
+        refund_amount_cents:
+          type: integer
+          format: int64
+          description: The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `commit_relief.refund_amount_cents`. 0 when relief would refuse.
+        out_of_band_amount_cents:
+          type: integer
+          format: int64
+          description: The rest of `refund_cents`, returned another way (outside Stripe). Send it as `commit_relief.out_of_band_amount_cents`. 0 when relief would refuse.
         already_returned_cents:
           type: integer
           format: int64
@@ -20390,10 +20398,14 @@ paths:
         Says what refunding a paid top-up's unused credit with commit relief
         (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
         it, or `credit_cents` of it. Hardcount works it out with relief's own
-        steps and writes nothing. When relief would refuse, `refused` carries
-        relief's code and sentence, and the figures are what was worked out
-        before the refusal. The credit can change before the refund runs;
-        the refund checks again.
+        steps and writes nothing. It states the split to send:
+        `refund_amount_cents` to the card and `out_of_band_amount_cents`
+        returned another way (outside Stripe). Call relief with those two
+        amounts in `commit_relief`, and `retire_all` (or `retire_cents` set to
+        `credit_cents`). When relief would refuse, `refused` carries relief's
+        code and sentence, and the figures are what was worked out before the
+        refusal. The credit can change before the refund runs; the refund
+        checks again.
       parameters:
         - name: id
           in: path
@@ -20427,6 +20439,8 @@ paths:
                 room_cents: 9000
                 card_cents: 9000
                 paid_by_card: true
+                refund_amount_cents: 5400
+                out_of_band_amount_cents: 0
                 already_returned_cents: 0
         "401":
           $ref: "#/components/responses/Unauthorized"

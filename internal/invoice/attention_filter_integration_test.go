@@ -13,12 +13,14 @@ import (
 // inquiry, not an ordinary invoice. outside_return_unrecorded: a refund made
 // in Stripe flagged credit_note_not_written, or a lost dispute record-loss can
 // still write; not one whose note is written or whose payment is already
-// returned in full.
+// returned in full. Each invoice is in a filter exactly when its notice says
+// so: dispute_open, or the Critical refunded_in_stripe or dispute_lost.
 func TestListInvoices_AttentionFilter(t *testing.T) {
 	r := newOutsideRig(t, "Attention Filter")
+	r.h.invSvc.SetTopupCreditReader(r.svc)
 	open, openPI := r.topup(t, 9000, 10000, 0)
 	r.dispute(t, "du_af_open", openPI, domain.DisputeNeedsResponse, 9000, "usd")
-	_, inquiryPI := r.topup(t, 9000, 10000, 0)
+	inquiry, inquiryPI := r.topup(t, 9000, 10000, 0)
 	r.dispute(t, "du_af_inquiry", inquiryPI, domain.DisputeWarningNeedsResponse, 9000, "usd")
 	r.n++
 	ordinary := r.h.seedPayable(t, r.ctx, r.h.custID, 9000, 970)
@@ -34,15 +36,22 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 	r.dispute(t, "du_af_unrecorded", unrecordedPI, domain.DisputeLost, 3000, "usd")
 	r.dispute(t, "du_af_full", fullPI, domain.DisputeLost, 9000, "usd")
 	r.unbilled.fail.Store(false)
-	_, recordedPI := r.topup(t, 9000, 10000, 0)
+	recorded, recordedPI := r.topup(t, 9000, 10000, 0)
 	r.dispute(t, "du_af_recorded", recordedPI, domain.DisputeLost, 3000, "usd")
 
+	all := []string{open.ID, inquiry.ID, ordinary, flagged.ID, unrecorded.ID, full.ID, recorded.ID}
 	for _, tc := range []struct {
 		attention string
 		want      []string
+		notice    func(*domain.Attention) bool // the notice of an invoice the filter keeps
 	}{
-		{invoice.AttentionDisputeOpen, []string{open.ID}},
-		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, unrecorded.ID}},
+		{invoice.AttentionDisputeOpen, []string{open.ID}, func(a *domain.Attention) bool {
+			return a.Reason == domain.AttentionReasonDisputeOpen
+		}},
+		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, unrecorded.ID}, func(a *domain.Attention) bool {
+			return a.Severity == domain.AttentionSeverityCritical &&
+				(a.Reason == domain.AttentionReasonRefundedInStripe || a.Reason == domain.AttentionReasonDisputeLost)
+		}},
 	} {
 		got, total, err := r.h.invSvc.List(r.ctx, invoice.ListFilter{TenantID: r.h.tenantID, Attention: tc.attention, Limit: 50})
 		if err != nil {
@@ -61,6 +70,15 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 		}
 		if _, one, err := r.h.invSvc.List(r.ctx, invoice.ListFilter{TenantID: r.h.tenantID, Attention: tc.attention, Limit: 1}); err != nil || one != len(tc.want) {
 			t.Errorf("%s with limit=1: total %d, %v; want %d", tc.attention, one, err, len(tc.want))
+		}
+		for _, id := range all {
+			inv, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, id)
+			if err != nil {
+				t.Fatalf("get %s: %v", id, err)
+			}
+			if says := inv.Attention != nil && tc.notice(inv.Attention); says != ids[id] {
+				t.Errorf("%s: invoice %s in the filter %v, its notice %+v says %v", tc.attention, id, ids[id], inv.Attention, says)
+			}
 		}
 	}
 }

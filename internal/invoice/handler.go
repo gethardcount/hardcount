@@ -536,7 +536,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	// A paid top-up's credit is the grant it funded: its line is only the
 	// offer, and a top-up from before credit_valid_days has no validity on
 	// its line while its grant may expire.
-	if h.topupGrants != nil && inv.BillingReason == domain.BillingReasonTopup && inv.Status == domain.InvoicePaid {
+	if h.topupGrants != nil && inv.IsPaidTopup() {
 		cents, expires, found, err := h.topupGrants.TopupGrant(r.Context(), tenantID, inv.ID)
 		if err != nil {
 			respond.InternalError(w, r)
@@ -1888,7 +1888,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	// The credit a paid top-up granted, in its payment's transaction.
 	var grant *topupGrant
-	if h.topupGrants != nil && inv.BillingReason == domain.BillingReasonTopup && inv.PaidAt != nil {
+	if h.topupGrants != nil && inv.IsPaidTopup() {
 		if cents, expires, found, err := h.topupGrants.TopupGrant(ctx, tenantID, inv.ID); err != nil {
 			degrade("credit", err)
 		} else if found {

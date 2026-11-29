@@ -238,10 +238,6 @@ func attemptLine(a domain.InvoiceChargeAttempt, inv domain.Invoice) activity.Lin
 	return l
 }
 
-// creditNoteLine is I-8: one title for every credit note, its total as the
-// amount, and the parts saying where the total went. refundFailure is the
-// provider's reason for a failed card refund, from the credit note's audit
-// trail; empty when none was recorded.
 // refundReturnedAnotherWayLine is the row of a failed card refund the
 // operator marked as returned another way: its amount (0 when the mark's
 // audit row is missing: no amount is shown), the note, and who marked it.
@@ -257,6 +253,10 @@ func refundReturnedAnotherWayLine(cn domain.CreditNote, cents int64, actor *acti
 	return l
 }
 
+// creditNoteLine is I-8: one title for every credit note, its total as the
+// amount, and the parts saying where the total went. refundFailure is the
+// provider's reason for a failed card refund, from the credit note's audit
+// trail; empty when none was recorded.
 func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure string) activity.Line {
 	l := activity.Line{
 		Kind: "credit_note.issued", Title: "Credit note issued", Tone: activity.ToneSuccess,

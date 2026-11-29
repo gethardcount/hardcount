@@ -4588,14 +4588,10 @@ func buildInvWhere(f ListFilter) (string, []any) {
 	}
 	switch f.Attention {
 	case AttentionDisputeOpen:
-		statuses := make([]string, 0, 4)
-		for _, st := range domain.OpenChargebackStatuses() {
-			statuses = append(statuses, string(st))
-		}
 		clauses = append(clauses, fmt.Sprintf(`(billing_reason = 'topup' AND status = 'paid' AND EXISTS (
 			SELECT 1 FROM invoice_disputes d WHERE d.invoice_id = invoices.id
 			  AND d.stripe_payment_intent_id = invoices.stripe_payment_intent_id AND d.status = ANY($%d)))`, idx))
-		args = append(args, statuses)
+		args = append(args, openChargebackStatuses())
 		idx++
 	case AttentionOutsideReturnUnrecorded:
 		// A lost dispute counts while record-loss can still write its note:

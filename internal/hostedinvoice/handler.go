@@ -318,7 +318,7 @@ func toViewTopup(inv domain.Invoice, items []domain.InvoiceLineItem, grant *paid
 // paidTopupGrant reads the grant of a paid top-up, whose credit lasts as long
 // as the grant does: its line is only the offer. nil for any other invoice.
 func (h *Handler) paidTopupGrant(ctx context.Context, inv domain.Invoice) (*paidGrant, error) {
-	if inv.BillingReason != domain.BillingReasonTopup || inv.Status != domain.InvoicePaid {
+	if !inv.IsPaidTopup() {
 		return nil, nil
 	}
 	_, expires, found, err := h.topupGrants.TopupGrant(ctx, inv.TenantID, inv.ID)
