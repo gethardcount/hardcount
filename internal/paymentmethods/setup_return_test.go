@@ -99,7 +99,7 @@ func TestCreateSetupSession_CallerReturnURL_NoPortalNeeded(t *testing.T) {
 // caller's error: the route answers 422 naming return_url, before any Stripe
 // call, so no Stripe customer is created.
 func TestCreateSetupSession_BadReturnURL_Refused(t *testing.T) {
-	for _, bad := range []string{"https://app.example.test:port/done", "app.example.test/done", "ftp://app.example.test/done"} {
+	for _, bad := range []string{"https://app.example.test:port/done", "app.example.test/done", "ftp://app.example.test/done", "https:///done"} {
 		stripe := &returnStripe{}
 		r := chi.NewRouter()
 		r.Mount("/customers/{customer_id}/payment-methods", NewHandler(NewService(newMemStore(), stripe, nil)).OperatorRoutes())
