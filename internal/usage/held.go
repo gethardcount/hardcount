@@ -77,6 +77,9 @@ func heldEvent(in HoldInput, now time.Time) (domain.HeldUsageEvent, error) {
 	if utf8.RuneCountInString(in.IdempotencyKey) > domain.MaxIdempotencyKeyLen {
 		return domain.HeldUsageEvent{}, errs.Invalid("idempotency_key", longKeyMessage)
 	}
+	if err := CheckText("idempotency_key", in.IdempotencyKey); err != nil {
+		return domain.HeldUsageEvent{}, err
+	}
 	if strings.TrimSpace(in.ExternalCustomerID) == "" {
 		return domain.HeldUsageEvent{}, errs.Required("external_customer_id")
 	}

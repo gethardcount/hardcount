@@ -205,6 +205,13 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	if eventName == "" {
 		return IngestInput{}, errs.Required("event_name")
 	}
+	// Both go to a lookup, which fails on a NUL character on every retry.
+	if err := CheckText("external_customer_id", extCust); err != nil {
+		return IngestInput{}, err
+	}
+	if err := CheckText("event_name", eventName); err != nil {
+		return IngestInput{}, err
+	}
 	// Without a key Hardcount cannot tell a retry from new usage, so a client
 	// that missed the response and sent the event again was billed twice
 	// (#980). Checked before the lookups so a keyless event never costs a
@@ -322,24 +329,30 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 }
 
 // errIngestUnavailable marks a NON-verdict: a customer or meter lookup from
-// resolve, or the service's open-period or aggregation read (open_period.go),
-// that the store could not answer (failover, a lost pool, a cancelled request). The
-// three ingest doors answer it with 503 so the client retries, the same
-// contract as the LiteLLM door. Never returned to the caller as text.
-var errIngestUnavailable = errors.New("usage: lookup store unavailable")
+// resolve, the service's open-period or aggregation read (open_period.go), or
+// the write itself (storeFailure), that the store could not answer (failover,
+// a lost pool, a cancelled request). The three ingest doors answer it with 503
+// so the client retries, the same contract as the LiteLLM door. Never
+// returned to the caller as text.
+var errIngestUnavailable = errors.New("usage: store unavailable")
+
+// ingestUnavailableMessage is the 503's whole message: it names no cause.
+const ingestUnavailableMessage = "usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once"
 
 // respondIngestUnavailable writes the 503 for errIngestUnavailable. The raw
-// error is logged, never sent to the caller (ADR-026). "Nothing was recorded"
-// holds at every door because resolve and the open-period read run before
-// any write, and the aggregation read runs on the write's transaction, so a
-// failed one rolls the write back.
+// error is logged, never sent to the caller (ADR-026). Usually nothing was
+// written: resolve and the open-period read run before any write, the
+// aggregation read runs on the write's transaction, and a failed write rolls
+// back whole. A commit whose answer was lost may have written the events, so
+// the answer promises only what always holds: a retry with the same keys
+// records each event once.
 func respondIngestUnavailable(w http.ResponseWriter, r *http.Request, tenantID string, err error) {
-	slog.ErrorContext(r.Context(), "usage ingest: lookup store unavailable — request refused for client retry",
+	slog.ErrorContext(r.Context(), "usage ingest: usage store unavailable — request refused for client retry",
 		"tenant_id", tenantID,
 		"error", err,
 	)
-	respond.Error(w, r, http.StatusServiceUnavailable, "ingest_unavailable",
-		"usage store temporarily unavailable — nothing was recorded; retry the request")
+	w.Header().Set("Retry-After", "1")
+	respond.Error(w, r, http.StatusServiceUnavailable, "ingest_unavailable", ingestUnavailableMessage)
 }
 
 // respondIngestError translates ingest failures, treating an idempotency
@@ -616,7 +629,7 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	if len(ingestErrs) > 0 {
 		// A store that gave no answer refuses the batch for retry; nothing
 		// was written (the open-period read runs before the write, and a
-		// failed aggregation read rolls the batch back).
+		// failed aggregation read or write rolls the batch back).
 		for _, e := range ingestErrs {
 			if errors.Is(e, errIngestUnavailable) {
 				respondIngestUnavailable(w, r, tenantID, e)

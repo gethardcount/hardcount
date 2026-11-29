@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/shopspring/decimal"
 )
 
@@ -444,6 +445,10 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	user := p.callerID()
 	if user == "" {
 		return Mapping{}, ErrMissingUser
+	}
+	// The customer lookup fails on a NUL character on every resend.
+	if err := usage.CheckText("user", user); err != nil {
+		return Mapping{}, err
 	}
 	// Every event key is built from the call id. Without one, every id-less
 	// call in a tenant would share the keys ":input", ":output" and

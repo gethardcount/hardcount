@@ -109,7 +109,7 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 		}
 		out := make([]IngestInput, 0, len(evs))
 		for _, e := range evs {
-			input, err := checkInput(IngestInput{
+			input, err := checkInput(ctx, IngestInput{
 				CustomerID:         in.CustomerID,
 				MeterID:            in.MeterID,
 				Quantity:           e.Quantity,
