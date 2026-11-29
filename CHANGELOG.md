@@ -30,6 +30,7 @@ original text.
 - **Every cancel scheduled on a date other than the end of the subscription's current period is removed,** and that subscription goes on billing: cancel each one before you upgrade if its date has come, or note its date and cancel it then ([steps](docs/upgrades.md#migration-00252-a-cancel-on-a-chosen-date-is-removed)).
 - **A subscription's items no longer change in the middle of a period:** an integration that changed them at once schedules a plan change for the period's end, or cancels now and creates a new subscription. An active subscription with no item left, which releases up to v0.9.3 could leave, is canceled ([what changes](docs/upgrades.md#migration-00254-item-changes-in-the-middle-of-a-period-are-removed)).
 - **Start-up stops on a `CORS_ALLOWED_ORIGINS` entry that is not an origin, and names it:** one with no scheme (`app.example.com`), or with a path, query or fragment (`https://app.example.com/`). No browser sends such an origin, so the entry allowed nothing. Write each entry as `scheme://host[:port]`.
+- **A webhook endpoint at a reserved address can't be saved and gets no deliveries:** multicast, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, NAT64 `64:ff9b::/96`, Teredo `2001::/32` and 6to4 `2002::/16`. Behind DNS64, an IPv4-only receiver resolves into `64:ff9b::/96`: give it an IPv6 address ([webhooks](docs/webhooks.md#managing-endpoints)).
 
 ### Added
 
