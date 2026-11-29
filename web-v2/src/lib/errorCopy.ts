@@ -90,6 +90,8 @@ export function errorSentence(err: unknown): string {
       }
       return sentence(api.message)
     case 'request':
+      // The server's sentence names the Idempotency-Key, a word for API callers.
+      if (api!.code === 'conflict_idempotency') return STILL_RUNNING_MESSAGE
       return sentence(api!.message)
     default:
       // Not an API error: a message the page threw on purpose, or a bug.
@@ -151,12 +153,26 @@ export const NO_ANSWER_TITLE = 'Result unknown'
 export const NO_ANSWER_MESSAGE =
   "The server didn't say whether this went through. Refresh to check before trying again."
 
+// stillRunning is true when the server turned a try away because an earlier
+// try under the same Idempotency-Key has not finished (409
+// conflict_idempotency). Nothing was done twice or refused: the same key sent
+// again in a moment gets that try's answer. So the dialog keeps its key, and
+// the try reads as in progress, not as a failure.
+export function stillRunning(err: unknown): boolean {
+  return asApiError(err)?.code === 'conflict_idempotency'
+}
+
+export const STILL_RUNNING_TITLE = 'Still in progress'
+export const STILL_RUNNING_MESSAGE =
+  "The first try hasn't finished yet. Wait a moment, then try again here: it won't be done twice."
+
 export interface ErrorToast {
   // false: show nothing. A 401 is handled once for the whole dashboard
   // (sign-in redirect), so each failed request must not also toast.
   show: boolean
-  // 'warning' when the action may have gone through (outcomeUnknown):
-  // that is uncertain, not a failure, so it is not drawn as an error.
+  // 'warning' when the action may have gone through (outcomeUnknown) or is
+  // still going (stillRunning): that is uncertain, not a failure, so it is
+  // not drawn as an error.
   tone: 'error' | 'warning'
   title: string
   description?: string
@@ -177,6 +193,8 @@ export function errorToast(err: unknown, title?: string): ErrorToast {
     }
     return { show, tone: 'warning', title: NO_ANSWER_TITLE, description: NO_ANSWER_MESSAGE, copyId }
   }
+  // A caller title like "Failed to add line item" would say it failed.
+  if (stillRunning(err)) return { show, tone: 'warning', title: STILL_RUNNING_TITLE, description: body, copyId }
   if (!title) return { show, tone: 'error', title: body, copyId }
   return { show, tone: 'error', title, description: body, copyId }
 }

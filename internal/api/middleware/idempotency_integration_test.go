@@ -84,43 +84,66 @@ func createHandler(runs *atomic.Int64) http.Handler {
 	})
 }
 
-// pollWatch closes polling the first time a request reads a key's row: the
-// request that lost the reserve is then waiting on the one that won.
-type pollWatch struct {
-	once    sync.Once
-	polling chan struct{}
+// keyReads counts the reads of a key's row by a request that lost the
+// reserve (readKey), and closes first on the first one.
+type keyReads struct {
+	n     atomic.Int64
+	once  sync.Once
+	first chan struct{}
 }
 
-func (p *pollWatch) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+func (k *keyReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	if strings.HasPrefix(strings.TrimSpace(d.SQL), "SELECT status_code") {
-		p.once.Do(func() { close(p.polling) })
+		k.n.Add(1)
+		k.once.Do(func() { close(k.first) })
 	}
 	return ctx
 }
-func (*pollWatch) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (*keyReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// watchedDB is a store on the test database whose polling closes when a
-// request first waits on a key another request holds. Call it after
-// SetupTestDB.
-func watchedDB(t *testing.T) (*postgres.DB, <-chan struct{}) {
+// tracedDB is a store on the test database that counts the reads of a key's
+// row. Call it after SetupTestDB.
+func tracedDB(t *testing.T) (*postgres.DB, *keyReads) {
 	t.Helper()
-	w := &pollWatch{polling: make(chan struct{})}
-	return testutil.OpenTracedDB(t, w), w.polling
+	reads := &keyReads{first: make(chan struct{})}
+	return testutil.OpenTracedDB(t, reads), reads
+}
+
+// heldRun stands in for a create route whose first run holds until release
+// is closed, so a test can send the key again while that request still
+// runs. Every run answers 201 {"id":"first"}; runs counts them.
+type heldRun struct {
+	entered, release chan struct{}
+	runs             atomic.Int64
+}
+
+func newHeldRun() *heldRun {
+	return &heldRun{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *heldRun) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	if h.runs.Add(1) == 1 {
+		close(h.entered)
+		<-h.release
+	}
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte(`{"id":"first"}`))
 }
 
 // raceOneKey sends two requests with one key at once. The handler that runs
-// first holds its claim until the other request waits on the key, so the two
-// always meet. It returns both answers and how many times the handler ran.
+// first holds its claim until the other request reads the key's row, so the
+// two always meet. It returns both answers and how many times the handler
+// ran.
 func raceOneKey(t *testing.T, tenantID, key string) ([2]*httptest.ResponseRecorder, int64) {
 	t.Helper()
-	db, polling := watchedDB(t)
+	db, reads := tracedDB(t)
 	var runs atomic.Int64
 	handler := Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if runs.Add(1) == 1 {
 			select {
-			case <-polling:
+			case <-reads.first:
 			case <-time.After(10 * time.Second):
-				t.Error("the second request never waited on the key")
+				t.Error("the second request never read the key")
 			}
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -239,83 +262,118 @@ func TestIdempotency_ConcurrentSameKey_RunsOnce(t *testing.T) {
 	checkRanOnce(t, recs, runs)
 }
 
-// A reservation whose owner died mid-request (pending, older than any
-// route's time budget) answers conflict_idempotency_unresolved at once,
-// instead of a 5-second poll and a "please retry", and runs nothing: its side
-// effect may have committed.
+// A retry of a request that is still running gets 409 conflict_idempotency
+// without waiting for it. The proof is in the structure: the retry answers
+// while the first request is still held, after one read of the key's row,
+// and the handler does not run for it.
+func TestIdempotency_RetryWhileRunning_AnswersConflictAtOnce(t *testing.T) {
+	setup := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, setup, "Idempotency Retry While Running")
+	db, reads := tracedDB(t)
+	held := newHeldRun()
+	handler := Idempotency(db, nil)(held)
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- invokeWithKey(t, handler, tenantID, "idem-running", `{"amount":100}`) }()
+	<-held.entered
+
+	retry := invokeWithKey(t, handler, tenantID, "idem-running", `{"amount":100}`)
+	if retry.Code != http.StatusConflict || !strings.Contains(retry.Body.String(), `"code":"conflict_idempotency"`) {
+		t.Errorf("retry while the first request runs: %d %s, want 409 conflict_idempotency", retry.Code, retry.Body.String())
+	}
+	if n := reads.n.Load(); n != 1 {
+		t.Errorf("the retry read the key's row %d times, want once", n)
+	}
+	close(held.release)
+	if rec := <-first; rec.Code != http.StatusCreated {
+		t.Errorf("first request: %d, want 201", rec.Code)
+	}
+	if n := held.runs.Load(); n != 1 {
+		t.Errorf("the handler ran %d times, want 1", n)
+	}
+}
+
+// The retry a client sends after that 409: once the first request has stored
+// its answer, the same request with the key gets the answer replayed. The
+// 409 left the key as it was, and the handler ran once in all.
+func TestIdempotency_RetryAfterTheAnswerIsStored_Replays(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Retry After Answer")
+	held := newHeldRun()
+	handler := Idempotency(db, nil)(held)
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- invokeWithKey(t, handler, tenantID, "idem-stored", `{"amount":100}`) }()
+	<-held.entered
+	if early := invokeWithKey(t, handler, tenantID, "idem-stored", `{"amount":100}`); early.Code != http.StatusConflict {
+		t.Errorf("retry while the first request runs: %d %s, want 409", early.Code, early.Body.String())
+	}
+	close(held.release)
+	if rec := <-first; rec.Code != http.StatusCreated {
+		t.Fatalf("first request: %d, want 201", rec.Code)
+	}
+
+	got := invokeWithKey(t, handler, tenantID, "idem-stored", `{"amount":100}`)
+	if got.Code != http.StatusCreated || got.Header().Get("Idempotent-Replayed") != "true" || got.Body.String() != `{"id":"first"}` {
+		t.Errorf("retry after the answer was stored: %d (replayed %q) %s, want the first 201 replayed", got.Code, got.Header().Get("Idempotent-Replayed"), got.Body.String())
+	}
+	if n := held.runs.Load(); n != 1 {
+		t.Errorf("the handler ran %d times, want 1", n)
+	}
+}
+
+// A reservation whose owner died mid-request (pending, older than
+// idempotencyOrphanAfter) answers conflict_idempotency_unresolved and runs
+// nothing: its side effect may have committed. A younger pending
+// reservation may still be running, so it answers conflict_idempotency.
 func TestIdempotency_OrphanedReservation_AnswersUnresolved(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Orphan")
 	fp := fingerprintRequest("POST", "/v1/invoices", "key:key_test", []byte(`{"amount":100}`))
-	seedKey(t, db, tenantID, "idem-orphan", fp, statusPending, "", "10 minutes", "24 hours")
-
 	var calls atomic.Int64
 	handler := Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusCreated)
 	}))
-	start := time.Now()
-	rec := invokeWithKey(t, handler, tenantID, "idem-orphan", `{"amount":100}`)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "conflict_idempotency_unresolved") {
-		t.Fatalf("orphaned reservation: %d %s, want 409 conflict_idempotency_unresolved", rec.Code, rec.Body.String())
+	for _, tc := range []struct {
+		key, reservedAgo, wantCode string
+	}{
+		{"idem-orphan", "10 minutes", "conflict_idempotency_unresolved"},
+		{"idem-young", "4 minutes", "conflict_idempotency"},
+	} {
+		seedKey(t, db, tenantID, tc.key, fp, statusPending, "", tc.reservedAgo, "24 hours")
+		rec := invokeWithKey(t, handler, tenantID, tc.key, `{"amount":100}`)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+tc.wantCode+`"`) {
+			t.Errorf("pending reservation made %s ago: %d %s, want 409 %s", tc.reservedAgo, rec.Code, rec.Body.String(), tc.wantCode)
+		}
 	}
 	if calls.Load() != 0 {
-		t.Fatalf("handler ran %d times on an orphaned reservation", calls.Load())
-	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("the answer must be immediate, not the 5 s poll: took %s", took)
+		t.Fatalf("handler ran %d times on a pending reservation", calls.Load())
 	}
 }
 
-// Another caller that sends a key whose request is still running gets 422 at
-// once. It does not wait on the first caller's request, so it cannot learn
-// when that request finished or how. The caller that made the request still
-// waits for its answer and gets it replayed.
-func TestIdempotency_AnotherCallerDoesNotWaitOnAPendingKey(t *testing.T) {
+// Another caller that sends a key whose request is still running gets 422
+// idempotency_error, never the 409 the request's own caller gets, so it
+// cannot learn whether that request has ended, or how.
+func TestIdempotency_AnotherCallerGets422WhileTheKeyIsPending(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Pending Other Caller")
-
-	entered, release := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int64
-	handler := Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
-			close(entered)
-			<-release
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"first"}`))
-	}))
+	held := newHeldRun()
+	handler := Idempotency(db, nil)(held)
 
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- invokeWithKeyAs(t, handler, tenantID, "key_a", "idem-pending", `{"amount":100}`) }()
-	<-entered
+	<-held.entered
 
-	start := time.Now()
 	other := invokeWithKeyAs(t, handler, tenantID, "key_b", "idem-pending", `{"amount":100}`)
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("another caller waited %s on the pending key, want an answer at once", took)
-	}
 	if other.Code != http.StatusUnprocessableEntity || !strings.Contains(other.Body.String(), "idempotency_error") {
 		t.Errorf("another caller: %d %s, want 422 idempotency_error", other.Code, other.Body.String())
 	}
-
-	const hold = 300 * time.Millisecond
-	retry := make(chan *httptest.ResponseRecorder, 1)
-	start = time.Now()
-	go func() { retry <- invokeWithKeyAs(t, handler, tenantID, "key_a", "idem-pending", `{"amount":100}`) }()
-	time.Sleep(hold)
-	close(release)
-	got := <-retry
-	if took := time.Since(start); took < hold {
-		t.Errorf("the same caller's retry answered after %s, before the first request finished", took)
-	}
-	if got.Code != http.StatusCreated || got.Header().Get("Idempotent-Replayed") != "true" || got.Body.String() != `{"id":"first"}` {
-		t.Errorf("the same caller's retry: %d %q %s, want the replayed 201", got.Code, got.Header().Get("Idempotent-Replayed"), got.Body.String())
-	}
+	close(held.release)
 	if rec := <-first; rec.Code != http.StatusCreated {
 		t.Errorf("first request: %d, want 201", rec.Code)
 	}
-	if n := calls.Load(); n != 1 {
+	if n := held.runs.Load(); n != 1 {
 		t.Errorf("the handler ran %d times, want 1", n)
 	}
 }
@@ -425,36 +483,30 @@ func TestIdempotency_ExpiredKey_ConcurrentReuseRunsOnce(t *testing.T) {
 }
 
 // A retry sent while the request that took over an expired key still runs
-// waits for that request's answer: taking over the row marks it pending
-// again, so the retry never gets the expired row's {"id":"old"}.
-func TestIdempotency_ExpiredKey_RetryWhileRunningWaitsForTheNewAnswer(t *testing.T) {
-	setup := testutil.SetupTestDB(t)
-	tenantID := testutil.CreateTestTenant(t, setup, "Idempotency Expired Retry")
-	const key = "idem-expired-wait"
-	seedExpiredKey(t, setup, tenantID, key, http.StatusCreated)
-
-	db, polling := watchedDB(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var runs atomic.Int64
-	handler := Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if runs.Add(1) == 1 {
-			close(entered)
-			<-release
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"new"}`))
-	}))
+// gets 409 conflict_idempotency, never the expired row's {"id":"old"}:
+// taking over the row marks it pending again. Once that request has stored
+// its answer, the retry gets the new one.
+func TestIdempotency_ExpiredKey_RetryWhileRunningNeverGetsTheOldAnswer(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Expired Retry")
+	const key = "idem-expired-running"
+	seedExpiredKey(t, db, tenantID, key, http.StatusCreated)
+	held := newHeldRun()
+	handler := Idempotency(db, nil)(held)
 
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- invokeWithKey(t, handler, tenantID, key, `{"amount":100}`) }()
-	<-entered
-	retry := make(chan *httptest.ResponseRecorder, 1)
-	go func() { retry <- invokeWithKey(t, handler, tenantID, key, `{"amount":100}`) }()
-	<-polling
-	close(release)
-
-	if got := <-retry; got.Code != http.StatusCreated || got.Header().Get("Idempotent-Replayed") != "true" || got.Body.String() != `{"id":"new"}` {
-		t.Fatalf("retry while the request ran: %d (replayed %q) %s, want the new 201 replayed", got.Code, got.Header().Get("Idempotent-Replayed"), got.Body.String())
+	<-held.entered
+	if got := invokeWithKey(t, handler, tenantID, key, `{"amount":100}`); got.Code != http.StatusConflict ||
+		!strings.Contains(got.Body.String(), `"code":"conflict_idempotency"`) || strings.Contains(got.Body.String(), "old") {
+		t.Errorf("retry while the request runs: %d %s, want 409 conflict_idempotency and none of the expired answer", got.Code, got.Body.String())
 	}
-	<-first
+	close(held.release)
+	if rec := <-first; rec.Code != http.StatusCreated {
+		t.Fatalf("first request: %d, want 201", rec.Code)
+	}
+
+	if got := invokeWithKey(t, handler, tenantID, key, `{"amount":100}`); got.Code != http.StatusCreated || got.Header().Get("Idempotent-Replayed") != "true" || got.Body.String() != `{"id":"first"}` {
+		t.Fatalf("retry after the request ended: %d (replayed %q) %s, want the new 201 replayed", got.Code, got.Header().Get("Idempotent-Replayed"), got.Body.String())
+	}
 }

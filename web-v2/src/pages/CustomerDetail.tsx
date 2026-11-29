@@ -32,7 +32,7 @@ import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
 import { NO_CARD_SENTENCE, NO_CARD_TITLE } from '@/lib/subscriptionNotices'
 import { cardLabel, removeCardSentence } from '@/lib/paymentMethodCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
-import { NO_ANSWER_TITLE, outcomeUnknown } from '@/lib/errorCopy'
+import { NO_ANSWER_TITLE, outcomeUnknown, stillRunning } from '@/lib/errorCopy'
 import { useCustomerCurrency, useCustomerSubscriptions } from '@/hooks/useCustomerCurrency'
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 import { paymentTermOptions } from '@/lib/paymentTerms'
@@ -1523,6 +1523,9 @@ const blankLine = (): ComposerLine => ({
 // sentence asks for no changes.
 const NEW_INVOICE_NO_ANSWER =
   "The server didn't answer, so the invoice may have been made. Save again without changes: that can't make a second invoice."
+// What it says while a try under that key is still running (stillRunning).
+const NEW_INVOICE_RUNNING =
+  "The first try hasn't finished yet. Save again in a moment without changes: that can't make a second invoice."
 
 function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onClose, onCreated, onFailed }: {
   customerId: string
@@ -1568,7 +1571,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   const [errors, setErrors] = useState<{
     lines?: Record<number, { description?: string; quantity?: string; unitAmount?: string }>
     form?: string
-    // The form message is a lost answer: the invoice may exist.
+    // The form message says the invoice may exist: the answer was lost, or
+    // the first try is still running.
     noAnswer?: boolean
     period?: string
   }>({})
@@ -1758,6 +1762,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
         })
       } else if (outcomeUnknown(err)) {
         setErrors({ form: NEW_INVOICE_NO_ANSWER, noAnswer: true })
+      } else if (stillRunning(err)) {
+        setErrors({ form: NEW_INVOICE_RUNNING, noAnswer: true })
       } else {
         setErrors({ form: message })
       }

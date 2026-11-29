@@ -11,6 +11,7 @@ import {
   emailStepAfterFinalize,
   isEmailNotConfigured,
   ISSUE_CREDIT_ENDED,
+  ISSUE_CREDIT_RUNNING,
   ISSUE_CREDIT_UNKNOWN,
   ISSUE_CREDIT_VALUES_DIFFER,
   invoicePageOutcome,
@@ -223,7 +224,6 @@ test('Issue credit note: a try that may have made the note reads as unknown, so 
     ['no answer in 40 seconds', apiError('No response from the server within 40 seconds.', 0, 'timeout')],
     ['a proxy 502 with no body', apiError('Bad Gateway', 502)],
     ['a server fault', apiError('an internal error occurred', 500, 'internal_error')],
-    ['the same key still running', apiError('A request with this idempotency key is still being processed. Please retry.', 409, 'conflict_idempotency')],
     ['an error from the page, not the API', new TypeError('network error')],
   ]
   for (const [name, err] of unknown) {
@@ -233,6 +233,19 @@ test('Issue credit note: a try that may have made the note reads as unknown, so 
   }
   // It names the note, never the raw transport text.
   assert.doesNotMatch(ISSUE_CREDIT_UNKNOWN, /fetch|40 seconds|idempotency/i)
+})
+
+// The server answers 409 conflict_idempotency at once while a try under the
+// same key is still running. That try may still make the note, so the key is
+// kept, and the dialog says to issue again in a moment: never that the try
+// failed, which would invite a new note under a new key.
+test('Issue credit note: a try still running under the key keeps the key and says to issue again in a moment', () => {
+  const err = apiError('A request with this Idempotency-Key is still running. Retry in a moment with the same key.', 409, 'conflict_idempotency')
+  for (const earlierUnknown of [false, true]) {
+    assert.deepEqual(issueCreditFailure(err, earlierUnknown), { unknown: true, settles: false, message: ISSUE_CREDIT_RUNNING }, `earlier unknown: ${earlierUnknown}`)
+  }
+  assert.match(ISSUE_CREDIT_RUNNING, /hasn't finished yet.*in a moment/)
+  assert.doesNotMatch(ISSUE_CREDIT_RUNNING, /idempoten|fail/i)
 })
 
 // The server gives these answers before it reads the key: the session check

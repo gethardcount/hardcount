@@ -885,8 +885,10 @@ test('Issue credit note after a lost answer says the result is unknown, counts t
 
 // Issue credit note after a lost answer, then an answer that says nothing
 // about the lost try: a 503 for a key the server could not reserve. The
-// dialog still says the result is unknown and keeps the key, so the next try
-// gets the first note back. Then a server error that the server stored under
+// dialog still says the result is unknown and keeps the key. Then a 409 that
+// says the lost try is still running: the dialog says to issue again in a
+// moment and keeps the key, so the next try gets the first note back. Then a
+// server error that the server stored under
 // the key and sends again (Idempotent-Replayed): that try has ended, so the
 // dialog says to check the amounts, and the next try makes a new note.
 test('Issue credit note keeps its key through an answer that says nothing about the lost try, and drops it once that try has ended', async ({ page }) => {
@@ -926,11 +928,20 @@ test('Issue credit note keeps its key through an answer that says nothing about 
   await expect(unknownResult(dialog)).toContainText('The credit note may have been made.')
   await expect(dialog.getByText('Could not record the idempotency key', { exact: false })).toHaveCount(0)
 
+  // The next try finds the lost try still running: the server answers 409 at
+  // once, and the dialog says to issue again in a moment.
+  sent = answerNextCreditNote(page, 409, 'conflict_idempotency', 'A request with this Idempotency-Key is still running. Retry in a moment with the same key.')
+  await issueButton(dialog).click()
+  await sent
+  await expect(issueButton(dialog), 'the dialog has read the answer').toBeEnabled()
+  await expect(unknownResult(dialog)).toContainText("The first try hasn't finished yet. Issue again in a moment with the same values")
+  await expect(dialog.getByText('Idempotency-Key', { exact: false })).toHaveCount(0)
+
   // The key was kept, so the next try gets the first note back.
   await issueButton(dialog).click()
   await expect(dialog).toBeHidden()
-  expect(await creditNotesFor(invoice.id), 'the try after the 503 got the first note back').toHaveLength(1)
-  expect(keys, 'every try sends the first key').toEqual([keys[0], keys[0], keys[0]])
+  expect(await creditNotesFor(invoice.id), 'the try after the 503 and the 409 got the first note back').toHaveLength(1)
+  expect(keys, 'every try sends the first key').toEqual([keys[0], keys[0], keys[0], keys[0]])
 
   // A 5.00 note gets a bare server error. Its next try gets that error
   // again, stored under the key: the first try has ended.
@@ -951,10 +962,10 @@ test('Issue credit note keeps its key through an answer that says nothing about 
   await expect(dialog).toBeHidden()
   const notes = await creditNotesFor(invoice.id)
   expect(notes.map(n => n.total_cents).sort((a, b) => a - b)).toEqual([500, 1000])
-  expect(keys[4], 'the stored error is sent again for the same key').toBe(keys[3])
-  expect(keys[5], 'the try after it has a new key').toBeTruthy()
-  expect(keys[5], 'the try after it has a new key').not.toBe(keys[3])
-  expect(keys, 'one request per click').toHaveLength(6)
+  expect(keys[5], 'the stored error is sent again for the same key').toBe(keys[4])
+  expect(keys[6], 'the try after it has a new key').toBeTruthy()
+  expect(keys[6], 'the try after it has a new key').not.toBe(keys[4])
+  expect(keys, 'one request per click').toHaveLength(7)
 })
 
 // The list finds a customer's invoices by the customer: search matches the

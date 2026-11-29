@@ -11,6 +11,7 @@ import {
   previewRefusal,
   refundButtonLabel,
   REFUND_ENDED,
+  REFUND_RUNNING,
   REFUND_VALUES_DIFFER,
   keepRefundKey,
   refundFailure,
@@ -167,4 +168,18 @@ test('what a kept key\'s other answers say about a refund', () => {
   const ended = Object.assign(new Error('the first try has not ended'), { status: 409, method: 'POST', code: 'conflict_idempotency_unresolved' })
   assert.deepEqual(refundFailure(ended, true), { unknown: true, settles: true, message: REFUND_ENDED })
   assert.match(REFUND_ENDED, /the next try is a new refund/)
+})
+
+// While the first try under the kept key still runs, the server answers 409
+// conflict_idempotency at once. The refund may still go out, so the key is
+// kept for the next try, and the dialog says to refund again in a moment.
+test('a refund still running under the kept key keeps the key and says to try again in a moment', () => {
+  const keys = newRetryKeys()
+  const first = keys.keyFor('hc_inv_1')
+  const running = Object.assign(new Error('A request with this Idempotency-Key is still running. Retry in a moment with the same key.'), { status: 409, method: 'POST', code: 'conflict_idempotency' })
+  const f = refundFailure(running, keys.unknown('hc_inv_1'))
+  assert.deepEqual(f, { unknown: true, settles: false, message: REFUND_RUNNING })
+  keepRefundKey(keys, 'hc_inv_1', f)
+  assert.equal(keys.keyFor('hc_inv_1'), first)
+  assert.match(REFUND_RUNNING, /hasn't finished yet.*in a moment/)
 })
