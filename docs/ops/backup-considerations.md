@@ -30,7 +30,7 @@ On managed Postgres, the provider's snapshots and PITR are your main backup. Tes
 
 ## 3. Take a backup
 
-`scripts/backup.sh` dumps the database with `pg_dump`, checks that the dump can be read, can upload it to S3, and deletes local dumps older than the retention period. It needs `pg_dump` and `pg_restore` on the machine that runs it.
+`scripts/backup.sh` dumps the database with `pg_dump`, checks that the dump can be read, can upload it to S3, and deletes local dumps older than the retention period. It needs `pg_dump`, `pg_restore` and `psql` on the machine that runs it.
 
 1. Run it with the admin database URL.
 
@@ -62,7 +62,7 @@ Options, all set as environment variables:
 
 Exit codes: `0` success, `1` a setting is wrong, `2` `pg_dump` failed, `3` the dump could not be read back, `4` the S3 upload failed.
 
-**Use a `pg_dump` that matches the server.** A `pg_dump` newer than the Postgres server writes a dump that server cannot restore, so the script stops. It asks the server's version with `psql`. Without `psql`, it skips the check and dumps anyway. Run a matching `pg_dump` in a container:
+**Use a `pg_dump` that matches the server.** A `pg_dump` newer than the Postgres server writes a dump that server cannot restore, so the script stops. It asks the server's version with `psql`. Run a matching `pg_dump` in a container:
 
 ```bash
 PG_DUMP="docker run --rm -i --network host postgres:16-alpine pg_dump" ./scripts/backup.sh
