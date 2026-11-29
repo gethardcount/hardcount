@@ -97,8 +97,9 @@ type PreviewResult struct {
 // subscription's CURRENT period. It is what the operator surfaces show (the
 // subscription page and create_preview's default window), so it mirrors the
 // close rather than the threshold scan: base fees come from the close's own
-// closeBaseFeeLines (a calendar stub, a mid-period add, a quantity change or
-// a plan swap prorates exactly as the invoice will), and usage is rated over
+// closeBaseFeeLines (a calendar stub, or a part of the period an earlier
+// release's item change left, prorates exactly as the invoice will), and
+// usage is rated over
 // the same per-meter windows the close bills (meterUsageIntervals). Before
 // 2026-10-16 the preview showed the full base fee for a 19-day calendar stub
 // the close billed at 19/31 (M-SUB-1).

@@ -109,7 +109,7 @@ func refuse(msg string, err error) error { return &billRefusal{msg: msg, err: er
 
 const (
 	refusalNoPeriod    = "This subscription has no billing period, so it cannot be billed."
-	refusalNoItems     = "This subscription has no items, so it cannot be billed. Hardcount never leaves a subscription without an item: this row was changed in the database. Restore its item, then retry billing."
+	refusalNoItems     = "This subscription has no items, so it cannot be billed. Hardcount does not leave a subscription without an item, so its row was changed in the database. Put its item back, then retry billing."
 	refusalNetTerms    = "The net payment terms in settings are negative. Set them to zero or more, then retry billing."
 	refusalTimezone    = "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
 	refusalTaxProvider = "The tax provider in settings cannot be used. Choose a tax provider that is configured, then retry billing."

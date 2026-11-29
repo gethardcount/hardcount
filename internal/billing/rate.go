@@ -58,8 +58,8 @@ type ratePin struct {
 // on the plan from before the period reads it at the period start, so a
 // change made after that applies from its next period. One that joins the
 // plan in the period reads it where it joined: a new subscription at its
-// start, an immediate swap onto the plan at
-// the swap, an added item at the add. One that leaves the plan and joins it
+// start, and a plan an earlier release swapped onto or added in the middle
+// of the period, at that instant. One that leaves the plan and joins it
 // again in the period keeps the first pin, so a period is never repriced.
 type periodPins struct {
 	// start is the period start: the pin of a plan no item joined in the

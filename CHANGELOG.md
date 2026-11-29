@@ -28,7 +28,7 @@ original text.
 - **An account with several retry policies in a mode keeps only its default** (or, with none, its oldest): every customer, and every retry already running, follows it from then on.
 - **Every trialing subscription is canceled and billed nothing,** one whose trial has ended but not yet converted included: to keep one, end its trial before you upgrade, which bills its first period ([steps](docs/upgrades.md#migration-00249-trialing-subscriptions-are-canceled)).
 - **Every cancel scheduled on a date other than the end of the subscription's current period is removed,** and that subscription goes on billing: cancel each one before you upgrade if its date has come, or note its date and cancel it then ([steps](docs/upgrades.md#migration-00252-a-cancel-on-a-chosen-date-is-removed)).
-- **A subscription's items no longer change in the middle of a period:** an integration that changed them at once schedules a plan change for the period's end, or cancels now and creates a new subscription ([what changes](docs/upgrades.md#migration-00254-item-changes-in-the-middle-of-a-period-are-removed)).
+- **A subscription's items no longer change in the middle of a period:** an integration that changed them at once schedules a plan change for the period's end, or cancels now and creates a new subscription. An active subscription with no item left, which releases up to v0.9.3 could leave, is canceled ([what changes](docs/upgrades.md#migration-00254-item-changes-in-the-middle-of-a-period-are-removed)).
 
 ### Added
 

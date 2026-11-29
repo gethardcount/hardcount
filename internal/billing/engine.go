@@ -2396,9 +2396,10 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// lifetimes recorded at write time; the read is a dumb
 	// interval×window intersection (Phase 4 removed the fact-log
 	// interpretation). Drives segment-aware base-fee billing (Lago /
-	// Chargebee / Orb shape): a mid-period plan or quantity change
+	// Chargebee / Orb shape): a period an earlier release changed
+	// in the middle (a plan, a quantity, an item added or removed)
 	// bills one line per segment at the segment's own plan + qty
-	// rate × duration fraction; no mid-period changes → one
+	// rate × duration fraction; a period with no such change → one
 	// full-period line.
 	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
@@ -2669,7 +2670,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Single source of truth for the draft/finalized decision —
 	// shared across all four invoice-emitting paths (cycle close,
 	// BillOnCreate, the cancel's final invoice that priceFinalOnCancel
-	// prices, handleItemProration).
+	// prices).
 	// Encodes: tax pending → draft; collection paused at the period's
 	// end → draft; otherwise finalized. See
 	// domain.InvoiceFinalizationStatus.
@@ -4263,10 +4264,9 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		// Genuinely no PM (not a resolve error), Stripe connected, and
 		// never emailed: send the setup-link email ONCE (ADR-087
 		// follow-up). This closes the
-		// sweep-mediated silence: a proration invoice is enrolled here
-		// without any finalize-time email, and a finalize-time resolver
-		// error deliberately queues without emailing — pre-fix both aged
-		// into overdue with zero customer contact. The no_pm_notified_at
+		// sweep-mediated silence: a finalize-time resolver error
+		// deliberately queues without emailing, and pre-fix such an
+		// invoice aged into overdue with zero customer contact. The no_pm_notified_at
 		// stamp is the send-once marker (finalize-time senders stamp it
 		// too), so the per-tick revisit never duplicates; a
 		// skipped-no-email outcome is left unstamped so it self-heals if

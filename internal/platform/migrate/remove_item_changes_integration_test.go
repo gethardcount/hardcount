@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -15,13 +16,17 @@ const removeItemChangesVersion = 253
 // the period's invoice, and a plan-change invoice of a change made at the
 // period's start instant, so both carry the same period. Four webhook
 // endpoints: one lists an item event among other events, one lists only item
-// events, and two name none.
+// events, and two name none. A second subscription is active and has lost
+// its only item, as a release up to v0.9.3 could leave one.
 const removeItemChangesSeed = `
 INSERT INTO tenants (id, name) VALUES ('ten_ric', 'Remove item changes');
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('cus_ric', 'ten_ric', 'ric', 'RIC');
 INSERT INTO plans (id, tenant_id, code, name, currency, billing_interval, status) VALUES ('pln_ric', 'ten_ric', 'ric', 'RIC', 'USD', 'monthly', 'active');
 INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status) VALUES ('sub_ric', 'ten_ric', 'ric', 'RIC', 'cus_ric', 'active');
 INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity) VALUES ('si_ric', 'ten_ric', 'sub_ric', 'pln_ric', 1);
+INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status) VALUES ('sub_ric_empty', 'ten_ric', 'ric-empty', 'RIC empty', 'cus_ric', 'active');
+INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity) VALUES ('si_ric_gone', 'ten_ric', 'sub_ric_empty', 'pln_ric', 1);
+UPDATE subscription_items SET deleted_at = '2026-04-10T00:00:00Z' WHERE id = 'si_ric_gone';
 INSERT INTO invoices (id, tenant_id, customer_id, subscription_id, invoice_number, status, payment_status, currency,
 		subtotal_cents, total_amount_cents, amount_due_cents, billing_period_start, billing_period_end, billing_reason)
 	VALUES ('inv_ric_period', 'ten_ric', 'cus_ric', 'sub_ric', 'RIC-1', 'finalized', 'pending', 'USD', 3000, 3000, 3000,
@@ -95,8 +100,10 @@ func TestRemoveItemChanges_UpAndDown(t *testing.T) {
 	if indexExists(t, db, "idx_invoices_proration_dedup") || indexExists(t, db, "idx_invoices_billing_period_slot") {
 		t.Error("after the Up, idx_invoices_proration_dedup or idx_invoices_billing_period_slot still exists")
 	}
-	if !noDraftScalar[bool](t, db, `SELECT pg_get_indexdef('idx_invoices_billing_period_dedup'::regclass) LIKE '%billing_reason IS DISTINCT FROM ''subscription_update''%'`) {
-		t.Error("after the Up, idx_invoices_billing_period_dedup does not keep plan-change invoices out by billing_reason")
+	// The slot's whole rule: its columns, and each clause of its predicate.
+	const slot = `CREATE UNIQUE INDEX idx_invoices_billing_period_dedup ON public.invoices USING btree (tenant_id, subscription_id, billing_period_start, billing_period_end) WHERE ((status <> 'voided'::text) AND (billing_reason IS DISTINCT FROM 'subscription_update'::text) AND (billing_reason IS DISTINCT FROM 'manual'::text))`
+	if got := noDraftScalar[string](t, db, `SELECT pg_get_indexdef('idx_invoices_billing_period_dedup'::regclass)`); got != slot {
+		t.Errorf("after the Up, the period slot is\n%s\nwant\n%s", got, slot)
 	}
 	if err := deadContractExec(ctx, db, ricPeriodInvoice("inv_ric_second", "subscription_cycle")); !isUniqueViolation(err, "idx_invoices_billing_period_dedup") {
 		t.Errorf("after the Up, a second period invoice for the period: %v, want idx_invoices_billing_period_dedup to refuse it", err)
@@ -112,6 +119,18 @@ func TestRemoveItemChanges_UpAndDown(t *testing.T) {
 	}
 	if err := deadContractExec(ctx, db, `UPDATE subscription_items SET quantity = 2 WHERE id = 'si_ric'`); err != nil {
 		t.Errorf("after the Up, an item write: %v, want no trigger in its way", err)
+	}
+	// The two refusals the log's trigger carried stay (ADR-101).
+	if err := deadContractExec(ctx, db, `UPDATE subscription_items SET deleted_at = NULL WHERE id = 'si_ric_gone'`); err == nil || !strings.Contains(err.Error(), "ADR-101") {
+		t.Errorf("after the Up, bringing a removed item back: %v, want it refused", err)
+	}
+	if err := deadContractExec(ctx, db, `DELETE FROM subscription_items WHERE id = 'si_ric'`); err == nil || !strings.Contains(err.Error(), "ADR-101") {
+		t.Errorf("after the Up, deleting an item of a live subscription: %v, want it refused", err)
+	}
+	// The subscription with no item left is canceled; the other is not.
+	const subs = `SELECT string_agg(id || ' ' || status || ' ' || (canceled_at IS NOT NULL), E'\n' ORDER BY id) FROM subscriptions`
+	if got, want := noDraftScalar[string](t, db, subs), "sub_ric active false\nsub_ric_empty canceled true"; got != want {
+		t.Errorf("after the Up, the subscriptions are:\n%s\nwant:\n%s", got, want)
 	}
 
 	// One line per endpoint: its list, whether it is active, whether it is

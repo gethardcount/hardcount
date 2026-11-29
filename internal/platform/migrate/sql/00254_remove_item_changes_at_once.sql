@@ -4,7 +4,11 @@
 -- file is one transaction. In the order it runs:
 -- 1. The item-change log goes: its trigger, the trigger's function and the
 --    table. Billing reads billing_intervals; the log's one reader, the
---    upcoming invoice's "changed mid-period" warning, is gone.
+--    upcoming invoice's "changed mid-period" warning, is gone. The two
+--    refusals that trigger also carried stay, in a function of their own
+--    (ADR-101): a removed item is not brought back, and an item is not
+--    deleted while its subscription exists, because its billing_intervals
+--    rows would still bill.
 -- 2. The period slot takes its index from 00253, which keeps a plan-change
 --    invoice out by billing_reason, under the slot's name.
 -- 3. A plan-change invoice (billing_reason subscription_update) keeps its
@@ -16,11 +20,39 @@
 --    only those events is deleted; every other list loses the names. The
 --    table forces row-level security, so the bypass is turned on: the
 --    updates must reach every account's rows.
+-- 5. An active subscription with no item left is canceled. Releases up to
+--    v0.9.3 let a trialing subscription lose its last item; it then turned
+--    active with nothing to bill, and adding an item, the one way to mend
+--    it, is gone. Nothing was owed for it, so no invoice, event or audit
+--    row is written.
 SET LOCAL app.bypass_rls = 'on';
 
 DROP TRIGGER record_subscription_item_changes ON subscription_items;
 DROP FUNCTION record_subscription_item_change();
 DROP TABLE subscription_item_changes;
+
+-- +goose StatementBegin
+CREATE FUNCTION keep_subscription_item_rows() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.deleted_at IS NULL AND OLD.deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'un-deleting subscription_items is not supported: no flow maintains billing_intervals for resurrection (ADR-101)';
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- A delete that cascades from the subscription's own delete passes: the
+    -- subscription's billing_intervals rows go with it.
+    IF NOT EXISTS (SELECT 1 FROM subscriptions WHERE id = OLD.subscription_id) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'hard-deleting subscription_items is not supported: no flow maintains billing_intervals for a vanished row (ADR-101)';
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER keep_subscription_item_rows AFTER DELETE OR UPDATE OF deleted_at ON subscription_items FOR EACH ROW EXECUTE FUNCTION keep_subscription_item_rows();
 
 DROP INDEX idx_invoices_billing_period_dedup;
 ALTER INDEX idx_invoices_billing_period_slot RENAME TO idx_invoices_billing_period_dedup;
@@ -45,15 +77,23 @@ SET events = events - 'subscription.item.added' - 'subscription.item.removed' - 
 WHERE (events @> '["subscription.item.added"]' OR events @> '["subscription.item.removed"]' OR events @> '["subscription.item.updated"]')
   AND NOT events <@ '["subscription.item.added", "subscription.item.removed", "subscription.item.updated"]';
 
+UPDATE subscriptions s
+SET status = 'canceled', canceled_at = now(), updated_at = now(), cancel_at_period_end = false
+WHERE s.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM subscription_items i WHERE i.subscription_id = s.id AND i.deleted_at IS NULL);
+
 -- +goose Down
 -- Rollback runs only with APP_ENV=local. It puts back the invoice columns,
 -- their index and foreign key, the old period slot (and 00253's index under
 -- its own name), and the log with its trigger and function, all with no
 -- rows: the Up kept no record of what it dropped. Endpoints stay as the Up
--- left them. With the columns empty, the old slot counts every plan-change
+-- left them, and a subscription it canceled stays canceled. With the columns empty, the old slot counts every plan-change
 -- invoice, so its build fails while one shares its period with another live
 -- invoice of its subscription (a change made at the period's first instant);
 -- void one of them first.
+DROP TRIGGER keep_subscription_item_rows ON subscription_items;
+DROP FUNCTION keep_subscription_item_rows();
+
 ALTER TABLE invoices ADD COLUMN source_plan_changed_at timestamp with time zone;
 ALTER TABLE invoices ADD COLUMN source_subscription_item_id text;
 ALTER TABLE invoices ADD COLUMN source_change_type text;

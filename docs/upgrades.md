@@ -337,7 +337,7 @@ What an API client loses:
   `subscription_period_moved`, `swap_requires_atomic_path`,
   `invoice_proration_source_taken` and `proration_unavailable`.
 
-The migrations do three things:
+The migrations do four things:
 
 - `00253` builds the index that allows one invoice per subscription and
   period again, and keeps an invoice made for a change out of it by its
@@ -349,6 +349,31 @@ The migrations do three things:
 - `00254` deletes a webhook endpoint that listened only to the three
   removed events, and removes those events from every other endpoint's
   event list.
+- `00254` cancels an active subscription that has no item left. Releases up
+  to v0.9.3 let a subscription in a trial lose its last item; it then turned
+  active with nothing to bill, and its billing failed at every period's end.
+  Adding an item was the way to mend one, and that route is gone. Nothing was
+  owed for it, so the cancel writes no invoice, sends no webhook and adds no
+  audit log entry. To see them before you upgrade:
+
+  ```sql
+  SET app.bypass_rls = 'on';
+  SELECT s.id, s.tenant_id, s.livemode, s.code
+  FROM subscriptions s
+  WHERE s.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM subscription_items i
+                    WHERE i.subscription_id = s.id AND i.deleted_at IS NULL);
+  ```
+
+  **You see:** one row for each, or `(0 rows)`. To keep billing one of these
+  customers, create a new subscription for them after the upgrade.
+
+Two things read differently afterwards. In a subscription's activity, an
+item change that an earlier release made (an item added or removed, a
+quantity change, a plan change at once) keeps its line and its date, without
+the plan, the quantity or the charge it made. An invoice that an earlier
+release made for a change is labelled "Subscription change", whichever kind
+of change it was.
 
 A change made before the upgrade, in a billing period that is still open,
 is billed at that period's close as it would have been: each part of the

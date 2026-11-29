@@ -170,7 +170,8 @@ follows.
   cancel inside a period bills a fee billed in arrears for the days used
   and gives back the unused days of one billed in advance. A
   subscription's items do not change in the middle of a period, so nothing
-  else is prorated.
+  else is prorated. A period that an earlier release changed in the middle
+  is still billed part by part when it closes.
   [More](concepts/subscriptions.md#cancel), and
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **spend threshold**: A limit on one subscription that issues an invoice
