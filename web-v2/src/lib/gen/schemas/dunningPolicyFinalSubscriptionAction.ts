@@ -20,6 +20,5 @@ export type DunningPolicyFinalSubscriptionAction = typeof DunningPolicyFinalSubs
 
 export const DunningPolicyFinalSubscriptionAction = {
   none: 'none',
-  pause: 'pause',
   cancel: 'cancel',
 } as const;

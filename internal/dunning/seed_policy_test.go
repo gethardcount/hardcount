@@ -22,9 +22,9 @@ func useSeedAsDefault(t *testing.T, store *memStore) domain.DunningPolicy {
 	return seed
 }
 
-// TestNewAccountPolicy_SurvivesNormalize: an empty final action normalizes
-// to pause, so the seed must name none explicitly. If it ever relies on the
-// defaults, every new account would pause subscriptions it never chose to.
+// TestNewAccountPolicy_SurvivesNormalize: the seed names none for both final
+// actions. An empty final_subscription_action is refused, so a seed that
+// relied on a default would fail validation for every new account.
 func TestNewAccountPolicy_SurvivesNormalize(t *testing.T) {
 	got, err := normalizeAndValidatePolicy(NewAccountPolicy())
 	if err != nil {
@@ -90,19 +90,18 @@ func TestSeedPolicy_RetriesOnDay3_7_14(t *testing.T) {
 }
 
 // TestExhaust_SeedPolicy_ChangesNothing: when the seed's retries run out the
-// subscription keeps billing and the invoice stays open — no pause, cancel
-// or write-off — and the escalation email says nothing changed.
+// subscription keeps billing and the invoice stays open — no cancel or
+// write-off — and the escalation email says nothing changed.
 func TestExhaust_SeedPolicy_ChangesNothing(t *testing.T) {
 	store := newMemStore()
 	useSeedAsDefault(t, store)
 	svc := NewService(store, &noopRetrier{}, nil)
 
-	pauser := &recordingPauser{}
 	state := &stubSubState{}
 	canceler := &flakyCanceler{state: state}
 	uncollect := &capturingUncollect{}
 	emails := &capturingEscalationEmail{}
-	svc.SetSubscriptionPauser(pauser, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	svc.SetSubscriptionCanceler(canceler)
 	svc.SetSubscriptionStateReader(state)
 	svc.SetInvoiceUncollectibleMarker(uncollect)
@@ -112,8 +111,8 @@ func TestExhaust_SeedPolicy_ChangesNothing(t *testing.T) {
 	run := exhaustedRun(t, store, svc)
 	svc.ProcessDueRuns(context.Background(), "t1", 20)
 
-	if pauser.calls != 0 || canceler.calls != 0 || len(uncollect.calls) != 0 {
-		t.Fatalf("pause=%d cancel=%d write-off=%d, want all 0 under the seed", pauser.calls, canceler.calls, len(uncollect.calls))
+	if canceler.calls != 0 || len(uncollect.calls) != 0 {
+		t.Fatalf("cancel=%d write-off=%d, want both 0 under the seed", canceler.calls, len(uncollect.calls))
 	}
 	got := store.runs[run.ID]
 	if got.State != domain.DunningEscalated {

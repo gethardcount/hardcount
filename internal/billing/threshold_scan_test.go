@@ -408,33 +408,6 @@ func TestEvaluateThresholds_InArrearsBaseAloneDoesNotCross(t *testing.T) {
 	}
 }
 
-// TestScanThresholds_SkipsPauseCollection covers pause_collection: the
-// scan must not emit an invoice that can't be charged or dunned.
-func TestScanThresholds_SkipsPauseCollection(t *testing.T) {
-	thresholds := &domain.BillingThresholds{
-		AmountGTE: 100,
-	}
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
-
-	s := subs.subs["sub_1"]
-	s.PauseCollection = &domain.PauseCollection{
-		Behavior: domain.PauseCollectionKeepAsDraft,
-	}
-	subs.subs["sub_1"] = s
-	subs.candidates[0] = s
-
-	fired, errs := engine.ScanThresholds(postgres.WithLivemode(context.Background(), true), 50)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if fired != 0 {
-		t.Errorf("expected 0 fires for paused sub, got %d", fired)
-	}
-	if len(invoices.invoices) != 0 {
-		t.Errorf("expected 0 invoices, got %d", len(invoices.invoices))
-	}
-}
-
 // TestScanThresholds_NoCandidates handles the fast-path when no rows
 // have thresholds configured. Returns (0, nil) without entering the loop.
 func TestScanThresholds_NoCandidates(t *testing.T) {

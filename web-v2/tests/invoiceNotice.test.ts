@@ -1,10 +1,8 @@
 // The invoice page shows at most one notice above the invoice, and the
-// written-off notice says what the subscription is really doing (it used to
-// say "The subscription remains active" even when dunning had paused it).
+// written-off notice says whether the subscription still bills.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
-  collectionPausedNow,
   dueByShown,
   finalizeConfirmLines,
   genericActions,
@@ -39,20 +37,13 @@ test('on a written-off invoice, attention outranks the written-off notice (one n
 })
 
 test('written-off line: a subscription still billing offers Open subscription', () => {
-  const line = writtenOffSubscriptionLine({ status: 'active', pause_collection: null })
-  assert.deepEqual(line, { state: 'billing', text: 'The subscription is still billing.', openSubscription: true })
+  const line = writtenOffSubscriptionLine({ status: 'active' })
+  assert.deepEqual(line, { text: 'The subscription is still billing.', openSubscription: true })
 })
 
-test('written-off line: paused collection says so, with no button', () => {
-  const line = writtenOffSubscriptionLine({ status: 'active', pause_collection: { behavior: 'keep_as_draft' } })
-  assert.deepEqual(line, { state: 'paused', text: 'Collection on the subscription is paused.', openSubscription: false })
-})
-
-test('written-off line: a canceled subscription says canceled, even if a pause is still recorded', () => {
-  const line = writtenOffSubscriptionLine({ status: 'canceled', pause_collection: { behavior: 'keep_as_draft' } })
-  assert.equal(line?.state, 'ended')
-  assert.equal(line?.text, 'The subscription is canceled.')
-  assert.equal(line?.openSubscription, false)
+test('written-off line: a canceled subscription says canceled, with no button', () => {
+  const line = writtenOffSubscriptionLine({ status: 'canceled' })
+  assert.deepEqual(line, { text: 'The subscription is canceled.', openSubscription: false })
 })
 
 test('written-off line: a one-off invoice (no subscription) has no line', () => {
@@ -63,7 +54,6 @@ test('written-off line: a one-off invoice (no subscription) has no line', () => 
 test('the never-true "remains active" wording is gone', () => {
   for (const sub of [
     { status: 'active' as const },
-    { status: 'active' as const, pause_collection: { behavior: 'keep_as_draft' } },
     { status: 'canceled' as const },
   ]) {
     assert.doesNotMatch(writtenOffSubscriptionLine(sub)?.text ?? '', /remains active/)
@@ -99,7 +89,7 @@ test('written off, no card: the email button needs an address AND a server that 
 
 // #1109: Finalize asks first, and says what it will do for this customer.
 test('the finalize confirmation says what finalizing does', () => {
-  const card = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+  const card = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
   assert.match(card[0], /can't edit it afterwards/)
   assert.match(card[0], /void/)
   assert.equal(card.length, 2)
@@ -107,20 +97,20 @@ test('the finalize confirmation says what finalizing does', () => {
   assert.match(card[1], /charges their card on file/)
   assert.doesNotMatch(card[1], /emails/)
 
-  const noCard = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+  const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
   assert.match(noCard[1], /no card on file/)
   assert.match(noCard[1], /emails them a link/)
   assert.doesNotMatch(noCard[1], /charges/)
 
-  const nowhere = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: false, hasEmail: false, canEmailSetupLinks: true, taxAtFinalize: false })
+  const nowhere = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: false, canEmailSetupLinks: true, taxAtFinalize: false })
   assert.match(nowhere[1], /nothing is charged/)
   assert.doesNotMatch(nowhere[1], /emails/)
 
-  const unknown = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+  const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
   assert.match(unknown[1], /charges their card on file, or emails them a link/)
 
   // A manual invoice gets its tax at finalize.
-  const manual = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: true })
+  const manual = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: true })
   assert.equal(manual.length, 3)
   assert.match(manual[1], /Tax is worked out now/)
 })
@@ -129,12 +119,12 @@ test('the finalize confirmation says what finalizing does', () => {
 // the confirmation must not promise one (whoami.can_email_setup_links).
 test('the finalize confirmation does not promise an email the server cannot send', () => {
   for (const canEmailSetupLinks of [false, undefined]) {
-    const noCard = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
+    const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
     assert.doesNotMatch(noCard[1], /emails/)
     assert.match(noCard[1], /can't email setup links/)
     assert.match(noCard[1], /customer page/)
 
-    const unknown = finalizeConfirmLines({ collectionPaused: false, stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
+    const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
     assert.doesNotMatch(unknown[1], /emails/)
     assert.match(unknown[1], /charges their card on file if they have one/)
   }
@@ -148,7 +138,7 @@ test('the finalize confirmation promises no charge and no link while Stripe is n
   for (const hasCard of [true, false, undefined]) {
     for (const canEmailSetupLinks of [true, false, undefined]) {
       for (const hasEmail of [true, false]) {
-        const lines = finalizeConfirmLines({ collectionPaused: false, stripeConnected: false, hasCard, hasEmail, canEmailSetupLinks, taxAtFinalize: false })
+        const lines = finalizeConfirmLines({ stripeConnected: false, hasCard, hasEmail, canEmailSetupLinks, taxAtFinalize: false })
         assert.equal(lines.length, 2)
         assert.match(lines[1], /credit balance first/)
         assert.match(lines[1], /Stripe isn't connected in this mode, so no card can be charged or added online/)
@@ -163,41 +153,10 @@ test('the finalize confirmation promises no charge and no link while Stripe is n
 // the confirmation says what happens only if Stripe is connected.
 test('the finalize confirmation hedges a charge while the Stripe connection is unknown', () => {
   for (const hasCard of [true, false, undefined]) {
-    const lines = finalizeConfirmLines({ collectionPaused: false, stripeConnected: undefined, hasCard, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+    const lines = finalizeConfirmLines({ stripeConnected: undefined, hasCard, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
     assert.match(lines[1], /if Stripe is connected/)
     assert.doesNotMatch(lines[1], /emails|copy a setup link/)
   }
-})
-
-// A paused subscription's invoice is queued at finalize but not collected:
-// the auto-charge claim skips it until collection resumes, so the
-// confirmation promises no charge, email or credit use.
-test('the finalize confirmation says nothing is charged while collection is paused', () => {
-  const paused = finalizeConfirmLines({ collectionPaused: true, stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
-  assert.match(paused[1], /Collection is paused/)
-  assert.match(paused[1], /nothing is charged now/)
-  assert.doesNotMatch(paused[1], /charges their card|emails|credit balance/)
-
-  const now = Date.parse('2026-10-28T00:00:00Z')
-  assert.equal(collectionPausedNow(undefined, now), false)
-  assert.equal(collectionPausedNow({}, now), true)
-  assert.equal(collectionPausedNow({ resumes_at: '2026-10-29T00:00:00Z' }, now), true)
-  assert.equal(collectionPausedNow({ resumes_at: '2026-10-28T00:00:00Z' }, now), false)
-  // While now is not known, a pause with no end still holds, and a timed
-  // one may have ended already, so the answer names its stored end.
-  assert.equal(collectionPausedNow({}, undefined), true)
-  assert.deepEqual(collectionPausedNow({ resumes_at: '2026-10-28T00:00:00Z' }, undefined), { until: '2026-10-28T00:00:00Z' })
-  assert.equal(collectionPausedNow(undefined, undefined), false)
-})
-
-// On a clock whose time is not known, a timed pause may already have ended
-// by that clock, and the server would then charge at once. The confirmation
-// names the stored end and does not say nothing is charged.
-test('the finalize confirmation names the pause end when it cannot tell whether the pause holds', () => {
-  const until = finalizeConfirmLines({ collectionPaused: { until: '2026-10-28T12:00:00Z' }, stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
-  assert.match(until[1], /Collection is paused on this subscription until Oct 28, 2026/)
-  assert.match(until[1], /once it resumes, Hardcount collects payment/i)
-  assert.doesNotMatch(until[1], /nothing is charged now/)
 })
 
 // The record actions name a refund or a dispute the notice's own buttons act

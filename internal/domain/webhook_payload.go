@@ -94,8 +94,6 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCanceled:               {"canceled_by"},
 	EventSubscriptionCancelScheduled:        {},
 	EventSubscriptionCancelCleared:          {},
-	EventSubscriptionCollectionPaused:       {"triggered_by"},
-	EventSubscriptionCollectionResumed:      {"triggered_by", "resumed_at"},
 	EventSubscriptionPendingChangeScheduled: {"item_id"},
 	EventSubscriptionPendingChangeApplied:   {"item_id", "old_plan_id", "applied_at"},
 	EventSubscriptionPendingChangeCanceled:  {"item_id"},

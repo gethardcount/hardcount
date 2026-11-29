@@ -332,7 +332,7 @@ dunning:
     name: AI default retry
     retry_days: [3, 1, 3, 7]   # days to wait before each retry
     # What exhausting all retries does — two independent decisions (ADR-112).
-    final_subscription_action: pause   # none | pause | cancel
+    final_subscription_action: none    # none | cancel
     final_invoice_action: none         # none | mark_uncollectible
 
 webhook:

@@ -608,11 +608,10 @@ test('retry policy: with none the tab says retries are not set up, the form star
   await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled()
   await days.fill('2, 3, 5')
   await expect(form.getByText('3 retries, on day 2, 5 and 10 after the failed payment or missing card.', { exact: true })).toBeVisible()
-  // Pause keeps new invoices as drafts; runs already open on other unpaid
-  // invoices keep retrying, so it must not say charging stops.
+  // The sentence under the final actions follows the choice.
   await field(form, 'Do this to the subscription').getByRole('combobox').click()
-  await page.getByRole('option', { name: 'Pause collection (keep drafting invoices)' }).click()
-  await expect(form.getByText(/^Invoices created while collection is paused stay drafts, so nothing charges them\. Retries already running on other unpaid invoices continue\./)).toBeVisible()
+  await page.getByRole('option', { name: 'Cancel the subscription' }).click()
+  await expect(form.getByText(/^The subscription is canceled\. The unpaid invoice stays open and due\./)).toBeVisible()
   await field(form, 'Do this to the subscription').getByRole('combobox').click()
   await page.getByRole('option', { name: 'Leave it active' }).click()
   await expect(form.getByText(/^The subscription keeps billing as normal\. The unpaid invoice stays open and due\./)).toBeVisible()

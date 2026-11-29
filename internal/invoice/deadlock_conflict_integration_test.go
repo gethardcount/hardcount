@@ -33,10 +33,8 @@ import (
 //
 // The invoice store, the credit ledger, the idempotency middleware and the
 // webhook outbox are real Postgres. deadlockOnceInvoices makes the first paid
-// flip fail with SQLSTATE 40P01, as Postgres fails the side it stops to
-// break a deadlock with a cancel (a payment holds the invoice and waits for
-// the subscription; the cancel holds the subscription and waits for the
-// invoice).
+// flip fail with SQLSTATE 40P01, the error Postgres gives the transaction it
+// stops to break a deadlock.
 //
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from recordOfflinePayment
 // (record_payment), from collectPayment's credit-covered branch
@@ -48,7 +46,7 @@ import (
 // errPaidFlipDeadlock is the error Postgres gives the paid flip it stops to
 // break a deadlock, wrapped as the store wraps it.
 func errPaidFlipDeadlock() error {
-	return fmt.Errorf("release the dunning pause: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
+	return fmt.Errorf("load invoice for mark-paid: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
 }
 
 // deadlockOnceInvoices is the real store, except that the first offline paid

@@ -1351,9 +1351,8 @@ func (h *Handler) refund(w http.ResponseWriter, r *http.Request) {
 // HTTP error — the dashboard wants the new code to render). 409 when
 // the gate fails (status != draft, or tax_status not retryable), and when
 // the invoice was finalized while its tax was being calculated. 404 when the
-// invoice doesn't exist. When the tax resolves but the auto-finalize fails
-// (the pause state could not be read, or the finalize failed), the call
-// fails and the tax is not saved: the finalize rides on the tax write's
+// invoice doesn't exist. When the tax resolves but the auto-finalize fails,
+// the call fails and the tax is not saved: the finalize rides on the tax write's
 // transaction, so the invoice stays a draft with its tax pending. A state
 // conflict answers 409 with a message naming the finalize; a database error
 // answers 500 internal_error, and the server log names the cause. The

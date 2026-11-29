@@ -29,7 +29,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 
 	base := time.Date(2026, 10, 19, 5, 3, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 11, 19, 5, 3, 0, 0, time.UTC)
-	resumes := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	type row struct {
 		id, action, actorType, actorName string
@@ -44,10 +43,10 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		{"aud_cancel_sched", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
 			"action": "cancel_scheduled", "cancel_at_period_end": true,
 			"cancel_effective_at": periodEnd.Format(time.RFC3339)}},
+		// Only earlier releases, which could pause collection, wrote the
+		// next two rows.
 		{"aud_paused", domain.AuditActionUpdate, "system", "", map[string]any{
 			"action": "collection_paused", "triggered_by": "dunning", "behavior": "keep_as_draft"}},
-		{"aud_paused_until", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
-			"action": "collection_paused", "triggered_by": "operator", "resumes_at": resumes.Format(time.RFC3339)}},
 		{"aud_resumed", domain.AuditActionUpdate, "system", "", map[string]any{
 			"action": "collection_resumed", "triggered_by": "schedule"}},
 		{"aud_qty", "subscription.item_updated", "user", "alice@example.com", map[string]any{
@@ -119,10 +118,9 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		"aud_thresholds": {title: "Spend thresholds set", status: "neutral", detail: "$500.00 usage total · 2 item thresholds", actor: "api_key/billing-sync"},
 		"aud_cancel_sched": {title: "Cancellation scheduled", status: "neutral", detail: "At the end of the current period",
 			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
-		"aud_paused":       {title: "Collection paused", status: "warning", detail: "Payment retries ran out", actor: "automatic/"},
-		"aud_paused_until": {title: "Collection paused", status: "warning", detail: "Resumes", detailTS: resumes.Format(time.RFC3339), actor: "person/alice@example.com"},
-		"aud_resumed":      {title: "Collection resumed", status: "neutral", detail: "On its scheduled date", actor: "automatic/"},
-		"aud_qty":          {title: "Quantity changed", status: "neutral", actor: "person/alice@example.com"},
+		"aud_paused":  {title: "Collection paused", status: "neutral", actor: "automatic/"},
+		"aud_resumed": {title: "Collection resumed", status: "neutral", actor: "automatic/"},
+		"aud_qty":     {title: "Quantity changed", status: "neutral", actor: "person/alice@example.com"},
 		"aud_plan_scheduled": {title: "Plan change scheduled", status: "neutral", detail: "plan_a → plan_b at renewal on",
 			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
 		"aud_plan_applied": {title: "Scheduled plan change applied", status: "neutral", detail: "plan_a → plan_b", actor: "automatic/"},
@@ -173,9 +171,9 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	}
 
 	// The time parts travel inside the line, for the dashboard to format.
-	until := byID["aud_paused_until"]["line"].(map[string]any)
-	if got := mustJSONString(t, until["detail"]); got != `[[{"text":"Resumes "},{"time":"`+resumes.Format(time.RFC3339)+`"}]]` {
-		t.Errorf("collection paused until a date, detail parts: %s", got)
+	scheduled := byID["aud_cancel_sched"]["line"].(map[string]any)
+	if got := mustJSONString(t, scheduled["detail"]); got != `[[{"text":"At the end of the current period ("},{"time":"`+periodEnd.Format(time.RFC3339)+`"},{"text":")"}]]` {
+		t.Errorf("cancellation scheduled at period end, detail parts: %s", got)
 	}
 	// The spend threshold crossing links its invoice.
 	crossed := byID["aud_crossed"]["line"].(map[string]any)

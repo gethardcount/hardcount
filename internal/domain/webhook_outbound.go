@@ -176,8 +176,6 @@ const (
 	EventSubscriptionPendingChangeCanceled  = "subscription.pending_change.canceled"
 	EventSubscriptionCancelScheduled        = "subscription.cancel_scheduled"
 	EventSubscriptionCancelCleared          = "subscription.cancel_cleared"
-	EventSubscriptionCollectionPaused       = "subscription.collection_paused"
-	EventSubscriptionCollectionResumed      = "subscription.collection_resumed"
 	EventSubscriptionThresholdCrossed       = "subscription.threshold_crossed"
 	EventCustomerEmailBounced               = "customer.email_bounced"
 	// EventCustomerEmailComplained fires when the email provider's
@@ -262,8 +260,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventSubscriptionPendingChangeCanceled:  true,
 	EventSubscriptionCancelScheduled:        true,
 	EventSubscriptionCancelCleared:          true,
-	EventSubscriptionCollectionPaused:       true,
-	EventSubscriptionCollectionResumed:      true,
 	EventSubscriptionThresholdCrossed:       true,
 	EventCustomerEmailBounced:               true,
 	EventCustomerEmailComplained:            true,

@@ -56,15 +56,15 @@ func TestE2E_DunningPolicy_PutCreatesThenReplaces(t *testing.T) {
 	call, _ := policyFlow(t, "Dunning Policy Put Co")
 
 	created := call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"enabled": true, "retry_days": []int{2, 3}, "final_subscription_action": "pause", "final_invoice_action": "none",
+		"enabled": true, "retry_days": []int{2, 3}, "final_subscription_action": "none", "final_invoice_action": "none",
 	}}).want(t, 200, "create the policy").body
 	if _, ok := created["id"]; ok {
 		t.Errorf("answer carries id %v; the policy is found by its account and mode", created["id"])
 	}
 	got := call("GET", "/v1/dunning/policy", flowReq{}).want(t, 200, "get the created policy").body
 	if got["enabled"] != true || fmt.Sprint(got["retry_days"]) != "[2 3]" ||
-		got["final_subscription_action"] != "pause" || got["final_invoice_action"] != "none" {
-		t.Fatalf("created policy = %v, want enabled, [2 3], pause, none", got)
+		got["final_subscription_action"] != "none" || got["final_invoice_action"] != "none" {
+		t.Fatalf("created policy = %v, want enabled, [2 3], none, none", got)
 	}
 
 	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
@@ -121,6 +121,24 @@ func TestE2E_DunningPolicy_PutRefusesABadBody(t *testing.T) {
 	call("GET", "/v1/dunning/policy", flowReq{}).want(t, 404, "no policy after the refused bodies")
 }
 
+// TestE2E_DunningPolicy_PutRefusesPause: the final subscription action is
+// none or cancel. A body with all four settings and "pause" is refused with
+// 422 naming final_subscription_action and the values it takes, and nothing
+// is written.
+func TestE2E_DunningPolicy_PutRefusesPause(t *testing.T) {
+	call, _ := policyFlow(t, "Dunning Policy Pause Co")
+	res := call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
+		"enabled": true, "retry_days": []int{3}, "final_subscription_action": "pause", "final_invoice_action": "none",
+	}}).want(t, 422, "put a pause policy")
+	if code, param := res.errCode(), flowStr(res.body, "error", "param"); code != "validation_error" || param != "final_subscription_action" {
+		t.Errorf("code %q param %q, want validation_error naming final_subscription_action", code, param)
+	}
+	if got, want := res.errMessage(), "must be one of: none, cancel"; got != want {
+		t.Errorf("message %q, want %q", got, want)
+	}
+	call("GET", "/v1/dunning/policy", flowReq{}).want(t, 404, "no policy after the refused body")
+}
+
 // TestE2E_DunningPolicy_ModesHoldSeparatePolicies: test mode and live mode
 // each have their own policy. A PUT in one mode leaves the other as it was.
 func TestE2E_DunningPolicy_ModesHoldSeparatePolicies(t *testing.T) {
@@ -131,7 +149,7 @@ func TestE2E_DunningPolicy_ModesHoldSeparatePolicies(t *testing.T) {
 	call("PUT", "/v1/dunning/policy", test).want(t, 200, "put in test mode")
 	call("GET", "/v1/dunning/policy", flowReq{bearer: live.bearer}).want(t, 404, "live mode has none after a test-mode put")
 
-	live.body = map[string]any{"final_subscription_action": "pause", "final_invoice_action": "none", "enabled": true, "retry_days": []int{7, 7}}
+	live.body = map[string]any{"final_subscription_action": "cancel", "final_invoice_action": "none", "enabled": true, "retry_days": []int{7, 7}}
 	call("PUT", "/v1/dunning/policy", live).want(t, 200, "put in live mode")
 	if got := call("GET", "/v1/dunning/policy", flowReq{bearer: test.bearer}).want(t, 200, "get in test mode").body; fmt.Sprint(got["retry_days"]) != "[2]" {
 		t.Errorf("test-mode retry_days = %v after a live-mode put, want [2]", got["retry_days"])

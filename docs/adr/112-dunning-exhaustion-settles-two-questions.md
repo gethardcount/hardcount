@@ -1,6 +1,6 @@
 # ADR-112: Dunning exhaustion settles two questions, not one
 
-**Status:** Accepted (2026-08-05; amended 2026-10-08, 2026-10-19, 2026-10-22, 2026-10-30, 2026-11-09, 2026-11-10 and 2026-11-23)
+**Status:** Accepted (2026-08-05; amended 2026-10-08, 2026-10-19, 2026-10-22, 2026-10-30, 2026-11-09, 2026-11-10, 2026-11-23 and 2026-11-29)
 **Amends:** [ADR-036](036-dunning-campaigns-model.md) (dunning campaigns —
 `final_action` and its 2026-05-16 four-value enum)
 **Relates to:** [ADR-110](110-written-off-invoices-close-self-service-payment.md)
@@ -639,3 +639,12 @@ with the record.
 Pinned by `TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns`
 (both paths) and `TestExhaust_FinalActionsDatedWhenTheyRun`, on real
 Postgres.
+
+## Amendment 2026-11-29 — no pause
+
+Pausing collection is removed, and the `pause` value with it:
+`final_subscription_action` is `none` or `cancel`. When the retries run
+out, the run cancels the subscription or leaves it as it is; the invoice
+question is unchanged. The `(pause, none)` default above no longer applies:
+`PUT /v1/dunning/policy` requires both settings. Migration 00257 turns each
+stored `pause` into `none`.

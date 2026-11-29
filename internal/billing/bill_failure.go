@@ -340,8 +340,8 @@ func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string
 // clean attempt is judged at now less grace, so a period left inside its
 // grace is not a failure. Grace 0 is the operator's close: retry-billing, and
 // the pre-close of an immediate cancel and of every other subscription write
-// (subscription.Service.closeEndedPeriods). Dunning's final pause and cancel
-// pass INVOICE_GRACE_PERIOD (ADR-120 amendment 2026-10-22): a catch-up over
+// (subscription.Service.closeEndedPeriods). Dunning's final cancel passes
+// INVOICE_GRACE_PERIOD (ADR-120 amendment 2026-10-22): a catch-up over
 // several ended periods closes those past their grace and leaves the newest.
 func (e *Engine) BillDue(ctx context.Context, tenantID, subscriptionID string, grace time.Duration) (int, error) {
 	logArgs := []any{"run", "operator_retry"}

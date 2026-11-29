@@ -93,22 +93,17 @@ type PendingCreditDraw struct {
 	PeriodStart   time.Time
 	PeriodEnd     time.Time
 	Timezone      string
-	// CollectionPaused: its subscription's collection is paused, so no
-	// collection pass draws the credit until it resumes.
-	CollectionPaused bool
 }
 
 // CreditDrawPendingInvoiceSQL selects the oldest invoice that holds case (ii)
 // of CreditDrawOwedSQL for the grant row aliased g, as the columns of
-// PendingCreditDraw in order: its number, status, billing period, time zone,
-// and whether its subscription's collection is paused at `at` (an SQL
-// expression for the instant). No row when none is pending. A grant with no
-// expiry is live for every invoice. Commit relief refuses while there is one:
-// a closed period's usage is no longer unbilled, but the credit its invoice
-// will draw is still in the balance.
-func CreditDrawPendingInvoiceSQL(g, at string) string {
-	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone,
-			NOT ` + NotPausedForCollectionSQL("i", at) + `
+// PendingCreditDraw in order: its number, status, billing period and time
+// zone. No row when none is pending. A grant with no expiry is live for
+// every invoice. Commit relief refuses while there is one: a closed period's
+// usage is no longer unbilled, but the credit its invoice will draw is still
+// in the balance.
+func CreditDrawPendingInvoiceSQL(g string) string {
+	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone
 		FROM invoices i
 		WHERE ` + creditDrawPendingWhereSQL(g, "") + `
 		ORDER BY i.created_at, i.id

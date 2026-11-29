@@ -61,7 +61,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	itemID := flowStr(flowList(sub, "items")[0], "id")
 	// A dunning policy, so finalizing an invoice with no card opens a run.
 	call("PUT", "/v1/dunning/policy", map[string]any{
-		"final_subscription_action": "pause", "final_invoice_action": "none",
+		"final_subscription_action": "cancel", "final_invoice_action": "none",
 		"enabled": true, "retry_days": []int{3, 3},
 	}).want(t, 200, "create dunning policy")
 	dunnedID := flowStr(call("POST", "/v1/invoices", map[string]any{
@@ -217,6 +217,20 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			name:   "subscription add item",
 			method: "POST", path: "/v1/subscriptions/" + subID + "/items",
 			body:       map[string]any{"plan_id": planID, "quantity": 1},
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		// Every finalized invoice is collected: nothing replaces pausing or
+		// resuming a subscription's collection. The kept call reads the
+		// subscription.
+		{
+			name:   "subscription pause collection",
+			method: "PUT", path: "/v1/subscriptions/" + subID + "/pause-collection",
+			body:       map[string]any{"behavior": "keep_as_draft"},
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		{
+			name:   "subscription resume collection",
+			method: "DELETE", path: "/v1/subscriptions/" + subID + "/pause-collection",
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
 	}

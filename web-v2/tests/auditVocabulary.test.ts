@@ -39,7 +39,7 @@ function entry(over: Partial<AuditEntry> = {}): AuditEntry {
 // internal/audit/logintx_integration_test.go.
 const EMITTED_ACTIONS = [
   // domain.AuditAction* constants
-  'create', 'update', 'delete', 'cancel', 'pause', 'resume',
+  'create', 'update', 'delete', 'cancel',
   'finalize', 'void', 'revoke', 'grant', 'refund', 'collect', 'send',
   'retry_tax', 'rotate', 'run',
   // credit ledger + credit notes

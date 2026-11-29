@@ -174,7 +174,7 @@ function actionVariant(action: string): 'default' | 'secondary' | 'destructive' 
   if (HIGH_SEVERITY.has(action)) return 'danger'
   if (MEDIUM_SEVERITY.has(action)) return 'warning'
   // Green for positive actions
-  if (['create', 'activate', 'resume', 'grant', 'resolve'].includes(action)) return 'success'
+  if (['create', 'activate', 'grant', 'resolve'].includes(action)) return 'success'
   // Blue for updates/changes
   if (['update', 'finalize', 'run', 'credit_note.issued'].includes(action)) return 'info'
   return 'secondary'

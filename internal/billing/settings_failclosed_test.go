@@ -184,6 +184,7 @@ func onCreateFixture(settings SettingsReader) (*Engine, domain.Subscription, *mo
 		ID: "sub_x", TenantID: "t1", CustomerID: "c1",
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeAnniversary,
+		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv", Quantity: 1}},
@@ -195,7 +196,7 @@ func TestBillOnCreateTx_EverySettingsReadFailsClosed(t *testing.T) {
 	failEachSettingsRead(t, func(s *flakySettings, taxCalcs *recordingTaxCalcs) (int, error) {
 		engine, sub, invoices := onCreateFixture(s)
 		engine.SetTaxCalculationStore(taxCalcs)
-		_, _, err := engine.BillOnCreateTx(context.Background(), nil, sub, *sub.CurrentBillingPeriodStart)
+		_, _, err := engine.BillOnCreateTx(context.Background(), nil, sub)
 		return len(invoices.invoices), err
 	})
 }
@@ -205,7 +206,7 @@ func TestBillOnCreateTx_HonorsDueOnReceipt(t *testing.T) {
 	ts.NetPaymentTerms = 0
 	engine, sub, _ := onCreateFixture(&flakySettings{ts: ts})
 
-	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub, *sub.CurrentBillingPeriodStart)
+	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
 	if err != nil || !ok {
 		t.Fatalf("BillOnCreateTx: ok=%v err=%v", ok, err)
 	}

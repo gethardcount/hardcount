@@ -63,7 +63,7 @@ export function timeAgo(iso: string, now: EffectiveNow): string {
 }
 
 // timeUntil is timeAgo's future-tense twin for timestamps that are
-// EXPECTED to be ahead of now (retry schedules, resumes). Rendering a
+// EXPECTED to be ahead of now (retry schedules). Rendering a
 // future instant through timeAgo clamps to "just now" — a failed
 // webhook delivery with next_retry_at 4h out read "next retry just
 // now" for the whole 4 hours. Past inputs (dispatcher lag) collapse

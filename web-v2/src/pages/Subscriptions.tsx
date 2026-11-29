@@ -10,7 +10,7 @@ import { useSortable, type SortDir } from '@/hooks/useSortable'
 import { useUrlState } from '@/hooks/useUrlState'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
-import { collectionPausedFlag, subscriptionStatus } from '@/lib/statusLabels'
+import { subscriptionStatus } from '@/lib/statusLabels'
 import { SUBSCRIPTION_TABS, subscriptionTabEmptyTitle, subscriptionTabParams } from '@/lib/subscriptionListFilters'
 import { StatusBadge } from '@/components/StatusBadge'
 import { InitialsAvatar } from '@/components/InitialsAvatar'
@@ -43,7 +43,6 @@ import { Plus, Search, Download, ArrowUpDown, ArrowUp, ArrowDown, Repeat } from 
 import { EmptyState } from '@/components/EmptyState'
 import { formatCivilDate } from '@/lib/dates'
 import { nextBillCell, periodLabels } from '@/lib/subscriptionPeriod'
-import { useNowResolver } from '@/hooks/useNow'
 
 const PAGE_SIZE = 25
 
@@ -94,8 +93,8 @@ export default function SubscriptionsPage() {
     const params = new URLSearchParams()
     params.set('limit', String(PAGE_SIZE))
     params.set('offset', String((page - 1) * PAGE_SIZE))
-    // Paused collection and failing billing are their own server filters,
-    // not statuses (lib/subscriptionListFilters).
+    // Failing billing is its own server filter, not a status
+    // (lib/subscriptionListFilters).
     for (const [k, v] of Object.entries(subscriptionTabParams(filterStatus))) params.set(k, v)
     if (debouncedSearch) params.set('search', debouncedSearch)
     if (sortKey) params.set('sort', sortKey)
@@ -126,9 +125,6 @@ export default function SubscriptionsPage() {
     queryKey: ['plans-ref'],
     queryFn: () => api.listPlans(),
   })
-
-  // Each row's "now", for a timed collection pause.
-  const resolveNow = useNowResolver()
 
   const subs = subsData?.data ?? []
   const total = subsData?.total ?? 0
@@ -341,10 +337,6 @@ export default function SubscriptionsPage() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <StatusBadge status={subscriptionStatus(sub)} />
-                          {(() => {
-                            const paused = collectionPausedFlag(sub, resolveNow(sub))
-                            return paused && <StatusBadge status={paused} />
-                          })()}
                           {sub.billing_failure && (
                             <Badge variant="destructive">
                               {sub.billing_failure.parked ? 'Billing stopped' : 'Billing failing'}

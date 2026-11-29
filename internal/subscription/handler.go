@@ -129,8 +129,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/cancel", h.cancel)
 	r.Post("/{id}/schedule-cancel", h.scheduleCancel)
 	r.Delete("/{id}/scheduled-cancel", h.clearScheduledCancel)
-	r.Put("/{id}/pause-collection", h.pauseCollection)
-	r.Delete("/{id}/pause-collection", h.resumeCollection)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
 	// Billing thresholds — early-invoice (billing threshold) config. PUT writes the full
@@ -197,25 +195,13 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		respond.ValidationField(w, r, "billing", `billing must be "failing" when set`)
 		return
 	}
-	// ?collection=paused lists live subscriptions whose collection is
-	// paused. Same closed-set rule as ?billing=.
-	collection := r.URL.Query().Get("collection")
-	if collection != "" && collection != ListCollectionPaused {
-		respond.ValidationField(w, r, "collection", `collection must be "paused" when set`)
-		return
-	}
-	// ?status= is a closed set too: an unknown value matched no row and
-	// read as "none of those". The Paused tab sent status=paused and was
-	// always empty (sweep E6).
+	// ?status= is a closed set too: an unknown value would match no row and
+	// read as "none of those".
 	status := r.URL.Query().Get("status")
 	switch domain.SubscriptionStatus(status) {
 	case "", domain.SubscriptionActive, domain.SubscriptionCanceled:
 	default:
-		msg := "status must be one of active, canceled"
-		if status == "paused" {
-			msg += `; paused collection is not a status, use collection=paused`
-		}
-		respond.ValidationField(w, r, "status", msg)
+		respond.ValidationField(w, r, "status", "status must be one of active, canceled")
 		return
 	}
 
@@ -232,7 +218,6 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		PlanID:     r.URL.Query().Get("plan_id"),
 		Status:     status,
 		Billing:    billing,
-		Collection: collection,
 		Search:     strings.TrimSpace(r.URL.Query().Get("search")),
 		Limit:      page.Limit,
 		Offset:     page.Offset,
@@ -340,34 +325,6 @@ func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// pauseCollection sets the Stripe-parity collection pause: billing goes on,
-// and each period's invoice is kept as a draft, so it is not finalized,
-// charged or dunned. It is the only pause: there is no POST /pause and no
-// paused subscription status. Body must include behavior; v1 only accepts
-// "keep_as_draft". resumes_at is optional — once it passes, the billing
-// scheduler's resume sweep lifts the pause, dated at resumes_at. A period that ended before resumes_at closes first, as a
-// draft.
-func (h *Handler) pauseCollection(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var input PauseCollectionInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	sub, err := h.svc.PauseCollection(r.Context(), tenantID, id, input)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	// subscription.collection_paused (triggered_by operator) is queued in
-	// the pause's transaction (PostgresStore.SetPauseCollection).
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
 // retryBilling is the operator's retry for a subscription whose billing is
 // failing or parked (ADR-119). It clears the saved failure (with its audit row,
 // in one transaction) and bills the subscription now.
@@ -396,42 +353,6 @@ func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
 		"invoices_generated": res.InvoicesGenerated,
 		"still_due":          res.StillDue,
 	})
-}
-
-// resumeCollection clears the collection-pause state. The store queues
-// subscription.collection_resumed in the resume's transaction. Idempotent:
-// with no active pause it answers 200 with the unchanged subscription, and
-// nothing is queued or audited for the operator. A pause that had already
-// lifted is resumed by the store, which queues the event with that pause's
-// own trigger. Returns 404 only when the subscription itself doesn't exist.
-func (h *Handler) resumeCollection(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	sub, resumed, err := h.svc.ResumeCollection(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-	if !resumed {
-		// Collection was not paused: nothing resumed, nothing queued.
-		audit.MarkSkip(r.Context())
-		h.respondSub(w, r, http.StatusOK, sub)
-		return
-	}
-
-	// Audit write now lives in Service.ResumeCollection so any future
-	// non-handler caller also produces an entry. The service stamps
-	// triggered_by="operator" because today's only caller is this
-	// handler; engine's cycle-scan auto-resume writes its own audit row
-	// with triggered_by="schedule" directly via Engine.SetAuditLogger.
-	// subscription.collection_resumed (triggered_by operator) is queued in
-	// the resume's transaction (PostgresStore.ClearPauseCollection).
-
-	h.respondSub(w, r, http.StatusOK, sub)
 }
 
 // setBillingThresholds writes the early-invoice (billing threshold) config onto a
@@ -690,8 +611,8 @@ func planIDsFromItems(items []domain.SubscriptionItem) []string {
 // a chronological feed of everything that happened to a subscription so
 // a CS rep responding to "why was my sub cancelled?" lands on the right
 // page with the right story already written. We source it from the
-// audit_log — every lifecycle mutation (create/pause/resume/cancel,
-// plan changes) is already captured there with the
+// audit_log — every lifecycle mutation (create, cancel, plan changes) is
+// already captured there with the
 // actor, timestamp, and a metadata blob. No new instrumentation needed,
 // and no RLS gap since audit.Logger.Query already runs under the
 // tenant-scoped tx.
@@ -716,7 +637,7 @@ type TimelineEvent struct {
 	// "Plan: … → …", "After next cycle close", etc.
 	Detail string `json:"detail,omitempty"`
 	// DetailTimestamp ships the RFC3339 timestamp that the detail
-	// prefix refers to (e.g. "Auto-resumes" → resumes_at). When set,
+	// prefix refers to (e.g. "On" → the cancel's date). When set,
 	// the frontend formats it in tenant TZ via formatDateTime so the
 	// sub-line stays consistent with the main row timestamp. Pre-fix
 	// the backend formatted the timestamp inline in UTC, producing

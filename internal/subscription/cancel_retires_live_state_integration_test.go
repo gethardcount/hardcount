@@ -18,12 +18,10 @@ import (
 // change on its items: both say what a live subscription does next. Every
 // cancel writer used to leave them, so the API and the dashboard showed a
 // scheduled cancel (with Undo) or a coming plan change on a canceled
-// subscription. The collection pause stays: it still holds the
-// subscription's unpaid invoices until an operator resumes collection.
+// subscription.
 
 // liveStateRig is one tenant with two plans, for subscriptions that carry a
-// cancel schedule, a keep_as_draft pause with resumes_at, and a pending plan
-// change on their item.
+// cancel schedule and a pending plan change on their item.
 type liveStateRig struct {
 	t        *testing.T
 	ctx      context.Context
@@ -50,8 +48,8 @@ func newLiveStateRig(t *testing.T, name string) *liveStateRig {
 	}
 }
 
-// seed creates an active subscription with a pause and a pending plan change.
-// The caller schedules its cancel.
+// seed creates an active subscription with a pending plan change. The caller
+// schedules its cancel.
 func (r *liveStateRig) seed(code string) domain.Subscription {
 	r.t.Helper()
 	start := r.now.Add(-24 * time.Hour)
@@ -66,20 +64,14 @@ func (r *liveStateRig) seed(code string) domain.Subscription {
 	if err != nil {
 		r.t.Fatalf("create %s: %v", code, err)
 	}
-	resumes := r.now.Add(10 * 24 * time.Hour)
-	if _, err := r.store.SetPauseCollection(r.ctx, r.tenantID, sub.ID, domain.PauseCollection{
-		Behavior: domain.PauseCollectionKeepAsDraft, ResumesAt: &resumes,
-	}, nil); err != nil {
-		r.t.Fatalf("pause %s: %v", code, err)
-	}
 	if _, err := schedulePending(r.ctx, r.store, r.tenantID, sub.Items[0].ID, r.planB.ID, end); err != nil {
 		r.t.Fatalf("pending plan %s: %v", code, err)
 	}
 	if sub, err = r.store.Get(r.ctx, r.tenantID, sub.ID); err != nil {
 		r.t.Fatalf("re-read %s: %v", code, err)
 	}
-	if sub.PauseCollection == nil || sub.Items[0].PendingPlanID != r.planB.ID {
-		r.t.Fatalf("seed %s: pause=%v pending=%q, want both set", code, sub.PauseCollection, sub.Items[0].PendingPlanID)
+	if sub.Items[0].PendingPlanID != r.planB.ID {
+		r.t.Fatalf("seed %s: pending=%q, want %q", code, sub.Items[0].PendingPlanID, r.planB.ID)
 	}
 	return sub
 }
@@ -104,7 +96,7 @@ func (r *liveStateRig) intervals(subID string) int {
 }
 
 // requireRetired fails unless sub (the returned and the stored row) is
-// canceled with no schedule and no pending plan change, and keeps its pause.
+// canceled with no schedule and no pending plan change.
 func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 	r.t.Helper()
 	if sub.Status != domain.SubscriptionCanceled {
@@ -112,9 +104,6 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 	}
 	if sub.CancelAtPeriodEnd {
 		r.t.Errorf("%s: cancel schedule left on a canceled subscription: cancel_at_period_end=%v", label, sub.CancelAtPeriodEnd)
-	}
-	if sub.PauseCollection == nil {
-		r.t.Errorf("%s: the cancel cleared the pause: it still holds the subscription's unpaid invoices", label)
 	}
 	if len(sub.Items) == 0 {
 		r.t.Fatalf("%s: no items", label)
@@ -127,15 +116,13 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 }
 
 // TestCancelWriters_RetireLiveOnlyState runs each cancel writer on a
-// subscription with a cancel schedule, a pause and a pending plan change.
-// Each must hand back, and store, a row with no schedule and no
-// pending plan change but with its pause, without opening a billing interval
-// (clearing the pending columns is no plan or quantity change). A writer
-// that runs billFn must give it the row with its pause: the final invoice is
-// decided against the pause in force at the cancel instant. Each writer
-// queues one subscription.canceled whose subscription is the stored row
-// (ADR-131): queued before the retire, it would still show the pending plan
-// change, and on the operator cancel the schedule.
+// subscription with a cancel schedule and a pending plan change. Each must
+// hand back, and store, a row with no schedule and no pending plan change,
+// without opening a billing interval (clearing the pending columns is no
+// plan or quantity change). Each writer queues one subscription.canceled
+// whose subscription is the stored row (ADR-131): queued before the retire,
+// it would still show the pending plan change, and on the operator cancel
+// the schedule.
 //
 // Mutation: drop retireLiveOnlyStateTx from any one writer and its case
 // fails; drop its items UPDATE and every case fails; queue the event before
@@ -146,26 +133,18 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 
 	type writer struct {
 		name   string
-		cancel func(t *testing.T, sub domain.Subscription) (domain.Subscription, *domain.Subscription)
-	}
-	billSaw := func(saw **domain.Subscription) func(tx *sql.Tx, c domain.Subscription) error {
-		return func(_ *sql.Tx, c domain.Subscription) error {
-			cp := c
-			*saw = &cp
-			return nil
-		}
+		cancel func(t *testing.T, sub domain.Subscription) domain.Subscription
 	}
 	writers := []writer{
-		{"CancelAtomicWithBill", func(t *testing.T, sub domain.Subscription) (domain.Subscription, *domain.Subscription) {
+		{"CancelAtomicWithBill", func(t *testing.T, sub domain.Subscription) domain.Subscription {
 			r.schedule(sub)
-			var saw *domain.Subscription
-			got, err := r.store.CancelAtomicWithBill(r.ctx, r.tenantID, sub.ID, SnapshotOf(sub), r.now, billSaw(&saw))
+			got, err := r.store.CancelAtomicWithBill(r.ctx, r.tenantID, sub.ID, SnapshotOf(sub), r.now, nil)
 			if err != nil {
 				t.Fatalf("cancel: %v", err)
 			}
-			return got, saw
+			return got
 		}},
-		{"FireScheduledCancellationTx", func(t *testing.T, sub domain.Subscription) (domain.Subscription, *domain.Subscription) {
+		{"FireScheduledCancellationTx", func(t *testing.T, sub domain.Subscription) domain.Subscription {
 			r.schedule(sub)
 			var got domain.Subscription
 			if err := r.store.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
@@ -175,7 +154,7 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("fire at period end: %v", err)
 			}
-			return got, nil
+			return got
 		}},
 	}
 	for _, w := range writers {
@@ -183,11 +162,8 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 			sub := r.seed("sub-live-state-" + strings.ToLower(w.name))
 			intervalsBefore := r.intervals(sub.ID)
 
-			got, billInput := w.cancel(t, sub)
+			got := w.cancel(t, sub)
 
-			if billInput != nil && billInput.PauseCollection == nil {
-				t.Error("billFn got the row without its pause: the final invoice must be decided against the pause in force at the cancel instant")
-			}
 			r.requireRetired("returned row", got)
 			stored, err := r.store.Get(r.ctx, r.tenantID, sub.ID)
 			if err != nil {

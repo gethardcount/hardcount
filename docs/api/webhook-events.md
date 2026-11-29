@@ -12,9 +12,7 @@ an example message. How messages are delivered, signed and retried:
   object the API returns for that resource, as it was when Hardcount made
   the event.
 - **"Also in `data`"** lists the other keys an event carries beside the
-  resource. One is sent only when it applies, and its event says when:
-  `resumed_at` on `subscription.collection_resumed`. Every other key is
-  always sent, even when it is empty, such as `applied` on
+  resource. Each is always sent, even when it is empty, such as `applied` on
   `dunning.escalated`.
 - **The examples are the real shape of each message.** Hardcount sends the
   body on one line, with its keys in this order; it is indented here. Tests
@@ -1147,8 +1145,8 @@ A customer's payment method was set up or replaced through Stripe Checkout.
 `current_billing_period_display` (a date range the API writes out when you
 read it). A cancel's time is the subscription's `canceled_at`. A scheduled
 cancel's time is its `cancel_effective_at`, the end of the current period.
-These fields and `pause_collection` are left out when they are not set. The example
-subscription has no cancel or pause, so its examples do not show them.
+These fields are left out when they are not set. The example subscription
+has no cancel, so its examples do not show them.
 
 ### `subscription.created`
 
@@ -1368,137 +1366,6 @@ could not bill also sends it, and is refused with `unbilled_period`.
     }
   },
   "event_type": "subscription.cancel_cleared",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `subscription.collection_paused`
-
-Collection was paused: invoices stay drafts. The subscription's
-`pause_collection` says how and until when. `triggered_by` is `operator` or
-`dunning` (payment retries ran out and your policy pauses).
-
-Dunning never resumes collection itself: the pause lasts until that invoice
-is paid (`subscription.collection_resumed` with `triggered_by: payment`) or
-you resume it. On a canceled subscription, paying the invoice does not lift
-the pause; resume it yourself.
-
-**Also in `data`:** `triggered_by`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
-      "billing_time": "calendar",
-      "cancel_at_period_end": false,
-      "code": "acme-pro",
-      "created_at": "2026-09-01T12:00:00Z",
-      "current_billing_period_end": "2026-11-01T12:00:00Z",
-      "current_billing_period_start": "2026-10-01T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "display_name": "Acme Pro",
-      "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "quantity": 3,
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
-      "next_billing_at": "2026-11-01T12:00:00Z",
-      "started_at": "2026-09-01T12:00:00Z",
-      "status": "active",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    },
-    "triggered_by": "operator"
-  },
-  "event_type": "subscription.collection_paused",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `subscription.collection_resumed`
-
-Collection resumed; a resume call on a subscription that is not paused sends
-nothing. `triggered_by` is `operator`, `schedule` (its resume date came) or
-`payment` (a payment ended a pause that dunning set).
-
-- A payment lifts the pause when it is recorded. This event follows on the
-  next scheduled billing run, once any period that ended under the pause
-  has closed (Hardcount built its invoice and started the next period).
-- A `schedule` or `payment` resume carries `resumed_at`. An `operator`
-  resume has no `resumed_at`.
-- A pause can end before Hardcount clears it: its resume date comes, or
-  its invoice is paid. If a new pause or a resume call arrives in that gap,
-  Hardcount still sends one event for the ended pause, with that pause's
-  own trigger (`schedule` or `payment`). The resume call then sends no
-  event with `triggered_by: operator`.
-
-**Also in `data`:** `triggered_by`, `resumed_at`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "resumed_at": "2026-10-01T12:00:00Z",
-    "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
-      "billing_time": "calendar",
-      "cancel_at_period_end": false,
-      "code": "acme-pro",
-      "created_at": "2026-09-01T12:00:00Z",
-      "current_billing_period_end": "2026-11-01T12:00:00Z",
-      "current_billing_period_start": "2026-10-01T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "display_name": "Acme Pro",
-      "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "quantity": 3,
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
-      "next_billing_at": "2026-11-01T12:00:00Z",
-      "started_at": "2026-09-01T12:00:00Z",
-      "status": "active",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    },
-    "triggered_by": "schedule"
-  },
-  "event_type": "subscription.collection_resumed",
   "id": "hc_whevt_golden"
 }
 ```

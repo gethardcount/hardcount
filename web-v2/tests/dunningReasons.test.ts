@@ -12,8 +12,8 @@ test('start causes', () => {
 
 test('joined escalation outcomes', () => {
   assert.equal(
-    dunningReasonLabel('subscription_paused+invoice_marked_uncollectible'),
-    'Subscription paused · Invoice written off',
+    dunningReasonLabel('subscription_canceled+invoice_marked_uncollectible'),
+    'Subscription canceled · Invoice written off',
   )
 })
 

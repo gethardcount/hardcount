@@ -73,10 +73,9 @@ customer:
   the retry before it. Every new account starts with `retry_days`
   `[3, 4, 7]`: retries on day 3, 7 and 14 after the failed charge.
 - **What to do when the retries run out:** two separate choices. For the
-  subscription: pause collection, cancel it, or do nothing. For the
-  invoice: write it off, or leave it open. A new account's policy does
-  nothing to either: the subscription keeps billing and the invoice stays
-  open.
+  subscription: cancel it, or do nothing. For the invoice: write it off,
+  or leave it open. A new account's policy does nothing to either: the
+  subscription keeps billing and the invoice stays open.
 
 Each retry first uses any credit the customer got since the last try.
 

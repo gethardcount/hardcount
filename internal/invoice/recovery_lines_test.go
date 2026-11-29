@@ -56,8 +56,8 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 	run := domain.InvoiceDunningRun{ID: "hc_dr_1", State: domain.DunningEscalated, Resolution: domain.ResolutionRetriesExhausted}
 
 	// A written-off invoice: one decline, its retry declined
-	// with a mapped code, then retries ran out, which paused collection and
-	// wrote the invoice off.
+	// with a mapped code, then retries ran out, which canceled the
+	// subscription and wrote the invoice off.
 	writtenOff := domain.Invoice{
 		Status: domain.InvoiceUncollectible, PaymentStatus: domain.PaymentFailed, AmountDueCents: 4900, TotalAmountCents: 4900,
 		IssuedAt: &t0, UncollectibleAt: &t2, InvoiceNumber: "HC-000123",
@@ -70,7 +70,7 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 			{ID: "evt_retry", RunID: run.ID, EventType: domain.DunningEventRetryAttempted, AttemptCount: 1, CreatedAt: t1,
 				Reason: "payment failed: Your card has insufficient funds.", Metadata: map[string]any{"payment_intent_id": "pi_r1"}},
 			{ID: "evt_out", RunID: run.ID, EventType: domain.DunningEventEscalated, AttemptCount: 1, CreatedAt: t2,
-				Reason: "subscription_paused+invoice_marked_uncollectible"},
+				Reason: "subscription_canceled+invoice_marked_uncollectible"},
 		},
 		attempts: []domain.InvoiceChargeAttempt{{
 			ID: "att_1", StripePaymentIntentID: "pi_r1", Outcome: domain.ChargeAttemptFailed, Trigger: domain.ChargeTriggerDunningRetry,
@@ -94,7 +94,7 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 		"evt_retry": {"Payment retry 1 failed", "failure", "Card declined: insufficient funds", "Payment reminder email delivered · Automatic", 4900, t1},
 		// Nothing folded: the write-off is named here, where no
 		// "Invoice marked uncollectible" row stands beside it.
-		"evt_out": {"Payment retries ran out", "warning", "Collection paused · Invoice marked uncollectible", "Final notice bounced · Automatic", 0, t2},
+		"evt_out": {"Payment retries ran out", "warning", "Subscription canceled · Invoice marked uncollectible", "Final notice bounced · Automatic", 0, t2},
 	}
 	if len(dunning) != len(want) {
 		t.Fatalf("%d lines, want %d: %v", len(dunning), len(want), dunning)
@@ -118,7 +118,7 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 	for id, il := range onInvoice {
 		dl := dunning[id]
 		if id == "evt_out" {
-			if il.Problem != "Collection paused" {
+			if il.Problem != "Subscription canceled" {
 				t.Errorf("invoice page retries-ran-out problem %q, want the write-off folded", il.Problem)
 			}
 			il.Problem = dl.Problem

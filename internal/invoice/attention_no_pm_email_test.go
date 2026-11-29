@@ -56,11 +56,12 @@ func (readyPMReader) PaymentReadyCustomers(_ context.Context, _ string, ids []st
 
 func finalizedUnpaidNoPM() domain.Invoice {
 	return domain.Invoice{
-		ID:            "inv_1",
-		TenantID:      "t1",
-		CustomerID:    "cus_1",
-		Status:        domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentPending,
+		ID:                "inv_1",
+		TenantID:          "t1",
+		CustomerID:        "cus_1",
+		Status:            domain.InvoiceFinalized,
+		PaymentStatus:     domain.PaymentPending,
+		AutoChargePending: true,
 	}
 }
 
@@ -226,48 +227,5 @@ func assertNoEmailVariant(t *testing.T, att *domain.Attention) {
 		if a.Code == domain.AttentionActionSendReminder {
 			t.Errorf("no-email variant must NOT offer a resend that can't send, got %+v", att.Actions)
 		}
-	}
-}
-
-// TestAttachAttention_NoPaymentMethod_ReadsPauseForCardlessInvoices pins the
-// service half of the paused branch: the pause state used to be read only for
-// queued invoices with a card, so a card-less invoice on a paused
-// subscription promised "charged automatically once the customer adds a card"
-// although the sweep that charges on attach skips paused subscriptions.
-func TestAttachAttention_NoPaymentMethod_ReadsPauseForCardlessInvoices(t *testing.T) {
-	ctx := postgres.WithLivemode(context.Background(), false)
-	inv := finalizedUnpaidNoPM()
-	inv.SubscriptionID = "sub_1"
-	inv.AutoChargePending = false // not queued: the old guard skipped the read
-
-	for _, paused := range []bool{true, false} {
-		pauses := &stubPauseReader{paused: paused}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
-		svc.SetCustomerReader(&spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}})
-		svc.SetSubscriptionPauseReader(pauses)
-		svc.SetStripeChecker(&countingStripe{})
-
-		att := svc.attachAttention(ctx, inv).Attention
-		if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
-			t.Fatalf("paused=%v: want no_payment_method, got %+v", paused, att)
-		}
-		if pauses.calls != 1 {
-			t.Errorf("paused=%v: pause state read %d times, want 1", paused, pauses.calls)
-		}
-		pausedLine := strings.HasPrefix(att.Message, "Collection is paused on the subscription")
-		if pausedLine != paused {
-			t.Errorf("paused=%v: message = %q", paused, att.Message)
-		}
-	}
-
-	// A card on file and nothing queued never reaches either branch that
-	// reads the pause, so it must not pay for the read.
-	pauses := &stubPauseReader{paused: true}
-	svc := NewService(newMemStore(), nil, newMemNumberer())
-	svc.SetPaymentMethodReader(readyPMReader{})
-	svc.SetSubscriptionPauseReader(pauses)
-	_ = svc.attachAttention(ctx, inv)
-	if pauses.calls != 0 {
-		t.Errorf("has-card, unqueued invoice read the pause state %d times, want 0", pauses.calls)
 	}
 }

@@ -461,6 +461,114 @@ Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every credit note it reads: the migration drops
 `issue_pending`, which it reads.
 
+### Migration 00257: paused collection is removed
+
+The release with migration `00257_remove_pause_collection` removes pausing
+collection on a subscription. Every invoice Hardcount makes is finalized and
+charged when it is made, unless its tax is still being worked out. When a
+payment retry policy runs out of retries, it cancels the subscription or
+does nothing to it. The migration does four things:
+
+- It takes every invoice a pause in force holds out of the queue for the
+  automatic charge: one that is finalized and owed, on a subscription whose
+  collection is paused with no end date or an end date still to come. The
+  upgrade charges none of these invoices. Each one waits for you, shown as
+  awaiting payment: "This invoice hasn't been charged yet; use Charge now,
+  or email the customer a payment link." A card the customer adds later
+  does not charge it either.
+- It changes a retry policy whose final subscription action is `pause` to
+  `none`.
+- It deletes a webhook endpoint that listened only to
+  `subscription.collection_paused` or `subscription.collection_resumed`, and
+  removes those two events from every other endpoint's event list.
+- It drops the pause from every subscription. No webhook is sent and no
+  audit log entry is written.
+
+Before you upgrade, on the release you run now, decide what each paused
+subscription should do:
+
+1. List them in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one
+   VM), each with the invoices its pause holds and its drafts. The
+   dashboard's Subscriptions page shows the same subscriptions on its
+   **Collection paused** tab, one account and mode at a time.
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.code, s.status,
+          s.next_billing_at, s.pause_collection_resumes_at, i.id AS invoice_id, i.invoice_number,
+          CASE WHEN i.status = 'draft' THEN 'draft' ELSE 'held' END AS kind,
+          i.tax_status, i.amount_due_cents, i.currency
+   FROM subscriptions s
+   LEFT JOIN invoices i ON i.subscription_id = s.id
+     AND (i.status = 'draft'
+          OR (i.status = 'finalized' AND i.payment_status = 'pending' AND i.auto_charge_pending))
+   WHERE s.pause_collection_behavior IS NOT NULL
+     AND (s.pause_collection_resumes_at IS NULL OR s.pause_collection_resumes_at > now())
+   ORDER BY s.tenant_id, s.id, i.created_at;
+   ```
+
+   **You see:** one row for each held invoice or draft of a paused
+   subscription, one row with no invoice for a paused subscription that has
+   neither, or `(0 rows)`.
+2. Cancel each subscription that must not bill again: **Cancel**, then
+   **Immediately**, on the subscription's page, or
+   `POST /v1/subscriptions/{id}/cancel` with an API key of its account and
+   mode. From its next period, a subscription that was paused is invoiced
+   and charged like any other. One whose spend is already over its
+   threshold, or crosses it before then, is invoiced and charged at the
+   first billing run after the upgrade.
+
+   **You see:** the subscription's status is `canceled`.
+3. Run step 1's query again: a cancel writes a final invoice, and under a
+   pause that invoice is a draft. Void each draft whose `tax_status` is
+   `pending` and that must not be charged: **Void** on the invoice's page, or
+   `POST /v1/invoices/{id}/void`. After the upgrade, such a draft is
+   finalized and charged as soon as its tax is worked out. Any other draft
+   stays a draft until you finalize or void it.
+4. Wait until no active subscription in step 1's list has a
+   `next_billing_at` in the past. Such a subscription has a period that
+   ended while paused and is not billed yet. The previous version bills it
+   as a draft at its next billing run, within about an hour of the period's
+   end plus the invoice grace (`INVOICE_GRACE_PERIOD`). Billed by the new
+   version, that invoice is finalized and charged.
+5. Take the backup (step 2 of [Before you upgrade](#before-you-upgrade)) and
+   upgrade as the rest of this page says.
+
+After the upgrade, deal with each held invoice (`kind` `held` in step 1):
+**Charge now** on its page (`POST /v1/invoices/{id}/collect`) to charge the
+saved card, or void it or write it off (**Mark uncollectible**) if it must
+not be charged. A payment recorded outside Hardcount still marks it paid. A
+payment retry run already open on a held invoice keeps its schedule, as it
+did while collection was paused. While a held invoice waits, the customer's
+credit is not kept for it: credit that has expired, or expires before you
+charge the invoice, does not pay it. To pay a held invoice from credit that
+was live when it was issued, use **Charge now** on it before you upgrade; it
+works while collection is paused.
+
+What else changes:
+
+- **A policy whose final action was `pause`** now does nothing to the
+  subscription when retries run out. To cancel the subscription instead,
+  set its final subscription action to `cancel` on the Payment retries
+  page's Policy tab, or with `PUT /v1/dunning/policy`.
+- **What an API client loses:** `PUT` and
+  `DELETE /v1/subscriptions/{id}/pause-collection` (now `404`);
+  `pause_collection` on a subscription and in its webhook payloads; the
+  list filter `?collection=paused` (now `422`, `param` naming it); the
+  `subscription.collection_paused` and `subscription.collection_resumed`
+  events; the `pause` final subscription action (now `422`); the invoice
+  attention reason `collection_paused` (code `payment.collection_paused`).
+- In a subscription's activity, a pause or a resume from an earlier
+  release keeps its line, "Collection paused" or "Collection resumed",
+  without its details. A payment recovery that paused collection keeps
+  "Collection paused" in its line.
+
+Run one version at a time for this upgrade. A copy of the previous version
+that keeps running fails on every subscription it reads: the migration drops
+`pause_collection_behavior`, `pause_collection_resumes_at` and
+`pause_collection_invoice_id`, which it reads.
+
 ### Payment methods saved with no card details
 
 Releases before this one stored every payment method Stripe saved as a

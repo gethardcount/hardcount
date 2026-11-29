@@ -260,9 +260,8 @@ and no usage reported):
   Pause the customer's key and let reporting catch up before you refund.
 - **While an invoice is waiting to use the credit,** such as the invoice of
   a period that has just closed, the refund answers `409` and names it. Try
-  again after the next collection pass. A draft not yet finalized, or an
-  invoice whose collection is paused, waits on you: finalize or void the
-  draft, or resume collection or void the invoice.
+  again after the next collection pass. A draft not yet finalized waits on
+  you: finalize or void it.
 - **How much:** `retire_all` takes all the unused credit, but no more than
   the payment has left once money went back another way: a refund made in
   Stripe, or a dispute the customer's bank won. `retire_cents` takes part of

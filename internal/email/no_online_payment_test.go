@@ -136,7 +136,6 @@ func TestEscalation_NoOnlinePaymentOffersViewNotPay(t *testing.T) {
 	for _, o := range []domain.DunningEscalationOutcome{
 		{},
 		{SubscriptionCanceled: true},
-		{SubscriptionPaused: true},
 	} {
 		_, rawHTML, ctaURL, ctaLabel := renderDunningEscalationHTML("Ada", "INV-0042", o, hosted, false)
 		text := dunningEscalationTextBody("Ada", "INV-0042", o, hosted, false)

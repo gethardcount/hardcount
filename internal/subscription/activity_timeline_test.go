@@ -164,9 +164,9 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	// The audit query returns newest first; build it that way.
 	entries := []domain.AuditEntry{
 		{Action: domain.AuditActionUpdate, CreatedAt: wall.Add(840 * time.Millisecond),
-			Metadata: map[string]any{"action": "collection_resumed"}},
+			Metadata: map[string]any{"action": domain.SubAuditCancelCleared}},
 		{Action: domain.AuditActionUpdate, CreatedAt: wall.Add(804 * time.Millisecond),
-			Metadata: map[string]any{"action": "collection_paused"}},
+			Metadata: map[string]any{"action": domain.SubAuditCancelScheduled}},
 		{Action: "subscription.activated", CreatedAt: wall.Add(-10 * time.Second).Add(100 * time.Millisecond)},
 		{Action: "subscription.created", CreatedAt: wall.Add(-10 * time.Second)},
 		// Written in one transaction: an equal created_at.
@@ -196,7 +196,7 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	}
 	want := []string{
 		"subscription.item_added", "subscription.item_removed", "subscription.created",
-		"subscription.activated", "update Collection paused", "update Collection resumed",
+		"subscription.activated", "update Cancellation scheduled", "update Scheduled cancellation cleared",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("events %q, want %d", got, len(want))

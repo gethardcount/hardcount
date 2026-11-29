@@ -44,8 +44,6 @@ const (
 const (
 	SubAuditCancelScheduled           = "cancel_scheduled"
 	SubAuditCancelCleared             = "cancel_cleared"
-	SubAuditCollectionPaused          = "collection_paused"
-	SubAuditCollectionResumed         = "collection_resumed"
 	SubAuditBillingRetried            = "billing_retried"
 	SubAuditThresholdsSet             = "billing_thresholds_set"
 	SubAuditThresholdsCleared         = "billing_thresholds_cleared"

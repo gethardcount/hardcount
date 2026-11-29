@@ -216,13 +216,6 @@ func serve() {
 	scheduler.SetTaxRetrier(server.InvoiceSvc)
 	// Make the tax reversal an issued credit note still owes.
 	scheduler.SetCreditNoteTaxReversalRetrier(server.CreditNoteSvc)
-	// Pause resume on the real clock: clear pause_collection on subscriptions
-	// whose resumes_at has passed. It runs after the billing run, and it skips
-	// a subscription that still owes a period close before resumes_at, so the
-	// period close reads the pause as it stood at the period's end. Without
-	// this step, a paused subscription whose next_billing_at is in the future
-	// stays paused indefinitely.
-	scheduler.SetPauseResumer(server.SubscriptionSvc)
 	scheduler.SetPaymentReconciler(server.PaymentReconciler)
 	scheduler.SetGate(gate)
 

@@ -2,7 +2,6 @@
 // written-off notice that depend on real state. Plain data in, plain data
 // out, so the unit tests can check every branch without rendering.
 
-import { formatDate } from '@/lib/api'
 import type { SubscriptionStatus } from '@/lib/gen/schemas/subscriptionStatus'
 
 // The page shows at most one notice above the invoice (the most urgent one).
@@ -27,13 +26,8 @@ export function pickInvoiceNotice(invoice: { status: string; attention?: unknown
 }
 
 // The written-off notice's subscription line. Writing an invoice off does not
-// stop its subscription (ADR-112), and dunning's default final step pauses
-// collection, so the page must say which of the three it actually is instead
-// of the old fixed "The subscription remains active".
-export type WrittenOffSubscriptionState = 'billing' | 'paused' | 'ended'
-
+// stop its subscription (ADR-112), so the page says whether it still bills.
 export interface WrittenOffSubscriptionLine {
-  state: WrittenOffSubscriptionState
   text: string
   // Whether the line offers [Open subscription]: only while it still bills,
   // because that is the case where the operator may want to stop it.
@@ -41,17 +35,14 @@ export interface WrittenOffSubscriptionLine {
 }
 
 export function writtenOffSubscriptionLine(
-  subscription: { status: SubscriptionStatus; pause_collection?: unknown | null } | null | undefined,
+  subscription: { status: SubscriptionStatus } | null | undefined,
 ): WrittenOffSubscriptionLine | null {
   // A one-off invoice has no subscription, so there is nothing to say.
   if (!subscription) return null
-  if (subscription.status === 'canceled') {
-    return { state: 'ended', text: 'The subscription is canceled.', openSubscription: false }
+  switch (subscription.status) {
+    case 'canceled': return { text: 'The subscription is canceled.', openSubscription: false }
+    case 'active': return { text: 'The subscription is still billing.', openSubscription: true }
   }
-  if (subscription.pause_collection) {
-    return { state: 'paused', text: 'Collection on the subscription is paused.', openSubscription: false }
-  }
-  return { state: 'billing', text: 'The subscription is still billing.', openSubscription: true }
 }
 
 // The written-off notice's "No card on file" line offers to email the
@@ -112,16 +103,7 @@ export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): st
 //     can be charged, a setup link is refused (409 stripe_not_connected) and
 //     the update-payment page says adding a card isn't available, so the
 //     confirmation promises none of them.
-//   - collectionPaused: collectionPausedNow's answer. true: the invoice's
-//     subscription has collection paused now (pause_collection in force, as
-//     domain.PauseCollection.InForceAt). The finalize still queues the
-//     invoice, but the auto-charge claim skips a paused subscription's
-//     invoices (notPausedForCollection), so nothing is collected until
-//     collection resumes. { until }: a timed pause whose end may already
-//     have passed by the subscription's clock, which is not known yet, so the
-//     line names the stored end and promises neither outcome.
 export function finalizeConfirmLines(o: {
-  collectionPaused: CollectionPause
   stripeConnected: boolean | undefined
   hasCard: boolean | undefined
   hasEmail: boolean
@@ -132,11 +114,7 @@ export function finalizeConfirmLines(o: {
   if (o.taxAtFinalize) lines.push('Tax is worked out now, so the total may change.')
   const collect = "Hardcount then collects payment right away. It uses the customer's credit balance first."
   const canEmail = o.canEmailSetupLinks === true
-  if (o.collectionPaused === true) {
-    lines.push('Collection is paused on this subscription, so nothing is charged now. Hardcount collects payment once collection resumes.')
-  } else if (o.collectionPaused) {
-    lines.push(`Collection is paused on this subscription until ${formatDate(o.collectionPaused.until)}. Once it resumes, Hardcount collects payment.`)
-  } else if (o.stripeConnected === false) {
+  if (o.stripeConnected === false) {
     lines.push(`${collect} Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.`)
   } else if (o.stripeConnected === undefined) {
     lines.push(`${collect} If anything is left to pay, it charges their card on file if they have one and if Stripe is connected.`)
@@ -156,24 +134,6 @@ export function finalizeConfirmLines(o: {
     lines.push(`${collect} If anything is left to pay, it charges their card on file if they have one.`)
   }
   return lines
-}
-
-// collectionPausedNow says whether a subscription's collection pause holds
-// collection at nowMs (the subscription's now, hooks/useNow). It is the
-// server's collection rule (notPausedForCollection, InForceAt): a pause with
-// no resumes_at holds, a timed one holds strictly before resumes_at. Unlike
-// collectionPausedFlag it does not look at the subscription's status: the
-// claim skips a paused row's invoices whatever its status. While nowMs is not
-// known (undefined), a pause with no resumes_at still holds, and a timed one
-// answers { until: resumes_at }: it may already have ended by the clock, and
-// the server would then collect at once.
-export type CollectionPause = boolean | { until: string }
-
-export function collectionPausedNow(pause: { resumes_at?: string | null } | null | undefined, nowMs: number | undefined): CollectionPause {
-  if (!pause) return false
-  if (!pause.resumes_at) return true
-  if (nowMs === undefined) return { until: pause.resumes_at }
-  return new Date(pause.resumes_at).getTime() > nowMs
 }
 
 // The record actions name a refund made in Stripe or a lost dispute that the

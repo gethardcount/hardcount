@@ -494,8 +494,8 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		domain.InvoiceDunningEvent{EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, Reason: "succeeded"},
 		dunningContext{email: &reminder, invoicePaid: true}))
 	final := EmailEventRow{EmailType: "dunning_escalation", Status: "dispatched", DeliveryState: "bounced"}
-	for mask := 0; mask < 8; mask++ {
-		o := domain.DunningEscalationOutcome{SubscriptionPaused: mask&1 != 0, SubscriptionCanceled: mask&2 != 0, InvoiceWrittenOff: mask&4 != 0}
+	for mask := 0; mask < 4; mask++ {
+		o := domain.DunningEscalationOutcome{SubscriptionCanceled: mask&1 != 0, InvoiceWrittenOff: mask&2 != 0}
 		reason := o.Reason()
 		name := reason
 		if name == "" {
@@ -596,10 +596,10 @@ func TestActivityLines_NoFallback(t *testing.T) {
 		}
 	}
 	// Every outcome token the escalation writer can store has words.
-	for mask := 0; mask < 8; mask++ {
-		o := domain.DunningEscalationOutcome{SubscriptionPaused: mask&1 != 0, SubscriptionCanceled: mask&2 != 0, InvoiceWrittenOff: mask&4 != 0}
+	for mask := 0; mask < 4; mask++ {
+		o := domain.DunningEscalationOutcome{SubscriptionCanceled: mask&1 != 0, InvoiceWrittenOff: mask&2 != 0}
 		for tok := range escalationTokens(o.Reason()) {
-			if tok != tokenSubscriptionPaused && tok != tokenSubscriptionCanceled && tok != tokenInvoiceWrittenOff {
+			if tok != tokenSubscriptionCanceled && tok != tokenInvoiceWrittenOff {
 				t.Errorf("escalation writes outcome token %q, which escalationProblem has no words for", tok)
 			}
 		}

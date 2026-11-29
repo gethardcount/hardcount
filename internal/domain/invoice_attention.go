@@ -87,23 +87,14 @@ const (
 	// scheduled state.
 	AttentionReasonPaymentScheduled AttentionReason = "payment_scheduled"
 
-	// AttentionReasonCollectionPaused: the invoice is queued for
-	// auto-charge but its subscription has pause_collection set, so the
-	// sweeps deliberately skip it. Distinct from payment_scheduled
-	// because the auto-charge is not scheduled. Reached when a subscription
-	// is paused AFTER its invoice was queued, which is what dunning's
-	// `pause` final action does to every invoice already in flight, and when
-	// an operator finalizes a paused subscription's draft. A
-	// dunning run already open on the invoice keeps retrying it through
-	// the pause, and the message then says so.
-	AttentionReasonCollectionPaused AttentionReason = "collection_paused"
-
 	// AttentionReasonAwaitingPayment: invoice is finalized and unpaid but
-	// not queued for collection (auto_charge_pending=false). Since
-	// ADR-116 every finalize queues the invoice in the same write, so this
-	// is reached only by rows written before that change. Operator can
-	// trigger a charge or send a reminder. Kept in the enum: the reason
-	// codes are a public contract.
+	// not queued for collection (auto_charge_pending=false), so the
+	// auto-charge sweep, its claim and the charge when a card is added all
+	// skip it. Every finalize queues the invoice in the same write
+	// (ADR-116), so only an invoice taken out of the queue reaches this:
+	// one written before that change, or one migration 00257 took out
+	// because collection was paused on its subscription. The operator
+	// triggers the charge (Charge now) or sends a reminder.
 	AttentionReasonAwaitingPayment AttentionReason = "awaiting_payment"
 
 	// AttentionReasonNoPaymentMethod: invoice is finalized and unpaid,
@@ -124,13 +115,9 @@ const (
 	// AttentionReasonDunningExhausted: invoice is finalized and unpaid,
 	// the customer STILL has no payment method, and its dunning run has
 	// escalated — automatic recovery ended without collecting, and the
-	// policy's final action fired (default: collection paused on the
-	// subscription). Distinct from no_payment_method because the
-	// reassuring "recovery is running" framing is no longer true: the
-	// operator must know the engine has escalated. Charge-on-attach
-	// works only while collection is not paused: the pending-charge
-	// sweep skips paused subscriptions (NotPausedForCollectionSQL), so after
-	// the default pause action collection must be resumed too. Chargebee/Stripe
+	// policy's final action fired. Distinct from no_payment_method because
+	// the reassuring "recovery is running" framing is no longer true: the
+	// operator must know the engine has escalated. Chargebee/Stripe
 	// parity: the end-of-dunning terminal is an explicit, visible state.
 	AttentionReasonDunningExhausted AttentionReason = "dunning_exhausted"
 

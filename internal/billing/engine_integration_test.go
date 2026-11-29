@@ -65,10 +65,6 @@ func (a *subStoreAdapter) FireScheduledCancellationTx(ctx context.Context, tx *s
 	return a.store.FireScheduledCancellationTx(ctx, tx, tenantID, id, expected, at)
 }
 
-func (a *subStoreAdapter) ClearPauseCollection(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	return a.store.ClearPauseCollection(ctx, tenantID, id, nil)
-}
-
 func (a *subStoreAdapter) ListWithThresholds(ctx context.Context, livemode bool, afterID string, limit int) ([]domain.Subscription, error) {
 	return a.store.ListWithThresholds(ctx, livemode, afterID, limit)
 }

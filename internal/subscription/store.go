@@ -16,34 +16,6 @@ type SubPlanCurrency struct {
 	Currency string
 }
 
-// DunningPauseOutcome is what SetDunningPause did.
-type DunningPauseOutcome int
-
-const (
-	// DunningPauseWritten: this call paused collection.
-	DunningPauseWritten DunningPauseOutcome = iota + 1
-	// DunningPauseAlreadyHeld: a pause was already in force (the
-	// operator's, this run's earlier attempt, or another invoice's
-	// dunning), and was left as it is.
-	DunningPauseAlreadyHeld
-	// DunningPauseInvoiceSettled: the invoice was no longer owed, so
-	// nothing was paused.
-	DunningPauseInvoiceSettled
-)
-
-// ErrNotPaused is returned by ClearPauseCollection when the row exists but
-// carries no pause, and by ResumeLiftedPause when the row no longer holds
-// the pause the resumer listed — the clear changed nothing, so nothing that
-// announces a resume may fire. Sentinel, not a DomainError: the operator
-// path treats it as an idempotent no-op, the schedule paths skip the row.
-var ErrNotPaused = errors.New("subscription: collection is not paused")
-
-// ErrPauseLifted is returned by ClearPauseCollection, after its commit,
-// when the pause had already lifted: the store resumed it with its own
-// trigger (payment or schedule) and announced that resume. The operator
-// resumed nothing, so the operator's resume announces nothing.
-var ErrPauseLifted = errors.New("subscription: the pause had already lifted")
-
 // ErrNoScheduledCancel is returned by ClearScheduledCancellation when the row
 // exists but has no cancel scheduled: the clear changed nothing, so
 // subscription.cancel_cleared must not be sent.
@@ -171,8 +143,7 @@ type Store interface {
 	// Every cancel writer (this and the period close's
 	// FireScheduledCancellationTx) stores and returns the canceled row
 	// with no cancel schedule and no pending plan change on its items
-	// (retireLiveOnlyStateTx). The collection pause stays: it still holds the
-	// subscription's unpaid invoices.
+	// (retireLiveOnlyStateTx).
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListItemIntervals reads the subscription's full billing-interval
@@ -191,45 +162,6 @@ type Store interface {
 	// it returns ErrNoScheduledCancel and is not written.
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
-	// SetPauseCollection writes the (behavior, resumes_at) pair onto the row.
-	// The hard pause (Service.Pause/PauseAtomic) was removed in PR-8 /
-	// migration 0090, and no status 'paused' remains: pause_collection keeps
-	// the cycle running but neuters the financial side; the row's status
-	// field is not touched. Permitted on any status but canceled. Service
-	// layer enforces behavior whitelist.
-	//
-	// A lifted pause still on the row (its resumes_at has passed) is
-	// resumed first, in the same transaction, with its own trigger: this
-	// method, SetDunningPause, ClearPauseCollection and ResumeLiftedPause
-	// all go through one clear (PostgresStore.clearLiftedPauseTx), which
-	// runs onResume for the "Collection resumed" audit row and queues
-	// subscription.collection_resumed.
-	SetPauseCollection(ctx context.Context, tenantID, id string, pc domain.PauseCollection, onResume ResumeAudit) (domain.Subscription, error)
-
-	// SetDunningPause is dunning's pause final action for the unpaid invoice
-	// invoiceID (see PostgresStore.SetDunningPause). It pauses only while
-	// that invoice is still owed, and never overrides a pause in force.
-	// inTx, when set, runs in the pause's transaction only when it pauses
-	// (DunningPauseWritten); its error rolls the pause back. A lifted pause
-	// is resumed first, as in SetPauseCollection.
-	SetDunningPause(ctx context.Context, tenantID, subID, invoiceID string, inTx func(tx *sql.Tx, sub domain.Subscription) error, onResume ResumeAudit) (domain.Subscription, DunningPauseOutcome, error)
-
-	// ClearPauseCollection is the operator's resume. It changes the row only
-	// if a pause is set and returns ErrNotPaused otherwise (ErrNotFound if
-	// the row does not exist). A lifted pause is resumed with its own
-	// trigger, as in SetPauseCollection, and the call returns ErrPauseLifted.
-	// The operator's resume is announced only on success — two clearers of
-	// the same pause used to each fire the event (HA-readiness hazard 5).
-	ClearPauseCollection(ctx context.Context, tenantID, id string, onResume ResumeAudit) (domain.Subscription, error)
-
-	// ResumeLiftedPause is the scheduled resumers' clear of the lifted pause
-	// on listed, the row as their list read it. It is a compare-and-set on
-	// that pause (PostgresStore.clearLiftedPauseTx): when another writer
-	// resumed or replaced it after the list, it returns ErrNotPaused and
-	// writes nothing. On success the audit row (onResume) and
-	// subscription.collection_resumed commit with the clear.
-	ResumeLiftedPause(ctx context.Context, tenantID string, listed domain.Subscription, onResume ResumeAudit) (domain.Subscription, error)
-
 	// SetBillingThresholds writes the (amount_gte, item_thresholds) pair onto
 	// the row in one transaction. Replaces the full item_thresholds
 	// set — the per-item rows for any item not in the new slice are deleted.
@@ -244,13 +176,6 @@ type Store interface {
 	// — clearing on a sub that has no threshold returns the unchanged
 	// subscription.
 	ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error)
-
-	// ListExpiredPauseCollections returns subs whose
-	// pause_collection_resumes_at has passed. The scheduler tick walks
-	// these and clears the pause + writes audit (triggered_by=schedule).
-	// Skips a sub that still owes a close before resumes_at (see
-	// resumeNotWaitingOnCloseSQL).
-	ListExpiredPauseCollections(ctx context.Context, before time.Time, limit int) ([]domain.Subscription, error)
 
 	// ---- Subscription items ----
 	//
@@ -322,10 +247,6 @@ type MeterConflict struct {
 // ?billing= query parameter on GET /v1/subscriptions.
 const ListBillingFailing = "failing"
 
-// ListCollectionPaused is the one value of ListFilter.Collection and of the
-// ?collection= query parameter on GET /v1/subscriptions.
-const ListCollectionPaused = "paused"
-
 type ListFilter struct {
 	TenantID   string
 	CustomerID string
@@ -335,13 +256,6 @@ type ListFilter struct {
 	// record, retrying or parked (ADR-119). Empty = no filter. The handler
 	// rejects any other value.
 	Billing string
-	// Collection "paused" keeps only live (active) subscriptions
-	// whose pause_collection is in force now (set, by an operator or by
-	// dunning, and its resumes_at, if any, not yet reached). Paused
-	// collection is not a status: the subscription stays active and keeps
-	// billing into drafts. Empty = no filter. The handler rejects any other
-	// value.
-	Collection string
 	// Search filters by display_name OR code, case-insensitive
 	// substring (ILIKE, metacharacters escaped). Empty = no filter.
 	// Backs the dashboard list search box and the command palette.

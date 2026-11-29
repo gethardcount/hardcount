@@ -66,33 +66,16 @@ type PaymentRetrier interface {
 	RetryPayment(ctx context.Context, tenantID, invoiceID, stripeCustomerID string) error
 }
 
-// SubscriptionPauser pauses collection on a subscription when dunning
-// exhausts retries with final_subscription_action='pause' (ADR-112 —
-// semantics changed to match Stripe's `pause_collection.behavior=
-// keep_as_draft`: cycle continues, drafts pile up, no charging /
-// dunning until resumed). Pre-amendment this called PauseAtomic
-// (hard pause, no further cycles); that was non-Stripe and silently
-// skipped invoice generation for the affected periods.
-//
-// invoiceID is the run's unpaid invoice. The pause is dunning's and records
-// it: paying that invoice lifts the pause (ADR-036 amendment 2026-10-22). applied reports whether collection is paused on return: an
-// operator's pause already in force counts and is left as it is; an
-// invoice paid before the pause landed does not, and nothing is paused.
-type SubscriptionPauser interface {
-	PauseCollection(ctx context.Context, tenantID, subID, invoiceID string) (applied bool, err error)
-}
-
 // SubscriptionCanceler cancels a subscription when dunning exhausts
 // retries with final_subscription_action='cancel'.
 type SubscriptionCanceler interface {
 	Cancel(ctx context.Context, tenantID, id string) error
 }
 
-// SubscriptionActionNotYet is what a SubscriptionPauser or SubscriptionCanceler
-// returns when the action would close a billing period still inside its
-// invoice grace (ADR-120 amendment 2026-10-22). Nothing was changed. The
-// final actions run again at Until, when the grace has passed; it is a wait,
-// not a failure.
+// SubscriptionActionNotYet is what a SubscriptionCanceler returns when the
+// cancel would close a billing period still inside its invoice grace (ADR-120
+// amendment 2026-10-22). Nothing was changed. The final actions run again at
+// Until, when the grace has passed; it is a wait, not a failure.
 type SubscriptionActionNotYet struct {
 	Until time.Time
 }
@@ -113,7 +96,9 @@ type InvoiceUncollectibleMarker interface {
 	MarkUncollectible(ctx context.Context, tenantID, invoiceID string, then func(tx *sql.Tx) error) error
 }
 
-// InvoiceGetter gets invoice details for finding the subscription.
+// InvoiceGetter reads the run's invoice: the paid re-checks before a retry
+// and before the final actions, and the subscription the final action acts
+// on.
 type InvoiceGetter interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 }
@@ -130,21 +115,20 @@ type ChargeHoldClaimer interface {
 
 // SubscriptionStateReader answers "is there anything left to do to this
 // subscription" before exhaustRun fires a terminal action: IsCanceled, since
-// `canceled` is the state in which BOTH movers refuse.
+// `canceled` is the state in which the cancel refuses.
 //
 // It exists because ADR-112 made exhaustion fire TWO actions that can fail
-// independently, and a failed exhaustion is re-attempted 24h later. Both
-// subscription movers refuse when the sub is already terminal — the
-// cancel's compare-and-set (CancelAtomicWithBill) matches only an active
-// row, and SetPauseCollection rejects canceled outright — so
-// without a skip-if-done read, a
+// independently, and a failed exhaustion is re-attempted 24h later. The
+// cancel refuses when the sub is already terminal — its compare-and-set
+// (CancelAtomicWithBill) matches only an active row — so without a
+// skip-if-done read, a
 // re-attempt after a partial failure would fail forever on the half that
 // already succeeded and never reach the half that did not. Same reason the
 // invoice half checks status==uncollectible first: MarkUncollectible
 // returns "invoice is already uncollectible" rather than a no-op.
 //
 // Deliberately a state READ rather than error-string matching on the
-// movers (no heuristic proxies) and rather than a new applied-actions
+// cancel (no heuristic proxies) and rather than a new applied-actions
 // column on dunning_runs (one source of truth — if an operator canceled
 // the sub by hand mid-run, skipping is the correct behaviour, and only the
 // entity knows that).
@@ -193,7 +177,6 @@ type EmailNotifier interface {
 type Service struct {
 	store            Store
 	retrier          PaymentRetrier
-	subPauser        SubscriptionPauser
 	subCanceler      SubscriptionCanceler
 	subState         SubscriptionStateReader
 	invoiceUncollect InvoiceUncollectibleMarker
@@ -232,10 +215,10 @@ func (s *Service) SetRetrier(retrier PaymentRetrier) {
 	s.retrier = retrier
 }
 
-// SetSubscriptionPauser configures the pause-collection terminal action
-// (Stripe-aligned keep_as_draft, not hard pause).
-func (s *Service) SetSubscriptionPauser(pauser SubscriptionPauser, invoices InvoiceGetter) {
-	s.subPauser = pauser
+// SetInvoiceGetter wires the invoice read (see InvoiceGetter). The producer
+// always wires it; unwired (narrow tests), the paid re-checks are skipped and
+// the subscription action has no subscription to act on.
+func (s *Service) SetInvoiceGetter(invoices InvoiceGetter) {
 	s.invoiceGet = invoices
 }
 
@@ -520,8 +503,8 @@ func (s *Service) processRun(ctx context.Context, tenantID string, run domain.In
 	// (a credit-cover sweep MarkPaids the invoice without resolving its run, or
 	// any settle path the prompt-resolve doesn't instrument). Resolve the run in
 	// place instead of retrying. CRITICALLY placed BEFORE the max-retries →
-	// exhaustRun branch below: exhaustRun's terminal action can pause-collection
-	// or CANCEL THE SUBSCRIPTION with no paid-check, so a max-retries run on a
+	// exhaustRun branch below: exhaustRun's terminal action can CANCEL THE
+	// SUBSCRIPTION with no paid-check, so a max-retries run on a
 	// now-paid invoice would otherwise cancel a paying customer's subscription.
 	// Gate on terminal STATUS (not amount_due<=0, which a mid-tax-retry draft can
 	// momentarily show). On a fetch error, fall through to the normal path (which
@@ -710,8 +693,8 @@ func (s *Service) processRun(ctx context.Context, tenantID string, run domain.In
 	// Below Stripe's minimum charge: Stripe refused the amount, not the card,
 	// so no retry, card or final action can collect it. The charge path left
 	// the invoice open for the operator; recovery ends here, at this retry's
-	// instant, with no warning email and no final action (which by default
-	// pauses the subscription). The attempt stays counted: Stripe was asked.
+	// instant, with no warning email and no final action. The attempt stays
+	// counted: Stripe was asked.
 	if errors.Is(retryErr, domain.ErrBelowMinimumCharge) {
 		slog.Info("dunning ended — Stripe refused the amount as below its minimum charge",
 			"run_id", run.ID, "invoice_id", run.InvoiceID, "attempt", run.AttemptCount)
@@ -1064,8 +1047,8 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	if now.IsZero() {
 		now = s.clock.Now(ctx)
 	}
-	// The final actions below (the subscription's pause or cancel, the
-	// write-off) run on ctx, so they are dated when this runs. Only the
+	// The final actions below (the subscription's cancel, the write-off) run
+	// on ctx, so they are dated when this runs. Only the
 	// escalation's record takes stampAt: after an interrupted escalation it
 	// keeps the final retry's instant, and the actions take the re-drive's.
 
@@ -1167,9 +1150,9 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	// subscription, one on the unpaid invoice. Either can fail on its own,
 	// and a failed exhaustion is re-attempted 24h later — so each is skipped
 	// when its target state already holds. Without that, a re-attempt would
-	// die forever on the half that already succeeded (both subscription
-	// movers refuse a terminal sub; MarkUncollectible returns "invoice is
-	// already uncollectible") and never reach the half that did not.
+	// die forever on the half that already succeeded (the cancel refuses a
+	// terminal sub; MarkUncollectible returns "invoice is already
+	// uncollectible") and never reach the half that did not.
 	//
 	// The run's terminal state is assigned AFTER both, so a swallowed mover
 	// failure leaves the run requeryable (state=active) instead of a clean
@@ -1215,9 +1198,6 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	// and it matches Stripe's causality (there the subscription setting is
 	// what marks the invoice uncollectible).
 	//
-	// invoiceSettled: the pause found the invoice no longer owed, so a
-	// payment (or a void) committed after the late re-check above.
-	invoiceSettled := false
 	// waitUntil: the subscription action would close a period still inside
 	// its invoice grace, so the whole exhaustion waits until then.
 	var waitUntil time.Time
@@ -1226,20 +1206,13 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 			slog.Warn("dunning subscription action skipped — no invoice reader wired, so no subscription to act on",
 				"run_id", run.ID, "invoice_id", run.InvoiceID)
 		} else {
-			subApplied, subFailed, subSettled, subWait := s.applySubscriptionAction(
-				ctx, tenantID, policy.FinalSubscriptionAction, inv.SubscriptionID, run.InvoiceID)
+			canceled, subFailed, subWait := s.applySubscriptionAction(
+				ctx, tenantID, policy.FinalSubscriptionAction, inv.SubscriptionID)
 			if subFailed {
 				actionFailed = true
 			}
-			invoiceSettled = subSettled
 			waitUntil = subWait
-			switch {
-			case !subApplied:
-			case policy.FinalSubscriptionAction == domain.SubActionPause:
-				outcome.SubscriptionPaused = true
-			case policy.FinalSubscriptionAction == domain.SubActionCancel:
-				outcome.SubscriptionCanceled = true
-			}
+			outcome.SubscriptionCanceled = canceled
 		}
 	}
 
@@ -1260,26 +1233,6 @@ func (s *Service) exhaustRun(ctx context.Context, tenantID string, run domain.In
 	// can still settle the invoice in the wait.
 	if !waitUntil.IsZero() {
 		return s.waitForInvoiceGrace(ctx, tenantID, run, policy, waitUntil)
-	}
-
-	// The pause found the invoice settled after the late re-check: close the
-	// run from the invoice as it is now, as that re-check would have, rather
-	// than escalate over a paid invoice or leave it action_failed for a day.
-	if invoiceSettled {
-		fresh, err := s.invoiceGet.Get(ctx, tenantID, run.InvoiceID)
-		switch {
-		case err != nil:
-			slog.Warn("failed to re-read the invoice the dunning pause found settled", "invoice_id", run.InvoiceID, "error", err)
-			actionFailed = true
-		case fresh.Status == domain.InvoicePaid || fresh.PaymentStatus == domain.PaymentSucceeded:
-			_, rerr := s.resolveListedRun(ctx, tenantID, run, domain.ResolutionPaymentRecovered, "payment_recovered", nil)
-			return rerr
-		case fresh.Status == domain.InvoiceVoided:
-			_, rerr := s.resolveListedRun(ctx, tenantID, run, domain.ResolutionInvoiceVoided, "invoice_voided", nil)
-			return rerr
-		default: // settled, but neither paid nor voided
-			actionFailed = true
-		}
 	}
 
 	// INVOICE second, and ONLY if the subscription half is settled. Writing
@@ -1489,99 +1442,63 @@ func logExhausted(ctx context.Context, run domain.InvoiceDunningRun, policy doma
 // the escalation copy is a function of the OUTCOME, not of the policy.
 type appliedActions = domain.DunningEscalationOutcome
 
-// applySubscriptionAction moves the subscription to the policy's terminal
-// state, reporting whether that state now holds, whether the attempt
-// errored, whether the pause found the invoice no longer owed (paid after
-// the late re-check), and, when the action waits for the invoice grace, the
+// applySubscriptionAction runs the policy's final subscription action,
+// reporting whether the subscription is canceled after it, whether the
+// attempt errored, and, when the cancel waits for the invoice grace, the
 // instant the grace ends (waitUntil, zero otherwise; see
 // SubscriptionActionNotYet). See SubscriptionStateReader for why the
-// skip-if-done read exists rather than tolerating the movers'
-// already-terminal errors.
-func (s *Service) applySubscriptionAction(ctx context.Context, tenantID string, action domain.DunningSubscriptionAction, subID, invoiceID string) (applied, failed, invoiceSettled bool, waitUntil time.Time) {
+// skip-if-done read exists rather than tolerating the cancel's
+// already-terminal error.
+func (s *Service) applySubscriptionAction(ctx context.Context, tenantID string, action domain.DunningSubscriptionAction, subID string) (canceled, failed bool, waitUntil time.Time) {
 	if action == domain.SubActionNone {
-		return false, false, false, time.Time{}
+		return false, false, time.Time{}
 	}
-	if subID == "" {
-		// One-off invoice — no subscription exists to act on. Not a
-		// failure; there is simply nothing to do, and the escalation email
-		// must not claim otherwise.
-		return false, false, false, time.Time{}
-	}
-
-	if s.subState != nil {
-		canceled, err := s.subState.IsCanceled(ctx, tenantID, subID)
-		if err != nil {
-			slog.Warn("failed to read subscription state for dunning terminal action",
-				"subscription_id", subID, "error", err)
-			return false, true, false, time.Time{}
-		}
-		if canceled {
-			// Already canceled — by this run's earlier attempt,
-			// by another flow, or by an operator. A `cancel` request is
-			// satisfied by that (whoever did it, the end state holds). A
-			// `pause` request is NOT: a terminated subscription has no
-			// collection left to pause, so nothing applied and the email
-			// stays silent about it.
-			return action == domain.SubActionCancel, false, false, time.Time{}
-		}
-	}
-
-	switch action {
-	case domain.SubActionPause:
-		if s.subPauser == nil {
-			// Wiring gap (the producer always wires it). Logged rather than
-			// failed: failing would re-queue every run in such a deployment
-			// forever, and the email correctly claims nothing.
-			slog.Warn("dunning pause action skipped — no subscription pauser wired",
-				"subscription_id", subID)
-			return false, false, false, time.Time{}
-		}
-		paused, err := s.subPauser.PauseCollection(ctx, tenantID, subID, invoiceID)
-		if until, ok := graceWaitUntil(err); ok {
-			return false, false, false, until
-		}
-		if err != nil {
-			slog.Warn("failed to pause collection after dunning exhausted",
-				"subscription_id", subID, "error", err)
-			return false, true, false, time.Time{}
-		}
-		if !paused {
-			// The invoice was paid after the late paid re-check and before
-			// the pause could land: nothing is paused, and exhaustRun closes
-			// the run from the invoice instead of escalating it.
-			slog.Info("dunning pause skipped: the invoice was paid first",
-				"subscription_id", subID, "invoice_id", invoiceID)
-			return false, false, true, time.Time{}
-		}
-		slog.Info("collection paused by dunning", "subscription_id", subID)
-		return true, false, false, time.Time{}
-
-	case domain.SubActionCancel:
-		if s.subCanceler == nil {
-			slog.Warn("dunning cancel action skipped — no subscription canceler wired",
-				"subscription_id", subID)
-			return false, false, false, time.Time{}
-		}
-		err := s.subCanceler.Cancel(ctx, tenantID, subID)
-		if until, ok := graceWaitUntil(err); ok {
-			return false, false, false, until
-		}
-		if err != nil {
-			slog.Warn("failed to cancel subscription after dunning exhausted",
-				"subscription_id", subID, "error", err)
-			return false, true, false, time.Time{}
-		}
-		slog.Info("subscription canceled by dunning", "subscription_id", subID)
-		return true, false, false, time.Time{}
-
-	default:
+	if action != domain.SubActionCancel {
 		// Unreachable while the CHECK constraint holds. Loud rather than
 		// silently no-op: a value the code does not understand must not
 		// read as "the operator asked for nothing".
 		slog.Error("unknown dunning final_subscription_action — no action taken",
 			"action", action, "subscription_id", subID)
-		return false, false, false, time.Time{}
+		return false, false, time.Time{}
 	}
+	if subID == "" {
+		// One-off invoice — no subscription exists to act on. Not a
+		// failure; there is simply nothing to do, and the escalation email
+		// must not claim otherwise.
+		return false, false, time.Time{}
+	}
+
+	if s.subState != nil {
+		already, err := s.subState.IsCanceled(ctx, tenantID, subID)
+		if err != nil {
+			slog.Warn("failed to read subscription state for dunning terminal action",
+				"subscription_id", subID, "error", err)
+			return false, true, time.Time{}
+		}
+		if already {
+			// Already canceled — by this run's earlier attempt, by another
+			// flow, or by an operator. The request is satisfied by that
+			// (whoever did it, the end state holds).
+			return true, false, time.Time{}
+		}
+	}
+
+	if s.subCanceler == nil {
+		slog.Warn("dunning cancel action skipped — no subscription canceler wired",
+			"subscription_id", subID)
+		return false, false, time.Time{}
+	}
+	err := s.subCanceler.Cancel(ctx, tenantID, subID)
+	if until, ok := graceWaitUntil(err); ok {
+		return false, false, until
+	}
+	if err != nil {
+		slog.Warn("failed to cancel subscription after dunning exhausted",
+			"subscription_id", subID, "error", err)
+		return false, true, time.Time{}
+	}
+	slog.Info("subscription canceled by dunning", "subscription_id", subID)
+	return true, false, time.Time{}
 }
 
 // graceWaitUntil reports whether err is a SubscriptionActionNotYet, and the
@@ -1902,10 +1819,10 @@ func (s *Service) PutPolicy(ctx context.Context, tenantID string, policy domain.
 // payment (or the collection that found no card): Stripe's recommended two-week window, and its limit of three
 // retries on a custom schedule. When retries run out it changes nothing:
 // the subscription keeps billing and the invoice stays open and due
-// (Stripe's "leave the subscription overdue"). A machine should not pause,
-// cancel or write off on an account's behalf before the operator has chosen
-// to. Both final actions are written explicitly, because an empty value
-// normalizes to pause.
+// (Stripe's "leave the subscription overdue"). A machine should not cancel
+// or write off on an account's behalf before the operator has chosen to.
+// Both final actions are written explicitly: an empty
+// final_subscription_action is refused.
 func NewAccountPolicy() domain.DunningPolicy {
 	return domain.DunningPolicy{
 		Enabled:                 true,
@@ -1939,13 +1856,6 @@ func normalizeAndValidatePolicy(policy domain.DunningPolicy) (domain.DunningPoli
 	if err := validateRetryDays(policy.RetryDays); err != nil {
 		return domain.DunningPolicy{}, err
 	}
-	// Default = pause (Stripe-aligned pause_collection.behavior=
-	// keep_as_draft). Without it the engine keeps generating finalized
-	// invoices for a delinquent customer every cycle, stacking failures and
-	// dunning emails.
-	if policy.FinalSubscriptionAction == "" {
-		policy.FinalSubscriptionAction = domain.SubActionPause
-	}
 	// Default = leave the invoice open. Deliberately NOT a write-off, even
 	// though Recurly defaults its equivalent on: writing off asserts bad
 	// debt, and a machine should not make that assertion on a fresh
@@ -1955,7 +1865,7 @@ func normalizeAndValidatePolicy(policy domain.DunningPolicy) (domain.DunningPoli
 	}
 	if !policy.FinalSubscriptionAction.Valid() {
 		return domain.DunningPolicy{}, errs.Invalid("final_subscription_action",
-			"must be one of: none, pause, cancel")
+			"must be one of: none, cancel")
 	}
 	if !policy.FinalInvoiceAction.Valid() {
 		return domain.DunningPolicy{}, errs.Invalid("final_invoice_action",

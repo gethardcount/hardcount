@@ -1069,7 +1069,7 @@ var commitGrantStateSQL = `
 		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
 		       d.*
 		FROM customer_credit_ledger g
-		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g", "$3::timestamptz") + `) d ON true
+		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g") + `) d ON true
 		WHERE g.tenant_id = $1 AND g.id = $2`
 
 // readCommitGrantStateTx runs query, commitGrantStateSQL with or without the
@@ -1079,16 +1079,15 @@ func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, query, tenantID str
 	var (
 		drawNumber, drawStatus, drawTZ sql.NullString
 		drawStart, drawEnd             sql.NullTime
-		drawPaused                     sql.NullBool
 	)
 	if err := tx.QueryRowContext(ctx, query, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
-		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ, &drawPaused); err != nil {
+		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ); err != nil {
 		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)
 	}
 	if drawStatus.Valid { // NULL only when the lateral join found no invoice
 		g.PendingDraw = &domain.PendingCreditDraw{
 			InvoiceNumber: drawNumber.String, Status: domain.InvoiceStatus(drawStatus.String),
-			PeriodStart: drawStart.Time, PeriodEnd: drawEnd.Time, Timezone: drawTZ.String, CollectionPaused: drawPaused.Bool,
+			PeriodStart: drawStart.Time, PeriodEnd: drawEnd.Time, Timezone: drawTZ.String,
 		}
 	}
 	return nil

@@ -33,7 +33,7 @@ func (c *transientCharger) ChargeInvoice(ctx context.Context, tenantID string, i
 
 // leftHarness is one queued invoice of 1000, with 400 of credits to apply and a charger that can be made transient. The store
 // answers that the invoice is claimable, as the real one does for a queued,
-// pending invoice with no hold, no hosted page and no pause.
+// pending invoice with no hold and no hosted page.
 func leftHarness(t *testing.T) (*mockInvoices, *fakeCreditApplier, *transientCharger, *Engine) {
 	t.Helper()
 	inv := &mockInvoices{invoices: []domain.Invoice{pendingInvoice()},
@@ -106,8 +106,8 @@ func warnLogs(t *testing.T) *bytes.Buffer {
 
 // What the run does for a charge that was not made, for each answer the store
 // gives after the charge: it returns none of them, and logs a Warn for each
-// that left a charge to make (nothing to charge, a pause and the hosted page
-// leave it nothing to do); a failed read is an error.
+// that left a charge to make (nothing to charge and the hosted page leave it
+// nothing to do); a failed read is an error.
 func TestCollect_WhatTheOperatorReads(t *testing.T) {
 	keyRefused := &payment.StripeKeyError{Reason: payment.StripeKeyRejected, Message: "Invalid API Key provided"}
 	transient := func(state domain.ChargeClaimState) *answerCharger {
@@ -132,7 +132,6 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 		{"a key refused at the confirm (the invoice unknown, the hold kept)", nil,
 			&answerCharger{err: &payment.StripeKeyError{Reason: payment.StripeKeyRejected, AtConfirm: true}, keepHold: true, state: domain.ChargeHeldByAttempt}, left},
 		{"a transient answer, the invoice settled meanwhile", nil, transient(domain.ChargeNothingToCharge), nothing},
-		{"a transient answer, collection paused meanwhile", nil, transient(domain.ChargeCollectionPaused), nothing},
 		{"a transient answer, the customer on the hosted page", nil, transient(domain.ChargePayingOnHostedPage), nothing},
 		{"a transient answer, the read failing", nil, &answerCharger{err: payment.ErrPaymentTransient, readErr: errors.New("conn reset")}, readFailed},
 	} {
@@ -183,7 +182,6 @@ func TestCollect_RefusedClaimSaysWhatIsLeft(t *testing.T) {
 		{"an earlier attempt has not finished", domain.ChargeHeldByAttempt, nil},
 		{"claimable after all", domain.ChargeClaimable, nil},
 		{"nothing to charge", domain.ChargeNothingToCharge, nil},
-		{"collection paused", domain.ChargeCollectionPaused, nil},
 		{"the customer on the hosted page", domain.ChargePayingOnHostedPage, nil},
 		{"the read failing", 0, errors.New("conn reset")},
 	} {

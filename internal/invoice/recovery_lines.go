@@ -58,7 +58,8 @@ type recoveryRowsInput struct {
 	runs       []dunningRunEvents
 	reminders  map[int]EmailEventRow
 	escalation *EmailEventRow
-	// sub links the subscription an escalation paused or canceled.
+	// sub links the subscription an escalation canceled (or, in an earlier
+	// release, paused).
 	sub *activity.Part
 	// resolvedBy reads who resolved a run; called only for a resolved row
 	// that is shown.
@@ -82,7 +83,7 @@ func recoveryRows(in recoveryRowsInput) []TimelineEvent {
 				// Gated on the invoice's own transition FIELDS — never the
 				// event's reason string, which each resolver spells
 				// differently. A run that closed while its invoice never
-				// transitioned (such as retries_exhausted with a pause) sets
+				// transitioned (such as retries_exhausted with no write-off) sets
 				// none of the fields, so its row stays as the only record.
 				if evt.EventType == domain.DunningEventResolved &&
 					(inv.PaidAt != nil || inv.UncollectibleAt != nil || inv.VoidedAt != nil) {

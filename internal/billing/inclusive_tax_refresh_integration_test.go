@@ -24,66 +24,57 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// A tax-inclusive Stripe Tax account bills a subscription whose collection
-// is paused, so the cycle close leaves the June invoice a draft. Its plan
+// A tax-inclusive Stripe Tax account has a June cycle invoice that is still a
+// draft, taxed, as an earlier release left one while collection was paused
+// on its subscription (inclusiveRefreshRig.closeCycle builds it). Its plan
 // has a $120.00 base fee billed in advance, API calls at 1 cent each, and
 // included calls at no charge. June had 6000 calls and 50 included calls, so
 // the draft charges $180.00 in three lines: the July base fee ($100.00 net
 // + $20.00 VAT), the calls ($50.00 + $10.00) and the included calls ($0).
-// The lines are stored at their net. The fake serves no tax transactions,
-// so the close cannot record the calculation in Stripe's tax reports, as
-// when Stripe fails at that moment. (A draft whose calculation is recorded
-// finalizes without a refresh.)
+// The lines are stored at their net, and the calculation is not recorded in
+// Stripe's tax reports.
 //
-// A day later the Stripe Tax calculation has expired, finalize refuses it,
-// and the operator clicks Retry tax to refresh it. The refresh must tax the
-// $120.00 and $60.00 the customer is charged. It taxed the stored nets
-// instead, carved the VAT out a second time, and the total fell to $150.00.
-//
-// The second refresh follows a rate change to 25%: each line amount is
-// rewritten to its new net, so amount, tax and total still add up.
+// Later the rate is 25% and the Stripe Tax calculation has expired: finalize
+// refuses it, and the operator clicks Retry tax to refresh it. The refresh
+// must tax the $120.00 and $60.00 the customer is charged. It taxed the
+// stored nets instead, carved the VAT out a second time, and the total fell
+// to $150.00. Each line amount is rewritten to its new net, so amount, tax
+// and total still add up, and the tax write finalizes the draft.
 //
 // Mutation: tax the stored lines again (storedTaxBasis returning the lines
-// as stored) and the first refresh asks Stripe to tax 10000 and 5000, and
-// the total falls to 15000. Drop the amount_cents write from UpdateTaxAtomic
-// and the second refresh leaves the base fee at 10000 + 2400 tax ≠ 12000.
+// as stored) and the refresh asks Stripe to tax 10000 and 5000, and the
+// total falls to 15000. Drop the amount_cents write from UpdateTaxAtomic
+// and the refresh leaves the base fee at 10000 + 2400 tax ≠ 12000.
 func TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newInclusiveRefreshRig(t, db, "Inclusive Tax Refresh")
 
-	// 1. The cycle close: a draft, taxed, its lines stored at the net.
+	// 1. The draft: taxed, its lines stored at the net.
 	draft := r.closeCycle(t)
 	if draft.Status != domain.InvoiceDraft || draft.TaxStatus != domain.InvoiceTaxOK || draft.TaxCalculationID == "" {
-		t.Fatalf("after the close: status/tax_status/calc = %s/%s/%q, want draft/ok/a calculation", draft.Status, draft.TaxStatus, draft.TaxCalculationID)
+		t.Fatalf("the draft: status/tax_status/calc = %s/%s/%q, want draft/ok/a calculation", draft.Status, draft.TaxStatus, draft.TaxCalculationID)
 	}
-	at20 := map[string]lineWant{
+	r.assertInvoice(t, draft.ID, domain.InvoiceDraft, 15000, 3000, map[string]lineWant{
 		"base":     {10000, 2000, 12000},
 		"calls":    {5000, 1000, 6000},
 		"included": {0, 0, 0},
-	}
-	r.assertDraft(t, draft.ID, 15000, 3000, at20)
+	})
 
-	// 2. A day later: the calculation has expired and Retry tax refreshes it.
+	// 2. The rate rises to 25%, the calculation expires and Retry tax
+	// refreshes it.
+	r.fake.SetRate(2500)
 	r.refresh(t, draft.ID)
 	if got := r.fake.Requests(); len(got) != 2 || !slices.Equal(sorted(got[1].Amounts), []int64{0, 6000, 12000}) || !got[1].Inclusive {
 		t.Fatalf("calculation requests = %+v, want the refresh to tax the 12000, 6000 and 0 the customer is charged, inclusive", got)
 	}
-	refreshed := r.assertDraft(t, draft.ID, 15000, 3000, at20)
-	if refreshed.TaxCalculationID == draft.TaxCalculationID {
-		t.Errorf("tax_calculation_id = %q after the refresh, want the new calculation", refreshed.TaxCalculationID)
-	}
-
-	// 3. The rate rises to 25% and the new calculation expires too.
-	r.fake.SetRate(2500)
-	r.refresh(t, draft.ID)
-	if got := r.fake.Requests(); len(got) != 3 || !slices.Equal(sorted(got[2].Amounts), []int64{0, 6000, 12000}) {
-		t.Fatalf("calculation requests = %+v, want the second refresh to tax 12000, 6000 and 0 too", got)
-	}
-	r.assertDraft(t, draft.ID, 14400, 3600, map[string]lineWant{
+	refreshed := r.assertInvoice(t, draft.ID, domain.InvoiceFinalized, 14400, 3600, map[string]lineWant{
 		"base":     {9600, 2400, 12000},
 		"calls":    {4800, 1200, 6000},
 		"included": {0, 0, 0},
 	})
+	if refreshed.TaxCalculationID == draft.TaxCalculationID {
+		t.Errorf("tax_calculation_id = %q after the refresh, want the new calculation", refreshed.TaxCalculationID)
+	}
 }
 
 // The same draft as v0.9.2 left it after two refreshes, the second at 25%
@@ -93,7 +84,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal(t *testing.T) {
 // not 120.00 and 60.00. The second refresh also stored a discount of 25.00,
 // about the old tax, so the draft charges 125.00.
 //
-// A refresh now drops the discount. The draft charges the sum of its line
+// A refresh drops the discount. The invoice charges the sum of its line
 // totals, 150.00: its total rises by the discount, and the lowered lines stay.
 //
 // Mutation: carry the stored discount into the write
@@ -111,7 +102,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshDropsAStoredDiscount(t *testing.
 
 	r.fake.SetRate(2500)
 	r.refresh(t, draft.ID)
-	r.assertDraft(t, draft.ID, 12000, 3000, map[string]lineWant{
+	r.assertInvoice(t, draft.ID, domain.InvoiceFinalized, 12000, 3000, map[string]lineWant{
 		"base":     {8000, 2000, 10000},
 		"calls":    {4000, 1000, 5000},
 		"included": {0, 0, 0},
@@ -161,8 +152,8 @@ func (r *inclusiveRefreshRig) storeAsV092(t *testing.T, invoiceID string, subtot
 type lineWant struct{ amount, tax, total int64 }
 
 // inclusiveRefreshRig is one tax-inclusive Stripe Tax account with the
-// paused subscription of TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal,
-// before its June close.
+// subscription of TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal,
+// before its June close. Stripe Tax is down until closeCycle.
 type inclusiveRefreshRig struct {
 	ctx      context.Context
 	db       *postgres.DB
@@ -176,6 +167,7 @@ type inclusiveRefreshRig struct {
 		SetRate(int64)
 		Requests() []billing.StripeTaxFakeRequest
 	}
+	stripeTax *outageTax // the fake behind an outage switch
 }
 
 func newInclusiveRefreshRig(t *testing.T, db *postgres.DB, name string) *inclusiveRefreshRig {
@@ -245,9 +237,6 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 		t.Fatalf("create subscription: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
-	if _, err := subs.SetPauseCollection(ctx, tenantID, sub.ID, domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}, nil); err != nil {
-		t.Fatalf("pause collection: %v", err)
-	}
 
 	usageStore := usage.NewPostgresStore(db)
 	usedAt := periodStart.AddDate(0, 0, 2)
@@ -260,6 +249,8 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	}
 
 	fake := billing.NewStripeTaxFake(t, rateBP)
+	stripeTax := &outageTax{Provider: tax.NewStripeTaxProvider(fake)}
+	stripeTax.down.Store(true)
 	invoiceStore := invoice.NewPostgresStore(db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(db))
 	engine := billing.NewEngine(
@@ -269,7 +260,7 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 		clock.NewFake(periodEnd.Add(time.Hour)), customers,
 	)
 	engine.SetIntervalReader(subs)
-	engine.SetTaxProviderResolver(tax.NewResolver(fake))
+	engine.SetTaxProviderResolver(fixedTaxResolver{stripeTax})
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
 	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
@@ -280,16 +271,22 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	// The operator's Retry tax, as the HTTP handler calls it.
 	svc := invoice.NewService(invoiceStore, clock.Real(), settings)
 	svc.SetTaxRetrier(engine)
-	svc.SetSubscriptionPauseReader(subs)
+	svc.SetSubscriptionReader(subs)
 
 	return &inclusiveRefreshRig{
 		ctx: ctx, db: db, tenantID: tenantID, subID: sub.ID,
 		meters: map[string]string{calls.ID: "calls", included.ID: "included"},
-		engine: engine, svc: svc, invoices: invoiceStore, fake: fake,
+		engine: engine, svc: svc, invoices: invoiceStore, fake: fake, stripeTax: stripeTax,
 	}
 }
 
-// closeCycle runs the June close and returns its one invoice.
+// closeCycle runs the June close and returns its one invoice, a draft taxed
+// with its lines stored as the build stores them: the draft an earlier
+// release left while collection was paused on its subscription. Retry tax
+// finalizes a draft in the write that taxes it, so the draft is built in two
+// steps: the close runs with Stripe Tax down and saves a draft waiting for
+// tax, then Stripe Tax is back and the engine's tax write runs with no
+// finalize step.
 func (r *inclusiveRefreshRig) closeCycle(t *testing.T) domain.Invoice {
 	t.Helper()
 	if n, failures := r.engine.RunCycleForTenant(r.ctx, r.tenantID, 50); n != 1 || len(failures) != 0 {
@@ -299,7 +296,15 @@ func (r *inclusiveRefreshRig) closeCycle(t *testing.T) domain.Invoice {
 	if err != nil || len(invs) != 1 {
 		t.Fatalf("invoices = %d, %v; want 1", len(invs), err)
 	}
-	return invs[0]
+	if invs[0].Status != domain.InvoiceDraft || invs[0].TaxStatus != domain.InvoiceTaxPending {
+		t.Fatalf("after the close: status/tax_status = %s/%s, want draft/pending", invs[0].Status, invs[0].TaxStatus)
+	}
+	r.stripeTax.down.Store(false)
+	taxed, err := r.engine.RetryTaxForInvoice(r.ctx, r.tenantID, invs[0].ID, nil)
+	if err != nil {
+		t.Fatalf("tax the draft: %v", err)
+	}
+	return taxed
 }
 
 // refresh ages the draft's calculation past its expiry and clicks
@@ -312,17 +317,17 @@ func (r *inclusiveRefreshRig) refresh(t *testing.T, invoiceID string) {
 	}
 }
 
-// assertDraft checks the stored draft charges the sum of wantLines' totals,
-// with no discount: the header's subtotal and tax, and each line's amount,
-// tax and total, by line key.
-func (r *inclusiveRefreshRig) assertDraft(t *testing.T, invoiceID string, wantSubtotal, wantTax int64, wantLines map[string]lineWant) domain.Invoice {
+// assertInvoice checks the stored invoice is in wantStatus with its tax ok,
+// and charges the sum of wantLines' totals, with no discount: the header's
+// subtotal and tax, and each line's amount, tax and total, by line key.
+func (r *inclusiveRefreshRig) assertInvoice(t *testing.T, invoiceID string, wantStatus domain.InvoiceStatus, wantSubtotal, wantTax int64, wantLines map[string]lineWant) domain.Invoice {
 	t.Helper()
 	inv, err := r.invoices.Get(r.ctx, r.tenantID, invoiceID)
 	if err != nil {
 		t.Fatalf("get invoice: %v", err)
 	}
-	if inv.Status != domain.InvoiceDraft || inv.TaxStatus != domain.InvoiceTaxOK {
-		t.Errorf("status/tax_status = %s/%s, want draft/ok (collection is paused)", inv.Status, inv.TaxStatus)
+	if inv.Status != wantStatus || inv.TaxStatus != domain.InvoiceTaxOK {
+		t.Errorf("status/tax_status = %s/%s, want %s/ok", inv.Status, inv.TaxStatus, wantStatus)
 	}
 	if inv.SubtotalCents != wantSubtotal || inv.DiscountCents != 0 || inv.TaxAmountCents != wantTax {
 		t.Errorf("subtotal/discount/tax = %d/%d/%d, want %d/0/%d", inv.SubtotalCents, inv.DiscountCents, inv.TaxAmountCents, wantSubtotal, wantTax)

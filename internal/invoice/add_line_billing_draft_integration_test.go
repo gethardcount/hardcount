@@ -14,12 +14,11 @@ import (
 
 // TestAddLineItem_RefusedOnBillingDraft: POST /v1/invoices/{id}/line-items
 // adds lines only to an invoice the operator made. A draft billing made for a
-// subscription (a period closed while collection was paused, or while tax
-// could not be worked out) is finalized with the tax billing gave it, so a
-// line added to it went out untaxed: 5000 + 10% tax, plus a 2000 line,
-// finalized at tax 500 instead of 700. Now the add answers 409
-// invoice_not_manual and the draft is unchanged; one-off drafts still take
-// lines.
+// subscription (one whose tax could not be worked out yet) is finalized with
+// the tax billing gave it, so a line added to it went out untaxed: 5000 + 10%
+// tax, plus a 2000 line, finalized at tax 500 instead of 700. Now the add
+// answers 409 invoice_not_manual and the draft is unchanged; one-off drafts
+// still take lines.
 //
 // Mutation: drop the billing-reason check from AddLineItemAtomicAudited, and
 // every billing draft takes the line (201) and its subtotal moves.

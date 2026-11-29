@@ -98,7 +98,7 @@ func TestExhaust_CancelAndWriteOff_BothApply(t *testing.T) {
 	state := &stubSubState{}
 	canceler := &flakyCanceler{state: state}
 	uncollect := &capturingUncollect{}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	svc.SetSubscriptionCanceler(canceler)
 	svc.SetSubscriptionStateReader(state)
 	svc.SetInvoiceUncollectibleMarker(uncollect)
@@ -118,8 +118,8 @@ func TestExhaust_CancelAndWriteOff_BothApply(t *testing.T) {
 }
 
 // TestExhaust_PartialFailure_ReattemptSkipsTheDoneHalf is the convergence
-// guarantee. Both subscription movers refuse an already-terminal sub
-// (the cancel's compare-and-set matches only an active row), so without the
+// guarantee. The cancel refuses an already-terminal sub (its
+// compare-and-set matches only an active row), so without the
 // skip-if-done read a re-attempt after a partial failure would fail forever
 // on the half that already succeeded and never reach the half that did not.
 //
@@ -135,7 +135,7 @@ func TestExhaust_PartialFailure_ReattemptSkipsTheDoneHalf(t *testing.T) {
 	state := &stubSubState{}
 	canceler := &flakyCanceler{failures: 1, state: state}
 	uncollect := &capturingUncollect{}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	svc.SetSubscriptionCanceler(canceler)
 	svc.SetSubscriptionStateReader(state)
 	svc.SetInvoiceUncollectibleMarker(uncollect)
@@ -178,7 +178,7 @@ func TestExhaust_AlreadyTerminalSubscription_DoesNotFail(t *testing.T) {
 
 	state := &stubSubState{terminated: true}
 	canceler := &flakyCanceler{state: state}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	svc.SetSubscriptionCanceler(canceler)
 	svc.SetSubscriptionStateReader(state)
 
@@ -206,7 +206,7 @@ func TestExhaust_OneOffInvoice_ClaimsNothing(t *testing.T) {
 	state := &stubSubState{}
 	canceler := &flakyCanceler{state: state}
 	emails := &capturingEscalationEmail{}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: oneOff})
+	svc.SetInvoiceGetter(stubInvGet{inv: oneOff})
 	svc.SetSubscriptionCanceler(canceler)
 	svc.SetSubscriptionStateReader(state)
 	svc.SetEmailNotifier(emails)
@@ -236,7 +236,7 @@ func TestExhaust_EmailRendersOutcomeNotPolicy(t *testing.T) {
 	svc := NewService(store, &noopRetrier{}, nil)
 
 	emails := &capturingEscalationEmail{}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	svc.SetInvoiceUncollectibleMarker(&capturingUncollect{})
 	svc.SetEmailNotifier(emails)
 	svc.SetCustomerEmailFetcher(stubCustomerEmail{})
@@ -251,7 +251,7 @@ func TestExhaust_EmailRendersOutcomeNotPolicy(t *testing.T) {
 	if !got.InvoiceWrittenOff {
 		t.Error("outcome should record the write-off")
 	}
-	if got.SubscriptionCanceled || got.SubscriptionPaused {
+	if got.SubscriptionCanceled {
 		t.Errorf("outcome claims a subscription change under a none policy: %q", got.Reason())
 	}
 	if got.Reason() != "invoice_marked_uncollectible" {

@@ -116,12 +116,12 @@ export default function DunningPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="max-w-3xl">
           <h1 className="text-2xl font-semibold text-foreground">Payment retries</h1>
-          {/* Final actions: domain.DunningSubscriptionAction (none, pause,
-              cancel) and DunningInvoiceAction (none, mark_uncollectible).
+          {/* Final actions: domain.DunningSubscriptionAction (none, cancel)
+              and DunningInvoiceAction (none, mark_uncollectible).
               No enabled policy = StartDunning skips the invoice. */}
           <p className="text-sm text-muted-foreground mt-1">
             When a payment fails, Hardcount retries it on the schedule in your retry policy and, if email is set up,
-            emails the customer. If every retry fails, it does what the policy says: pause or cancel the subscription,
+            emails the customer. If every retry fails, it does what the policy says: cancel the subscription,
             write off the invoice, or leave them for you to handle. With no policy, nothing is retried.
           </p>
         </div>

@@ -65,23 +65,6 @@ type attentionContext struct {
 	// the pre-escalation banner — safe for callers without the signal.
 	DunningEscalated bool
 
-	// CollectionPaused is true when the invoice's subscription has
-	// pause_collection set. Both auto-charge sweeps skip paused
-	// subscriptions, so a queued invoice on one is NOT scheduled — the
-	// payment_scheduled copy would promise a charge that never fires.
-	// Reached whenever a subscription is paused after its invoice was
-	// already queued (dunning's `pause` final action does exactly that).
-	// The no-payment-method notice reads it too: "charged once the customer
-	// adds a card" is false while collection is paused, so the invoice
-	// service populates it for card-less invoices as well as queued ones.
-	// The pause does not stop a dunning run already open on the invoice
-	// (Stripe keeps retrying invoices created before a pause too), so both
-	// notices read DunningRetrying alongside it.
-	// Zero-value (false) keeps the scheduled copy — safe for callers
-	// without the signal, and the honest default for the common case
-	// where nothing is paused.
-	CollectionPaused bool
-
 	// SetupLinkEmailOff is true when this server cannot email a setup link:
 	// SMTP is not set up, or PAYMENT_UPDATE_URL (the page the link opens) is
 	// unset, in which case the sender refuses. Read only by the
@@ -145,14 +128,11 @@ type attentionContext struct {
 	// paused, attempts left under its policy). Once every attempt is used
 	// (the final action waiting for the invoice grace, re-attempted after it
 	// failed, or the run escalated), while it is paused, or with no run at
-	// all (dunning off), no retry runs whatever card becomes the default. Read by the refused-card
-	// notice ("dunning keeps its schedule" is true only then) and by the two
-	// paused-collection notices: a collection pause does not stop an open
-	// run, whose next retry charges the customer's default card. The invoice
-	// service reads it for refused-card invoices and for every invoice it
-	// reads the pause state for. Zero value (false) gives the no-retry copy,
-	// which still sends the operator to get a new card rather than to wait
-	// on a retry.
+	// all (dunning off), no retry runs whatever card becomes the default. Read by the refused-card and
+	// must-confirm notices ("dunning keeps its schedule" is true only then);
+	// the invoice service reads it for those invoices. Zero value (false)
+	// gives the no-retry copy, which still sends the operator to get a new
+	// card rather than to wait on a retry.
 	DunningRetrying bool
 
 	// LostDispute is a dispute on one of this invoice's payments that closed
@@ -326,24 +306,13 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
 		return classifyAmountBelowMinimum(inv)
-	// no_payment_method beats payment_scheduled: when both flags are
-	// set (engine queued for retry but PM is still missing), the
-	// scheduler will keep skipping until a PM is attached. The
-	// operator-facing reality is "no PM" — that's the actionable
-	// reason. Surfacing payment_scheduled instead would falsely tell
-	// the operator "engine will retry on its next tick" when the
-	// retry will skip again until a PM is attached.
-	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && !atc.HasPaymentMethod:
+	// Before payment_scheduled: "no card" is the reason to act on, not the
+	// next tick's retry, which skips again until a card is added.
+	case queuedWithNoCard(inv, atc.HasPaymentMethod):
 		return classifyNoPaymentMethod(inv, atc)
-	// collection_paused beats payment_scheduled for the same reason
-	// no_payment_method does: the flag says the invoice is queued, but the
-	// sweeps skip paused subscriptions, so "the engine will charge this"
-	// would be a promise nothing keeps.
-	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending &&
-		inv.AutoChargePending && atc.CollectionPaused:
-		return classifyCollectionPaused(inv, atc.DunningRetrying)
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && inv.AutoChargePending:
 		return classifyPaymentScheduled(inv)
+	// Not queued: nothing charges it on its own, with a card or without.
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
 		return classifyAwaitingPayment(inv)
 	}
@@ -808,44 +777,6 @@ func classifyPaymentScheduled(inv domain.Invoice) *domain.Attention {
 	}
 }
 
-// classifyCollectionPaused surfaces a queued invoice whose subscription is
-// paused for collection. The queue flag is still set — it is what will make
-// the sweep pick the invoice up the moment collection resumes — but the
-// sweeps skip it in the meantime, so this must not borrow
-// payment_scheduled's "the engine will charge this" copy.
-//
-// The pause does not stop a dunning run already open on the invoice: its
-// retries keep their schedule and charge the card on file, as Stripe keeps
-// retrying invoices created before a pause unless they are voided. So with
-// retrying set the notice says the retries continue and how to stop them,
-// and only without it does it say nothing charges the invoice.
-//
-// Severity info, not warning: the operator asked for this. Charge now stays
-// offered because a manual collect is an explicit override and has no pause
-// filter — the pause governs automation, not the operator.
-func classifyCollectionPaused(inv domain.Invoice, retrying bool) *domain.Attention {
-	since := inv.UpdatedAt
-	message := "Collection is paused on the subscription, so this invoice won't be charged automatically; use Charge now to collect it anyway."
-	detail := "Resume collection on the subscription page to go back to automatic charges. This invoice is then charged on the next run."
-	if retrying {
-		message = "Collection is paused, but payment retries for this invoice continue, so the next retry charges the card on file."
-		detail = pausedRetriesDetail
-	}
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityInfo,
-		Reason:   domain.AttentionReasonCollectionPaused,
-		Code:     "payment.collection_paused",
-		Message:  message,
-		Detail:   detail,
-		DocURL:   docURL("collection-paused"),
-		Actions: []domain.AttentionActionItem{
-			{Code: domain.AttentionActionChargeNow, Label: "Charge now"},
-		},
-		Since: &since,
-		DueBy: inv.DueAt,
-	}
-}
-
 // classifyAwaitingPayment surfaces a finalized, unpaid invoice with a
 // card on file that nothing has queued for collection. Operators get
 // two paths: trigger the charge themselves, or send the customer a
@@ -853,9 +784,10 @@ func classifyCollectionPaused(inv domain.Invoice, retrying bool) *domain.Attenti
 //
 // This is NOT a steady state Hardcount has a collection mode for — every
 // finalize write queues the invoice (auto_charge_pending, ADR-116),
-// which routes to payment_scheduled instead. Reaching here means a row
-// written before that change. It is operator-recoverable via Charge now,
-// which is why the actions matter more than the copy here.
+// which routes to payment_scheduled instead. Reaching here means an invoice
+// taken out of the queue (see domain.AttentionReasonAwaitingPayment). It is
+// operator-recoverable via Charge now, which is why the actions matter more
+// than the copy here.
 func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
 	return &domain.Attention{
@@ -873,29 +805,19 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 	}
 }
 
-// pausedRetriesDetail explains a collection pause beside an open dunning run:
-// the pause keeps new invoices as drafts, and this invoice's retries keep
-// going until it is paid, voided or written off. Both actions sit in the
-// invoice page's ⋯ menu, above the banner that shows this detail.
-const pausedRetriesDetail = "Pausing collection keeps new invoices as drafts. Payment retries already under way for this invoice keep their schedule. " +
-	"To stop the retries, void this invoice or mark it uncollectible from the ⋯ menu above."
-
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose
 // customer has no PaymentSetup ready. The invoice IS queued
 // (auto_charge_pending) and dunning ages it out — but automation cannot
 // conjure the card, so the operator/customer is the mover.
 //
-// Message line 1 says what happens to THIS invoice when a card arrives,
-// which depends on two real signals: collection paused (the sweep that
-// charges on attach skips paused subscriptions, so nothing happens until
-// resume) and an open dunning run (which the pause does not stop, so its next
-// retry charges the new card). Line 2 says
-// what happened to the setup link, which depends on two more: whether the
-// customer has an email and whether this server can send email at all.
+// Message line 1 says what happens to THIS invoice when a card arrives: the
+// automatic charge collects it. Line 2 says what happened to the setup link,
+// which depends on two signals: whether the customer has an email and
+// whether this server can send email at all.
 //
-// Once dunning has escalated, the notice becomes "Payment recovery ended"
-// and line 1 branches on pause the same way; line 2 appears only when no
-// setup link can be emailed, to say why Resend is missing.
+// Once dunning has escalated, the notice becomes "Payment recovery ended";
+// line 2 appears only when no setup link can be emailed, to say why Resend
+// is missing.
 //
 // Severity = warning (operator action required, not financially
 // broken). Promoting to critical would make a perfectly normal "send-
@@ -913,16 +835,7 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 	// PaymentSetup flips to ready, Chargebee's "Collect Invoice on Card
 	// Update"), and it lives HERE, server-owned, so the client can't drift a
 	// duplicate copy of it (it used to hardcode one).
-	charge := "This invoice is charged automatically once the customer adds a card."
-	// A pause stops the charge on attach, not a dunning run already open on
-	// the invoice: its next retry charges the card the customer adds.
-	pausedRetrying := atc.CollectionPaused && atc.DunningRetrying
-	switch {
-	case pausedRetrying:
-		charge = "Collection is paused, but payment retries for this invoice continue, so the next retry charges a card the customer adds."
-	case atc.CollectionPaused:
-		charge = "Collection is paused on the subscription, so adding a card won't charge this invoice until you resume it."
-	}
+	const charge = "This invoice is charged automatically once the customer adds a card."
 
 	// What happened to the setup link. Card details are always a customer
 	// action (PCI: entered by the cardholder on Stripe's hosted page); the
@@ -972,18 +885,11 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 	}
 
 	// Dunning has escalated: automatic recovery ended without collecting and
-	// the policy's final step ran (default: pause the subscription's
-	// collection). The pre-escalation framing is no longer the whole story
-	// (2026-07-22 audit, P1-4), and the fix depends on whether that final
-	// step paused collection: if it did, a card alone collects nothing.
+	// the policy's final step ran. The pre-escalation framing is no longer
+	// the whole story (2026-07-22 audit, P1-4).
 	if atc.DunningEscalated {
-		var msg string
-		switch {
-		case atc.CollectionPaused:
-			msg = "Retries stopped and collection is paused; ask the customer to add a card, then resume collection."
-		default:
-			msg = "Retries stopped; this invoice is charged automatically once the customer adds a card."
-		}
+		msg := "Retries stopped; this invoice is charged automatically once the customer adds a card."
+
 		// When no setup link can be emailed, the Resend button is missing and
 		// the reason must show up front, not only in Details. When one can,
 		// the Resend button is there and the email line stays in Details.
@@ -1007,16 +913,12 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		}
 	}
 
-	noCardDetail := emailDetail
-	if pausedRetrying {
-		noCardDetail = joinDetail(pausedRetriesDetail, emailDetail)
-	}
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityWarning,
 		Reason:   domain.AttentionReasonNoPaymentMethod,
 		Code:     "payment.no_payment_method",
 		Message:  charge + "\n" + emailLine,
-		Detail:   noCardDetail,
+		Detail:   emailDetail,
 		DocURL:   docURL("no-payment-method"),
 		Actions:  actions,
 		Since:    &since,
@@ -1053,9 +955,6 @@ func classifyNoPaymentMethodNoStripe(inv domain.Invoice, atc attentionContext, s
 
 	if atc.DunningEscalated {
 		msg := "Retries stopped; " + noStripe
-		if atc.CollectionPaused {
-			msg = "Retries stopped and collection is paused; " + noStripe
-		}
 		const ended = "Automatic payment recovery ended without collecting, and the recovery policy's final step ran. " +
 			"Check the subscription to see what that step did."
 		return &domain.Attention{

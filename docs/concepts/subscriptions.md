@@ -2,8 +2,8 @@
 
 A subscription puts a customer on one or more plans and bills them period
 after period. This page covers its statuses, what changes them, how
-billing periods are dated, and what happens when the plan changes, the
-subscription is canceled, or collection is paused.
+billing periods are dated, and what happens when the plan changes or the
+subscription is canceled.
 
 A subscription holds items, set when it is created. Each item is a plan
 and a quantity, such as 3 seats of "Team". The quantity multiplies the
@@ -21,10 +21,6 @@ A subscription starts when it is created, so there is no status for one
 that is set up now and billed later. Create the subscription when it should
 bill. A plan billed in advance is invoiced when the subscription is
 created.
-
-Paused collection is not a status. A subscription whose collection is
-paused stays `active` and keeps making invoices; see
-[Pause collection](#pause-collection).
 
 ## What changes a subscription
 
@@ -121,26 +117,6 @@ subscription on the other plan.
   - `DELETE /v1/subscriptions/{id}/scheduled-cancel` undoes it, until the
     period ends.
   - A body is refused with `422`.
-
-## Pause collection
-
-`PUT /v1/subscriptions/{id}/pause-collection` with
-`{"behavior": "keep_as_draft"}` pauses collection. The subscription keeps
-its periods, and each new invoice stays a draft: not issued, not charged
-and with no payment retries. Add `"resumes_at"` to end the pause at a set
-time.
-
-- `DELETE /v1/subscriptions/{id}/pause-collection` resumes it. Invoices of
-  periods that ended while paused stay drafts: finalize or void each one
-  yourself.
-- A pause does not stop the retries of an invoice issued before it. Void
-  or write off that invoice to stop them.
-- Dunning, Hardcount's payment retries for an unpaid invoice, can pause
-  collection as its final action
-  ([Payments](payments.md#retries-dunning)). That pause ends by itself
-  when the customer pays the invoice.
-
-`GET /v1/subscriptions?collection=paused` lists paused subscriptions.
 
 ## Before a change: the ended period is billed first
 

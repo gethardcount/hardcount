@@ -93,9 +93,9 @@ test('usageFilterEndYMD never ends before the start (same-day cancel)', () => {
   assert.equal(usageFilterEndYMD('2026-10-16T00:00:00Z', '2026-10-16T00:00:00Z', 'UTC'), '2026-10-16')
 })
 
-// Locks the pause dialog's earliest auto-resume date: tomorrow in tenant TZ,
-// from the subscription's effective now. Its start of day is always after now,
-// so the server's "resumes_at must be in the future" check passes.
+// A date picker's floor of tomorrow in tenant TZ, from the record's effective
+// now: its start of day is always after now, so a date the server must find in
+// the future passes.
 test('civilDateFrom(now, 1) is tomorrow in the tenant zone, and its start is in the future', () => {
   // 2026-10-16 21:00 EDT = 2026-10-17T01:00Z: tomorrow is Oct 17 locally.
   const nyEvening = Date.parse('2026-10-17T01:00:00Z')

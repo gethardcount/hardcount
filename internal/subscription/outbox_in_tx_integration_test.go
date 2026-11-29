@@ -216,14 +216,13 @@ func checkStatus(t *testing.T, what string, rr *httptest.ResponseRecorder, want 
 }
 
 // TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued: the operator's
-// schedule and clear of a cancel, and pause and resume of collection. Each
-// request's context ends right after its change commits, and
-// the event is saved. A clear or resume that changes nothing sends none.
+// schedule and clear of a cancel. Each request's context ends right after its
+// change commits, and the event is saved. A clear that changes nothing sends
+// none.
 func TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newEventRig(t, db, "Outbox Lifecycle Ends")
 	sub := []string{"id", r.subID}
-	operator := map[string]any{"triggered_by": "operator"}
 
 	checkStatus(t, "schedule cancel", r.call(t, proNow, (*Handler).scheduleCancel, nil, sub...), http.StatusOK)
 	r.checkOneEvent(t, domain.EventSubscriptionCancelScheduled, r.subID, nil)
@@ -232,14 +231,6 @@ func TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	r.checkOneEvent(t, domain.EventSubscriptionCancelCleared, r.subID, nil)
 	checkStatus(t, "clear again", r.call(t, proNow, (*Handler).clearScheduledCancel, nil, sub...), http.StatusOK)
 	r.checkOneEvent(t, domain.EventSubscriptionCancelCleared, r.subID, nil)
-
-	checkStatus(t, "pause collection", r.call(t, proNow, (*Handler).pauseCollection, map[string]any{"behavior": "keep_as_draft"}, sub...), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionCollectionPaused, r.subID, operator)
-
-	checkStatus(t, "resume collection", r.call(t, proNow, (*Handler).resumeCollection, nil, sub...), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionCollectionResumed, r.subID, operator)
-	checkStatus(t, "resume again", r.call(t, proNow, (*Handler).resumeCollection, nil, sub...), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionCollectionResumed, r.subID, operator)
 }
 
 // TestPlanChangeEvent_ContextEndsAfterCommit_EventIsQueued: a plan change's

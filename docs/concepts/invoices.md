@@ -41,9 +41,9 @@ More: [Usage events: late usage](usage-events.md#late-usage).
 | `voided` | Canceled, as if it never existed. |
 | `uncollectible` | Written off: Hardcount stops collecting it, but keeps it in your records. |
 
-A period's invoice is made already `finalized`. It stays a `draft` in two
-cases: tax could not be worked out yet, or collection is paused on the
-subscription. A one-off invoice starts as a `draft`.
+A period's invoice is made already `finalized`. It stays a `draft` only
+while its tax cannot be worked out yet. A one-off invoice starts as a
+`draft`.
 
 Beside its status, an invoice has a `payment_status`: where its card
 payment stands. See [Payments](payments.md#payment-statuses).

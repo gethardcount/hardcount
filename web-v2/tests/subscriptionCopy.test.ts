@@ -5,8 +5,6 @@ import assert from 'node:assert/strict'
 import {
   CANCEL_IMMEDIATELY_SENTENCE,
   changePlanHelper,
-  PAUSE_DIALOG_SENTENCE,
-  pauseCollectionToast,
   planChangeToast,
   scheduleCancelToast,
 } from '../src/lib/subscriptionCopy.ts'
@@ -18,32 +16,6 @@ test('schedule cancel toast names the end of the current period', () => {
     description: 'Cancels at the end of the current period, Nov 1, 2026.',
   })
   assert.equal(scheduleCancelToast(undefined).description, 'Cancels at the end of the current period.')
-})
-
-test('pause toast names the resume date only when one was saved', () => {
-  assert.equal(pauseCollectionToast('Nov 1, 2026').description, 'New invoices are saved as drafts until Nov 1, 2026.')
-  assert.equal(pauseCollectionToast(undefined).description, 'New invoices are saved as drafts until you resume collection.')
-})
-
-// A draft made while paused stays a draft after the resume
-// (subscription.Service.ResumeCollection), so no pause text may say it gets
-// charged then.
-test('pause words never promise a charge on resume', () => {
-  const texts = [PAUSE_DIALOG_SENTENCE, pauseCollectionToast('Nov 1').description!, pauseCollectionToast(undefined).description!]
-  for (const t of texts) {
-    assert.doesNotMatch(t, /charged until|charged when|charged once|charged after|billed then|skip charge until/i, t)
-  }
-  assert.match(PAUSE_DIALOG_SENTENCE, /stay drafts after you resume/)
-  assert.match(PAUSE_DIALOG_SENTENCE, /finalize them to collect/)
-})
-
-// A pause does not stop a dunning run already open on an unpaid invoice
-// (ADR-036 amendment 2026-10-22; Stripe keeps retrying invoices created
-// before a pause too). The dialog is where the operator decides, so it says
-// the retries continue and how to stop them.
-test('pause dialog says retries already running continue', () => {
-  assert.match(PAUSE_DIALOG_SENTENCE, /retries already running on unpaid invoices continue/i)
-  assert.match(PAUSE_DIALOG_SENTENCE, /To stop them, void each invoice or mark it uncollectible\./)
 })
 
 // A plan change applies at the end of the current period; nothing moves

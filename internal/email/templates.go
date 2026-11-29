@@ -500,16 +500,10 @@ const payAsArranged = "Please pay as arranged with us, or contact us to arrange 
 // arranged, never to settle it through the link. payOnline is ignored for a
 // written-off invoice.
 func dunningEscalationCopy(o domain.DunningEscalationOutcome, payOnline bool) (sentence string, offerPay bool) {
-	// Subscription clause. Pause is collection-only (keep_as_draft):
-	// service continues and new invoices stay drafts, so no "service is
-	// paused" / "resume service" claim is made. Nor "collection stopped": a
-	// dunning run open on another unpaid invoice keeps retrying the card.
+	// Subscription clause.
 	var subClause string
-	switch {
-	case o.SubscriptionCanceled:
+	if o.SubscriptionCanceled {
 		subClause = "Your subscription has been canceled."
-	case o.SubscriptionPaused:
-		subClause = "New invoices for your subscription will not be charged automatically."
 	}
 
 	if o.InvoiceWrittenOff {

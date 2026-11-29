@@ -15,26 +15,6 @@ export function scheduleCancelToast(effectiveLabel: string | undefined): ToastCo
   return { title: 'Cancellation scheduled', description: 'Cancels at the end of the current period.' }
 }
 
-// After "Pause collection". resumesLabel is the formatted resumes_at the
-// server saved, if any. "Saved as drafts until" bounds when NEW invoices
-// are drafts; it must not say they get charged on resume: a period that
-// ended while paused keeps its draft for good (subscription.Service
-// ResumeCollection, billing.Engine reads the pause at the cycle close).
-export function pauseCollectionToast(resumesLabel: string | undefined): ToastCopy {
-  return resumesLabel
-    ? { title: 'Collection paused', description: `New invoices are saved as drafts until ${resumesLabel}.` }
-    : { title: 'Collection paused', description: 'New invoices are saved as drafts until you resume collection.' }
-}
-
-// The pause dialog sentence. Drafts made while paused are never charged by
-// themselves; the operator finalizes one to collect it (finalize collects
-// through the billing engine's collector). The pause does not stop a dunning
-// run already open on an unpaid invoice (ADR-036 amendment 2026-10-22), and
-// this dialog is where the operator decides, so it says so here.
-export const PAUSE_DIALOG_SENTENCE =
-  'New invoices are saved as drafts and not charged. Drafts made while paused stay drafts after you resume; finalize them to collect. ' +
-  'Payment retries already running on unpaid invoices continue. To stop them, void each invoice or mark it uncollectible.'
-
 // The "Immediately" choice and the typed confirm after it. Cancelling now
 // bills a final invoice for time and usage so far (billing.Engine
 // priceFinalOnCancel), and keeps a fee billed in advance and every invoice

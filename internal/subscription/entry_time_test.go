@@ -142,33 +142,6 @@ func subEntries() []subEntry {
 			}
 			return item.UpdatedAt
 		}},
-		{"PauseCollection", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			out, err := svc.PauseCollection(ctx, "t1", sub.ID, PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft})
-			if err != nil {
-				t.Fatalf("PauseCollection: %v", err)
-			}
-			return out.UpdatedAt
-		}},
-		{"PauseCollectionForDunning", func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			if _, err := svc.PauseCollectionForDunning(ctx, "t1", sub.ID, "inv_1"); err != nil {
-				t.Fatalf("PauseCollectionForDunning: %v", err)
-			}
-			got, err := store.Get(context.Background(), "t1", sub.ID)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
-			return got.UpdatedAt
-		}},
-		{"ResumeCollection", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, base time.Time) time.Time {
-			if _, err := svc.PauseCollection(clock.WithEffectiveNow(ctx, base.Add(-time.Hour)), "t1", sub.ID, PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft}); err != nil {
-				t.Fatalf("seed the pause: %v", err)
-			}
-			out, _, err := svc.ResumeCollection(ctx, "t1", sub.ID)
-			if err != nil {
-				t.Fatalf("ResumeCollection: %v", err)
-			}
-			return out.UpdatedAt
-		}},
 		{"SetBillingThresholds", func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
 			if _, err := svc.SetBillingThresholds(ctx, "t1", sub.ID, BillingThresholdsInput{AmountGTE: 10000}); err != nil {
 				t.Fatalf("SetBillingThresholds: %v", err)

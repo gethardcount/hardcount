@@ -58,7 +58,7 @@ export interface DunningRun {
   /**
      * How the run ended, set when it is resolved. Exception:
      * `action_failed` is set on a run that is still `active`. The
-     * final action (pause, cancel or mark uncollectible) failed and
+     * final action (cancel or mark uncollectible) failed and
      * will be retried at `next_action_at`. `amount_below_minimum`: a
      * charge on the invoice was refused by Stripe because the amount is
      * below its minimum charge, so the run ended without its final
@@ -82,8 +82,8 @@ export interface DunningRun {
      * How many retries the run's policy makes: the length of its
      * `retry_days`. Filled in on list responses.
      * When `attempt_count` has reached it, no charge is retried:
-     * `next_action_at` is when the final action (pause, cancel or
-     * mark uncollectible) runs.
+     * `next_action_at` is when the final action (cancel or mark
+     * uncollectible) runs.
      */
   max_retry_attempts?: number;
 }

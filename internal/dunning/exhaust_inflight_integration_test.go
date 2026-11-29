@@ -29,8 +29,8 @@ import (
 // is the outcome this pins against.
 //
 // Everything here is real Postgres and real services: the dunning store, the
-// invoice store and service, and subscription.Service canceling or pausing a
-// real subscription. Only the card charge is faked, because the question is
+// invoice store and service, and subscription.Service canceling a real
+// subscription. Only the card charge is faked, because the question is
 // what dunning does with the invoice the charge leaves behind.
 //
 // The payment goes in flight between the final retry and its final action:
@@ -39,13 +39,9 @@ import (
 // these are the two ways it can reach the final action today: inline after the
 // final retry, and exhaust-on-entry after the listing.
 
-// dunningMovers bridges a real subscription.Service to dunning's three
+// dunningMovers bridges a real subscription.Service to dunning's two
 // subscription ports, the same calls internal/api/adapters.go makes.
 type dunningMovers struct{ svc *subscription.Service }
-
-func (m dunningMovers) PauseCollection(ctx context.Context, tenantID, subID, invoiceID string) (bool, error) {
-	return m.svc.PauseCollectionForDunning(ctx, tenantID, subID, invoiceID)
-}
 
 func (m dunningMovers) Cancel(ctx context.Context, tenantID, id string) error {
 	_, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)
@@ -128,7 +124,7 @@ type finalActions struct {
 
 var policyActions = []finalActions{
 	{name: "cancel and write off", sub: domain.SubActionCancel, inv: domain.InvActionMarkUncollectible},
-	{name: "pause", sub: domain.SubActionPause, inv: domain.InvActionNone},
+	{name: "cancel", sub: domain.SubActionCancel, inv: domain.InvActionNone},
 }
 
 type exhaustFixture struct {
@@ -234,7 +230,7 @@ func newExhaustFixture(t *testing.T, db *postgres.DB, name string, acts finalAct
 
 	subSvc := subscription.NewService(subStore, clock.Real())
 	invSvc := invoice.NewService(invoices, clock.Real(), tenant.NewSettingsStore(db))
-	svc.SetSubscriptionPauser(dunningMovers{svc: subSvc}, invoices)
+	svc.SetInvoiceGetter(invoices)
 	svc.SetSubscriptionCanceler(dunningMovers{svc: subSvc})
 	svc.SetSubscriptionStateReader(dunningMovers{svc: subSvc})
 	svc.SetInvoiceUncollectibleMarker(writeOff{svc: invSvc})
@@ -291,9 +287,8 @@ func (f *exhaustFixture) assertNothingFired(t *testing.T) domain.InvoiceDunningR
 	if err != nil {
 		t.Fatalf("read subscription: %v", err)
 	}
-	if sub.Status != domain.SubscriptionActive || sub.PauseCollection != nil {
-		t.Errorf("subscription is %s (paused=%v) — dunning's final action fired while a payment on the invoice may still take money",
-			sub.Status, sub.PauseCollection != nil)
+	if sub.Status != domain.SubscriptionActive {
+		t.Errorf("subscription is %s — dunning's final action fired while a payment on the invoice may still take money", sub.Status)
 	}
 	inv, err := f.invoices.Get(f.ctx, f.tenantID, f.invoiceID)
 	if err != nil {
@@ -328,15 +323,8 @@ func (f *exhaustFixture) assertActed(t *testing.T, acts finalActions) {
 	if err != nil {
 		t.Fatalf("read subscription: %v", err)
 	}
-	switch acts.sub {
-	case domain.SubActionCancel:
-		if sub.Status != domain.SubscriptionCanceled {
-			t.Errorf("subscription is %s, want canceled: the payment definitely failed, so the final action must fire", sub.Status)
-		}
-	case domain.SubActionPause:
-		if sub.PauseCollection == nil {
-			t.Errorf("subscription collection is not paused: the payment definitely failed, so the final action must fire")
-		}
+	if acts.sub == domain.SubActionCancel && sub.Status != domain.SubscriptionCanceled {
+		t.Errorf("subscription is %s, want canceled: the payment definitely failed, so the final action must fire", sub.Status)
 	}
 	inv, err := f.invoices.Get(f.ctx, f.tenantID, f.invoiceID)
 	if err != nil {
@@ -560,8 +548,8 @@ func TestExhaust_HeldRun_ReachesAnEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read subscription: %v", err)
 		}
-		if sub.Status != domain.SubscriptionActive || sub.PauseCollection != nil {
-			t.Errorf("subscription is %s (paused=%v), want active: the customer paid", sub.Status, sub.PauseCollection != nil)
+		if sub.Status != domain.SubscriptionActive {
+			t.Errorf("subscription is %s, want active: the customer paid", sub.Status)
 		}
 		events, err := f.runs.ListEvents(f.ctx, f.tenantID, f.runID)
 		if err != nil {

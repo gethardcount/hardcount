@@ -116,8 +116,7 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 	}{{"live", true}, {"test", false}} {
 		q := fmt.Sprintf(`SELECT COUNT(*) FROM invoices i
 			WHERE i.auto_charge_pending AND i.payment_status = 'pending' AND i.status = 'finalized'
-			  AND i.livemode = %t
-			  AND NOT EXISTS (SELECT 1 FROM subscriptions ps WHERE ps.id = i.subscription_id AND ps.pause_collection_behavior IS NOT NULL AND (ps.pause_collection_resumes_at IS NULL OR ps.pause_collection_resumes_at > now()))`, m.live)
+			  AND i.livemode = %t`, m.live)
 		auto.NewGaugeFunc(prometheus.GaugeOpts{
 			Name:        "hardcount_auto_charge_queued_invoices",
 			Help:        "Invoices the auto-charge sweep visits each tick, including card-less ones waiting for a payment method. Sustained > 5000 is the ADR-116 amendment trigger. For charges that keep failing, watch hardcount_auto_charge_retries_total{result=\"failed\"}. -1 = metric query failed.",

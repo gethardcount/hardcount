@@ -438,10 +438,6 @@ export const api = {
     apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-cancel`),
   clearScheduledSubscriptionCancel: (id: string) =>
     apiRequest<Subscription>('DELETE', `/subscriptions/${id}/scheduled-cancel`),
-  pauseSubscriptionCollection: (id: string, body: { behavior: 'keep_as_draft'; resumes_at?: string }) =>
-    apiRequest<Subscription>('PUT', `/subscriptions/${id}/pause-collection`, body),
-  resumeSubscriptionCollection: (id: string) =>
-    apiRequest<Subscription>('DELETE', `/subscriptions/${id}/pause-collection`),
   // Billing thresholds — early-invoice (billing threshold) config. PUT is replace-all
   // (omitted item_thresholds rows are deleted by the backend store);
   // DELETE removes the configuration entirely. The body must contain at
@@ -745,10 +741,6 @@ export interface Subscription {
   // from the flag.
   cancel_effective_at?: string
   canceled_at?: string
-  pause_collection?: {
-    behavior: 'keep_as_draft'
-    resumes_at?: string
-  }
   // billing_thresholds is the early-invoice (billing threshold) config. Nil/missing
   // means no cap is configured. When the running cycle subtotal crosses
   // amount_gte, or any item's running quantity crosses its usage_gte, the
@@ -776,7 +768,6 @@ export type AttentionReason =
   | 'awaiting_payment'
   | 'no_payment_method'
   | 'dunning_exhausted'
-  | 'collection_paused'
   | 'dispute_lost'
   | 'dispute_open'
   | 'dispute_won_after_loss'
@@ -991,7 +982,7 @@ export interface TimelineEvent {
   // ADR-020.
   detail?: string
   // RFC3339 timestamp the end of detail refers to (the subscription
-  // timeline's "Resumes" and "On" cases). When set, the
+  // timeline's "On" cases). When set, the
   // renderer formats it in tenant TZ via formatDateTime so the sub-
   // line stays consistent with the main row timestamp instead of
   // mixing the operator's TZ with backend-baked UTC.
@@ -1424,7 +1415,7 @@ export interface DunningRun {
 }
 
 // dunningFinalStepNext: every retry is used, so next_action_at is when the
-// policy's final action (pause, cancel, write-off) runs, not a charge. The
+// policy's final action (cancel, write-off) runs, not a charge. The
 // run stays active there while that action waits for the invoice grace or is
 // tried again after it failed.
 export function dunningFinalStepNext(run: DunningRun): boolean {

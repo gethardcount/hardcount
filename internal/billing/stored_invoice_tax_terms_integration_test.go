@@ -14,14 +14,15 @@ import (
 // RefreshKeepsTheTotal, its lines stored at their net, is refreshed after the
 // tenant switched tax-inclusive pricing off. The refresh works out its tax in
 // the terms it was priced in: it asks the provider to tax the 12000, 6000 and
-// 0 the customer is charged, tax included, and the draft keeps its amounts.
-// In the tenant's new terms it would ask to tax the stored nets before tax.
+// 0 the customer is charged, tax included, and the invoice keeps its amounts
+// as the refresh finalizes it. In the tenant's new terms it would ask to tax
+// the stored nets before tax.
 func TestRetryTax_RefreshAfterTheSettingIsSwitched_KeepsTheInvoicesTerms(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// The June cycle draft: a 12000 base fee and 6000 of usage, plus a line
 	// at 0. Its calculation expires and the operator refreshes it after the
 	// tenant switched the setting. The refresh asks the provider to tax what
-	// the draft was priced at, in its terms, and the draft keeps its amounts.
+	// the draft was priced at, in its terms, and the invoice keeps its amounts.
 	// At 18% the carve of a price with tax included rounds.
 	for _, tc := range []struct {
 		name         string
@@ -74,7 +75,7 @@ func TestRetryTax_RefreshAfterTheSettingIsSwitched_KeepsTheInvoicesTerms(t *test
 			if len(got) != 2 || got[1].Inclusive != tc.inclusive || !slices.Equal(sorted(got[1].Amounts), tc.wantRequest) {
 				t.Fatalf("calculation requests = %+v, want the refresh to tax %v with tax included %v", got, tc.wantRequest, tc.inclusive)
 			}
-			r.assertDraft(t, draft.ID, tc.wantSubtotal, tc.wantTax, map[string]lineWant{
+			r.assertInvoice(t, draft.ID, domain.InvoiceFinalized, tc.wantSubtotal, tc.wantTax, map[string]lineWant{
 				"base": tc.base, "calls": tc.calls, "included": {0, 0, 0},
 			})
 		})

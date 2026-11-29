@@ -10,37 +10,29 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 )
 
-// TestListHandler_StatusAndCollectionParams: ?status=, ?billing= and
-// ?collection= are closed sets. An unknown value is a 422 naming the filter
-// in `param`, never an empty or unfiltered list that reads as an answer.
-// "paused" is not a status: the dashboard's Paused tab sent ?status=paused
-// and always showed nothing (sweep E6), because a paused subscription stays
-// active and only its collection pauses. "archived" is not a status either:
-// nothing ever wrote it, so it was removed before the first release. Nor is
-// "trialing": a subscription is active from its create.
-func TestListHandler_StatusAndCollectionParams(t *testing.T) {
+// TestListHandler_StatusAndBillingParams: ?status= and ?billing= are closed
+// sets. An unknown value is a 422 naming the filter in `param`, never an
+// empty or unfiltered list that reads as an answer. A subscription is active
+// or canceled: "paused", "archived" and "trialing" are not statuses.
+func TestListHandler_StatusAndBillingParams(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
 	seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for query, want := range map[string]int{
-		"":                                 http.StatusOK,
-		"?status=trialing":                 http.StatusUnprocessableEntity,
-		"?status=active":                   http.StatusOK,
-		"?status=canceled":                 http.StatusOK,
-		"?billing=failing":                 http.StatusOK,
-		"?status=archived":                 http.StatusUnprocessableEntity,
-		"?status=draft":                    http.StatusUnprocessableEntity,
-		"?status=paused":                   http.StatusUnprocessableEntity,
-		"?status=past_due":                 http.StatusUnprocessableEntity,
-		"?status=Active":                   http.StatusUnprocessableEntity,
-		"?status=cancelled":                http.StatusUnprocessableEntity,
-		"?collection=paused":               http.StatusOK,
-		"?collection=paused&status=active": http.StatusOK,
-		"?collection=running":              http.StatusUnprocessableEntity,
-		"?collection=PAUSED":               http.StatusUnprocessableEntity,
-		"?billing=ok":                      http.StatusUnprocessableEntity,
+		"":                  http.StatusOK,
+		"?status=trialing":  http.StatusUnprocessableEntity,
+		"?status=active":    http.StatusOK,
+		"?status=canceled":  http.StatusOK,
+		"?billing=failing":  http.StatusOK,
+		"?status=archived":  http.StatusUnprocessableEntity,
+		"?status=draft":     http.StatusUnprocessableEntity,
+		"?status=paused":    http.StatusUnprocessableEntity,
+		"?status=past_due":  http.StatusUnprocessableEntity,
+		"?status=Active":    http.StatusUnprocessableEntity,
+		"?status=cancelled": http.StatusUnprocessableEntity,
+		"?billing=ok":       http.StatusUnprocessableEntity,
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/subscriptions"+query, nil)
 		req = req.WithContext(auth.WithTenantID(req.Context(), tenantID))
@@ -63,10 +55,9 @@ func TestListHandler_FilterParamsAnswer422WithParam(t *testing.T) {
 	h := NewHandler(NewService(store, nil))
 
 	for query, param := range map[string]string{
-		"?status=archived":    "status",
-		"?status=trialing":    "status",
-		"?collection=running": "collection",
-		"?billing=ok":         "billing",
+		"?status=archived": "status",
+		"?status=trialing": "status",
+		"?billing=ok":      "billing",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/subscriptions"+query, nil)
 		req = req.WithContext(auth.WithTenantID(req.Context(), tenantID))
@@ -107,7 +98,6 @@ func TestListHandler_FilterMessageListsAllowedValues(t *testing.T) {
 		query, want string
 	}{
 		{"?status=archived", "must be one of active, canceled"},
-		{`?collection=running`, "paused"},
 		{`?billing=ok`, "failing"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/subscriptions"+tc.query, nil)

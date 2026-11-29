@@ -76,9 +76,10 @@ func (e *Engine) BillCancelOnTx(ctx context.Context, tx *sql.Tx, canceled domain
 
 // BillOnCreate bills a subscription's day-1 in_advance invoice on its own
 // transaction, for the tests that check what that invoice bills: it runs
-// BillOnCreateTx at the instant bound on ctx on e.subs.WithTenantTx,
-// then, after the commit, FinalizeOnCreateInvoice, the one step the deleted
-// own-transaction BillOnCreate ran after its insert. Like it, a second call
+// BillOnCreateTx on e.subs.WithTenantTx, then, after the commit,
+// FinalizeOnCreateInvoice, the one step the deleted own-transaction
+// BillOnCreate ran after its insert. The invoice is issued at sub's
+// StartedAt, which must be set. Like it, a second call
 // for the same period finds the period's slot taken and returns the zero
 // invoice. The invoice is empty when there is nothing to bill. Production
 // code has no such method: create bills through BillOnCreateTx, on the
@@ -90,7 +91,7 @@ func (e *Engine) BillOnCreate(ctx context.Context, sub domain.Subscription) (dom
 	)
 	if err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
 		var err error
-		inv, ok, err = e.BillOnCreateTx(ctx, tx, sub, e.clock.Now(ctx))
+		inv, ok, err = e.BillOnCreateTx(ctx, tx, sub)
 		return err
 	}); err != nil {
 		if errs.Code(err) == errs.CodeInvoiceBillingPeriodTaken {

@@ -17,7 +17,7 @@ import (
 // recorded before the charge, so a panic used to skip both the rewind and the
 // reschedule: the run stayed due, every rerun spent one attempt (and, after a
 // decline had released the hold, charged the card again), and within a few
-// reruns exhaust-on-entry fired the final action (cancel, pause or write-off)
+// reruns exhaust-on-entry fired the final action (cancel or write-off)
 // on a customer whose card was never declined that many times. It also ended
 // the tick for every run after it.
 //

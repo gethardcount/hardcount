@@ -23,8 +23,6 @@
  *   and no route makes it `active` again. A subscription
  *   canceled before it started has no `started_at` and no
  *   billing period.
- *
- * A paused collection is not a status: see `pause_collection`.
  */
 export type SubscriptionStatus = typeof SubscriptionStatus[keyof typeof SubscriptionStatus];
 

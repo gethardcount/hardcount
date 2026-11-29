@@ -166,7 +166,7 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 	r.dstore = dunning.NewPostgresStore(db)
 	r.dsvc = dunning.NewService(r.dstore, nil, clock.Real())
 	movers := finalActionMovers{svc: subSvc}
-	r.dsvc.SetSubscriptionPauser(movers, r.invStore)
+	r.dsvc.SetInvoiceGetter(r.invStore)
 	r.dsvc.SetSubscriptionCanceler(movers)
 	r.dsvc.SetSubscriptionStateReader(movers)
 	r.dsvc.SetInvoiceUncollectibleMarker(finalActionWriteOff{svc: invSvc})

@@ -307,7 +307,7 @@ function ProjectionBreakdown({ preview }: { preview: InvoicePreview }) {
 
 // How many of the subscription's newest invoices "Last invoice" looks through
 // for one that is not a draft. A subscription's invoice stays a draft only
-// while something holds it, such as paused collection or pending tax.
+// while something holds it, such as pending tax.
 const LAST_INVOICE_SCAN = 10
 
 function LastInvoiceLine({ invoice, effectiveNow }: { invoice: Invoice; effectiveNow: EffectiveNow | undefined }) {

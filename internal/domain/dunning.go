@@ -30,11 +30,6 @@ const (
 	// handle. It matches Stripe's "leave past_due" and Chargebee's "remain
 	// active".
 	SubActionNone DunningSubscriptionAction = "none"
-	// SubActionPause calls subscription.PauseCollection
-	// (behavior=keep_as_draft). The cycle keeps drafting invoices, but
-	// nothing is charged and no dunning starts until an operator resumes.
-	// It matches Stripe's pause_collection.
-	SubActionPause DunningSubscriptionAction = "pause"
 	// SubActionCancel cancels the subscription outright.
 	SubActionCancel DunningSubscriptionAction = "cancel"
 )
@@ -67,7 +62,7 @@ const (
 // that silently became "none" would stop closing the receivables the
 // operator asked to close.
 func (a DunningSubscriptionAction) Valid() bool {
-	return a == SubActionNone || a == SubActionPause || a == SubActionCancel
+	return a == SubActionNone || a == SubActionCancel
 }
 
 // Valid reports whether the action is a known enum value. See the note on
@@ -87,7 +82,6 @@ func (a DunningInvoiceAction) Valid() bool {
 // all show this outcome, not the policy. A debtor must never read "your
 // subscription has been canceled" when nothing was canceled.
 type DunningEscalationOutcome struct {
-	SubscriptionPaused   bool
 	SubscriptionCanceled bool
 	InvoiceWrittenOff    bool
 }
@@ -99,9 +93,6 @@ type DunningEscalationOutcome struct {
 // a cancel policy.
 func (o DunningEscalationOutcome) Reason() string {
 	var parts []string
-	if o.SubscriptionPaused {
-		parts = append(parts, "subscription_paused")
-	}
 	if o.SubscriptionCanceled {
 		parts = append(parts, "subscription_canceled")
 	}
@@ -206,8 +197,8 @@ const (
 	// the same as on the automatic path. It is Stripe's "Mark
 	// uncollectible", offered in the dunning resolve flow.
 	ResolutionInvoiceNotCollectible DunningResolution = "invoice_not_collectible"
-	// ResolutionActionFailed marks a run whose terminal action (pause,
-	// cancel or mark-uncollectible) failed at exhaustion, for example on a
+	// ResolutionActionFailed marks a run whose terminal action (cancel or
+	// mark-uncollectible) failed at exhaustion, for example on a
 	// Stripe blip, a conflicting state or a database error. The run stays
 	// state=active, not escalated, with next_action_at set, so the due-run
 	// pickers re-attempt the action. Otherwise the run would record a clean

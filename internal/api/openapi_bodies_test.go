@@ -82,7 +82,6 @@ var requestBodies = map[string]requestBody{
 	"PATCH /v1/plans/{id}/prices/{price_id}":                            {body: domain.PriceShape{}},
 	"POST /v1/price-overrides":                                          {body: pricing.CreateOverrideInput{}},
 	"POST /v1/subscriptions":                                            {body: subscription.CreateInput{}},
-	"PUT /v1/subscriptions/{id}/pause-collection":                       {body: subscription.PauseCollectionInput{}},
 	"PUT /v1/subscriptions/{id}/billing-thresholds":                     {body: subscription.BillingThresholdsInput{}},
 	"PATCH /v1/subscriptions/{id}/items/{itemID}":                       {body: subscription.PlanChangeInput{}},
 	"POST /v1/usage-events":                                             {body: usage.APIEvent{}, undocumented: map[string]string{"properties": propertiesRefused}},

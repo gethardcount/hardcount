@@ -186,7 +186,6 @@ import type {
   MarginReport,
   MemberInvitation,
   Meter,
-  PauseSubscriptionCollectionBody,
   PayloadTooLargeResponse,
   PaymentMethod,
   PlanDetail,
@@ -6518,179 +6517,6 @@ export const useClearSubscriptionScheduledCancel = <TError = InvalidBodyResponse
       return useMutation(getClearSubscriptionScheduledCancelMutationOptions(options), queryClient);
     }
 
-export const getPauseSubscriptionCollectionUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/pause-collection`
-}
-
-/**
- * Pauses payment collection. The subscription keeps running: each
- * period still closes and its invoice is created, but the invoice
- * stays a draft. Hardcount does not finalize it, charge it or start
- * dunning (automatic payment retries). A period that ended before the
- * call and is not invoiced yet is billed first, as it stood.
- *
- * Invoices finalized before the pause are not drafts. Payment retries
- * already under way for them continue, as in Stripe. To stop them,
- * void the invoice or mark it uncollectible.
- *
- * Only `behavior: keep_as_draft` is supported. With `resumes_at`,
- * periods that end before that instant bill as drafts, and later
- * periods bill normally. Without it, the pause lasts until you call
- * `DELETE /v1/subscriptions/{id}/pause-collection`. A new call
- * replaces the current pause, including one dunning set; the pause is
- * then yours (`set_by: operator`), and a payment no longer lifts it.
- *
- * Sends the `subscription.collection_paused` webhook event, with
- * `triggered_by: operator`. If the current pause had already ended
- * (its `resumes_at` has passed), its `subscription.collection_resumed`
- * is sent first.
- * @summary Pause collection
- */
-export const pauseSubscriptionCollection = async (id: string,
-    pauseSubscriptionCollectionBody: PauseSubscriptionCollectionBody, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getPauseSubscriptionCollectionUrl(id),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(pauseSubscriptionCollectionBody)
-  }
-);}
-
-
-
-
-
-export const getPauseSubscriptionCollectionMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseSubscriptionCollection>>, TError,{id: string;data: PauseSubscriptionCollectionBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof pauseSubscriptionCollection>>, TError,{id: string;data: PauseSubscriptionCollectionBody}, TContext> => {
-
-const mutationKey = ['pauseSubscriptionCollection'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pauseSubscriptionCollection>>, {id: string;data: PauseSubscriptionCollectionBody}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  pauseSubscriptionCollection(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PauseSubscriptionCollectionMutationResult = NonNullable<Awaited<ReturnType<typeof pauseSubscriptionCollection>>>
-    export type PauseSubscriptionCollectionMutationBody = PauseSubscriptionCollectionBody
-    export type PauseSubscriptionCollectionMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Pause collection
- */
-export const usePauseSubscriptionCollection = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseSubscriptionCollection>>, TError,{id: string;data: PauseSubscriptionCollectionBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof pauseSubscriptionCollection>>,
-        TError,
-        {id: string;data: PauseSubscriptionCollectionBody},
-        TContext
-      > => {
-      return useMutation(getPauseSubscriptionCollectionMutationOptions(options), queryClient);
-    }
-
-export const getResumeSubscriptionCollectionUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/pause-collection`
-}
-
-/**
- * Ends a collection pause. The period that is running bills
- * normally; a period that ended during the pause keeps its draft
- * invoice. It works on a canceled subscription too, whose pause
- * still holds its unpaid invoices. Sends the
- * `subscription.collection_resumed` webhook event. If the pause had
- * already ended (its `resumes_at` has passed), the event says what
- * ended it: `triggered_by` is `payment` or `schedule`, not
- * `operator`. Calling it on a subscription that is
- * not paused returns the subscription unchanged and sends no event.
- * @summary Resume collection
- */
-export const resumeSubscriptionCollection = async (id: string, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getResumeSubscriptionCollectionUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getResumeSubscriptionCollectionMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeSubscriptionCollection>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof resumeSubscriptionCollection>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['resumeSubscriptionCollection'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resumeSubscriptionCollection>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  resumeSubscriptionCollection(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ResumeSubscriptionCollectionMutationResult = NonNullable<Awaited<ReturnType<typeof resumeSubscriptionCollection>>>
-
-    export type ResumeSubscriptionCollectionMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Resume collection
- */
-export const useResumeSubscriptionCollection = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeSubscriptionCollection>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof resumeSubscriptionCollection>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getResumeSubscriptionCollectionMutationOptions(options), queryClient);
-    }
-
 export const getSetSubscriptionBillingThresholdsUrl = (id: string,) => {
 
 
@@ -8518,8 +8344,8 @@ export const getAddInvoiceLineItemUrl = (id: string,) => {
  * `unit_amount_cents`, and the line takes the invoice's currency. Only
  * draft invoices you created (`billing_reason` `manual`) accept new
  * lines; their tax is calculated at finalize. A draft the billing
- * engine made for a subscription, such as a period that closed while
- * collection was paused, keeps the lines and tax it was built with:
+ * engine made for a subscription, such as one whose tax is pending,
+ * keeps the lines and tax it was built with:
  * a line added to it answers 409 `invoice_not_manual`. Bill a one-off
  * charge on its own invoice (`POST /v1/invoices`).
  * @summary Add a line item to a draft invoice
@@ -10831,8 +10657,8 @@ export const getRetryInvoiceTaxUrl = (id: string,) => {
  * invoice, so check its `attention`.
  *
  * When the tax resolves on an invoice the billing engine made, the
- * call also finalizes it, in the same transaction as the tax, unless
- * collection is paused on its subscription. If nothing is then due,
+ * call also finalizes it, in the same transaction as the tax. If
+ * nothing is then due,
  * the invoice is marked paid at once; otherwise the automatic charge
  * collects it on its next run. An invoice you created stays a draft
  * for you to finalize. If the finalize fails, the call returns 500 or

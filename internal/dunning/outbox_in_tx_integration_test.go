@@ -258,7 +258,6 @@ func (f *eventFixture) outboxRows(t *testing.T, eventType string) int {
 // Every action applies, because the fixture's subscription is active.
 func appliedOutcome(acts finalActions) domain.DunningEscalationOutcome {
 	return domain.DunningEscalationOutcome{
-		SubscriptionPaused:   acts.sub == domain.SubActionPause,
 		SubscriptionCanceled: acts.sub == domain.SubActionCancel,
 		InvoiceWrittenOff:    acts.inv == domain.InvActionMarkUncollectible,
 	}

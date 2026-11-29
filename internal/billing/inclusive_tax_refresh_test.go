@@ -74,8 +74,8 @@ func sumAmounts(lines []domain.InvoiceLineItem) int64 {
 
 // engineDraft stores a draft the way billing's build paths do: tax applied
 // to the lines at their price, then the lines and the header saved as they
-// come out. Collection paused is the common reason such a draft is still
-// open a day later.
+// come out. A draft like this still open a day later is one an earlier
+// release kept open while collection was paused on its subscription.
 func engineDraft(reason domain.InvoiceBillingReason, lines ...domain.InvoiceLineItem) draftBuild {
 	return func(t *testing.T, e *Engine, fake *stripeTaxFake) {
 		t.Helper()
