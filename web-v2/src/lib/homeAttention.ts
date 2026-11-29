@@ -50,6 +50,9 @@ export interface AttentionCounts {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+// Critical lines come first, then warnings, then information.
+const SEVERITY_ORDER: Record<AttentionSeverity, number> = { danger: 0, warning: 1, info: 2 }
+
 export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
   const lines: AttentionLine[] = []
   if (c.outOfCredit) {
@@ -108,5 +111,6 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       to: ATTENTION_LISTS.open.to,
     })
   }
-  return lines
+  // A stable sort keeps each group in the order above.
+  return lines.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 }

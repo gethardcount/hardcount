@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { createCreditNote, getInvoiceUnusedCredit } from '@/lib/gen/queries.gen'
@@ -10,16 +10,15 @@ import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import type { IssueCreditFailure } from '@/lib/actionOutcomes'
 import {
   KEPT_BACK_LINE,
-  movesToAll,
   previewRefusal,
   refundButtonLabel,
+  refundChoiceStep,
   refundFailure,
   refundLine,
   reliefRequest,
   takesAllLine,
   unusedCreditLine,
   whereItGoes,
-  type RefundChoice,
 } from '@/lib/topupRefund'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useSingleFlight } from '@/hooks/useSingleFlight'
@@ -45,14 +44,13 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
   const queryClient = useQueryClient()
   const key = useRef(crypto.randomUUID())
   const unknownKey = useRef(false)
-  const [choice, setChoice] = useState<RefundChoice>('all')
-  const [partInput, setPartInput] = useState('')
-  const [movedToAll, setMovedToAll] = useState(false)
+  const [{ choice, partInput, movedToAll }, step] = useReducer(refundChoiceStep, { choice: 'all', partInput: '', movedToAll: false })
   const [failure, setFailure] = useState<IssueCreditFailure | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
+  // A cleared amount is read at once, not after the pause.
   const partText = useDebouncedValue(partInput.trim(), 400)
-  const partCents = dollarsToWholeCents(partText) ?? 0
+  const partCents = partInput.trim() === '' ? 0 : dollarsToWholeCents(partText) ?? 0
   const partError = choice === 'part' && partText !== '' && !(partCents > 0) ? amountInputError(partText, '25.00', true) : null
 
   // gcTime 0: each opening reads the preview afresh, never an earlier
@@ -72,11 +70,8 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
   // A part that returns the last of the payment takes all the unused credit:
   // the choice moves to All of it, and the dialog says why.
   useEffect(() => {
-    if (part.data && movesToAll(part.data, choice)) {
-      setChoice('all')
-      setMovedToAll(true)
-    }
-  }, [part.data, choice])
+    if (part.data) step({ type: 'partPreview', preview: part.data })
+  }, [part.data])
 
   const preview = choice === 'all' ? all.data : partCents > 0 ? part.data : undefined
   const loading = choice === 'all' ? all.isLoading : part.isFetching
@@ -152,7 +147,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
                   type="radio"
                   name="refund-choice"
                   checked={choice === 'all'}
-                  onChange={() => { setChoice('all'); setFailure(null) }}
+                  onChange={() => { step({ type: 'choose', choice: 'all' }); setFailure(null) }}
                   className="h-4 w-4 accent-primary"
                 />
                 All of it
@@ -162,7 +157,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
                   type="radio"
                   name="refund-choice"
                   checked={choice === 'part'}
-                  onChange={() => { setChoice('part'); setMovedToAll(false); setFailure(null) }}
+                  onChange={() => { step({ type: 'choose', choice: 'part' }); setFailure(null) }}
                   className="h-4 w-4 accent-primary"
                 />
                 Part of it
@@ -176,7 +171,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
                     inputMode="decimal"
                     value={partInput}
                     aria-invalid={partError || refusal?.place === 'field' ? true : undefined}
-                    onChange={(e) => setPartInput(e.target.value)}
+                    onChange={(e) => step({ type: 'type', partInput: e.target.value })}
                   />
                   {partError && <p className="text-xs text-destructive">{partError}</p>}
                   {!partError && refusal?.place === 'field' && <p className="text-xs text-destructive">{refusal.message}</p>}

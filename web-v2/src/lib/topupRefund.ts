@@ -31,7 +31,9 @@ export function refundButtonLabel(p: TopupRefundPreview): string {
 }
 
 // whereItGoes says where the refund goes, from the preview's split, and
-// what earlier documents already returned on the payment.
+// what earlier documents already returned on the payment. The part returned
+// another way is recorded by the refund itself, so the operator is told to
+// pay it, not to record it.
 export function whereItGoes(p: TopupRefundPreview): string[] {
   const fmt = (cents: number) => formatCents(cents, p.currency)
   const card = p.refund_amount_cents
@@ -43,9 +45,9 @@ export function whereItGoes(p: TopupRefundPreview): string[] {
     where = `To the customer's card: ${fmt(card)}.`
   } else if (card === 0) {
     // After a lost dispute, nothing more can go back to the card.
-    where = `The card can't take any more. Record ${fmt(other)} as returned another way once you have paid it.`
+    where = `The card can't take any more, so pay the customer back yourself. Hardcount records ${fmt(other)} as returned another way.`
   } else {
-    where = `The card can take ${fmt(card)} more. Record the other ${fmt(other)} as returned another way once you have paid it.`
+    where = `To the customer's card: ${fmt(card)}. Pay the other ${fmt(other)} back yourself: Hardcount records it as returned another way.`
   }
   return p.already_returned_cents > 0 ? [where, `Already returned on this payment: ${fmt(p.already_returned_cents)}.`] : [where]
 }
@@ -55,6 +57,34 @@ export function whereItGoes(p: TopupRefundPreview): string[] {
 // instead of showing the server's refusal, which asks for retire_all.
 export function movesToAll(p: TopupRefundPreview, choice: RefundChoice): boolean {
   return choice === 'part' && p.takes_all
+}
+
+// RefundChoiceState is the dialog's choice: all the unused credit or a part,
+// the amount typed for the part, and whether the dialog moved to All of it
+// (it then says why, until a new amount is typed).
+export interface RefundChoiceState {
+  choice: RefundChoice
+  partInput: string
+  movedToAll: boolean
+}
+
+export type RefundChoiceEvent =
+  | { type: 'choose'; choice: RefundChoice }
+  | { type: 'type'; partInput: string }
+  | { type: 'partPreview'; preview: TopupRefundPreview }
+
+// refundChoiceStep is the choice after an event. A part preview that takes
+// all moves to All of it and clears the amount, so choosing Part again starts
+// from an empty field instead of moving back at once.
+export function refundChoiceStep(s: RefundChoiceState, e: RefundChoiceEvent): RefundChoiceState {
+  switch (e.type) {
+    case 'choose':
+      return { ...s, choice: e.choice }
+    case 'type':
+      return { ...s, partInput: e.partInput, movedToAll: false }
+    case 'partPreview':
+      return movesToAll(e.preview, s.choice) ? { choice: 'all', partInput: '', movedToAll: true } : s
+  }
 }
 
 export function takesAllLine(p: TopupRefundPreview): string {

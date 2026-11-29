@@ -1336,18 +1336,24 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   })
   await page.route(url => url.pathname === '/v1/analytics/overview', async route => {
     const answer = await route.fetch()
-    await route.fulfill({ response: answer, json: { ...(await answer.json()), open_invoices: 0, outstanding_by_currency: [] } })
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), open_invoices: 0, outstanding_by_currency: [], refunds_needing_attention: 0 } })
   })
   await page.goto('/')
   const lines = page.getByRole('region', { name: 'Attention required' }).getByRole('link')
-  await expect(lines.first()).toHaveText(/1 credit balance has run out/)
+  // Critical lines first, then warnings, then information.
+  await expect(lines).toHaveText([
+    /^1 top-up payment is disputed/,
+    /^2 refunds or lost disputes are not recorded yet/,
+    /^3 open invoices with a failed payment/,
+    /^1 credit balance has run out/,
+    /^2 invoices in payment retry/,
+    /^2 credit balances are low/,
+    /^5 open invoices(?! with)/,
+  ])
   await expect(lines.filter({ hasText: '1 credit balance has run out' })).toHaveAttribute('href', '/credits?balance=out')
   await expect(lines.filter({ hasText: '2 credit balances are low' })).toHaveAttribute('href', '/credits?balance=low')
-  // The top-up lines sit after the credit lines and before failed payments.
-  await expect(lines.nth(2)).toHaveText(/^1 top-up payment is disputed/)
-  await expect(lines.nth(2)).toHaveAttribute('href', '/invoices?attention=dispute_open')
-  await expect(lines.nth(3)).toHaveText(/^2 refunds or lost disputes are not recorded yet/)
-  await expect(lines.nth(3)).toHaveAttribute('href', '/invoices?attention=outside_return_unrecorded')
+  await expect(lines.filter({ hasText: 'top-up payment is disputed' })).toHaveAttribute('href', '/invoices?attention=dispute_open')
+  await expect(lines.filter({ hasText: 'not recorded yet' })).toHaveAttribute('href', '/invoices?attention=outside_return_unrecorded')
   await expect(lines.filter({ hasText: '3 open invoices with a failed payment' })).toHaveAttribute('href', '/invoices?status=finalized&payment_status=failed')
   await expect(lines.filter({ hasText: '2 invoices in payment retry' })).toHaveAttribute('href', '/dunning?state=active')
   await expect(lines.filter({ hasText: /^5 open invoices(?! with)/ })).toHaveAttribute('href', '/invoices?status=finalized')

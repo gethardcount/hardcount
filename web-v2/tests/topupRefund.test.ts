@@ -11,6 +11,7 @@ import {
   refundButtonLabel,
   refundFailure,
   refundLine,
+  refundChoiceStep,
   refundOutcome,
   reliefRequest,
   takesAllLine,
@@ -42,10 +43,10 @@ test('the refund is said at the price paid when it differs from the credit taken
 test('where the money goes follows the preview’s split', () => {
   assert.deepEqual(whereItGoes(preview()), ["To the customer's card: $54.00."])
   assert.deepEqual(whereItGoes(preview({ card_cents: 4000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })),
-    ['The card can take $40.00 more. Record the other $14.00 as returned another way once you have paid it.'])
+    ["To the customer's card: $40.00. Pay the other $14.00 back yourself: Hardcount records it as returned another way."])
   // After a lost dispute the card takes nothing.
   assert.deepEqual(whereItGoes(preview({ card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
-    ["The card can't take any more. Record $54.00 as returned another way once you have paid it."])
+    ["The card can't take any more, so pay the customer back yourself. Hardcount records $54.00 as returned another way."])
   assert.deepEqual(whereItGoes(preview({ paid_by_card: false, card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
     ['This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records $54.00 as returned another way.'])
   assert.deepEqual(whereItGoes(preview({ already_returned_cents: 3600 })),
@@ -60,6 +61,20 @@ test('a part that takes all moves the choice to All of it, never showing the ser
   assert.equal(previewRefusal(lastOfIt, 'part'), null)
   assert.equal(movesToAll(preview({ takes_all: true }), 'all'), false)
   assert.equal(takesAllLine(lastOfIt), 'This refund returns the last of the payment, so it takes all $60.00 of unused credit.')
+})
+
+// Once a part moves to All of it, the amount is cleared, so Part can be
+// chosen again with an empty field; why it moved stays until a new amount.
+test('after a part moves to All of it, Part can be chosen again with an empty amount', () => {
+  const lastOfIt = preview({ takes_all: true, refund_cents: 6300, refused: { code: 'validation_error', message: 'send retire_all.' } })
+  let s = refundChoiceStep({ choice: 'part', partInput: '70', movedToAll: false }, { type: 'partPreview', preview: lastOfIt })
+  assert.deepEqual(s, { choice: 'all', partInput: '', movedToAll: true })
+  s = refundChoiceStep(s, { type: 'choose', choice: 'part' })
+  assert.deepEqual(s, { choice: 'part', partInput: '', movedToAll: true })
+  // A preview that arrives for All of it moves nothing.
+  assert.deepEqual(refundChoiceStep(s, { type: 'partPreview', preview: preview() }), s)
+  s = refundChoiceStep(s, { type: 'type', partInput: '3' })
+  assert.deepEqual(s, { choice: 'part', partInput: '3', movedToAll: false })
 })
 
 test('a refusal of the whole refund fills the dialog; a refusal of a part goes under its field', () => {
