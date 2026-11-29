@@ -97,8 +97,9 @@ type PreviewResult struct {
 // subscription's CURRENT period. It is what the operator surfaces show (the
 // subscription page and create_preview's default window), so it mirrors the
 // close rather than the threshold scan: base fees come from the close's own
-// closeBaseFeeLines (a calendar stub, a mid-period add, a quantity change or
-// a plan swap prorates exactly as the invoice will), and usage is rated over
+// closeBaseFeeLines (a calendar stub, or a part of the period an earlier
+// release's item change left, prorates exactly as the invoice will), and
+// usage is rated over
 // the same per-meter windows the close bills (meterUsageIntervals). Before
 // 2026-10-16 the preview showed the full base fee for a 19-day calendar stub
 // the close billed at 19/31 (M-SUB-1).
@@ -255,43 +256,6 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 		(periodStart.Before(*sub.CurrentBillingPeriodStart) || periodEnd.After(*sub.CurrentBillingPeriodEnd)) {
 		result.Warnings = append(result.Warnings,
 			"Estimate at the current period's prices: usage outside the current billing period is priced as if it were billed now.")
-	}
-
-	// Estimate-scope warning (ADR-045): create_preview is a full-period
-	// estimate that does NOT replicate the cycle's mid-period segment
-	// proration. Rather than misstating a subscription that changed
-	// mid-period, it says so on the warnings channel.
-	//
-	// Segment proration: a mid-LIFE change within [periodStart, periodEnd]
-	// makes the cycle bill base fees and usage per segment (each at its own
-	// rate × duration), which the full-period estimate flattens. Only plan
-	// swaps, quantity changes, and item removals qualify — the 'add' rows
-	// include every item's INITIAL creation (emitted by the subscription_items
-	// insert trigger, migration 0029), which is not a mid-period change and
-	// would false-positive the warning on every sub in its first period. Since
-	// the ADR-012 amendment (2026-07-26) the interval writers agree:
-	// a period-start-day 'add' opens its interval at periodStart (write-time
-	// day-grade, ADR-101), so a first period bills the full base and this filter matches the money. Same
-	// [periodStart, periodEnd] window the cycle's segment-aware billing keys
-	// off. e.subs is always wired in production and the create_preview path;
-	// the nil-guard only spares narrow subs-less unit tests (the warning is
-	// advisory, never a number).
-	if e.subs != nil {
-		itemChanges, err := e.subs.ListItemChangesInPeriod(ctx, sub.TenantID, sub.ID, periodStart, periodEnd)
-		if err != nil {
-			return PreviewResult{}, fmt.Errorf("preview: list item changes: %w", err)
-		}
-		midLifeChange := false
-		for _, c := range itemChanges {
-			if c.ChangeType != "add" { // plan | quantity | remove
-				midLifeChange = true
-				break
-			}
-		}
-		if midLifeChange {
-			result.Warnings = append(result.Warnings,
-				"Estimate shows each base fee for the whole window; the plan, quantity, or item set changed during it, so the actual invoice may prorate base fees per segment.")
-		}
 	}
 
 	if result.Totals, err = computePreviewTotals(result.Lines); err != nil {

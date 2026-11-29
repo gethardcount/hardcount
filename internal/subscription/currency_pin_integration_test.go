@@ -105,8 +105,8 @@ func TestCurrencyPin(t *testing.T) {
 		t.Fatalf("second EUR sub must pass: %v", err)
 	}
 
-	// Cross-currency SWAP refuses even on a single-item sub (raw-cents
-	// proration): schedule a swap of the EUR sub's item to a USD plan.
-	_, err = svc.UpdateItem(ctx, tenantID, subEUR.ID, subEUR.Items[0].ID, UpdateItemInput{NewPlanID: usdB.ID})
-	wantRefusal(err, "current plan", "cross-currency swap")
+	// A plan change to another currency refuses even on a single-item sub:
+	// the outgoing plan bills the period it applies after.
+	_, err = svc.SchedulePlanChange(ctx, tenantID, subEUR.ID, subEUR.Items[0].ID, PlanChangeInput{NewPlanID: usdB.ID})
+	wantRefusal(err, "current plan", "cross-currency plan change")
 }

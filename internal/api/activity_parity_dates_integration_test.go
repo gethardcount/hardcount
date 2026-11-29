@@ -125,8 +125,8 @@ func (r *datesRig) finalizeRowMeta(invoiceID string) map[string]any {
 // TestActivityDates_BornFinalized is P-1: the finalize audit row of an
 // invoice Hardcount created already finalized says so (born_finalized: true), so
 // the "Invoice finalized" line can say why the invoice exists. Writers: the
-// day-1 invoice, the proration invoice of an immediate upgrade, the cycle
-// close and the final invoice of an immediate cancel. The spend threshold's
+// day-1 invoice, the cycle close and the final invoice of an immediate
+// cancel. The spend threshold's
 // row is checked in internal/billing; a draft finalized by the operator or by
 // the tax retry never carries the flag (internal/invoice).
 func TestActivityDates_BornFinalized(t *testing.T) {
@@ -139,18 +139,10 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 			"base_amount_cents": cents, "base_bill_timing": timing,
 		}}).want(t, 201, "create plan "+code).body, "id")
 	}
-	bigger := plan("dates-bigger", 9900, "in_advance")
 	arrears := plan("dates-arrears", 3000, "in_arrears")
 
-	// Day-1 and proration.
-	upSub, upItem := r.subWithItem("upgrade", r.planID)
-	// An unpaid period invoice blocks a plan change: pay the day-1 invoice
-	// offline first.
-	r.call("POST", "/v1/invoices/"+flowStr(r.dayOne(upSub), "id")+"/record-payment", flowReq{body: map[string]any{"note": "Wire"}}).want(t, 200, "pay day-1 offline")
-	r.call("PATCH", "/v1/subscriptions/"+upSub+"/items/"+upItem, flowReq{body: map[string]any{"new_plan_id": bigger, "immediate": true}}).want(t, 200, "upgrade now")
-
-	// The final invoice of an immediate cancel, ten days into an arrears
-	// period, then the cycle close.
+	// The day-1 invoice and the cycle close, and the final invoice of an
+	// immediate cancel ten days into an arrears period.
 	cycleSub, _ := r.subWithItem("cycle", r.planID)
 	cancelSub, _ := r.subWithItem("cancel", arrears)
 	wall.Set(frozen.AddDate(0, 0, 10))
@@ -158,7 +150,7 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 	tickAt(t, r.srv, wall, r.tenantID, frozen.AddDate(0, 1, 2))
 
 	seen := map[string]int{}
-	for _, subID := range []string{upSub, cycleSub, cancelSub} {
+	for _, subID := range []string{cycleSub, cancelSub} {
 		for _, inv := range r.invoices(subID) {
 			reason := fmt.Sprint(inv["billing_reason"])
 			seen[reason]++
@@ -171,7 +163,7 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"subscription_create", "subscription_update", "subscription_cycle", "subscription_cancel"} {
+	for _, want := range []string{"subscription_create", "subscription_cycle", "subscription_cancel"} {
 		if seen[want] == 0 {
 			t.Errorf("no %s invoice among %v: the scenario did not reach that writer", want, seen)
 		}

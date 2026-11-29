@@ -171,9 +171,6 @@ const (
 	EventPaymentRefundedInStripe            = "payment.refunded_in_stripe"
 	EventSubscriptionCreated                = "subscription.created"
 	EventSubscriptionCanceled               = "subscription.canceled"
-	EventSubscriptionItemAdded              = "subscription.item.added"
-	EventSubscriptionItemUpdated            = "subscription.item.updated"
-	EventSubscriptionItemRemoved            = "subscription.item.removed"
 	EventSubscriptionPendingChangeScheduled = "subscription.pending_change.scheduled"
 	EventSubscriptionPendingChangeApplied   = "subscription.pending_change.applied"
 	EventSubscriptionPendingChangeCanceled  = "subscription.pending_change.canceled"
@@ -260,9 +257,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventPaymentMethodUpdated:               true,
 	EventSubscriptionCreated:                true,
 	EventSubscriptionCanceled:               true,
-	EventSubscriptionItemAdded:              true,
-	EventSubscriptionItemUpdated:            true,
-	EventSubscriptionItemRemoved:            true,
 	EventSubscriptionPendingChangeScheduled: true,
 	EventSubscriptionPendingChangeApplied:   true,
 	EventSubscriptionPendingChangeCanceled:  true,

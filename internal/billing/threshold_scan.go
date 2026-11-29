@@ -180,7 +180,7 @@ func (e *Engine) scanOneThreshold(ctx context.Context, sub domain.Subscription) 
 	// fire and every close proves its period snapshot under the row lock
 	// (ADR-115); the skip is an optimization that keeps boundary crossings on
 	// the full-fidelity path. We deliberately do NOT clamp-and-fire: money-correct,
-	// but it would bill exactly the mid-period-swap/scheduled-cancel subs
+	// but it would bill exactly the subs with segments or a scheduled cancel
 	// through the crude path. Accepted semantic: no subscription.threshold_
 	// crossed event for a boundary-observed crossing — the cycle invoice is the
 	// operator-visible artifact (see ADR-065).
@@ -321,25 +321,10 @@ type thresholdWatermark struct {
 // loadThresholdWatermark fetches the window's fire invoice + lines.
 // ErrNotFound = no fire = zero watermark, nil error. Any other failure is
 // loud: closing blind risks a double charge (feedback_no_silent_fallbacks).
+// The immediate cancel reads it before its transaction and re-checks the
+// instant on it (writePlanned).
 func (e *Engine) loadThresholdWatermark(ctx context.Context, tenantID, subID string, periodStart, periodEnd time.Time) (thresholdWatermark, error) {
-	return e.loadThresholdWatermarkTx(ctx, nil, tenantID, subID, periodStart, periodEnd)
-}
-
-// loadThresholdWatermarkTx is loadThresholdWatermark with the fire invoice read
-// on tx (nil: its own connection). A closer that holds the subscription row
-// lock reads on its tx, after the lock: a fire commits under the same lock, so
-// every fire committed before it is seen (BillOnPlanSwapTx). The read holds
-// the fire invoice FOR KEY SHARE until tx ends, so a void of it waits for the
-// closer's commit. The immediate cancel reads before its transaction and
-// re-checks the instant on it (writePlanned).
-func (e *Engine) loadThresholdWatermarkTx(ctx context.Context, tx *sql.Tx, tenantID, subID string, periodStart, periodEnd time.Time) (thresholdWatermark, error) {
-	var wmInv domain.Invoice
-	var err error
-	if tx != nil {
-		wmInv, err = e.invoices.GetLatestThresholdInvoiceForCycleTx(ctx, tx, tenantID, subID, periodStart, periodEnd)
-	} else {
-		wmInv, err = e.invoices.GetLatestThresholdInvoiceForCycle(ctx, tenantID, subID, periodStart, periodEnd)
-	}
+	wmInv, err := e.invoices.GetLatestThresholdInvoiceForCycle(ctx, tenantID, subID, periodStart, periodEnd)
 	if errors.Is(err, errs.ErrNotFound) {
 		return thresholdWatermark{}, nil
 	}
@@ -369,28 +354,6 @@ func (w thresholdWatermark) billedBase() bool {
 		}
 	}
 	return false
-}
-
-// ThresholdBilledThroughTx implements subscription.Biller for the atomic
-// plan swap (ADR-115, fire-vs-swap): on the swap's tx, after its period CAS
-// took the subscription row lock, the instant a threshold fire already billed
-// the sub's CURRENT period through — nil when none fired. A written-off fire
-// still billed it; a voided one did not (the watermark predicate). The swap
-// refuses to re-anchor the period below that instant; see
-// applyCrossIntervalPlanSwapTx.
-func (e *Engine) ThresholdBilledThroughTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (*time.Time, error) {
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return nil, nil
-	}
-	wm, err := e.invoices.GetLatestThresholdInvoiceForCycleTx(ctx, tx, sub.TenantID, sub.ID, *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd)
-	if errors.Is(err, errs.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("lookup threshold invoice for cycle: %w", err)
-	}
-	end := wm.BillingPeriodEnd
-	return &end, nil
 }
 
 // bucketOnFire reports whether the fire billed this (meter, price) bucket.
@@ -802,7 +765,7 @@ func (e *Engine) fireThreshold(ctx context.Context, sub domain.Subscription, eva
 	// The CAS proves the snapshot the scan page read — status=active, the
 	// period start and the watermark, exactly what scanOneThreshold gated on —
 	// under the subscription row lock. A cycle close (leader tick or operator
-	// POST /v1/billing/run), a plan swap, a cancel or a sibling fire that
+	// POST /v1/billing/run), a cancel or a sibling fire that
 	// committed since makes it 0 rows: the fire rolls back with nothing
 	// written and the next tick re-evaluates against the new period. Pre-fix
 	// the fire never touched the row, so a fire in flight across an operator
@@ -824,7 +787,7 @@ func (e *Engine) fireThreshold(ctx context.Context, sub domain.Subscription, eva
 	var inv domain.Invoice
 	err = e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
 		if err := e.subs.ClosePeriodTx(ctx, tx, sub.TenantID, sub.ID, expected,
-			*sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, *sub.NextBillingAt, sub.BillingAnchorDay); err != nil {
+			*sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, *sub.NextBillingAt); err != nil {
 			return err
 		}
 		num, err := e.settings.NextInvoiceNumberTx(ctx, tx, sub.TenantID)

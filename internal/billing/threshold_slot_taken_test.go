@@ -34,7 +34,6 @@ func TestThresholdSlotTaken(t *testing.T) {
 		{"period slot", taken(errs.CodeInvoiceBillingPeriodTaken), true},
 		{"invoice number", taken("invoice_number_taken"), false},
 		{"public token", taken("invoice_public_token_collision"), false},
-		{"proration source", taken("invoice_proration_source_taken"), false},
 		{"primary key", taken("invoice_unique_violation"), false},
 		{"bare kind", errs.ErrAlreadyExists, false},
 		{"other error", errors.New("connection reset"), false},

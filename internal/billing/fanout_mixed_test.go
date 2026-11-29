@@ -45,7 +45,7 @@ func TestSettleUnusedAcrossFunding_MixedPaidUnpaid_NoSilentDrop(t *testing.T) {
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		SubtotalCents: 8333, TotalAmountCents: 8333, AmountPaidCents: 6333, AmountDueCents: 2000,
-		BillingReason: domain.BillingReasonSubscriptionUpdate, SourcePlanChangedAt: &changeAt,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
 		BillingPeriodStart: changeAt, BillingPeriodEnd: periodEnd,
 	}
 	inv := &mockInvoices{invoices: []domain.Invoice{baseInv, upInv}, lineItems: []domain.InvoiceLineItem{baseLine}}

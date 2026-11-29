@@ -35,10 +35,10 @@ func TestBillOnCancel_FansAcrossUpgradeInvoice(t *testing.T) {
 		CanceledAt:                &cancelAt,
 	}
 
-	// Day-1 base invoice ($100 paid) + mid-period upgrade proration invoice
-	// ($83.33 paid). The upgrade invoice is identified by its header
-	// (subscription_update + source_plan_changed_at in period), not a line at
-	// periodStart — exactly the row FindBaseInvoiceForPeriod used to miss.
+	// Day-1 base invoice ($100 paid) + an earlier release's mid-period upgrade
+	// proration invoice ($83.33 paid). The upgrade invoice is identified by
+	// its header (subscription_update, billing_period_start in the period),
+	// not a line at periodStart.
 	baseInv := domain.Invoice{
 		ID: "inv_base", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
@@ -53,9 +53,8 @@ func TestBillOnCancel_FansAcrossUpgradeInvoice(t *testing.T) {
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
 		SubtotalCents: 8333, TotalAmountCents: 8333,
-		BillingReason:       domain.BillingReasonSubscriptionUpdate,
-		SourcePlanChangedAt: &changeAt,
-		BillingPeriodStart:  changeAt, BillingPeriodEnd: periodEnd,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
+		BillingPeriodStart: changeAt, BillingPeriodEnd: periodEnd,
 	}
 	inv := &mockInvoices{
 		invoices:  []domain.Invoice{baseInv, upInv},

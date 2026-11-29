@@ -23,3 +23,11 @@ invoice is_simulated
 # the field was left out when empty, so no invoice the job compares (those on
 # a clock are deleted by 00241) ever carried it.
 invoice test_clock_id
+
+# The item change that made a plan-change invoice (billing_reason
+# subscription_update): when it happened, the item, and its kind. Items no
+# longer change in the middle of a period, and the migration drops the
+# columns; the invoice keeps its billing_reason, period, lines and amounts.
+invoice source_plan_changed_at
+invoice source_subscription_item_id
+invoice source_change_type

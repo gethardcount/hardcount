@@ -9,21 +9,22 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// TestCustomerUsage_PlanSwappedAwayThisPeriod_CountsInTotals (review round 3
-// of #1386): the close bills a meter's usage on the plan a subscription
-// swapped away from this period. Customer usage, the public cost dashboard's
-// projected total and the margin report read the same rated rows, so each
-// counts that usage in the plan's currency. The meter's currency comes from
-// the plan the rater read for the row, not from the current items' plans.
+// TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals (review round 3
+// of #1386): the close bills a meter's usage on the plan an earlier release's
+// change moved a subscription away from this period. Customer usage, the
+// public cost dashboard's projected total and the margin report read the
+// same rated rows, so each counts that usage in the plan's currency. The
+// meter's currency comes from the plan the rater read for the row, not from
+// the current items' plans.
 //
 // Mutation: take the meter's currency from the current items' plans only,
 // and the meter has currency "", its 2000c leave the totals and the
 // projected total, and the margin report names no revenue currency.
-func TestCustomerUsage_PlanSwappedAwayThisPeriod_CountsInTotals(t *testing.T) {
+func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
 	lf := newLiveFixture(t, "Customer Usage Swapped Plan", 0)
 
 	tok, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
@@ -41,9 +42,7 @@ func TestCustomerUsage_PlanSwappedAwayThisPeriod_CountsInTotals(t *testing.T) {
 	}
 
 	lf.ingestUsage(t, lf.ctx, 20, 100) // 2000c of calls on the first plan
-	if _, err := lf.subSvc.UpdateItem(lf.ctx, lf.tenantID, lf.subID, lf.itemID, subscription.UpdateItemInput{NewPlanID: planB.ID, Immediate: true}); err != nil {
-		t.Fatalf("swap plan: %v", err)
-	}
+	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, time.Now().UTC(), planB.ID, 1, "plan")
 
 	customers := customer.NewPostgresStore(lf.db)
 	view := usage.NewCustomerUsageService(lf.usageSvc, customers, lf.subStore, lf.pricingSvc)

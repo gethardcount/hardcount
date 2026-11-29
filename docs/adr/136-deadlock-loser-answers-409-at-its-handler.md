@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed))
 
 ## Summary
 
@@ -156,3 +156,14 @@ account's invoice-number row).
 ## Amendment 2026-11-10 (ADR-139): the cancel's second plan is not a deadlock retry
 
 The cancel now plans its bill before its transaction and plans it again once when the subscription moved in between ([ADR-139](139-cancel-prices-before-its-transaction.md)). That second plan follows a compare-and-set that wrote nothing, not a deadlock: a 40P01 or a 55P03 still answers `409` here, and is not run again in the process. Before a cancel's second plan, or its `409` `concurrent_change` after a second move, only an ended period's invoice and a `tax_calculations` row with no invoice can have been saved, as before a lost deadlock.
+
+## Amendment 2026-11-29: the add and remove item routes are removed
+
+`POST /v1/subscriptions/{id}/items` and
+`DELETE /v1/subscriptions/{id}/items/{itemID}` are removed with the other
+item changes that took effect in the middle of a period (migration 00254).
+`PATCH /v1/subscriptions/{id}/items/{itemID}` now only schedules a plan
+change for the period's end. It still answers a lost deadlock or an ended
+lock wait with `409 concurrent_change`: the only thing it commits before its
+change is `CloseEndedPeriodFirst`'s invoice, and the change returns no error
+once its transaction has committed.

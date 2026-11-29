@@ -1,7 +1,7 @@
 # ADR-066: Threshold money semantics — prorated reset base, atomic fire→reset, $0 auto-pay, max/last deferral
 
 **Date:** 2026-07-02
-**Status:** Accepted (fixes 4/atomicity/6 shipped in P1b #339; fix 5 + the immediate-cancel watermark shipped in P1c; amended 2026-10-11 and 2026-10-23; `reset_billing_cycle` removed 2026-10-23, see [that amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed); a fire bills usage only since 2026-10-23, see the [last amendment](#amendment-2026-10-23-a-fire-bills-usage-only)); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decision 4's rule-bucket granularity, built in PR-2; the package clamp, removed in PR-3; the ladder seed key and the flat threshold window, not built yet)
+**Status:** Accepted (fixes 4/atomicity/6 shipped in P1b #339; fix 5 + the immediate-cancel watermark shipped in P1c; amended 2026-10-11 and 2026-10-23; `reset_billing_cycle` removed 2026-10-23, see [that amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed); a fire bills usage only since 2026-10-23, see the [last amendment](#amendment-2026-10-23-a-fire-bills-usage-only)); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decision 4's rule-bucket granularity, built in PR-2; the package clamp, removed in PR-3; the ladder seed key and the flat threshold window, not built yet); amended 2026-11-29: the plan swap's watermark read is removed, see the [amendment](#amendment-2026-11-29-no-plan-swap-reads-the-watermark)
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Until each part is built, this ADR describes the code. In decision 4, "granularity is the rule bucket, not the meter" goes, because a meter has one aggregation and `last_ever` is dropped (PR-2, built in #1376: a max or last meter's buckets are deferred, a sum or count meter's are not). In the 2026-10-11 amendment, the ladder seed keys on the price id instead of the resolved rule version. The ambiguous-config failure goes, because lines carry the price id the seed keys on (PR-4). The non-monotone package clamp goes, because a package always rounds up with no overage (PR-3, built in #1381: a slice that would be negative is an error, not a clamp). The threshold invoice prices each plan window instead of one flat window (PR-4). ADR-130 leaves the one-transaction fire, the $0 rule and the write-off amendment as they are. Removing `reset_billing_cycle=true` (and with it the prorated reset base) was a separate change, approved and made on 2026-10-23 ([amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed)).
 
@@ -539,3 +539,13 @@ exemption, so a period open across the upgrade bills its base once.
 `TestThresholdKeepAnchor_InvoicesUnchanged`'s golden file was rewritten on
 purpose: the threshold invoices lost their base line, the close and the
 cancel gained it, and every usage line stayed the same.
+
+## Amendment 2026-11-29: no plan swap reads the watermark
+
+The immediate switch between monthly and yearly is removed
+([ADR-056](056-atomic-cross-interval-plan-swap.md)), and with it the swap's
+guard against re-anchoring the period below a threshold invoice
+(`ThresholdBilledThroughTx`). A written-off threshold invoice still counts as
+having billed its window for the readers that remain: the cycle close and
+the cancel. `TestThresholdWriteOff_CrossIntervalSwapBillsOnlyTheResidual`
+and `TestThresholdBilledThroughTx_WriteOffKeepsVoidDrops` are deleted.

@@ -520,7 +520,7 @@ func TestUsageAfterClose_HeldReleaseInTheGrace_PendingPlan(t *testing.T) {
 	r.newSub("held", r.planC, lagP0)
 	item := r.sub().Items[0].ID
 	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+item, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": planT, "immediate": false}, http.StatusOK)
+		map[string]any{"new_plan_id": planT}, http.StatusOK)
 	if it := r.sub().Items[0]; it.PendingPlanID != planT || it.PendingPlanEffectiveAt == nil || !it.PendingPlanEffectiveAt.Equal(lagB) {
 		t.Fatalf("item pending plan = %s at %v, want plan T at %v", it.PendingPlanID, it.PendingPlanEffectiveAt, lagB)
 	}

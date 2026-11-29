@@ -32,21 +32,6 @@ func BeginningOfDayIn(t time.Time, loc *time.Location) time.Time {
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UTC()
 }
 
-// SameCalendarDayIn reports whether a and b fall on the same calendar
-// day in loc. Calendar-day identity — deliberately not a duration
-// test — so DST-transition days and mid-day period starts (threshold
-// reset, ADR-091 org-TZ seams) classify correctly. Shared by the
-// day-grade add clamps in billing.itemBaseSegments and the
-// subscription AddItem proration (ADR-012 amendment 2026-07-26).
-func SameCalendarDayIn(a, b time.Time, loc *time.Location) bool {
-	if loc == nil {
-		loc = time.UTC
-	}
-	ay, am, ad := a.In(loc).Date()
-	by, bm, bd := b.In(loc).Date()
-	return ay == by && am == bm && ad == bd
-}
-
 // beginningOfMonthIn snaps `t` to the first-of-month-at-00:00 in `loc`,
 // returned as UTC. Calendar-billing anchor helper. Shared between
 // subscription.Service (creation / reset) and
@@ -145,8 +130,7 @@ func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 //     boundary is always the 1st regardless of the input day-of-month
 //     (anchorDay is unused on this path). A high day-of-month only reaches
 //     here transiently — the first-period stub when a sub is created on
-//     the 29th/30th/31st (cross-interval plan swaps re-anchor to `now`, they
-//     do NOT carry an anniversary day onto a calendar sub).
+//     the 29th/30th/31st.
 //   - Anniversary monthly: advance to the anchor day-of-month, clamped to the
 //     target month's last day (ADR-055), from the stored anchorDay — so a
 //     Jan-31 anchor yields Jan 31, Feb 28, Mar 31, … and never ratchets off
@@ -252,7 +236,7 @@ func AnchorDayFor(periodStart time.Time, billingTime SubscriptionBillingTime, in
 // is on-anchor at Feb 28). It is half of CyclePeriod.CycleDays' test for a
 // period on its anchor (the other half is the end); an off-anchor start comes
 // from a seam after the org timezone changes (ADR-077, resolved live each
-// roll), or from a swap that rewrote the anchor.
+// roll), or from an earlier release's swap that rewrote the anchor.
 //
 // anchorDay <= 0 is calendar billing, which snaps to a fixed grid (the 1st) and
 // whose proration denominator never collapses; it is reported on-anchor so the
@@ -442,10 +426,9 @@ type SubscriptionItem struct {
 	Metadata               json.RawMessage `json:"metadata,omitempty"`
 	PendingPlanID          string          `json:"pending_plan_id,omitempty"`
 	PendingPlanEffectiveAt *time.Time      `json:"pending_plan_effective_at,omitempty"`
-	// PlanChangedAt stamps the last immediate plan swap on this item. Feeds the
-	// per-item proration dedup key (invoices.source_plan_changed_at plus
-	// source_subscription_item_id) so retries of the same change converge on
-	// the existing invoice. Nil until the first immediate plan change.
+	// PlanChangedAt is when the item's plan last changed: the period
+	// boundary a scheduled plan change took effect at. Nil until its first
+	// plan change.
 	PlanChangedAt *time.Time `json:"plan_changed_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
@@ -474,27 +457,6 @@ type ItemInterval struct {
 type MeterCoverageEnd struct {
 	MeterID string
 	EndsAt  time.Time
-}
-
-// SubscriptionItemChange is one row from the subscription_item_changes
-// audit table (migration 0029). Captures every plan/quantity mutation
-// on a subscription_item with both before- and after-state. Drives the
-// segment-aware base-fee billing at cycle close: each row demarcates
-// a [pre-change, post-change] boundary the engine uses to bill each
-// segment at its own plan + quantity rate. Matches the Lago /
-// Chargebee / Orb shape for mid-period proration.
-type SubscriptionItemChange struct {
-	ID                 string    `json:"id"`
-	TenantID           string    `json:"tenant_id"`
-	SubscriptionID     string    `json:"subscription_id"`
-	SubscriptionItemID string    `json:"subscription_item_id,omitempty"`
-	ChangeType         string    `json:"change_type"` // add | remove | plan | quantity
-	FromPlanID         string    `json:"from_plan_id,omitempty"`
-	ToPlanID           string    `json:"to_plan_id,omitempty"`
-	FromQuantity       int64     `json:"from_quantity,omitempty"`
-	ToQuantity         int64     `json:"to_quantity,omitempty"`
-	ChangedAt          time.Time `json:"changed_at"`
-	CreatedAt          time.Time `json:"created_at"`
 }
 
 type Subscription struct {
@@ -544,8 +506,9 @@ type Subscription struct {
 	// month-end clamp advances from so a Jan-31 anchor bills Jan 31, Feb 28,
 	// Mar 31, … instead of ratcheting off month-end (ADR-055). 0 for
 	// calendar-monthly subs (always the 1st) and legacy/unset rows (the
-	// advance then falls back to the historical path). Recomputed whenever the
-	// cycle re-anchors to "now" (a cross-interval swap).
+	// advance then falls back to the historical path). Set when the
+	// subscription is created; a row an earlier release's cross-interval swap
+	// re-anchored keeps the day that swap wrote.
 	BillingAnchorDay int `json:"billing_anchor_day,omitempty"`
 	// BillingFailure is set while the billing run is failing on the work
 	// this subscription has due now, and nil otherwise (ADR-119). Composed at

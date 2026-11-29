@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,11 +52,13 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		"external_id": "removed-cust", "display_name": "Removed Routes Customer",
 		"email": "billing@removed.test",
 	}).want(t, 201, "create customer").body, "id")
-	subID := flowStr(call("POST", "/v1/subscriptions", map[string]any{
+	sub := call("POST", "/v1/subscriptions", map[string]any{
 		"code": "removed-sub", "display_name": "Removed Routes Subscription", "customer_id": customerID,
 		"items":        []map[string]any{{"plan_id": planID, "quantity": 1}},
 		"billing_time": "anniversary",
-	}).want(t, 201, "create subscription").body, "id")
+	}).want(t, 201, "create subscription").body
+	subID := flowStr(sub, "id")
+	itemID := flowStr(flowList(sub, "items")[0], "id")
 	// A dunning policy, so finalizing an invoice with no card opens a run.
 	call("PUT", "/v1/dunning/policy", map[string]any{
 		"final_subscription_action": "pause", "final_invoice_action": "none",
@@ -207,6 +211,14 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			body:       map[string]any{"trial_end": "2026-12-01T00:00:00Z"},
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
+		// A subscription's items are set when it is created: nothing
+		// replaces adding one. The kept call reads the subscription.
+		{
+			name:   "subscription add item",
+			method: "POST", path: "/v1/subscriptions/" + subID + "/items",
+			body:       map[string]any{"plan_id": planID, "quantity": 1},
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +238,26 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 				t.Errorf("kept %s %s = %d %s, want 2xx", tc.keptMethod, tc.kept, kept.status, kept.raw)
 			}
 		})
+	}
+
+	// An item is no longer removed. Its path still takes PATCH, the plan
+	// change, so the router answers DELETE with 405 and names PATCH.
+	itemPath := "/v1/subscriptions/" + subID + "/items/" + itemID
+	req, err := http.NewRequest(http.MethodDelete, ts.URL+itemPath, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("DELETE %s: %v", itemPath, err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed || !slices.Contains(strings.Split(res.Header.Get("Allow"), ", "), http.MethodPatch) {
+		t.Errorf("DELETE %s = %d (Allow %q), want 405 naming PATCH: removing an item was removed", itemPath, res.StatusCode, res.Header.Get("Allow"))
+	}
+	if items := flowList(call("GET", "/v1/subscriptions/"+subID, nil).want(t, 200, "read subscription").body, "items"); len(items) != 1 {
+		t.Errorf("subscription has %d items after the refused DELETE, want 1", len(items))
 	}
 
 	// A customer is no longer assigned a dunning policy: the field is one the

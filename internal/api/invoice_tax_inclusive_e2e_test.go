@@ -87,8 +87,7 @@ func (r *lagRig) taxInclusiveOf(invoiceID string) bool {
 }
 
 // taxFlagWriters is every writer of an invoice whose lines are priced, one per
-// billing reason (subscription_create has two). Each writes its invoice and
-// returns its id.
+// billing reason. Each writes its invoice and returns its id.
 var taxFlagWriters = []struct {
 	name   string
 	timing string
@@ -102,13 +101,6 @@ var taxFlagWriters = []struct {
 	{"first invoice", "in_advance", func(r *lagRig) string {
 		r.createSub(lagP0)
 		return r.onlyInvoice(domain.BillingReasonSubscriptionCreate)
-	}},
-	{"swap to a yearly plan", "in_advance", func(r *lagRig) string {
-		r.createSub(lagP0)
-		before := r.invoices()
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 14),
-			map[string]any{"new_plan_id": r.planY, "immediate": true}, http.StatusOK)
-		return r.invoiceWrittenSince(before).id
 	}},
 	{"cancel", "in_arrears", func(r *lagRig) string {
 		r.createSub(lagP0)
@@ -126,13 +118,6 @@ var taxFlagWriters = []struct {
 			r.t.Fatalf("threshold scan fired %d invoices, want 1", n)
 		}
 		return r.onlyInvoice(domain.BillingReasonThreshold)
-	}},
-	{"item change", "in_advance", func(r *lagRig) string {
-		r.createSub(lagP0)
-		r.payFirstInvoice(lagP0.Add(time.Hour))
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 14),
-			map[string]any{"quantity": 2}, http.StatusOK)
-		return r.onlyInvoice(domain.BillingReasonSubscriptionUpdate)
 	}},
 	{"manual invoice", "in_advance", func(r *lagRig) string {
 		inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{

@@ -151,7 +151,7 @@ func NotFound(resource string) *DomainError {
 // nothing the request committed would be done twice. code names what was
 // unavailable; cause goes to the log, never to the client.
 //
-//	return errs.Unavailable("proration_unavailable", "could not read this period's invoice — please retry", err)
+//	return errs.Unavailable("settings_unavailable", "could not read the account's time zone — please retry", err)
 func Unavailable(code, message string, cause error) *DomainError {
 	return &DomainError{
 		Kind:    ErrUnavailable,

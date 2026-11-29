@@ -121,10 +121,11 @@ func (r *taxedRig) billMonth(paid bool) domain.Invoice {
 	return inv
 }
 
-// addPaidItem adds a second item at the start of the month, billed by its own
-// paid invoice priced in the tenant's terms: one base line for the month,
-// subtotal 10000, tax 2000, total 12000. With tax-inclusive prices the line's
-// unit price and total carry the price (12000) and its amount the net.
+// addPaidItem writes, as an earlier release's add did, a second item at the
+// start of the month, billed by its own paid invoice priced in the tenant's
+// terms: one base line for the month, subtotal 10000, tax 2000, total 12000.
+// With tax-inclusive prices the line's unit price and total carry the price
+// (12000) and its amount the net.
 func (r *taxedRig) addPaidItem() {
 	r.t.Helper()
 	// A subscription has one item per plan: the second item is on a twin plan.
@@ -134,17 +135,17 @@ func (r *taxedRig) addPaidItem() {
 	if err != nil {
 		r.t.Fatalf("create the twin plan: %v", err)
 	}
-	item, err := r.subs.AddItem(r.ctx, r.tenantID, domain.SubscriptionItem{SubscriptionID: r.sub.ID, PlanID: twin.ID, Quantity: 1})
+	itemID := testutil.EarlierReleaseItemAddition(r.t, r.ctx, r.db, r.tenantID, r.sub.ID, twin.ID, 1, uctStart)
+	item, err := r.subs.GetItem(r.ctx, r.tenantID, itemID)
 	if err != nil {
-		r.t.Fatalf("add item: %v", err)
+		r.t.Fatalf("read the added item: %v", err)
 	}
 	r.sub.Items = append(r.sub.Items, item)
 	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
 		CustomerID: r.sub.CustomerID, SubscriptionID: r.sub.ID, InvoiceNumber: "UCT-ADD",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
-		BillingReason:       domain.BillingReasonSubscriptionUpdate,
-		TaxInclusive:        r.inclusive,
-		SourcePlanChangedAt: &uctStart, SourceSubscriptionItemID: item.ID, SourceChangeType: domain.ItemChangeTypeAdd,
+		BillingReason: domain.BillingReasonSubscriptionUpdate,
+		TaxInclusive:  r.inclusive,
 		SubtotalCents: 10000, TaxFacts: domain.TaxFacts{TaxAmountCents: 2000, TaxStatus: domain.InvoiceTaxOK},
 		TotalAmountCents: 12000, AmountDueCents: 12000,
 		BillingPeriodStart: uctStart, BillingPeriodEnd: uctEnd, IssuedAt: &uctStart,
@@ -284,31 +285,6 @@ func TestCancelRelief_BilledTaxExclusive_SwitchedOnBeforeTheCancel(t *testing.T)
 	r.switchTaxInclusive(true)
 	if got := r.cancel(uctDay16).CreditedCents; got != 6000 {
 		t.Errorf("credited %d, want 6000 (half of the 12000 paid, in the invoice's terms)", got)
-	}
-}
-
-// A mid-month swap credits the unused time of the plan swapped away from by
-// the same rule (BillOnPlanSwapDraftsTx, given the snapshot before the swap,
-// as a monthly → yearly swap gives it): half the month unused, half of the
-// 12000 paid.
-func TestSwapRelief_HalfTheMonthUnused_CreditsHalfOfWhatWasPaid(t *testing.T) {
-	for _, inclusive := range []bool{true, false} {
-		t.Run(map[bool]string{true: "tax-inclusive", false: "tax-exclusive"}[inclusive], func(t *testing.T) {
-			r := newTaxedRig(t, inclusive)
-			r.billMonth(true)
-			tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			defer postgres.Rollback(tx)
-			relief, err := r.engine.BillOnPlanSwapDraftsTx(r.ctx, tx, r.sub, uctDay16)
-			if err != nil {
-				t.Fatalf("BillOnPlanSwapDraftsTx: %v", err)
-			}
-			if relief.CreditedCents != 6000 {
-				t.Errorf("credited %d, want 6000 (half of the 12000 paid)", relief.CreditedCents)
-			}
-		})
 	}
 }
 

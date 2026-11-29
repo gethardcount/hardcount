@@ -33,11 +33,11 @@ import (
 // Exactly-once under leader failure.
 //
 // The guarantee under test is not application logic. It is a partial unique
-// index (migration 00215):
+// index (migrations 00253 and 00254):
 //
 //	CREATE UNIQUE INDEX idx_invoices_billing_period_dedup
 //	  ON invoices (tenant_id, subscription_id, billing_period_start, billing_period_end)
-//	  WHERE status <> 'voided' AND source_plan_changed_at IS NULL
+//	  WHERE status <> 'voided' AND billing_reason IS DISTINCT FROM 'subscription_update'
 //	    AND billing_reason IS DISTINCT FROM 'manual';
 //
 // So "we bill each period once" is enforced by Postgres, and the interesting
@@ -192,7 +192,7 @@ func cycleInvoiceCounts(t *testing.T, db *postgres.DB, tenantID string) (total, 
 		FROM invoices
 		WHERE tenant_id = $1
 		  AND status <> 'voided'
-		  AND source_plan_changed_at IS NULL
+		  AND billing_reason IS DISTINCT FROM 'subscription_update'
 		  AND subscription_id IS NOT NULL`, tenantID,
 	).Scan(&total, &distinct, &totalCents); err != nil {
 		t.Fatalf("count invoices: %v", err)
@@ -365,7 +365,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 // seedFailingHeadSubscription adds one subscription that can never bill (its
-// only item is removed, so the close refuses with "no items to bill") and is
+// only item is deleted in the database, so the close refuses with "no items
+// to bill") and is
 // due a month before the others, which puts it first in the oldest-first
 // queue. Its rows are well-formed; nothing is corrupted to make it fail.
 func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnceSeed) string {
@@ -392,9 +393,7 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 	subscriptiontest.SetBillingCycle(t, ctx, db, seed.tenantID, sub.ID, start, end, end, 1)
 	// The removal is stamped inside the fixture's own (future) timeline: at
 	// wall-clock now it would close the item's interval before it opened.
-	if err := subStore.RemoveItem(clock.WithEffectiveNow(ctx, end), seed.tenantID, sub.Items[0].ID); err != nil {
-		t.Fatalf("remove the failing sub's item: %v", err)
-	}
+	testutil.EarlierReleaseItemRemoval(t, ctx, db, seed.tenantID, sub.Items[0].ID, end)
 	return sub.ID
 }
 

@@ -342,7 +342,8 @@ func TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled(t *testing
 }
 
 // TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart: A (live
-// since Apr 1, with an add-on) removes its metered item at 10:00 on day D. B
+// since Apr 1, with an add-on) has its metered item removed by an earlier
+// release at 10:00 on day D. B
 // takes the meter at 11:00 and is canceled at 12:00. A keeps everything to
 // 10:00 (a later subscription never moves an earlier one's window), and B
 // bills from 10:00 to its cancel.
@@ -351,9 +352,7 @@ func TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart(t *testing
 	subA := r.subID
 	r.ingest(time.Date(2026, 4, 5, 9, 0, 0, 0, time.UTC), 100)
 	r.ingest(dayAt(9, 0), 30)
-	if code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+subA+"/items/"+r.itemA, dayAt(10, 0), nil); code != http.StatusNoContent {
-		t.Fatalf("remove A's metered item: %d %s, want 204", code, raw)
-	}
+	testutil.EarlierReleaseItemRemoval(t, uwCtx(dayAt(10, 0)), r.db, r.tenantID, r.itemA, dayAt(10, 0))
 	r.ingest(dayAt(10, 30), 40)
 	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
 	r.ingest(dayAt(11, 30), 5)

@@ -44,12 +44,8 @@ const (
 	kindBillingRetried      = "subscription.billing_retried"
 	kindThresholdsSet       = "subscription.spend_thresholds_set"
 	kindThresholdsRemoved   = "subscription.spend_thresholds_removed"
-	kindItemAdded           = "subscription.item_added"
-	kindItemRemoved         = "subscription.item_removed"
 	kindPlanChangeCanceled  = "subscription.plan_change_canceled"
-	kindPlanChanged         = "subscription.plan_changed"
 	kindPlanChangeScheduled = "subscription.plan_change_scheduled"
-	kindQuantityChanged     = "subscription.quantity_changed"
 	kindPlanChangeApplied   = "subscription.plan_change_applied"
 	kindThresholdCrossed    = "subscription.spend_threshold_crossed"
 	kindProrationNotApplied = "subscription.proration_not_applied"
@@ -199,28 +195,6 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		}
 	case domain.SubAuditThresholdsCleared:
 		l.Kind, l.Title = kindThresholdsRemoved, "Spend thresholds removed"
-	case domain.SubAuditItemAdded:
-		l.Kind, l.Title = kindItemAdded, "Item added"
-		if p := metaString(meta, "plan_id"); p != "" {
-			l.Detail = append(l.Detail, activity.Text(lb.plan(p)))
-		}
-		if q, ok := metaInt(meta, "quantity"); ok && q > 0 {
-			l.Detail = append(l.Detail, activity.Text(fmt.Sprintf("Quantity %d", q)))
-		}
-		if seg := prorationSegment(meta, lb); seg != nil {
-			l.Detail = append(l.Detail, seg)
-		}
-	case domain.SubAuditItemRemoved:
-		// No link on the credit: a downgrade credit can be several credit
-		// notes or a credit-balance grant, and the row stores none of their
-		// ids.
-		l.Kind, l.Title = kindItemRemoved, "Item removed"
-		if p := metaString(meta, "plan_id"); p != "" {
-			l.Detail = append(l.Detail, activity.Text(lb.plan(p)))
-		}
-		if seg := prorationSegment(meta, lb); seg != nil {
-			l.Detail = append(l.Detail, seg)
-		}
 	case domain.SubAuditPendingPlanChangeCanceled:
 		l.Kind, l.Title = kindPlanChangeCanceled, "Scheduled plan change canceled"
 	case "trial_ended":
@@ -229,6 +203,13 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		l.Kind, l.Title = kindChanged, "Trial ended"
 	case "trial_extended":
 		l.Kind, l.Title = kindChanged, "Trial extended"
+	case "item_added":
+		// Written only by earlier releases, which changed a subscription's
+		// items at once. Kept, with the next case and the at-once plan and
+		// quantity changes in describeItemUpdated, so those rows still read.
+		l.Kind, l.Title = kindChanged, "Item added"
+	case "item_removed":
+		l.Kind, l.Title = kindChanged, "Item removed"
 	default:
 		return changedFallback("update action", a)
 	}
@@ -240,19 +221,14 @@ func describeItemUpdated(meta map[string]any, lb lineLabels) activity.Line {
 	l := activity.Line{Tone: activity.ToneNeutral}
 	switch a := metaString(meta, "action"); a {
 	case domain.SubAuditItemPlanChanged:
-		immediate, _ := meta["immediate"].(bool)
-		arrow := planArrow(meta, lb)
-		if immediate {
-			l.Kind, l.Title = kindPlanChanged, "Plan changed"
-			if arrow != "" {
-				l.Detail = append(l.Detail, activity.Text(arrow))
-			}
-			if seg := prorationSegment(meta, lb); seg != nil {
-				l.Detail = append(l.Detail, seg)
-			}
+		if immediate, _ := meta["immediate"].(bool); immediate {
+			// Written only by earlier releases (see "item_added" in
+			// describeUpdate).
+			l.Kind, l.Title = kindChanged, "Plan changed"
 			break
 		}
 		// A change that has not happened yet is not "changed".
+		arrow := planArrow(meta, lb)
 		l.Kind, l.Title = kindPlanChangeScheduled, "Plan change scheduled"
 		when := "At renewal"
 		switch newPlan := metaString(meta, "new_plan_id"); {
@@ -268,21 +244,10 @@ func describeItemUpdated(meta map[string]any, lb lineLabels) activity.Line {
 		} else {
 			l.Detail = append(l.Detail, activity.Text(when))
 		}
-	case domain.SubAuditItemQuantityChanged:
-		// A quantity change always applies at once (UpdateItem settles it in
-		// the current period), whatever `immediate` the caller sent.
-		l.Kind, l.Title = kindQuantityChanged, "Quantity changed"
-		if p := metaString(meta, "plan_id"); p != "" {
-			l.Detail = append(l.Detail, activity.Text(lb.plan(p)))
-		}
-		if q := quantityArrow(meta, "old_quantity", "quantity"); q != "" {
-			l.Detail = append(l.Detail, activity.Text(q))
-		} else if n, ok := metaInt(meta, "quantity"); ok {
-			l.Detail = append(l.Detail, activity.Text(fmt.Sprintf("To %d", n)))
-		}
-		if seg := prorationSegment(meta, lb); seg != nil {
-			l.Detail = append(l.Detail, seg)
-		}
+	case "item_quantity_changed":
+		// Written only by earlier releases (see "item_added" in
+		// describeUpdate).
+		l.Kind, l.Title = kindChanged, "Quantity changed"
 	default:
 		return changedFallback("item update action", a)
 	}
@@ -342,106 +307,6 @@ func prorationNotAppliedProblem(ct domain.ItemChangeType) string {
 		return "The quantity changed, but the prorated difference was not billed or credited."
 	}
 	return "The change was made, but its prorated amount was not billed or credited."
-}
-
-// prorationSegment is the proration outcome a change produced, from the
-// metadata addProrationMeta stamps: "Proration invoice HC-000123 $18.00",
-// "Credit $19.80", "Open invoice HC-000120 adjusted by $54.44". Nil when the
-// change produced none.
-func prorationSegment(meta map[string]any, lb lineLabels) activity.Segment {
-	amt, ok := metaInt(meta, "proration_amount_cents")
-	if !ok {
-		// A plan swap records no proration outcome on the row, only what its
-		// credit could not place.
-		if limitedCredit(meta) {
-			return activity.Segment{activity.T("Credit limited to what the invoices had left")}
-		}
-		return nil
-	}
-	money := activity.M(amt, metaString(meta, "currency"))
-	var seg activity.Segment
-	switch metaString(meta, "proration_type") {
-	case "invoice":
-		if id := metaString(meta, "proration_invoice_id"); lb.invoices[id] != "" {
-			return activity.Segment{activity.T("Proration invoice "), activity.L(activity.LinkInvoice, id, lb.invoices[id]), activity.T(" "), money}
-		}
-		return activity.Segment{activity.T("Proration invoice "), money}
-	case "credit", "adjustment":
-		if amt == 0 && limitedCredit(meta) {
-			return activity.Segment{activity.T("No credit: the invoices had nothing left to credit")}
-		}
-		// A credit can go up to three ways: to the balance, off open
-		// invoices (adjusted_cents), and held on drafts until they are
-		// finalized (held_cents). Each part is shown with its amount. An
-		// adjustment row written before adjusted_cents was stamped on one
-		// is all off open invoices.
-		cur := metaString(meta, "currency")
-		held, _ := metaInt(meta, "held_cents")
-		adj, hasAdj := metaInt(meta, "adjusted_cents")
-		if !hasAdj && metaString(meta, "proration_type") == "adjustment" {
-			adj = amt - held
-		}
-		if bal := amt - adj - held; bal > 0 {
-			seg = activity.Segment{activity.T("Credit "), activity.M(bal, cur)}
-		}
-		if adj > 0 {
-			if seg != nil {
-				seg = append(seg, activity.T(", "))
-			}
-			seg = append(seg, adjustedSegment(meta, lb, seg == nil, activity.M(adj, cur))...)
-		}
-		if held > 0 {
-			if seg != nil {
-				seg = append(seg, activity.T(", "))
-			}
-			seg = append(seg, heldSegment(meta, lb, seg == nil, activity.M(held, cur))...)
-		}
-		if seg == nil {
-			seg = activity.Segment{activity.T("Credit "), money}
-		}
-	default:
-		return nil
-	}
-	if limitedCredit(meta) {
-		seg = append(seg, activity.T(" (limited to what the invoices had left)"))
-	}
-	return seg
-}
-
-// adjustedSegment is "Open invoice HC-000120 adjusted by $54.44": the open
-// invoice the credit reduced, linked when there is exactly one, or "2 open
-// invoices adjusted by …" when it reduced several.
-func adjustedSegment(meta map[string]any, lb lineLabels, first bool, money activity.Part) activity.Segment {
-	open := "open invoice"
-	if first {
-		open = "Open invoice"
-	}
-	if n, ok := metaInt(meta, "adjusted_invoice_count"); ok && n > 1 {
-		return activity.Segment{activity.T(fmt.Sprintf("%d open invoices adjusted by ", n)), money}
-	}
-	if id := metaString(meta, "adjusted_invoice_id"); lb.invoices[id] != "" {
-		return activity.Segment{activity.T(open + " "), activity.L(activity.LinkInvoice, id, lb.invoices[id]), activity.T(" adjusted by "), money}
-	}
-	return activity.Segment{activity.T(open + " adjusted by "), money}
-}
-
-// heldSegment is "Credit $14.19 held until draft invoice HC-000120 is
-// finalized": the part of a credit on a draft invoice, whose note waits for
-// the draft to be finalized. It names the draft when there is exactly one,
-// or "2 draft invoices" when there are several.
-func heldSegment(meta map[string]any, lb lineLabels, first bool, money activity.Part) activity.Segment {
-	var seg activity.Segment
-	if first {
-		seg = activity.Segment{activity.T("Credit ")}
-	}
-	seg = append(seg, money)
-	if n, ok := metaInt(meta, "held_invoice_count"); ok && n > 1 {
-		return append(seg, activity.T(fmt.Sprintf(" held until %d draft invoices are finalized", n)))
-	}
-	if id := metaString(meta, "held_invoice_id"); lb.invoices[id] != "" {
-		return append(seg, activity.T(" held until draft invoice "), activity.L(activity.LinkInvoice, id, lb.invoices[id]), activity.T(" is finalized"))
-	}
-	return append(seg, activity.T(" held until the draft invoice is finalized"))
 }
 
 // limitedCredit reports a row whose credit for unused time did not fit in the

@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29)
 
 ## Status
 Accepted
@@ -306,3 +306,11 @@ customer's subscriptions inside one period; revisit if one is seen.
   edited list. A meter the plan dropped is not floored, so its usage
   before the cancel is billed again. A meter it gained is floored at
   the cancel, so its usage before the cancel is not billed.
+
+## Amendment (2026-11-29): the 'add' clamp has no writer
+
+An item is no longer added in the middle of a period, so the day-grade
+'add' clamp of the 2026-07-26 amendment has no writer left: the interval
+writer of an added item and the in-advance proration of an add are removed.
+A create still opens its items' intervals at the day-snapped period start,
+so a first period bills its base fee in full on both bill timings.

@@ -200,11 +200,10 @@ plan in that period. So:
   (`effective: now`).
 - On a used plan, it applies from each subscriber's next billing period
   (`effective: next_period`). The period already open keeps the prices it
-  started with, also after a quantity change.
-- A subscriber who joins the plan after a change pays it at once:
-  - a new subscription, from its start;
-  - an immediate plan change onto the plan, from the change;
-  - an added item, from the add.
+  started with.
+- A new subscription that starts on the plan after a change pays it from
+  its start, and an item moved onto the plan by a scheduled change pays the
+  prices as they are when the change takes effect.
 
   So a subscription that starts later on the day of a change follows the
   change from its first period. It pays the new rate, bills a price added
@@ -212,21 +211,11 @@ plan in that period. So:
 - A customer's negotiated rate (a price override) keeps applying when the
   price's rate changes. Removing the price ends it, and the answer lists the
   overrides it ended.
-- A subscription that leaves the plan and joins it again in the same
-  period keeps the prices of its first join for that period. That holds for
-  an item removed and added back, and for a plan change and back. A change
-  made in between applies from its next period.
 - An override follows the same rule. It applies from the subscriber's next
   period. When the subscription first joins the plan in a period after the
   override was created, the override applies from the join. So an override
   created before a subscription starts, even on the same day, applies from
   its first period.
-- When an item leaves a plan and an item joins it again later in the
-  period, each part bills on its own, with its own peak and its own tiers.
-  One case is different. An item added on the period's first day bills
-  from the period start, so its part starts where the part before it
-  ended. When those two touching parts are on one plan, they bill as one
-  part: a `max` meter bills one peak, and the tiers continue across both.
 
 On the dashboard, open the plan under **Pricing**. Its **Usage prices**
 card shows the prices as a rate card, one row per model with a column per

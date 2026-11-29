@@ -24,7 +24,7 @@ type CyclePeriod struct {
 //   - A period on the stored anchor is a full cycle: its own length. Feb 28
 //     to Mar 31 on anchor 31 is 31 days.
 //   - Any other period (an anniversary seam after a time-zone change, or a
-//     period a plan swap cut short): one interval from the start on its own
+//     period an earlier release's plan swap cut short): one interval from the start on its own
 //     day, clamped to the month's end, or the period's own length if longer.
 //
 // A period is on the anchor when its start lies on the stored anchor (clamped

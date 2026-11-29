@@ -70,18 +70,19 @@ func TestBillFinalOnImmediateCancel_IntervalReadFailsLoud(t *testing.T) {
 }
 
 // TestBillFinalOnImmediateCancel_SegmentPlanLookupFailsLoud pins the second
-// half: a change-log segment whose plan can't be hydrated was silently
+// half: a billing-interval segment whose plan can't be hydrated was silently
 // DROPPED (GetPlan err -> continue; the segment loop then skips unknown
 // plans) — underbilling the final invoice with no signal. It must error.
 func TestBillFinalOnImmediateCancel_SegmentPlanLookupFailsLoud(t *testing.T) {
 	sub, pricing, usage, invoices := cancelFailLoudFixture()
-	// A pre-swap interval whose plan is NOT in the pricing mock:
-	// hydration hits mockPricing.GetPlan's "plan not found".
-	swapAt := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+	// The interval before an earlier release's plan change, on a plan NOT
+	// in the pricing mock: hydration hits mockPricing.GetPlan's "plan not
+	// found".
+	changeAt := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
 	subs := &mockSubs{intervals: []domain.ItemInterval{
 		{SubscriptionItemID: "si_1", PlanID: "pln_gone", Quantity: 1,
-			StartsAt: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), EndsAt: &swapAt},
-		{SubscriptionItemID: "si_1", PlanID: "pln_api", Quantity: 1, StartsAt: swapAt},
+			StartsAt: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), EndsAt: &changeAt},
+		{SubscriptionItemID: "si_1", PlanID: "pln_api", Quantity: 1, StartsAt: changeAt},
 	}}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 	engine.SetIntervalReader(subs)

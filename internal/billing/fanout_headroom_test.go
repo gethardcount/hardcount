@@ -49,7 +49,7 @@ func TestSettleUnusedAcrossFunding_HeadroomSpill(t *testing.T) {
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
 		SubtotalCents: 8333, TotalAmountCents: 8333,
-		BillingReason: domain.BillingReasonSubscriptionUpdate, SourcePlanChangedAt: &changeAt,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
 		BillingPeriodStart: changeAt, BillingPeriodEnd: periodEnd,
 	}
 	inv := &mockInvoices{invoices: []domain.Invoice{baseInv, upInv}, lineItems: []domain.InvoiceLineItem{baseLine}}

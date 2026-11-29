@@ -39,8 +39,8 @@ function isTopupRow(entry: AuditEntry): boolean {
 export function describeAction(entry: AuditEntry): string {
   const label = entry.resource_label || ''
   // Item-level audit rows carry the meaningful discriminator in
-  // metadata.action (item_plan_changed / item_quantity_changed) —
-  // surface it cleanly instead of dumping the raw dotted action.
+  // metadata.action (item_plan_changed) — surface it cleanly instead of
+  // dumping the raw dotted action.
   const metaAction = (entry.metadata?.action as string) || ''
   switch (entry.action) {
     case 'export':
@@ -73,6 +73,8 @@ export function describeAction(entry: AuditEntry): string {
       }
       if (entry.resource_type === 'payment_method' && metaAction === 'default_changed') return `Set ${label || 'card'} as default`
       if (entry.resource_type === 'subscription' && metaAction === 'cancel_cleared') return `Cleared scheduled cancellation${label ? ` on ${label}` : ''}`
+      // Written only by earlier releases, which changed a subscription's
+      // items at once. Kept so those rows still read.
       if (entry.resource_type === 'subscription' && metaAction === 'item_added') return `Added item${label ? ` to ${label}` : ''}`
       if (entry.resource_type === 'subscription' && metaAction === 'item_removed') return `Removed item${label ? ` from ${label}` : ''}`
       if (entry.resource_type === 'setting' && metaAction === 'settings_updated') {
@@ -110,7 +112,11 @@ export function describeAction(entry: AuditEntry): string {
     case 'credit.deduction': return `Deducted credits${label ? ` from ${label}` : ''}`
     case 'credit_note.issued': return `Issued credit note ${label}`
     case 'subscription.item_updated':
-      if (metaAction === 'item_plan_changed') return `Changed plan${label ? ` for ${label}` : ''}`
+      // A plan change is scheduled for the period's end. A row with
+      // immediate, and a quantity change, were written only by earlier
+      // releases, which changed items at once; kept so those rows still read.
+      if (metaAction === 'item_plan_changed' && entry.metadata?.immediate === true) return `Changed plan${label ? ` for ${label}` : ''}`
+      if (metaAction === 'item_plan_changed') return `Scheduled plan change${label ? ` for ${label}` : ''}`
       if (metaAction === 'item_quantity_changed') return `Changed quantity${label ? ` for ${label}` : ''}`
       return `Updated item${label ? ` on ${label}` : ''}`
     case 'subscription.proration_failed': return `Proration failed${label ? ` on ${label}` : ''}`

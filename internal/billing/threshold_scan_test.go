@@ -273,8 +273,8 @@ func TestScanThresholds_CommitFailure_IsLoud(t *testing.T) {
 }
 
 // TestScanThresholds_PeriodMoved_SkipsQuietly (ADR-115): a fire whose period
-// CAS misses — a cycle close, a swap or a sibling fire committed after the
-// scan page was read — writes nothing, counts nothing and returns no error;
+// CAS misses — a cycle close or a sibling fire committed after the scan page
+// was read — writes nothing, counts nothing and returns no error;
 // the next tick re-evaluates against the new period.
 func TestScanThresholds_PeriodMoved_SkipsQuietly(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}

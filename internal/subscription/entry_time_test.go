@@ -2,7 +2,6 @@ package subscription
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -36,9 +35,8 @@ func (c *subSteppingClock) Now(ctx context.Context) time.Time {
 	return c.at
 }
 
-// writeSpyStore records the instant the ctx of an item removal or a
-// thresholds write carries. The in-memory store stamps neither (the database
-// store's DELETE stamps nothing; its thresholds writes stamp updated_at from
+// writeSpyStore records the instant the ctx of a thresholds write carries.
+// The in-memory store stamps none (the database store stamps updated_at from
 // that instant), so the spy is the witness.
 type writeSpyStore struct {
 	*memStore
@@ -56,11 +54,6 @@ func (s *writeSpyStore) last(t *testing.T) time.Time {
 		t.Fatal("the spied write never ran")
 	}
 	return s.at[len(s.at)-1]
-}
-
-func (s *writeSpyStore) RemoveItemTx(ctx context.Context, tx *sql.Tx, tenantID, itemID string) error {
-	s.seen(ctx)
-	return s.memStore.RemoveItemTx(ctx, tx, tenantID, itemID)
 }
 
 func (s *writeSpyStore) SetBillingThresholds(ctx context.Context, tenantID, id string, t domain.BillingThresholds) (domain.Subscription, error) {
@@ -132,11 +125,10 @@ func subEntries() []subEntry {
 			}
 			return out.UpdatedAt
 		}},
-		{"UpdateItem (seat change)", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			q := int64(3)
-			res, err := svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{Quantity: &q})
+		{"SchedulePlanChange", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
+			res, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "pln_2"})
 			if err != nil {
-				t.Fatalf("UpdateItem: %v", err)
+				t.Fatalf("SchedulePlanChange: %v", err)
 			}
 			return res.Item.UpdatedAt
 		}},
@@ -149,23 +141,6 @@ func subEntries() []subEntry {
 				t.Fatalf("CancelPendingItemChange: %v", err)
 			}
 			return item.UpdatedAt
-		}},
-		{"AddItem", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			item, err := svc.AddItem(ctx, "t1", sub.ID, AddItemInput{PlanID: "pln_2", Quantity: 1})
-			if err != nil {
-				t.Fatalf("AddItem: %v", err)
-			}
-			return item.CreatedAt
-		}},
-		{"RemoveItem", func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, base time.Time) time.Time {
-			extra, err := svc.AddItem(clock.WithEffectiveNow(ctx, base.Add(-time.Hour)), "t1", sub.ID, AddItemInput{PlanID: "pln_2", Quantity: 1})
-			if err != nil {
-				t.Fatalf("seed extra item: %v", err)
-			}
-			if err := svc.RemoveItem(ctx, "t1", sub.ID, extra.ID); err != nil {
-				t.Fatalf("RemoveItem: %v", err)
-			}
-			return store.last(t)
 		}},
 		{"PauseCollection", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
 			out, err := svc.PauseCollection(ctx, "t1", sub.ID, PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft})

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // A billing_status is what Hardcount found when the event arrived (D07, ADR-130
@@ -271,9 +273,9 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_SwappedAwayPlanStillBillsItsWindow: the subscription
-// swaps from plan A (which prices calls) to plan C (which does not) on April
-// 15. A late event stamped April 10 is in plan A's window, which April's
+// TestBillingStatus_SwappedAwayPlanStillBillsItsWindow: an earlier release
+// swapped the subscription from plan A (which prices calls) to plan C (which
+// does not) on April 15. A late event stamped April 10 is in plan A's window, which April's
 // invoice bills: no status. An event stamped April 18 is in plan C's window:
 // not_on_plan, and not billed.
 //
@@ -282,11 +284,7 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
 	swapAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, swapAt,
-		map[string]any{"new_plan_id": r.planC, "immediate": true}, http.StatusOK)
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagP0) {
-		t.Fatalf("after the swap: period start %v, want April's %v", s.CurrentBillingPeriodStart, lagP0)
-	}
+	testutil.EarlierReleaseItemChange(t, uwCtx(swapAt), r.db, r.tenantID, r.itemA, swapAt, r.planC, 1, "plan")
 
 	arrive := lagP0.AddDate(0, 0, 19)
 	out := r.postLabelled("calls", "before-swap", lagP0.AddDate(0, 0, 9), arrive, 8, nil)
@@ -302,7 +300,8 @@ func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 }
 
 // TestBillingStatus_RemovedItemStillBillsItsWindow: the subscription has an
-// item on plan D, which prices seats, until April 15. A late seats event
+// item on plan D, which prices seats, until an earlier release removed it on
+// April 15. A late seats event
 // stamped April 10 is in that item's window: no status, billed. One stamped
 // April 18 is after it: not_on_plan, not billed.
 //
@@ -325,9 +324,7 @@ func TestBillingStatus_RemovedItemStillBillsItsWindow(t *testing.T) {
 		}
 	}
 	removeAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	if code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+itemD, removeAt, nil); code != http.StatusNoContent {
-		t.Fatalf("remove plan D's item: %d %s, want 204", code, raw)
-	}
+	testutil.EarlierReleaseItemRemoval(t, uwCtx(removeAt), r.db, r.tenantID, itemD, removeAt)
 
 	arrive := lagP0.AddDate(0, 0, 19)
 	out := r.postLabelled("seats", "before-removal", lagP0.AddDate(0, 0, 9), arrive, 8, nil)

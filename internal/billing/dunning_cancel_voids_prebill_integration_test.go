@@ -48,7 +48,6 @@ type prebillVoidRig struct {
 	tenantID string
 	sub      domain.Subscription
 	day1     domain.Invoice
-	yearly   domain.Plan
 	subStore *subscription.PostgresStore
 	subSvc   *subscription.Service
 	invStore *invoice.PostgresStore
@@ -116,16 +115,7 @@ func newPrebillVoidRig(t *testing.T, name string, policy domain.DunningPolicy) *
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	r.yearly, _, err = plans.CreatePlan(ctx, r.tenantID, pricing.CreatePlanInput{
-		Code: "pro-adv-yearly", Name: "Pro yearly", Currency: "USD", BillingInterval: domain.BillingYearly,
-		BaseAmountCents: 49000, BaseBillTiming: domain.BillInAdvance,
-	})
-	if err != nil {
-		t.Fatalf("create yearly plan: %v", err)
-	}
-
-	// The period began an hour ago, so a cancel or swap now leaves it wholly
-	// unused.
+	// The period began an hour ago, so a cancel now leaves it wholly unused.
 	periodStart := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	periodEnd := periodStart.AddDate(0, 1, 0)
 
@@ -438,30 +428,6 @@ func TestCancel_VoidsUnusedPrebill_ClosesItsDunningRunAndStopsCollection(t *test
 		if _, _, err := r.subSvc.Cancel(r.ctx, r.tenantID, r.sub.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
-		r.requireVoidedAndRunClosed()
-	})
-
-	t.Run("same-day cross-interval plan swap", func(t *testing.T) {
-		r := newPrebillVoidRig(t, "Swap Voids Prebill Run", waitingPolicy())
-		tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-		if err != nil {
-			t.Fatalf("begin swap tx: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		res, err := r.subSvc.UpdateItemTx(r.ctx, tx, r.tenantID, r.sub.ID, r.sub.Items[0].ID, subscription.UpdateItemInput{
-			NewPlanID: r.yearly.ID, Immediate: true,
-		})
-		if err != nil {
-			t.Fatalf("swap: %v", err)
-		}
-		if !res.OrchestratedCrossAxis {
-			t.Fatal("the monthly-to-yearly swap did not take the atomic cross-interval path")
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit swap: %v", err)
-		}
-		// What the handler runs once the swap has committed.
-		r.subSvc.FinalizeCrossIntervalSwap(r.ctx, r.tenantID, r.sub, res)
 		r.requireVoidedAndRunClosed()
 	})
 }

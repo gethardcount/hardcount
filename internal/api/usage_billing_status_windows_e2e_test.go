@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // billing_status follows the windows the close bills a meter's usage over,
@@ -44,13 +45,14 @@ func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan: an item on plan X
-// (tokens priced for model a only) is removed at 10:00 on May 1, the first
-// day of May, and an item on plan Y (every tokens event) is added at 12:00.
-// The added item bills from the period start (ADR-012), but the close gives
-// the time before 10:00 to X's item, which was on the meter then. So a model
-// b event at 09:00 is billed by X, whose prices do not take it: no_price. A
-// model b event at 11:00 is Y's and billed.
+// TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan: an earlier release
+// removed an item on plan X (tokens priced for model a only) at 10:00 on
+// May 1, the first day of May, and added an item on plan Y (every tokens
+// event) at 12:00. It opened the added item's billing interval at the period
+// start (the day rule of ADR-012), but the close gives the time before 10:00
+// to X's item, which was on the meter then. So a model b event at 09:00 is
+// billed by X, whose prices do not take it: no_price. A model b event at
+// 11:00 is Y's and billed.
 //
 // Mutation check: classify by the best of every stretch holding the instant,
 // not the one window that holds it → the 09:00 model b event carries no
@@ -73,10 +75,9 @@ func TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan(t *testing.T) {
 	}
 	r.run(lagB.Add(2 * time.Hour))
 
-	if code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+itemX, lagB.Add(10*time.Hour), nil); code != http.StatusNoContent {
-		t.Fatalf("remove X's item: %d %s, want 204", code, raw)
-	}
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/items", lagB.Add(12*time.Hour), map[string]any{"plan_id": planY, "quantity": 1}, http.StatusCreated)
+	testutil.EarlierReleaseItemRemoval(t, uwCtx(lagB), r.db, r.tenantID, itemX, lagB.Add(10*time.Hour))
+	itemY := testutil.EarlierReleaseItemAddition(t, uwCtx(lagB), r.db, r.tenantID, r.subID, planY, 1, lagB)
+	r.exec(`UPDATE subscription_items SET created_at = $1, updated_at = $1 WHERE id = $2`, lagB.Add(12*time.Hour), itemY)
 
 	arrive := lagB.Add(13 * time.Hour)
 	cases := []struct {
@@ -187,7 +188,7 @@ func TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 3), 5)
 	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": r.planC, "immediate": false}, http.StatusOK)
+		map[string]any{"new_plan_id": r.planC}, http.StatusOK)
 	r.run(lagB.Add(2 * time.Hour))
 	if s := r.sub(); s.Items[0].PlanID != r.planC {
 		t.Fatalf("plan after April's close = %s, want plan C", s.Items[0].PlanID)

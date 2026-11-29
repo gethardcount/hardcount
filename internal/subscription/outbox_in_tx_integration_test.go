@@ -34,8 +34,7 @@ import (
 // the commit (ADR-131).
 //
 // The subscription store, its transactions and the webhook outbox are real
-// Postgres. The proration's invoices and credits are newItemRaceRig's
-// recorders.
+// Postgres.
 
 // stopAfterCommit is the audit logger of the handler and the service. Every
 // change here writes its audit row right after its transaction commits, so
@@ -90,10 +89,9 @@ type eventRig struct {
 	stopper *stopAfterCommit
 }
 
-func newEventRig(t *testing.T, db *postgres.DB, name string, withKeeper bool) *eventRig {
+func newEventRig(t *testing.T, db *postgres.DB, name string) *eventRig {
 	t.Helper()
-	r := newItemRaceRig(t, db, name, 5, withKeeper)
-	close(r.gate.release) // nothing here holds a change open
+	r := newItemRaceRig(t, db, name)
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	stopper := &stopAfterCommit{}
 	r.h.SetAuditLogger(stopper)
@@ -217,51 +215,13 @@ func checkStatus(t *testing.T, what string, rr *httptest.ResponseRecorder, want 
 	}
 }
 
-// newLastHours creates an active subscription on the basic and keeper plans
-// for the rig's customer whose period ends six hours after proNow: under half
-// a day is left, so an item change on it at proNow prorates nothing.
-func (r *eventRig) newLastHours(t *testing.T) domain.Subscription {
-	t.Helper()
-	active, err := r.store.Get(r.ctx, r.tenantID, r.subID)
-	if err != nil {
-		t.Fatalf("get subscription: %v", err)
-	}
-	periodStart := time.Date(2026, 5, 16, 6, 0, 0, 0, time.UTC)
-	periodEnd := proNow.Add(6 * time.Hour)
-	sub, err := r.store.Create(r.ctx, r.tenantID, domain.Subscription{
-		Code: "sub-outbox-last-hours", DisplayName: "Outbox Last Hours", CustomerID: active.CustomerID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
-		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd, NextBillingAt: &periodEnd,
-		Items: []domain.SubscriptionItem{
-			{PlanID: r.plans["basic"].ID, Quantity: 1},
-			{PlanID: r.plans["keeper"].ID, Quantity: 1},
-		},
-	})
-	if err != nil {
-		t.Fatalf("create last-hours subscription: %v", err)
-	}
-	return sub
-}
-
-// itemOn returns the id of sub's item on planID.
-func itemOn(t *testing.T, sub domain.Subscription, planID string) string {
-	t.Helper()
-	for _, it := range sub.Items {
-		if it.PlanID == planID {
-			return it.ID
-		}
-	}
-	t.Fatalf("subscription %s has no item on %s: %+v", sub.ID, planID, sub.Items)
-	return ""
-}
-
 // TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued: the operator's
 // schedule and clear of a cancel, and pause and resume of collection. Each
 // request's context ends right after its change commits, and
 // the event is saved. A clear or resume that changes nothing sends none.
 func TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newEventRig(t, db, "Outbox Lifecycle Ends", true)
+	r := newEventRig(t, db, "Outbox Lifecycle Ends")
 	sub := []string{"id", r.subID}
 	operator := map[string]any{"triggered_by": "operator"}
 
@@ -282,60 +242,15 @@ func TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	r.checkOneEvent(t, domain.EventSubscriptionCollectionResumed, r.subID, operator)
 }
 
-// TestItemEvents_ContextEndsAfterCommit_EventIsQueued: each item change, on
-// the path that writes its proration in the change's transaction (an active
-// subscription mid-period) and on the path that writes none (the last hours
-// of a period, a scheduled change). Each request's context ends right after
-// its change commits, and the event is saved.
-func TestItemEvents_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
+// TestPlanChangeEvent_ContextEndsAfterCommit_EventIsQueued: a plan change's
+// request context ends right after the change commits, and
+// subscription.pending_change.scheduled is saved.
+func TestPlanChangeEvent_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newEventRig(t, db, "Outbox Items Ends", true)
-	sub := []string{"id", r.subID}
+	r := newEventRig(t, db, "Outbox Plan Change Ends")
 
-	// Prorated: add, quantity change, remove.
-	checkStatus(t, "add item", r.call(t, proNow, (*Handler).addItem, AddItemInput{PlanID: r.plans["pro"].ID, Quantity: 1}, sub...), http.StatusCreated)
-	active, err := r.store.Get(r.ctx, r.tenantID, r.subID)
-	if err != nil {
-		t.Fatalf("get subscription: %v", err)
-	}
-	added := itemOn(t, active, r.plans["pro"].ID)
-	r.checkOneEvent(t, domain.EventSubscriptionItemAdded, r.subID, map[string]any{"item_id": added})
-
-	qty := int64(7)
-	checkStatus(t, "change quantity", r.call(t, proNow, (*Handler).updateItem, UpdateItemInput{Quantity: &qty, Immediate: true}, "id", r.subID, "itemID", r.itemID), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionItemUpdated, r.subID, map[string]any{"item_id": r.itemID})
-
-	checkStatus(t, "remove item", r.call(t, proNow, (*Handler).removeItem, nil, "id", r.subID, "itemID", added), http.StatusNoContent)
-	r.checkOneEvent(t, domain.EventSubscriptionItemRemoved, r.subID, map[string]any{"item_id": added})
-
-	// Not prorated: a scheduled plan change, and an add and a removal in the
-	// last hours of a period.
-	checkStatus(t, "schedule plan change", r.call(t, proNow, (*Handler).updateItem, UpdateItemInput{NewPlanID: r.plans["meter-a"].ID}, "id", r.subID, "itemID", r.keeperID), http.StatusOK)
+	checkStatus(t, "schedule plan change", r.call(t, proNow, (*Handler).updateItem, PlanChangeInput{NewPlanID: r.plans["meter-a"].ID}, "id", r.subID, "itemID", r.keeperID), http.StatusOK)
 	r.checkOneEvent(t, domain.EventSubscriptionPendingChangeScheduled, r.subID, map[string]any{"item_id": r.keeperID})
-
-	last := r.newLastHours(t)
-	checkStatus(t, "add item in the last hours", r.call(t, proNow, (*Handler).addItem, AddItemInput{PlanID: r.plans["pro"].ID, Quantity: 1}, "id", last.ID), http.StatusCreated)
-	last, err = r.store.Get(r.ctx, r.tenantID, last.ID)
-	if err != nil {
-		t.Fatalf("get last-hours subscription: %v", err)
-	}
-	lastAdded := itemOn(t, last, r.plans["pro"].ID)
-	r.checkOneEvent(t, domain.EventSubscriptionItemAdded, last.ID, map[string]any{"item_id": lastAdded})
-
-	checkStatus(t, "remove item in the last hours", r.call(t, proNow, (*Handler).removeItem, nil, "id", last.ID, "itemID", lastAdded), http.StatusNoContent)
-	r.checkOneEvent(t, domain.EventSubscriptionItemRemoved, last.ID, map[string]any{"item_id": lastAdded})
-}
-
-// TestCrossIntervalSwap_ContextEndsAfterCommit_ItemUpdatedIsQueued: an
-// immediate swap to a plan with another billing interval restructures the
-// period in the change's transaction. The request's context ends right after
-// it commits, and subscription.item.updated is saved with the new period.
-func TestCrossIntervalSwap_ContextEndsAfterCommit_ItemUpdatedIsQueued(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	r := newEventRig(t, db, "Outbox Swap Ends", false)
-
-	checkStatus(t, "swap to yearly", r.call(t, proNow, (*Handler).updateItem, UpdateItemInput{NewPlanID: r.plans["basic-yearly"].ID, Immediate: true}, "id", r.subID, "itemID", r.itemID), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionItemUpdated, r.subID, map[string]any{"item_id": r.itemID})
 }
 
 // cancelPending sends DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change
@@ -349,11 +264,12 @@ func (r *eventRig) cancelPending(t *testing.T, h *Handler, itemID string) *httpt
 	return r.serve(t, ctx, (*Handler).cancelPendingItemChange, nil, "id", r.subID, "itemID", itemID)
 }
 
-// schedule schedules the rig's basic item onto the pro plan at the period end.
-func (r *eventRig) schedule(t *testing.T) {
+// schedulePro schedules the rig's basic item onto the pro plan at the period
+// end.
+func (r *eventRig) schedulePro(t *testing.T) {
 	t.Helper()
 	ctx := clock.WithEffectiveNow(r.ctx, proNow)
-	if _, err := r.store.SetItemPendingPlan(ctx, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
+	if _, err := schedulePending(ctx, r.store, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
 		t.Fatalf("schedule the plan change: %v", err)
 	}
 }
@@ -390,7 +306,7 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
 	t.Run("nothing scheduled", func(t *testing.T) {
-		r := newEventRig(t, db, "Outbox Pending Nothing", true)
+		r := newEventRig(t, db, "Outbox Pending Nothing")
 		checkStatus(t, "cancel", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
 		if got := r.events(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, r.itemID); len(got) != 0 {
 			t.Errorf("%d pending_change.canceled rows, want 0: nothing was scheduled", len(got))
@@ -399,8 +315,8 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	})
 
 	t.Run("canceled twice", func(t *testing.T) {
-		r := newEventRig(t, db, "Outbox Pending Twice", true)
-		r.schedule(t)
+		r := newEventRig(t, db, "Outbox Pending Twice")
+		r.schedulePro(t)
 		checkStatus(t, "cancel", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
 		checkStatus(t, "cancel again", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
 		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, map[string]any{"item_id": r.itemID})
@@ -408,8 +324,8 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	})
 
 	t.Run("two cancels at once", func(t *testing.T) {
-		r := newEventRig(t, db, "Outbox Pending Concurrent", true)
-		r.schedule(t)
+		r := newEventRig(t, db, "Outbox Pending Concurrent")
+		r.schedulePro(t)
 		// Hold the subscription row, as a writer in the middle of a change
 		// does, so both cancels read the scheduled change before either
 		// clears it.
@@ -450,8 +366,8 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	})
 
 	t.Run("the change applied first", func(t *testing.T) {
-		r := newEventRig(t, db, "Outbox Pending Applied First", true)
-		r.schedule(t)
+		r := newEventRig(t, db, "Outbox Pending Applied First")
+		r.schedulePro(t)
 		// The billing run applies the change at the period end, between the
 		// cancel's read of the item and its clear.
 		racing := &applyFirst{PostgresStore: r.store, apply: func() {
@@ -459,7 +375,7 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 				t.Errorf("apply the change: %v", err)
 			}
 		}}
-		svc := svcWithStore(racing)
+		svc := NewService(racing, nil)
 		svc.SetPlanReader(r.h.svc.plans)
 		rr := r.cancelPending(t, NewHandler(svc), r.itemID)
 		checkStatus(t, "cancel", rr, http.StatusConflict)
@@ -497,12 +413,12 @@ func TestApplyDuePlanChanges_OneEventPerSwappedItem(t *testing.T) {
 		{"both changes due", proPeriodEnd, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newEventRig(t, db, "Outbox Applied "+tc.name, true)
+			r := newEventRig(t, db, "Outbox Applied "+tc.name)
 			ctx := clock.WithEffectiveNow(r.ctx, proNow)
-			if _, err := r.store.SetItemPendingPlan(ctx, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
+			if _, err := schedulePending(ctx, r.store, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
 				t.Fatalf("schedule the basic item's change: %v", err)
 			}
-			if _, err := r.store.SetItemPendingPlan(ctx, r.tenantID, r.keeperID, r.plans["meter-a"].ID, tc.keeperAt); err != nil {
+			if _, err := schedulePending(ctx, r.store, r.tenantID, r.keeperID, r.plans["meter-a"].ID, tc.keeperAt); err != nil {
 				t.Fatalf("schedule the keeper item's change: %v", err)
 			}
 			left := map[string]string{r.itemID: r.plans["basic"].ID} // swapped item → the plan it left
@@ -537,27 +453,40 @@ func TestApplyDuePlanChanges_OneEventPerSwappedItem(t *testing.T) {
 	}
 }
 
-// TestItemEvent_RollsBackWithItsChange: an item change's event is written on
-// the change's transaction, so a change that rolls back leaves no event.
-func TestItemEvent_RollsBackWithItsChange(t *testing.T) {
+// failAfterEnqueue is the subscription store, except that EnqueueEventTx
+// fails after it writes the event: a later write of the change's transaction
+// that fails.
+type failAfterEnqueue struct {
+	*PostgresStore
+	err error
+}
+
+func (s failAfterEnqueue) EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error {
+	if err := s.PostgresStore.EnqueueEventTx(ctx, tx, tenantID, subscriptionID, eventType, extra); err != nil {
+		return err
+	}
+	return s.err
+}
+
+// TestPlanChangeEvent_RollsBackWithItsChange: a plan change's event is
+// written on the change's transaction, so a change that rolls back leaves no
+// event and nothing scheduled.
+func TestPlanChangeEvent_RollsBackWithItsChange(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newEventRig(t, db, "Outbox Item Rollback", true)
+	r := newEventRig(t, db, "Outbox Plan Change Rollback")
 	ctx := clock.WithEffectiveNow(r.ctx, proNow)
 	errLater := errors.New("a later write of the change fails")
+	svc := NewService(failAfterEnqueue{PostgresStore: r.store, err: errLater}, nil)
+	svc.SetPlanReader(r.h.svc.plans)
 
-	var added string
-	err := r.store.WithTenantTx(ctx, r.tenantID, func(tx *sql.Tx) error {
-		res, err := r.h.svc.AddItemTx(ctx, tx, r.tenantID, r.subID, AddItemInput{PlanID: r.plans["pro"].ID, Quantity: 1})
-		if err != nil {
-			return err
-		}
-		added = res.Item.ID
-		return errLater
-	})
+	_, err := svc.SchedulePlanChange(ctx, r.tenantID, r.subID, r.itemID, PlanChangeInput{NewPlanID: r.plans["pro"].ID})
 	if !errors.Is(err, errLater) {
-		t.Fatalf("add: %v, want the later write's error", err)
+		t.Fatalf("plan change: %v, want the later write's error", err)
 	}
-	if got := r.events(t, domain.EventSubscriptionItemAdded, r.subID, added); len(got) != 0 {
-		t.Errorf("%d item.added rows, want 0: the add rolled back", len(got))
+	if got := r.events(t, domain.EventSubscriptionPendingChangeScheduled, r.subID, r.itemID); len(got) != 0 {
+		t.Errorf("%d pending_change.scheduled rows, want 0: the change rolled back", len(got))
+	}
+	if it := r.item(t); it.PendingPlanID != "" {
+		t.Errorf("plan %s scheduled, want none: the change rolled back", it.PendingPlanID)
 	}
 }

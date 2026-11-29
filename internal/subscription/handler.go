@@ -2,11 +2,9 @@ package subscription
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,12 +18,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/money"
 	"github.com/gethardcount/hardcount/internal/platform/timeline"
 )
 
-// PlanReader reads plan data for proration calculations.
+// PlanReader reads a plan: its interval, timing, currency and name.
 type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
@@ -37,135 +33,13 @@ type PlanMeterReader interface {
 	PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error)
 }
 
-// ProrationInvoiceCreator creates finalized proration invoices and supports
-// idempotent retry via a source-of-truth lookup.
-//
-// GetByProrationSource now takes the subscription_item_id alongside
-// plan_changed_at — two items on the same subscription can be changed in the
-// same wall-clock moment, and the pre-FEAT-5 key (subscription,
-// plan_changed_at) would collide between them. The store's dedup index
-// matches this tuple.
-type ProrationInvoiceCreator interface {
-	GetByProrationSource(ctx context.Context, tenantID, subscriptionID, subscriptionItemID string, changeType domain.ItemChangeType, changeAt time.Time) (domain.Invoice, error)
-	// FindBaseInvoiceForPeriod gates immediate in_advance proration on
-	// whether the source invoice was actually paid; a written-off one is
-	// unpaid (ADR-050 amendment 2026-10-23). Mirrors the engine's
-	// cancel-relief paid/unpaid split; same industry rationale (Chargebee
-	// Refundable vs Adjustment / Stripe proration_behavior=none).
-	FindBaseInvoiceForPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart time.Time) (domain.Invoice, error)
-	// FindFundingInvoicesForPeriod returns EVERY invoice that funded the
-	// current period — the base invoice AND any mid-period upgrade/qty
-	// proration invoice — so a downgrade/qty-decrease/item-removal clawback can
-	// be fanned across them (LIFO for a plan downgrade, proportional for
-	// fungible qty/item changes) instead of overrunning a single invoice's
-	// credit-note cap. ErrNotFound when nothing funded the period.
-	FindFundingInvoicesForPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.Invoice, error)
-	// CreateInvoiceWithLineItemsTx and NextInvoiceNumberTx write the
-	// proration invoice and allocate its number on the item change's
-	// transaction, so a failed proration insert rolls the item change back
-	// too (ADR-030 atomic-proration follow-through).
-	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
-	NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error)
-	// SetAutoChargePendingTx enrolls a proration CHARGE invoice into the
-	// auto-charge sweep (RetryPendingCharges) on the item change's
-	// transaction, so it collects. Without it an upgrade/add/qty-increase
-	// invoice is finalized but never charged, unlike
-	// engine cycle/create invoices. Idempotent. The sweep's
-	// status='finalized' AND payment_status='pending' filter gates when it
-	// fires, so enrolling a still-draft tax-pending invoice is safe: it stays
-	// parked until tax resolves and it finalizes.
-	SetAutoChargePendingTx(ctx context.Context, tx *sql.Tx, tenantID, id string, pending bool) error
-}
-
-// InvoiceFinalizeRecorder writes the finalize audit row of an invoice born
-// finalized, on the transaction that inserts the invoice. *billing.Engine
-// satisfies it, so a proration invoice gets the row the engine writes for a
-// cycle or first invoice (#1279). A draft gets its row from
-// invoice.Service.Finalize when it finalizes. The invoice.finalized event is
-// not the recorder's: the invoice store queues it on the same transaction.
-type InvoiceFinalizeRecorder interface {
-	EmitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice) error
-}
-
-// ProrationTaxResult is what ApplyTaxToLineItems returns: invoice-level tax
-// totals plus per-line mutations to the supplied line-item slice. Duplicates
-// billing.TaxApplication so subscription package doesn't import billing.
-type ProrationTaxResult struct {
-	// TaxFacts: the shared 13-field calculation bundle (domain/tax_facts.go).
-	// This mirror's flat fields produced THREE documented field-drop bugs
-	// (provider provenance never committed; the reverse-charge/exemption
-	// legend vanishing; the deferral facts missing so deferred proration
-	// invoices were never auto-retried) — the embedded shared type makes a
-	// fourth structurally impossible: a new tax fact added to TaxFacts is
-	// carried here with zero edits.
-	domain.TaxFacts
-	SubtotalCents int64
-	DiscountCents int64
-	// TaxInclusive is whether the prices were read as including tax, from
-	// the settings read that priced them. The proration invoice records it.
-	TaxInclusive bool
-}
-
-// ProrationTaxApplier resolves and applies tax against a proration invoice's
-// single line item, and commits the resulting provider calculation into a
-// reportable tax transaction — the same calculate-then-commit contract the
-// engine runs for cycle/create invoices, so proration tax is reported and
-// remitted, not just charged.
-type ProrationTaxApplier interface {
-	ApplyTaxToLineItems(ctx context.Context, tenantID, customerID, currency string, subtotal, discount int64, lineItems []domain.InvoiceLineItem) (ProrationTaxResult, error)
-	// CommitTax turns a provider tax calculation into a committed tax
-	// transaction (Stripe Tax). No-op for manual/none providers. Called
-	// after the proration invoice row is durable.
-	CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error
-}
-
-// CreditNoteIssuer issues the tax-reversing adjustment credit notes that
-// credit unused prepaid time on a downgrade, quantity decrease or item
-// removal (ADR-048, ADR-118). On a paid invoice the note credits the GROSS the
-// customer paid for the unused slice (net + the proportional tax) to their
-// balance AND reverses the proportional output tax; on an unpaid one it
-// reduces what the invoice asks for. *creditnote.Service satisfies it
-// directly.
-//
-// Required for a credit: production always wires it (SetCreditNoteIssuer).
-// Unwired, a change that owes a credit fails rather than dropping it.
-type CreditNoteIssuer interface {
-	// CreateAdjustmentDraftTx creates the clawback adjustment credit note as a
-	// DRAFT inside the caller's tx (coordinator-owned, ADR-056) so it commits
-	// atomically with the item change; the caller issues it post-commit via
-	// Issue, and RetryPendingClawbackIssue re-issues it if that fails.
-	CreateAdjustmentDraftTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, grossCents int64, reason, description string) (domain.CreditNote, error)
-	// LockInvoicesForDraftsTx takes every listed invoice's credit-note lock
-	// before the first draft, so drafts on several invoices in one tx cannot
-	// deadlock with a concurrent credit note on one of them.
-	LockInvoicesForDraftsTx(ctx context.Context, tx *sql.Tx, tenantID string, invoiceIDs []string) error
-	// Issue finalizes a draft credit note (files the Stripe Tax reversal +
-	// applies the customer-balance credit). Idempotent — safe to retry.
-	Issue(ctx context.Context, tenantID, id string) (domain.CreditNote, error)
-	// CreditedCents reports how much of an invoice has already been credited
-	// (sum of non-voided credit notes), so the clawback fan-out caps each
-	// funding invoice's piece at its remaining creditable headroom.
-	CreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
-}
-
-// TenantLocator resolves the tenant's billing timezone so the proration
-// denominator (domain.CyclePeriod.CycleDays) advances the cycle in the same zone the
-// engine computes period boundaries in (ADR-058). *billing.Engine satisfies it
-// (TenantLocation). Optional: when unwired (narrow tests) the day-math falls
-// back to UTC — correct for UTC tenants; the only deployments that diverge are
-// offset-TZ tenants, which production always wires. A wired locator's read
+// TenantLocator resolves the tenant's billing timezone, the zone the engine
+// computes period boundaries in (ADR-058), so a subscription's period is
+// shown in it. *billing.Engine satisfies it (TenantLocation). Optional: when
+// unwired (narrow tests) the period is shown in UTC. A wired locator's read
 // failure is an error, never UTC (P24).
 type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)
-}
-
-// NetTermsReader resolves the tenant's configured Net payment terms so the
-// proration invoice stamps the same terms + due date the engine's
-// cycle/create invoices do, including 0 ("Due on receipt"). *billing.Engine
-// satisfies it. Optional: when unwired (narrow tests) the proration path uses
-// Net 30. A wired reader's failure fails the proration, never a Net 30 guess.
-type NetTermsReader interface {
-	NetPaymentTermDays(ctx context.Context, tenantID string) (int, error)
 }
 
 // auditRecorder is the narrow audit interface the subscription handler uses:
@@ -180,17 +54,8 @@ type auditRecorder interface {
 
 type Handler struct {
 	svc         *Service
-	plans       PlanReader
-	invoices    ProrationInvoiceCreator
-	creditNotes CreditNoteIssuer
 	tzLocator   TenantLocator
-	netTerms    NetTermsReader
-	tax         ProrationTaxApplier
 	auditLogger auditRecorder
-	// finalizeAudit writes the finalize audit row for a proration invoice
-	// born finalized. Its name holds "audit" so audit.MustWired refuses to
-	// boot without it; nil (narrow tests) writes none.
-	finalizeAudit InvoiceFinalizeRecorder
 	// invoiceLabels names the invoices activity rows link to (ADR-128).
 	// Optional: unset, rows name no invoice by link.
 	invoiceLabels InvoiceLabeler
@@ -203,10 +68,6 @@ func NewHandler(svc *Service) *Handler {
 // SetAuditLogger configures audit logging for financial operations.
 func (h *Handler) SetAuditLogger(l auditRecorder) { h.auditLogger = l }
 
-// SetInvoiceFinalizeRecorder wires the finalize audit row for proration
-// invoices (the billing engine; wire.go).
-func (h *Handler) SetInvoiceFinalizeRecorder(r InvoiceFinalizeRecorder) { h.finalizeAudit = r }
-
 // planIDsForAudit projects a sub's items into the audit metadata
 // shape — same as the cancel handler's existing payload, so audit
 // rows from create/cancel/etc carry a consistent plan-ids array.
@@ -218,29 +79,9 @@ func planIDsForAudit(sub domain.Subscription) []string {
 	return ids
 }
 
-// SetProrationDeps sets optional dependencies for proration: the plan reader
-// and the invoice side. A proration credit is a credit note
-// (SetCreditNoteIssuer).
-func (h *Handler) SetProrationDeps(plans PlanReader, invoices ProrationInvoiceCreator) {
-	h.plans = plans
-	h.invoices = invoices
-}
-
-// SetProrationTaxApplier configures tax resolution on proration invoices.
-// Unset, a proration invoice carries no tax; wire.go always sets it.
-func (h *Handler) SetProrationTaxApplier(a ProrationTaxApplier) {
-	h.tax = a
-}
-
 // SetTenantLocator wires the tenant-billing-timezone resolver (the billing
-// engine) so proration day-math anchors its denominator in the tenant zone
-// (ADR-058). When unset, CycleDays counts in UTC.
+// engine), the zone a subscription's period is shown in. When unset, UTC.
 func (h *Handler) SetTenantLocator(l TenantLocator) { h.tzLocator = l }
-
-// SetNetTermsReader wires the tenant Net-terms resolver (the billing engine)
-// so proration invoices stamp the operator-configured terms instead of a
-// hardcoded Net 30; wired from wire.go.
-func (h *Handler) SetNetTermsReader(r NetTermsReader) { h.netTerms = r }
 
 // tenantLoc resolves the tenant billing timezone, UTC when unwired.
 func (h *Handler) tenantLoc(ctx context.Context, tenantID string) (*time.Location, error) {
@@ -280,13 +121,6 @@ func (h *Handler) respondSub(w http.ResponseWriter, r *http.Request, status int,
 	respond.JSON(w, r, status, sub)
 }
 
-// SetCreditNoteIssuer wires the tax-reversing credit-note primitive that
-// credits unused prepaid time (ADR-048, ADR-118). Implemented by
-// *creditnote.Service; wired from wire.go.
-func (h *Handler) SetCreditNoteIssuer(i CreditNoteIssuer) {
-	h.creditNotes = i
-}
-
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/", h.create)
@@ -304,13 +138,10 @@ func (h *Handler) Routes() chi.Router {
 	r.Put("/{id}/billing-thresholds", h.setBillingThresholds)
 	r.Delete("/{id}/billing-thresholds", h.clearBillingThresholds)
 
-	// Items — Stripe-style per-item mutation. Quantity and plan changes land
-	// on the same PATCH (body discriminates), pending-change clear has its own
-	// DELETE so client code can target it without a PATCH body shape.
-	r.Post("/{id}/items", h.addItem)
+	// An item's plan changes at the end of the period: PATCH schedules the
+	// change, and DELETE .../pending-change cancels it.
 	r.Patch("/{id}/items/{itemID}", h.updateItem)
 	r.Delete("/{id}/items/{itemID}/pending-change", h.cancelPendingItemChange)
-	r.Delete("/{id}/items/{itemID}", h.removeItem)
 	r.Get("/{id}/timeline", h.activityTimeline)
 	return r
 }
@@ -633,14 +464,12 @@ func (h *Handler) setBillingThresholds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Multi-currency check happens here because plan currency lookups need
-	// h.plans, which the service doesn't have. We hydrate the sub's items,
-	// fetch each item's plan, and reject when the set spans more than one
-	// currency. A threshold expressed in cents only makes sense against a
+	// Multi-currency check: read the sub's items, fetch each item's plan, and
+	// reject when the set spans more than one currency. A threshold expressed in cents only makes sense against a
 	// single-currency line set. The one currency rides the audit row, so the
 	// activity line can show the amount as money (ADR-128, B9).
 	var thresholdCurrency string
-	if h.plans != nil {
+	if h.svc.plans != nil {
 		// A read error fails the request: skipping it would let a cents
 		// threshold onto a mixed-currency sub.
 		sub, gerr := h.svc.Get(r.Context(), tenantID, id)
@@ -651,7 +480,7 @@ func (h *Handler) setBillingThresholds(w http.ResponseWriter, r *http.Request) {
 		if len(sub.Items) > 0 {
 			seen := make(map[string]struct{}, 2)
 			for _, it := range sub.Items {
-				p, perr := h.plans.GetPlan(r.Context(), tenantID, it.PlanID)
+				p, perr := h.svc.plans.GetPlan(r.Context(), tenantID, it.PlanID)
 				if perr != nil {
 					respond.FromError(w, r, fmt.Errorf("get plan %s: %w", it.PlanID, perr), "plan")
 					return
@@ -756,259 +585,61 @@ func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// addItem appends a new priced line to a subscription. When the parent
-// subscription is mid-period, the new item drives a proration invoice so the
-// customer is charged for the partial-period cost of the addition rather than
-// getting it free until next cycle close.
-func (h *Handler) addItem(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var input AddItemInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	// One instant for the whole route: the request's (one read of the
-	// server's clock), so the handler's own reads (the proration days, the
-	// period close, changeAt) and the service's agree. The item routes below
-	// run on it too.
-	ctx := r.Context()
-
-	// Close an ended, unbilled period first, so the snapshot below is the
-	// period that is running (Service.CloseEndedPeriodFirst).
-	if _, err := h.svc.CloseEndedPeriodFirst(ctx, tenantID, id); err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	// Read the subscription to decide whether the add prorates. This read
-	// only routes the request: the add is priced from the subscription
-	// AddItemTx reads under the subscription row lock, so an add that waited
-	// on a period close or a plan swap is priced on the period it lands in
-	// (#1270).
-	var subBefore domain.Subscription
-	var prorationRemainingDays int64
-	if h.plans != nil && h.invoices != nil {
-		// A read error fails the add: carrying on would add the item with
-		// proration silently off (no in-advance charge for the period).
-		sub, serr := h.svc.Get(ctx, tenantID, id)
-		if serr != nil {
-			respond.FromError(w, r, serr, "subscription")
-			return
-		}
-		subBefore = sub
-		var derr error
-		prorationRemainingDays, derr = h.addProrationDays(ctx, tenantID, sub, clock.Now(ctx))
-		if derr != nil {
-			slog.ErrorContext(ctx, "add item refused: tenant timezone unreadable for proration",
-				"subscription_id", id, "error", derr)
-			respond.InternalError(w, r)
-			return
-		}
-	}
-
-	// An add that prorates writes the item and its proration on one
-	// transaction, so a failure on either side rolls back both (ADR-030
-	// atomic-proration follow-through). An add that prorates nothing (the
-	// last hours of a period) runs in a transaction of its own.
-	wantProration := prorationRemainingDays > 0 && h.invoices != nil
-
-	var item domain.SubscriptionItem
-	var addErr error
-	var addProration *ProrationDetail
-	if wantProration {
-		item, addProration, addErr = h.atomicAddItemWithProration(ctx, tenantID, id, input)
-	} else {
-		item, addErr = h.svc.AddItem(ctx, tenantID, id, input)
-	}
-	if addErr != nil {
-		// An add that lost a deadlock or a lock wait may be sent again: the
-		// only thing it commits first is CloseEndedPeriodFirst's invoice,
-		// which the period CAS never bills twice, and both paths return no
-		// error once their one transaction has committed (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, addErr), "subscription")
-		return
-	}
-
-	if h.auditLogger != nil {
-		payload := map[string]any{
-			"action":   domain.SubAuditItemAdded,
-			"item_id":  item.ID,
-			"plan_id":  item.PlanID,
-			"quantity": item.Quantity,
-		}
-		addProrationMeta(payload, addProration, h.planCurrency(ctx, tenantID, item.PlanID))
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", id, subBefore.Code, payload)
-	}
-
-	// subscription.item.added is queued in the add's transaction
-	// (Service.AddItemTx).
-
-	respond.JSON(w, r, http.StatusCreated, item)
-}
-
-// updateItem applies a quantity change or plan change (immediate/scheduled)
-// to a single item. Quantity-only edits return the updated item directly;
-// immediate plan changes also drive proration (new invoice or credit) keyed
-// on the item.
+// updateItem schedules a plan change on one item, for the end of the current
+// period. The body takes new_plan_id only; any other field is refused, naming
+// it. The close of the period applies the change, after it bills the ended
+// period on the item's current plan.
 func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	subID := chi.URLParam(r, "id")
 	itemID := chi.URLParam(r, "itemID")
 
-	var input UpdateItemInput
+	var input PlanChangeInput
 	if !respond.DecodeStrict(w, r, &input) {
 		return
 	}
 
 	ctx := r.Context()
 
-	// Close an ended, unbilled period first, so the change (and its
-	// proration snapshot below, and a scheduled change's effective date) is
-	// planned from the period that is running (Service.CloseEndedPeriodFirst).
+	// Close an ended, unbilled period first, so the change is scheduled for
+	// the end of the period that is running (Service.CloseEndedPeriodFirst).
 	if _, err := h.svc.CloseEndedPeriodFirst(ctx, tenantID, subID); err != nil {
 		respond.FromError(w, r, err, "subscription")
 		return
 	}
 
-	// Read the item and subscription only when the change may prorate. This
-	// read only routes the request (does it prorate, is it a cross-interval
-	// swap): the proration is priced from the state UpdateItemTx reads under
-	// the subscription row lock (#1270).
-	var oldPlanID string
-	var prorationRemainingDays int64
-	var subBefore domain.Subscription
-	isImmediatePlanChange := input.NewPlanID != "" && input.Immediate
-	isQuantityChange := input.Quantity != nil
-	prorationEligible := (isImmediatePlanChange || isQuantityChange) && h.plans != nil
-	if prorationEligible {
-		// Read errors fail the change: carrying on would apply it with
-		// proration silently off (no charge or credit for the period).
-		item, gerr := h.svc.store.GetItem(ctx, tenantID, itemID)
-		if gerr != nil {
-			respond.FromError(w, r, gerr, "subscription item")
-			return
-		}
-		if item.SubscriptionID == subID {
-			oldPlanID = item.PlanID
-		}
-		sub, serr := h.svc.Get(ctx, tenantID, subID)
-		if serr != nil {
-			respond.FromError(w, r, serr, "subscription")
-			return
-		}
-		subBefore = sub
-		prorationRemainingDays = daysLeftInPeriod(sub, clock.Now(ctx))
-	}
-
-	// A change that prorates writes the item change and its proration on one
-	// transaction, so a failure on either side rolls back both (ADR-030
-	// atomic-proration follow-through). A change that prorates nothing (a
-	// scheduled plan change, the last hours of a period) runs in a
-	// transaction of its own.
-	wantProration := prorationEligible && prorationRemainingDays > 0 && h.invoices != nil
-
-	// A cross-interval immediate plan swap must take the atomic path even at
-	// the period boundary (remainingDays==0, where wantProration is false):
-	// the swap restructures the cycle (plan write + watermark advance +
-	// new-period invoice), and that must be one tx however much of the old
-	// period remained. applyCrossIntervalPlanSwapTx derives the new period
-	// from `now`, not from remainingDays, so the boundary case is sound.
-	// Otherwise the swap would go to svc.UpdateItem, which refuses it
-	// (ADR-056).
-	crossIntervalSwap := false
-	if isImmediatePlanChange && h.plans != nil && oldPlanID != "" {
-		oldP, e1 := h.plans.GetPlan(ctx, tenantID, oldPlanID)
-		if e1 != nil {
-			respond.FromError(w, r, fmt.Errorf("get current plan %s: %w", oldPlanID, e1), "plan")
-			return
-		}
-		// A missing new plan is the service's validation error to report;
-		// any other read error must not misroute a cross-interval swap onto
-		// the non-atomic path (ADR-056).
-		newP, e2 := h.plans.GetPlan(ctx, tenantID, input.NewPlanID)
-		if e2 != nil && !errors.Is(e2, errs.ErrNotFound) {
-			respond.FromError(w, r, fmt.Errorf("get new plan %s: %w", input.NewPlanID, e2), "plan")
-			return
-		}
-		if e2 == nil {
-			oi := oldP.BillingInterval
-			if oi == "" {
-				oi = domain.BillingMonthly
-			}
-			ni := newP.BillingInterval
-			if ni == "" {
-				ni = domain.BillingMonthly
-			}
-			crossIntervalSwap = oi != ni
-		}
-	}
-	var result ItemChangeResult
-	var err error
-	if h.invoices != nil && (wantProration || crossIntervalSwap) {
-		result, err = h.atomicUpdateItemWithProration(ctx, tenantID, subID, itemID, input)
-	} else {
-		result, err = h.svc.UpdateItem(ctx, tenantID, subID, itemID, input)
-	}
+	result, err := h.svc.SchedulePlanChange(ctx, tenantID, subID, itemID, input)
 	if err != nil {
 		// A change that lost a deadlock or a lock wait may be sent again: the
 		// only thing it commits first is CloseEndedPeriodFirst's invoice,
-		// which the period CAS never bills twice, and both paths return no
-		// error once their transaction has committed (ADR-136).
+		// which the period CAS never bills twice, and the change returns no
+		// error once its transaction has committed (ADR-136).
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription item")
 		return
 	}
 
-	// Audit the item change after its proration, so the outcome (proration
-	// invoice, credit or adjustment) is on the row: the atomic wrapper sets
-	// result.Proration before it returns. Written only on success.
 	if h.auditLogger != nil {
 		payload := map[string]any{
-			"item_id":   result.Item.ID,
-			"immediate": input.Immediate,
+			"action":  domain.SubAuditItemPlanChanged,
+			"item_id": result.Item.ID,
+			// The item keeps its plan until the change takes effect.
+			"old_plan_id": result.Item.PlanID,
+			"new_plan_id": input.NewPlanID,
 		}
-		addProrationMeta(payload, result.Proration, h.planCurrency(ctx, tenantID, result.Item.PlanID))
-		// A cross-interval swap's credit for the old period's unused time
-		// that its invoices had no room left for (ADR-118).
-		if c := result.swapRelief.UncreditedCents; c > 0 {
-			payload["uncredited_cents"] = c
+		// The boundary the change lands on.
+		if result.Item.PendingPlanEffectiveAt != nil {
+			payload["effective_at"] = result.Item.PendingPlanEffectiveAt.UTC()
 		}
-		// The item as the change found it under the subscription row lock
-		// (#1270): the plan and quantity it moved from. Every path sets it,
-		// a scheduled change included, which keeps the item on this plan
-		// until the boundary; oldPlanID is read only for changes that
-		// prorate.
-		was := result.pricedFrom.item
-		if input.Quantity != nil {
-			payload["action"] = domain.SubAuditItemQuantityChanged
-			payload["quantity"] = *input.Quantity
-			payload["plan_id"] = result.Item.PlanID
-			if was.Quantity > 0 {
-				payload["old_quantity"] = was.Quantity
-			}
-		} else {
-			payload["action"] = domain.SubAuditItemPlanChanged
-			payload["old_plan_id"] = was.PlanID
-			payload["new_plan_id"] = input.NewPlanID
-			// A scheduled change names the boundary it lands on.
-			if !input.Immediate && result.Item.PendingPlanEffectiveAt != nil {
-				payload["effective_at"] = result.Item.PendingPlanEffectiveAt.UTC()
-			}
-		}
-		// The row's label is the sub's code. subBefore is read only on the
-		// proration path, so read the sub again.
-		auditSub := subBefore
+		// The row's label is the sub's code.
+		code := ""
 		if s, err := h.svc.Get(ctx, tenantID, subID); err == nil {
-			auditSub = s
+			code = s.Code
 		}
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionItemUpdated, "subscription", subID, auditSub.Code, payload)
+		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionItemUpdated, "subscription", subID, code, payload)
 	}
 
-	// subscription.item.updated, or subscription.pending_change.scheduled
-	// for a scheduled plan change, is queued in the change's transaction
-	// (Service.changeItemUnderLock, or applyCrossIntervalPlanSwapTx for a
-	// swap to another billing interval).
+	// subscription.pending_change.scheduled is queued in the change's
+	// transaction (Service.SchedulePlanChange).
 
 	respond.JSON(w, r, http.StatusOK, result)
 }
@@ -1049,1222 +680,12 @@ func (h *Handler) cancelPendingItemChange(w http.ResponseWriter, r *http.Request
 	respond.JSON(w, r, http.StatusOK, item)
 }
 
-func (h *Handler) removeItem(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	subID := chi.URLParam(r, "id")
-	itemID := chi.URLParam(r, "itemID")
-
-	ctx := r.Context()
-
-	// Close an ended, unbilled period first, so the snapshot below is the
-	// period that is running (Service.CloseEndedPeriodFirst).
-	if _, err := h.svc.CloseEndedPeriodFirst(ctx, tenantID, subID); err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	// Read the item and subscription to decide whether the removal credits
-	// the unused portion of what the customer already paid for this item.
-	// The credit is priced from the state RemoveItemTx reads under the
-	// subscription row lock (#1270).
-	var removedPlanID string
-	var subBefore domain.Subscription
-	var prorationRemainingDays int64
-	if h.plans != nil && h.invoices != nil {
-		// Read errors fail the remove: it is a hard delete, so carrying on
-		// would lose the unused-portion credit and the data to compute it.
-		item, gerr := h.svc.store.GetItem(ctx, tenantID, itemID)
-		if gerr != nil {
-			respond.FromError(w, r, gerr, "subscription item")
-			return
-		}
-		if item.SubscriptionID == subID {
-			removedPlanID = item.PlanID
-		}
-		sub, serr := h.svc.Get(ctx, tenantID, subID)
-		if serr != nil {
-			respond.FromError(w, r, serr, "subscription")
-			return
-		}
-		subBefore = sub
-		if sub.Status == domain.SubscriptionActive {
-			prorationRemainingDays = daysLeftInPeriod(sub, clock.Now(ctx))
-		}
-	}
-
-	// A removal that credits deletes the item and drafts the credit note on
-	// one transaction, so a failed draft rolls back the delete. A removal
-	// that credits nothing runs in a transaction of its own.
-	//
-	// A removal that lost a deadlock or a lock wait (such as on the
-	// customer-rules lock) may be sent again: the only thing it commits first
-	// is CloseEndedPeriodFirst's invoice, which the period CAS never bills
-	// twice, and both paths return no error once their one transaction has
-	// committed (ADR-136).
-	wantProration := prorationRemainingDays > 0 && removedPlanID != "" && h.invoices != nil
-	var removeProration *ProrationDetail
-	if wantProration {
-		removed, detail, err := h.atomicRemoveItemWithProration(ctx, tenantID, subID, itemID)
-		if err != nil {
-			respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription item")
-			return
-		}
-		removeProration = detail
-		// The plan the removal credited, read under the lock (#1270).
-		removedPlanID = removed.PlanID
-	} else {
-		if err := h.svc.RemoveItem(ctx, tenantID, subID, itemID); err != nil {
-			respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription item")
-			return
-		}
-	}
-
-	if h.auditLogger != nil {
-		payload := map[string]any{
-			"action":  domain.SubAuditItemRemoved,
-			"item_id": itemID,
-			// Which plan left — captured for proration math anyway;
-			// without it the feed said "Item removed" with no noun.
-			"plan_id": removedPlanID,
-		}
-		addProrationMeta(payload, removeProration, h.planCurrency(ctx, tenantID, removedPlanID))
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionUpdate, "subscription", subID, subBefore.Code, payload)
-	}
-
-	// subscription.item.removed is queued in the removal's transaction
-	// (Service.RemoveItemTx).
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// itemProrationSpec describes a single item mutation that the proration
-// generator should price. The generator computes a per-unit-period delta
-// between the before-state amount (oldPlan × oldQty) and the after-state
-// amount (newPlan × newQty), scales by prorationFactor, and emits either a
-// proration invoice (positive delta) or a proration credit (negative).
-//
-// Each of the four mutation types fills the struct slightly differently:
-//   - plan:     old/new plan differ, old/new qty equal (single item.Quantity)
-//   - quantity: old/new plan equal, old/new qty differ
-//   - add:      oldPlanID="", oldQuantity=0; new populated (delta = +new)
-//   - remove:   newPlanID="", newQuantity=0; old populated (delta = -old)
-//
-// changeAt is the dedup-key timestamp (kept on invoice.source_plan_changed_at
-// for historical reasons — see migration 0027 comment). Callers should pass
-// item.PlanChangedAt for plan changes, or a freshly-stamped clock for the
-// other three.
-type itemProrationSpec struct {
-	changeType    domain.ItemChangeType
-	changeAt      time.Time
-	remainingDays int64 // ADR-042: integer day-ratio for proration math
-	itemID        string
-	oldPlanID     string
-	oldQuantity   int64
-	newPlanID     string
-	newQuantity   int64
-}
-
-// atomicAddItemWithProration adds the item and writes its proration on one
-// tenant transaction (Store.WithTenantTx). A failure on either side rolls
-// back both, so the API never returns success with the item committed but
-// no proration recorded. The invoice store queues the charge invoice's
-// invoice.finalized on the same transaction, so the event commits or rolls
-// back with the change. The steps outside the database (the tax commit,
-// issuing credit notes) run after the commit.
-//
-// Returns the new item on success; on any error, the entire operation
-// is rolled back and the caller sees a failure (no half-committed
-// state for them to reconcile).
-//
-// The add is priced from result.pricedFrom.sub: the subscription AddItemTx
-// read under the subscription row lock (#1270), never from addItem's read
-// before the tx, whose period a plan swap or a period close that committed
-// in between has replaced.
-func (h *Handler) atomicAddItemWithProration(
-	ctx context.Context,
-	tenantID, subID string,
-	input AddItemInput,
-) (domain.SubscriptionItem, *ProrationDetail, error) {
-	var (
-		item   domain.SubscriptionItem
-		detail *ProrationDetail
-	)
-	err := h.svc.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		result, err := h.svc.AddItemTx(ctx, tx, tenantID, subID, input)
-		if err != nil {
-			return err
-		}
-		item = result.Item
-		locked := result.pricedFrom.sub
-		remainingDays, err := h.addProrationDays(ctx, tenantID, locked, result.EffectiveAt)
-		if err != nil {
-			return fmt.Errorf("proration days in atomic addItem tx: %w", err)
-		}
-
-		changeAt := item.CreatedAt
-		if changeAt.IsZero() {
-			changeAt = clock.Now(ctx)
-		}
-		spec := itemProrationSpec{
-			changeType:    domain.ItemChangeTypeAdd,
-			changeAt:      changeAt,
-			remainingDays: remainingDays,
-			itemID:        item.ID,
-			oldPlanID:     "",
-			oldQuantity:   0,
-			newPlanID:     item.PlanID,
-			newQuantity:   item.Quantity,
-		}
-		detail, err = h.handleItemProration(ctx, tenantID, locked, spec, tx)
-		if err != nil {
-			// A deliberate ADR-050 block (charge against an unpaid source) is an
-			// operator-facing 409, not an internal failure — pass it through
-			// unwrapped so the message stays clean; the rollback undoes the
-			// item add so nothing half-applies.
-			if errors.Is(err, errs.ErrInvalidState) {
-				return err
-			}
-			return fmt.Errorf("proration in atomic addItem tx: %w", err)
-		}
-
-		// Create the clawback credit-note DRAFT(s) IN this tx so they commit
-		// atomically with the item change (ADR-056) — a create failure rolls the
-		// change back rather than leaving the customer un-credited. No-op for the
-		// add path (upgrades charge, never claw back). Issued post-commit below.
-		if err := h.createClawbackDraftsTx(ctx, tx, tenantID, detail); err != nil {
-			return fmt.Errorf("create clawback draft in atomic addItem tx: %w", err)
-		}
-		// Enroll the proration CHARGE invoice for the auto-charge sweep IN this tx, so
-		// enrollment commits atomically with the item change — closes the window where
-		// a failed post-commit enrollment left a committed charge invoice unenrolled
-		// and unpaid (no sweep scans auto_charge_pending=false). No-op for credit paths.
-		if err := h.enrollAutoChargeTx(ctx, tx, tenantID, detail); err != nil {
-			return fmt.Errorf("enroll proration charge in atomic addItem tx: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return domain.SubscriptionItem{}, nil, err
-	}
-	// The charge invoice's finalize audit row and invoice.finalized committed
-	// in the tx above: the invoice store queued the event on the insert.
-	// Commit proration tax AFTER the tx is durable — CommitTax is an external
-	// Stripe call and must not ride the DB tx (a rollback would orphan the
-	// committed tax transaction). No-op unless a stripe_tax calculation exists.
-	h.commitProrationTax(ctx, tenantID, detail)
-	// Issue the clawback DRAFTS created above, AFTER the tx is durable (Stripe
-	// reversal is external). On failure the draft persists + RetryPendingClawback
-	// Issue re-issues it. No-op for the add path (no clawback).
-	h.issueClawbackDrafts(ctx, tenantID, detail)
-	// Return the proration detail so addItem's audit row can show the
-	// charge the add produced (see atomicUpdateItemWithProration).
-	return item, detail, nil
-}
-
-// addProrationDays is the days of sub's current period an item added at `at`
-// pays for in advance, or zero when sub is not active or the days left round
-// to zero. The proration divides them by the period's cycle.
-//
-// Day-grade clamp (ADR-012 amendment 2026-07-26): an item added ON the
-// period-start calendar day (tenant TZ) owes the whole period — the add day
-// counts whole, matching the cycle-close segment clamp in
-// billing.itemBaseSegments. Without this a post-noon day-1 add pays 30/31
-// in_advance while its in_arrears twin bills the full period at close. Adds
-// only: plan/quantity/remove changes stay instant-precise per ADR-012's
-// Consequences, so their handlers don't clamp.
-func (h *Handler) addProrationDays(ctx context.Context, tenantID string, sub domain.Subscription, at time.Time) (int64, error) {
-	if sub.Status != domain.SubscriptionActive {
-		return 0, nil
-	}
-	days := daysLeftInPeriod(sub, at)
-	if days > 0 {
-		loc, err := h.tenantLoc(ctx, tenantID)
-		if err != nil {
-			return 0, err
-		}
-		if domain.SameCalendarDayIn(at, *sub.CurrentBillingPeriodStart, loc) {
-			days = daysLeftInPeriod(sub, *sub.CurrentBillingPeriodStart)
-		}
-	}
-	return days, nil
-}
-
-// atomicUpdateItemWithProration mirrors atomicAddItemWithProration for
-// the UpdateItem path: write the item change and its proration on one
-// tenant transaction, then run the steps outside the database after the
-// commit.
-//
-// The proration is priced from result.pricedFrom: the subscription and the
-// item as UpdateItemTx read them under the subscription row lock (#1270).
-// Never from updateItem's read before the tx, which a change to the same
-// item that committed in between makes stale: two overlapping changes would
-// both be priced from the state they started from.
-func (h *Handler) atomicUpdateItemWithProration(
-	ctx context.Context,
-	tenantID, subID, itemID string,
-	input UpdateItemInput,
-) (ItemChangeResult, error) {
-	var (
-		result ItemChangeResult
-		detail *ProrationDetail
-	)
-	err := h.svc.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		result, err = h.svc.UpdateItemTx(ctx, tx, tenantID, subID, itemID, input)
-		if err != nil {
-			return err
-		}
-		// Cross-interval swap: UpdateItemTx restructured the cycle atomically
-		// on this tx (plan write + watermark + new in_advance invoice). It did
-		// its own proration, so handleItemProration must not run: that would
-		// emit a second credit against the old period. Commit the swap; its
-		// external steps run after the commit, below. A failed in-tx bill
-		// already rolled the whole swap back.
-		if result.OrchestratedCrossAxis {
-			return nil
-		}
-		base := result.pricedFrom
-
-		remainingDays := daysLeftInPeriod(base.sub, result.EffectiveAt)
-		var spec itemProrationSpec
-		if input.NewPlanID != "" && input.Immediate {
-			var changeAt time.Time
-			if result.Item.PlanChangedAt != nil {
-				changeAt = *result.Item.PlanChangedAt
-			} else {
-				changeAt = clock.Now(ctx)
-			}
-			spec = itemProrationSpec{
-				changeType:    domain.ItemChangeTypePlan,
-				changeAt:      changeAt,
-				remainingDays: remainingDays,
-				itemID:        result.Item.ID,
-				oldPlanID:     base.item.PlanID,
-				oldQuantity:   result.Item.Quantity,
-				newPlanID:     result.Item.PlanID,
-				newQuantity:   result.Item.Quantity,
-			}
-		} else {
-			changeAt := result.Item.UpdatedAt
-			if changeAt.IsZero() {
-				changeAt = clock.Now(ctx)
-			}
-			spec = itemProrationSpec{
-				changeType:    domain.ItemChangeTypeQuantity,
-				changeAt:      changeAt,
-				remainingDays: remainingDays,
-				itemID:        result.Item.ID,
-				oldPlanID:     base.item.PlanID,
-				oldQuantity:   base.item.Quantity,
-				newPlanID:     result.Item.PlanID,
-				newQuantity:   result.Item.Quantity,
-			}
-		}
-		detail, err = h.handleItemProration(ctx, tenantID, base.sub, spec, tx)
-		if err != nil {
-			// A deliberate ADR-050 block (charge against an unpaid source) is an
-			// operator-facing 409, not an internal failure — pass it through
-			// unwrapped so the message stays clean; the rollback undoes the
-			// item change so nothing half-applies.
-			if errors.Is(err, errs.ErrInvalidState) {
-				return err
-			}
-			return fmt.Errorf("proration in atomic updateItem tx: %w", err)
-		}
-
-		// Create the clawback credit-note DRAFT(s) IN this tx so a plan-downgrade /
-		// qty-decrease's credit commits atomically with the item change (ADR-056) —
-		// a create failure rolls the change back. No-op on upgrades / qty-increases.
-		// Issued post-commit below.
-		if err := h.createClawbackDraftsTx(ctx, tx, tenantID, detail); err != nil {
-			return fmt.Errorf("create clawback draft in atomic updateItem tx: %w", err)
-		}
-		// Enroll the proration CHARGE invoice for the auto-charge sweep IN this tx, so
-		// enrollment commits atomically with the item change (see atomicAddItem).
-		if err := h.enrollAutoChargeTx(ctx, tx, tenantID, detail); err != nil {
-			return fmt.Errorf("enroll proration charge in atomic updateItem tx: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if result.OrchestratedCrossAxis {
-		// The old-period refund and the new invoice's external steps run
-		// after the commit: Stripe calls must not ride the tx.
-		h.svc.FinalizeCrossIntervalSwap(ctx, tenantID, result.pricedFrom.sub, result)
-		return result, nil
-	}
-	// An upgrade or seat-increase invoice's finalize audit row and
-	// invoice.finalized committed in the tx above (see
-	// atomicAddItemWithProration).
-	// Commit proration tax AFTER the tx is durable (external Stripe call;
-	// must not ride the DB tx). No-op unless a stripe_tax calculation exists.
-	h.commitProrationTax(ctx, tenantID, detail)
-	// Issue the clawback DRAFTS created above, AFTER the tx is durable. On
-	// failure the draft persists + RetryPendingClawbackIssue re-issues it. No-op
-	// on upgrades / qty-increases (those bill via the invoice path).
-	h.issueClawbackDrafts(ctx, tenantID, detail)
-	// Surface the proration outcome so the caller's audit row (and the
-	// activity timeline built from it) can show what the change billed,
-	// not just that a change happened.
-	result.Proration = detail
-	return result, nil
-}
-
-// atomicRemoveItemWithProration removes the item and drafts its credit on
-// one tenant transaction. A failure on the credit side rolls back the item
-// delete: the customer keeps the item (and its future cycle billing), and no
-// credit is lost. ADR-030 atomic-proration follow-through.
-//
-// The credit is priced from the item and subscription RemoveItemTx read
-// under the subscription row lock (#1270), so a quantity change that
-// committed while this request was reading is credited too. Returns the
-// item as it was removed.
-func (h *Handler) atomicRemoveItemWithProration(
-	ctx context.Context,
-	tenantID, subID, itemID string,
-) (domain.SubscriptionItem, *ProrationDetail, error) {
-	var (
-		removed domain.SubscriptionItem
-		detail  *ProrationDetail
-	)
-	err := h.svc.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		result, err := h.svc.RemoveItemTx(ctx, tx, tenantID, subID, itemID)
-		if err != nil {
-			return err
-		}
-		base := result.pricedFrom
-		removed = base.item
-
-		// Only an active subscription's unused prebill is credited.
-		var remainingDays int64
-		if base.sub.Status == domain.SubscriptionActive {
-			remainingDays = daysLeftInPeriod(base.sub, result.EffectiveAt)
-		}
-		spec := itemProrationSpec{
-			changeType:    domain.ItemChangeTypeRemove,
-			changeAt:      result.EffectiveAt,
-			remainingDays: remainingDays,
-			itemID:        itemID,
-			oldPlanID:     base.item.PlanID,
-			oldQuantity:   base.item.Quantity,
-			newPlanID:     "",
-			newQuantity:   0,
-		}
-		detail, err = h.handleItemProration(ctx, tenantID, base.sub, spec, tx)
-		if err != nil {
-			return fmt.Errorf("proration in atomic removeItem tx: %w", err)
-		}
-
-		// Create the item-removal clawback credit-note DRAFT(s) IN this tx so the
-		// clawback obligation commits atomically with the item delete (ADR-056) — a
-		// create failure rolls the delete back (this is what makes the function's
-		// "a credit failure rolls back the delete" contract actually hold). Issued
-		// post-commit below.
-		if err := h.createClawbackDraftsTx(ctx, tx, tenantID, detail); err != nil {
-			return fmt.Errorf("create clawback draft in atomic removeItem tx: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return domain.SubscriptionItem{}, nil, err
-	}
-	// Remove proration is a credit (no invoice/tax) so commitProrationTax
-	// no-ops, but keep the post-tx commit uniform across the atomic wrappers.
-	h.commitProrationTax(ctx, tenantID, detail)
-	// Issue the clawback DRAFTS created above, AFTER the tx is durable (ADR-048):
-	// removing an item mid-cycle claws back the unused prebill as a tax-reversing
-	// CN per paid funding invoice. On failure the draft persists +
-	// RetryPendingClawbackIssue re-issues it.
-	h.issueClawbackDrafts(ctx, tenantID, detail)
-	// Return the credit detail so removeItem's audit row can show the
-	// clawback amount (see atomicUpdateItemWithProration).
-	return removed, detail, nil
-}
-
-// finalizeAuditEmit returns the emission that writes the finalize audit row
-// for a proration invoice born finalized, on the transaction that inserts it.
-// nil when no recorder is wired. A draft gets no row here: it gets one from
-// invoice.Service.Finalize when it finalizes.
-func (h *Handler) finalizeAuditEmit(ctx context.Context) func(tx *sql.Tx, out domain.Invoice) error {
-	if h.finalizeAudit == nil {
-		return nil
-	}
-	return func(tx *sql.Tx, out domain.Invoice) error {
-		if out.Status != domain.InvoiceFinalized {
-			return nil
-		}
-		return h.finalizeAudit.EmitFinalizeAuditTx(ctx, tx, out)
-	}
-}
-
-// commitProrationTax turns the proration invoice's provider tax calculation
-// into a reportable tax transaction (Stripe Tax), mirroring the engine's
-// post-finalize CommitTax for cycle/create invoices. No-op unless a provider
-// produced a calculation id (stripe_tax) — manual/none and credit-path
-// (downgrade) prorations carry no calculation. Non-fatal: the invoice is
-// already authoritative; a transient commit failure is logged, like the
-// engine's convention, and can be reconciled later.
-func (h *Handler) commitProrationTax(ctx context.Context, tenantID string, detail *ProrationDetail) {
-	if h.tax == nil || detail == nil || detail.TaxProvider == "" || detail.TaxCalculationID == "" {
-		return
-	}
-	if err := h.tax.CommitTax(ctx, tenantID, detail.InvoiceID, detail.TaxCalculationID); err != nil {
-		slog.WarnContext(ctx, "tax: commit failed after proration invoice",
-			"error", err, "tenant_id", tenantID, "invoice_id", detail.InvoiceID)
-	}
-}
-
-// enrollAutoChargeTx enrolls the proration CHARGE invoice for the auto-charge
-// sweep inside the caller's tx, so enrollment commits atomically with the
-// item change. A failure here rolls the whole change back (the operator
-// retries) instead of leaving a committed-but-unenrolled charge invoice to sit
-// unpaid with no reconciler. No-op for credit/adjustment paths.
-func (h *Handler) enrollAutoChargeTx(ctx context.Context, tx *sql.Tx, tenantID string, detail *ProrationDetail) error {
-	if detail == nil || detail.AutoChargeInvoiceID == "" {
-		return nil
-	}
-	return h.invoices.SetAutoChargePendingTx(ctx, tx, tenantID, detail.AutoChargeInvoiceID, true)
-}
-
-// createClawbackDraftsTx creates the downgrade/removal clawback credit note(s)
-// as DRAFTS inside the caller's tx (coordinator-owned *sql.Tx, ADR-056),
-// recording their ids on detail.ClawbackDraftIDs for the post-commit
-// issueClawbackDrafts. Because the drafts commit WITH the caller's item change,
-// a create failure returns an error and rolls the change back — closing the
-// post-commit fire-and-forget gap where a removed/downgraded item could leave
-// the customer un-credited. No-op when the detail carries no clawback
-// (upgrades / qty-increases bill via the invoice path).
-func (h *Handler) createClawbackDraftsTx(ctx context.Context, tx *sql.Tx, tenantID string, detail *ProrationDetail) error {
-	if h.creditNotes == nil || detail == nil {
-		return nil
-	}
-	pieces := detail.ClawbackPieces
-	pieceIDs := make([]string, 0, len(pieces))
-	for _, p := range pieces {
-		pieceIDs = append(pieceIDs, p.InvoiceID)
-	}
-	if err := h.creditNotes.LockInvoicesForDraftsTx(ctx, tx, tenantID, pieceIDs); err != nil {
-		return fmt.Errorf("lock clawback source invoices: %w", err)
-	}
-	for _, p := range pieces {
-		cn, err := h.creditNotes.CreateAdjustmentDraftTx(ctx, tx, tenantID, p.InvoiceID, p.GrossCents, detail.ClawbackReason, detail.ClawbackMemo)
-		if err != nil {
-			return fmt.Errorf("create clawback credit note draft (source %s, %d cents): %w", p.InvoiceID, p.GrossCents, err)
-		}
-		detail.ClawbackDraftIDs = append(detail.ClawbackDraftIDs, cn.ID)
-	}
-	return nil
-}
-
-// issueClawbackDrafts issues the drafts createClawbackDraftsTx recorded, AFTER
-// the caller's tx committed (the Stripe Tax reversal is an external call that
-// can't ride the DB tx). The draft itself is durable (committed with the item
-// change), so an Issue() failure here is never a silent loss of the obligation.
-//
-// Issue() is a coordinator-tx (ADR-061): the draft→issued CAS AND the internal
-// effect (balance credit / amount_due reduction) commit ATOMICALLY in one tx, so
-// there is no "issued but un-credited" window. A failure before/during that commit
-// leaves status='draft' AND issue_pending=true, which RetryPendingClawbackIssue
-// re-issues on the next scheduler tick. The ONLY post-commit step is the EXTERNAL
-// Stripe Tax reversal, which self-heals via RetryPendingCreditNoteTaxReversal (the
-// note carries tax_reversal_pending from the moment it is issued until the
-// reversal is stored); the ERROR below is the surfacing signal,
-// not a manual-reconciliation requirement.
-func (h *Handler) issueClawbackDrafts(ctx context.Context, tenantID string, detail *ProrationDetail) {
-	if h.creditNotes == nil || detail == nil {
-		return
-	}
-	for _, id := range detail.ClawbackDraftIDs {
-		if _, err := h.creditNotes.Issue(ctx, tenantID, id); err != nil {
-			slog.ErrorContext(ctx, "clawback credit note issue failed post-commit; draft persisted — RetryPendingClawbackIssue re-issues while status='draft' (Issue's internal effect is atomic per ADR-061; any external tax reversal self-heals via its own sweep)",
-				"error", err,
-				"tenant_id", tenantID,
-				"credit_note_id", id,
-				"reason", detail.ClawbackReason)
-		}
-	}
-}
-
-// handleItemProration generates the invoice or credit for a single item
-// mutation, writing on tx, the item change's transaction. Dedup key is
-// (tenant, subscription, item, change_type, change_at) — retries of the same
-// mutation converge on the existing artifact via the proration dedup index.
-func (h *Handler) handleItemProration(ctx context.Context, tenantID string, sub domain.Subscription, spec itemProrationSpec, tx *sql.Tx) (*ProrationDetail, error) {
-	// Resolve plans needed for pricing and naming. The "effective" plan drives
-	// currency and pricing — for a remove it's the old plan; for
-	// anything else it's the new plan.
-	var oldPlan, newPlan domain.Plan
-	if spec.oldPlanID != "" {
-		p, err := h.plans.GetPlan(ctx, tenantID, spec.oldPlanID)
-		if err != nil {
-			return nil, fmt.Errorf("get old plan: %w", err)
-		}
-		oldPlan = p
-	}
-	if spec.newPlanID != "" {
-		p, err := h.plans.GetPlan(ctx, tenantID, spec.newPlanID)
-		if err != nil {
-			return nil, fmt.Errorf("get new plan: %w", err)
-		}
-		newPlan = p
-	}
-
-	effectivePlan := newPlan
-	if spec.newPlanID == "" {
-		effectivePlan = oldPlan
-	}
-	if effectivePlan.ID == "" {
-		return nil, fmt.Errorf("proration spec resolved no plan; cannot price item mutation")
-	}
-
-	// Two rules shape immediate proration:
-	//
-	// (1) effective plan is in_arrears: the customer hasn't paid for
-	//     the current period yet (in_arrears bills at cycle close).
-	//     Emitting an immediate proration invoice + cycle-close full-
-	//     period billing double-counts the new rate. Emitting an
-	//     immediate credit gives "refund" against money never paid.
-	//     Industry-aligned: Stripe `proration_behavior=none` for this
-	//     case; Lago defers downgrades entirely. Hardcount defers the
-	//     proration to cycle close, which bills SEGMENT-AWARE (FLOW B20,
-	//     itemBaseSegments): each slice of the period is billed at the
-	//     plan/qty actually in effect for it — accurate per-segment, no
-	//     double-counting and no phantom credit.
-	//
-	// (2) effective plan is in_advance BUT an invoice that charged the
-	//     period is unpaid: a credit must not become a refundable balance
-	//     for money the customer never put in (Chargebee "Adjustment"
-	//     credit case). The credit reduces what that invoice still asks
-	//     for instead (creditUnusedTime), and a net charge against an
-	//     unpaid base invoice is refused (ADR-050).
-	//
-	// Rule (1) is a silent defer (logged at info, no error): the item
-	// change itself still applies, with no proration artifact.
-	if effectivePlan.BaseBillTiming != domain.BillInAdvance {
-		slog.InfoContext(ctx, "item proration deferred: in_arrears plan; cycle close bills segment-aware",
-			"subscription_id", sub.ID,
-			"item_id", spec.itemID,
-			"change_type", spec.changeType,
-			"effective_plan_id", effectivePlan.ID,
-		)
-		return nil, nil
-	}
-	// Integer day-ratio proration per ADR-042 — pure-integer banker's
-	// rounding, no float64 in the cents path. See prorationCents.
-	//
-	// Computed first because the sign routes the change: a net credit
-	// (downgrade / removal / qty-decrease) goes to creditUnusedTime, and only a
-	// net charge (upgrade / add / qty-increase) reads the base invoice, whose
-	// unpaid state blocks it (ADR-050).
-	//
-	// The denominator is the period's cycle (domain.CyclePeriod.CycleDays),
-	// as the engine's base lines and refunds use: on a stub the customer paid
-	// old × stub/cycle, so the delta for the remaining days is (new−old) ×
-	// remaining/cycle.
-	oldAmount, ok := money.Mul(oldPlan.BaseAmountCents, spec.oldQuantity)
-	if !ok {
-		return nil, fmt.Errorf("proration: base fee of plan %s × quantity %d: %w", oldPlan.ID, spec.oldQuantity, domain.ErrAmountOverflow)
-	}
-	newAmount, ok := money.Mul(newPlan.BaseAmountCents, spec.newQuantity)
-	if !ok {
-		return nil, fmt.Errorf("proration: base fee of plan %s × quantity %d: %w", newPlan.ID, spec.newQuantity, domain.ErrAmountOverflow)
-	}
-	billingLoc, err := h.tenantLoc(ctx, sub.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	// Remaining days are above 0 only when the period's bounds are set
-	// (daysLeftInPeriod), so the bounds below are not nil.
-	if spec.remainingDays <= 0 {
-		return nil, nil
-	}
-	denomDays := int64(domain.CyclePeriod{
-		Start: *sub.CurrentBillingPeriodStart, End: *sub.CurrentBillingPeriodEnd, BillingTime: sub.BillingTime,
-		Interval: effectivePlan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
-	}.CycleDays())
-	remainingDays := spec.remainingDays
-	proratedCents, err := prorationCents(oldAmount, newAmount, remainingDays, denomDays)
-	if err != nil {
-		return nil, err
-	}
-
-	if proratedCents == 0 {
-		return nil, nil
-	}
-
-	// Display-only factor for the ProrationDetail payload (operator-visible
-	// event metadata). Source of truth for the cents math is the integer
-	// remainingDays / denomDays above; the cycle is never 0.
-	displayFactor := float64(remainingDays) / float64(denomDays)
-	detail := &ProrationDetail{
-		OldPlanID:       spec.oldPlanID,
-		NewPlanID:       spec.newPlanID,
-		ProrationFactor: displayFactor,
-		AmountCents:     proratedCents,
-	}
-
-	memo := prorationMemo(spec, oldPlan, newPlan)
-
-	// A net credit (downgrade / removal / qty-decrease) credits the invoices
-	// that charged the unused time, whatever their payment state: one rule
-	// for every change (ADR-118 amendment 2026-10-22).
-	if proratedCents < 0 {
-		return h.creditUnusedTime(ctx, tenantID, sub, spec, detail, -proratedCents, memo)
-	}
-
-	// A net charge needs the period's base invoice: none yet (a fresh
-	// subscription whose first prebill has not been generated) defers to cycle
-	// close, and an UNPAID one blocks the change (ADR-050). A written-off base
-	// is unpaid: it blocks the same way (ADR-050 amendment 2026-10-23). An
-	// in-flight base is not unpaid: the charge goes ahead, and a later
-	// decrease's credit is drafted and held until that charge settles
-	// (ADR-059). A base with nothing left to pay (no amount due, tax done)
-	// blocks nothing: an unpaid one in that state is settled as paid, and a
-	// written-off one stays written off (ADR-113) but is owed nothing.
-	if h.invoices != nil && sub.CurrentBillingPeriodStart != nil {
-		// A single-row lookup is right here: it only routes paid vs unpaid.
-		resolved, lookupErr := h.invoices.FindBaseInvoiceForPeriod(ctx, tenantID, sub.ID, *sub.CurrentBillingPeriodStart) //nolint:forbidigo // single-invoice-ok: paid/unpaid routing gate only
-		if errors.Is(lookupErr, errs.ErrNotFound) {
-			slog.InfoContext(ctx, "item proration deferred: no in_advance base invoice for the current period yet",
-				"subscription_id", sub.ID,
-				"item_id", spec.itemID,
-				"change_type", spec.changeType,
-				"period_start", *sub.CurrentBillingPeriodStart,
-			)
-			return nil, nil
-		}
-		// Any other error leaves it unknown whether the period was charged.
-		// Refuse the change: going on would commit it uncharged, and cycle
-		// close never bills the rest of a period paid in advance. A second
-		// run is safe (errs.Unavailable): this transaction rolls back, and
-		// the period close the handlers run first does nothing a second time.
-		if lookupErr != nil {
-			return nil, errs.Unavailable("proration_unavailable",
-				"could not check whether this period's invoice is paid, so the change was not made — please retry",
-				fmt.Errorf("read the current period's base invoice: %w", lookupErr))
-		}
-		owesNothing := resolved.AmountDueCents == 0 && resolved.TaxStatus == domain.InvoiceTaxOK
-		if !resolved.PaymentInFlight() && resolved.PaymentStatus != domain.PaymentSucceeded && !owesNothing {
-			return nil, unpaidSourceBlocksCharge(ctx, sub, spec, resolved)
-		}
-	}
-
-	if proratedCents > 0 {
-		// The action's time, so the proration invoice's issued and due
-		// dates are on it.
-		now := clock.Now(ctx)
-		// Tenant-configured Net terms, same resolution as the engine's
-		// cycle/create invoices. Pre-fix this hardcoded 30, so a Net-15
-		// tenant's proration invoice carried a different due date (and
-		// dunning timing) than every sibling invoice.
-		netDays := 30
-		if h.netTerms != nil {
-			d, err := h.netTerms.NetPaymentTermDays(ctx, tenantID)
-			if err != nil {
-				return nil, err
-			}
-			netDays = d
-		}
-		dueAt := domain.AddDaysIn(now, netDays, billingLoc)
-
-		periodStart := spec.changeAt
-		var periodEnd time.Time
-		if sub.CurrentBillingPeriodEnd != nil {
-			periodEnd = *sub.CurrentBillingPeriodEnd
-		} else {
-			periodEnd = spec.changeAt
-		}
-
-		// Line item quantity represents "what was billed" for this charge.
-		// For plan changes it's the item quantity; for qty/add it's the
-		// new quantity (effectively the delta billed).
-		lineQty := spec.newQuantity
-		if lineQty == 0 {
-			lineQty = 1
-		}
-
-		var discountCents int64
-		// The plan's tax_code is its base fee's product tax code, as on the
-		// cycle's base lines. A plan change nets the old plan's unused time
-		// into this one line, which is taxed by the plan moved to.
-		lineItem := domain.InvoiceLineItem{
-			LineType:         domain.LineTypeBaseFee,
-			Description:      memo,
-			Quantity:         lineQty,
-			UnitAmountCents:  proratedCents / max64(lineQty, 1),
-			AmountCents:      proratedCents,
-			TotalAmountCents: proratedCents,
-			Currency:         effectivePlan.Currency,
-			TaxCode:          effectivePlan.TaxCode,
-		}
-		lineItems := []domain.InvoiceLineItem{lineItem}
-
-		taxResult := ProrationTaxResult{
-			SubtotalCents: proratedCents,
-			DiscountCents: discountCents,
-		}
-		if h.tax != nil {
-			r, err := h.tax.ApplyTaxToLineItems(ctx, tenantID, sub.CustomerID, effectivePlan.Currency, proratedCents, discountCents, lineItems)
-			if errors.Is(err, domain.ErrAmountOverflow) {
-				// Not a tax-infra failure: an amount on this invoice does not
-				// fit int64 cents. Refuse the change; a draft would carry it.
-				return nil, fmt.Errorf("proration invoice: %w", err)
-			}
-			if err != nil {
-				// The tax could not be applied: the tax settings or the
-				// customer's billing profile could not be read, or the tax
-				// calculation could not be saved. Each is a database failure a
-				// retry gets past, and the engine's writers refuse on them too.
-				// A tax provider that fails or does not answer is not one of
-				// them: the engine leaves the tax pending on the invoice and
-				// returns no error.
-				// Refuse the change. A second request is safe (errs.Unavailable):
-				// this transaction rolls back.
-				return nil, errs.Unavailable("proration_unavailable",
-					"could not work out the tax on this change, so it was not made — please retry",
-					fmt.Errorf("apply tax to the proration invoice: %w", err))
-			}
-			taxResult = r
-		}
-		// ApplyTaxToLineItems checks that this total fits; with no tax applier
-		// wired it is the subtotal less a zero discount, with prices before tax.
-		netProrated := taxResult.SubtotalCents - taxResult.DiscountCents + taxResult.TaxAmountCents
-
-		// ADR-048 Phase C: present a PLAN upgrade as the industry-standard
-		// two-line shape (Stripe/Recurly/Chargebee/Orb all converge on it): a
-		// NEGATIVE credit for the unused time on the OLD plan + a POSITIVE
-		// charge for the remaining time on the NEW plan. A single "$18.00 plan
-		// upgrade proration" line is opaque ("I upgraded to $50, why $18?"); the
-		// credit-unused + charge-remaining pair shows the arithmetic.
-		//
-		// Tax was computed ONCE on the net above (the provider never sees a
-		// negative line — Stripe Tax rejects negative amounts and manual clamps
-		// them, which is why we split AFTER the tax call), so the invoice
-		// subtotal/tax/total stay byte-identical to the single-line invoice. We
-		// only partition the stored lines: charge = net − credit, chargeTax =
-		// T − creditTax, so the two lines reconstruct the net exactly.
-		//
-		// Gated to: (1) a plan change OR a quantity increase — both have an
-		// "unused old" slice to credit (old plan / old seat count). The
-		// pre-fix quantity gate kept a single line whose Quantity was the NEW
-		// total but whose Amount was the DELTA-only charge, so the derived
-		// unit price was a fiction and qty × unit visibly disagreed with the
-		// amount (3 × $33.33 ≠ $100.00 — integer truncation). Stripe stamps
-		// the same credit/charge pair for quantity updates. Item ADD stays
-		// single-line: oldAmount is 0, so there is nothing unused to credit
-		// and the split would degenerate to a $0 line. And (2) the net not
-		// being carved by inclusive-mode tax (taxResult.SubtotalCents ==
-		// proratedCents) — in the rare inclusive case the carved net ≠
-		// proratedCents, so we fall back to the single net line rather than
-		// risk a subtotal/line mismatch.
-		splitEligible := spec.changeType == domain.ItemChangeTypePlan ||
-			spec.changeType == domain.ItemChangeTypeQuantity
-		if splitEligible && taxResult.SubtotalCents == proratedCents {
-			creditCents, chargeCents, creditTax, chargeTax, err := splitUpgradeProration(
-				oldAmount, remainingDays, denomDays, proratedCents, taxResult.TaxAmountCents)
-			if err != nil {
-				return nil, err
-			}
-
-			// Use the tax-applied single line as the template so each split
-			// line inherits the per-line tax DISPLAY fields (rate, jurisdiction,
-			// code) the provider stamped; override the amounts, quantity,
-			// label, and per-line tax with the partitioned values.
-			tmpl := lineItems[0]
-			oldQty := max64(spec.oldQuantity, 1)
-			newQty := max64(spec.newQuantity, 1)
-
-			// Labels: a plan change names the two plans; a quantity change
-			// reuses one plan name, so the seat counts carry the contrast
-			// (Stripe's "Unused time on 1 × Pro" shape). The boundary date
-			// renders in the sub's billing timezone (ADR-077), not the host zone.
-			labelLoc := billingLoc
-			creditDesc := upgradeCreditLabel(oldPlan, spec.changeAt, labelLoc)
-			chargeDesc := upgradeChargeLabel(newPlan, spec.changeAt, labelLoc)
-			if spec.changeType == domain.ItemChangeTypeQuantity {
-				creditDesc = qtyChangeCreditLabel(newPlan, oldQty, spec.changeAt, labelLoc)
-				chargeDesc = qtyChangeChargeLabel(newPlan, newQty, spec.changeAt, labelLoc)
-			}
-
-			creditLine := tmpl
-			creditLine.Description = creditDesc
-			creditLine.Quantity = oldQty
-			creditLine.AmountCents = creditCents
-			creditLine.UnitAmountCents = creditCents / oldQty
-			creditLine.TaxAmountCents = creditTax
-			creditTotal, ok := money.Add(creditCents, creditTax)
-			if !ok {
-				return nil, fmt.Errorf("proration credit line total: %w", domain.ErrAmountOverflow)
-			}
-			creditLine.TotalAmountCents = creditTotal
-
-			chargeLine := tmpl
-			chargeLine.Description = chargeDesc
-			chargeLine.Quantity = newQty
-			chargeLine.AmountCents = chargeCents
-			chargeLine.UnitAmountCents = chargeCents / newQty
-			chargeLine.TaxAmountCents = chargeTax
-			chargeTotal, ok := money.Add(chargeCents, chargeTax)
-			if !ok {
-				return nil, fmt.Errorf("proration charge line total: %w", domain.ErrAmountOverflow)
-			}
-			chargeLine.TotalAmountCents = chargeTotal
-
-			lineItems = []domain.InvoiceLineItem{creditLine, chargeLine}
-		}
-
-		changeAt := spec.changeAt
-		invoice := domain.Invoice{
-			CustomerID:     sub.CustomerID,
-			SubscriptionID: sub.ID,
-			// Tax-deferred + pause-collection gate (matches
-			// engine.billOnePeriod + BillOnCreate). Pre-fix the
-			// proration invoice hardcoded Finalized regardless of
-			// tax; if Stripe Tax returned customer_data_invalid the
-			// invoice finalized with TaxAmountCents=0, lying about
-			// authoritative amounts.
-			Status:        domain.InvoiceFinalizationStatus(taxResult.TaxStatus, sub.PauseCollection, changeAt),
-			PaymentStatus: domain.PaymentPending,
-			Currency:      effectivePlan.Currency,
-			SubtotalCents: taxResult.SubtotalCents,
-			DiscountCents: taxResult.DiscountCents,
-			// ONE struct assignment carries every tax fact — the 13
-			// hand-copied lines this replaces produced three documented
-			// field-drop bugs on this writer alone (see domain/tax_facts.go).
-			TaxFacts:     taxResult.TaxFacts,
-			TaxInclusive: taxResult.TaxInclusive,
-			// Denormalized zone at issue (ADR-077) — every engine writer
-			// stamps this; the proration writer was the one omission.
-			BillingTimezone:    billingLoc.String(),
-			TotalAmountCents:   netProrated,
-			AmountDueCents:     netProrated,
-			BillingPeriodStart: periodStart,
-			BillingPeriodEnd:   periodEnd,
-			IssuedAt:           &now,
-			DueAt:              &dueAt,
-			// CreatedAt on the same `now`, so created_at == issued_at.
-			CreatedAt:          now,
-			NetPaymentTermDays: netDays,
-			// Stripe stamps subscription_update for every mid-period
-			// change invoice (plan / quantity / item add). Pre-fix this
-			// path was the only invoice writer that left the reason
-			// NULL, so the dashboard couldn't label the trigger.
-			BillingReason:            domain.BillingReasonSubscriptionUpdate,
-			Memo:                     memo,
-			SourcePlanChangedAt:      &changeAt,
-			SourceSubscriptionItemID: spec.itemID,
-			SourceChangeType:         spec.changeType,
-		}
-
-		// Allocate the number and insert the invoice on the caller's tx, so
-		// a rollback frees the invoice number and rolls back the item change.
-		invoiceNumber, err := h.invoices.NextInvoiceNumberTx(ctx, tx, tenantID)
-		if err != nil {
-			return nil, fmt.Errorf("allocate proration invoice number: %w", err)
-		}
-		invoice.InvoiceNumber = invoiceNumber
-
-		// The finalize audit row commits with the invoice on the caller's tx
-		// (ADR-090 shared fate). Its failure rolls the item change back.
-		emit := h.finalizeAuditEmit(ctx)
-		inv, err := h.invoices.CreateInvoiceWithLineItemsTx(ctx, tx, tenantID, invoice, lineItems)
-		if err == nil && emit != nil {
-			if aerr := emit(tx, inv); aerr != nil {
-				return nil, fmt.Errorf("finalize audit for proration invoice: %w", aerr)
-			}
-		}
-		if err != nil {
-			// Only the proration-dedup constraint maps to an idempotent
-			// replay (look up the pre-existing row, return its id). Other
-			// unique violations — billing-period collision, invoice-number
-			// collision, etc. — are distinct bugs and must surface as
-			// errors, not be silently squashed into "this exact proration
-			// already ran." Pre-2026-05-28 the handler caught any
-			// ErrAlreadyExists and tried the proration-source lookup, which
-			// returned "not found" whenever the actual violation was on
-			// `idx_invoices_billing_idempotency` (cycle-dedup) — confusing
-			// "proration dedup lookup: not found" error masked the real
-			// constraint that fired. Migration 0101 also exempts proration
-			// invoices from the billing-idempotency index so the collision
-			// no longer triggers there.
-			if errs.Code(err) == "invoice_proration_source_taken" {
-				// Proration-dedup replay — returns the prior invoice
-				// for THIS exact (item, change_type, change_at) to avoid double-issuing.
-				// An idempotency lookup, not a period-wide funding decision.
-				existing, lookupErr := h.invoices.GetByProrationSource(ctx, tenantID, sub.ID, spec.itemID, spec.changeType, spec.changeAt) //nolint:forbidigo // single-invoice-ok: proration-dedup replay
-				if lookupErr != nil {
-					return nil, fmt.Errorf("proration dedup lookup: %w", lookupErr)
-				}
-				slog.InfoContext(ctx, "proration invoice already exists; retry dedup",
-					"invoice_id", existing.ID,
-					"subscription_id", sub.ID,
-					"item_id", spec.itemID,
-					"change_type", spec.changeType,
-					"change_at", spec.changeAt,
-				)
-				detail.InvoiceID = existing.ID
-				detail.Type = "invoice"
-				detail.AmountCents = existing.TotalAmountCents
-				return detail, nil
-			}
-			return nil, fmt.Errorf("create proration invoice: %w", err)
-		}
-
-		detail.InvoiceID = inv.ID
-		detail.Type = "invoice"
-		// GROSS, like the credit/adjustment branches: amount_cents is "the
-		// money amount of the outcome artifact" in every proration type. It
-		// previously carried the pre-tax net delta here, so the activity
-		// timeline read "Proration invoice $18.00" beside an invoice whose
-		// own page said $19.80 — two reference frames in one feed (adjudicated
-		// in the FLOW B12 walk; credits always showed the gross).
-		detail.AmountCents = inv.TotalAmountCents
-		// Enroll the freshly-created charge invoice into the auto-charge sweep so
-		// it actually collects (ADR — proration parity). Without this an upgrade /
-		// add / qty-increase invoice finalizes but is never charged, because
-		// (unlike engine cycle/create invoices) the subscription handler has no
-		// finalize-time collection step. The sweep is the charge path, so we
-		// deliberately do NOT charge inline here (that would duplicate it).
-		// Set only on this fresh-creation path, never the dedup-replay
-		// above (that invoice may already be paid). The caller enrolls it on
-		// the item change's tx (enrollAutoChargeTx).
-		detail.AutoChargeInvoiceID = inv.ID
-		// Carry the provider provenance so tax can be committed once the
-		// invoice row is durable. The row isn't durable until the caller's
-		// tx commits, so the atomic wrapper commits the tax afterward
-		// (committing a Stripe Tax transaction for a row that might roll
-		// back would orphan it). Mirrors the engine's post-finalize commit.
-		detail.TaxProvider = inv.TaxProvider
-		detail.TaxCalculationID = inv.TaxCalculationID
-		// invoice.finalized was queued by the insert above, on the caller's
-		// transaction, so it commits or rolls back with the item change. The
-		// dedup replay above inserts nothing and queues nothing: the attempt
-		// that created the invoice queued it.
-
-		slog.InfoContext(ctx, "proration invoice created",
-			"invoice_id", inv.ID,
-			"subscription_id", sub.ID,
-			"item_id", spec.itemID,
-			"change_type", spec.changeType,
-			"amount_cents", proratedCents,
-		)
-	}
-
-	return detail, nil
-}
-
-// unpaidSourceBlocksCharge is the ADR-050 block: a net charge (upgrade / add /
-// qty-increase) against an in_advance period whose base invoice is finalized
-// but NOT paid is refused. Hardcount never stacks a second receivable on an unpaid
-// current-period invoice (Recurly blocks past-due changes; Stripe recommends
-// proration_behavior=none on an unpaid latest invoice); the operator settles or
-// voids the outstanding invoice first. errs.InvalidState rolls the item change
-// back and the operator sees a clean 409.
-func unpaidSourceBlocksCharge(ctx context.Context, sub domain.Subscription, spec itemProrationSpec, src domain.Invoice) error {
-	slog.InfoContext(ctx, "item change blocked: net charge against an unpaid in_advance source invoice (ADR-050)",
-		"subscription_id", sub.ID,
-		"item_id", spec.itemID,
-		"change_type", spec.changeType,
-		"source_invoice_id", src.ID,
-		"source_payment_status", src.PaymentStatus,
-		"amount_due_cents", src.AmountDueCents,
-	)
-	return errs.InvalidState(fmt.Sprintf(
-		"invoice %s for the current period is unpaid (%.2f %s outstanding); settle or void it before changing this subscription",
-		src.InvoiceNumber, float64(src.AmountDueCents)/100, src.Currency,
-	)).WithCode("unpaid_invoice_blocks_change")
-}
-
-// creditUnusedTime credits unusedCents of unused prepaid time, a share of
-// the price, for a downgrade, quantity decrease or item removal, by the one
-// crediting rule (domain.AllocateUnusedCredit, ADR-118): the invoices that
-// charged this item, newest first, each capped at its room. A paid invoice's
-// share goes to the customer's balance; an unpaid one's reduces what it still
-// asks for (ADR-050: never a refundable credit for money not paid), and any
-// part above that hands back the customer credits applied to it; an
-// in-flight one's is held by Issue until the charge settles (ADR-059) and
-// counts as a balance credit, the usual outcome; a draft's is held until the
-// draft is finalized. Each
-// share is a tax-reversing adjustment credit note on its own invoice (ADR-048).
-//
-// Read-only: it records the shares on the detail. The atomic caller writes
-// them as drafts on its tx (createClawbackDraftsTx) and issues them after
-// commit. A returned error rolls the change back before it commits.
-//
-// What does not fit is not owed (every invoice is credited up to its total,
-// or relieved of all it asks for), so the change goes ahead and records it on
-// the detail (UncreditedCents → the audit row's uncredited_cents).
-func (h *Handler) creditUnusedTime(ctx context.Context, tenantID string, sub domain.Subscription, spec itemProrationSpec, detail *ProrationDetail, unusedCents int64, memo string) (*ProrationDetail, error) {
-	if h.creditNotes == nil || h.invoices == nil {
-		return nil, fmt.Errorf("credit for unused time: the credit-note issuer is not wired")
-	}
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return nil, nil
-	}
-	funding, err := h.invoices.FindFundingInvoicesForPeriod(ctx, tenantID, sub.ID, *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd)
-	if errors.Is(err, errs.ErrNotFound) {
-		// No in_advance invoice funded this period (a fresh subscription whose
-		// first prebill has not been generated): nothing was charged, so
-		// nothing is credited. Cycle close bills the period as it now stands.
-		slog.InfoContext(ctx, "item proration: no in_advance invoice funded the current period; nothing to credit",
-			"subscription_id", sub.ID, "item_id", spec.itemID, "change_type", spec.changeType)
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("credit for unused time: find funding invoices: %w", err)
-	}
-	// Headroom is read OFF the change's tx: it counts drafts, so an on-tx read
-	// would let this change's own drafts shrink their room. The draft write
-	// re-checks the cap under the invoice lock.
-	credited := make(map[string]int64, len(funding))
-	for _, f := range funding {
-		c, cerr := h.creditNotes.CreditedCents(ctx, tenantID, f.ID)
-		if cerr != nil {
-			return nil, fmt.Errorf("credit for unused time: read creditable headroom for %s: %w", f.ID, cerr)
-		}
-		credited[f.ID] = c
-	}
-	shares, unplaced := domain.AllocateUnusedCredit(funding, credited, spec.itemID, unusedCents)
-	if src, pending := domain.TaxPendingShare(funding, shares); pending {
-		return nil, errs.InvalidState(fmt.Sprintf(
-			"funding invoice %s is a draft whose tax is still %s; retry once it is calculated", src.ID, src.TaxStatus)).
-			WithCode("funding_invoice_tax_pending")
-	}
-
-	// Each share says where its money goes (domain.CreditShare): to the
-	// balance, off what an open invoice asks for, or held on a draft. "credit"
-	// when any of it goes to the balance, "adjustment" when none does.
-	var gross, toBalance, offOpen, held int64
-	for _, sh := range shares {
-		var ok bool
-		if gross, ok = money.Add(gross, sh.GrossCents); !ok {
-			return nil, fmt.Errorf("credit for unused time: sum of credit shares: %w", domain.ErrAmountOverflow)
-		}
-		// A share's parts add up to its gross, so these sums stay within it.
-		toBalance += sh.BalanceCents
-		offOpen += sh.DueCents
-		held += sh.HeldCents
-	}
-	detail.Type = "adjustment"
-	if toBalance > 0 || len(shares) == 0 {
-		detail.Type = "credit" // len 0: nothing placed, the invoices had no room left
-	}
-	detail.AmountCents = gross
-	detail.CreditedToBalanceCents = toBalance
-	detail.ReducedOpenInvoicesCents = offOpen
-	detail.HeldOnDraftInvoicesCents = held
-	detail.UncreditedCents = unplaced
-	detail.ClawbackPieces = shares
-	detail.ClawbackReason = clawbackReason(spec.changeType)
-	detail.ClawbackMemo = memo
-	slog.InfoContext(ctx, "item proration: unused time credited to the invoices that charged it",
-		"subscription_id", sub.ID,
-		"item_id", spec.itemID,
-		"change_type", spec.changeType,
-		"invoices", len(shares),
-		"unused_cents", unusedCents,
-		"gross_cents", gross,
-		"uncredited_cents", unplaced,
-	)
-	return detail, nil
-}
-
-// prorationMemo picks a human-readable description per change type. Kept
-// separate from handleItemProration so the math and the wording don't tangle.
-func prorationMemo(spec itemProrationSpec, oldPlan, newPlan domain.Plan) string {
-	switch spec.changeType {
-	case domain.ItemChangeTypePlan:
-		verb := "upgrade"
-		if newPlan.BaseAmountCents < oldPlan.BaseAmountCents {
-			verb = "downgrade"
-		}
-		return fmt.Sprintf("Plan %s proration: %s -> %s (qty %d)", verb, oldPlan.Name, newPlan.Name, spec.newQuantity)
-	case domain.ItemChangeTypeQuantity:
-		return fmt.Sprintf("Quantity change proration: %s (%d -> %d seats)", newPlan.Name, spec.oldQuantity, spec.newQuantity)
-	case domain.ItemChangeTypeAdd:
-		return fmt.Sprintf("Item add proration: %s (qty %d)", newPlan.Name, spec.newQuantity)
-	case domain.ItemChangeTypeRemove:
-		return fmt.Sprintf("Item remove proration: %s (qty %d)", oldPlan.Name, spec.oldQuantity)
-	}
-	return "Item change proration"
-}
-
-// upgradeCreditLabel / upgradeChargeLabel are the customer-facing line labels
-// for the two-line PLAN upgrade proration (ADR-048 Phase C), matching the
-// Stripe "Unused time on … / Remaining time on …" convention with the
-// proration boundary date. The date is the change instant; finance/ops read
-// these on the invoice, so no engineering jargon.
-// The proration-boundary date in these labels renders in loc — the sub's
-// billing timezone (ADR-077) — not the raw process zone, so the persisted,
-// customer-facing invoice-line description doesn't shift a calendar day on a
-// non-UTC deployment (ADR-075 audit).
-func upgradeCreditLabel(oldPlan domain.Plan, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("Unused time on %s (after %s)", oldPlan.Name, at.In(loc).Format("Jan 2, 2006"))
-}
-
-func upgradeChargeLabel(newPlan domain.Plan, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("Remaining time on %s (after %s)", newPlan.Name, at.In(loc).Format("Jan 2, 2006"))
-}
-
-// qtyChangeCreditLabel / qtyChangeChargeLabel are the quantity-increase
-// variants of the pair above. Both lines name the SAME plan, so the seat
-// counts carry the contrast — Stripe's "Unused time on 1 × Pro" shape.
-func qtyChangeCreditLabel(plan domain.Plan, oldQty int64, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("Unused time on %d × %s (after %s)", oldQty, plan.Name, at.In(loc).Format("Jan 2, 2006"))
-}
-
-func qtyChangeChargeLabel(plan domain.Plan, newQty int64, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("Remaining time on %d × %s (after %s)", newQty, plan.Name, at.In(loc).Format("Jan 2, 2006"))
-}
-
-// clawbackReason maps a downgrade change type to the credit-note `reason`
-// (free-text, machine-categorical — same style as the engine's cancel/swap
-// clawback reasons in ADR-048). Plan-downgrade, quantity-decrease, and
-// item-remove each get a distinct reason; the human-readable detail lives in
-// the CN description (the proration memo).
-func clawbackReason(ct domain.ItemChangeType) string {
-	switch ct {
-	case domain.ItemChangeTypeRemove:
-		return "subscription_item_removed"
-	case domain.ItemChangeTypeQuantity:
-		return "subscription_quantity_decrease"
-	default:
-		return "subscription_downgrade"
-	}
-}
-
-// daysLeftInPeriod is the whole days from now to the end of the subscription's
-// current period, the numerator of an in-advance proration (ADR-042). It is 0
-// when the period is not set or has ended. The days never exceed the period's
-// own length, because a change is made inside its period: the service refuses
-// an item change on a subscription that is not active (checkItemChange, and
-// again under the lock), and an active subscription's current period starts
-// at or before now.
-func daysLeftInPeriod(sub domain.Subscription, now time.Time) int64 {
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return 0
-	}
-	return max(int64(math.Round(sub.CurrentBillingPeriodEnd.Sub(now).Hours()/24)), 0)
-}
-
 func planIDsFromItems(items []domain.SubscriptionItem) []string {
 	out := make([]string, 0, len(items))
 	for _, it := range items {
 		out = append(out, it.PlanID)
 	}
 	return out
-}
-
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // --- Activity timeline (T0-18) ---
@@ -2274,7 +695,7 @@ func max64(a, b int64) int64 {
 // a CS rep responding to "why was my sub cancelled?" lands on the right
 // page with the right story already written. We source it from the
 // audit_log — every lifecycle mutation (create/pause/resume/cancel,
-// item add/remove/update) is already captured there with the
+// plan changes) is already captured there with the
 // actor, timestamp, and a metadata blob. No new instrumentation needed,
 // and no RLS gap since audit.Logger.Query already runs under the
 // tenant-scoped tx.
@@ -2348,78 +769,6 @@ func planLabel(planID string, planNames map[string]string) string {
 	return planID
 }
 
-// addProrationMeta stamps the proration OUTCOME (the invoice/credit/
-// adjustment a mid-period change produced) into a subscription audit-row
-// payload, so the activity timeline can show "Plan changed · … · Proration
-// invoice $50.00" instead of just the intent. Single source for the
-// add / update / remove audit writers so the metadata shape can't drift.
-// No-op when detail is nil (no proration — e.g. zero remaining days).
-func addProrationMeta(payload map[string]any, detail *ProrationDetail, currency string) {
-	if detail == nil {
-		return
-	}
-	payload["proration_type"] = detail.Type
-	payload["proration_amount_cents"] = detail.AmountCents
-	if detail.InvoiceID != "" {
-		payload["proration_invoice_id"] = detail.InvoiceID
-	}
-	// The parts that did not reach the balance: what came off open invoices,
-	// and what is held on drafts until they are finalized. The activity line
-	// links the invoice when there is one (ADR-128 rule 8), and shows each
-	// part of a credit that went more than one way.
-	var adjustedCents, heldCents int64
-	var adjusted, heldOn []string
-	for _, p := range detail.ClawbackPieces {
-		if p.DueCents > 0 {
-			adjustedCents += p.DueCents
-			adjusted = append(adjusted, p.InvoiceID)
-		}
-		if p.HeldCents > 0 {
-			heldCents += p.HeldCents
-			heldOn = append(heldOn, p.InvoiceID)
-		}
-	}
-	switch {
-	case len(adjusted) == 1:
-		payload["adjusted_invoice_id"] = adjusted[0]
-	case len(adjusted) > 1:
-		payload["adjusted_invoice_count"] = len(adjusted)
-	}
-	if adjustedCents > 0 {
-		payload["adjusted_cents"] = adjustedCents
-	}
-	switch {
-	case len(heldOn) == 1:
-		payload["held_invoice_id"] = heldOn[0]
-	case len(heldOn) > 1:
-		payload["held_invoice_count"] = len(heldOn)
-	}
-	if heldCents > 0 {
-		payload["held_cents"] = heldCents
-	}
-	// Unused time the invoices had no room left for: not owed, recorded so the
-	// line can say the credit was limited (ADR-118 amendment 2026-10-22).
-	if detail.UncreditedCents > 0 {
-		payload["uncredited_cents"] = detail.UncreditedCents
-	}
-	if currency != "" {
-		payload["currency"] = currency
-	}
-}
-
-// planCurrency is a best-effort plan-currency lookup for audit metadata —
-// empty string on any miss (unwired reader, deleted plan), which
-// addProrationMeta treats as "omit currency".
-func (h *Handler) planCurrency(ctx context.Context, tenantID, planID string) string {
-	if h.plans == nil || planID == "" {
-		return ""
-	}
-	if pl, err := h.plans.GetPlan(ctx, tenantID, planID); err == nil {
-		return pl.Currency
-	}
-	return ""
-}
-
 // plural returns "s" for n != 1, else "". Tiny helper to avoid the
 // "1 thresholds" / "2 threshold" pluralization mistake.
 func plural(n int) string {
@@ -2430,8 +779,7 @@ func plural(n int) string {
 }
 
 // InvoiceLabeler names an invoice a subscription activity row links to: a
-// proration invoice, the open invoice an adjustment reduced, or a spend
-// threshold's early invoice (ADR-128 rule 8). An error (the invoice no longer
+// spend threshold's early invoice (ADR-128 rule 8). An error (the invoice no longer
 // exists, or could not be read) leaves the row's invoice as plain text.
 type InvoiceLabeler interface {
 	InvoiceNumber(ctx context.Context, tenantID, invoiceID string) (string, error)
@@ -2450,15 +798,13 @@ func (h *Handler) invoiceNumbers(ctx context.Context, tenantID string, entries [
 	}
 	tried := map[string]bool{}
 	for _, e := range entries {
-		for _, key := range []string{"proration_invoice_id", "adjusted_invoice_id", "held_invoice_id", "invoice_id"} {
-			id := metaString(e.Metadata, key)
-			if id == "" || tried[id] {
-				continue
-			}
-			tried[id] = true
-			if num, err := h.invoiceLabels.InvoiceNumber(ctx, tenantID, id); err == nil && num != "" {
-				out[id] = num
-			}
+		id := metaString(e.Metadata, "invoice_id")
+		if id == "" || tried[id] {
+			continue
+		}
+		tried[id] = true
+		if num, err := h.invoiceLabels.InvoiceNumber(ctx, tenantID, id); err == nil && num != "" {
+			out[id] = num
 		}
 	}
 	return out
@@ -2514,7 +860,7 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 			// ID per planLabel's contract — operators still see
 			// something rather than a blank.
 			planNames := map[string]string{}
-			if h.plans != nil {
+			if h.svc.plans != nil {
 				wanted := map[string]struct{}{}
 				for _, e := range entries {
 					for _, key := range []string{"plan_id", "old_plan_id", "new_plan_id"} {
@@ -2531,7 +877,7 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				for pid := range wanted {
-					if p, err := h.plans.GetPlan(r.Context(), tenantID, pid); err == nil {
+					if p, err := h.svc.plans.GetPlan(r.Context(), tenantID, pid); err == nil {
 						planNames[pid] = p.Name
 					}
 				}

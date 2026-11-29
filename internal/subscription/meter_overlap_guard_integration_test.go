@@ -113,21 +113,13 @@ func TestMeterOverlapGuard(t *testing.T) {
 		t.Fatalf("disjoint-meter sub must be allowed: %v", err)
 	}
 
-	// AddItem cross-sub block: adding a tokens-meter plan to subC would
-	// double-bill against subA.
-	if _, err := svc.AddItem(ctx, tenantID, subC.ID, AddItemInput{PlanID: planTokB.ID}); err == nil {
-		t.Fatal("AddItem onto an already-billed meter must be rejected")
-	} else {
-		wantConflict(err, "guard-sub-a")
-	}
-
 	// Meterless plans pass the guard (base-fee-only add-on).
-	if _, err := svc.AddItem(ctx, tenantID, subC.ID, AddItemInput{PlanID: planFlat.ID}); err != nil {
-		t.Fatalf("meterless AddItem must be allowed: %v", err)
+	if _, err := create("guard-sub-flat", planFlat.ID); err != nil {
+		t.Fatalf("meterless sub must be allowed: %v", err)
 	}
 
-	// Plan-swap block, scheduled variant: a pending swap onto the tokens
-	// meter would start double-billing at the next cycle boundary.
+	// Plan change block: a scheduled change onto the tokens meter would
+	// start double-billing at the next cycle boundary.
 	var seatsItemID string
 	for _, it := range subC.Items {
 		if it.PlanID == planSeats.ID {
@@ -137,8 +129,8 @@ func TestMeterOverlapGuard(t *testing.T) {
 	if seatsItemID == "" {
 		t.Fatal("subC seats item not found")
 	}
-	if _, err := svc.UpdateItem(ctx, tenantID, subC.ID, seatsItemID, UpdateItemInput{NewPlanID: planTokB.ID}); err == nil {
-		t.Fatal("scheduled swap onto an already-billed meter must be rejected")
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, seatsItemID, PlanChangeInput{NewPlanID: planTokB.ID}); err == nil {
+		t.Fatal("plan change onto an already-billed meter must be rejected")
 	} else {
 		wantConflict(err, "guard-sub-a")
 	}
@@ -156,14 +148,14 @@ func TestMeterOverlapGuard(t *testing.T) {
 
 	// Pending plans count as billed: schedule subC's seats item onto a
 	// fresh meter, then try to create a sub on that meter — the scheduled
-	// swap already claims it for the next boundary.
+	// change already claims it for the next boundary.
 	planSeatsV2 := newPlan("guard-seats-v2", []string{"mtr_guard_seats_v2"})
 	planSeatsV2Dup := newPlan("guard-seats-v2-dup", []string{"mtr_guard_seats_v2"})
-	if _, err := svc.UpdateItem(ctx, tenantID, subC.ID, seatsItemID, UpdateItemInput{NewPlanID: planSeatsV2.ID}); err != nil {
-		t.Fatalf("scheduled swap onto a free meter must be allowed: %v", err)
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, seatsItemID, PlanChangeInput{NewPlanID: planSeatsV2.ID}); err != nil {
+		t.Fatalf("plan change onto a free meter must be allowed: %v", err)
 	}
 	if _, err := create("guard-sub-e", planSeatsV2Dup.ID); err == nil {
-		t.Fatal("meter claimed by a pending swap must be rejected")
+		t.Fatal("meter claimed by a scheduled plan change must be rejected")
 	} else {
 		var de *errs.DomainError
 		if !errors.As(err, &de) || de.Kind != errs.ErrInvalidState {

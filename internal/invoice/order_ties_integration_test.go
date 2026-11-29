@@ -15,7 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Invoices that share a created_at come back from these four reads in one
+// Invoices that share a created_at come back from these three reads in one
 // order on every read: by created_at, then by id. Two invoices are created on
 // one instant, and each read runs with their rows stored in both orders: a
 // tie the query leaves open comes back in the order Postgres reads the rows,
@@ -52,7 +52,8 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 	// Two drafts on one created_at, each carrying the period's base line: the
 	// shape of a base re-issued within one action. Their headers differ by a
 	// day, as one subscription's invoices for one period must (the billing
-	// idempotency index); both reads match the base line, not the header.
+	// idempotency index); the funding read matches the base line, not the
+	// header.
 	at := time.Date(2026, 4, 1, 0, 0, 1, 0, time.UTC)
 	create := func(num string, headerEnd time.Time) domain.Invoice {
 		t.Helper()
@@ -103,15 +104,6 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 		}
 	}
 
-	t.Run("the base invoice of a period is the later id", func(t *testing.T) {
-		each(t, func(t *testing.T) []string {
-			inv, err := store.FindBaseInvoiceForPeriod(ctx, tenantID, sub.ID, ps)
-			if err != nil {
-				t.Fatalf("FindBaseInvoiceForPeriod: %v", err)
-			}
-			return []string{inv.ID}
-		}, []string{hi})
-	})
 	t.Run("the funding invoices of a period come lower id first", func(t *testing.T) {
 		each(t, func(t *testing.T) []string {
 			invs, err := store.FindFundingInvoicesForPeriod(ctx, tenantID, sub.ID, ps, pe)

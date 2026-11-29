@@ -282,16 +282,13 @@ rather than at zero.
 <details>
 <summary><strong>Edge cases</strong></summary>
 
-Two cases are handled so that nothing is counted twice or wrongly:
+One case is handled so that nothing is counted twice:
 
 - **A spend threshold invoiced part of the period early.** A spend
   threshold is a limit that makes Hardcount invoice usage before the period
   ends. That usage has
   been paid for from credit already, so only the usage since that invoice is
   counted.
-- **The plan changed in the middle of the period.** Each meter is counted for
-  the time a plan that carries it was on the subscription, as the invoice
-  bills it. Usage on the old plan's meter before the change still counts.
 
 </details>
 

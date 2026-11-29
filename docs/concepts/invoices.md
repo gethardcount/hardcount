@@ -21,8 +21,6 @@ period with nothing to bill makes no invoice.
 
 Hardcount also makes an invoice:
 
-- for a plan change that charges the difference now
-  ([Subscriptions](subscriptions.md#plan-changes));
 - for the part of a period before a cancel;
 - when a spend threshold is crossed: an invoice made early because usage
   reached a limit you set ([Spend thresholds](#spend-thresholds-an-invoice-made-early));

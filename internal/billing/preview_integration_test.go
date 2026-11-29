@@ -2,7 +2,6 @@ package billing_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -464,34 +463,9 @@ func TestCreatePreview_ExplicitSubscriptionWrongCustomer(t *testing.T) {
 	}
 }
 
-// seedItemChange records a mid-period plan change in subscription_item_changes,
-// the row ListItemChangesInPeriod reads to trigger segment-aware billing.
-// livemode=false matches the WithLivemode(false) test ctx and the sub's row
-// under the table's RLS policy.
-func (f *previewFixture) seedItemChange(t *testing.T, ctx context.Context, subID, toPlanID string, changedAt time.Time) {
-	t.Helper()
-	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
-	if err != nil {
-		t.Fatalf("begin change tx: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_item_changes
-			(tenant_id, livemode, subscription_id, change_type, to_plan_id, changed_at, created_at)
-		VALUES ($1, false, $2, 'plan', $3, $4, now())
-	`, f.tenantID, subID, toPlanID, changedAt); err != nil {
-		t.Fatalf("insert item change: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit change: %v", err)
-	}
-}
-
-// TestCreatePreview_EstimateScopeWarnings pins the Tier-1 honesty warnings:
-// create_preview is a full-period estimate that doesn't replicate mid-period
-// segment proration (ADR-045), so it must SAY SO on the
-// warnings channel rather than silently hand back a number the cycle won't
-// match. Clean subs (the common/wedge case) stay warning-free.
+// TestCreatePreview_EstimateScopeWarnings: the estimate's warnings (ADR-045)
+// say where it may differ from the invoice. A clean subscription (the
+// common/wedge case) previews with none.
 func TestCreatePreview_EstimateScopeWarnings(t *testing.T) {
 	f := newPreviewFixture(t, "Create Preview Warnings")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
@@ -520,14 +494,6 @@ func TestCreatePreview_EstimateScopeWarnings(t *testing.T) {
 			}
 		}
 	}
-	warns := func(ws []string, substr string) bool {
-		for _, w := range ws {
-			if strings.Contains(w, substr) {
-				return true
-			}
-		}
-		return false
-	}
 	preview := func(custID string) billing.PreviewResult {
 		t.Helper()
 		res, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: custID})
@@ -543,25 +509,6 @@ func TestCreatePreview_EstimateScopeWarnings(t *testing.T) {
 		res := preview(custID)
 		if len(res.Warnings) != 0 {
 			t.Errorf("clean sub must have no scope warnings, got %v", res.Warnings)
-		}
-	})
-
-	t.Run("mid-period item change surfaces the segment warning", func(t *testing.T) {
-		custID, planID, subID := f.seedSubscription(t, ctx, "cus_seg", "pln_seg", oneCent(meter.ID), cycleStart, cycleEnd)
-		f.seedItemChange(t, ctx, subID, planID, cycleStart.Add(24*time.Hour))
-		ingest(custID, 10)
-		// An EXPLICIT window is the flat estimate, which still disclaims
-		// segment proration. The default window mirrors the cycle close and
-		// applies it (TestPreview_MatchesCycleClose), so it needs no warning.
-		res, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{
-			CustomerID: custID,
-			Period:     billing.CreatePreviewPeriod{From: cycleStart, To: cycleEnd},
-		})
-		if err != nil {
-			t.Fatalf("CreatePreview: %v", err)
-		}
-		if !warns(res.Warnings, "prorate base fees per segment") {
-			t.Errorf("mid-period-changed sub must warn about segment proration, got %v", res.Warnings)
 		}
 	})
 }

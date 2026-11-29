@@ -14,6 +14,9 @@
 - 2026-11-09: in the cancel's transaction, the relief is written before the
   final invoice is numbered
   ([amendment](#amendment-2026-11-09-the-relief-is-written-before-the-final-invoice-is-numbered)).
+- 2026-11-29: the plan swap is removed, so the cancel is the only change
+  that writes relief
+  ([amendment](#amendment-2026-11-29-only-a-cancel-writes-relief)).
 
 ## Summary
 
@@ -611,3 +614,12 @@ names beside the immediate cancel no longer exists. A cancel scheduled at the
 period's end writes no relief: the period it bills is used up, and the next
 period's in-advance base fee is not billed. The cancels that write relief
 are the immediate cancel and dunning's cancel.
+
+## Amendment 2026-11-29: only a cancel writes relief
+
+The immediate switch between monthly and yearly is removed
+([ADR-056](056-atomic-cross-interval-plan-swap.md)), and so are the item
+changes that credited unused time. The cancel is the only change that writes
+relief, and everything decided here for it stands: every funding share is
+written in the cancel's transaction, paid or unpaid, by the one crediting
+rule.

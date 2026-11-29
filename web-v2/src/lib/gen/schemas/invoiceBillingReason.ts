@@ -22,9 +22,9 @@
  *   A subscription billed only in arrears has none.
  * - `subscription_cancel`: the final invoice when a subscription is
  *   canceled at once in the middle of a period.
- * - `subscription_update`: the invoice for a change in the middle of a
- *   period, such as a plan upgrade, a quantity increase or an added
- *   item.
+ * - `subscription_update`: an invoice an earlier release made when a
+ *   subscription's items changed in the middle of a period. No new
+ *   invoice has it.
  * - `manual`: an invoice you created with `POST /v1/invoices`.
  * - `threshold`: an early invoice because a spend threshold was
  *   crossed.

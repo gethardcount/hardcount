@@ -1,6 +1,6 @@
 # ADR-115: One closer for the billing period
 
-**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period))
+**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period); amended 2026-11-29: the plan swap and the item writers that changed items in the middle of a period are removed, see the [amendment](#amendment-2026-11-29-no-period-writer-changes-items))
 **Supersedes:** the watermark compare-and-swap of ADR-114 PR-B (`AdvanceBillingCycle`) and the never-shipped monotonic guard [ADR-114, "Fencing boundary"](114-leader-leases-tick-scoped-fencing.md#fencing-boundary-the-five-claim-funnels) named; extends ADR-066's fire+re-anchor atomicity to every period writer.
 **Related:** ADR-065 (threshold scan boundary / fire-once), ADR-066 (threshold watermark protocol), ADR-114 (leader leases; `POST /v1/billing/run` stays unfenced).
 
@@ -372,3 +372,21 @@ A cancel on a chosen date is removed, and with it the scheduled mid-period
 cancel and its compare-and-set on `cancel_at` named in the amendment of
 2026-11-10. A subscription scheduled to cancel at the period's end is
 canceled by the cycle close, through `FireScheduledCancellationTx`.
+
+## Amendment 2026-11-29: no period writer changes items
+
+The immediate switch between monthly and yearly is removed
+([ADR-056](056-atomic-cross-interval-plan-swap.md)), and so are the other
+item changes that took effect in the middle of a period: a plan change now,
+a quantity change, an added item and a removed item (migration 00254). The
+swap was the one period writer that also changed items; it is gone, and
+`subscription_period_moved` no longer occurs. The period writers are the
+cycle close, the threshold fire's check, the immediate cancel and the
+scheduled cancel the close fires.
+
+The item writers that remain take the subscription row first, as the
+2026-10-18 amendment decides: the create, the scheduled plan change, and
+the close's apply of the changes due at its boundary. The apply locks only
+the plans it moves items onto: the log of item changes, whose rows named the
+plan an item left, is dropped. The tests named above for the swap and for
+an added item are deleted with them.

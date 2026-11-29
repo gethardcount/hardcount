@@ -24,7 +24,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// A cancel or an item change that loses a database deadlock answers 409
+// A cancel or a plan change that loses a database deadlock answers 409
 // concurrent_change, and the idempotency layer does not store it. The same
 // request with the same Idempotency-Key then runs again and makes the change
 // once (ADR-136).
@@ -32,8 +32,7 @@ import (
 // The subscription store, its transactions, the idempotency middleware and
 // the webhook outbox are real Postgres. deadlockOnceStore makes the first
 // transaction of the change fail with SQLSTATE 40P01, as Postgres fails the
-// side it stops to break a deadlock. The proration's invoices and tax are
-// itemRaceRig's recorders.
+// side it stops to break a deadlock.
 //
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler
 // (cancel) or from updateItem (update_item): the first answer is a 500, and
@@ -81,8 +80,7 @@ type deadlockRig struct {
 
 func newDeadlockRig(t *testing.T, db *postgres.DB, name string) *deadlockRig {
 	t.Helper()
-	r := newItemRaceRig(t, db, name, 5, false)
-	close(r.gate.release) // nothing here holds a change open
+	r := newItemRaceRig(t, db, name)
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	ds := &deadlockOnceStore{PostgresStore: r.store}
 	r.h.svc.store = ds
@@ -175,33 +173,26 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 	})
 
 	t.Run("update_item", func(t *testing.T) {
-		// Five seats to six on June 16, with 15 of 30 days left: the change
-		// and its proration invoice share the handler's transaction.
+		// A plan change from basic to pro, scheduled for the end of June.
 		r := newDeadlockRig(t, db, "Deadlock Item")
 		r.store.tx.Store(true)
 		path := "/" + r.subID + "/items/" + r.itemID
-		body := UpdateItemInput{Quantity: new(int64(6)), Immediate: true}
+		body := PlanChangeInput{NewPlanID: r.plans["pro"].ID}
 
 		wantConcurrentChange(t, r.send(t, http.MethodPatch, path, "idem-deadlock-item", body))
-		if items := r.liveItems(t); len(items) != 1 || items[0].Quantity != 5 {
-			t.Fatalf("after the lost change: items %+v, want the one item at 5 seats", items)
+		if it := r.item(t); it.PendingPlanID != "" {
+			t.Fatalf("after the lost change: plan %s scheduled, want none", it.PendingPlanID)
 		}
-		if n := r.events(t, domain.EventSubscriptionItemUpdated); n != 0 {
-			t.Fatalf("%d subscription.item.updated rows after the lost change, want 0", n)
-		}
-		if made := r.invoices.all(); len(made) != 0 {
-			t.Fatalf("the lost change wrote %d proration invoices, want 0", len(made))
+		if n := r.events(t, domain.EventSubscriptionPendingChangeScheduled); n != 0 {
+			t.Fatalf("%d subscription.pending_change.scheduled rows after the lost change, want 0", n)
 		}
 
 		wantRanAgain(t, r.send(t, http.MethodPatch, path, "idem-deadlock-item", body), http.StatusOK)
-		if items := r.liveItems(t); len(items) != 1 || items[0].Quantity != 6 {
-			t.Fatalf("after the resend: items %+v, want the one item at 6 seats", items)
+		if it := r.item(t); it.PendingPlanID != r.plans["pro"].ID {
+			t.Fatalf("after the resend: plan %q scheduled, want pro", it.PendingPlanID)
 		}
-		if n := r.events(t, domain.EventSubscriptionItemUpdated); n != 1 {
-			t.Fatalf("%d subscription.item.updated rows, want 1", n)
-		}
-		if made := r.invoices.all(); len(made) != 1 {
-			t.Fatalf("%d proration invoices, want 1", len(made))
+		if n := r.events(t, domain.EventSubscriptionPendingChangeScheduled); n != 1 {
+			t.Fatalf("%d subscription.pending_change.scheduled rows, want 1", n)
 		}
 	})
 }

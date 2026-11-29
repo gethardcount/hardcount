@@ -25,13 +25,6 @@ linters:
         #   //nolint:forbidigo // wall-clock: <reason>
         - pattern: ^time\.Now$
           msg: "wall-clock: use s.clock.Now(ctx) or clock.Now(ctx), so one piece of work reads one time and a test can fix it; if wall-clock time is intended, add //nolint:forbidigo // wall-clock: <reason>"
-        # Funding-set invariant (ADR-048 amendment): a billing period can be
-        # funded by more than one invoice, so a period-wide credit, clawback or
-        # void must use FindFundingInvoicesForPeriod. A single-row lookup that
-        # is genuinely right (a routing gate, a dedup replay) says why:
-        #   //nolint:forbidigo // single-invoice-ok: <reason>
-        - pattern: \.(FindBaseInvoiceForPeriod|GetByProrationSource)$
-          msg: "single-invoice-ok: a period can be funded by several invoices; use FindFundingInvoicesForPeriod (ADR-048 amendment), or add //nolint:forbidigo // single-invoice-ok: <reason>"
         # A real instant on a context is trusted as one read of the server's
         # clock (clock.EnsureEffectiveNow keeps it), so production makes one
         # only by reading a clock. A place that must name an instant
@@ -47,9 +40,6 @@ linters:
       - linters: [forbidigo]
         text: "wall-clock:"
         path-except: ^internal/(subscription|invoice|credit|dunning|customer|billing|creditnote|integrations/litellm)/
-      - linters: [forbidigo]
-        text: "single-invoice-ok:"
-        path-except: ^internal/(subscription|billing)/
       # The clock package's own readers (EnsureEffectiveNow, AtArrival) make it.
       - linters: [forbidigo]
         text: "real-instant:"

@@ -70,10 +70,8 @@ follows.
   a whole one). It
   takes the plan's currency. When an event fits more than one price of the
   plan, the price with the most labels takes it, so nothing counts twice. A
-  billing period is priced as the plan's prices were when it started. A
-  subscriber can also join the plan inside a period: with a new
-  subscription, an immediate plan change or an added item. That period is
-  priced as the plan was when they first joined it in that period.
+  billing period is priced as the plan's prices were when it started. A new
+  subscription's first period is priced as the plan was when it started.
   [More](concepts/meters-and-prices.md#prices), and
   [the decision](adr/130-usage-prices-belong-to-the-plan.md)
 - **used plan**: A plan that a subscription has used, canceled ones
@@ -168,14 +166,14 @@ follows.
   [More](concepts/meters-and-prices.md#the-base-fee-and-when-it-is-billed), and
   [the decision](adr/031-per-plan-base-bill-timing.md)
 - **proration**: Charging only for the whole days a price was active in a
-  billing period. For a plan billed in advance, a change in the middle of a
-  period charges the difference now, or credits it on a downgrade, and a
-  short first period is prorated when billed. A change that charges more
-  now is refused while the period's invoice is unpaid or written off. A
-  plan billed in arrears is prorated by days when the period closes, that
-  is, when Hardcount makes the period's invoice.
-  [More](concepts/subscriptions.md#plan-changes), and
-  [the decision](adr/050-unpaid-source-proration-policy.md)
+  billing period. A short first period is prorated when billed, and a
+  cancel inside a period bills a fee billed in arrears for the days used
+  and gives back the unused days of one billed in advance. A
+  subscription's items do not change in the middle of a period, so nothing
+  else is prorated. A period that an earlier release changed in the middle
+  is still billed part by part when it closes.
+  [More](concepts/subscriptions.md#cancel), and
+  [the decision](adr/012-day-grade-calendar-billing.md)
 - **spend threshold**: A limit on one subscription that issues an invoice
   early. It is either a money amount (`amount_gte`) checked against the
   period's usage so far, or a usage count on one item (`usage_gte`). "So
@@ -211,7 +209,7 @@ follows.
 
 - **credit grant / credit block**: Credit added to a customer's balance.
   Examples: a prepaid commit, free promotional credit, a goodwill credit,
-  or credit from a proration or a credit note. The balance is a ledger of
+  or credit from a credit note. The balance is a ledger of
   grant, usage, expiry and adjustment entries. Each grant is a block that
   invoices draw down when billed: promotional credit first, then the
   soonest to expire, then the oldest. A draw-down updates the grant entry's
@@ -257,15 +255,15 @@ follows.
   request to Stripe for it.
   [More](ops/runbook/refund-made-in-stripe.md), and
   [the decision](adr/134-refunds-made-in-stripe-are-recorded.md)
-- **clawback**: Has two meanings. In subscriptions: a period billed in
-  advance is cut short (a cancel, a downgrade, a removed item or a plan
-  swap). Hardcount then issues a credit note for the unused amount, tax
+- **clawback**: Has two meanings. In subscriptions: a cancel cuts short a
+  period billed in advance. Hardcount then issues a credit note for the
+  unused amount, tax
   included, and reverses that tax. The part already paid goes to the
   customer's credit balance; an unpaid part lowers what the open invoice
   asks for. In the
   credit ledger: a negative `adjustment` entry that removes credit that
   was granted.
-  [More](concepts/subscriptions.md#plan-changes), and
+  [More](concepts/subscriptions.md#cancel), and
   [the decision](adr/048-credit-clawback-tax-reversal.md)
 
 ## Payments and collection
@@ -337,10 +335,9 @@ follows.
   Hardcount asks Stripe to close a Checkout page still open for it; if Stripe
   refuses, the page stays payable until it expires, at most an hour after
   it opened. If the invoice billed its subscription's current period, it
-  still counts as unpaid for a plan change: on a plan billed in advance, a
-  change that charges more now is refused
-  ([Plan changes](concepts/subscriptions.md#plan-changes)). An operator, or dunning's final action, writes an
-  invoice off.
+  still counts as unpaid for a cancel: the cancel's credit lowers what it
+  asks for ([Cancel](concepts/subscriptions.md#cancel)). An operator, or
+  dunning's final action, writes an invoice off.
   [More](concepts/invoices.md#how-an-invoice-changes), and
   [the decision](adr/110-written-off-invoices-close-self-service-payment.md)
 
