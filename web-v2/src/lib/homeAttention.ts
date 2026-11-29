@@ -20,6 +20,11 @@ export const ATTENTION_LISTS = {
   // these two lines count balances, not customers.
   outOfCredit: { query: 'balance=out', to: '/credits?balance=out' },
   lowOnCredit: { query: 'balance=low', to: '/credits?balance=low' },
+  // Paid top-ups: the bank holds a chargeback on the payment, or money went
+  // back outside Hardcount with no credit note yet. Either way the customer
+  // can still spend the credit.
+  disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
+  unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
   retrying: { query: 'state=active', to: '/dunning?state=active' },
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
@@ -30,6 +35,8 @@ export interface AttentionCounts {
   // lowOnCredit is 0 while the account has no low-balance setting.
   outOfCredit?: number
   lowOnCredit?: number
+  disputedTopups?: number
+  unrecordedReturns?: number
   failed?: number
   retrying?: number
   open?: number
@@ -57,6 +64,20 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       severity: 'info',
       text: `${plural(c.lowOnCredit, 'credit balance is', 'credit balances are')} low`,
       to: ATTENTION_LISTS.lowOnCredit.to,
+    })
+  }
+  if (c.disputedTopups) {
+    lines.push({
+      severity: 'danger',
+      text: `${plural(c.disputedTopups, 'top-up payment is', 'top-up payments are')} disputed`,
+      to: ATTENTION_LISTS.disputedTopups.to,
+    })
+  }
+  if (c.unrecordedReturns) {
+    lines.push({
+      severity: 'danger',
+      text: `${plural(c.unrecordedReturns, 'refund or lost dispute is', 'refunds or lost disputes are')} not recorded yet`,
+      to: ATTENTION_LISTS.unrecordedReturns.to,
     })
   }
   if (c.failed) {

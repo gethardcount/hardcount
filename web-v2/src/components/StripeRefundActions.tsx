@@ -11,6 +11,7 @@ import { showOutcome } from '@/lib/outcomeToast'
 import { applyApiError, showApiError } from '@/lib/formErrors'
 import { stripePaymentUrl } from '@/lib/invoiceNotice'
 import {
+  dismissConsequences,
   dismissNoteError,
   flaggedStripeRefunds,
   recordConsequences,
@@ -53,14 +54,18 @@ interface RefundInvoice {
 
 // StripeRefundActions is the buttons for the refunds made in Stripe that
 // Hardcount flagged on this invoice (ADR-134), drawn in the invoice notice's
-// button row: Record as credit note, Attach to <note> (when a credit note's
+// button row: Record as credit note (for the refund the notice's
+// record_stripe_refund action names), Attach to <note> (when a credit note's
 // own refund failed and this refund may replace it), and Dismiss. Each opens
 // a confirmation first. One refund gets plain buttons; several get one row
 // each, naming the refund. lib/stripeRefunds decides which are offered.
-export function StripeRefundActions({ invoice, refunds, creditNotes, primary, onChanged }: {
+export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActions, primary, onChanged }: {
   invoice: RefundInvoice
   refunds: InvoiceStripeRefund[] | undefined
   creditNotes: CreditNote[]
+  // The notice's own actions: record_stripe_refund names the refund Record
+  // is offered for.
+  noticeActions: readonly { code: string; target_id?: string }[]
   // Whether the first button is the notice's main one. False when the
   // notice already has the server's own button first.
   primary: boolean
@@ -94,7 +99,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
   return (
     <>
       {flagged.map((r, i) => {
-        const choices = stripeRefundChoices(r, invoice, creditNotes)
+        const choices = stripeRefundChoices(r, invoice, creditNotes, noticeActions)
         const buttons = [
           ...choices.attachTo.map(note => ({
             key: `attach-${note.id}`,
@@ -188,6 +193,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
       {dismissTarget && (
         <DismissStripeRefundDialog
           invoiceId={invoice.id}
+          billingReason={invoice.billing_reason}
           refund={dismissTarget}
           amountLabel={amount(dismissTarget)}
           dayLabel={day(dismissTarget)}
@@ -206,8 +212,9 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
 // DismissStripeRefundDialog asks how the operator handled the refund; the
 // note is required (the server keeps it on the refund and in the audit log).
 // Mounted only while open, so each opening starts empty.
-function DismissStripeRefundDialog({ invoiceId, refund, amountLabel, dayLabel, onClose, onDismissed }: {
+function DismissStripeRefundDialog({ invoiceId, billingReason, refund, amountLabel, dayLabel, onClose, onDismissed }: {
   invoiceId: string
+  billingReason?: string
   refund: InvoiceStripeRefund
   amountLabel: string
   dayLabel: string
@@ -241,6 +248,7 @@ function DismissStripeRefundDialog({ invoiceId, refund, amountLabel, dayLabel, o
             No credit note is made, so this invoice and its PDF still won&apos;t show the refund.
           </DialogDescription>
         </DialogHeader>
+        {dismissConsequences(billingReason).map(line => <p key={line} className="text-sm text-muted-foreground">{line}</p>)}
         <form onSubmit={onSubmit} noValidate className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="dismiss-refund-note">How you handled it</Label>

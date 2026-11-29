@@ -86,18 +86,22 @@ export default function DashboardPage() {
   // (lib/homeAttention), so the line and the list never disagree.
   const { data: outOfCredit } = useListTotal('outOfCredit', () => api.listBalanceTotal(ATTENTION_LISTS.outOfCredit.query))
   const { data: lowOnCredit } = useListTotal('lowOnCredit', () => api.listBalanceTotal(ATTENTION_LISTS.lowOnCredit.query))
+  const { data: disputedTopups } = useListTotal('disputedTopups', () => api.listInvoices(`${ATTENTION_LISTS.disputedTopups.query}&limit=1`))
+  const { data: unrecordedReturns } = useListTotal('unrecordedReturns', () => api.listInvoices(`${ATTENTION_LISTS.unrecordedReturns.query}&limit=1`))
   const { data: failedOpen } = useListTotal('failed', () => api.listInvoices(`${ATTENTION_LISTS.failed.query}&limit=1`))
   const { data: retrying } = useListTotal('retrying', () => api.listDunningRuns(`${ATTENTION_LISTS.retrying.query}&limit=1`))
   const { data: openTotal } = useListTotal('open', () => api.listInvoices(`${ATTENTION_LISTS.open.query}&limit=1`))
   const alerts = useMemo(() => homeAttentionLines({
     outOfCredit,
     lowOnCredit,
+    disputedTopups,
+    unrecordedReturns,
     failed: failedOpen,
     retrying,
     open: openTotal,
     refunds: overview?.refunds_needing_attention,
     outstanding: overview?.outstanding_by_currency,
-  }), [outOfCredit, lowOnCredit, failedOpen, retrying, openTotal, overview])
+  }), [outOfCredit, lowOnCredit, disputedTopups, unrecordedReturns, failedOpen, retrying, openTotal, overview])
 
   return (
     <>

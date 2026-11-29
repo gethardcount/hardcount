@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Loader2 } from 'lucide-react'
+import { createCreditNote, getInvoiceUnusedCredit } from '@/lib/gen/queries.gen'
+import type { CreditNote } from '@/lib/gen/schemas/creditNote'
+import { getCurrencySymbol } from '@/lib/api'
+import { NO_ANSWER_TITLE } from '@/lib/errorCopy'
+import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
+import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
+import type { IssueCreditFailure } from '@/lib/actionOutcomes'
+import {
+  KEPT_BACK_LINE,
+  movesToAll,
+  previewRefusal,
+  refundButtonLabel,
+  refundFailure,
+  refundLine,
+  reliefRequest,
+  takesAllLine,
+  unusedCreditLine,
+  whereItGoes,
+  type RefundChoice,
+} from '@/lib/topupRefund'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { useSingleFlight } from '@/hooks/useSingleFlight'
+import { Callout } from '@/components/Callout'
+import { LoadError } from '@/components/LoadError'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+
+// RefundUnusedCreditDialog refunds a paid top-up's unused credit (commit
+// relief). It shows only what the server's preview says (lib/topupRefund),
+// reads the preview again for "Part of it" as the amount is typed, and sends
+// relief the preview's own split. Mounted only while open, so each opening
+// has its own Idempotency-Key: a try after a result unknown sends it again
+// and gets the first try's note back.
+export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRefunded }: {
+  invoice: { id: string; customer_id: string; currency: string }
+  customerName: string
+  onClose: () => void
+  onRefunded: (cn: CreditNote) => void
+}) {
+  const queryClient = useQueryClient()
+  const key = useRef(crypto.randomUUID())
+  const unknownKey = useRef(false)
+  const [choice, setChoice] = useState<RefundChoice>('all')
+  const [partInput, setPartInput] = useState('')
+  const [movedToAll, setMovedToAll] = useState(false)
+  const [failure, setFailure] = useState<IssueCreditFailure | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  const partText = useDebouncedValue(partInput.trim(), 400)
+  const partCents = dollarsToWholeCents(partText) ?? 0
+  const partError = choice === 'part' && partText !== '' && !(partCents > 0) ? amountInputError(partText, '25.00', true) : null
+
+  // gcTime 0: each opening reads the preview afresh, never an earlier
+  // opening's figures.
+  const all = useQuery({
+    queryKey: ['topup-refund-preview', invoice.id, 'all'],
+    queryFn: () => getInvoiceUnusedCredit(invoice.id),
+    gcTime: 0,
+  })
+  const part = useQuery({
+    queryKey: ['topup-refund-preview', invoice.id, partCents],
+    queryFn: () => getInvoiceUnusedCredit(invoice.id, { credit_cents: partCents }),
+    enabled: choice === 'part' && partCents > 0,
+    gcTime: 0,
+  })
+
+  // A part that returns the last of the payment takes all the unused credit:
+  // the choice moves to All of it, and the dialog says why.
+  useEffect(() => {
+    if (part.data && movesToAll(part.data, choice)) {
+      setChoice('all')
+      setMovedToAll(true)
+    }
+  }, [part.data, choice])
+
+  const preview = choice === 'all' ? all.data : partCents > 0 ? part.data : undefined
+  const loading = choice === 'all' ? all.isLoading : part.isFetching
+  const refusal = preview ? previewRefusal(preview, choice) : null
+  const canSubmit = !!preview && !refusal && !loading && !partError && !submitting
+
+  const onSubmit = useSingleFlight(async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!canSubmit || !preview) return
+    setSubmitting(true)
+    setFailure(null)
+    try {
+      const cn = await createCreditNote(reliefRequest(invoice.id, choice, partCents, preview), {
+        headers: { 'Idempotency-Key': key.current },
+      })
+      invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
+      onRefunded(cn)
+    } catch (err) {
+      // A failed try may still have made the note: read the money again.
+      invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
+      queryClient.invalidateQueries({ queryKey: ['topup-refund-preview', invoice.id] })
+      const f = refundFailure(err, unknownKey.current)
+      if (f.settles) {
+        key.current = crypto.randomUUID()
+        unknownKey.current = false
+      } else if (f.unknown) {
+        unknownKey.current = true
+      }
+      setFailure(f)
+    } finally {
+      setSubmitting(false)
+    }
+  })
+
+  const wholeRefusal = all.data ? previewRefusal(all.data, 'all') : null
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !submitting) onClose() }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Refund unused credit</DialogTitle>
+        </DialogHeader>
+        {all.error ? (
+          <>
+            <LoadError what="the unused credit" error={all.error} onRetry={() => all.refetch()} />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+            </DialogFooter>
+          </>
+        ) : !all.data ? (
+          <div className="py-8 flex justify-center">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading" />
+          </div>
+        ) : wholeRefusal?.place === 'dialog' ? (
+          // Relief would refuse whatever is asked: its sentence, and Close.
+          <>
+            <Callout tone="amber" role="status">{wholeRefusal.message}</Callout>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <form onSubmit={onSubmit} noValidate className="space-y-4">
+            <div className="space-y-1">
+              <p className="text-sm text-foreground">{unusedCreditLine(customerName, all.data)}</p>
+              <p className="text-sm text-muted-foreground">{KEPT_BACK_LINE}</p>
+            </div>
+
+            <fieldset className="space-y-2">
+              <legend className="sr-only">How much credit to take back</legend>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="refund-choice"
+                  checked={choice === 'all'}
+                  onChange={() => { setChoice('all'); setFailure(null) }}
+                  className="h-4 w-4 accent-primary"
+                />
+                All of it
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="refund-choice"
+                  checked={choice === 'part'}
+                  onChange={() => { setChoice('part'); setMovedToAll(false); setFailure(null) }}
+                  className="h-4 w-4 accent-primary"
+                />
+                Part of it
+              </label>
+              {choice === 'part' && (
+                <div className="space-y-1 pl-6">
+                  <Label htmlFor="refund-part">Credit to take back ({getCurrencySymbol(invoice.currency)})</Label>
+                  <Input
+                    id="refund-part"
+                    type="text"
+                    inputMode="decimal"
+                    value={partInput}
+                    aria-invalid={partError || refusal?.place === 'field' ? true : undefined}
+                    onChange={(e) => setPartInput(e.target.value)}
+                  />
+                  {partError && <p className="text-xs text-destructive">{partError}</p>}
+                  {!partError && refusal?.place === 'field' && <p className="text-xs text-destructive">{refusal.message}</p>}
+                </div>
+              )}
+              {choice === 'all' && movedToAll && (
+                <p className="text-xs text-muted-foreground">{takesAllLine(all.data)}</p>
+              )}
+            </fieldset>
+
+            {preview && !refusal && (
+              <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-sm" aria-live="polite">
+                <p className="font-medium text-foreground">{refundLine(preview, choice, partCents)}</p>
+                {whereItGoes(preview).map(line => <p key={line} className="text-muted-foreground">{line}</p>)}
+              </div>
+            )}
+
+            {failure && (failure.unknown ? (
+              <Callout tone="amber" title={NO_ANSWER_TITLE} role="status">{failure.message}</Callout>
+            ) : (
+              <p className="text-xs text-destructive">{failure.message}</p>
+            ))}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>Cancel</Button>
+              <Button type="submit" disabled={!canSubmit}>
+                {submitting
+                  ? <><Loader2 size={14} className="animate-spin mr-2" />Refunding…</>
+                  : preview && !refusal ? refundButtonLabel(preview) : 'Refund'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}

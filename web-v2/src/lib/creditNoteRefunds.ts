@@ -1,0 +1,94 @@
+// A credit note's card refund, as the Credit notes page row and the invoice
+// page's Post-payment adjustments show it: which buttons it offers, what
+// "Mark as returned another way" asks and says, and how a note reads.
+import type { Outcome } from './actionOutcomes'
+import { formatCents } from './money'
+
+// The fields of a credit note these rules read.
+export interface RefundNote {
+  status: string
+  credit_note_number: string
+  currency: string
+  refund_amount_cents: number
+  credit_amount_cents: number
+  out_of_band_amount_cents?: number | null
+  refund_status: string
+  issued_at?: string | null
+  created_at: string
+  returned_another_way_at?: string | null
+}
+
+// refundUnconfirmed: an issued note with a card refund whose result was
+// never recorded (refund_status none: a failed write after Stripe answered,
+// or a crash in that window) an hour after it was issued. The backend's
+// needs-attention filter (domain.CreditNoteRefundNeedsAttentionSQL) waits
+// the same hour, so a refund still being sent is not flagged. Retry refund
+// recovers it: the server looks for the Stripe refund before sending one.
+export function refundUnconfirmed(note: RefundNote, nowMs: number): boolean {
+  if (note.status !== 'issued' || note.refund_amount_cents <= 0) return false
+  if (note.refund_status !== 'none') return false
+  const issued = Date.parse(note.issued_at || note.created_at)
+  return Number.isFinite(issued) && nowMs - issued > 60 * 60 * 1000
+}
+
+// retryRefundShown: Retry refund is offered while the card refund has not
+// succeeded: failed, pending, unknown (the server checks Stripe before it
+// sends a new one) or never confirmed.
+export function retryRefundShown(note: RefundNote, nowMs: number): boolean {
+  if (note.status !== 'issued' || note.refund_amount_cents <= 0) return false
+  return note.refund_status === 'failed' || note.refund_status === 'pending' || note.refund_status === 'unknown' || refundUnconfirmed(note, nowMs)
+}
+
+// canMarkReturnedAnotherWay: the server marks only a failed card refund.
+export function canMarkReturnedAnotherWay(note: RefundNote): boolean {
+  return note.status === 'issued' && note.refund_status === 'failed' && note.refund_amount_cents > 0
+}
+
+export function markConfirm(note: RefundNote): { title: string; lines: string[]; action: string } {
+  const amount = formatCents(note.refund_amount_cents, note.currency)
+  return {
+    title: `Mark ${amount} as returned another way?`,
+    lines: [
+      "Use this once you have paid the customer back outside Stripe, or once the customer's bank returned the money in a dispute you lost.",
+      `Hardcount stops trying the card and records ${amount} as returned another way on ${note.credit_note_number}.`,
+      "This can't be undone.",
+    ],
+    action: 'Mark as returned another way',
+  }
+}
+
+// markOutcome reads the note the mark answers with.
+export function markOutcome(cn: Pick<RefundNote, 'credit_note_number' | 'currency' | 'out_of_band_amount_cents'>): Outcome {
+  return {
+    tone: 'success',
+    title: 'Marked as returned another way',
+    description: `${cn.credit_note_number} records ${formatCents(cn.out_of_band_amount_cents ?? 0, cn.currency)} as returned another way.`,
+  }
+}
+
+// returnedAnotherWayBadge is the badge of a note whose failed card refund
+// was marked as returned another way.
+export function returnedAnotherWayBadge(note: Pick<RefundNote, 'status' | 'returned_another_way_at'>): string | null {
+  return note.returned_another_way_at ? 'returned another way' : null
+}
+
+// creditNoteChannelLabel names where a note's total went. All three parts
+// zero is a note that took money off an unpaid invoice.
+export function creditNoteChannelLabel(note: Pick<RefundNote, 'refund_amount_cents' | 'credit_amount_cents' | 'out_of_band_amount_cents'>): string {
+  const channels: string[] = []
+  if (note.refund_amount_cents > 0) channels.push('refund')
+  if (note.credit_amount_cents > 0) channels.push('credit')
+  if ((note.out_of_band_amount_cents ?? 0) > 0) channels.push('returned another way')
+  return channels.length === 0 ? 'applied to invoice' : channels.join(' + ')
+}
+
+// adjustmentNotes are the notes a paid invoice lists under Post-payment
+// adjustments: each that settled a part (credit and money returned another
+// way settle at once, a card refund when it succeeds), and each whose card
+// refund failed, so its buttons are there.
+export function adjustmentNotes<T extends RefundNote>(notes: readonly T[]): T[] {
+  return notes.filter(cn =>
+    cn.credit_amount_cents > 0 ||
+    (cn.out_of_band_amount_cents ?? 0) > 0 ||
+    (cn.refund_amount_cents > 0 && (cn.refund_status === 'succeeded' || cn.refund_status === 'failed')))
+}

@@ -1175,7 +1175,7 @@ type attentionFacts struct {
 	refusedCard     map[string]string                     // invoice id → decline code that stops retries charging the default card
 	retrying        map[string]bool                       // invoice id → a charge retry is still to come (RetryScheduled)
 	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
-	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → newest refund made in Stripe that needs review
+	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
 }
 
 // attachAttentionAll decorates every invoice with its Attention, reading the

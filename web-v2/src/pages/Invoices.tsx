@@ -17,7 +17,7 @@ import { paymentStatusLabel } from '@/lib/status'
 import { humanizeStatus, invoicePaymentChip, invoiceStatus } from '@/lib/statusLabels'
 import { invoiceAmountCents } from '@/lib/invoiceTerminal'
 import { StatusBadge } from '@/components/StatusBadge'
-import { attentionReasonLabel } from '@/lib/attentionLabels'
+import { attentionFilterLabel, attentionReasonLabel } from '@/lib/attentionLabels'
 import { InitialsAvatar } from '@/components/InitialsAvatar'
 import { DueBadge } from '@/components/DueBadge'
 import { wallClockNow } from '@/lib/effectiveNow'
@@ -99,6 +99,8 @@ export default function InvoicesPage() {
     payment_status: '',
     customer: '',
     overdue: '',
+    // Home's top-up lines open the list filtered to one kind of attention.
+    attention: '',
     dateFrom: '',
     dateTo: '',
     page: '1',
@@ -108,7 +110,7 @@ export default function InvoicesPage() {
   const {
     // eslint-disable-next-line no-restricted-syntax -- the URL's filter value, not an invoice's field
     search, status: statusFilter, payment_status: paymentStatusFilter,
-    customer: customerFilter, overdue: overdueFilter, dateFrom, dateTo, sort: sortKey,
+    customer: customerFilter, overdue: overdueFilter, attention: attentionFilter, dateFrom, dateTo, sort: sortKey,
   } = urlState
   const sortDir = urlState.dir as SortDir
   const page = Math.max(1, parseInt(urlState.page) || 1)
@@ -130,6 +132,7 @@ export default function InvoicesPage() {
     if (paymentStatusFilter) params.set('payment_status', paymentStatusFilter)
     if (customerFilter) params.set('customer_id', customerFilter)
     if (overdueFilter) params.set('overdue', 'true')
+    if (attentionFilterLabel(attentionFilter)) params.set('attention', attentionFilter)
     // Server-side search + date range (was client-side over the
     // current 25-row page, which silently missed every other page).
     // Dates convert tenant-TZ civil days to UTC instants per ADR-010;
@@ -145,7 +148,7 @@ export default function InvoicesPage() {
     if (sortKey) params.set('sort', sortKey)
     if (sortDir) params.set('dir', sortDir)
     return params.toString()
-  }, [page, statusFilter, paymentStatusFilter, customerFilter, overdueFilter, debouncedSearch, dateFrom, dateTo, tz, sortKey, sortDir])
+  }, [page, statusFilter, paymentStatusFilter, customerFilter, overdueFilter, attentionFilter, debouncedSearch, dateFrom, dateTo, tz, sortKey, sortDir])
 
   const { data: invoicesData, isLoading: loading, error: loadErrorObj, refetch } = useQuery({
     queryKey: ['invoices', queryParams],
@@ -233,7 +236,7 @@ export default function InvoicesPage() {
           <p className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
             <span>
               The bills Hardcount makes for your customers, with what each one owes and whether it's paid
-              {statusFilter ? ` · Showing ${statusTabLabel(statusFilter).toLowerCase()}` : overdueFilter ? ' · Showing past due' : !paymentStatusFilter && !customerFilter && total > 0 ? ` · ${total} total` : ''}
+              {statusFilter ? ` · Showing ${statusTabLabel(statusFilter).toLowerCase()}` : overdueFilter ? ' · Showing past due' : !paymentStatusFilter && !customerFilter && !attentionFilter && total > 0 ? ` · ${total} total` : ''}
             </span>
             {paymentStatusFilter && (
               <Badge variant="secondary" className="gap-1">
@@ -243,6 +246,19 @@ export default function InvoicesPage() {
                   onClick={() => setUrlState({ payment_status: '', page: '1' })}
                   className="ml-0.5 hover:text-foreground"
                   aria-label="Clear payment status filter"
+                >
+                  ×
+                </button>
+              </Badge>
+            )}
+            {attentionFilterLabel(attentionFilter) && (
+              <Badge variant="secondary" className="gap-1">
+                {attentionFilterLabel(attentionFilter)}
+                <button
+                  type="button"
+                  onClick={() => setUrlState({ attention: '', page: '1' })}
+                  className="ml-0.5 hover:text-foreground"
+                  aria-label="Clear attention filter"
                 >
                   ×
                 </button>
@@ -368,7 +384,7 @@ export default function InvoicesPage() {
                 action={{
                   label: 'Clear filters',
                   variant: 'outline',
-                  onClick: () => setUrlState({ status: '', payment_status: '', overdue: '', customer: '', search: '', dateFrom: '', dateTo: '', page: '1' }),
+                  onClick: () => setUrlState({ status: '', payment_status: '', overdue: '', customer: '', attention: '', search: '', dateFrom: '', dateTo: '', page: '1' }),
                 }}
               />
             ) : (

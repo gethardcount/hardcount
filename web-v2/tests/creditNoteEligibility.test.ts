@@ -5,7 +5,7 @@
 // invoices too, and the server refused every one.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { canIssueCreditNote } from '../src/lib/creditNoteCeilings.ts'
+import { canIssueCreditNote, canRefundUnusedCredit } from '../src/lib/creditNoteCeilings.ts'
 
 test('finalized and paid invoices can take a credit note', () => {
   assert.equal(canIssueCreditNote({ status: 'finalized', payment_status: 'pending' }), true)
@@ -22,4 +22,14 @@ test('draft, voided and written-off invoices cannot', () => {
 test('an invoice whose payment is processing or unknown cannot, until it settles', () => {
   assert.equal(canIssueCreditNote({ status: 'finalized', payment_status: 'processing' }), false)
   assert.equal(canIssueCreditNote({ status: 'finalized', payment_status: 'unknown' }), false)
+})
+
+// The server refuses an ordinary credit note on a top-up: a paid one refunds
+// its unused credit instead, from "Refund unused credit".
+test('a paid top-up takes no credit note: it refunds its unused credit', () => {
+  const topup = { status: 'paid', payment_status: 'succeeded', billing_reason: 'topup' }
+  assert.equal(canIssueCreditNote(topup), false)
+  assert.equal(canRefundUnusedCredit(topup), true)
+  assert.equal(canRefundUnusedCredit({ status: 'draft', billing_reason: 'topup' }), false)
+  assert.equal(canRefundUnusedCredit({ status: 'paid', billing_reason: 'manual' }), false)
 })

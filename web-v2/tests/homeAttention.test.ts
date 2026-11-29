@@ -1,7 +1,7 @@
 // Each Home line counts the rows of the list it opens (C-04).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { homeAttentionLines } from '../src/lib/homeAttention.ts'
+import { ATTENTION_LISTS, homeAttentionLines } from '../src/lib/homeAttention.ts'
 
 test('no counts, or zero counts: no lines', () => {
   assert.deepEqual(homeAttentionLines({}), [])
@@ -50,4 +50,27 @@ test('low balances come next, singular and plural', () => {
 test('no credit line at zero, while loading, or with no low-balance setting (the list is empty)', () => {
   assert.deepEqual(homeAttentionLines({ outOfCredit: 0, lowOnCredit: 0 }), [])
   assert.deepEqual(homeAttentionLines({ outOfCredit: undefined, lowOnCredit: undefined }), [])
+})
+
+// A disputed top-up and money returned outside Hardcount that is not recorded
+// yet: the customer can still spend credit, so they come before failed
+// payments, and each opens the invoice list filtered the same way.
+test('top-up lines come after the credit lines and before failed payments', () => {
+  const lines = homeAttentionLines({ outOfCredit: 1, failed: 2, disputedTopups: 1, unrecordedReturns: 3 })
+  assert.deepEqual(lines.map(l => l.text), [
+    '1 credit balance has run out',
+    '1 top-up payment is disputed',
+    '3 refunds or lost disputes are not recorded yet',
+    '2 open invoices with a failed payment',
+  ])
+  assert.deepEqual(lines.slice(1, 3).map(l => [l.severity, l.to]), [
+    ['danger', '/invoices?attention=dispute_open'],
+    ['danger', '/invoices?attention=outside_return_unrecorded'],
+  ])
+  assert.deepEqual(homeAttentionLines({ disputedTopups: 2, unrecordedReturns: 1 }).map(l => l.text), [
+    '2 top-up payments are disputed',
+    '1 refund or lost dispute is not recorded yet',
+  ])
+  assert.equal(ATTENTION_LISTS.disputedTopups.query, 'attention=dispute_open')
+  assert.equal(ATTENTION_LISTS.unrecordedReturns.query, 'attention=outside_return_unrecorded')
 })

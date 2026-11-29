@@ -59,7 +59,7 @@ type StripeRefundStore interface {
 	ListStripeRefundsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	// StripeRefundsNeedingReviewByInvoices returns, for a page of invoices,
-	// the newest needs_review refund on each: invoice id → row.
+	// the needs_review refund each one's notice shows: invoice id → row.
 	StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error)
 }
 
@@ -410,8 +410,8 @@ func (s *PostgresStore) StripeRefundsNeedingReviewByInvoices(ctx context.Context
 		SELECT DISTINCT ON (invoice_id) `+stripeRefundCols+`
 		FROM invoice_stripe_refunds
 		WHERE invoice_id = ANY($1::text[]) AND outcome = $2
-		ORDER BY invoice_id, refund_created_at DESC, id DESC`,
-		invoiceIDs, string(domain.StripeRefundNeedsReview))
+		ORDER BY invoice_id, (review_reason = $3) DESC, refund_created_at DESC, id DESC`,
+		invoiceIDs, string(domain.StripeRefundNeedsReview), string(domain.StripeRefundReviewCreditNoteNotWritten))
 	if err != nil {
 		return nil, fmt.Errorf("read refunds needing review: %w", err)
 	}

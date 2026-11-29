@@ -1,0 +1,115 @@
+// The "Refund unused credit" dialog on a paid top-up shows only what the
+// server's preview says, and sends relief the preview's own split. Its toast
+// is decided from the credit note relief answers with.
+import { test } from 'vitest'
+import assert from 'node:assert/strict'
+import {
+  KEPT_BACK_LINE,
+  REFUND_UNKNOWN,
+  movesToAll,
+  previewRefusal,
+  refundButtonLabel,
+  refundFailure,
+  refundLine,
+  refundOutcome,
+  reliefRequest,
+  takesAllLine,
+  unusedCreditLine,
+  whereItGoes,
+} from '../src/lib/topupRefund.ts'
+import type { TopupRefundPreview } from '../src/lib/gen/schemas/topupRefundPreview.ts'
+
+// $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
+const preview = (over: Partial<TopupRefundPreview> = {}): TopupRefundPreview => ({
+  currency: 'USD', unused_credit_cents: 6000, refund_cents: 5400, takes_all: false, room_cents: 9000,
+  card_cents: 9000, paid_by_card: true, refund_amount_cents: 5400, out_of_band_amount_cents: 0,
+  already_returned_cents: 0, ...over,
+})
+
+test('the first lines say what the customer can still spend, with usage kept back', () => {
+  assert.equal(unusedCreditLine('Acme Ltd', preview()), 'Acme Ltd can still spend $60.00 of the credit this top-up bought.')
+  assert.equal(KEPT_BACK_LINE, 'Usage so far this period is kept back.')
+})
+
+test('the refund is said at the price paid when it differs from the credit taken back', () => {
+  assert.equal(refundLine(preview(), 'all', 0), 'Refund: $54.00, at the price paid for this credit.')
+  assert.equal(refundLine(preview({ unused_credit_cents: 5400 }), 'all', 0), 'Refund: $54.00')
+  assert.equal(refundLine(preview({ refund_cents: 2700, refund_amount_cents: 2700 }), 'part', 3000), 'Refund: $27.00, at the price paid for this credit.')
+  assert.equal(refundLine(preview({ refund_cents: 3000, refund_amount_cents: 3000 }), 'part', 3000), 'Refund: $30.00')
+  assert.equal(refundButtonLabel(preview()), 'Refund $54.00')
+})
+
+test('where the money goes follows the preview’s split', () => {
+  assert.deepEqual(whereItGoes(preview()), ["To the customer's card: $54.00."])
+  assert.deepEqual(whereItGoes(preview({ card_cents: 4000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })),
+    ['The card can take $40.00 more. Record the other $14.00 as returned another way once you have paid it.'])
+  // After a lost dispute the card takes nothing.
+  assert.deepEqual(whereItGoes(preview({ card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
+    ["The card can't take any more. Record $54.00 as returned another way once you have paid it."])
+  assert.deepEqual(whereItGoes(preview({ paid_by_card: false, card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
+    ['This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records $54.00 as returned another way.'])
+  assert.deepEqual(whereItGoes(preview({ already_returned_cents: 3600 })),
+    ["To the customer's card: $54.00.", 'Already returned on this payment: $36.00.'])
+})
+
+// The server refuses a part that returns the last of the payment ("send
+// retire_all"); the dialog moves to All of it and says why instead.
+test('a part that takes all moves the choice to All of it, never showing the server’s refusal', () => {
+  const lastOfIt = preview({ takes_all: true, refund_cents: 4000, refund_amount_cents: 0, refused: { code: 'validation_error', message: 'This refund returns the last of the payment, so it takes all $60.00 of unused credit; send retire_all.' } })
+  assert.equal(movesToAll(lastOfIt, 'part'), true)
+  assert.equal(previewRefusal(lastOfIt, 'part'), null)
+  assert.equal(movesToAll(preview({ takes_all: true }), 'all'), false)
+  assert.equal(takesAllLine(lastOfIt), 'This refund returns the last of the payment, so it takes all $60.00 of unused credit.')
+})
+
+test('a refusal of the whole refund fills the dialog; a refusal of a part goes under its field', () => {
+  const disputed = preview({ refused: { code: 'payment_disputed', message: "The customer's bank is disputing this payment." } })
+  assert.deepEqual(previewRefusal(disputed, 'all'), { place: 'dialog', message: "The customer's bank is disputing this payment." })
+  const tooMuch = preview({ refused: { code: 'validation_error', message: 'Only $60.00 of the $80.00 of credit asked for is unused.' } })
+  assert.deepEqual(previewRefusal(tooMuch, 'part'), { place: 'field', message: 'Only $60.00 of the $80.00 of credit asked for is unused.' })
+  assert.equal(previewRefusal(preview(), 'all'), null)
+})
+
+test('relief is sent the preview’s own split, with retire_all or retire_cents', () => {
+  const p = preview({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+  assert.deepEqual(reliefRequest('hc_inv_1', 'all', 0, p), {
+    invoice_id: 'hc_inv_1',
+    commit_relief: { retire_all: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
+  })
+  assert.deepEqual(reliefRequest('hc_inv_1', 'part', 3000, p), {
+    invoice_id: 'hc_inv_1',
+    commit_relief: { retire_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
+  })
+})
+
+const note = (over: Record<string, unknown> = {}) => ({
+  credit_note_number: 'CN-0007', currency: 'USD', refund_amount_cents: 5400, out_of_band_amount_cents: 0,
+  refund_status: 'pending', commit_retired_cents: 6000, ...over,
+})
+
+test('the toast says what relief did, read from its credit note', () => {
+  assert.deepEqual(refundOutcome(note()), {
+    tone: 'info', title: 'Refund on its way', description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 is with Stripe.',
+  })
+  assert.deepEqual(refundOutcome(note({ refund_status: 'succeeded' })), {
+    tone: 'success', title: 'Refunded $54.00', description: '$60.00 of credit taken back on CN-0007.',
+  })
+  assert.deepEqual(refundOutcome(note({ refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' })), {
+    tone: 'success', title: 'Refund recorded', description: 'CN-0007 records $54.00 as returned another way and takes back $60.00 of credit.',
+  })
+  // Part to the card, the rest returned another way.
+  assert.equal(refundOutcome(note({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400, refund_status: 'succeeded' })).description,
+    '$60.00 of credit taken back on CN-0007. $14.00 is recorded as returned another way.')
+  assert.deepEqual(refundOutcome(note({ refund_status: 'failed' })), {
+    tone: 'warning', title: 'Card refund failed',
+    description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 failed: retry it, or mark it as returned another way, on the credit note.',
+  })
+})
+
+test('a lost answer reads as a result unknown, and a refusal as the server’s sentence', () => {
+  const lost = Object.assign(new Error('Failed to fetch'), { status: 0, method: 'POST' })
+  assert.deepEqual(refundFailure(lost, false), { unknown: true, settles: false, message: REFUND_UNKNOWN })
+  assert.equal(REFUND_UNKNOWN, "We didn't hear back. Check the credit notes before trying again: the refund may have gone through.")
+  const refused = Object.assign(new Error('This top-up has no unused credit: it is used, expired or already refunded.'), { status: 409, method: 'POST', code: 'invalid_state' })
+  assert.deepEqual(refundFailure(refused, false), { unknown: false, settles: true, message: 'This top-up has no unused credit: it is used, expired or already refunded.' })
+})
