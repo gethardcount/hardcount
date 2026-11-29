@@ -9,28 +9,20 @@ import (
 )
 
 // A written-off (uncollectible) in_advance base invoice is billed but unpaid.
-// A mid-period change treats it exactly as it treats an unpaid one (ADR-050,
-// amendment 2026-10-23):
-//   - a change that would charge more for the period is refused with
-//     unpaid_invoice_blocks_change;
-//   - a cancel, a downgrade or a removed item lowers what it asks for by the
-//     unused time (an adjustment credit note), and voids it when none of the
-//     period was used.
-//
-// Before, the base and funding lookups skipped a written-off invoice. An
-// upgrade then took the "no base invoice yet" branch and charged nothing for
-// the rest of the period, and a cancel gave no relief, so a customer who paid
-// the written-off invoice later paid for time they never had.
+// A cancel treats it exactly as it treats an unpaid one (ADR-050, amendment
+// 2026-10-23): it lowers what the invoice asks for by the unused time (an
+// adjustment credit note), and voids it when none of the period was used. A
+// plan change, which charges nothing until the period's end, is not refused
+// over it.
 //
 // Fixture (lagRig): plan A 3000c (plus add-on C 1000c where named), monthly,
 // in advance, period [Apr 1, May 1). No card, so the first invoice stays
-// unpaid. Every case runs three ways: unpaid (the control the written-off
-// case must match), written off, and paid (the paid control).
+// unpaid. The cancel cases run against an unpaid control as well as the
+// written-off invoice.
 //
-// Mutation seams: put 'uncollectible' back in the base lookup's predicate
-// (the upgrade test) or the funding lookup's (the cancel and removal tests);
+// Mutation seams: put 'uncollectible' back in the funding lookup's predicate;
 // refuse an issue_pending note on an uncollectible invoice at create, or void
-// it as an orphan at issue (the cancel and removal tests).
+// it as an orphan at issue (the cancel tests).
 
 // writeOff marks the invoice uncollectible.
 func (r *lagRig) writeOff(invID string, at time.Time) {
@@ -45,120 +37,21 @@ func (r *lagRig) invoiceMoney(invID string, at time.Time) (status string, due, p
 	return flowStr(inv, "status"), flowInt(inv, "amount_due_cents"), flowInt(inv, "amount_paid_cents")
 }
 
-// TestE2E_WrittenOffBase_UpgradeIsRefusedAsUnpaid: an upgrade to plan B on
-// Apr 16 would charge 1500c for the rest of April. Over an unpaid base it is
-// refused; over a written-off base it must be refused the same way. Over a
-// paid base it goes ahead and writes the 1500c proration invoice.
-func TestE2E_WrittenOffBase_UpgradeIsRefusedAsUnpaid(t *testing.T) {
-	upgrade := func(r *lagRig) (int, []byte) {
-		return r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, reliefCancelAt,
-			map[string]any{"new_plan_id": r.planB, "immediate": true})
+// TestE2E_WrittenOffBase_ScheduledPlanChangeGoesAhead: a plan change
+// scheduled for the period's end over a written-off base goes ahead. Nothing
+// is charged for the rest of April, so nothing is refused, and no invoice is
+// written.
+func TestE2E_WrittenOffBase_ScheduledPlanChangeGoesAhead(t *testing.T) {
+	r := newLagRig(t, "in_advance", false)
+	r.writeOff(r.firstInvoiceID(), lagP0.Add(time.Hour))
+	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, reliefCancelAt,
+		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
+	if s := r.sub(); len(s.Items) != 1 || s.Items[0].PlanID != r.planA || s.Items[0].PendingPlanID != r.planB {
+		t.Errorf("items after the scheduled change = %+v, want plan A now with plan B pending", s.Items)
 	}
-
-	for _, tc := range []struct {
-		name     string
-		writeOff bool
-	}{
-		{"unpaid base: refused", false},
-		{"written-off base: refused the same way", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newLagRig(t, "in_advance", false)
-			invID := r.firstInvoiceID()
-			if tc.writeOff {
-				r.writeOff(invID, lagP0.Add(time.Hour))
-			}
-			code, raw := upgrade(r)
-			wantAPIError(t, code, raw, http.StatusConflict, "unpaid_invoice_blocks_change", "is unpaid")
-			if s := r.sub(); len(s.Items) != 1 || s.Items[0].PlanID != r.planA {
-				t.Errorf("subscription items after the refused upgrade = %+v, want plan A unchanged", s.Items)
-			}
-			for _, i := range r.invoices() {
-				if i.reason == string(domain.BillingReasonSubscriptionUpdate) {
-					t.Errorf("a refused upgrade wrote proration invoice %s (%dc)", i.id, i.subtotal)
-				}
-			}
-		})
-	}
-
-	// The way round the refusal for a plan change (the runbook's): schedule
-	// it for the period's end. Nothing is charged for the rest of April, so
-	// nothing is refused.
-	t.Run("written-off base: a plan change at the period's end goes ahead", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", false)
-		r.writeOff(r.firstInvoiceID(), lagP0.Add(time.Hour))
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, reliefCancelAt,
-			map[string]any{"new_plan_id": r.planB, "immediate": false}, http.StatusOK)
-		if s := r.sub(); len(s.Items) != 1 || s.Items[0].PlanID != r.planA || s.Items[0].PendingPlanID != r.planB {
-			t.Errorf("items after the scheduled change = %+v, want plan A now with plan B pending", s.Items)
-		}
-		for _, i := range r.invoices() {
-			if i.reason == string(domain.BillingReasonSubscriptionUpdate) {
-				t.Errorf("a scheduled change wrote proration invoice %s (%dc)", i.id, i.subtotal)
-			}
-		}
-	})
-
-	t.Run("paid base: the upgrade charges the rest of April", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", false)
-		r.must(http.MethodPost, "/v1/invoices/"+r.firstInvoiceID()+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
-		if code, raw := upgrade(r); code != http.StatusOK {
-			t.Fatalf("upgrade over a paid base: %d %s, want 200", code, raw)
-		}
-		if pro := r.prorationInvoice(); pro.subtotal != 1500 {
-			t.Errorf("proration invoice subtotal = %dc, want 1500c ((6000c - 3000c) x 15/30)", pro.subtotal)
-		}
-	})
-}
-
-// TestE2E_WrittenOffBase_NothingDue_UpgradeGoesAhead: plan A 3000c plus
-// add-on C 1000c, with 3500c of credit, so the first invoice applies 3500c and
-// leaves 500c due. Removing the add-on on Apr 16 credits 500c of unused time,
-// which takes what is due to 0. An unpaid invoice is then paid (nothing is
-// due) and an upgrade to plan B on Apr 17 goes ahead, charging 1400c for the
-// rest of April. A written-off invoice stays written off with nothing due
-// (only a recorded payment settles one, ADR-113), and the upgrade over it must
-// go ahead the same way: nothing is owed on it. It used to be refused with
-// "unpaid (0.00 USD outstanding)".
-//
-// Mutation seam: in handleItemProration, block on a base with nothing due
-// again (drop the amount-due term) → the written-off arm is red.
-func TestE2E_WrittenOffBase_NothingDue_UpgradeGoesAhead(t *testing.T) {
-	upgradeAt := reliefCancelAt.Add(24 * time.Hour) // Apr 17: 14 of 30 days left
-	for _, tc := range []struct {
-		name       string
-		writeOff   bool
-		wantStatus string
-	}{
-		{"unpaid base: paid once nothing is due", false, string(domain.InvoicePaid)},
-		{"written-off base: stays written off with nothing due", true, string(domain.InvoiceUncollectible)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newLagRigGranted(t, "in_advance", true, 3500)
-			invID := r.firstInvoiceID()
-			if _, due, _ := r.invoiceMoney(invID, lagP0.Add(time.Hour)); due != 500 {
-				t.Fatalf("fixture: first invoice has %dc due, want 500c (4000c less 3500c of credit)", due)
-			}
-			if tc.writeOff {
-				r.writeOff(invID, lagP0.Add(time.Hour))
-			}
-			r.removeAddOn(reliefCancelAt)
-			if status, due, _ := r.invoiceMoney(invID, reliefCancelAt.Add(time.Hour)); status != tc.wantStatus || due != 0 {
-				t.Fatalf("after the removal: invoice %s with %dc due, want %s with 0c due", status, due, tc.wantStatus)
-			}
-			if bal := r.creditBalance(); bal != 0 {
-				t.Errorf("credit balance = %dc, want 0c: the 500c note only cleared what was due", bal)
-			}
-
-			code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, upgradeAt,
-				map[string]any{"new_plan_id": r.planB, "immediate": true})
-			if code != http.StatusOK {
-				t.Fatalf("upgrade over a base with nothing due: %d %s, want 200", code, raw)
-			}
-			if pro := r.prorationInvoice(); pro.subtotal != 1400 {
-				t.Errorf("proration invoice subtotal = %dc, want 1400c ((6000c - 3000c) x 14/30)", pro.subtotal)
-			}
-		})
+	if invs := r.invoices(); len(invs) != 1 {
+		r.logInvoices(invs)
+		t.Errorf("%d invoices after the scheduled change, want only the first", len(invs))
 	}
 }
 
@@ -239,39 +132,6 @@ func TestE2E_WrittenOffBase_CancelThenLatePayment(t *testing.T) {
 			r.cancelNow(lagP0.Add(2 * time.Hour))
 			if status, _, _ := r.invoiceMoney(invID, lagP0.Add(3*time.Hour)); status != string(domain.InvoiceVoided) {
 				t.Errorf("invoice %s after a cancel on its first day, want voided: none of the period was used", status)
-			}
-		})
-	}
-}
-
-// TestE2E_WrittenOffBase_RemovedItemLowersWhatIsDue: plan A 3000c plus add-on
-// C 1000c, first invoice 4000c. Removing the add-on on Apr 16 owes 500c of
-// unused time (1000c x 15/30). On an unpaid invoice that is a 500c adjustment
-// that leaves 3500c due; a written-off invoice must get the same.
-func TestE2E_WrittenOffBase_RemovedItemLowersWhatIsDue(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		writeOff   bool
-		wantStatus string
-	}{
-		{"unpaid base", false, string(domain.InvoiceFinalized)},
-		{"written-off base", true, string(domain.InvoiceUncollectible)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newLagRig(t, "in_advance", true)
-			invID := r.firstInvoiceID()
-			if tc.writeOff {
-				r.writeOff(invID, lagP0.Add(time.Hour))
-			}
-			r.removeAddOn(reliefCancelAt)
-			if n, sum := r.creditNotesOn(invID), r.creditNoteTotalOn(invID); n != 1 || sum != 500 {
-				t.Errorf("%d notes summing to %dc on the invoice, want one 500c adjustment", n, sum)
-			}
-			if status, due, _ := r.invoiceMoney(invID, reliefCancelAt.Add(time.Hour)); status != tc.wantStatus || due != 3500 {
-				t.Errorf("after the removal: invoice %s with %dc due, want %s with 3500c due", status, due, tc.wantStatus)
-			}
-			if bal := r.creditBalance(); bal != 0 {
-				t.Errorf("credit balance = %dc, want 0c: nothing was paid, so nothing goes to the balance", bal)
 			}
 		})
 	}

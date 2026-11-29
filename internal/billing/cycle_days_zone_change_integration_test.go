@@ -137,7 +137,8 @@ func (r *zoneChangeRig) cancelCredit(at time.Time) int64 {
 
 // offAnchorQuery is the operator's query in #1709 and the CHANGELOG: the
 // credit notes and proration invoices of the periods whose start is off the
-// subscription's billing day, read in the tenant's current zone.
+// subscription's billing day, read in the tenant's current zone. It finds a
+// proration invoice by its billing_period_start, the instant of its change.
 const offAnchorQuery = `WITH periods AS (
   SELECT ci.id AS invoice_id, ci.subscription_id, ci.billing_period_start AS ps, ci.billing_period_end AS pe
   FROM invoices ci
@@ -158,7 +159,7 @@ funding AS (
   SELECT p.subscription_id, i.id FROM periods p
   JOIN invoices i ON i.subscription_id = p.subscription_id
    AND i.billing_reason = 'subscription_update'
-   AND i.source_plan_changed_at >= p.ps AND i.source_plan_changed_at < p.pe
+   AND i.billing_period_start >= p.ps AND i.billing_period_start < p.pe
 )
 SELECT 'credit_note' AS kind, cn.id, cn.credit_note_number AS number, cn.total_cents AS cents, f.subscription_id
 FROM funding f

@@ -71,37 +71,15 @@ type Biller interface {
 	// returns an error when an Issue call returned one and the note is not
 	// issued: that note has reduced nothing yet.
 	FinishRelief(ctx context.Context, sub domain.Subscription, r domain.Relief) error
-	// ThresholdBilledThroughTx reads, on the caller's tx, the instant a
-	// mid-cycle threshold invoice already billed sub's CURRENT period
-	// through (nil = no threshold fire this period). The atomic plan swap
-	// calls it under the subscription row lock (ADR-115): a reset=false fire
-	// that committed after the swap read the sub passes the period CAS but
-	// may have billed usage past the swap's effective instant; truncating the
-	// period below that window would re-bill it at the next close, so the
-	// swap refuses instead.
-	ThresholdBilledThroughTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (*time.Time, error)
-	// BillOnPlanSwapDraftsTx is the plan-swap twin of the cancel's relief
-	// (PlanCancelBill): the refund for the OLD period's unused prepayment,
-	// written on the swap tx; any error rolls the swap back. sub is the
-	// PRE-swap snapshot. The caller runs FinishRelief after commit.
-	BillOnPlanSwapDraftsTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, at time.Time) (domain.Relief, error)
 	// BillOnCreateTx is the in-tx variant of BillOnCreate: it inserts the day-1
 	// in_advance invoice on the caller's tx (no finalize). ok=false means there
 	// was nothing to bill (no in_advance items / zero subtotal) or an idempotent
 	// skip. Used by create. startAt is the instant the billed period began
 	// (the request's now); the pause is read as it stood then.
 	BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, startAt time.Time) (domain.Invoice, bool, error)
-	// BillOnPlanSwapTx inserts, on the caller's tx, the invoice of an
-	// immediate in_advance cross-interval swap at `at`: after's new-period
-	// base plus the usage of before's period over [its start, at), which the
-	// swap closes (ADR-056, ADR-031 renewal shape). before is the pre-swap
-	// snapshot the swap proved under the row lock. ok=false means nothing to
-	// bill. afterCommit is never nil; the caller runs it only once the tx
-	// commits (it counts usage the invoice left unpriced).
-	BillOnPlanSwapTx(ctx context.Context, tx *sql.Tx, before, after domain.Subscription, at time.Time) (inv domain.Invoice, ok bool, afterCommit func(), err error)
 	// FinalizeOnCreateInvoice runs the post-commit external steps (tax
-	// commit, auto-charge) for an invoice inserted via BillOnCreateTx or
-	// BillOnPlanSwapTx. Called AFTER the tx commits — never inside it. The
+	// commit, auto-charge) for an invoice inserted via BillOnCreateTx or a
+	// cancel's writer. Called AFTER the tx commits — never inside it. The
 	// invoice's audit row and invoice.finalized committed with the insert.
 	FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)
 }
@@ -372,11 +350,11 @@ func (s *Service) rejectMixedItemIntervals(ctx context.Context, tenantID string,
 	return nil
 }
 
-// rejectArchivedPlans refuses plans that are archived, for the writes that
-// put new business on a plan: Create and both add-item paths (ADR-067). An
-// archived plan keeps billing the items already on it (archive is not
-// cancel); it only takes no new ones. The two plan-swap paths keep their own
-// check on the plan they have already read. Callers check s.plans != nil.
+// rejectArchivedPlans refuses plans that are archived, for Create, the write
+// that puts new business on a plan (ADR-067). An archived plan keeps billing
+// the items already on it (archive is not cancel); it only takes no new ones.
+// A plan change keeps its own check on the plan it has already read
+// (checkPlanChange). Callers check s.plans != nil.
 func (s *Service) rejectArchivedPlans(ctx context.Context, tenantID string, planIDs []string) error {
 	for _, pid := range planIDs {
 		plan, err := s.plans.GetPlan(ctx, tenantID, pid)
@@ -390,11 +368,12 @@ func (s *Service) rejectArchivedPlans(ctx context.Context, tenantID string, plan
 	return nil
 }
 
-// guardSwapCurrency assembles the currency-pin inputs for a plan swap: the
-// incoming plan, the sub's OTHER items' plans, and the outgoing plan of the
-// swapped item (raw-cents proration makes a cross-currency swap wrong even
-// on a single-item sub).
-func (s *Service) guardSwapCurrency(ctx context.Context, tenantID string, sub domain.Subscription, subscriptionID, itemID, newPlanID string) error {
+// guardPlanChangeCurrency assembles the currency-pin inputs for a plan
+// change: the incoming plan, the sub's OTHER items' plans, and the outgoing
+// plan of the changed item, which is the currency the subscription bills in
+// until the change applies, so a single-item sub cannot change currency at
+// the boundary either.
+func (s *Service) guardPlanChangeCurrency(ctx context.Context, tenantID string, sub domain.Subscription, subscriptionID, itemID, newPlanID string) error {
 	pin := []string{newPlanID}
 	outgoing := ""
 	for _, it := range sub.Items {
@@ -408,11 +387,11 @@ func (s *Service) guardSwapCurrency(ctx context.Context, tenantID string, sub do
 }
 
 // rejectCurrencyMismatch is the ADR-100 customer currency pin, enforced at
-// every write that binds a plan to a subscription (create, add-item, swap).
+// every write that binds a plan to a subscription (create, plan change).
 // The invoice engine attaches rule-computed cents to ONE currency
 // label without conversion, so every currency source in a customer's billing
 // must agree: the candidate plans among themselves, the outgoing plan on a
-// swap (proration subtracts old cents from new cents raw), the customer's
+// plan change (the subscription's currency until it applies), the customer's
 // billing-profile currency (highest-precedence invoice label, so a mismatch
 // relabels plan prices), and the customer's other non-terminal subs (a
 // customer is billed in one currency; manual invoices take it too, and a
@@ -424,8 +403,7 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 	}
 	target, describe := "", ""
 	if outgoingPlanID != "" {
-		// A read error must not drop the outgoing currency from the pin:
-		// proration subtracts old cents from new cents raw.
+		// A read error must not drop the outgoing currency from the pin.
 		op, err := s.plans.GetPlan(ctx, tenantID, outgoingPlanID)
 		if err != nil {
 			return fmt.Errorf("currency pin: outgoing plan %q: %w", outgoingPlanID, err)
@@ -496,14 +474,13 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 // "application policy"; this is that policy, scoped to the actual money
 // invariant (disjoint-meter subs stay allowed).
 //
-// planIDs is the incoming plan set (all items on Create; the added /
-// swapped-to plan on item mutations). currentSubID is the sub being
-// mutated ("" on Create — it doesn't exist yet) and only steers the error
-// message: a same-sub conflict means "this sub already has an item on that
-// meter". excludeItemID skips the item being plan-swapped so its outgoing
-// plan's meters don't self-conflict ("" for creates and adds). Skipped
-// when PlanReader isn't wired (narrow unit tests) — mirrors every sibling
-// guard.
+// planIDs is the incoming plan set (all items on Create; the new plan on a
+// plan change). currentSubID is the sub being changed ("" on Create — it
+// doesn't exist yet) and only steers the error message: a same-sub conflict
+// means "this sub already has an item on that meter". excludeItemID skips
+// the item whose plan changes so its outgoing plan's meters don't
+// self-conflict ("" for creates). Skipped when PlanReader isn't wired
+// (narrow unit tests) — mirrors every sibling guard.
 func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, currentSubID, excludeItemID string, planIDs []string) error {
 	if s.plans == nil || s.planMeters == nil {
 		return nil
@@ -543,7 +520,7 @@ func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, 
 	c := conflicts[0]
 	if c.SubscriptionID == currentSubID {
 		return errs.InvalidState(fmt.Sprintf(
-			"this subscription already has an item billing meter %s — usage would be invoiced twice; remove or swap the existing item instead",
+			"this subscription already has an item billing meter %s — usage would be invoiced twice; pick a plan that does not bill it",
 			c.MeterID))
 	}
 	return errs.InvalidState(fmt.Sprintf(
@@ -802,409 +779,85 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 
 // ---- Items ----
 
-// AddItemInput adds a new priced line to an existing subscription.
-type AddItemInput struct {
-	PlanID   string `json:"plan_id"`
-	Quantity int64  `json:"quantity,omitempty"`
+// PlanChangeInput schedules a plan change on one item: the item moves to
+// NewPlanID at the end of the current period.
+type PlanChangeInput struct {
+	NewPlanID string `json:"new_plan_id"`
 }
 
-// UpdateItemInput mutates a single item. Exactly one of {Quantity, NewPlanID}
-// may be supplied per call — separating the two keeps the proration branches
-// distinct and avoids having to reason about "changed plan and quantity in
-// one shot" edge cases. Quantity changes settle within the current billing
-// period via the quantity-proration code path (separate from plan-change
-// proration). Plan changes follow Immediate/scheduled semantics mirroring the
-// prior ChangePlan behaviour, now per-item.
-type UpdateItemInput struct {
-	Quantity  *int64 `json:"quantity,omitempty"`
-	NewPlanID string `json:"new_plan_id,omitempty"`
-	Immediate bool   `json:"immediate,omitempty"`
-}
-
-// ItemChangeResult mirrors ChangePlanResult but scoped to a single item. The
-// Proration payload is stamped by the billing layer when the caller requests
-// an immediate plan change; AddItem/RemoveItem/quantity-only edits return
-// nil Proration (their proration goes through separate invoice/credit lines
-// stitched in at next-cycle close).
-type ItemChangeResult struct {
+// ScheduledPlanChange is the plan change SchedulePlanChange wrote: the item,
+// which keeps its plan until the change takes effect and carries the pending
+// one, and EffectiveAt, the end of the period it was scheduled in.
+type ScheduledPlanChange struct {
 	Item        domain.SubscriptionItem `json:"item"`
 	EffectiveAt time.Time               `json:"effective_at"`
-	Proration   *ProrationDetail        `json:"proration,omitempty"`
-	// NewPeriodInvoice is the invoice an immediate swap to a plan with
-	// another billing interval wrote for the new period it starts (#1280),
-	// as the swap wrote it. nil for every other change, and for a swap to a
-	// plan billed in arrears, which bills the new period at its end.
-	NewPeriodInvoice *NewPeriodInvoice `json:"new_period_invoice,omitempty"`
-	// OrchestratedCrossAxis is true when UpdateItemTx ran the immediate
-	// cross-interval swap (applyCrossIntervalPlanSwapTx). The handler must
-	// not run handleItemProration when it is set: the swap already wrote
-	// the refund credit and (for NEW in_advance) the new in_advance
-	// invoice, so a proration on top would emit a second credit against
-	// the same OLD period and over-credit the customer.
-	OrchestratedCrossAxis bool `json:"-"`
-	// crossAxisNewInvoice carries the swap invoice (the new in_advance
-	// period's base plus the old period's usage up to the swap) created
-	// in-tx by the atomic cross-interval swap (applyCrossIntervalPlanSwapTx),
-	// so the handler can run FinalizeOnCreateInvoice (tax commit + auto-charge)
-	// POST-commit. nil when the swap was in_arrears (no day-1 invoice).
-	// Internal — not serialized.
-	crossAxisNewInvoice *domain.Invoice
-	// swapRelief is the OLD period's refund written ON the swap tx by
-	// BillOnPlanSwapDraftsTx; FinalizeCrossIntervalSwap runs its post-commit
-	// legs.
-	swapRelief domain.Relief
-	// swapAfterCommit is BillOnPlanSwapTx's afterCommit, which
-	// FinalizeCrossIntervalSwap runs once the swap tx committed. nil when the
-	// swap billed nothing in-tx (in_arrears).
-	swapAfterCommit func()
-	// pricedFrom is the state the change replaced: the subscription and the
-	// item as UpdateItemTx or RemoveItemTx found them under the subscription
-	// row lock (#1270); for AddItemTx, the subscription only. The handler
-	// prices the proration from it, never from the read it made before the
-	// transaction. Internal — not serialized.
-	pricedFrom itemChangeBase
 }
 
-// NewPeriodInvoice names the invoice a cross-interval swap created for the
-// new period, and its total, so the caller can say what was billed.
-// Status is draft when the swap wrote it as one (collection paused, or tax
-// not calculated yet): its total may still change before it is finalized.
-type NewPeriodInvoice struct {
-	ID               string               `json:"id"`
-	InvoiceNumber    string               `json:"invoice_number"`
-	Status           domain.InvoiceStatus `json:"status"`
-	TotalAmountCents int64                `json:"total_amount_cents"`
-	Currency         string               `json:"currency"`
-}
-
-// itemChangeBase is a subscription and one of its items, read together under
-// the subscription row lock.
-type itemChangeBase struct {
-	sub  domain.Subscription
-	item domain.SubscriptionItem
-}
-
-type ProrationDetail struct {
-	OldPlanID       string  `json:"old_plan_id"`
-	NewPlanID       string  `json:"new_plan_id"`
-	ProrationFactor float64 `json:"proration_factor"`
-	// AmountCents is the money amount of the proration OUTCOME artifact,
-	// gross in every type: the invoice's total including tax ("invoice"),
-	// or the whole credit for unused time ("credit" and "adjustment"). The
-	// pre-tax net delta is derivable from the invoice itself
-	// (subtotal_cents).
-	AmountCents int64 `json:"amount_cents"`
-	// Type is "invoice"; "credit" when some of the credit went to the
-	// balance, or when no invoice had room for any of it (AmountCents 0); or
-	// "adjustment" when none of it went to the balance (ADR-050).
-	Type      string `json:"type"`
-	InvoiceID string `json:"invoice_id,omitempty"`
-	// CreditedToBalanceCents, ReducedOpenInvoicesCents and
-	// HeldOnDraftInvoicesCents split a credit for unused time by where its
-	// money goes (#1280), summed from the shares' parts (domain.CreditShare):
-	// to the customer's balance, off what open invoices still ask for, or
-	// held on draft invoices until they are finalized. They add up to
-	// AmountCents for "credit" and "adjustment", and are 0 for "invoice".
-	// Reporting only.
-	CreditedToBalanceCents   int64 `json:"credited_to_balance_cents"`
-	ReducedOpenInvoicesCents int64 `json:"reduced_open_invoices_cents"`
-	HeldOnDraftInvoicesCents int64 `json:"held_on_draft_invoices_cents"`
-	// TaxProvider / TaxCalculationID are internal (not API surface) — they
-	// route the post-commit Stripe Tax transaction creation up to the atomic
-	// caller, which can only commit after its tx is durable. Empty for
-	// credit-path (downgrade) prorations and manual/none providers.
-	TaxProvider      string `json:"-"`
-	TaxCalculationID string `json:"-"`
-	// Clawback* carry the credit for unused time (a downgrade, quantity
-	// decrease or item removal), issued as tax-reversing adjustment credit
-	// notes AFTER the atomic tx commits: the credit-note service's tax reversal
-	// is an external Stripe call, so it can't ride the DB tx. ClawbackPieces
-	// are the shares domain.AllocateUnusedCredit placed, one per invoice that
-	// charged the item, newest first (ADR-118). Each is CREATED as a draft
-	// IN the caller's tx (createClawbackDraftsTx → ClawbackDraftIDs) so it
-	// commits with the item change, then ISSUED post-commit
-	// (issueClawbackDrafts). Internal — not API surface.
-	ClawbackReason string               `json:"-"`
-	ClawbackMemo   string               `json:"-"`
-	ClawbackPieces []domain.CreditShare `json:"-"`
-	// UncreditedCents is the unused time, in the price's terms, that the
-	// invoices had no room left for. It is not owed; the audit row records it (uncredited_cents).
-	UncreditedCents int64 `json:"-"`
-	// ClawbackDraftIDs are the draft credit notes createClawbackDraftsTx wrote
-	// IN the atomic tx (atomic with the item change). issueClawbackDrafts issues
-	// them post-commit; RetryPendingClawbackIssue re-issues any whose Issue()
-	// failed. Internal.
-	ClawbackDraftIDs []string `json:"-"`
-	// AutoChargeInvoiceID is the freshly-created proration CHARGE invoice to
-	// enroll into the auto-charge sweep on the item change's tx
-	// (enrollAutoChargeTx). The sweep then collects it. Set only on
-	// fresh creation of a positive proration invoice, never on the
-	// dedup-replay path (that invoice may already be paid). Empty for
-	// credit/adjustment paths. Internal.
-	AutoChargeInvoiceID string `json:"-"`
-}
-
-// addItemQuantity checks the request alone and returns the quantity to
-// write.
-func addItemQuantity(input AddItemInput) (int64, error) {
-	if input.PlanID == "" {
-		return 0, errs.Required("plan_id")
-	}
-	qty := input.Quantity
-	if qty == 0 {
-		qty = 1
-	}
-	if qty < 1 {
-		return 0, errs.Invalid("quantity", "must be >= 1")
-	}
-	return qty, nil
-}
-
-// validateAddItem checks an add against sub, the subscription AddItemTx
-// read under the subscription row lock (#1270) and the customer-rules lock.
+// checkPlanChange runs the checks of a plan change before its transaction,
+// on reads outside it, and returns the item they ran on.
 //
-// Its other reads (plans, meter conflicts, currencies) run in their own
-// transactions. That is enough for this subscription's items: every write
-// to them takes the same lock first, so the reads see every change to them
-// that committed before the lock, and none can commit until the caller's
-// transaction ends. It is enough for the customer's other subscriptions
-// too: every customer-scoped writer that can add a meter or a currency for
-// the customer (a create, an add, a plan change, a billing-profile write)
-// holds the customer-rules lock until it commits. Two adds of plans that
-// bill one meter, on one subscription or on two, are therefore checked one
-// after the other. A price write is plan-scoped and takes no customer lock,
-// so a price added to a plan the customer already uses is not ordered with
-// this check (ADR-130 Risks). The unique index on
-// (subscription, plan) is the write-time gate for duplicates. Archiving a
-// plan writes only the plan row, so an archive that commits between this
-// check and the insert orders as "added, then archived": an existing item
-// on an archived plan, which keeps billing (ADR-067).
-func (s *Service) validateAddItem(ctx context.Context, tenantID string, sub domain.Subscription, planID string) error {
-	if sub.Status == domain.SubscriptionCanceled {
-		return errs.InvalidState(fmt.Sprintf("Items can't be added to a %s subscription.", sub.Status))
-	}
-
-	// Skipped when PlanReader isn't wired (narrow unit tests).
-	if s.plans != nil {
-		// An archived plan takes no new business (ADR-067), and an added
-		// item is new business on its plan. Same refusal as Create.
-		if err := s.rejectArchivedPlans(ctx, tenantID, []string{planID}); err != nil {
-			return err
-		}
-		// Mixed-interval guard: new item's plan must match the sub's
-		// existing item intervals. Same rationale as Create — the period
-		// anchor is per-sub, so adding a yearly item to a monthly sub
-		// would have no coherent cycle.
-		if len(sub.Items) > 0 {
-			newPlusExisting := append([]domain.SubscriptionItem{{PlanID: planID}}, sub.Items...)
-			if err := s.rejectMixedItemIntervals(ctx, tenantID, newPlusExisting); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Double-billing guard: the added plan's meters must be disjoint from
-	// every live sub of the customer — including this sub's other items.
-	if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, sub.ID, "", []string{planID}); err != nil {
-		return err
-	}
-	// Currency pin (ADR-100): the added plan + this sub's existing items
-	// must share one currency (and match profile + the customer's other
-	// subs — this sub is excluded from the cross-sub query, so its own
-	// items ride in planIDs).
-	pin := []string{planID}
-	for _, it := range sub.Items {
-		pin = append(pin, it.PlanID)
-	}
-	return s.rejectCurrencyMismatch(ctx, tenantID, sub.CustomerID, sub.ID, pin, "")
-}
-
-// AddItem adds an item in a transaction of its own: AddItemTx's lock,
-// checks and write, for an add the handler does not prorate (the last hours
-// of a period).
-func (s *Service) AddItem(ctx context.Context, tenantID, subscriptionID string, input AddItemInput) (domain.SubscriptionItem, error) {
-	var res ItemChangeResult
-	err := s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		res, err = s.AddItemTx(ctx, tx, tenantID, subscriptionID, input)
-		return err
-	})
-	return res.Item, err
-}
-
-// AddItemTx adds an item on the caller's tx: the handler's atomic
-// add-with-proration tx, so a failed proration rolls the insert back too
-// (ADR-030 atomic-proration follow-through), or AddItem's own.
-//
-// Its first statement locks the subscription row; the checks and the period
-// check run on the state read under that lock (#1270). Two adds of plans
-// that bill one meter are checked one after the other, and an add that
-// waited on a plan swap or a period close sees what it wrote. The result
-// carries that state: the handler prices the add from it, never from its own
-// read before the tx. subscription.item.added is queued on tx, so it commits
-// or rolls back with the add and its proration.
-func (s *Service) AddItemTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, input AddItemInput) (ItemChangeResult, error) {
-	qty, err := addItemQuantity(input)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	sub, err := s.store.LockForItemChangeTx(ctx, tx, tenantID, subscriptionID)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if err := s.validateAddItem(ctx, tenantID, sub, input.PlanID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	now := s.clock.Now(ctx)
-	// As in changeItemUnderLock: the boundary can pass after the handler's
-	// CloseEndedPeriodFirst. An item added to a due period is missing from
-	// the invoice the billing run builds for it. The same condition as
-	// CloseEndedPeriodFirst: a subscription with no items cannot be billed,
-	// so refusing its add would leave its period due for good.
-	if sub.Status == domain.SubscriptionActive && len(sub.Items) > 0 && domain.BillingDueAt(sub, now) {
-		return ItemChangeResult{}, errUnbilledPeriod()
-	}
-	item, err := s.store.AddItemTx(ctx, tx, tenantID, domain.SubscriptionItem{
-		SubscriptionID: subscriptionID,
-		PlanID:         input.PlanID,
-		Quantity:       qty,
-	})
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionItemAdded, item.ID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	return ItemChangeResult{Item: item, EffectiveAt: now, pricedFrom: itemChangeBase{sub: sub}}, nil
-}
-
-// UpdateItemTx changes an item on the caller's tx: the handler's atomic
-// change-with-proration tx, so a failed proration rolls the change back too
-// (ADR-030 atomic-proration follow-through). It is the only writer of the
-// immediate cross-interval swap (applyCrossIntervalPlanSwapTx); UpdateItem
-// refuses it.
-//
-// The checks (checkItemChange) read the item and the subscription before the
-// tx. The write then runs from the state read under the subscription row lock
-// (changeItemUnderLock, or the swap's period CAS plus its item check), and
-// the result carries that state for the handler to price from (#1270).
-func (s *Service) UpdateItemTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, itemID string, input UpdateItemInput) (ItemChangeResult, error) {
-	c, err := s.checkItemChange(ctx, tenantID, subscriptionID, itemID, input)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if c.swapInterval != "" {
-		// Cross-interval, immediate, same-cadence → atomic restructure on
-		// THIS tx. The OLD-period refund + the new invoice's tax-commit and
-		// auto-charge run POST-commit in the handler (external Stripe steps
-		// must never ride the DB tx).
-		res, err := s.applyCrossIntervalPlanSwapTx(ctx, tx, tenantID, subscriptionID, itemID, input.NewPlanID, c.sub, c.swapInterval, c.swapTiming, c.now)
-		if err != nil {
-			return ItemChangeResult{}, err
-		}
-		// The swap proved this snapshot under the row lock: the period by
-		// its CAS, the items by its item check.
-		res.pricedFrom = itemChangeBase{sub: c.sub, item: c.item}
-		return res, nil
-	}
-	return s.changeItemUnderLock(ctx, tx, tenantID, subscriptionID, c.item, input)
-}
-
-// checkedItemChange is what checkItemChange read and decided: the
-// subscription and the item the checks ran on, the change instant, and, for
-// an immediate plan change to a plan with another billing interval, that
-// interval and the bill timing the swap keeps.
-type checkedItemChange struct {
-	sub  domain.Subscription
-	item domain.SubscriptionItem
-	now  time.Time
-	// swapInterval is set only for an immediate cross-interval plan swap.
-	swapInterval domain.BillingInterval
-	swapTiming   domain.BillTiming
-}
-
-// checkItemChange runs the checks UpdateItemTx and UpdateItem both make
-// before their write, on reads outside the change's tx. Exactly one of
-// Quantity and NewPlanID must be set.
-//
-// The plan checks gate a scheduled change too: a pending swap onto an
-// archived plan, a meter another subscription bills, another currency or
-// another bill timing would take effect at the next cycle boundary.
-func (s *Service) checkItemChange(ctx context.Context, tenantID, subscriptionID, itemID string, input UpdateItemInput) (checkedItemChange, error) {
-	if input.Quantity == nil && input.NewPlanID == "" {
-		return checkedItemChange{}, errs.Invalid("body", "one of quantity or new_plan_id is required")
-	}
-	if input.Quantity != nil && input.NewPlanID != "" {
-		return checkedItemChange{}, errs.Invalid("body", "quantity and new_plan_id cannot be set together; issue two requests")
+// The plan checks gate the change before it takes effect at the next cycle
+// boundary: a change onto an archived plan, a meter another subscription
+// bills, another currency or another bill timing is refused now.
+func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID, itemID string, input PlanChangeInput) (domain.SubscriptionItem, error) {
+	if input.NewPlanID == "" {
+		return domain.SubscriptionItem{}, errs.Required("new_plan_id")
 	}
 	sub, err := s.store.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		return checkedItemChange{}, err
+		return domain.SubscriptionItem{}, err
 	}
-	// The item comes from the same read as sub.Items, which the swap's item
-	// check compares under the lock: a change that commits between two reads
-	// cannot slip past it. An item of another subscription is not found here,
-	// so a request cannot change an item through a subscription it did not
-	// name (RLS already keeps other tenants out).
+	// An item of another subscription is not found here, so a request cannot
+	// change an item through a subscription it did not name (RLS already
+	// keeps other tenants out).
 	item, ok := findItem(sub.Items, itemID)
 	if !ok {
-		return checkedItemChange{}, errs.ErrNotFound
+		return domain.SubscriptionItem{}, errs.ErrNotFound
 	}
 	if sub.Status != domain.SubscriptionActive {
-		return checkedItemChange{}, errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
-	}
-	c := checkedItemChange{sub: sub, item: item, now: s.clock.Now(ctx)}
-
-	if input.Quantity != nil {
-		if *input.Quantity < 1 {
-			return checkedItemChange{}, errs.Invalid("quantity", "must be >= 1")
-		}
-		// The "same as current" check runs under the lock, against the
-		// quantity the change is priced from.
-		return c, nil
+		return domain.SubscriptionItem{}, errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
 	}
 
 	if input.NewPlanID == item.PlanID {
-		return checkedItemChange{}, errs.Invalid("new_plan_id", "new plan is the same as current plan")
+		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", "new plan is the same as current plan")
 	}
 	// Skipped when PlanReader isn't wired (narrow unit tests).
 	if s.plans == nil {
-		return c, nil
+		return item, nil
 	}
 	currentPlan, perr := s.plans.GetPlan(ctx, tenantID, item.PlanID)
 	if perr != nil {
-		return checkedItemChange{}, errs.Invalid("items", fmt.Sprintf("plan %q not found", item.PlanID))
+		return domain.SubscriptionItem{}, errs.Invalid("items", fmt.Sprintf("plan %q not found", item.PlanID))
 	}
 	newPlan, perr := s.plans.GetPlan(ctx, tenantID, input.NewPlanID)
 	if perr != nil {
-		return checkedItemChange{}, errs.Invalid("new_plan_id", fmt.Sprintf("plan %q not found", input.NewPlanID))
+		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", fmt.Sprintf("plan %q not found", input.NewPlanID))
 	}
-	// Swapping ONTO an archived plan is new business on a retired price
+	// Moving onto an archived plan is new business on a retired price
 	// (ADR-067) — same guard as subscription.Create. Existing items
 	// already on an archived plan keep billing (archive ≠ cancel).
 	if newPlan.Status == domain.PlanArchived {
-		return checkedItemChange{}, errs.InvalidState(fmt.Sprintf("plan %q is archived — pick an active plan", input.NewPlanID))
+		return domain.SubscriptionItem{}, errs.InvalidState(fmt.Sprintf("plan %q is archived — pick an active plan", input.NewPlanID))
 	}
-	// Double-billing guard: the swapped-to plan's meters must be
-	// disjoint from every live sub of the customer and this sub's
-	// OTHER items. The item being swapped is excluded — its outgoing
-	// plan stops billing when the new one starts.
+	// Double-billing guard: the new plan's meters must be disjoint from
+	// every live sub of the customer and this sub's OTHER items. The
+	// changed item is excluded — its outgoing plan stops billing when the
+	// new one starts.
 	if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, subscriptionID, itemID, []string{input.NewPlanID}); err != nil {
-		return checkedItemChange{}, err
+		return domain.SubscriptionItem{}, err
 	}
-	// Currency pin (ADR-100): a swap may not cross currencies — the
-	// proration path subtracts old-plan cents from new-plan cents as
-	// raw integers, and the sub's other items + profile + other subs
-	// must stay coherent. Outgoing plan resolved via the swapped item.
-	if err := s.guardSwapCurrency(ctx, tenantID, sub, subscriptionID, itemID, input.NewPlanID); err != nil {
-		return checkedItemChange{}, err
+	// Currency pin (ADR-100): a plan change may not change the currency the
+	// subscription bills in, and the sub's other items + profile + other
+	// subs must stay coherent. Outgoing plan resolved via the changed item.
+	if err := s.guardPlanChangeCurrency(ctx, tenantID, sub, subscriptionID, itemID, input.NewPlanID); err != nil {
+		return domain.SubscriptionItem{}, err
 	}
 	// Mixed-interval guard: the engine's hybrid invoice and the per-sub
 	// period anchor assume one interval and one bill timing across items.
-	// Without it, a multi-item swap would re-anchor the whole sub to the
-	// swapped item's new interval and bill the unchanged items over the
-	// wrong period (e.g. a monthly item billed a full base over a yearly
-	// period — an overcharge).
+	// Without it, a plan change on one item of several would re-anchor the
+	// whole sub to that item's new interval and bill the unchanged items
+	// over the wrong period (e.g. a monthly item billed a full base over a
+	// yearly period — an overcharge).
 	hypothetical := make([]domain.SubscriptionItem, 0, len(sub.Items))
 	for _, existing := range sub.Items {
 		if existing.ID == itemID {
@@ -1214,7 +867,7 @@ func (s *Service) checkItemChange(ctx context.Context, tenantID, subscriptionID,
 		}
 	}
 	if err := s.rejectMixedItemIntervals(ctx, tenantID, hypothetical); err != nil {
-		return checkedItemChange{}, err
+		return domain.SubscriptionItem{}, err
 	}
 	// Both legs default to in_arrears for pre-ADR-031 plans, matching the
 	// engine's lenient defaults.
@@ -1226,129 +879,92 @@ func (s *Service) checkItemChange(ctx context.Context, tenantID, subscriptionID,
 	if newTiming == "" {
 		newTiming = domain.BillInArrears
 	}
-	// Cross-cadence (in_advance ↔ in_arrears) plan-swap is unsupported,
-	// immediate or scheduled — no industry peer documents it as an in-place
-	// change (2026-05-21 verification). The operator cancels and starts a
-	// new subscription on the target plan. The multi-item check above cannot
+	// A plan change across bill timings (in_advance ↔ in_arrears) is
+	// unsupported — no industry peer documents it as an in-place change
+	// (2026-05-21 verification). The operator cancels and starts a new
+	// subscription on the target plan. The multi-item check above cannot
 	// catch it on a single-item subscription, so it is checked here.
 	if currentTiming != newTiming {
-		return checkedItemChange{}, errs.Invalid("new_plan_id", fmt.Sprintf(
+		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", fmt.Sprintf(
 			"bill_timing change is not supported on plan-swap (current %s, new %s); cancel the subscription and start a new one with the target plan",
 			currentTiming, newTiming))
 	}
-	currentInterval := currentPlan.BillingInterval
-	if currentInterval == "" {
-		currentInterval = domain.BillingMonthly
-	}
-	newInterval := newPlan.BillingInterval
-	if newInterval == "" {
-		newInterval = domain.BillingMonthly
-	}
-	// An immediate same-cadence cross-interval swap restructures the cycle
-	// (applyCrossIntervalPlanSwapTx). A scheduled one takes effect at the
-	// boundary like any other scheduled change.
-	if input.Immediate && currentInterval != newInterval {
-		c.swapInterval, c.swapTiming = newInterval, newTiming
-	}
-	return c, nil
+	return item, nil
 }
 
-// changeItemUnderLock writes a quantity change, a same-interval immediate
-// plan change or a scheduled plan change from the state read under the
-// subscription row lock (#1270). It is the first statement of the change on
-// the caller's tx: UpdateItemTx's, or UpdateItem's own for a change that
-// prorates nothing. checked is the item the caller ran its checks on, before
-// the tx. It queues the change's event on the same tx:
-// subscription.item.updated for a change to this period,
-// subscription.pending_change.scheduled for a scheduled one.
+// SchedulePlanChange schedules the item's move to input.NewPlanID for the end
+// of the current period, in a transaction of its own. The checks
+// (checkPlanChange) read the item and the subscription before it. The write
+// then runs from the state read under the subscription row lock (#1270), and
+// queues subscription.pending_change.scheduled on the same transaction. The
+// close of the period applies the change (ApplyDuePendingItemPlansAtomic),
+// and a later schedule on the item replaces this one.
 //
-// A change that committed in between is seen here, not overwritten: a
-// quantity change is priced from the quantity and plan the item holds now,
-// and a request that now changes nothing is refused as a no-op. A plan
-// change whose checks ran on another plan (bill timing, interval, meters,
-// currency) is refused with item_changed rather than written unchecked, and
-// its meter check runs again against the other items as they are now.
-func (s *Service) changeItemUnderLock(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, checked domain.SubscriptionItem, input UpdateItemInput) (ItemChangeResult, error) {
-	sub, item, err := s.lockItemForChange(ctx, tx, tenantID, subscriptionID, checked.ID)
+// A change that committed in between is seen under the lock, not
+// overwritten: a plan change whose checks ran on another plan (bill timing,
+// interval, meters, currency) is refused with item_changed rather than
+// written unchecked, and its meter check runs again against the other items
+// as they are now.
+func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscriptionID, itemID string, input PlanChangeInput) (ScheduledPlanChange, error) {
+	checked, err := s.checkPlanChange(ctx, tenantID, subscriptionID, itemID, input)
 	if err != nil {
-		return ItemChangeResult{}, err
+		return ScheduledPlanChange{}, err
 	}
-	if sub.Status != domain.SubscriptionActive {
-		return ItemChangeResult{}, errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
-	}
-	// Read after the lock, so the change is stamped after any change that
-	// committed before it.
-	now := s.clock.Now(ctx)
-	// The handler closed an ended period before its read
-	// (CloseEndedPeriodFirst); the boundary can pass after that.
-	if domain.BillingDueAt(sub, now) {
-		return ItemChangeResult{}, errUnbilledPeriod()
-	}
-	pricedFrom := itemChangeBase{sub: sub, item: item}
-
-	if input.Quantity != nil {
-		if *input.Quantity == item.Quantity {
-			return ItemChangeResult{}, errs.Invalid("quantity", "new quantity is the same as current quantity")
-		}
-		updated, err := s.store.UpdateItemQuantityTx(ctx, tx, tenantID, item.ID, *input.Quantity)
+	var res ScheduledPlanChange
+	err = s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+		sub, item, err := s.lockItemForChange(ctx, tx, tenantID, subscriptionID, checked.ID)
 		if err != nil {
-			return ItemChangeResult{}, err
+			return err
 		}
-		if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionItemUpdated, updated.ID); err != nil {
-			return ItemChangeResult{}, err
+		if sub.Status != domain.SubscriptionActive {
+			return errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
 		}
-		return ItemChangeResult{Item: updated, EffectiveAt: now, pricedFrom: pricedFrom}, nil
-	}
-
-	if input.NewPlanID == item.PlanID {
-		return ItemChangeResult{}, errs.Invalid("new_plan_id", "new plan is the same as current plan")
-	}
-	if item.PlanID != checked.PlanID {
-		return ItemChangeResult{}, errItemChanged()
-	}
-	// The meter check before the lock read the subscription's other items
-	// as they were then. An add, or a plan change on another item, that
-	// committed since may bill a meter the new plan bills; run it again now
-	// that no change to these items can commit. It refuses only a change
-	// that conflicts.
-	if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, subscriptionID, item.ID, []string{input.NewPlanID}); err != nil {
-		return ItemChangeResult{}, err
-	}
-	if !input.Immediate {
-		// Scheduled: the change takes effect when the period found under the
-		// lock ends. It prorates nothing now.
+		// Read after the lock, so the change is stamped after any change that
+		// committed before it.
+		now := s.clock.Now(ctx)
+		// The handler closed an ended period before its read
+		// (CloseEndedPeriodFirst); the boundary can pass after that.
+		if domain.BillingDueAt(sub, now) {
+			return errUnbilledPeriod()
+		}
+		if input.NewPlanID == item.PlanID {
+			return errs.Invalid("new_plan_id", "new plan is the same as current plan")
+		}
+		if item.PlanID != checked.PlanID {
+			return errItemChanged()
+		}
+		// The meter check before the lock read the subscription's other items
+		// as they were then. A plan change scheduled on another item since
+		// may bill a meter the new plan bills; run it again now that no
+		// change to these items can commit. It refuses only a change that
+		// conflicts.
+		if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, subscriptionID, item.ID, []string{input.NewPlanID}); err != nil {
+			return err
+		}
+		// The change takes effect when the period found under the lock ends.
 		effectiveAt := now
 		if sub.CurrentBillingPeriodEnd != nil {
 			effectiveAt = *sub.CurrentBillingPeriodEnd
 		}
 		updated, err := s.store.SetItemPendingPlanTx(ctx, tx, tenantID, item.ID, input.NewPlanID, effectiveAt)
 		if err != nil {
-			return ItemChangeResult{}, err
+			return err
 		}
 		// An intent for the next period, not a change to this one. The
 		// billing run sends subscription.pending_change.applied when it
 		// applies it.
 		if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionPendingChangeScheduled, updated.ID); err != nil {
-			return ItemChangeResult{}, err
+			return err
 		}
-		return ItemChangeResult{Item: updated, EffectiveAt: effectiveAt, pricedFrom: pricedFrom}, nil
-	}
-	updated, err := s.store.ApplyItemPlanImmediatelyTx(ctx, tx, tenantID, item.ID, input.NewPlanID, now)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionItemUpdated, updated.ID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	return ItemChangeResult{Item: updated, EffectiveAt: now, pricedFrom: pricedFrom}, nil
+		res = ScheduledPlanChange{Item: updated, EffectiveAt: effectiveAt}
+		return nil
+	})
+	return res, err
 }
 
 // enqueueItemEventTx queues an item event on the change's tx (ADR-040). It
-// carries the subscription as tx reads it after the change, and item_id
-// naming the item: on a removal the item is no longer in items. A
-// proration the handler writes on the same tx afterwards writes invoices
-// and credit notes, not the subscription, so the event still shows what
-// GET returns after the commit.
+// carries the subscription as tx reads it after the change, so the event
+// shows what GET returns after the commit, and item_id naming the item.
 func (s *Service) enqueueItemEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType, itemID string) error {
 	return s.store.EnqueueEventTx(ctx, tx, tenantID, subscriptionID, eventType, map[string]any{"item_id": itemID})
 }
@@ -1378,9 +994,9 @@ func findItem(items []domain.SubscriptionItem, itemID string) (domain.Subscripti
 	return domain.SubscriptionItem{}, false
 }
 
-// errItemChanged refuses a change whose checks or prices were computed from
-// items that another change replaced before this one took the subscription
-// row lock (#1270).
+// errItemChanged refuses a change whose checks were computed from items that
+// another change replaced before this one took the subscription row lock
+// (#1270).
 func errItemChanged() error {
 	return errs.InvalidState("The subscription's items changed while this request was running. Refresh the page and try again.").WithCode("item_changed")
 }
@@ -1405,12 +1021,10 @@ func sameItems(a, b []domain.SubscriptionItem) bool {
 }
 
 // sameIntervals reports whether two reads of a subscription's billing
-// intervals hold the same rows on item, plan, quantity and start. Every item
-// change that alters what is billed writes a row, so an item added and then
-// removed, or a quantity changed and changed back, between the two reads
-// shows here although sameItems passes. ends_at is left out: a cancel's seal
-// writes it on its own transaction before it compares, and a removal also
-// shows in sameItems.
+// intervals hold the same rows on item, plan, quantity and start. Every write
+// that alters what is billed writes a row, so it shows here even when the
+// live items read the same. ends_at is left out: a cancel's seal writes it on
+// its own transaction before it compares.
 func sameIntervals(a, b []domain.ItemInterval) bool {
 	if len(a) != len(b) {
 		return false
@@ -1434,266 +1048,8 @@ func sameIntervals(a, b []domain.ItemInterval) bool {
 	return true
 }
 
-// UpdateItem changes an item in a transaction of its own, for a change the
-// handler does not prorate: a scheduled plan change, or an immediate change
-// in the last hours of a period. It runs UpdateItemTx's checks
-// (checkItemChange). An immediate change supersedes any pending change on
-// the item; a scheduled one records pending_plan_id and its effective date
-// for the billing engine to apply at the next cycle boundary.
-//
-// It refuses an immediate cross-interval swap (swap_requires_atomic_path):
-// only UpdateItemTx, on the handler's tx, may restructure the cycle, so the
-// swap's refund, plan write, period CAS and new-period invoice commit
-// together (ADR-118).
-func (s *Service) UpdateItem(ctx context.Context, tenantID, subscriptionID, itemID string, input UpdateItemInput) (ItemChangeResult, error) {
-	c, err := s.checkItemChange(ctx, tenantID, subscriptionID, itemID, input)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if c.swapInterval != "" {
-		return ItemChangeResult{}, errs.InvalidState("an immediate cross-interval plan swap must run on the atomic path").WithCode("swap_requires_atomic_path")
-	}
-	return s.changeItemInOwnTx(ctx, tenantID, subscriptionID, c.item, input)
-}
-
-// changeItemInOwnTx runs changeItemUnderLock in a transaction of its own,
-// for a change the handler does not prorate (a scheduled plan change, an
-// immediate change in the last hours of a period): its checks run on the
-// state under the subscription row lock as on the prorating path (#1270).
-func (s *Service) changeItemInOwnTx(ctx context.Context, tenantID, subscriptionID string, checked domain.SubscriptionItem, input UpdateItemInput) (ItemChangeResult, error) {
-	var res ItemChangeResult
-	err := s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		res, err = s.changeItemUnderLock(ctx, tx, tenantID, subscriptionID, checked, input)
-		return err
-	})
-	return res, err
-}
-
-// mapPeriodMoved turns the store's stale-snapshot sentinel into the 409 an
-// item change returns when the subscription's billing period changed between
-// the request's read and its write (ADR-115). Everything else passes through.
-func mapPeriodMoved(err error) error {
-	if errors.Is(err, ErrWatermarkMoved) {
-		return errs.InvalidState("This subscription just moved to a new billing period. Refresh the page and try again.").WithCode("subscription_period_moved")
-	}
-	return err
-}
-
-// applyCrossIntervalPlanSwapTx is the immediate same-cadence cross-interval
-// plan swap — the only restructure-the-cycle plan change Hardcount supports —
-// run on the handler's tx. It runs the
-// cycle-restructuring DB writes — the period CAS (first statement, ADR-115),
-// the refund drafts, the plan swap, and (for in_advance) the swap invoice
-// insert via BillOnPlanSwapTx (the new period's base plus the old period's
-// usage up to now) — on the caller's single tx, so any failure rolls
-// ALL of them back. This is the fix for the
-// silent revenue drop: the watermark can no longer advance past a new in_advance
-// period whose day-1 invoice failed to commit. The OLD-period refund and the new
-// invoice's external steps (tax commit, auto-charge) are deliberately NOT done
-// here — the handler runs them POST-commit, because Stripe calls must never ride
-// a DB tx. A created new invoice is carried back on the result for that
-// post-commit FinalizeOnCreateInvoice. Caller has validated the swap (active
-// sub, plan exists + differs, same-cadence, different interval). Its last
-// write queues subscription.item.updated on the same tx.
-func (s *Service) applyCrossIntervalPlanSwapTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	tenantID, subscriptionID, itemID, newPlanID string,
-	sub domain.Subscription,
-	newInterval domain.BillingInterval,
-	newTiming domain.BillTiming,
-	now time.Time,
-) (ItemChangeResult, error) {
-	// The swap re-anchors the period at `now`. Run on a period that has
-	// already ended unbilled, it would skip that period's close entirely
-	// (in_advance) or stretch it past its end (in_arrears). The handler
-	// closes such a period first (CloseEndedPeriodFirst); this refuses a
-	// boundary that passed after that. The period CAS below proves the row
-	// still equals sub, so the check holds at the write.
-	if domain.BillingDueAt(sub, now) {
-		return ItemChangeResult{}, errUnbilledPeriod()
-	}
-	loc, err := s.tenantLocation(ctx, sub.TenantID)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	// Re-anchor the cycle to `now` for the new cadence (ADR-055) — must NOT keep
-	// the old interval's anchor day.
-	swapAnchorDay := domain.AnchorDayFor(now, sub.BillingTime, newInterval, loc)
-
-	// The period write is the FIRST statement of the swap tx (ADR-115): it
-	// row-locks the subscription and proves the snapshot this request was
-	// planned from — status, period start, watermark — before the refund
-	// drafts, the plan write or the new-period invoice touch anything. A cycle
-	// close, a threshold fire or a sibling swap that committed after the Get
-	// in UpdateItemTx makes it 0 rows → ErrWatermarkMoved → 409 here, and the
-	// handler's deferred rollback has nothing to undo. Holding the row
-	// exclusively from the first statement also removes the share→exclusive
-	// upgrade the old order had (items → intervalTransition FOR SHARE → the
-	// period UPDATE last), which two concurrent swaps on one sub could
-	// deadlock on.
-	expected := SnapshotOf(sub)
-	var newPE time.Time
-	if newTiming == domain.BillInAdvance {
-		newPE = domain.NextBillingPeriodEnd(now, sub.BillingTime, newInterval, loc, swapAnchorDay)
-		// The watermark moves on the SAME tx as the new-period invoice below,
-		// so it can never move without the day-1 invoice existing.
-		if err := s.store.ClosePeriodTx(ctx, tx, tenantID, subscriptionID, expected, now, newPE, newPE, swapAnchorDay); err != nil {
-			return ItemChangeResult{}, mapPeriodMoved(err)
-		}
-	} else if sub.CurrentBillingPeriodStart != nil {
-		// in_arrears: truncate the current period to (oldPS, now); the scheduler
-		// closes the partial period under the OLD plan via segment-aware billing.
-		if err := s.store.ClosePeriodTx(ctx, tx, tenantID, subscriptionID, expected, *sub.CurrentBillingPeriodStart, now, now, swapAnchorDay); err != nil {
-			return ItemChangeResult{}, mapPeriodMoved(err)
-		}
-	}
-
-	// The refund and the new-period invoice below are priced from sub.Items
-	// (#1270). An item change that committed after UpdateItemTx's read did
-	// not move the period, so the CAS above passed. Every item writer takes
-	// this row first, so with the row held, read the items again and refuse
-	// if they are not the ones this swap priced.
-	locked, err := s.store.LockForItemChangeTx(ctx, tx, tenantID, subscriptionID)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if !sameItems(locked.Items, sub.Items) {
-		return ItemChangeResult{}, errItemChanged()
-	}
-	// The swap references the item's current plan and the new one. Take
-	// both now, before the refund drafts lock invoices and number a credit
-	// note: a swap that waited for a plan while holding the tenant's number
-	// row could deadlock with a meter edit and an activation (lockPlansTx).
-	var currentPlanID string
-	if it, ok := findItem(sub.Items, itemID); ok {
-		currentPlanID = it.PlanID
-	}
-	if err := s.store.LockPlansTx(ctx, tx, []string{currentPlanID, newPlanID}); err != nil {
-		return ItemChangeResult{}, err
-	}
-
-	// Fire-vs-swap residual (ADR-115): a threshold fire that
-	// committed after UpdateItemTx read the sub passes the CAS above — it does
-	// not move the period — but may have billed usage through an instant AFTER
-	// `now`. Re-anchoring the period below that window would re-bill
-	// [now, fire end) at the next close, on either cadence. Read the watermark
-	// under the row lock we now hold and refuse; never silently move the
-	// operator's instant.
-	if s.biller != nil && sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
-		billedThrough, err := s.biller.ThresholdBilledThroughTx(ctx, tx, sub)
-		if err != nil {
-			return ItemChangeResult{}, fmt.Errorf("plan-swap threshold watermark: %w", err)
-		}
-		if billedThrough != nil && billedThrough.After(now) {
-			return ItemChangeResult{}, errs.InvalidState("A spend-threshold invoice already billed this subscription past the current time. Schedule the plan change for the next period, or try again later.").WithCode("subscription_period_moved")
-		}
-		// In arrears the swap cuts the period to [start, now), and that
-		// period's invoice takes the key (sub, start, now). A threshold
-		// invoice ending at now (a fire at the swap's instant) holds it, so
-		// the cut period could not be invoiced.
-		// The key is stored to the microsecond, so compare there. The
-		// in_advance swap's invoice starts at now, so it does not clash.
-		if billedThrough != nil && newTiming != domain.BillInAdvance && billedThrough.Equal(now.Truncate(time.Microsecond)) {
-			return ItemChangeResult{}, errs.InvalidState("A spend-threshold invoice for this subscription ends at the current time, so the period cannot end there. Try again later.").WithCode("subscription_period_moved")
-		}
-	}
-
-	// OLD-period refund, on this same tx (deferred Bug B; ADR-118): computed
-	// from the pre-swap `sub` snapshot so the math resolves the OUTGOING plan
-	// rate and the old period's funding invoices, paid or unpaid. Any error
-	// fails the whole swap — never a swapped sub with a silently-lost refund.
-	var swapRelief domain.Relief
-	if s.biller != nil {
-		r, rerr := s.biller.BillOnPlanSwapDraftsTx(ctx, tx, sub, now)
-		if rerr != nil {
-			return ItemChangeResult{}, fmt.Errorf("plan-swap refund: %w", rerr)
-		}
-		swapRelief = r
-	}
-
-	// Apply the plan swap on the tx (stamps item.plan_id + plan_changed_at=now).
-	updated, err := s.store.ApplyItemPlanImmediatelyTx(ctx, tx, tenantID, itemID, newPlanID, now)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-
-	res := ItemChangeResult{
-		Item: updated, EffectiveAt: now, OrchestratedCrossAxis: true,
-		swapRelief: swapRelief,
-	}
-
-	if newTiming == domain.BillInAdvance && s.biller != nil {
-		// Build a prospective sub reflecting the swapped plan + new period:
-		// s.store.Get would NOT observe the uncommitted tx writes, so derive
-		// it in-memory from the pre-swap sub + the swap result.
-		prospective := sub
-		prospective.CurrentBillingPeriodStart = &now
-		prospective.CurrentBillingPeriodEnd = &newPE
-		prospective.NextBillingAt = &newPE
-		prospective.BillingAnchorDay = swapAnchorDay
-		items := make([]domain.SubscriptionItem, len(sub.Items))
-		for i, it := range sub.Items {
-			if it.ID == itemID {
-				items[i] = updated
-			} else {
-				items[i] = it
-			}
-		}
-		prospective.Items = items
-
-		// The jump to [now, newPE) closes [oldPS, now): the swap invoice bills
-		// that window's usage beside the new base. sub is the pre-swap
-		// snapshot the CAS and the item check above proved.
-		inv, ok, afterCommit, err := s.biller.BillOnPlanSwapTx(ctx, tx, sub, prospective, now)
-		if err != nil {
-			return ItemChangeResult{}, fmt.Errorf("plan-swap new in_advance bill: %w", err)
-		}
-		res.swapAfterCommit = afterCommit
-		if ok {
-			invCopy := inv
-			res.crossAxisNewInvoice = &invCopy
-			res.NewPeriodInvoice = &NewPeriodInvoice{
-				ID:               inv.ID,
-				InvoiceNumber:    inv.InvoiceNumber,
-				Status:           inv.Status,
-				TotalAmountCents: inv.TotalAmountCents,
-				Currency:         inv.Currency,
-			}
-		}
-	}
-	// Last: the event shows the new plan and the new period the swap wrote.
-	if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionItemUpdated, itemID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	return res, nil
-}
-
-// FinalizeCrossIntervalSwap runs the POST-commit external steps for an atomic
-// cross-interval swap, called by the handler AFTER the swap tx is durable
-// (Stripe calls must never ride a DB tx):
-//
-//   - OLD-period refund. It was written ON the swap tx by
-//     BillOnPlanSwapDraftsTx (ADR-118); here only its post-commit legs run
-//     (draft Issue; a void's tax reversal), each recovered by its own sweep
-//     if this fails. A void's invoice.voided committed with the swap.
-//   - FinalizeOnCreateInvoice (tax commit + auto-charge) for the swap invoice
-//     committed inside the swap tx, if one was created.
-//   - The swap invoice's afterCommit (counts usage it left unpriced).
-func (s *Service) FinalizeCrossIntervalSwap(ctx context.Context, tenantID string, subBefore domain.Subscription, result ItemChangeResult) {
-	if result.swapAfterCommit != nil {
-		result.swapAfterCommit()
-	}
-	var inv domain.Invoice
-	if result.crossAxisNewInvoice != nil {
-		inv = *result.crossAxisNewInvoice
-	}
-	s.finishReliefThenCollect(ctx, subBefore, result.swapRelief, inv)
-}
-
-// finishReliefThenCollect runs the post-commit legs of a committed cancel or
-// cross-interval swap, in this order (ADR-118, amended 2026-10-19):
+// finishReliefThenCollect runs the post-commit legs of a committed cancel, in
+// this order (ADR-118, amended 2026-10-19):
 //
 //  1. FinishRelief issues the relief's credit notes. A paid share's note puts
 //     its credit on the customer's balance.
@@ -1809,59 +1165,6 @@ func pendingChangeGone(item, after domain.SubscriptionItem) (domain.Subscription
 	return after, nil
 }
 
-// RemoveItem deletes an item. Removing the only remaining item on an active
-// subscription is rejected — a subscription with zero priced lines has no
-// valid billing semantics. Callers wanting to end billing altogether should
-// Cancel the subscription.
-//
-// It runs RemoveItemTx in a transaction of its own, for a removal the
-// handler does not prorate (the last hours of a period, a subscription that
-// is not active), so its checks run under the subscription row lock too:
-// two removals of the two items of a subscription cannot both pass the
-// last-item check (#1270).
-func (s *Service) RemoveItem(ctx context.Context, tenantID, subscriptionID, itemID string) error {
-	return s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		_, err := s.RemoveItemTx(ctx, tx, tenantID, subscriptionID, itemID)
-		return err
-	})
-}
-
-// RemoveItemTx removes an item on the caller's tx: the atomic
-// RemoveItem-with-proration flow's, so a failed proration-credit grant
-// rolls back the item delete too (ADR-030 atomic-proration follow-through,
-// 2026-05-29), or RemoveItem's own.
-//
-// Its first statement locks the subscription row, and the checks run on the
-// state read under that lock (#1270). The result carries that state: Item is
-// the item as it was removed, EffectiveAt the removal instant, and the
-// handler prices the removal credit from them. subscription.item.removed is
-// queued on tx.
-func (s *Service) RemoveItemTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, itemID string) (ItemChangeResult, error) {
-	sub, item, err := s.lockItemForChange(ctx, tx, tenantID, subscriptionID, itemID)
-	if err != nil {
-		return ItemChangeResult{}, err
-	}
-	if sub.Status == domain.SubscriptionCanceled {
-		return ItemChangeResult{}, errs.InvalidState("Items can't be removed from a canceled subscription.")
-	}
-	if len(sub.Items) <= 1 {
-		return ItemChangeResult{}, errs.InvalidState("A subscription needs at least one item. To stop billing, cancel the subscription instead.")
-	}
-	now := s.clock.Now(ctx)
-	// As in changeItemUnderLock: the boundary can pass after the handler's
-	// CloseEndedPeriodFirst.
-	if sub.Status == domain.SubscriptionActive && domain.BillingDueAt(sub, now) {
-		return ItemChangeResult{}, errUnbilledPeriod()
-	}
-	if err := s.store.RemoveItemTx(ctx, tx, tenantID, itemID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionItemRemoved, itemID); err != nil {
-		return ItemChangeResult{}, err
-	}
-	return ItemChangeResult{Item: item, EffectiveAt: now, pricedFrom: itemChangeBase{sub: sub, item: item}}, nil
-}
-
 // cancelActorLabel derives the timeline's "canceled by …" vocabulary
 // (ADR-090 D16). The machinery that decided the cancel names itself via
 // WithCancelOrigin (the dunning adapter stamps "dunning"), and that stamp
@@ -1909,8 +1212,9 @@ func CancelOrigin(ctx context.Context) string {
 // the ended period. A write that lands in that gap would act on the ended
 // period, and the close would then read the result: a cancel scheduled "at
 // period end" would cancel retroactively at the boundary, a pause or resume
-// would decide the ended period's invoice, a plan or quantity change would
-// skip its proration. So every subscription write runs this first, and then
+// would decide the ended period's invoice, a plan change would be scheduled
+// for a boundary that has passed. So every subscription write runs this
+// first, and then
 // acts on the period that is running, as if the billing run had gone first.
 //
 // The close is the billing run's own attempt (DueBiller.BillDue): the period
@@ -1982,12 +1286,10 @@ func errUnbilledPeriod() error {
 // closeEndedPeriods). It returns the row after the close. When the close could
 // not bill (billing failing, waiting or parked), the write is refused with
 // unbilled_period rather than acting on the ended period; retry-billing is the
-// operator's way out. The item handlers call it before their proration
-// snapshot, so the snapshot is the new period's.
+// operator's way out. A plan change calls it before it reads the period it
+// schedules for.
 //
-// A subscription with no items is not refused: its close fails for that very
-// reason (refusalNoItems: "Add an item, then retry billing"), so refusing the
-// add would leave it unbillable for good, and with nothing to bill there is
+// A subscription with no items is not refused: with nothing to bill, there is
 // nothing on the ended period a write could change.
 func (s *Service) CloseEndedPeriodFirst(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.closeEndedPeriodFirstWithin(ctx, tenantID, id, 0)
@@ -2041,8 +1343,8 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 
 // cancelAttempts is how many times a cancel plans its bill. The bill is
 // priced before the cancel's transaction (ADR-139), and something it read can
-// change before that transaction locks the row: a period close, a threshold
-// invoice, an item change. The cancel then wrote nothing, so it plans again
+// change before that transaction locks the row: a period close or a threshold
+// invoice. The cancel then wrote nothing, so it plans again
 // from the new row. A second change answers ErrWatermarkMoved: a subscription
 // two writers keep changing is not this call's to win by looping.
 const cancelAttempts = 2

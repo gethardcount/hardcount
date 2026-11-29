@@ -46,11 +46,10 @@ const (
 	// It is distinct from subscription_cycle, so reporting and the dashboard
 	// can label it as a true-up at cancel, not a normal cycle close.
 	BillingReasonSubscriptionCancel InvoiceBillingReason = "subscription_cancel"
-	// BillingReasonSubscriptionUpdate is the immediate proration invoice cut
-	// by a mid-period subscription change: a plan upgrade, a quantity
-	// increase or an item add. Stripe stamps the same `subscription_update`
-	// reason for all of these. With it, the dashboard can label what
-	// triggered the invoice.
+	// BillingReasonSubscriptionUpdate is the invoice an earlier release cut
+	// when a subscription's items changed in the middle of a period. Nothing
+	// writes it now; the invoices that carry it keep it, and it still marks
+	// them out of the period's one-invoice slot and in its funding set.
 	BillingReasonSubscriptionUpdate InvoiceBillingReason = "subscription_update"
 	BillingReasonManual             InvoiceBillingReason = "manual"
 	BillingReasonThreshold          InvoiceBillingReason = "threshold"
@@ -481,17 +480,6 @@ type Invoice struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 
-	// SourcePlanChangedAt, SourceSubscriptionItemID and SourceChangeType,
-	// when set, mark this invoice as a proration invoice from an immediate
-	// item change (plan change, quantity change, item add, item remove).
-	// With TenantID and SubscriptionID they form the natural key that dedups
-	// retries of proration (migrations 0026 and 0027). The item ID and
-	// change_type tell apart changes of different kinds that happen to share
-	// a wall-clock timestamp.
-	SourcePlanChangedAt      *time.Time     `json:"source_plan_changed_at,omitempty"`
-	SourceSubscriptionItemID string         `json:"source_subscription_item_id,omitempty"`
-	SourceChangeType         ItemChangeType `json:"source_change_type,omitempty"`
-
 	// BillingReason classifies the trigger that produced this invoice. It is
 	// stamped at creation and never changed. Invoices from a threshold
 	// (BillingReasonThreshold) are in the partial unique index on (tenant,
@@ -500,10 +488,10 @@ type Invoice struct {
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
 }
 
-// ItemChangeType classifies per-item proration invoices, so the dedup index
-// tells apart a plan change and a quantity change that happen to share the
-// same (subscription, item, timestamp). The values mirror the CHECK
-// constraint in migration 0027.
+// ItemChangeType names the kind of an item change an earlier release
+// recorded: on a credit ledger entry (CreditEntry.SourceChangeType) and on a
+// proration_failed audit row. The values mirror the CHECK constraint in
+// migration 0027.
 type ItemChangeType string
 
 const (

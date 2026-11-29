@@ -15,8 +15,9 @@ import (
 //
 // A period not cut short ends where its start and the stored anchor say, and
 // is counted on the stored anchor: Feb 28 to Mar 31 on anchor 31 is 31 days.
-// A cross-interval swap cuts the period short and rewrites the stored anchor,
-// so a cut-short period is counted on its start's own day, as before: a
+// An earlier release's cross-interval swap cut the period short and rewrote
+// the stored anchor, so a cut-short period is counted on its start's own
+// day, as before: a
 // calendar period from Jan 1 IST with the anchor rewritten to 15 divides by
 // 31, not 46, and an anniversary one from Jan 15 rewritten to 20 by 31.
 //

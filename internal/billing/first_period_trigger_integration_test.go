@@ -20,21 +20,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestFirstPeriod_TriggerAddRow_BillsFullBase_E2E stages the REAL
-// collision every other integration test masks: the 0029/0129 DB
-// trigger stamps the creation 'add' change row at the raw creation
-// instant, while ADR-012 snaps the first period start BACKWARD to the
-// creation day's midnight — so the row lands strictly INSIDE the
-// (periodStart, periodEnd] billing window. Pre-clamp, cycle close read
-// it as a mid-period add and billed the base "prorated 30/31 days" on
-// a full first period (found live, FLOW I1 invoice NIM-000247).
+// TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E: ADR-012 snaps the first
+// period start BACKWARD to the creation day's midnight, and the create opens
+// the item's billing interval at that period start, not at the raw creation
+// instant. The close then bills a full base for the first period, not
+// "prorated 30/31 days" (found live, FLOW I1 invoice NIM-000247).
 //
-// Unlike TestFullBillingCycle_E2E (which backdates the period to a
-// fixed past date, pushing the wall-clock trigger row out of the
-// window), this test derives the period from the actual creation
-// day's snap — never hardcode dates here (see the time-bomb note in
-// cancel_credit_atomic_integration_test.go).
-func TestFirstPeriod_TriggerAddRow_BillsFullBase_E2E(t *testing.T) {
+// Unlike TestFullBillingCycle_E2E (which backdates the period to a fixed
+// past date, so the creation instant falls outside it), this test derives
+// the period from the actual creation day's snap — never hardcode dates here
+// (see the time-bomb note in cancel_credit_atomic_integration_test.go).
+func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
 
@@ -80,17 +76,14 @@ func TestFirstPeriod_TriggerAddRow_BillsFullBase_E2E(t *testing.T) {
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, anchorDay)
 
-	// GUARD: the trigger's creation 'add' row must be INSIDE the window
-	// — otherwise this test degenerates into the masked shape and stops
-	// exercising the collision. (Only a create in the same second as
-	// UTC midnight could legitimately land ON periodStart and be
-	// excluded by the exclusive-left window.)
-	rows, err := subStore.ListItemChangesInPeriod(ctx, tenantID, sub.ID, periodStart, periodEnd)
+	// The item's interval opens at the period start, though the item was
+	// created later that day.
+	intervals, err := subStore.ListItemIntervals(ctx, tenantID, sub.ID)
 	if err != nil {
-		t.Fatalf("list item changes: %v", err)
+		t.Fatalf("list item intervals: %v", err)
 	}
-	if len(rows) != 1 || rows[0].ChangeType != "add" {
-		t.Fatalf("expected the trigger's creation 'add' row inside the billing window, got %+v", rows)
+	if len(intervals) != 1 || !intervals[0].StartsAt.Equal(periodStart) {
+		t.Fatalf("intervals = %+v, want one opening at the period start %v", intervals, periodStart)
 	}
 
 	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
@@ -120,8 +113,8 @@ func TestFirstPeriod_TriggerAddRow_BillsFullBase_E2E(t *testing.T) {
 		t.Fatalf("expected 1 base line item, got %d", len(items))
 	}
 	li := items[0]
-	// Full $29 — mutation-verifying: reverting the itemBaseSegments
-	// day-grade clamp bills 2806 ("prorated 30/31 days") here.
+	// Full $29: the interval opens at the period start, so the first
+	// period is one whole segment.
 	if li.AmountCents != 2900 {
 		t.Errorf("base fee: got %d, want 2900 (full first period per ADR-012)", li.AmountCents)
 	}

@@ -2,8 +2,8 @@ import type { QueryClient } from '@tanstack/react-query'
 
 // Every query family that renders a customer's credit balance or an
 // invoice's owed/paid state. A mutation that MOVES money — credit
-// grant/adjust, credit-note create/issue/void, dunning resolution,
-// proration credit from a plan/quantity change — must invalidate ALL of
+// grant/adjust, credit-note create/issue/void, dunning resolution, a
+// cancel's credit for unused time — must invalidate ALL of
 // them, not just its own page's list: the balance renders under
 // ['customer-balance', id] on CustomerDetail but ['credits', …] on the
 // Credits page, and neither polls, so a missed family stays stale for

@@ -51,14 +51,14 @@ func storedAnchorCycle(p domain.CyclePeriod) int {
 // close (R2) bills the period it rolls, which ends where NextBillingPeriodEnd
 // says in the tenant's zone now; the others read the stored period, which a
 // zone change can leave as it was opened. The on-create lines (R3) bill a new
-// subscription's first period and the in-advance swap's period from the
-// swap's instant (BillOnPlanSwapTx). Each is opened and billed in one
-// transaction, in the zone in force then, so R3 never reads a period opened
-// in another zone.
+// subscription's first period, opened and billed in one transaction, in the
+// zone in force then, so R3 never reads a period opened in another zone. The
+// "swap" periods are the ones an earlier release's in-advance swap opened at
+// its instant; the other readers still read them.
 var readerSees = map[string][]string{
 	"R1": {"plain", "calendar", "calendar-stub", "calendar-stale", "cut-short", "seam", "zone-changed", "no-anchor", "swap"},
 	"R2": {"plain", "calendar", "calendar-stale", "seam", "no-anchor"},
-	"R3": {"plain", "calendar", "calendar-stub", "swap"},
+	"R3": {"plain", "calendar", "calendar-stub"},
 	"R4": {"plain", "calendar", "calendar-stub", "calendar-stale", "seam", "zone-changed", "no-anchor", "swap"},
 	"R5": {"plain", "calendar", "calendar-stub", "calendar-stale", "seam", "zone-changed", "no-anchor", "swap"},
 }

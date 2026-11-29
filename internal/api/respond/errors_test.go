@@ -130,8 +130,8 @@ func TestFromError_ClientGoneLogsAtWarn(t *testing.T) {
 		{"route timeout", timedOut, fmt.Errorf("list invoices: %w", context.DeadlineExceeded), "unhandled error", "ERROR"},
 		{"provider call, client went away", gone, &safeCause{context.Canceled}, "safe-message error returned", "WARN"},
 		{"provider call, request still live", context.Background(), &safeCause{context.Canceled}, "safe-message error returned", "ERROR"},
-		{"unavailable refusal, client went away", gone, errs.Unavailable("proration_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "WARN"},
-		{"unavailable refusal, request still live", context.Background(), errs.Unavailable("proration_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "ERROR"},
+		{"unavailable refusal, client went away", gone, errs.Unavailable("settings_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "WARN"},
+		{"unavailable refusal, request still live", context.Background(), errs.Unavailable("settings_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "ERROR"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestFromError_WrappedNotFoundAnswersItsOwnMessage(t *testing.T) {
 // and message, and never its cause. A not-found in the cause does not turn it
 // into a 404. The cause goes to the log at ERROR.
 func TestFromError_UnavailableAnswers503WithRetryAfterAndItsOwnMessage(t *testing.T) {
-	const message = "could not read this period's invoice — please retry"
+	const message = "could not read the account's time zone — please retry"
 	causes := map[string]error{
 		"database error":     fmt.Errorf("connection reset by peer"),
 		"not-found in cause": fmt.Errorf("connection reset by peer: %w", errs.ErrNotFound),
@@ -221,8 +221,8 @@ func TestFromError_UnavailableAnswers503WithRetryAfterAndItsOwnMessage(t *testin
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest("POST", "/", nil)
 
-			err := fmt.Errorf("proration in atomic addItem tx: %w",
-				errs.Unavailable("proration_unavailable", message, cause))
+			err := fmt.Errorf("finalize invoice: %w",
+				errs.Unavailable("settings_unavailable", message, cause))
 			FromError(rec, req, err, "subscription")
 
 			if rec.Code != http.StatusServiceUnavailable {
@@ -232,8 +232,8 @@ func TestFromError_UnavailableAnswers503WithRetryAfterAndItsOwnMessage(t *testin
 				t.Errorf("Retry-After: got %q, want 1", got)
 			}
 			body := decodeError(t, rec)
-			if body.Type != "api_error" || body.Code != "proration_unavailable" || body.Message != message {
-				t.Errorf("body: got %+v, want api_error proration_unavailable %q", body, message)
+			if body.Type != "api_error" || body.Code != "settings_unavailable" || body.Message != message {
+				t.Errorf("body: got %+v, want api_error settings_unavailable %q", body, message)
 			}
 			if !strings.Contains(buf.String(), "connection reset by peer") || !strings.Contains(buf.String(), `"level":"ERROR"`) {
 				t.Errorf("want the cause logged at ERROR, got %s", buf.String())

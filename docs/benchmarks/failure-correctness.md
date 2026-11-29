@@ -38,8 +38,9 @@ CREATE UNIQUE INDEX idx_invoices_billing_idempotency
 The `WHERE` clause scopes the rule to non-voided, regular billing-cycle
 invoices. Since migration 00215 the index is
 `idx_invoices_billing_period_dedup`, and its `WHERE` clause also leaves out
-manual invoices (`billing_reason = 'manual'`). The runs below used the index
-above. So a second live cycle invoice for a period that already has one
+manual invoices (`billing_reason = 'manual'`). Since migration 00254 it leaves
+out plan-change invoices by `billing_reason = 'subscription_update'`, because
+`source_plan_changed_at` is gone. The runs below used the index above. So a second live cycle invoice for a period that already has one
 cannot be committed. The rule is "cannot be", not "is unlikely to be", and that
 difference is the whole result.
 

@@ -3,7 +3,6 @@ package billing_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -269,12 +268,12 @@ func TestCancel_TaxCallHoldsNoNumberRowOrCreditNoteLock(t *testing.T) {
 
 // A relief that voids an unused invoice V, against an operator credit note on
 // V at the same moment. The relief locks V's row FOR UPDATE and then takes the
-// number row: for the cancel's final invoice, or the swap's new invoice. The
-// credit note takes V's row before the number row, so the void waits for it.
+// number row for the cancel's final invoice. The credit note takes V's row
+// before the number row, so the void waits for it.
 //
 // Mutation: drop the FOR KEY SHARE read from creditnote's
 // createUnderInvoiceLockInTx → the note waits for V's row at its insert while
-// holding the number row, and both cases abort one writer with 40P01.
+// holding the number row, and Postgres aborts one writer with 40P01.
 func TestReliefVoid_ConcurrentCreditNoteOnTheVoidedInvoice_BothCommit(t *testing.T) {
 	// run holds the number row, starts the credit note on voidID, waits for it
 	// to wait, starts change, waits for both, and releases the gate.
@@ -318,26 +317,5 @@ func TestReliefVoid_ConcurrentCreditNoteOnTheVoidedInvoice_BothCommit(t *testing
 		if final := r.finalInvoice(t); final.TotalAmountCents != usageCents {
 			t.Errorf("final invoice total = %dc, want %dc", final.TotalAmountCents, usageCents)
 		}
-	})
-
-	t.Run("same-day cross-interval plan swap", func(t *testing.T) {
-		r := newPrebillVoidRig(t, "P1-08 relief void vs credit note: swap", waitingPolicy())
-		run(t, r.ctx, r.db, r.cn, r.tenantID, r.day1.ID, func() error {
-			tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-			if err != nil {
-				return err
-			}
-			defer postgres.Rollback(tx)
-			res, err := r.subSvc.UpdateItemTx(r.ctx, tx, r.tenantID, r.sub.ID, r.sub.Items[0].ID, subscription.UpdateItemInput{
-				NewPlanID: r.yearly.ID, Immediate: true,
-			})
-			if err != nil {
-				return err
-			}
-			if !res.OrchestratedCrossAxis {
-				return errors.New("the monthly-to-yearly swap did not take the atomic cross-interval path")
-			}
-			return tx.Commit()
-		})
 	})
 }

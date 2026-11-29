@@ -1,7 +1,7 @@
 # ADR-101: Billing intervals — write-time item lifetimes replace read-time log interpretation
 
 Date: 2026-07-27
-Status: Accepted (owner decision; phased — see Rollout)
+Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29)
 
 ## Summary
 
@@ -208,3 +208,16 @@ live item with no interval still fails its subscription's billing loudly.
   row excluded by the exclusive-left window; stale from_plan_id).
   Phase 2 parity cannot adjudicate it (both sides wrong differently);
   the interval writer's splice semantics fix it at cutover.
+
+## Amendment 2026-11-29: the item-change writers are removed
+
+A subscription's items are set when it is created, and a plan changes only
+at the period's end. So the writers of an added item, a quantity change, an
+immediate plan change and a removed item are removed with their routes, and
+so is the retroactive splice of a later quantity change. Three writers
+remain: a create opens one interval per item, the period close's apply of a
+scheduled plan change ends the item's interval at the boundary and opens its
+successor, and a cancel seals them all. The readers do not change: a period
+open at the upgrade can hold intervals a mid-period change wrote, and its
+close bills each segment as before. Migration `00254` drops the
+`subscription_item_changes` log with its trigger and function.

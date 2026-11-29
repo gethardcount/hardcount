@@ -55,13 +55,14 @@ func previewParityScenarios() []previewParityScenario {
 	day := func(n int) time.Time { return parityPS.AddDate(0, 0, n) }
 	var out []previewParityScenario
 	// Every cycle-close shape of the ADR-101 corpus (mid-period add,
-	// quantity change, plan swap, removal, scheduled swap, same-instant
-	// add+swap) — the cancel shape bills through BillOnCancel, not a close.
+	// quantity change, plan change, removal, scheduled plan change,
+	// same-instant add and plan change) — the cancel shape bills through
+	// BillOnCancel, not a close.
 	totals := map[string]int64{
 		"full-period": 6200, "creation-day-clamp": 2900, "mid-period-add": 3100 + 4200,
-		"quantity-change": 800 + 11500, "plan-swap-immediate": 1200 + 5700,
-		"scheduled-swap-at-boundary": 3100, "remove-mid-period": 3100 + 3000,
-		"same-instant-add-and-swap": 3100 + 7500,
+		"quantity-change": 800 + 11500, "plan-change-mid-period": 1200 + 5700,
+		"scheduled-plan-change-at-boundary": 3100, "remove-mid-period": 3100 + 3000,
+		"same-instant-add-and-plan-change": 3100 + 7500,
 	}
 	for _, sc := range intervalCorpus() {
 		if sc.cancelDay > 0 {
@@ -99,8 +100,9 @@ func previewParityScenarios() []previewParityScenario {
 			},
 		},
 		previewParityScenario{
-			// A metered item added on day 10: usage before the add belongs
-			// to no plan on this sub and is not billed; usage after is.
+			// A metered item an earlier release added on day 10: usage
+			// before the add belongs to no plan on this sub and is not
+			// billed; usage after is.
 			name:      "mid-period-add-with-usage",
 			wantTotal: 3100 + 4200 + 7*10,
 			build: func(t *testing.T, f *parityFixture) domain.Subscription {
@@ -117,9 +119,7 @@ func previewParityScenarios() []previewParityScenario {
 					BaseAmountCents: 6200, Status: domain.PlanActive,
 				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(10)}})
 				sub := f.activeSub(t, "sub-mu", parityPS, domain.SubscriptionItem{PlanID: pA.ID, Quantity: 1})
-				if _, err := f.subs.AddItem(clock.WithEffectiveNow(f.ctx, day(10)), f.tenantID, domain.SubscriptionItem{SubscriptionID: sub.ID, PlanID: pB.ID, Quantity: 1}); err != nil {
-					t.Fatalf("add item: %v", err)
-				}
+				testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, 1, day(10))
 				us := usage.NewPostgresStore(f.db)
 				for _, ev := range []struct {
 					at  time.Time

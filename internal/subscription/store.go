@@ -93,10 +93,9 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 
 // ErrWatermarkMoved: the row's period or status no longer matches the
 // caller's PeriodSnapshot — another closer (a cycle close, a threshold fire,
-// a plan swap, a cancel) committed first. Everything derived from that
-// snapshot is stale; the caller wrote nothing, rolls back and re-reads.
-// A backward move is legal (a swap truncates a period); a STALE
-// move is not — the snapshot, not monotonicity, is the guard (ADR-115).
+// a cancel) committed first. Everything derived from that snapshot is stale;
+// the caller wrote nothing, rolls back and re-reads. The snapshot, not
+// monotonicity, is the guard (ADR-115).
 var ErrWatermarkMoved = errors.New("subscription: billing period moved under the caller's snapshot")
 
 // BillingFailureWrite is one counted billing failure for
@@ -124,7 +123,7 @@ type Store interface {
 	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
 
 	// CustomerSubPlanCurrencies backs the ADR-100 customer currency pin:
-	// distinct plan currencies (incl. pending swaps) across the customer's
+	// distinct plan currencies (incl. pending plan changes) across the customer's
 	// non-terminal subs, excluding excludeSubID ("" = none).
 	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error)
 	// CreateWithBill writes the subscription + items AND runs billFn (the day-1
@@ -148,12 +147,12 @@ type Store interface {
 
 	// ClosePeriodTx is THE period writer (ADR-115): one UPDATE that row-locks
 	// the subscription and proves `expected` (status, period start, watermark)
-	// in the same statement, then re-stamps the period boundaries,
-	// next_billing_at and the billing anchor day. Every closer — cycle close,
-	// threshold fire (verify-only), plan swap — runs it as the FIRST
-	// statement of its tx, so nothing derived from a stale snapshot can commit.
+	// in the same statement, then re-stamps the period boundaries and
+	// next_billing_at. Every closer — cycle close, threshold fire
+	// (verify-only) — runs it as the FIRST statement of its tx, so nothing
+	// derived from a stale snapshot can commit.
 	// 0 rows → ErrWatermarkMoved (ErrNotFound if the row is gone).
-	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time, anchorDay int) error
+	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
 	// CancelAtomicWithBill cancels the subscription at `at` AND runs billFn
 	// (the final-on-cancel invoice and the relief, planned before this call)
@@ -257,10 +256,10 @@ type Store interface {
 	//
 	// Every write to subscription_items locks the subscription row first
 	// (#1270), so item writers wait for each other and for the period
-	// closers. A service item change takes the customer-rules lock next
+	// closers. A plan change takes the customer-rules lock next
 	// (LockForItemChangeTx). A write that references more than one plan
-	// takes them after that, in ascending id, before any other row
-	// (LockPlansTx, D08 §4.21).
+	// takes them after that, in ascending id, before any other row (D08
+	// §4.21).
 
 	// LockForItemChangeTx locks the subscription row on the caller's tx, then
 	// takes the customer-rules lock (postgres.LockCustomerRulesTx), and
@@ -269,48 +268,19 @@ type Store interface {
 	// change that committed before the lock was granted is in what this
 	// returns, and a change that starts later waits for the caller's tx to
 	// end. The customer-rules lock does the same for the customer's other
-	// subscriptions and its billing profile, so the add and plan-change
-	// checks after it are complete. Quantity changes and removals check no
-	// customer rule; they take the lock only because they share this
-	// function, and so wait for (and make wait) the customer's other
-	// subscription writes. Item changes price their proration from what
-	// this returns. ErrNotFound when the row is gone.
+	// subscriptions and its billing profile, so the plan-change checks after
+	// it are complete. ErrNotFound when the row is gone.
 	LockForItemChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
 
-	// LockPlansTx takes the plans FOR KEY SHARE on the caller's tx, in
-	// ascending id, in one statement (D08 §4.21). A writer that does other
-	// writes before its plan write, such as the cross-interval swap's refund
-	// drafts, calls it right after the subscription row lock.
-	LockPlansTx(ctx context.Context, tx *sql.Tx, planIDs []string) error
-
 	// WithTenantTx runs fn in one tenant-scoped transaction: commit when fn
-	// returns nil, rollback otherwise. An item change that prorates nothing
-	// runs its *Tx path here, so it takes the lock and runs its checks under
-	// it like one that does.
+	// returns nil, rollback otherwise. A plan change runs here, so it takes
+	// the lock and runs its checks under it.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 
 	// GetItem returns a single item by ID, scoped to its parent subscription
 	// (callers verify the item belongs to the expected subscription before
-	// mutating it).
+	// changing it).
 	GetItem(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error)
-
-	// AddItemTx appends a new item to a subscription on the caller's tx, so
-	// the caller composes the item insert with downstream proration writes
-	// and a failure on either side rolls back both (ADR-030 atomic-proration
-	// follow-through). UNIQUE (subscription_id, plan_id) prevents a second
-	// item with the same plan; the constraint violation surfaces as
-	// errs.ErrAlreadyExists.
-	AddItemTx(ctx context.Context, tx *sql.Tx, tenantID string, item domain.SubscriptionItem) (domain.SubscriptionItem, error)
-
-	// UpdateItemQuantityTx changes only the quantity, on the caller's tx;
-	// plan and pending-change fields are left untouched. Returns the
-	// updated item.
-	UpdateItemQuantityTx(ctx context.Context, tx *sql.Tx, tenantID, itemID string, quantity int64) (domain.SubscriptionItem, error)
-
-	// ApplyItemPlanImmediatelyTx swaps plan_id on the item and stamps
-	// plan_changed_at, on the caller's tx. It clears any pending change,
-	// which the caller just superseded.
-	ApplyItemPlanImmediatelyTx(ctx context.Context, tx *sql.Tx, tenantID, itemID, newPlanID string, changedAt time.Time) (domain.SubscriptionItem, error)
 
 	// SetItemPendingPlanTx schedules a plan change on an item, on the
 	// caller's tx.
@@ -322,24 +292,19 @@ type Store interface {
 	// returns ErrNoPendingChange and is not written.
 	ClearItemPendingPlan(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error)
 
-	// RemoveItemTx deletes a single item on the caller's tx. The service
-	// layer refuses to remove a subscription's last item: one with no
-	// priced lines is not a valid state.
-	RemoveItemTx(ctx context.Context, tx *sql.Tx, tenantID, itemID string) error
-
 	// EnqueueEventTx queues eventType for the subscription on the caller's
 	// tx, carrying the subscription with its items as tx reads it, and extra
-	// beside it (ADR-040, ADR-131). The item changes call it after their
-	// last write to the subscription, so the event commits or rolls back
-	// with the change. An error fails the change.
+	// beside it (ADR-040, ADR-131). A plan change calls it after its last
+	// write to the subscription, so the event commits or rolls back with the
+	// change. An error fails the change.
 	EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error
 
 	// FindMeterConflicts returns, for each candidate meter, the live
 	// (active) subscriptions of the customer whose
 	// items' plans already bill that meter — including scheduled
-	// pending_plan_id swaps, which will start billing at the next cycle
-	// boundary. excludeItemID skips one item (the item being plan-swapped;
-	// "" for creates and adds). Backs the double-billing guard: usage
+	// pending_plan_id changes, which will start billing at the next cycle
+	// boundary. excludeItemID skips one item (the item whose plan changes;
+	// "" for creates). Backs the double-billing guard: usage
 	// aggregation is customer+meter scoped with no subscription filter,
 	// so two live subs sharing a meter would each invoice the same usage.
 	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeItemID string, meterIDs []string) ([]MeterConflict, error)

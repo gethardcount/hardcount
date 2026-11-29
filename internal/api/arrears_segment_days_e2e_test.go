@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // #1274: an in-arrears base fee is split into one line per quantity segment.
@@ -25,6 +25,9 @@ import (
 // Apr 24 00:00 (day 23) after the same two changes, the segments are 11, 10
 // and 2 days: 1100c + 2000c + 600c = 3700c. Rounding each segment gave 11, 11
 // and 2 days of a 23-day window, 3900c.
+//
+// The two quantity changes are the rows a release before migration 00254
+// left: it changed an item's quantity in the middle of a period.
 //
 // Real server over HTTP, real Postgres.
 func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
@@ -80,8 +83,8 @@ func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
 		}
 	}
 	changeQuantities := func(r *lagRig) {
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, first, map[string]any{"quantity": 2}, http.StatusOK)
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, second, map[string]any{"quantity": 3}, http.StatusOK)
+		testutil.EarlierReleaseItemChange(t, uwCtx(first), r.db, r.tenantID, r.itemA, first, r.planA, 2, "quantity")
+		testutil.EarlierReleaseItemChange(t, uwCtx(second), r.db, r.tenantID, r.itemA, second, r.planA, 3, "quantity")
 	}
 
 	t.Run("cycle close", func(t *testing.T) {

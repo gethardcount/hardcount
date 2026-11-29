@@ -17,39 +17,24 @@ func TestAllocateUnusedCredit(t *testing.T) {
 	base.BillingReason = BillingReasonSubscriptionCreate
 	up := paid("up", 1500, day(16))
 	up.BillingReason = BillingReasonSubscriptionUpdate
-	up.SourceSubscriptionItemID = "item_a"
-	addB := paid("add_b", 2000, day(16))
-	addB.BillingReason = BillingReasonSubscriptionUpdate
-	addB.SourceSubscriptionItemID = "item_b"
 
 	cases := []struct {
 		name         string
 		sources      []Invoice
 		credited     map[string]int64
-		itemID       string
 		net          int64
 		want         []CreditShare
 		wantUnplaced int64
 	}{
 		{
 			name:    "newest charging invoice first, the rest spills to the base",
-			sources: []Invoice{base, up}, itemID: "item_a", net: 1667,
+			sources: []Invoice{base, up}, net: 1667,
 			want: []CreditShare{{"up", 1500, true, 1500, 0, 0}, {"base", 167, true, 167, 0, 0}},
 		},
 		{
 			name:    "fits in the newest: the base is untouched",
-			sources: []Invoice{base, up}, itemID: "item_a", net: 1000,
+			sources: []Invoice{base, up}, net: 1000,
 			want: []CreditShare{{"up", 1000, true, 1000, 0, 0}},
-		},
-		{
-			name:    "another item's invoice is not a candidate",
-			sources: []Invoice{base, addB}, itemID: "item_a", net: 667,
-			want: []CreditShare{{"base", 667, true, 667, 0, 0}},
-		},
-		{
-			name:    "a whole-subscription credit takes every invoice, newest first",
-			sources: []Invoice{base, addB}, itemID: "", net: 2667,
-			want: []CreditShare{{"add_b", 2000, true, 2000, 0, 0}, {"base", 667, true, 667, 0, 0}},
 		},
 		{
 			name: "same instant: the subscription_update invoice goes first",
@@ -57,19 +42,19 @@ func TestAllocateUnusedCredit(t *testing.T) {
 				u := up
 				u.CreatedAt = day(1)
 				return u
-			}()}, itemID: "item_a", net: 1000,
+			}()}, net: 1000,
 			want: []CreditShare{{"up", 1000, true, 1000, 0, 0}},
 		},
 		{
 			name: "same instant and reason: the later row goes first",
 			sources: []Invoice{func() Invoice { u := up; u.ID = "up1"; return u }(),
 				func() Invoice { u := up; u.ID = "up2"; return u }()},
-			itemID: "item_a", net: 100,
+			net:  100,
 			want: []CreditShare{{"up2", 100, true, 100, 0, 0}},
 		},
 		{
 			name:    "paid room is total minus credited",
-			sources: []Invoice{base, up}, credited: map[string]int64{"up": 1200}, itemID: "item_a", net: 1667,
+			sources: []Invoice{base, up}, credited: map[string]int64{"up": 1200}, net: 1667,
 			want: []CreditShare{{"up", 300, true, 300, 0, 0}, {"base", 1367, true, 1367, 0, 0}},
 		},
 		{
@@ -87,7 +72,7 @@ func TestAllocateUnusedCredit(t *testing.T) {
 				u := up
 				u.PaymentStatus, u.AmountDueCents, u.CreditsAppliedCents = PaymentPending, 500, 400
 				return u
-			}()}, itemID: "item_a", net: 1667,
+			}()}, net: 1667,
 			want: []CreditShare{{"up", 900, false, 400, 500, 0}, {"base", 767, true, 767, 0, 0}},
 		},
 		{
@@ -121,12 +106,12 @@ func TestAllocateUnusedCredit(t *testing.T) {
 				u := up
 				u.PaymentStatus, u.AmountDueCents = PaymentFailed, 1500
 				return u
-			}()}, credited: map[string]int64{"up": 467}, itemID: "item_a", net: 1733,
+			}()}, credited: map[string]int64{"up": 467}, net: 1733,
 			want: []CreditShare{{"up", 1033, false, 0, 1033, 0}, {"base", 700, true, 700, 0, 0}},
 		},
 		{
 			name:    "an invoice with no room is skipped",
-			sources: []Invoice{base, up}, credited: map[string]int64{"up": 1500}, itemID: "item_a", net: 1667,
+			sources: []Invoice{base, up}, credited: map[string]int64{"up": 1500}, net: 1667,
 			want: []CreditShare{{"base", 1667, true, 1667, 0, 0}},
 		},
 		{
@@ -156,7 +141,7 @@ func TestAllocateUnusedCredit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, unplaced := AllocateUnusedCredit(tc.sources, tc.credited, tc.itemID, tc.net)
+			got, unplaced := AllocateUnusedCredit(tc.sources, tc.credited, tc.net)
 			if !reflect.DeepEqual(got, tc.want) || unplaced != tc.wantUnplaced {
 				t.Errorf("got %+v unplaced %d, want %+v unplaced %d", got, unplaced, tc.want, tc.wantUnplaced)
 			}

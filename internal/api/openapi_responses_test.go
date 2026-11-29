@@ -93,7 +93,7 @@ var responseTypes = map[string][]any{
 	"StripeConnection":             {domain.StripeProviderCredentials{}},
 	"Subscription":                 {domain.Subscription{}},
 	"SubscriptionItem":             {domain.SubscriptionItem{}},
-	"SubscriptionItemChangeResult": {subscription.ItemChangeResult{}},
+	"SubscriptionItemChangeResult": {subscription.ScheduledPlanChange{}},
 	"SubscriptionTimelineEvent":    {subscription.TimelineEvent{}},
 	"Tenant":                       {domain.Tenant{}},
 	"TenantSettings":               {tenant.SettingsResponse{}},

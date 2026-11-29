@@ -71,9 +71,7 @@ export interface Subscription {
      * day to the next 1st. `anniversary`: each period starts on the
      * same day of the month as the first one (the last day of a
      * shorter month). A plan billed yearly always bills a year from
-     * that first day, whatever this says. An immediate change to a
-     * plan with another billing interval starts a new first period at
-     * the change.
+     * that first day, whatever this says.
      */
   billing_time: SubscriptionBillingTime;
   /**
@@ -99,11 +97,9 @@ export interface Subscription {
   pause_collection?: SubscriptionPauseCollection;
   billing_thresholds?: SubscriptionBillingThresholds;
   /**
-     * Start of the current billing period, normally the beginning of
-     * a day in your account's billing time zone. After an immediate
-     * change to a plan with another billing
-     * interval, a period can start or end at the instant of the
-     * change. On a canceled subscription it keeps its last value.
+     * Start of the current billing period, the beginning of a day in
+     * your account's billing time zone. On a canceled subscription it
+     * keeps its last value.
      */
   current_billing_period_start?: string;
   /**
@@ -128,8 +124,8 @@ export interface Subscription {
   next_billing_at?: string;
   /**
      * Day of the month the subscription bills on (1-31): the day its
-     * first period started, or the day of its last immediate change to
-     * a plan with another billing interval. Absent for
+     * first period started, or the day an earlier release switched it
+     * to a plan with another billing interval. Absent for
      * calendar-monthly subscriptions.
      */
   billing_anchor_day?: number;

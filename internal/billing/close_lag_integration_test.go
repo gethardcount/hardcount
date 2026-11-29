@@ -303,33 +303,30 @@ func TestCloseLag_WriteWhileBillingFails_Refused(t *testing.T) {
 	}
 }
 
-// TestCloseLag_CrossIntervalSwap_OnEndedPeriod_RefusedInTx (D3 backstop): the
-// atomic swap is handed a subscription whose period has ended unbilled (a
-// boundary that passed after the handler's pre-close). It must refuse with
-// unbilled_period and write nothing, not re-anchor past the ended period.
-func TestCloseLag_CrossIntervalSwap_OnEndedPeriod_RefusedInTx(t *testing.T) {
-	r := newCancelRig(t, "close lag swap backstop")
+// TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx (D3 backstop): the plan
+// change finds, under the subscription row lock, a period that ended
+// unbilled (a boundary that passed after the handler's pre-close; here the
+// service is called with no pre-close at all). It must refuse with
+// unbilled_period and schedule nothing, not schedule for the end of a period
+// the billing run has not closed.
+func TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx(t *testing.T) {
+	r := newCancelRig(t, "close lag plan change backstop")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	yearly, _, err := r.f.pricingSvc.CreatePlan(r.base, r.f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_yearly", Name: "Yearly", Currency: "USD", BillingInterval: domain.BillingYearly,
-		BaseAmountCents: 50000, BaseBillTiming: domain.BillInArrears, Prices: []pricing.PriceInput{{MeterID: r.f.meterID, PriceShape: perUnitShape("1")}},
+	next, _, err := r.f.pricingSvc.CreatePlan(r.base, r.f.tenantID, pricing.CreatePlanInput{
+		Code: "pln_next", Name: "Next", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		BaseAmountCents: 6000, BaseBillTiming: domain.BillInArrears, Prices: []pricing.PriceInput{{MeterID: r.f.meterID, PriceShape: perUnitShape("1")}},
 	})
 	if err != nil {
-		t.Fatalf("create yearly plan: %v", err)
+		t.Fatalf("create plan: %v", err)
 	}
 	r.f.subSvc.SetPlanReader(r.f.pricingSvc)
 
-	tx, err := r.f.db.BeginTx(r.base, postgres.TxTenant, r.f.tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	_, err = r.f.subSvc.UpdateItemTx(r.at(p1.Add(2*time.Hour)), tx, r.f.tenantID, r.f.subID, r.f.itemID,
-		subscription.UpdateItemInput{NewPlanID: yearly.ID, Immediate: true})
+	_, err = r.f.subSvc.SchedulePlanChange(r.at(p1.Add(2*time.Hour)), r.f.tenantID, r.f.subID, r.f.itemID,
+		subscription.PlanChangeInput{NewPlanID: next.ID})
 	wantWriteRefusedUnbilled(t, err)
-	postgres.Rollback(tx)
-	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.Items[0].PlanID != r.f.planID {
-		t.Fatalf("after the refusal: period start=%v plan=%s, want [P0, P1) on the monthly plan", sub.CurrentBillingPeriodStart, sub.Items[0].PlanID)
+	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.Items[0].PlanID != r.f.planID || sub.Items[0].PendingPlanID != "" {
+		t.Fatalf("after the refusal: period start=%v plan=%s pending=%q, want [P0, P1) on the first plan with nothing scheduled",
+			sub.CurrentBillingPeriodStart, sub.Items[0].PlanID, sub.Items[0].PendingPlanID)
 	}
 }
 

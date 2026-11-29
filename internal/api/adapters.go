@@ -1143,60 +1143,6 @@ func (a *noPaymentMethodNotifierAdapter) NotifyNoPaymentMethod(ctx context.Conte
 	return domain.NotifySent, nil
 }
 
-// prorationInvoiceCreatorAdapter adapts invoice.PostgresStore and
-// tenant.SettingsStore to subscription.ProrationInvoiceCreator. The embedded
-// store supplies the methods whose names already match
-// (GetByProrationSource, FindBaseInvoiceForPeriod,
-// FindFundingInvoicesForPeriod and SetAutoChargePendingTx). The methods
-// below rename a store method or call the numberer.
-type prorationInvoiceCreatorAdapter struct {
-	*invoice.PostgresStore
-	numberer invoice.InvoiceNumberer
-}
-
-// CreateInvoiceWithLineItemsTx and NextInvoiceNumberTx write the proration
-// invoice on the item change's transaction, which the caller
-// (subscription.Handler) owns. This adapter only forwards to the Tx methods
-// of the store and the numberer.
-func (a *prorationInvoiceCreatorAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return a.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
-}
-
-func (a *prorationInvoiceCreatorAdapter) NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
-	return a.numberer.NextInvoiceNumberTx(ctx, tx, tenantID)
-}
-
-// prorationTaxApplierAdapter adapts billing.Engine to
-// subscription.ProrationTaxApplier. It keeps the engine's signature but
-// returns subscription's own named result type, so the subscription package
-// does not import billing.
-type prorationTaxApplierAdapter struct {
-	engine *billing.Engine
-}
-
-func (a *prorationTaxApplierAdapter) ApplyTaxToLineItems(ctx context.Context, tenantID, customerID, currency string, subtotal, discount int64, lineItems []domain.InvoiceLineItem) (subscription.ProrationTaxResult, error) {
-	r, err := a.engine.ApplyTaxToLineItems(ctx, tenantID, customerID, currency, subtotal, discount, lineItems)
-	if err != nil {
-		return subscription.ProrationTaxResult{}, err
-	}
-	return subscription.ProrationTaxResult{
-		// One assignment carries every tax fact (see domain/tax_facts.go). A
-		// field-by-field copy here could drop a fact. One assignment cannot.
-		TaxFacts:      r.TaxFacts,
-		SubtotalCents: r.SubtotalCents,
-		DiscountCents: r.DiscountCents,
-		TaxInclusive:  r.TaxInclusive,
-	}, nil
-}
-
-// CommitTax commits a provider tax calculation into a reportable tax
-// transaction. It calls the same engine method the cycle and create paths
-// use. It is a no-op for the manual and none providers, which have no
-// calculation id.
-func (a *prorationTaxApplierAdapter) CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error {
-	return a.engine.CommitTax(ctx, tenantID, invoiceID, calculationID)
-}
-
 // pmCustomerLookupAdapter implements paymentmethods.CustomerLookup over
 // customer.PostgresStore. paymentmethods does not import customer, which
 // keeps the dependency graph one-way. wire.go wires this adapter, so the

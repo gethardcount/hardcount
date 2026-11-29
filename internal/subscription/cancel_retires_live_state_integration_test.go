@@ -72,7 +72,7 @@ func (r *liveStateRig) seed(code string) domain.Subscription {
 	}, nil); err != nil {
 		r.t.Fatalf("pause %s: %v", code, err)
 	}
-	if _, err := r.store.SetItemPendingPlan(r.ctx, r.tenantID, sub.Items[0].ID, r.planB.ID, end); err != nil {
+	if _, err := schedulePending(r.ctx, r.store, r.tenantID, sub.Items[0].ID, r.planB.ID, end); err != nil {
 		r.t.Fatalf("pending plan %s: %v", code, err)
 	}
 	if sub, err = r.store.Get(r.ctx, r.tenantID, sub.ID); err != nil {
@@ -91,13 +91,14 @@ func (r *liveStateRig) schedule(sub domain.Subscription) {
 	}
 }
 
-func (r *liveStateRig) itemChanges(subID string) int {
+// intervals counts subID's billing-interval rows.
+func (r *liveStateRig) intervals(subID string) int {
 	r.t.Helper()
 	var n int
 	if err := r.db.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(r.ctx, `SELECT count(*) FROM subscription_item_changes WHERE subscription_id = $1`, subID).Scan(&n)
+		return tx.QueryRowContext(r.ctx, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID).Scan(&n)
 	}); err != nil {
-		r.t.Fatalf("count item changes: %v", err)
+		r.t.Fatalf("count billing intervals: %v", err)
 	}
 	return n
 }
@@ -128,8 +129,8 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 // TestCancelWriters_RetireLiveOnlyState runs each cancel writer on a
 // subscription with a cancel schedule, a pause and a pending plan change.
 // Each must hand back, and store, a row with no schedule and no
-// pending plan change but with its pause, without writing an item-change
-// row (clearing the pending columns is no plan or quantity change). A writer
+// pending plan change but with its pause, without opening a billing interval
+// (clearing the pending columns is no plan or quantity change). A writer
 // that runs billFn must give it the row with its pause: the final invoice is
 // decided against the pause in force at the cancel instant. Each writer
 // queues one subscription.canceled whose subscription is the stored row
@@ -180,7 +181,7 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 	for _, w := range writers {
 		t.Run(w.name, func(t *testing.T) {
 			sub := r.seed("sub-live-state-" + strings.ToLower(w.name))
-			changesBefore := r.itemChanges(sub.ID)
+			intervalsBefore := r.intervals(sub.ID)
 
 			got, billInput := w.cancel(t, sub)
 
@@ -193,8 +194,8 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 				t.Fatalf("re-read: %v", err)
 			}
 			r.requireRetired("stored row", stored)
-			if after := r.itemChanges(sub.ID); after != changesBefore {
-				t.Errorf("item-change rows %d → %d: clearing a pending plan is not a plan change", changesBefore, after)
+			if after := r.intervals(sub.ID); after != intervalsBefore {
+				t.Errorf("billing-interval rows %d → %d: clearing a pending plan is not a plan change", intervalsBefore, after)
 			}
 			sent := r.canceledEvent(sub.ID)
 			var sentSub domain.Subscription

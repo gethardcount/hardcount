@@ -17,37 +17,33 @@ import (
 // assume the customer paid money for it. These tests drive the real server
 // over real Postgres through what an operator does next (review of #1306).
 
-// TestE2E_RemoveItemAfterWaive_NoFurtherCredit: the operator waives the
-// subscription's first in-advance invoice, then removes an add-on later in
-// the same period. The waiver already credited the whole invoice, so nothing
-// more is owed: the removal goes through with no second credit note. This is
-// the rule ADR-118 set for a cancel or plan swap whose funding invoices are
-// already fully credited. Before, the removal failed with a 500 ("no
-// creditable funding invoice for period") and the item could not be removed
-// until the period ended.
+// TestE2E_CancelAfterWaive_NoFurtherCredit: the operator waives the
+// subscription's first in-advance invoice, then cancels later in the same
+// period. The waiver already credited the whole invoice, so nothing more is
+// owed: the cancel goes through with no second credit note (ADR-118).
 //
-// The control is the same removal on an invoice paid with money: it is
-// credited the add-on's unused days, which shows the removal reaches the
-// credit path in both arms.
+// The control is the same cancel on an invoice paid with money: it is
+// credited the unused days, which shows the cancel reaches the credit path in
+// both arms.
 //
-// Mutation seam: in subscription.creditUnusedTime, return an error when
-// domain.AllocateUnusedCredit places no share → the waived arm gets a 500.
-func TestE2E_RemoveItemAfterWaive_NoFurtherCredit(t *testing.T) {
-	removeAt := lagP0.AddDate(0, 0, 10)
+// Mutation seam: in billing's planRelief, return an error when
+// domain.AllocateUnusedCredit places no share → the waived arm fails.
+func TestE2E_CancelAfterWaive_NoFurtherCredit(t *testing.T) {
+	cancelAt := lagP0.AddDate(0, 0, 10)
 
-	t.Run("control: paid with money, the removal is credited", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", true)
+	t.Run("control: paid with money, the cancel is credited", func(t *testing.T) {
+		r := newLagRig(t, "in_advance", false)
 		invID := r.firstInvoiceID()
 		r.must(http.MethodPost, "/v1/invoices/"+invID+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
 
-		r.removeAddOn(removeAt)
+		r.cancelNow(cancelAt)
 		if n := r.creditNotesOn(invID); n != 1 {
-			t.Errorf("%d credit notes on the paid invoice after removing the add-on, want 1 (the unused days)", n)
+			t.Errorf("%d credit notes on the paid invoice after the cancel, want 1 (the unused days)", n)
 		}
 	})
 
-	t.Run("waived: the removal goes through with no further credit", func(t *testing.T) {
-		r := newLagRig(t, "in_advance", true)
+	t.Run("waived: the cancel goes through with no further credit", func(t *testing.T) {
+		r := newLagRig(t, "in_advance", false)
 		invID := r.firstInvoiceID()
 		r.waive(invID, lagP0.Add(time.Hour))
 		inv := flowObj(r.must(http.MethodGet, "/v1/invoices/"+invID, lagP0.Add(time.Hour), nil, http.StatusOK), "invoice")
@@ -55,7 +51,7 @@ func TestE2E_RemoveItemAfterWaive_NoFurtherCredit(t *testing.T) {
 			t.Fatalf("waived invoice is %s, want paid", s)
 		}
 
-		r.removeAddOn(removeAt)
+		r.cancelNow(cancelAt)
 		if n := r.creditNotesOn(invID); n != 1 {
 			t.Errorf("%d credit notes on the waived invoice, want 1 (the waiver): it was already credited in full", n)
 		}
@@ -161,28 +157,6 @@ func (r *lagRig) waive(invID string, at time.Time) {
 		"invoice_id": invID, "reason": "Waived", "auto_issue": true,
 		"lines": []map[string]any{{"description": "Waived", "quantity": 1, "unit_amount_cents": due}},
 	}, http.StatusCreated)
-}
-
-// removeAddOn removes the plan C item at the instant at and wants 204.
-func (r *lagRig) removeAddOn(at time.Time) {
-	r.t.Helper()
-	var addOn string
-	for _, it := range r.sub().Items {
-		if it.PlanID == r.planC {
-			addOn = it.ID
-		}
-	}
-	if addOn == "" {
-		r.t.Fatalf("no add-on item on the subscription")
-	}
-	if code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+addOn, at, nil); code != http.StatusNoContent {
-		r.t.Fatalf("remove the add-on: %d %s, want 204", code, raw)
-	}
-	for _, it := range r.sub().Items {
-		if it.ID == addOn {
-			r.t.Errorf("add-on %s still on the subscription after its removal", addOn)
-		}
-	}
 }
 
 // creditNotesOn counts the invoice's credit notes that are not voided.

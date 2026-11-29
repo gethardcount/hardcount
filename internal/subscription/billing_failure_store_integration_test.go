@@ -9,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 )
@@ -153,12 +152,6 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 // bfSeed.get) that the Go rule and the SQL predicate agree about the row.
 func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	s := newBFSeed(t, "wr")
-	plan, err := pricing.NewPostgresStore(s.db).CreatePlan(s.ctx, s.tenantID, domain.Plan{
-		Code: "bf-plan", Name: "bf", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("plan: %v", err)
-	}
 	day := 24 * time.Hour
 	due := s.now.Add(-2 * day) // a close that is overdue
 	parked := func(r bfRow, key time.Time) bfRow {
@@ -168,7 +161,7 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	closeTo := func(id string, start, end time.Time) error {
 		sub := s.get(id)
 		return s.store.WithTenantTx(s.ctx, s.tenantID, func(tx *sql.Tx) error {
-			return s.store.ClosePeriodTx(s.ctx, tx, s.tenantID, id, subscription.SnapshotOf(sub), start, end, end, 0)
+			return s.store.ClosePeriodTx(s.ctx, tx, s.tenantID, id, subscription.SnapshotOf(sub), start, end, end)
 		})
 	}
 
@@ -216,10 +209,6 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 		}, true},
 		{"ClearBillingThresholds", parked(bfRow{nextBilling: due}, due), func(id string) error {
 			_, err := s.store.ClearBillingThresholds(s.ctx, s.tenantID, id)
-			return err
-		}, true},
-		{"AddItem", parked(bfRow{nextBilling: due}, due), func(id string) error {
-			_, err := s.store.AddItem(s.ctx, s.tenantID, domain.SubscriptionItem{SubscriptionID: id, PlanID: plan.ID, Quantity: 1})
 			return err
 		}, true},
 		{"ScheduleCancellation at period end on a failing close", parked(bfRow{nextBilling: due}, due), func(id string) error {

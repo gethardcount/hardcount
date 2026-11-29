@@ -531,8 +531,7 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 // content from the beginning of time (ADR-130 §5). An add that ties with the
 // removed price then takes its events, and the edited price bills its latest
 // rate. The other ways a pending plan loses its last reference: another
-// schedule replaces it, an immediate swap drops it, or the subscription is
-// cancelled.
+// schedule replaces it, or the subscription is cancelled.
 //
 // Mutations in settleNeverUsedTx: do nothing, and the prices keep the
 // versions written while the plan was used; keep each price's oldest version
@@ -553,7 +552,7 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	sub, _, _ := r.subscribe(time.Time{}, r.customer("pp-pending"), current)
 	item := flowStr(flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions/"+sub, nil, http.StatusOK), "items")[0], "id")
 	r.must(time.Time{}, http.MethodPatch, "/v1/subscriptions/"+sub+"/items/"+item,
-		map[string]any{"new_plan_id": plan, "immediate": false}, http.StatusOK)
+		map[string]any{"new_plan_id": plan}, http.StatusOK)
 	r.editTo(plan, edited, "3", "next_period")
 	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
 	r.must(time.Time{}, http.MethodDelete, "/v1/subscriptions/"+sub+"/items/"+item+"/pending-change", nil, http.StatusOK)
@@ -809,7 +808,8 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 // TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan: after a mid-period swap
 // between two plans that price one meter, each window is priced by its own
 // plan, as two lines (ADR-130 §9), on the spend-threshold invoice and on the
-// close.
+// close. The swap is the rows a release before migration 00254 left when it
+// changed the item's plan at once.
 //
 // Mutation: merge the windows per meter, or price the threshold invoice's
 // one flat window with the current plan, and the pre-swap usage bills at the
@@ -827,8 +827,8 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("items = %v", items)
 	}
-	r.must(swapAt.Add(time.Second), http.MethodPatch, "/v1/subscriptions/"+sub+"/items/"+flowStr(items[0], "id"),
-		map[string]any{"new_plan_id": planB, "immediate": true}, http.StatusOK)
+	testutil.EarlierReleaseItemChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
+		flowStr(items[0], "id"), swapAt.Add(time.Second), planB, 1, "plan")
 	after := swapAt.Add(time.Minute)
 	r.ingest(after.Add(time.Second), "pp-swap", "calls", 10, after, nil)
 

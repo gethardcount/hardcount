@@ -57,7 +57,7 @@ After such an outage, retry the affected subscriptions
 ### Changes while billing is failing
 
 - An immediate cancel, a scheduled cancel or its removal, a collection
-  pause or resume, and any item or plan change answer 409
+  pause or resume, and a plan change answer 409
   `unbilled_period`. Each would otherwise act on the period that ended
   instead of the one that is running.
 - The one exception is a subscription with no items: adding an item is how

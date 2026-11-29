@@ -19,8 +19,7 @@ import (
 
 // One rater (ADR-130 PR-1). Every path that prices a subscription period's
 // usage prices it in rateUsageWindows: the period close (buildLineItems), the
-// immediate cancel and the cross-interval plan swap (buildCancelLineItems),
-// the previews and the spend-threshold invoice (previewWindow,
+// immediate cancel (buildCancelLineItems), the previews and the spend-threshold invoice (previewWindow,
 // thresholdLines), the live credit balance (unbilledUsageCents) and customer
 // usage (RateCurrentPeriod, RateWindow). The callers choose the windows, the
 // pass and the ladder, and own their wording: a closer logs and counts what
@@ -28,9 +27,9 @@ import (
 //
 // A window is one stretch of a billing period during which a subscription
 // was on one plan, for one meter that plan prices (ADR-130 §9). Each window
-// is priced by its own plan's prices, so after a mid-period swap between two
-// plans that price one meter the period bills two lines, and tiers restart
-// in each window.
+// is priced by its own plan's prices, so a period an earlier release's plan
+// change split between two plans that price one meter bills two lines, and
+// tiers restart in each window.
 
 // PriceSource is where the rater reads prices. It is defined here, by its
 // only consumer, and implemented over plan prices (planPrices).
@@ -133,8 +132,7 @@ func planStretches(sub domain.Subscription, segsByItem map[string][]baseSegment,
 // the period's stretches (planStretches) and sub's current items. A current
 // item counts without a stretch too (a read that ends before its swap), so
 // each current plan has a pin. Every reader of a period takes its pins from
-// here: the close, the cancel and the cross-interval swap, the threshold
-// fire and its item caps, the previews, the live balance, customer usage,
+// here: the close, the cancel, the threshold fire and its item caps, the previews, the live balance, customer usage,
 // and usage ingest (PeriodPlans).
 func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.Time) periodPins {
 	first := map[string]time.Time{}
@@ -615,7 +613,7 @@ func lineMatch(p domain.PlanPrice) map[string]string {
 
 // invoiceLine is a priced bucket as a closer's invoice line, in the invoice
 // currency, over the bucket's window. suffix ends the description: it says
-// why a cancel's or a swap's window ended early.
+// why a cancel's window ended early.
 func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem {
 	start, end := b.w.iv.start, b.w.iv.end
 	return domain.InvoiceLineItem{

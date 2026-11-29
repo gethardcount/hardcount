@@ -246,11 +246,6 @@ func (m *mockSettings) Get(_ context.Context, _ string) (domain.TenantSettings, 
 type mockSubs struct {
 	subs         map[string]domain.Subscription
 	cycleUpdated map[string]bool
-	// itemChanges feeds ListItemChangesInPeriod. Tests that exercise
-	// segment-aware billing seed this with the change rows the DB
-	// trigger would have produced (migration 0029).
-	itemChanges    []domain.SubscriptionItemChange
-	itemChangesErr error
 	// intervals feeds ListItemIntervals — the ADR-101 Phase-4 segment
 	// source. Segment-aware tests seed the policy-applied lifetimes the
 	// interval WRITERS would have recorded (day-grade already decided:
@@ -338,7 +333,7 @@ func mockSnapshotMatches(s domain.Subscription, expected subscription.PeriodSnap
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
 // CAS: the row must still match `expected` or nothing changes and
 // ErrWatermarkMoved is returned.
-func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, start, end, next time.Time, anchorDay int) error {
+func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
 	m.closePeriodCalls++
 	if m.closePeriodErr != nil {
 		return m.closePeriodErr
@@ -353,7 +348,6 @@ func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, exp
 	s.CurrentBillingPeriodStart = &start
 	s.CurrentBillingPeriodEnd = &end
 	s.NextBillingAt = &next
-	s.BillingAnchorDay = anchorDay
 	m.subs[id] = s
 	if m.cycleUpdated == nil {
 		m.cycleUpdated = map[string]bool{}
@@ -484,22 +478,6 @@ func (m *mockSubs) ApplyDuePendingItemPlansAtomic(_ context.Context, _, id strin
 		m.intervals = append(m.intervals, domain.ItemInterval{
 			SubscriptionItemID: it.ID, PlanID: it.PlanID, Quantity: it.Quantity, StartsAt: sealAt,
 		})
-		// Mirror the DB trigger from migration 0029: the UPDATE on
-		// subscription_items emits a 'plan' change row so segment-
-		// aware billing sees the boundary swap.
-		m.itemChanges = append(m.itemChanges, domain.SubscriptionItemChange{
-			ID:                 fmt.Sprintf("hc_sic_%d", len(m.itemChanges)+1),
-			TenantID:           s.TenantID,
-			SubscriptionID:     s.ID,
-			SubscriptionItemID: it.ID,
-			ChangeType:         "plan",
-			FromPlanID:         oldPlan,
-			ToPlanID:           it.PlanID,
-			FromQuantity:       it.Quantity,
-			ToQuantity:         it.Quantity,
-			ChangedAt:          now,
-			CreatedAt:          now,
-		})
 	}
 	m.subs[id] = s
 	return subscription.AppliedPlanChanges{Items: slices.Clone(s.Items), Swapped: swapped}, nil
@@ -540,23 +518,6 @@ func (m *mockSubs) ListItemIntervals(_ context.Context, _, subscriptionID string
 				SubscriptionItemID: it.ID, PlanID: it.PlanID, Quantity: it.Quantity,
 			})
 		}
-	}
-	return out, nil
-}
-
-func (m *mockSubs) ListItemChangesInPeriod(_ context.Context, _, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.SubscriptionItemChange, error) {
-	if m.itemChangesErr != nil {
-		return nil, m.itemChangesErr
-	}
-	var out []domain.SubscriptionItemChange
-	for _, c := range m.itemChanges {
-		if c.SubscriptionID != subscriptionID {
-			continue
-		}
-		if !c.ChangedAt.After(periodStart) || c.ChangedAt.After(periodEnd) {
-			continue
-		}
-		out = append(out, c)
 	}
 	return out, nil
 }
@@ -1160,18 +1121,6 @@ func billOnCancel(e *Engine, ctx context.Context, sub domain.Subscription) (int6
 	return r.CreditedCents, nil
 }
 
-// billOnPlanSwap is billOnCancel's plan-swap twin.
-func billOnPlanSwap(e *Engine, ctx context.Context, sub domain.Subscription, at time.Time) (int64, error) {
-	r, err := e.BillOnPlanSwapDraftsTx(ctx, nil, sub, at)
-	if err != nil {
-		return 0, err
-	}
-	if err := e.FinishRelief(ctx, sub, r); err != nil {
-		return 0, err
-	}
-	return r.CreditedCents, nil
-}
-
 type cnAdjustCall struct {
 	invoiceID string
 	gross     int64
@@ -1282,8 +1231,8 @@ func (m *mockInvoices) FindFundingInvoicesForPeriod(_ context.Context, tenantID,
 				break
 			}
 		}
-		if !matched && inv.BillingReason == "subscription_update" && inv.SourcePlanChangedAt != nil &&
-			!inv.SourcePlanChangedAt.Before(periodStart) && inv.SourcePlanChangedAt.Before(periodEnd) &&
+		if !matched && inv.BillingReason == "subscription_update" &&
+			!inv.BillingPeriodStart.Before(periodStart) && inv.BillingPeriodStart.Before(periodEnd) &&
 			inv.BillingPeriodEnd.Equal(periodEnd) {
 			matched = true
 		}
@@ -1390,11 +1339,11 @@ func TestBillOnePeriod_UniqueViolationFailsAndDoesNotAdvance(t *testing.T) {
 	}
 }
 
-// TestBillOnCreateTx_PricesNewPlanOverNewPeriod exercises the prospective-sub →
-// buildOnCreateInvoice contract the atomic cross-interval swap (ADR-056) relies
-// on: BillOnCreateTx must price the NEW plan over the NEW period it is handed
-// (the swap builds an in-memory sub because its tx writes aren't yet committed,
-// so store.Get can't see them). Mock invoices ignore the nil tx → runs in-process.
+// TestBillOnCreateTx_PricesNewPlanOverNewPeriod: BillOnCreateTx prices the
+// plan over the period of the subscription it is handed, not a stored row
+// (the create hands it the subscription its own transaction wrote, which
+// store.Get cannot see yet). Mock invoices ignore the nil tx → runs
+// in-process.
 func TestBillOnCreateTx_PricesNewPlanOverNewPeriod(t *testing.T) {
 	now := time.Date(2026, 6, 19, 0, 0, 0, 0, time.UTC)
 	newPE := now.AddDate(0, 1, 0)
@@ -2998,198 +2947,6 @@ func TestBillOnCancel_UnpaidPrebillRelief(t *testing.T) {
 	})
 }
 
-// TestBillOnPlanSwapImmediate covers the refund-credit half of the
-// immediate cross-interval plan-swap orchestrator. The math + paid-check
-// shape mirrors BillOnCancel; this lock pins:
-//   - in_advance OLD: credit issued for the (at, periodEnd) unused portion
-//   - in_arrears OLD: no-op (nothing prebilled)
-//   - paid-check gate: source invoice unpaid → credit suppressed
-//   - boundary cases: at >= period_end (clean swap) → no-op
-func TestBillOnPlanSwapImmediate(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	swapAt := time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC) // mid-period
-
-	makeAdvanceSub := func() domain.Subscription {
-		return domain.Subscription{
-			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "starter",
-			Status: domain.SubscriptionActive,
-			Items: []domain.SubscriptionItem{{
-				PlanID: "pln_advance", Quantity: 1,
-			}},
-			CurrentBillingPeriodStart: &periodStart,
-			CurrentBillingPeriodEnd:   &periodEnd,
-		}
-	}
-	makeArrearsSub := func() domain.Subscription {
-		return domain.Subscription{
-			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "starter",
-			Status: domain.SubscriptionActive,
-			Items: []domain.SubscriptionItem{{
-				PlanID: "pln_arrears", Quantity: 1,
-			}},
-			CurrentBillingPeriodStart: &periodStart,
-			CurrentBillingPeriodEnd:   &periodEnd,
-		}
-	}
-	makePricing := func() *mockPricing {
-		return &mockPricing{plans: map[string]domain.Plan{
-			"pln_advance": {ID: "pln_advance", Name: "Advance", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 6000,
-				BaseBillTiming: domain.BillInAdvance},
-			"pln_arrears": {ID: "pln_arrears", Name: "Arrears", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 6000,
-				BaseBillTiming: domain.BillInArrears},
-		}}
-	}
-	paidInvoices := func() *mockInvoices {
-		paid := domain.Invoice{
-			ID: "inv_1", TenantID: "t1", SubscriptionID: "sub_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
-			SubtotalCents: 6000, TotalAmountCents: 6000, AmountPaidCents: 6000,
-		}
-		paidLine := domain.InvoiceLineItem{
-			ID: "ili_1", InvoiceID: "inv_1", LineType: domain.LineTypeBaseFee,
-			BillingPeriodStart: &periodStart,
-		}
-		return &mockInvoices{invoices: []domain.Invoice{paid}, lineItems: []domain.InvoiceLineItem{paidLine}}
-	}
-
-	t.Run("in_advance + paid source → refund credit issued via credit note", func(t *testing.T) {
-		adjuster := &fakeCreditNoteAdjuster{}
-		engine := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, makePricing(), paidInvoices(), nil, &mockSettings{}, nil, nil, billingTestClock()))
-		engine.SetCreditNoteAdjuster(adjuster)
-		engine.SetCreditHeadroomReader(&fakeCreditHeadroom{})
-
-		cents, err := billOnPlanSwap(engine, context.Background(), makeAdvanceSub(), swapAt)
-		if err != nil {
-			t.Fatalf("BillOnPlanSwapImmediate: %v", err)
-		}
-		// Mar 1 → Apr 1 = 31 days; (Mar 16, Apr 1) = 16 unused days.
-		// RoundHalfToEven(6000×16, 31) = RoundHalfToEven(96000, 31) = 3097
-		// (96000 = 31×3096 + 24; 2×24 = 48 > 31 → round up). Exact, not ~.
-		// Paid source routes through the credit-note primitive (ADR-048).
-		if len(adjuster.calls) != 1 || adjuster.calls[0].invoiceID != "inv_1" || adjuster.calls[0].gross != 3097 {
-			t.Fatalf("adjustment CN = %+v, want one {inv_1, 3097}", adjuster.calls)
-		}
-		if cents != 3097 {
-			t.Errorf("unused refund cents: got %d, want 3097 ($60 × 16/31, banker's)", cents)
-		}
-	})
-
-	t.Run("in_arrears → no-op (nothing prebilled)", func(t *testing.T) {
-		engine := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, makePricing(), paidInvoices(), nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-		cents, err := billOnPlanSwap(engine, context.Background(), makeArrearsSub(), swapAt)
-		if err != nil {
-			t.Fatalf("BillOnPlanSwapImmediate: %v", err)
-		}
-		if cents != 0 {
-			t.Errorf("in_arrears refund cents: got %d, want 0", cents)
-		}
-	})
-
-	t.Run("source invoice UNPAID → amount_due reduced via adjustment, no grant (ADR-050)", func(t *testing.T) {
-		// ADR-050: a cross-interval swap on an UNPAID prebill settles in place —
-		// reduce the open invoice's amount_due to the consumed portion via an
-		// adjustment credit note, rather than minting a refundable balance
-		// credit or silently skipping.
-		unpaid := domain.Invoice{
-			ID: "inv_1", TenantID: "t1", SubscriptionID: "sub_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-			SubtotalCents: 6000, TotalAmountCents: 6000, AmountDueCents: 6000,
-		}
-		unpaidLine := domain.InvoiceLineItem{
-			ID: "ili_1", InvoiceID: "inv_1", LineType: domain.LineTypeBaseFee,
-			BillingPeriodStart: &periodStart,
-		}
-		inv := &mockInvoices{invoices: []domain.Invoice{unpaid}, lineItems: []domain.InvoiceLineItem{unpaidLine}}
-		voider := &fakeInvoiceVoider{}
-		adjuster := &fakeCreditNoteAdjuster{}
-		engine := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, makePricing(), inv, nil, &mockSettings{}, nil, nil, billingTestClock()))
-		engine.SetInvoiceVoider(voider)
-		engine.SetCreditNoteAdjuster(adjuster)
-		engine.SetCreditHeadroomReader(&fakeCreditHeadroom{})
-
-		cents, err := billOnPlanSwap(engine, context.Background(), makeAdvanceSub(), swapAt)
-		if err != nil {
-			t.Fatalf("BillOnPlanSwapImmediate: %v", err)
-		}
-		if cents != 0 {
-			t.Errorf("unpaid swap: cents=%d, want 0 (no refundable credit)", cents)
-		}
-		if len(voider.voided) != 0 {
-			t.Errorf("voids = %d, want 0 (partial consumption → reduce, not void)", len(voider.voided))
-		}
-		// 16 unused of 31 days, no tax → gross = round(6000×16/31) = 3097.
-		if len(adjuster.calls) != 1 || adjuster.calls[0].invoiceID != "inv_1" || adjuster.calls[0].gross != 3097 {
-			t.Fatalf("adjustment CN = %+v, want one {inv_1, 3097}", adjuster.calls)
-		}
-	})
-
-	t.Run("stub period refund uses fullCycleDays (no over-refund)", func(t *testing.T) {
-		// Calendar-snap creates stub periods at the start of an
-		// activation. If a swap fires inside a 7-of-30 stub at the
-		// period start, "unused" days = 7 BUT the customer only paid
-		// baseFee × 7/30 for that period — the refund must reflect the
-		// actual prepaid amount, not the full base fee. Pre-fix:
-		// baseFee × 7/7 = full base fee → over-refund. Post-fix:
-		// baseFee × 7/30 → matches the prepaid stub amount.
-		stubStart := time.Date(2026, 3, 24, 0, 0, 0, 0, time.UTC)
-		stubEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC) // 8-day stub
-		stubSub := domain.Subscription{
-			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "starter",
-			Status:                    domain.SubscriptionActive,
-			Items:                     []domain.SubscriptionItem{{PlanID: "pln_advance", Quantity: 1}},
-			CurrentBillingPeriodStart: &stubStart,
-			CurrentBillingPeriodEnd:   &stubEnd,
-		}
-		paid := domain.Invoice{
-			ID: "inv_stub", TenantID: "t1", SubscriptionID: "sub_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
-			// The customer prepaid the stub-prorated amount, not the full base
-			// fee: 6000 × 8/31 = 1548 (the CN cap must reflect real money in).
-			SubtotalCents: 1548, TotalAmountCents: 1548, AmountPaidCents: 1548,
-		}
-		paidLine := domain.InvoiceLineItem{
-			ID: "ili_stub", InvoiceID: "inv_stub", LineType: domain.LineTypeBaseFee,
-			BillingPeriodStart: &stubStart,
-		}
-		inv := &mockInvoices{invoices: []domain.Invoice{paid}, lineItems: []domain.InvoiceLineItem{paidLine}}
-		adjuster := &fakeCreditNoteAdjuster{}
-		engine := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, makePricing(), inv, nil, &mockSettings{}, nil, nil, billingTestClock()))
-		engine.SetCreditNoteAdjuster(adjuster)
-		engine.SetCreditHeadroomReader(&fakeCreditHeadroom{})
-
-		// at = a moment just after stubStart so the strict-after gate
-		// fires (`!at.After(periodStart)` would short-circuit if at==
-		// periodStart). roundDays absorbs the 1h difference.
-		cents, err := billOnPlanSwap(engine, context.Background(), stubSub, stubStart.Add(time.Hour))
-		if err != nil {
-			t.Fatalf("BillOnPlanSwapImmediate: %v", err)
-		}
-		// Stub = 8 days, all unused (swap at period start). fullCycleDays
-		// = 31 (Mar 24 → Apr 24 monthly roll). RoundHalfToEven(6000×8, 31)
-		// = RoundHalfToEven(48000, 31) = 1548 (48000 = 31×1548 + 12; 2×12
-		// = 24 < 31 → round down). Pre-fix would have refunded $60 × 8/8.
-		if cents != 1548 {
-			t.Errorf("stub refund cents: got %d, want 1548 ($60 × 8/31 stub-prorated)", cents)
-		}
-	})
-
-	t.Run("at >= periodEnd → no-op (clean swap at boundary)", func(t *testing.T) {
-		engine := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, makePricing(), paidInvoices(), nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-		cents, err := billOnPlanSwap(engine, context.Background(), makeAdvanceSub(), periodEnd)
-		if err != nil {
-			t.Fatalf("BillOnPlanSwapImmediate: %v", err)
-		}
-		if cents != 0 {
-			t.Errorf("at=periodEnd refund: got %d cents, want 0", cents)
-		}
-	})
-}
-
 // TestRunCycle_SegmentAware_SkipsInAdvanceSegment is a defense-in-
 // depth regression test. The bill_timing-change reject at the service
 // layer is the canonical guard against billOnePeriod ever seeing an
@@ -3202,7 +2959,7 @@ func TestBillOnPlanSwapImmediate(t *testing.T) {
 // prior-cycle invoice.
 func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	swapAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	changeAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{
@@ -3214,17 +2971,17 @@ func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeAnniversary,
 				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &swapAt,
-				NextBillingAt:             &swapAt,
+				CurrentBillingPeriodEnd:   &changeAt,
+				NextBillingAt:             &changeAt,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// The ADR-101 interval writer's state after the day-15 swap:
-		// the in_advance plan's lifetime sealed at the swap instant,
-		// the in_arrears successor open from it.
+		// The rows an earlier release's day-15 plan change left (it also
+		// ended the period there): the in_advance plan's lifetime sealed
+		// at the change instant, the in_arrears successor open from it.
 		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_a_advance", Quantity: 1, EndsAt: &swapAt},
-			{SubscriptionItemID: "it_1", PlanID: "pln_b_arrears", Quantity: 1, StartsAt: swapAt},
+			{SubscriptionItemID: "it_1", PlanID: "pln_a_advance", Quantity: 1, EndsAt: &changeAt},
+			{SubscriptionItemID: "it_1", PlanID: "pln_b_arrears", Quantity: 1, StartsAt: changeAt},
 		},
 	}
 
@@ -3265,8 +3022,8 @@ func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 // on an in_arrears sub, the closing invoice emits one line per segment
 // at the segment's own plan rate × duration fraction.
 //
-// Setup: 31-day cycle (March). On day 15 the item swaps from plan_a
-// ($30/mo) to plan_b ($60/mo), both monthly in_arrears. The closing
+// Setup: 31-day cycle (March). On day 15 an earlier release moved the item
+// from plan_a ($30/mo) to plan_b ($60/mo), both monthly in_arrears. The closing
 // invoice should have two base lines: 14 days of plan_a (~$13.5) +
 // 17 days of plan_b (~$32.9) ≈ $46. Pre-fix (single-line billing):
 // $60 for the full month at the new rate. Pre-segment math: even
@@ -3290,8 +3047,8 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// The ADR-101 interval writer's state after the immediate
-		// day-15 swap: pln_a sealed at the change instant, pln_b open.
+		// The rows an earlier release's day-15 plan change left: pln_a
+		// sealed at the change instant, pln_b open.
 		intervals: []domain.ItemInterval{
 			{SubscriptionItemID: "it_1", PlanID: "pln_a", Quantity: 1, EndsAt: &changeAt},
 			{SubscriptionItemID: "it_1", PlanID: "pln_b", Quantity: 1, StartsAt: changeAt},
@@ -3347,9 +3104,9 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 // change introduces a new meter set, each meter bills ONLY for the
 // segment it was active on the sub.
 //
-// Setup: 31-day March cycle. On day 15 the item swaps from plan_a
-// (meter X only, $5/unit) to plan_b (meter Y only, $10/unit), both
-// in_arrears. Usage:
+// Setup: 31-day March cycle. On day 15 an earlier release moved the item
+// from plan_a (meter X only, $5/unit) to plan_b (meter Y only, $10/unit),
+// both in_arrears. Usage:
 //   - Segment 1 [Mar 1, Mar 15): 100 units of meter X
 //   - Segment 2 [Mar 15, Apr 1): 50 units of meter Y
 //
@@ -3377,8 +3134,8 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// The ADR-101 interval writer's state after the immediate
-		// day-15 swap: pln_a sealed at the change instant, pln_b open.
+		// The rows an earlier release's day-15 plan change left: pln_a
+		// sealed at the change instant, pln_b open.
 		intervals: []domain.ItemInterval{
 			{SubscriptionItemID: "it_1", PlanID: "pln_a", Quantity: 1, EndsAt: &changeAt},
 			{SubscriptionItemID: "it_1", PlanID: "pln_b", Quantity: 1, StartsAt: changeAt},
@@ -3582,7 +3339,7 @@ func TestRunCycle_SegmentAware_NoChanges_FullPeriodLine(t *testing.T) {
 // re-plans against the row it now sees; a second miss hands the sub to the
 // next fetch instead of spinning. The mock's CAS is faithful, so "moved" is
 // produced the real way: the concurrent-resolver hook re-anchors the row
-// right before the engine's CAS (an in_arrears swap truncating the period).
+// right before the engine's CAS (a competing writer truncating the period).
 //
 // Mutation-verify: remove the `if movedRetry { return count, nil }` cap →
 // the always-moving case spins to maxPeriodsPerSubPerCall.
@@ -3614,7 +3371,7 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 
 	t.Run("moved once: re-read, then bills the period it now sees", func(t *testing.T) {
 		engine, subs, invoices := mk()
-		truncated := periodEnd.Add(-24 * time.Hour) // a swap pulled the period in — still due
+		truncated := periodEnd.Add(-24 * time.Hour) // the period pulled in — still due
 		subs.beforeCloserTx = func(m *mockSubs) {
 			m.beforeCloserTx = nil // fire once
 			s := m.subs["sub_1"]

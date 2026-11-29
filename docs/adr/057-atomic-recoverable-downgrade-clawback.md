@@ -1,7 +1,7 @@
 # ADR-057: Downgrade/removal clawback credit note — created atomically, issued recoverably
 
 **Date:** 2026-06-20
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-29)
 
 ## Summary
 
@@ -86,3 +86,12 @@ The cancel and plan-swap extension of this ADR covered only an all-paid
 funding set; any unpaid funding invoice sent the relief to a post-commit path
 that could lose it. ADR-118 completes it: every funding share is written in
 the change's transaction, and the post-commit fallbacks are deleted.
+
+## Amendment 2026-11-29
+
+The item-change half of this record is removed: a downgrade, a removed item
+or a quantity decrease no longer happens in the middle of a period, so no
+item change writes a clawback. The cancel's relief (the extension of
+2026-06-24, as ADR-118 writes it) keeps the shape decided here: drafts with
+`issue_pending`, created in the change's transaction and issued after it,
+with `RetryPendingClawbackIssue` to issue a draft whose issue failed.

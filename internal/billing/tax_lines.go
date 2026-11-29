@@ -263,7 +263,7 @@ func keepEnteredAmounts(inv domain.Invoice, computed, stored []domain.InvoiceLin
 // groups pass through. For an absorbed group the returned tax (and, in
 // inclusive mode, the returned net) is partitioned across the members
 // proportionally by their amounts, remainder on the absorber — the same
-// partition splitUpgradeProration stamps at create time (creditTax =
+// partition a plan change's invoice carries from its creation (creditTax =
 // RoundHalfToEven(T×credit, net); chargeTax = T − creditTax), so a retried
 // invoice reproduces the create-time per-line split to the cent.
 //

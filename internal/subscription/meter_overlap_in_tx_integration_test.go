@@ -3,7 +3,6 @@ package subscription
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -48,12 +47,8 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 		BaseAmountCents: 1000, Status: domain.PlanActive,
 	})
 	r.sub(t, "overlap-on-a", domain.SubscriptionActive, planA)
-	// One subscription on plan Q, which prices nothing, for each write that
-	// changes an existing subscription.
-	onQ := map[string]domain.Subscription{}
-	for _, name := range []string{"add", "swap", "schedule"} {
-		onQ[name] = r.sub(t, "overlap-on-q-"+name, domain.SubscriptionActive, planQ)
-	}
+	// A subscription on plan Q, which prices nothing, for the plan change.
+	onQ := r.sub(t, "overlap-on-q", domain.SubscriptionActive, planQ)
 
 	// The service's check has passed for each write below: plan P priced no
 	// meter. Now P prices the customer's meter. P is never-used, so the add
@@ -79,16 +74,8 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 			})
 			return err
 		}},
-		{"add item", func() error {
-			_, err := r.store.AddItem(at, r.tenantID, domain.SubscriptionItem{SubscriptionID: onQ["add"].ID, PlanID: planP.ID, Quantity: 1})
-			return err
-		}},
-		{"immediate swap", func() error {
-			_, err := r.store.ApplyItemPlanImmediately(at, r.tenantID, onQ["swap"].Items[0].ID, planP.ID, lockOrderPS.Add(time.Hour))
-			return err
-		}},
-		{"scheduled swap", func() error {
-			_, err := r.store.SetItemPendingPlan(at, r.tenantID, onQ["schedule"].Items[0].ID, planP.ID, lockOrderPE)
+		{"scheduled plan change", func() error {
+			_, err := schedulePending(at, r.store, r.tenantID, onQ.Items[0].ID, planP.ID, lockOrderPE)
 			return err
 		}},
 	} {

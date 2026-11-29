@@ -46,7 +46,7 @@ var webhookFamilyResource = map[string]string{
 }
 
 // webhookEventFamily returns an event type's family: the part before the
-// first dot ("subscription" for "subscription.item.added").
+// first dot ("subscription" for "subscription.pending_change.applied").
 func webhookEventFamily(eventType string) string {
 	family, _, _ := strings.Cut(eventType, ".")
 	return family
@@ -96,9 +96,6 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCancelCleared:          {},
 	EventSubscriptionCollectionPaused:       {"triggered_by"},
 	EventSubscriptionCollectionResumed:      {"triggered_by", "resumed_at"},
-	EventSubscriptionItemAdded:              {"item_id"},
-	EventSubscriptionItemUpdated:            {"item_id"},
-	EventSubscriptionItemRemoved:            {"item_id"},
 	EventSubscriptionPendingChangeScheduled: {"item_id"},
 	EventSubscriptionPendingChangeApplied:   {"item_id", "old_plan_id", "applied_at"},
 	EventSubscriptionPendingChangeCanceled:  {"item_id"},

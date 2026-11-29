@@ -22,13 +22,13 @@ import (
 
 var errReadBlip = errors.New("connection reset")
 
-// blipOnceStore fails the FIRST Get / GetItem it is asked for, then serves
-// normally — the shape of a transient DB blip on the handler's snapshot read.
-// A store that always failed would also fail the mutation itself and could
-// not tell the old code from the new.
+// blipOnceStore fails the FIRST Get it is asked for, then serves normally —
+// the shape of a transient DB blip on the handler's snapshot read. A store
+// that always failed would also fail the mutation itself and could not tell
+// the old code from the new.
 type blipOnceStore struct {
 	*memStore
-	failGet, failGetItem bool
+	failGet bool
 }
 
 func (b *blipOnceStore) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
@@ -37,14 +37,6 @@ func (b *blipOnceStore) Get(ctx context.Context, tenantID, id string) (domain.Su
 		return domain.Subscription{}, errReadBlip
 	}
 	return b.memStore.Get(ctx, tenantID, id)
-}
-
-func (b *blipOnceStore) GetItem(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error) {
-	if b.failGetItem {
-		b.failGetItem = false
-		return domain.SubscriptionItem{}, errReadBlip
-	}
-	return b.memStore.GetItem(ctx, tenantID, itemID)
 }
 
 type errProfileReader struct{ err error }
@@ -59,8 +51,8 @@ func (e errCustomerReader) Get(context.Context, string, string) (domain.Customer
 	return domain.Customer{}, e.err
 }
 
-// The outgoing plan of a swap pins the currency; a read error used to drop
-// it, so a cross-currency swap passed and proration subtracted raw cents.
+// The outgoing plan of a plan change pins the currency; a read error used to
+// drop it, so a change to another currency passed.
 func TestCurrencyPin_OutgoingPlanReadErrorFails(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
@@ -114,24 +106,24 @@ func withTenantRoute(req *http.Request, tenantID string, params map[string]strin
 	return req.WithContext(auth.WithTenantID(ctx, tenantID))
 }
 
-func prorationHandler(t *testing.T) (*Handler, *blipOnceStore, string, string) {
+func blipHandler(t *testing.T) (*Handler, *blipOnceStore, string, string) {
 	t.Helper()
 	mem := newMemStore()
 	subID, itemID := seedSubWithItemAt(t, mem, "t1", "cus_1", "plan_existing", proPeriodStart, proPeriodEnd)
 	store := &blipOnceStore{memStore: mem}
-	h := NewHandler(NewService(store, nil))
-	h.SetProrationDeps(&plansMock{plans: map[string]domain.Plan{
+	svc := NewService(store, nil)
+	svc.SetPlanReader(&plansMock{plans: map[string]domain.Plan{
 		"plan_existing": {ID: "plan_existing", Name: "Basic", BaseAmountCents: 1000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-		"plan_new":      {ID: "plan_new", Name: "Add-on", BaseAmountCents: 2000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-	}}, &invoicesMock{sourceInvoice: domain.Invoice{ID: "src_inv", PaymentStatus: domain.PaymentSucceeded}})
-	return h, store, subID, itemID
+		"plan_new":      {ID: "plan_new", Name: "Pro", BaseAmountCents: 2000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
+	}})
+	return NewHandler(svc), store, subID, itemID
 }
 
 func proCtx() context.Context { return clock.WithEffectiveNow(context.Background(), proNow) }
 
 // The thresholds currency guard: a sub read error used to skip it.
 func TestSetBillingThresholds_SubReadErrorFails(t *testing.T) {
-	h, store, subID, _ := prorationHandler(t)
+	h, store, subID, _ := blipHandler(t)
 	store.failGet = true
 	body, _ := json.Marshal(BillingThresholdsInput{AmountGTE: 5000})
 	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPut, "/subscriptions/"+subID+"/billing-thresholds", bytes.NewReader(body)), "t1", map[string]string{"id": subID})
@@ -142,124 +134,19 @@ func TestSetBillingThresholds_SubReadErrorFails(t *testing.T) {
 	}
 }
 
-// Add-item: a sub read error used to add the item with proration off.
-func TestAddItem_SubReadErrorFailsWithNothingAdded(t *testing.T) {
-	h, store, subID, _ := prorationHandler(t)
-	store.failGet = true
-	body, _ := json.Marshal(AddItemInput{PlanID: "plan_new", Quantity: 1})
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPost, "/subscriptions/"+subID+"/items", bytes.NewReader(body)), "t1", map[string]string{"id": subID})
-	rr := httptest.NewRecorder()
-	h.addItem(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
-	}
-	if sub, _ := store.memStore.Get(context.Background(), "t1", subID); len(sub.Items) != 1 {
-		t.Fatalf("items = %d, want 1 (nothing added)", len(sub.Items))
-	}
-}
-
-// Update-item: an item read error used to apply the change with proration off.
-func TestUpdateItem_ItemReadErrorFailsWithNothingChanged(t *testing.T) {
-	h, store, subID, itemID := prorationHandler(t)
-	store.failGetItem = true
-	q := int64(3)
-	body, _ := json.Marshal(UpdateItemInput{Quantity: &q})
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPatch, "/subscriptions/"+subID+"/items/"+itemID, bytes.NewReader(body)), "t1", map[string]string{"id": subID, "itemID": itemID})
-	rr := httptest.NewRecorder()
-	h.updateItem(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
-	}
-	if it, _ := store.memStore.GetItem(context.Background(), "t1", itemID); it.Quantity != 1 {
-		t.Fatalf("quantity = %d, want 1 (unchanged)", it.Quantity)
-	}
-}
-
-// Remove-item: an item read error used to hard-delete with no unused credit.
-func TestRemoveItem_ItemReadErrorFailsWithNothingRemoved(t *testing.T) {
-	h, store, subID, itemID := prorationHandler(t)
-	if _, err := h.svc.AddItem(context.Background(), "t1", subID, AddItemInput{PlanID: "plan_new", Quantity: 1}); err != nil {
-		t.Fatalf("seed second item: %v", err)
-	}
-	store.failGetItem = true
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodDelete, "/subscriptions/"+subID+"/items/"+itemID, nil), "t1", map[string]string{"id": subID, "itemID": itemID})
-	rr := httptest.NewRecorder()
-	h.removeItem(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
-	}
-	if _, err := store.memStore.GetItem(context.Background(), "t1", itemID); err != nil {
-		t.Fatalf("item gone after a failed remove: %v", err)
-	}
-}
-
-// Update-item: a subscription read error used to leave the remaining days at
-// 0, so the change applied with proration silently off.
+// Plan change: a subscription read error fails the change with nothing
+// scheduled.
 func TestUpdateItem_SubReadErrorFailsWithNothingChanged(t *testing.T) {
-	h, store, subID, itemID := prorationHandler(t)
+	h, store, subID, itemID := blipHandler(t)
 	store.failGet = true
-	q := int64(3)
-	body, _ := json.Marshal(UpdateItemInput{Quantity: &q})
+	body, _ := json.Marshal(PlanChangeInput{NewPlanID: "plan_new"})
 	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPatch, "/subscriptions/"+subID+"/items/"+itemID, bytes.NewReader(body)), "t1", map[string]string{"id": subID, "itemID": itemID})
 	rr := httptest.NewRecorder()
 	h.updateItem(rr, req)
 	if rr.Code < 500 {
 		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
 	}
-	if it, _ := store.memStore.GetItem(context.Background(), "t1", itemID); it.Quantity != 1 {
-		t.Fatalf("quantity = %d, want 1 (unchanged)", it.Quantity)
-	}
-}
-
-// failPlanOnce errors the first read of one plan id.
-type failPlanOnce struct {
-	*plansMock
-	id     string
-	failed bool
-}
-
-func (f *failPlanOnce) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error) {
-	if id == f.id && !f.failed {
-		f.failed = true
-		return domain.Plan{}, errors.New("connection reset")
-	}
-	return f.plansMock.GetPlan(ctx, tenantID, id)
-}
-
-// Update-item plan swap: a read error on the outgoing plan used to read as
-// "not a cross-interval swap" and route the change down the non-atomic path
-// (ADR-056) with the wrong proration.
-func TestUpdateItem_OldPlanReadErrorFailsWithNothingChanged(t *testing.T) {
-	h, store, subID, itemID := prorationHandler(t)
-	plans := h.plans.(*plansMock)
-	h.plans = &failPlanOnce{plansMock: plans, id: "plan_existing"}
-	body, _ := json.Marshal(UpdateItemInput{NewPlanID: "plan_new", Immediate: true})
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPatch, "/subscriptions/"+subID+"/items/"+itemID, bytes.NewReader(body)), "t1", map[string]string{"id": subID, "itemID": itemID})
-	rr := httptest.NewRecorder()
-	h.updateItem(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
-	}
-	if it, _ := store.memStore.GetItem(context.Background(), "t1", itemID); it.PlanID != "plan_existing" {
-		t.Fatalf("plan = %s, want plan_existing (unchanged)", it.PlanID)
-	}
-}
-
-// Remove-item: a subscription read error used to hard-delete the item with no
-// credit for the unused portion.
-func TestRemoveItem_SubReadErrorFailsWithNothingRemoved(t *testing.T) {
-	h, store, subID, itemID := prorationHandler(t)
-	if _, err := h.svc.AddItem(context.Background(), "t1", subID, AddItemInput{PlanID: "plan_new", Quantity: 1}); err != nil {
-		t.Fatalf("seed second item: %v", err)
-	}
-	store.failGet = true
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodDelete, "/subscriptions/"+subID+"/items/"+itemID, nil), "t1", map[string]string{"id": subID, "itemID": itemID})
-	rr := httptest.NewRecorder()
-	h.removeItem(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx. body=%s", rr.Code, rr.Body.String())
-	}
-	if _, err := store.memStore.GetItem(context.Background(), "t1", itemID); err != nil {
-		t.Fatalf("item gone after a failed remove: %v", err)
+	if it, _ := store.GetItem(context.Background(), "t1", itemID); it.PendingPlanID != "" {
+		t.Fatalf("plan %s scheduled, want none", it.PendingPlanID)
 	}
 }

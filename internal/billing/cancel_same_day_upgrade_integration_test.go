@@ -1,63 +1,23 @@
 package billing_test
 
 import (
-	"context"
-	"database/sql"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/auth"
-	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/invoice"
-	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/platform/money"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// prorationInvoices bridges the invoice store and the invoice numberer to the
-// handler's proration writer, as prorationInvoiceCreatorAdapter does in
-// internal/api/adapters.go.
-type prorationInvoices struct {
-	*invoice.PostgresStore
-	numberer invoice.InvoiceNumberer
-}
-
-func (a prorationInvoices) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return a.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
-}
-
-func (a prorationInvoices) NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
-	return a.numberer.NextInvoiceNumberTx(ctx, tx, tenantID)
-}
-
-// prorationTax bridges the engine's tax step to the handler, as
-// prorationTaxApplierAdapter does in internal/api/adapters.go.
-type prorationTax struct{ engine *billing.Engine }
-
-func (a prorationTax) ApplyTaxToLineItems(ctx context.Context, tenantID, customerID, currency string, subtotal, discount int64, lineItems []domain.InvoiceLineItem) (subscription.ProrationTaxResult, error) {
-	r, err := a.engine.ApplyTaxToLineItems(ctx, tenantID, customerID, currency, subtotal, discount, lineItems)
-	if err != nil {
-		return subscription.ProrationTaxResult{}, err
-	}
-	return subscription.ProrationTaxResult{TaxFacts: r.TaxFacts, SubtotalCents: r.SubtotalCents, DiscountCents: r.DiscountCents}, nil
-}
-
-func (a prorationTax) CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error {
-	return a.engine.CommitTax(ctx, tenantID, invoiceID, calculationID)
-}
-
-// TestImmediateCancel_SameDayAsUnpaidUpgrade_VoidsUpgradeInvoice: a quantity
-// increase ten days into a prepaid period writes a proration invoice through
-// the real handler; the customer has not paid it when the subscription is
-// canceled an hour later. Nothing of the upgrade was used, so its invoice is
-// voided outright, and the paid day-1 invoice is credited its own unused
-// share and no more.
+// TestImmediateCancel_SameDayAsUnpaidUpgrade_VoidsUpgradeInvoice: an earlier
+// release raised the quantity from 1 to 2 ten days into a prepaid period and
+// wrote a plan-change invoice for it; the customer has not paid that invoice
+// when the subscription is canceled an hour later. Nothing of the upgrade was
+// used, so its invoice is voided outright, and the paid day-1 invoice is
+// credited its own unused share and no more.
 //
-// The proration writer leaves its base-fee lines with no period of their own
-// (only the header is stamped), which is the shape the relief's
+// The earlier release left the invoice's base-fee lines with no period of
+// their own (only the header is stamped), which is the shape the relief's
 // "only prepaid base" check has to recognize. With that check reading line
 // periods alone the upgrade invoice was never voided: it stayed finalized
 // with a credit note against it.
@@ -78,41 +38,43 @@ func TestImmediateCancel_SameDayAsUnpaidUpgrade_VoidsUpgradeInvoice(t *testing.T
 		t.Fatalf("pay day-1 invoice: %v", err)
 	}
 
-	// Quantity 1 → 2 through the real handler, wired as internal/api/router.go
-	// wires it. No credit-note issuer: an increase credits nothing.
-	h := subscription.NewHandler(r.f.subSvc)
-	h.SetProrationDeps(r.f.pricingSvc, prorationInvoices{PostgresStore: r.f.invStore, numberer: r.f.settings})
-	h.SetProrationTaxApplier(prorationTax{engine: r.f.engine})
-	h.SetTenantLocator(r.f.engine)
-	h.SetNetTermsReader(r.f.engine)
-	req := httptest.NewRequest(http.MethodPatch, "/"+r.f.subID+"/items/"+r.f.itemID, strings.NewReader(`{"quantity":2,"immediate":true}`))
-	req = req.WithContext(auth.WithCaller(r.at(changeAt), auth.Caller{TenantID: r.f.tenantID, KeyID: "hc_key_cancel_991"}))
-	rec := httptest.NewRecorder()
-	h.Routes().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("quantity increase: HTTP %d %s, want 200", rec.Code, rec.Body.String())
+	// The earlier release's quantity change, 1 → 2 at changeAt, and its
+	// invoice: a credit for one seat's remaining days and a charge for two,
+	// each base fee with no period, the header stamped from the change.
+	sub := r.sub(t)
+	testutil.EarlierReleaseItemChange(t, r.base, r.f.db, r.f.tenantID, r.f.itemID, changeAt, r.f.planID, 2, "quantity")
+	daysLeft := int(r.f.cycleEnd.Sub(changeAt).Round(24*time.Hour) / (24 * time.Hour))
+	cycleDays := domain.CyclePeriod{
+		Start: p0, End: r.f.cycleEnd, BillingTime: sub.BillingTime,
+		Interval: domain.BillingMonthly, Loc: time.UTC, StoredAnchor: sub.BillingAnchorDay,
+	}.CycleDays()
+	prorate := func(fee int64) int64 {
+		v, ok := money.MulDivRoundHalfToEvenSigned(fee, int64(daysLeft), int64(cycleDays))
+		if !ok {
+			t.Fatalf("prorate %d over %d/%d days overflowed", fee, daysLeft, cycleDays)
+		}
+		return v
 	}
-
-	var upgrade domain.Invoice
-	for _, inv := range r.f.listInvoices(t, r.base) {
-		if inv.BillingReason == domain.BillingReasonSubscriptionUpdate {
-			upgrade = inv
+	credit, charge := prorate(cancelFixtureBaseCents), prorate(2*cancelFixtureBaseCents)
+	baseLine := func(desc string, qty, cents int64) domain.InvoiceLineItem {
+		return domain.InvoiceLineItem{
+			LineType: domain.LineTypeBaseFee, Description: desc, Quantity: qty,
+			UnitAmountCents: cents, AmountCents: cents, TotalAmountCents: cents, Currency: "USD",
 		}
 	}
-	if upgrade.ID == "" || upgrade.Status != domain.InvoiceFinalized || upgrade.AmountPaidCents != 0 || upgrade.SubtotalCents <= 0 {
-		t.Fatalf("upgrade invoice: id=%q status=%s amount_paid=%dc subtotal=%dc, want one finalized, unpaid, above zero",
-			upgrade.ID, upgrade.Status, upgrade.AmountPaidCents, upgrade.SubtotalCents)
-	}
-	// The shape this test exists for. If the writer starts stamping line
-	// periods, this test no longer covers the rows already stored without one.
-	upLines, err := r.f.invStore.ListLineItems(r.base, r.f.tenantID, upgrade.ID)
-	if err != nil || len(upLines) != 2 {
-		t.Fatalf("upgrade invoice lines: %v, %d lines, want the credit and charge pair", err, len(upLines))
-	}
-	for _, li := range upLines {
-		if li.LineType != domain.LineTypeBaseFee || li.BillingPeriodStart != nil {
-			t.Fatalf("upgrade line: type=%s period_start=%v, want base_fee with no period", li.LineType, li.BillingPeriodStart)
-		}
+	upgrade, err := r.f.invStore.CreateWithLineItems(r.base, r.f.tenantID, domain.Invoice{
+		CustomerID: r.f.customerID, SubscriptionID: r.f.subID, InvoiceNumber: "HC-UPGRADE-991",
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
+		BillingReason: domain.BillingReasonSubscriptionUpdate,
+		SubtotalCents: charge - credit, TotalAmountCents: charge - credit, AmountDueCents: charge - credit,
+		BillingPeriodStart: changeAt, BillingPeriodEnd: r.f.cycleEnd,
+		IssuedAt: &changeAt, DueAt: &changeAt, CreatedAt: changeAt,
+	}, []domain.InvoiceLineItem{
+		baseLine("Unused time on 1 seat", 1, -credit),
+		baseLine("Remaining time on 2 seats", 1, charge),
+	})
+	if err != nil {
+		t.Fatalf("write the earlier release's upgrade invoice: %v", err)
 	}
 
 	canceled, credited, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)

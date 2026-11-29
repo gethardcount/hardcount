@@ -63,8 +63,8 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 
 // EnqueueEventTx queues eventType for subscription subID on the caller's
 // tx, carrying the subscription with its items as tx reads it now, and extra
-// beside it. A caller that writes a subscription's change on its own tx (the
-// item changes, the threshold fire) calls it after the change's last write
+// beside it. A caller that writes a subscription's change on its own tx (a
+// plan change, the threshold fire) calls it after the change's last write
 // to the subscription and its items, so the event shows what GET returns
 // after the commit. An error fails the change. tenantID is accepted for
 // symmetry with the store's other *Tx methods; RLS scoping rides the tx.
@@ -189,7 +189,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 	// The customer-rules lock comes before the insert, so the
 	// customer's status and every check after it (the meter check below,
-	// the currency check in billFn) read what earlier creates, item changes
+	// the currency check in billFn) read what earlier creates, plan changes
 	// and customer updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -442,7 +442,7 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 // transaction, so a billing failure rolls the cancel back rather than leaving
 // a canceled sub with an uninvoiced partial period (a revenue leak: there is
 // no final-on-cancel reconciler). ADR-056 coordinator pattern. The external
-// finalize (tax commit + auto-charge) and the proration relief's legs run
+// finalize (tax commit + auto-charge) and the relief's legs run
 // post-commit via the caller (FinalizeOnCreateInvoice / FinishRelief). billFn
 // may be nil. billFn gets the row as the flip left it; the row returned, and
 // the one subscription.canceled carries, is the retired one (finishCancelTx).
@@ -532,8 +532,6 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 // Resume collection releases them.
 //
 // The pending plan lives on subscription_items, so it takes a second UPDATE.
-// Clearing only the pending columns writes no subscription_item_changes row:
-// the trigger records plan, quantity and removal changes only.
 func retireLiveOnlyStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
 	var sub domain.Subscription
 	if err := scanSubRow(tx.QueryRowContext(ctx, `
@@ -682,7 +680,7 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 //
 // The CAS proves `expected` (period start + watermark) as well as
 // status='active': a closer that planned this terminal close from a period
-// another writer has since moved (a swap, a sibling close) writes
+// another writer has since moved (a sibling close, a cancel) writes
 // nothing. Zero rows disambiguate to ErrNotFound (row gone) or
 // ErrWatermarkMoved — ONE sentinel for "already canceled" and "period
 // moved", because in both cases the closer's snapshot is stale and it must
@@ -996,8 +994,8 @@ func (s *PostgresStore) SetDunningPause(ctx context.Context, tenantID, subID, in
 // invoice.DunningPauseReleaser). When a dunning pause on the invoice's
 // subscription waits for this invoice's payment, it locks the subscription
 // row before the caller locks the invoice, so the release keeps the order
-// every writer of both takes (lockSubscriptionRow): a cancel or plan swap
-// that holds the subscription and then relieves the invoice is waited for,
+// every writer of both takes (lockSubscriptionRow): a cancel that holds the
+// subscription and then relieves the invoice is waited for,
 // not deadlocked with. Any other subscription is not locked, so a payment
 // waits behind nothing it did not wait behind before.
 //
@@ -1376,31 +1374,27 @@ func (s *PostgresStore) ListExpiredPauseCollections(ctx context.Context, before 
 // next_billing_at must still equal what the caller read. Under READ COMMITTED
 // a closer that blocks on another closer's lock re-evaluates this WHERE
 // against the row that other closer committed, so the loser sees 0 rows and
-// writes nothing; the engine and the swap roll their tx back before any
-// invoice exists.
+// writes nothing; the engine rolls its tx back before any invoice exists.
 //
-// Normal cycle close passes the sub's existing BillingAnchorDay unchanged;
-// the re-anchor path (cross-interval plan swap) passes the recomputed anchor
-// day for the new "now" cadence (ADR-055). A verify-only caller (the
+// The billing anchor day is left as it is. A verify-only caller (the
 // threshold fire) passes the row's CURRENT values: it
 // must be an UPDATE, not SELECT … FOR UPDATE, so every closer shares one
 // statement, one lock mode and one test — FOR UPDATE would also take the
 // stronger lock that blocks the FK FOR KEY SHARE of unrelated invoice inserts.
 // tenantID is accepted for symmetry with the store's other *Tx methods; RLS
 // scoping rides the tx's tenant binding.
-func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time, anchorDay int) error {
+func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions
 		   SET current_billing_period_start = $1,
 		       current_billing_period_end   = $2,
 		       next_billing_at              = $3,
-		       billing_anchor_day           = $4,
-		       updated_at                   = $5
-		 WHERE id = $6
-		   AND status = $7
-		   AND current_billing_period_start IS NOT DISTINCT FROM $8
-		   AND next_billing_at              IS NOT DISTINCT FROM $9
-	`, periodStart, periodEnd, nextBillingAt, anchorDay, clock.Now(ctx), id,
+		       updated_at                   = $4
+		 WHERE id = $5
+		   AND status = $6
+		   AND current_billing_period_start IS NOT DISTINCT FROM $7
+		   AND next_billing_at              IS NOT DISTINCT FROM $8
+	`, periodStart, periodEnd, nextBillingAt, clock.Now(ctx), id,
 		string(expected.Status), expected.Start, expected.Next)
 	if err != nil {
 		return err
@@ -1538,8 +1532,8 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // (ADR-115). That mode leaves the FOR KEY SHARE of an invoice insert's
 // foreign-key check free.
 //
-// Every writer of a subscription's state takes this row first. A service item
-// change (LockForItemChangeTx) takes the customer-rules lock next
+// Every writer of a subscription's state takes this row first. A plan change
+// (LockForItemChangeTx) takes the customer-rules lock next
 // (lockCustomerRulesTx). A writer that references more than one
 // plan takes them after that (lockPlansTx); item rows, billing_intervals and
 // invoices come after. The dunning pause takes the same
@@ -1549,9 +1543,9 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // check (see
 // LockDunningPauseTx). So two of them cannot deadlock, and a change
 // that read the state under this lock (LockForItemChangeTx) has seen every
-// item change that committed before it. A transaction that already holds the
-// row (the plan swap after its period CAS, an item change after
-// LockForItemChangeTx) takes it again without waiting.
+// item write that committed before it. A transaction that already holds the
+// row (a plan change after LockForItemChangeTx) takes it again without
+// waiting.
 func lockSubscriptionRow(ctx context.Context, tx *sql.Tx, subscriptionID string) error {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, subscriptionID).Scan(&id)
@@ -1602,31 +1596,22 @@ func lockSubscriptionOfItem(ctx context.Context, tx *sql.Tx, itemID string) erro
 
 // lockPlansTx takes every plan a writer will reference, in ascending id, in
 // one statement (D08 §4.21). FOR KEY SHARE is the lock the foreign-key checks
-// on subscription_items, subscription_item_changes and billing_intervals
-// take, so those checks then find it held.
+// on subscription_items and billing_intervals take, so those checks then find
+// it held.
 //
 // Without it, the checks take plans in the order the statements reach them.
-// A swap A→B reaches B first (the item's new plan_id), then A (the change
-// row's from_plan_id). The meter-in-use guard (D05, CountSubsUsingMeterTx)
-// locks the plans that list a meter FOR UPDATE in ascending id. With
-// id(A) < id(B) the two waited on each other, and Postgres aborted one with
-// a deadlock error (40P01). Both now take plans in the same order.
+// The meter-in-use guard (D05, CountSubsUsingMeterTx) locks the plans that
+// list a meter FOR UPDATE in ascending id, so a writer that reached two plans
+// in the other order waited on it while it waited on the writer, and
+// Postgres aborted one with a deadlock error (40P01). Both now take plans in
+// the same order.
 //
-// A writer that references more than one plan calls it right after its
+// A writer that references more than one plan (a create with several items,
+// the boundary apply of scheduled changes) calls it right after its
 // subscription row and the customer-rules lock, before it locks any other
-// row. D05 is the only plan lock that blocks FOR KEY SHARE, and it waits
-// only for plans. A writer that waits
-// for a plan while it holds another row can still close a cycle through a
-// third transaction: one that holds a higher plan and waits for that row. The
-// cross-interval swap is the case: an activation holds plan B and waits for
-// the tenant's number row to number its invoice, D05 holds A and waits for B,
-// and a swap off A that has numbered its refund credit note waits for A. So
-// the swap takes its plans (LockPlansTx) after its period CAS and before its
-// refund drafts. Item add and schedule call it too, though one plan is in
-// order by itself. Quantity change and removal reference only the item's own
-// plan and leave it to their foreign-key checks. Those run in the item write,
-// before the proration invoice or clawback credit note takes a number, and
-// must stay there.
+// row. D05 is the only plan lock that blocks FOR KEY SHARE, and it waits only
+// for plans. Scheduling a change calls it too, though one plan is in order by
+// itself.
 //
 // The order is the database's ORDER BY id, the one D05 uses. A plan RLS hides
 // from the transaction is not locked here; its foreign-key check still
@@ -1712,7 +1697,7 @@ func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, items []itemPlan) err
 	}
 	if sameSub {
 		return errs.InvalidState(fmt.Sprintf(
-			"this subscription already has an item billing meter %s — usage would be invoiced twice; remove or swap the existing item instead",
+			"this subscription already has an item billing meter %s — usage would be invoiced twice; pick a plan that does not bill it",
 			meterID))
 	}
 	return errs.InvalidState(fmt.Sprintf(
@@ -1727,11 +1712,6 @@ func itemPlanIDs(items []domain.SubscriptionItem) []string {
 		ids = append(ids, it.PlanID)
 	}
 	return ids
-}
-
-// LockPlansTx: see the Store interface.
-func (s *PostgresStore) LockPlansTx(ctx context.Context, tx *sql.Tx, planIDs []string) error {
-	return lockPlansTx(ctx, tx, planIDs)
 }
 
 // LockForItemChangeTx: see the Store interface. tenantID keys the
@@ -1765,9 +1745,8 @@ func (s *PostgresStore) GetItem(ctx context.Context, tenantID, itemID string) (d
 	defer postgres.Rollback(tx)
 
 	var item domain.SubscriptionItem
-	// deleted_at IS NULL — soft-deleted items are hidden from live
-	// reads (migration 0102). Operators wanting historical state read
-	// from subscription_item_changes / the audit log.
+	// deleted_at IS NULL — items an earlier release removed are hidden
+	// from live reads (migration 0102). Their history is in the audit log.
 	err = tx.QueryRowContext(ctx, `SELECT `+itemCols+` FROM subscription_items WHERE id = $1 AND deleted_at IS NULL`, itemID).
 		Scan(scanItemDest(&item)...)
 	if err == sql.ErrNoRows {
@@ -1776,228 +1755,10 @@ func (s *PostgresStore) GetItem(ctx context.Context, tenantID, itemID string) (d
 	return item, err
 }
 
-// AddItem is AddItemTx in a transaction of its own.
-func (s *PostgresStore) AddItem(ctx context.Context, tenantID string, item domain.SubscriptionItem) (domain.SubscriptionItem, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	defer postgres.Rollback(tx)
-	stored, err := s.addItemInTx(ctx, tx, tenantID, item)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// AddItemTx is the in-transaction variant of AddItem — the caller owns
-// the tx (already opened with the correct RLS/tenant context) and is
-// responsible for commit/rollback. Used by the subscription handler's
-// AddItem flow to compose the item insert atomically with the proration
-// invoice or credit insert. Without this, item add committed in its own
-// tx and a subsequent proration failure left an orphan item — the bug
-// surfaced during EX3 manual test 2026-05-28.
-func (s *PostgresStore) AddItemTx(ctx context.Context, tx *sql.Tx, tenantID string, item domain.SubscriptionItem) (domain.SubscriptionItem, error) {
-	return s.addItemInTx(ctx, tx, tenantID, item)
-}
-
-// addItemInTx is the shared implementation. AddItem opens+commits its
-// own tx; AddItemTx delegates commit to the caller.
-func (s *PostgresStore) addItemInTx(ctx context.Context, tx *sql.Tx, tenantID string, item domain.SubscriptionItem) (domain.SubscriptionItem, error) {
-	if err := lockSubscriptionRow(ctx, tx, item.SubscriptionID); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	if err := lockPlansTx(ctx, tx, []string{item.PlanID}); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	qty := item.Quantity
-	if qty <= 0 {
-		qty = 1
-	}
-	now := clock.Now(ctx)
-	var stored domain.SubscriptionItem
-	err := tx.QueryRowContext(ctx, `
-		INSERT INTO subscription_items (tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,'')::jsonb,'{}'::jsonb),$6,$6)
-		RETURNING `+itemCols,
-		tenantID, item.SubscriptionID, item.PlanID, qty, string(item.Metadata), now,
-	).Scan(scanItemDest(&stored)...)
-	if err != nil {
-		if postgres.UniqueViolationConstraint(err) != "" {
-			return domain.SubscriptionItem{}, errs.AlreadyExists("plan_id",
-				fmt.Sprintf("subscription already has an item for plan %q", item.PlanID))
-		}
-		return domain.SubscriptionItem{}, err
-	}
-	if err := refuseMeterOverlapTx(ctx, tx, []itemPlan{{itemID: stored.ID, planID: stored.PlanID}}); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// ADR-101: same-tx interval open (with the day-grade 'add' clamp).
-	if err := intervalOpenForAdd(ctx, tx, stored.ID, stored.SubscriptionID, stored.PlanID, stored.Quantity, now); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// UpdateItemQuantity is UpdateItemQuantityTx in a transaction of its own.
-func (s *PostgresStore) UpdateItemQuantity(ctx context.Context, tenantID, itemID string, quantity int64) (domain.SubscriptionItem, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	defer postgres.Rollback(tx)
-	stored, err := s.updateItemQuantityInTx(ctx, tx, itemID, quantity)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// UpdateItemQuantityTx is the in-transaction variant. Used by the
-// atomic UpdateItem-with-proration flow so the quantity update + the
-// proration write share one tx. ADR-030 atomic-proration follow-
-// through (2026-05-29).
-func (s *PostgresStore) UpdateItemQuantityTx(ctx context.Context, tx *sql.Tx, _ string, itemID string, quantity int64) (domain.SubscriptionItem, error) {
-	return s.updateItemQuantityInTx(ctx, tx, itemID, quantity)
-}
-
-func (s *PostgresStore) updateItemQuantityInTx(ctx context.Context, tx *sql.Tx, itemID string, quantity int64) (domain.SubscriptionItem, error) {
-	if err := lockSubscriptionOfItem(ctx, tx, itemID); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	now := clock.Now(ctx)
-	var stored domain.SubscriptionItem
-	// deleted_at IS NULL: a removed item has no open interval to move, so a
-	// change racing its removal is not found rather than failing in
-	// intervalTransition.
-	err := tx.QueryRowContext(ctx, `
-		UPDATE subscription_items
-		SET quantity = $1, updated_at = $2
-		WHERE id = $3 AND deleted_at IS NULL
-		RETURNING `+itemCols,
-		quantity, now, itemID,
-	).Scan(scanItemDest(&stored)...)
-	if err == sql.ErrNoRows {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// ADR-101: quantity moves at the raw instant — end the current
-	// interval, open the successor, same tx.
-	if err := intervalTransition(ctx, tx, stored.ID, stored.SubscriptionID, now, "", &quantity, "quantity"); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// ApplyItemPlanImmediately is ApplyItemPlanImmediatelyTx in a transaction
-// of its own.
-func (s *PostgresStore) ApplyItemPlanImmediately(ctx context.Context, tenantID, itemID, newPlanID string, changedAt time.Time) (domain.SubscriptionItem, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	defer postgres.Rollback(tx)
-	stored, err := s.applyItemPlanImmediatelyInTx(ctx, tx, itemID, newPlanID, changedAt)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// ApplyItemPlanImmediatelyTx is the in-transaction variant — same
-// atomicity rationale as the other Tx variants. ADR-030 atomic-
-// proration follow-through (2026-05-29).
-func (s *PostgresStore) ApplyItemPlanImmediatelyTx(ctx context.Context, tx *sql.Tx, _ string, itemID, newPlanID string, changedAt time.Time) (domain.SubscriptionItem, error) {
-	return s.applyItemPlanImmediatelyInTx(ctx, tx, itemID, newPlanID, changedAt)
-}
-
-func (s *PostgresStore) applyItemPlanImmediatelyInTx(ctx context.Context, tx *sql.Tx, itemID, newPlanID string, changedAt time.Time) (domain.SubscriptionItem, error) {
-	if err := lockSubscriptionOfItem(ctx, tx, itemID); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// The swap references the item's current plan (the change row's
-	// from_plan_id) and the new one. The current plan cannot change now:
-	// every item writer takes the subscription row first.
-	var currentPlanID string
-	if err := tx.QueryRowContext(ctx, `SELECT plan_id FROM subscription_items WHERE id = $1`, itemID).Scan(&currentPlanID); err != nil {
-		if err == sql.ErrNoRows {
-			return domain.SubscriptionItem{}, errs.ErrNotFound
-		}
-		return domain.SubscriptionItem{}, err
-	}
-	if err := lockPlansTx(ctx, tx, []string{currentPlanID, newPlanID}); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// Clears any scheduled change — an immediate swap supersedes a pending one.
-	// deleted_at IS NULL: as in updateItemQuantityInTx.
-	var stored domain.SubscriptionItem
-	err := tx.QueryRowContext(ctx, `
-		UPDATE subscription_items
-		SET plan_id = $1,
-		    plan_changed_at = $2,
-		    pending_plan_id = NULL,
-		    pending_plan_effective_at = NULL,
-		    updated_at = $2
-		WHERE id = $3 AND deleted_at IS NULL
-		RETURNING `+itemCols,
-		newPlanID, changedAt, itemID,
-	).Scan(scanItemDest(&stored)...)
-	if err == sql.ErrNoRows {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	if err != nil {
-		if postgres.UniqueViolationConstraint(err) != "" {
-			return domain.SubscriptionItem{}, errs.AlreadyExists("plan_id",
-				fmt.Sprintf("subscription already has an item for plan %q", newPlanID))
-		}
-		return domain.SubscriptionItem{}, err
-	}
-	if err := refuseMeterOverlapTx(ctx, tx, []itemPlan{{itemID: stored.ID, planID: newPlanID}}); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// ADR-101: the plan swap moves at its effective instant, same tx.
-	if err := intervalTransition(ctx, tx, stored.ID, stored.SubscriptionID, changedAt, newPlanID, nil, "plan"); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// SetItemPendingPlan is SetItemPendingPlanTx in a transaction of its own.
-func (s *PostgresStore) SetItemPendingPlan(ctx context.Context, tenantID, itemID, pendingPlanID string, effectiveAt time.Time) (domain.SubscriptionItem, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	defer postgres.Rollback(tx)
-	stored, err := s.setItemPendingPlanInTx(ctx, tx, itemID, pendingPlanID, effectiveAt)
-	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	return stored, nil
-}
-
-// SetItemPendingPlanTx is SetItemPendingPlan on the caller's tx: the
-// service schedules a change from the state it read under the subscription
-// row lock (#1270).
+// SetItemPendingPlanTx schedules a plan change on an item, on the caller's
+// tx: the service schedules it from the state it read under the
+// subscription row lock (#1270).
 func (s *PostgresStore) SetItemPendingPlanTx(ctx context.Context, tx *sql.Tx, _ string, itemID, pendingPlanID string, effectiveAt time.Time) (domain.SubscriptionItem, error) {
-	return s.setItemPendingPlanInTx(ctx, tx, itemID, pendingPlanID, effectiveAt)
-}
-
-func (s *PostgresStore) setItemPendingPlanInTx(ctx context.Context, tx *sql.Tx, itemID, pendingPlanID string, effectiveAt time.Time) (domain.SubscriptionItem, error) {
 	if err := lockSubscriptionOfItem(ctx, tx, itemID); err != nil {
 		return domain.SubscriptionItem{}, err
 	}
@@ -2006,7 +1767,7 @@ func (s *PostgresStore) setItemPendingPlanInTx(ctx context.Context, tx *sql.Tx, 
 	}
 	now := clock.Now(ctx)
 	var stored domain.SubscriptionItem
-	// deleted_at IS NULL: as in updateItemQuantityInTx.
+	// deleted_at IS NULL: an item an earlier release removed is not live.
 	err := tx.QueryRowContext(ctx, `
 		UPDATE subscription_items
 		SET pending_plan_id = $1,
@@ -2047,7 +1808,7 @@ func (s *PostgresStore) ClearItemPendingPlan(ctx context.Context, tenantID, item
 
 	now := clock.Now(ctx)
 	var stored domain.SubscriptionItem
-	// deleted_at IS NULL: as in setItemPendingPlanInTx.
+	// deleted_at IS NULL: as in SetItemPendingPlanTx.
 	err = tx.QueryRowContext(ctx, `
 		UPDATE subscription_items
 		SET pending_plan_id = NULL,
@@ -2113,10 +1874,10 @@ func (s *PostgresStore) ApplyDuePendingItemPlansAtomic(ctx context.Context, tena
 	if err := lockSubscriptionRow(ctx, tx, subscriptionID); err != nil {
 		return AppliedPlanChanges{}, err
 	}
-	// Each due item references its current plan (the change row's
-	// from_plan_id, and the event's old_plan_id) and its pending one. The
-	// same predicate as the UPDATE below, read under the subscription row
-	// lock, so the set cannot change.
+	// The plans the due items move onto, which the UPDATE below references,
+	// and the plan each item leaves, which its event names. The same
+	// predicate as the UPDATE, read under the subscription row lock, so the
+	// set cannot change.
 	var duePlans []string
 	oldPlan := map[string]string{} // item id → the plan it leaves
 	if err := func() error {
@@ -2135,7 +1896,7 @@ func (s *PostgresStore) ApplyDuePendingItemPlansAtomic(ctx context.Context, tena
 				return err
 			}
 			oldPlan[id] = cur
-			duePlans = append(duePlans, cur, pending)
+			duePlans = append(duePlans, pending)
 		}
 		return rows.Err()
 	}(); err != nil {
@@ -2148,10 +1909,10 @@ func (s *PostgresStore) ApplyDuePendingItemPlansAtomic(ctx context.Context, tena
 	// Swap every item under the subscription whose pending change is due.
 	// All items move in one statement so a caller reading the result sees a
 	// consistent snapshot. Other items (no pending change or pending-but-future)
-	// are untouched. Soft-deleted items are excluded (ADR-101 wiring pass):
-	// applying a stale pending to a removed row mutated dead state no reader
-	// bills, wrote no fact row (the 0129 trigger skips deleted rows), and
-	// would now demand an interval for an item whose lifetime already ended.
+	// are untouched. Items an earlier release removed are excluded: applying
+	// a stale pending change to a removed row would change dead state no
+	// reader bills, and demand an interval for an item whose lifetime already
+	// ended.
 	rows, err := tx.QueryContext(ctx, `
 		UPDATE subscription_items
 		SET plan_id = pending_plan_id,
@@ -2179,12 +1940,10 @@ func (s *PostgresStore) ApplyDuePendingItemPlansAtomic(ctx context.Context, tena
 	if err := rows.Err(); err != nil {
 		return AppliedPlanChanges{}, err
 	}
-	// ADR-101: each swap moves at the gate it was applied at ($now — the
-	// caller's period boundary during catch-up, NOT re-snapped). When a
-	// later-instant change already sealed past the gate (engine-down
-	// interleave), intervalTransition splices retroactively.
+	// ADR-101: each change moves at the gate it was applied at ($now — the
+	// caller's period boundary during catch-up, NOT re-snapped).
 	for _, ch := range swapped {
-		if err := intervalTransition(ctx, tx, ch.ItemID, subscriptionID, now, ch.NewPlanID, nil, "plan_scheduled"); err != nil {
+		if err := intervalChangePlan(ctx, tx, ch.ItemID, now, ch.NewPlanID); err != nil {
 			return AppliedPlanChanges{}, err
 		}
 	}
@@ -2218,52 +1977,6 @@ func (s *PostgresStore) enqueuePlanChangesApplied(ctx context.Context, tx *sql.T
 		}
 	}
 	return nil
-}
-
-// RemoveItem is RemoveItemTx in a transaction of its own.
-func (s *PostgresStore) RemoveItem(ctx context.Context, tenantID, itemID string) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-	if err := s.removeItemInTx(ctx, tx, itemID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// RemoveItemTx is the in-transaction variant — same atomicity
-// rationale as the other Tx variants. ADR-030 atomic-proration follow-
-// through (2026-05-29).
-func (s *PostgresStore) RemoveItemTx(ctx context.Context, tx *sql.Tx, _ string, itemID string) error {
-	return s.removeItemInTx(ctx, tx, itemID)
-}
-
-func (s *PostgresStore) removeItemInTx(ctx context.Context, tx *sql.Tx, itemID string) error {
-	// Soft-delete (migration 0102). Physical DELETE fought the
-	// `invoices_source_subscription_item_id_fkey` constraint whenever
-	// the item had been involved in a proration event — common after
-	// the first cycle. Marking the row deleted preserves the FK
-	// back-pointer for auditors while making the item invisible to
-	// active-state queries via their `deleted_at IS NULL` filter.
-	if err := lockSubscriptionOfItem(ctx, tx, itemID); err != nil {
-		return err
-	}
-	now := clock.Now(ctx)
-	var subID string
-	err := tx.QueryRowContext(ctx,
-		`UPDATE subscription_items SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted_at IS NULL RETURNING subscription_id`,
-		now, itemID,
-	).Scan(&subID)
-	if err == sql.ErrNoRows {
-		return errs.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	// ADR-101: the soft-delete instant seals the item's billable lifetime.
-	return intervalCloseForRemove(ctx, tx, itemID, subID, now)
 }
 
 // FindMeterConflicts implements the double-billing guard's conflict scan:
@@ -2914,60 +2627,6 @@ func (s *PostgresStore) CountLiveSubsByPlan(ctx context.Context, tenantID, planI
 		return 0, err
 	}
 	return count, nil
-}
-
-// ListItemChangesInPeriod returns every subscription_item_changes row
-// for the given subscription whose changed_at falls within
-// (periodStart, periodEnd]. Drives segment-aware cycle-close billing —
-// each row demarcates a [pre-change, post-change] boundary the engine
-// uses to bill each segment at its own plan + quantity rate.
-//
-// Range is exclusive-left, inclusive-right: a change exactly at
-// periodEnd (a scheduled plan swap firing at the boundary) belongs to
-// the closing period, NOT the next period. Same-instant rows (one
-// action's writes share its instant) tie-break
-// by wall-clock created_at — ids are random hex and carry no sequence,
-// and id-ordering was observed on real data putting a 'plan' row
-// before its own item's 'add', which walks the segments at the WRONG
-// plan (ADR-101 Phase 2 root-cause fix; previously "stable but
-// arbitrary").
-func (s *PostgresStore) ListItemChangesInPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.SubscriptionItemChange, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, tenant_id, subscription_id,
-		       COALESCE(subscription_item_id, ''), change_type,
-		       COALESCE(from_plan_id, ''), COALESCE(to_plan_id, ''),
-		       COALESCE(from_quantity, 0), COALESCE(to_quantity, 0),
-		       changed_at, created_at
-		FROM subscription_item_changes
-		WHERE subscription_id = $1
-		  AND changed_at > $2
-		  AND changed_at <= $3
-		ORDER BY changed_at ASC, created_at ASC, id ASC
-	`, subscriptionID, periodStart, periodEnd)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.SubscriptionItemChange
-	for rows.Next() {
-		var c domain.SubscriptionItemChange
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.SubscriptionID,
-			&c.SubscriptionItemID, &c.ChangeType,
-			&c.FromPlanID, &c.ToPlanID,
-			&c.FromQuantity, &c.ToQuantity,
-			&c.ChangedAt, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
 }
 
 // subRowWithExtra lets StreamForExport reuse scanSubRow unchanged while

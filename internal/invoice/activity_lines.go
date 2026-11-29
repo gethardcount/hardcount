@@ -51,14 +51,7 @@ func whyInvoiceExists(inv domain.Invoice) activity.Segment {
 	case domain.BillingReasonSubscriptionCreate:
 		return activity.Text("First invoice")
 	case domain.BillingReasonSubscriptionUpdate:
-		switch inv.SourceChangeType {
-		case domain.ItemChangeTypePlan:
-			return activity.Text("Plan change")
-		case domain.ItemChangeTypeQuantity:
-			return activity.Text("Quantity change")
-		case domain.ItemChangeTypeAdd:
-			return activity.Text("Item added")
-		}
+		// Only earlier releases made these invoices.
 		return activity.Text("Subscription change")
 	case domain.BillingReasonThreshold:
 		return activity.Text("Spend threshold crossed")

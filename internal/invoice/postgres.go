@@ -202,21 +202,14 @@ func (d decryptScanner) Scan(src any) error {
 // "unknown constraint" branch.
 const (
 	idxInvoicesBillingPeriodDedup  = "idx_invoices_billing_period_dedup"
-	idxInvoicesProrationDedup      = "idx_invoices_proration_dedup"
 	idxInvoicesInvoiceNumberUnique = "invoices_tenant_id_livemode_invoice_number_key"
 	idxInvoicesPublicTokenUnique   = "idx_invoices_public_token_hash"
 	idxInvoicesThresholdPerCycle   = "idx_invoices_threshold_unique_per_cycle"
 )
 
 // mapInvoiceUniqueViolation routes a Postgres unique-violation error to
-// a structured DomainError tagged with the constraint that fired. Pre-
-// 2026-05-28 every invoice unique violation was squashed into a single
-// "billing_period" or "invoice_number" message — callers couldn't tell
-// which constraint fired and the proration-retry path mis-routed
-// billing-period collisions through GetByProrationSource (which then
-// returned "not found" because the existing row had a different item
-// ID). See ADR-030 cross-flow audit + feedback_no_silent_fallbacks
-// memory.
+// a structured DomainError tagged with the constraint that fired, so a
+// caller can tell which one it was (feedback_no_silent_fallbacks).
 //
 // Returns nil if err isn't a unique violation; caller passes the
 // original err through unchanged in that case.
@@ -239,9 +232,6 @@ func mapInvoiceUniqueViolation(err error, inv domain.Invoice) error {
 		return errs.AlreadyExists("billing_period",
 			fmt.Sprintf("invoice already exists for subscription %q period %s",
 				inv.SubscriptionID, period)).WithCode(errs.CodeInvoiceBillingPeriodTaken)
-	case idxInvoicesProrationDedup:
-		return errs.AlreadyExists("proration_source",
-			"proration invoice already exists for this item change").WithCode("invoice_proration_source_taken")
 	case idxInvoicesInvoiceNumberUnique:
 		return errs.AlreadyExists("invoice_number",
 			fmt.Sprintf("invoice number %q already exists", inv.InvoiceNumber)).WithCode("invoice_number_taken")
@@ -270,8 +260,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	billing_period_start, billing_period_end, issued_at, due_at, paid_at, voided_at, uncollectible_at,
 	COALESCE(stripe_payment_intent_id,''), COALESCE(last_payment_error,''),
 	auto_charge_pending, net_payment_term_days, COALESCE(memo,''), COALESCE(footer,''),
-	created_at, updated_at, source_plan_changed_at, COALESCE(source_subscription_item_id,''),
-	COALESCE(source_change_type,''),
+	created_at, updated_at,
 	tax_provider, tax_calculation_id, COALESCE(tax_transaction_id,''),
 	tax_reverse_charge, tax_exempt_reason,
 	tax_status, tax_deferred_at, tax_retry_count, tax_pending_reason,
@@ -414,32 +403,6 @@ func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, _ string, id stri
 	return inv, err
 }
 
-// GetByProrationSource returns the invoice previously generated for a
-// specific (subscription, item, change_type, change_at) event, if any.
-// Callers use this after CreateWithLineItems returns ErrAlreadyExists to
-// complete an idempotent retry — the proration dedup index ensures
-// uniqueness. change_type disambiguates plan-vs-quantity-vs-add-vs-remove
-// mutations that coincidentally share a wall-clock timestamp; the item id
-// keeps cross-item changes in the same transaction distinct.
-func (s *PostgresStore) GetByProrationSource(ctx context.Context, tenantID, subscriptionID, subscriptionItemID string, changeType domain.ItemChangeType, changeAt time.Time) (domain.Invoice, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var inv domain.Invoice
-	err = tx.QueryRowContext(ctx, `SELECT `+invCols+`
-		FROM invoices
-		WHERE tenant_id = $1 AND subscription_id = $2 AND source_subscription_item_id = $3 AND source_change_type = $4 AND source_plan_changed_at = $5`,
-		tenantID, subscriptionID, subscriptionItemID, string(changeType), changeAt,
-	).Scan(s.scanInvDest(&inv)...)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	return inv, err
-}
-
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -536,8 +499,8 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // row, hands the closure the invoice as it is UNDER THE LOCK (so a caller can
 // re-check what its earlier snapshot assumed), then flips the status and runs
 // the closure's writes on the same tx. The billing engine voids a fully-unused
-// unpaid prebill this way inside the cancel / plan-swap transaction, so the
-// relief commits — or rolls back — with the change that caused it.
+// unpaid prebill this way inside the cancel's transaction, so the relief
+// commits — or rolls back — with the cancel.
 //
 // Last, it queues the move's event on tx (invoice.voided,
 // invoice.marked_uncollectible or invoice.finalized) and returns the
@@ -1460,8 +1423,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 //
 // Lock order: invoice row → customer credit lock → number row → ledger rows.
 // Every other writer of these keeps it: a credit note locks its invoice, then
-// the customer (a commit refund), then the number row; a cancel or plan swap
-// returns credit (the customer lock) before it takes numbers; the credit store
+// the customer (a commit refund), then the number row; a cancel returns
+// credit (the customer lock) before it takes numbers; the credit store
 // takes the invoice row before the customer lock. The grant takes the
 // customer lock again, which is free: it is a transaction-scoped advisory
 // lock, re-entrant within the transaction. Invoice and credit-note numbers
@@ -2478,12 +2441,9 @@ func (s *PostgresStore) CreateNumberedAudited(
 	return out, nil
 }
 
-// CreateWithLineItemsTx is the in-transaction variant used by the
-// subscription handler's atomic AddItem-with-proration flow: the caller
-// has already opened a tx wrapping the sub-item insert, and the
-// proration invoice insert needs to share that tx so a failure here
-// rolls back the item add too. ADR-030 atomic-proration follow-through.
-// The engine's coordinator transactions use it too. An invoice born
+// CreateWithLineItemsTx is the in-transaction variant the engine's
+// coordinator transactions use (a create, a period close, a cancel), so a
+// failure here rolls back the caller's change too. An invoice born
 // finalized queues invoice.finalized on the caller's tx, so the event
 // commits or rolls back with the caller's change.
 func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
@@ -2542,12 +2502,11 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 			total_amount_cents, amount_due_cents, amount_paid_cents, credits_applied_cents,
 			billing_period_start, billing_period_end, issued_at, due_at,
 			net_payment_term_days, memo, footer, metadata, created_at, updated_at,
-			source_plan_changed_at, source_subscription_item_id, source_change_type,
 			tax_provider, tax_calculation_id, tax_reverse_charge, tax_exempt_reason,
 			tax_status, tax_deferred_at, tax_retry_count, tax_pending_reason, tax_error_code, billing_reason,
 			public_token_encrypted, public_token_hash, paid_at, voided_at,
 			billing_timezone, auto_charge_pending, tax_inclusive)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44)
 		RETURNING `+invCols,
 		id, tenantID, inv.CustomerID, postgres.NullableString(inv.SubscriptionID), invoiceNumberArg(inv),
 		inv.Status, inv.PaymentStatus, inv.Currency,
@@ -2559,9 +2518,6 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		postgres.NullableTime(inv.IssuedAt), postgres.NullableTime(inv.DueAt),
 		inv.NetPaymentTermDays, postgres.NullableString(inv.Memo),
 		postgres.NullableString(inv.Footer), now,
-		postgres.NullableTime(inv.SourcePlanChangedAt),
-		postgres.NullableString(inv.SourceSubscriptionItemID),
-		postgres.NullableString(string(inv.SourceChangeType)),
 		inv.TaxProvider, inv.TaxCalculationID, inv.TaxReverseCharge, inv.TaxExemptReason,
 		string(taxStatus), postgres.NullableTime(inv.TaxDeferredAt), inv.TaxRetryCount, inv.TaxPendingReason,
 		postgres.NullableString(inv.TaxErrorCode),
@@ -2579,7 +2535,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		}
 		return domain.Invoice{}, err
 	}
-	// Born issued (cycle close, threshold, cancel final, day-1, proration):
+	// Born issued (cycle close, threshold, cancel final, day-1):
 	// copy the parties in this same transaction (ADR-109).
 	if inv.Status != domain.InvoiceDraft {
 		if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
@@ -3310,16 +3266,6 @@ func (s *PostgresStore) SetAutoChargePending(ctx context.Context, tenantID, id s
 	return tx.Commit()
 }
 
-// SetAutoChargePendingTx is the tx-aware variant: it runs the enrollment UPDATE on
-// the caller's (RLS-scoped) tx so it commits atomically with the surrounding change
-// — used by the atomic proration item-change path so enrollment can't fail as a
-// separate post-commit write and strand a committed charge invoice unenrolled.
-func (s *PostgresStore) SetAutoChargePendingTx(ctx context.Context, tx *sql.Tx, tenantID, id string, pending bool) error {
-	_, err := tx.ExecContext(ctx, `UPDATE invoices SET auto_charge_pending = $1, updated_at = $2 WHERE id = $3`,
-		pending, clock.Now(ctx), id)
-	return err
-}
-
 // SetTaxTransaction persists the upstream tax_transaction reference
 // (Stripe: tx_xxx) after a successful CommitTax. Required by the credit
 // note reversal path, which keys the reversal on the original
@@ -4031,8 +3977,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		&inv.IssuedAt, &inv.DueAt, &inv.PaidAt, &inv.VoidedAt, &inv.UncollectibleAt,
 		&inv.StripePaymentIntentID, &inv.LastPaymentError,
 		&inv.AutoChargePending, &inv.NetPaymentTermDays, &inv.Memo, &inv.Footer,
-		&inv.CreatedAt, &inv.UpdatedAt, &inv.SourcePlanChangedAt,
-		&inv.SourceSubscriptionItemID, (*string)(&inv.SourceChangeType),
+		&inv.CreatedAt, &inv.UpdatedAt,
 		&inv.TaxProvider, &inv.TaxCalculationID, &inv.TaxTransactionID,
 		&inv.TaxReverseCharge, &inv.TaxExemptReason,
 		(*string)(&inv.TaxStatus), &inv.TaxDeferredAt, &inv.TaxRetryCount, &inv.TaxPendingReason,
@@ -4166,94 +4111,37 @@ func (s *PostgresStore) GetByPublicToken(ctx context.Context, token string) (dom
 	return inv, livemode, nil
 }
 
-// baseFundsPeriod is the one status predicate for "this invoice charged the
-// period's in_advance base", shared by FindBaseInvoiceForPeriod and
-// FindFundingInvoicesForPeriod: every status but voided. A void annuls the
-// charge. A write-off does not: it ends collection, not the sale (ADR-111), so
-// a written-off invoice is billed but unpaid, and a mid-period change treats
-// it exactly as it treats an unpaid one (ADR-050 amendment 2026-10-23). The
-// threshold watermark keeps a written-off invoice for the same reason
-// (thresholdBillsWindow).
+// baseFundsPeriod is the status predicate of FindFundingInvoicesForPeriod for
+// "this invoice charged the period's in_advance base": every status but
+// voided. A void annuls the charge. A write-off does not: it ends collection,
+// not the sale (ADR-111), so a written-off invoice is billed but unpaid, and a
+// cancel's relief treats it exactly as it treats an unpaid one (ADR-050
+// amendment 2026-10-23). The threshold watermark keeps a written-off invoice
+// for the same reason (thresholdBillsWindow).
 const baseFundsPeriod = `i.status <> 'voided'`
 
-// FindBaseInvoiceForPeriod is the proration-credit gate: returns the
-// invoice carrying an in_advance base line for the given subscription
-// period. The line's `billing_period_start` matches the period the
-// base fee covers (industry-standard semantic — Stripe / Lago / Orb /
-// Chargebee align). Caller reads invoice.PaymentStatus to decide
-// whether a "refundable" credit (Chargebee Refundable) or "skip /
-// adjust unpaid invoice" (Chargebee Adjustment / Stripe none) shape
-// applies.
-//
-// A voided invoice is filtered out: it charged nothing. A written-off
-// (uncollectible) one is kept (baseFundsPeriod): it is billed but unpaid, so
-// an upgrade over it is refused as over an unpaid one (ADR-050 amendment
-// 2026-10-23). ORDER BY created_at DESC + LIMIT 1 surfaces the
-// most-recent matching invoice (relevant for plan-swap chains within
-// the same period that re-issued the base line). Invoices that share a
-// created_at sort by id, the later id first: an id is an xid, so within one
-// server process it follows creation order, and the answer is the same on
-// every read.
-//
-// For in_advance plans, the cycle-close invoice from the prior period (or
-// BillOnCreate's day-1 invoice for new subs) carries the base line whose
-// billing_period_start matches the period's start. For in_arrears plans no
-// such line exists. Returns errs.ErrNotFound when no matching invoice exists.
-func (s *PostgresStore) FindBaseInvoiceForPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart time.Time) (domain.Invoice, error) {
-	if subscriptionID == "" {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var inv domain.Invoice
-	err = tx.QueryRowContext(ctx, `
-		SELECT `+invCols+` FROM invoices i
-		WHERE i.subscription_id = $1
-		  AND `+baseFundsPeriod+`
-		  AND EXISTS (
-		    SELECT 1 FROM invoice_line_items li
-		    WHERE li.invoice_id = i.id
-		      AND li.line_type = 'base_fee'
-		      AND li.billing_period_start = $2
-		  )
-		ORDER BY i.created_at DESC, i.id DESC
-		LIMIT 1
-	`, subscriptionID, periodStart).Scan(s.scanInvDest(&inv)...)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	return inv, err
-}
-
 // FindFundingInvoicesForPeriod returns EVERY non-voided invoice that
-// prepaid the cycle [periodStart, periodEnd) for a subscription —
-// the day-1 base invoice AND any mid-period proration invoice that a plan
-// upgrade / quantity increase issued against the same cycle. The single-result
-// FindBaseInvoiceForPeriod misses the latter, because a mid-period proration
-// invoice's base-fee LINES carry no billing_period_start (only its header is
-// stamped, from changeAt) — so a period-wide credit sized off
-// the post-change base (cancel / cross-interval plan-swap / downgrade clawback)
-// overran that one invoice's credit-note cap and was silently dropped. The
-// owed credit must instead be fanned across the full funding set, each piece
-// capped at its own invoice. See ADR-031/ADR-048.
+// prepaid the cycle [periodStart, periodEnd) for a subscription — the base
+// invoice AND any plan-change invoice (billing_reason subscription_update)
+// an earlier release issued against the same cycle. A plan-change invoice's
+// base-fee LINES carry no billing_period_start (only its header is stamped,
+// from the change), so a cancel's credit, sized off the current base, would
+// overrun the base invoice's credit-note cap alone. The owed credit is
+// fanned across the full funding set, each piece capped at its own invoice.
+// See ADR-031/ADR-048.
 //
 // Two predicates, UNION'd (deduped per invoice row):
-//   - base invoice: a base_fee line whose billing_period_start = periodStart
-//     (the existing FindBaseInvoiceForPeriod predicate).
-//   - mid-period upgrade/qty proration invoice: identified by its fully-stamped
-//     HEADER — billing_reason='subscription_update', source_plan_changed_at in
-//     [periodStart, periodEnd), billing_period_end = periodEnd. (Its base-fee
-//     lines' billing_period_start is NULL, so the line predicate can't see
-//     it — the header is the reliable key.)
+//   - base invoice: a base_fee line whose billing_period_start = periodStart.
+//   - plan-change invoice: identified by its HEADER —
+//     billing_reason='subscription_update', billing_period_start (the
+//     change) in [periodStart, periodEnd), billing_period_end = periodEnd.
+//     (Its base-fee lines' billing_period_start is NULL, so the line
+//     predicate can't see it — the header is the reliable key.)
 //
-// A written-off (uncollectible) invoice is kept, as in FindBaseInvoiceForPeriod
-// (baseFundsPeriod): it is billed but unpaid, so a cancel, swap or decrease
-// credits it as it credits an unpaid one, lowering what it asks for, and a
-// later payment pays only the time used (ADR-050 amendment 2026-10-23).
+// A written-off (uncollectible) invoice is kept (baseFundsPeriod): it is
+// billed but unpaid, so a cancel credits it as it
+// credits an unpaid one, lowering what it asks for, and a later payment pays
+// only the time used (ADR-050 amendment 2026-10-23).
 //
 // Ordered base-first (subscription_update sorts last) then created_at ASC, then
 // id for invoices that share a created_at, so a
@@ -4283,8 +4171,8 @@ func (s *PostgresStore) FindFundingInvoicesForPeriod(ctx context.Context, tenant
 		    )
 		    OR (
 		      i.billing_reason = 'subscription_update'
-		      AND i.source_plan_changed_at >= $2
-		      AND i.source_plan_changed_at < $3
+		      AND i.billing_period_start >= $2
+		      AND i.billing_period_start < $3
 		      AND i.billing_period_end = $3
 		    )
 		  )
@@ -4319,9 +4207,8 @@ func (s *PostgresStore) FindFundingInvoicesForPeriod(ctx context.Context, tenant
 // charge that settles late), so its window stays billed: no later invoice
 // bills it again. Only a void, which can never be paid, reopens it. Every
 // watermark read below uses this constant, so the closers (cycle close and
-// its in-tx re-read, immediate cancel, cross-interval swap), the swap's
-// re-anchor guard, the operator preview, the live balance and the
-// after_close classifier cannot disagree. Unqualified on purpose: every
+// its in-tx re-read, immediate cancel), the operator preview, the live
+// balance and the after_close classifier cannot disagree. Unqualified on purpose: every
 // query that uses it reads one table.
 const thresholdBillsWindow = `status <> 'voided'`
 
@@ -4400,9 +4287,8 @@ func (s *PostgresStore) GetLatestThresholdInvoiceForCycle(ctx context.Context, t
 // GetLatestThresholdInvoiceForCycleTx is GetLatestThresholdInvoiceForCycle
 // on the caller's tx, holding the invoice row FOR KEY SHARE until that tx
 // ends. Its callers are the period's closers (the cycle close's in-tx
-// re-read, ADR-115; the immediate cancel; the cross-interval swap and its
-// re-anchor guard), and each calls it after its tx locked the subscription
-// row.
+// re-read, ADR-115; the immediate cancel), and each calls it after its tx
+// locked the subscription row.
 //
 // Under READ COMMITTED a statement issued after the closer's row-lock wait
 // sees every threshold fire that committed before it took the lock, so the
@@ -4427,8 +4313,8 @@ func (s *PostgresStore) GetLatestThresholdInvoiceForCycle(ctx context.Context, t
 // holds. Had this read waited for the payment, the two would deadlock.
 // Every writer that locks the invoice FOR UPDATE (void, write-off, charge
 // claims, payment failures, draft edits, disputes) takes no subscription
-// lock in that transaction, except the cancel's and swap's own prebill
-// void, which already holds it.
+// lock in that transaction, except the cancel's own prebill void, which
+// already holds it.
 //
 // tenantID is accepted for symmetry with the store's other *Tx methods; RLS
 // scoping rides the tx's tenant binding.

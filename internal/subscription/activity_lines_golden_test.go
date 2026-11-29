@@ -55,8 +55,8 @@ func subscriptionAuditActions() []string {
 func subscriptionAuditSubActions() []string {
 	return []string{
 		domain.SubAuditCancelScheduled, domain.SubAuditCancelCleared, domain.SubAuditCollectionPaused, domain.SubAuditCollectionResumed,
-		domain.SubAuditBillingRetried, domain.SubAuditThresholdsSet, domain.SubAuditThresholdsCleared, domain.SubAuditItemAdded,
-		domain.SubAuditItemRemoved, domain.SubAuditPendingPlanChangeCanceled, domain.SubAuditItemPlanChanged, domain.SubAuditItemQuantityChanged,
+		domain.SubAuditBillingRetried, domain.SubAuditThresholdsSet, domain.SubAuditThresholdsCleared,
+		domain.SubAuditPendingPlanChangeCanceled, domain.SubAuditItemPlanChanged,
 	}
 }
 
@@ -235,9 +235,9 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 
 // retiredAuditActions are listed audit actions that no code writes any more.
 // The timeline still renders the rows earlier versions wrote with them.
-// subscription.proration_failed is one: an item change and its proration now
-// commit together or not at all. activate is the other: a subscription
-// starts when it is created.
+// subscription.proration_failed is one: items no longer change in the middle
+// of a period. activate is the other: a subscription starts when it is
+// created.
 var retiredAuditActions = map[string]bool{
 	domain.AuditActionSubscriptionProrationFailed: true,
 	domain.AuditActionActivate:                    true,
@@ -273,7 +273,7 @@ func TestSubscriptionAuditWriters_UseTheVocabulary(t *testing.T) {
 // subActionParent is the audit action each metadata "action" rides.
 func subActionParent(sub string) string {
 	switch sub {
-	case domain.SubAuditItemPlanChanged, domain.SubAuditItemQuantityChanged:
+	case domain.SubAuditItemPlanChanged:
 		return domain.AuditActionSubscriptionItemUpdated
 	}
 	return domain.AuditActionUpdate
@@ -339,16 +339,6 @@ func goldenActionCases(t *testing.T) []actionCase {
 	add := func(name, action string, meta map[string]any) {
 		cs = append(cs, actionCase{name: name, action: action, meta: meta})
 	}
-	// Proration outcomes a change can carry.
-	prorations := map[string]map[string]any{
-		"none":                {},
-		"invoice":             {"proration_type": "invoice", "proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_1"},
-		"invoice gone":        {"proration_type": "invoice", "proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_gone"},
-		"credit":              {"proration_type": "credit", "proration_amount_cents": float64(1980), "currency": "EUR"},
-		"adjustment":          {"proration_type": "adjustment", "proration_amount_cents": float64(5444), "currency": "USD", "adjusted_invoice_id": "hc_inv_src"},
-		"adjustment legacy":   {"proration_type": "adjustment", "proration_amount_cents": float64(5444), "currency": "USD"},
-		"invoice no currency": {"proration_type": "invoice", "proration_amount_cents": float64(1800)},
-	}
 	with := func(base map[string]any, extra map[string]any) map[string]any {
 		m := map[string]any{}
 		for k, v := range base {
@@ -359,12 +349,6 @@ func goldenActionCases(t *testing.T) []actionCase {
 		}
 		return m
 	}
-	proNames := make([]string, 0, len(prorations))
-	for n := range prorations {
-		proNames = append(proNames, n)
-	}
-	sort.Strings(proNames)
-
 	for _, action := range subscriptionAuditActions() {
 		switch action {
 		case domain.AuditActionCreate, domain.AuditActionActivate:
@@ -437,28 +421,14 @@ func goldenActionCases(t *testing.T) []actionCase {
 			add(name+"/large amount, other currency", parent, m(map[string]any{"amount_gte": float64(123456789), "item_threshold_count": float64(0), "currency": "INR"}))
 			add(name+"/one item threshold", parent, m(map[string]any{"amount_gte": float64(0), "item_threshold_count": float64(1)}))
 			add(name+"/legacy no currency", parent, m(map[string]any{"amount_gte": float64(5000), "item_threshold_count": float64(0)}))
-		case domain.SubAuditItemAdded:
-			for _, pn := range proNames {
-				add(name+"/proration "+pn, parent, with(m(map[string]any{"item_id": "si_2", "plan_id": "pln_seat", "quantity": float64(3)}), prorations[pn]))
-			}
-			add(name+"/deleted plan", parent, m(map[string]any{"item_id": "si_2", "plan_id": "pln_deleted", "quantity": float64(1)}))
-		case domain.SubAuditItemRemoved:
-			for _, pn := range proNames {
-				add(name+"/proration "+pn, parent, with(m(map[string]any{"item_id": "si_2", "plan_id": "pln_seat"}), prorations[pn]))
-			}
 		case domain.SubAuditItemPlanChanged:
-			for _, pn := range proNames {
-				add(name+"/now/proration "+pn, parent, with(m(map[string]any{"item_id": "si_1", "immediate": true, "old_plan_id": "pln_starter", "new_plan_id": "pln_pro"}), prorations[pn]))
-			}
-			add(name+"/at renewal", parent, m(map[string]any{"item_id": "si_1", "immediate": false, "old_plan_id": "pln_pro", "new_plan_id": "pln_basic", "effective_at": at(28)}))
+			add(name+"/at renewal", parent, m(map[string]any{"item_id": "si_1", "old_plan_id": "pln_pro", "new_plan_id": "pln_basic", "effective_at": at(28)}))
+			// Earlier releases wrote immediate false on a scheduled change.
+			add(name+"/at renewal, immediate false", parent, m(map[string]any{"item_id": "si_1", "immediate": false, "old_plan_id": "pln_pro", "new_plan_id": "pln_basic", "effective_at": at(28)}))
 			add(name+"/at renewal legacy", parent, m(map[string]any{"item_id": "si_1", "immediate": false, "old_plan_id": "pln_pro", "new_plan_id": "pln_basic"}))
 			// Before this PR a scheduled change was written with an empty
 			// old_plan_id and no effective_at.
 			add(name+"/at renewal legacy no old plan", parent, m(map[string]any{"item_id": "si_1", "immediate": false, "old_plan_id": "", "new_plan_id": "pln_basic"}))
-		case domain.SubAuditItemQuantityChanged:
-			add(name, parent, m(map[string]any{"item_id": "si_1", "plan_id": "pln_seat", "old_quantity": float64(3), "quantity": float64(5), "immediate": false}))
-			add(name+"/proration invoice", parent, with(m(map[string]any{"item_id": "si_1", "plan_id": "pln_seat", "old_quantity": float64(3), "quantity": float64(5), "immediate": true}), prorations["invoice"]))
-			add(name+"/legacy", parent, m(map[string]any{"item_id": "si_1", "quantity": float64(5), "immediate": true}))
 		default:
 			add(name, parent, m(map[string]any{}))
 		}
@@ -596,6 +566,41 @@ func TestDescribeUpdate_TrialRowsOfEarlierReleasesStillRead(t *testing.T) {
 	for action, title := range map[string]string{"trial_ended": "Trial ended", "trial_extended": "Trial extended"} {
 		if l := describeUpdate(map[string]any{"action": action}, lineLabels{}); l.Title != title {
 			t.Errorf("update row %q reads %q, want %q", action, l.Title, title)
+		}
+	}
+}
+
+// TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead: no release writes a
+// row for an added or removed item, a quantity change or a plan changed at
+// once any more, but a database upgraded from one that did still holds them,
+// and its history must name them. They read as a title alone: the proration
+// figures those rows carry are not shown.
+func TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead(t *testing.T) {
+	proration := map[string]any{"proration_type": "invoice", "proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_1"}
+	row := func(fields map[string]any) map[string]any {
+		meta := map[string]any{"item_id": "si_1", "plan_id": "pln_seat", "old_plan_id": "pln_starter", "new_plan_id": "pln_pro", "old_quantity": float64(3), "quantity": float64(5)}
+		for k, v := range proration {
+			meta[k] = v
+		}
+		for k, v := range fields {
+			meta[k] = v
+		}
+		return meta
+	}
+	labels := lineLabels{invoices: map[string]string{"hc_inv_1": "HC-000123"}}
+	for _, c := range []struct {
+		action string
+		meta   map[string]any
+		title  string
+	}{
+		{domain.AuditActionUpdate, row(map[string]any{"action": "item_added"}), "Item added"},
+		{domain.AuditActionUpdate, row(map[string]any{"action": "item_removed"}), "Item removed"},
+		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": "item_quantity_changed", "immediate": true}), "Quantity changed"},
+		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": domain.SubAuditItemPlanChanged, "immediate": true}), "Plan changed"},
+	} {
+		l := describeSubscriptionAction(c.action, c.meta, labels)
+		if l.Title != c.title || len(l.Detail) != 0 || l.Problem != "" {
+			t.Errorf("%s row %v reads %q with meta %v and problem %q, want %q alone", c.action, c.meta["action"], l.Title, lineText(l), l.Problem, c.title)
 		}
 	}
 }

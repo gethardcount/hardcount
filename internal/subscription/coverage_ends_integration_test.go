@@ -16,8 +16,9 @@ import (
 // ListCustomerMeterCoverageEnds is the fact the usage window's floor is built
 // from (ADR-012 amendment 2026-10-22): where the customer's OTHER
 // subscriptions stopped covering each meter inside a window. Every row below
-// is written by the real writers (create, remove, plan change, cancel); the
-// query has to tell the endings that count from those that do not.
+// is written by a real writer (create, cancel), or is a row an earlier
+// release's change in the middle of a period left (remove, plan change, add);
+// the query has to tell the endings that count from those that do not.
 func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -56,24 +57,20 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	self := ivActiveSub(t, store, ctx, tenantID, cust, "cov-self", items(planM))
 	cancel(self.ID, 5)
 
-	// Counted: an item removal (day 3), an immediate cancel (day 7), a plan
-	// change away from the meter (day 9).
+	// Counted: an earlier release's item removal (day 3), an immediate cancel
+	// (day 7), an earlier release's plan change away from the meter (day 9).
 	rm := ivActiveSub(t, store, ctx, tenantID, cust, "cov-rm", items(planM, planNone))
-	if err := store.RemoveItem(at(3), tenantID, rm.Items[0].ID); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
+	testutil.EarlierReleaseItemRemoval(t, ctx, db, tenantID, rm.Items[0].ID, day(3))
 	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", items(planM))
 	cancel(cxl.ID, 7)
-	swap := ivActiveSub(t, store, ctx, tenantID, cust, "cov-swap", items(planM))
-	if _, err := store.ApplyItemPlanImmediately(ctx, tenantID, swap.Items[0].ID, planN, day(9)); err != nil {
-		t.Fatalf("plan change: %v", err)
-	}
+	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", items(planM))
+	testutil.EarlierReleaseItemChange(t, ctx, db, tenantID, moved.Items[0].ID, day(9), planN, 1, "plan")
 
 	// Not counted: a still-open interval; a subscription canceled before it
 	// ever started (it covered nothing); another customer's cancel; a cancel past
 	// the period end (sealed AT the period end, the window's bound); a
-	// zero-width row (an item added on day 10 under a cancel backdated to
-	// day 8).
+	// zero-width row (an item an earlier release added on day 10, under a
+	// cancel backdated to day 8).
 	ivActiveSub(t, store, ctx, tenantID, cust, "cov-open", items(planO))
 	// A subscription canceled before it ever started (a draft in earlier
 	// releases, or canceled by migration 00235) has no start, no period and
@@ -97,9 +94,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	late := ivActiveSub(t, store, ctx, tenantID, cust, "cov-late", items(planM))
 	cancel(late.ID, 40)
 	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", items(planNone))
-	if _, err := store.AddItem(at(10), tenantID, domain.SubscriptionItem{SubscriptionID: zw.ID, PlanID: planM, Quantity: 1}); err != nil {
-		t.Fatalf("add item: %v", err)
-	}
+	testutil.EarlierReleaseItemAddition(t, ctx, db, tenantID, zw.ID, planM, 1, day(10))
 	fresh, err := store.Get(ctx, tenantID, zw.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)

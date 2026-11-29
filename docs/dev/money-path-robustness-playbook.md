@@ -38,14 +38,14 @@ Each lettered class is one way a billing change goes wrong, with an example. Mos
 
 A charge key built from `updated_at` moved on an unrelated write and started a second payment.
 
-1. **Does every money write have a stored key that makes a repeat collide?** An API request has the `Idempotency-Key` header. Engine, scheduler and webhook work has none, so it uses a unique index on its cause (`idx_invoices_proration_dedup`) or item 5's `UPDATE`.
+1. **Does every money write have a stored key that makes a repeat collide?** An API request has the `Idempotency-Key` header. Engine, scheduler and webhook work has none, so it uses a unique index on its cause (`idx_invoices_threshold_unique_per_cycle`) or item 5's `UPDATE`.
 2. **Is each Stripe [idempotency key](../glossary.md#pricing-and-usage) built from stored ids, the attempt and the purpose?** Never a random value or a stand-in such as `updated_at`, which every writer of the row changes. Use a counter that only the attempt moves, like `invoices.charge_attempt_seq` ([ADR-105](../adr/105-charge-idempotency-key-seed.md), [ADR-137](../adr/137-charge-stamps-invoice-before-confirming.md)). Copy: `internal/payment/stripe.go:ChargeIdempotencyKey`.
 
 ### B. Half saved
 
 A cancel committed, and a crash lost its final bill.
 
-3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx` ([ADR-056](../adr/056-atomic-cross-interval-plan-swap.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `no_pm_notified_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
+3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx` ([ADR-118](../adr/118-cancel-and-swap-relief-in-the-change-transaction.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `no_pm_notified_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
 
 ### C. Wrong source of truth
 
@@ -104,7 +104,7 @@ An invoice paid from credits as it was finalized got a `paid_at` a moment after 
 
 A race or a crash between two writes always gets an automated test. A money rule gets one unless an existing test covers the same pattern. Write the tests whose items your change touches. [How we test](../testing.md) has the layers and the hand checks.
 
-1. **Collision (items 1, 4).** Run the change twice, together and in turn. Assert one effect, the error code (`invoice_proration_source_taken`) and an unchanged second run. Copy: `internal/invoice/postgres_proration_dedup_integration_test.go`, `internal/billing/engine_idempotency_integration_test.go`.
+1. **Collision (items 1, 4).** Run the change twice, together and in turn. Assert one effect, the error code (`invoice_billing_period_taken`) and an unchanged second run. Copy: `internal/billing/engine_idempotency_integration_test.go:TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod`, `internal/billing/threshold_scan_integration_test.go:TestThresholdScan_Idempotent`.
 2. **Real Postgres (items 3, 13).** Make a transaction's second write fail and assert the first is gone. For tenant isolation, write as two tenants and read as one with no `WHERE`: it must see only its own rows. Copy: `internal/platform/postgres/rls_isolation_test.go`.
 3. **A fake that races (items 5, 7).** A concurrent-resolver fake commits the competing change at the external call, or between the read and the write. Assert by count that the winner fired once and the loser changed nothing. Copy: `resolvingCanceler` and `resolvingRetrier` in `internal/dunning/resolve_on_settle_test.go`.
 4. **Break it once.** Remove the `WHERE` condition, the rows-changed check, the re-read or the line the fix added, and watch a test fail. A line no test misses is not proven.

@@ -179,9 +179,8 @@ A subscription puts a customer on a plan.
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
 | `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its items |
-| `POST` | `/v1/subscriptions/{id}/items` | Add a plan to the subscription |
-| `PATCH` | `/v1/subscriptions/{id}/items/{itemID}` | Change the plan or quantity. A change that takes effect now is prorated (charged or credited for the part of the period left). |
-| `DELETE` | `/v1/subscriptions/{id}/items/{itemID}` | Remove a plan from the subscription |
+| `PATCH` | `/v1/subscriptions/{id}/items/{itemID}` | Move the item to another plan at the end of the current period. Takes `new_plan_id` only. |
+| `DELETE` | `/v1/subscriptions/{id}/items/{itemID}/pending-change` | Cancel the scheduled plan change |
 | `PUT` | `/v1/subscriptions/{id}/pause-collection` | Keep the billing cycle, but leave new invoices as drafts |
 | `DELETE` | `/v1/subscriptions/{id}/pause-collection` | Resume collection |
 | `POST` | `/v1/subscriptions/{id}/schedule-cancel` | Cancel at the end of the current period. Takes no body. |
@@ -332,7 +331,7 @@ An event counts toward the billing period its `timestamp` falls in.
 - These actions build the invoice of an ended period at once, with no grace
   period, whether they come through the API or the dashboard:
   - an immediate cancel;
-  - an item added, changed or removed, or a pending item change canceled;
+  - a plan change scheduled, or a scheduled plan change canceled;
   - a pause or resume of collection;
   - a scheduled cancel, or its removal;
   - `retry-billing`;

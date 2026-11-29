@@ -984,13 +984,11 @@ components:
         `next_period`: each subscriber pays the new content from their next
         billing period; the current period keeps the prices it started with.
         A subscriber who first joins the plan in a period after the write
-        gets it from the join: a subscription that starts after it, an
-        immediate plan change onto the plan, or an item added on it. Each is priced from that moment by the
-        plan's prices then, so a subscription that starts later on the day
-        of the write bills a price added that day and not one removed that
-        day. A subscription that was on the plan earlier in the period and
-        joins it again keeps the prices of its first join until its next
-        period.
+        gets it from the join: a subscription that starts after it, or a
+        plan change onto the plan that takes effect after it. Each is priced
+        from that moment by the plan's prices then, so a subscription that
+        starts later on the day of the write bills a price added that day
+        and not one removed that day.
       allOf:
         - $ref: "#/components/schemas/PlanPrice"
         - type: object
@@ -1160,9 +1158,7 @@ components:
             day to the next 1st. `anniversary`: each period starts on the
             same day of the month as the first one (the last day of a
             shorter month). A plan billed yearly always bills a year from
-            that first day, whatever this says. An immediate change to a
-            plan with another billing interval starts a new first period at
-            the change.
+            that first day, whatever this says.
         started_at:
           type: string
           format: date-time
@@ -1195,11 +1191,9 @@ components:
           type: string
           format: date-time
           description: |
-            Start of the current billing period, normally the beginning of
-            a day in your account's billing time zone. After an immediate
-            change to a plan with another billing
-            interval, a period can start or end at the instant of the
-            change. On a canceled subscription it keeps its last value.
+            Start of the current billing period, the beginning of a day in
+            your account's billing time zone. On a canceled subscription it
+            keeps its last value.
         current_billing_period_end:
           type: string
           format: date-time
@@ -1226,8 +1220,8 @@ components:
           type: integer
           description: |
             Day of the month the subscription bills on (1-31): the day its
-            first period started, or the day of its last immediate change to
-            a plan with another billing interval. Absent for
+            first period started, or the day an earlier release switched it
+            to a plan with another billing interval. Absent for
             calendar-monthly subscriptions.
         billing_failure:
           $ref: "#/components/schemas/BillingFailure"
@@ -2002,9 +1996,9 @@ components:
           A subscription billed only in arrears has none.
         - `subscription_cancel`: the final invoice when a subscription is
           canceled at once in the middle of a period.
-        - `subscription_update`: the invoice for a change in the middle of a
-          period, such as a plan upgrade, a quantity increase or an added
-          item.
+        - `subscription_update`: an invoice an earlier release made when a
+          subscription's items changed in the middle of a period. No new
+          invoice has it.
         - `manual`: an invoice you created with `POST /v1/invoices`.
         - `threshold`: an early invoice because a spend threshold was
           crossed.
@@ -2026,18 +2020,17 @@ components:
       type: string
       enum: [plan, quantity, add, remove]
       description: |
-        The kind of subscription item change that produced a proration:
-        `plan` (the item moved to another plan), `quantity` (its quantity
-        changed), `add` (the item was added) or `remove` (the item was
-        removed). On a credit ledger entry (`source_change_type`) it is
-        never sent in this version.
+        The kind of a subscription item change: `plan` (the item moved to
+        another plan), `quantity` (its quantity changed), `add` (the item
+        was added) or `remove` (the item was removed). On a credit ledger
+        entry (`source_change_type`) it is never sent in this version.
 
     Invoice:
       type: object
       description: |
         A bill for one customer, in one currency. The billing engine creates
         one at the end of each subscription period (and for a subscription's
-        start when a fee is billed in advance, a change, a cancel or a spend
+        start when a fee is billed in advance, a cancel or a spend
         threshold); you can also create one-off invoices with
         `POST /v1/invoices`. The engine creates its invoices already
         `finalized`, or as a `draft` while their tax is pending or collection
@@ -2482,18 +2475,6 @@ components:
           type: string
           format: date-time
           description: When the invoice last changed.
-        source_plan_changed_at:
-          type: string
-          format: date-time
-          description: |
-            On an invoice for a change in the middle of a period
-            (`billing_reason` `subscription_update`), when the change took
-            effect. Absent on other invoices.
-        source_subscription_item_id:
-          type: string
-          description: On an invoice for a change in the middle of a period, the subscription item that changed. Absent on other invoices.
-        source_change_type:
-          $ref: "#/components/schemas/ItemChangeType"
         billing_reason:
           $ref: "#/components/schemas/InvoiceBillingReason"
       example:
@@ -3145,9 +3126,8 @@ components:
             Metered usage that the next invoice of each subscription invoiced
             in this currency will bill, priced as the period close prices it,
             in the currency's minor unit. Usage that a mid-period threshold
-            invoice already billed is not counted again. After a mid-period
-            plan change each meter is counted for the time a plan carrying it
-            was on the subscription.
+            invoice already billed is not counted again. Each meter is
+            counted for the time a plan carrying it was on the subscription.
         estimated_remaining_cents:
           type: integer
           format: int64
@@ -4821,7 +4801,7 @@ components:
         plan_changed_at:
           type: string
           format: date-time
-          description: When the plan was last changed immediately. Absent until the first such change.
+          description: When the item's plan last changed, at the end of the period a scheduled change took effect at. Absent until its first plan change.
         created_at:
           type: string
           format: date-time
@@ -4927,154 +4907,32 @@ components:
         subscription_item_id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
         usage_gte: "100000000"
 
-    SubscriptionItemProration:
-      type: object
-      required: [old_plan_id, new_plan_id, proration_factor, amount_cents, type, credited_to_balance_cents, reduced_open_invoices_cents, held_on_draft_invoices_cents]
-      description: What Hardcount did to settle the rest of the period for an item change.
-      properties:
-        old_plan_id:
-          type: string
-          description: The plan the item was on before the change. The same as `new_plan_id` for a quantity change.
-        new_plan_id:
-          type: string
-          description: The plan the item is on after the change.
-        proration_factor:
-          type: number
-          format: double
-          description: Share of the full billing cycle that was left, from 0 to 1.
-        amount_cents:
-          type: integer
-          format: int64
-          description: |
-            Gross amount, tax included, in the currency's minor unit (cents
-            for USD): the invoice total (`invoice`), or the whole credit for
-            unused time (`credit` and `adjustment`).
-            `credited_to_balance_cents`, `reduced_open_invoices_cents` and
-            `held_on_draft_invoices_cents` say where the credit went.
-        type:
-          type: string
-          enum: [invoice, credit, adjustment]
-          description: |
-            `invoice`: a proration invoice was created. `credit`: some of
-            the credit went to the customer's balance, or no invoice had
-            room for any of it (`amount_cents` is then 0). `adjustment`:
-            none of it went to the balance.
-        invoice_id:
-          type: string
-          description: The proration invoice. Present when `type` is `invoice`.
-        credited_to_balance_cents:
-          type: integer
-          format: int64
-          description: |
-            The part of the credit added to the customer's balance, tax
-            included, in the currency's minor unit. On a paid invoice, all
-            of its part. On an open invoice paid partly with credits, the
-            part above what it still asks for: those credits go back to the
-            balance. A part on an invoice whose payment is still processing
-            counts here; if that payment fails, it reduces the invoice
-            instead. 0 when `type` is `invoice`.
-        reduced_open_invoices_cents:
-          type: integer
-          format: int64
-          description: |
-            The part of the credit taken off the amount due on open
-            invoices, tax included, in the currency's minor unit. 0 when
-            `type` is `invoice`.
-        held_on_draft_invoices_cents:
-          type: integer
-          format: int64
-          description: |
-            The part of the credit on draft invoices, tax included, in the
-            currency's minor unit. It is held until the draft is finalized,
-            then applied by how the invoice stands: if paid, to the
-            customer's balance; if still open, off what it asks for first,
-            as above. 0 when `type` is `invoice`.
-      example:
-        old_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-        new_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-        proration_factor: 0.5161290322580645
-        amount_cents: 2529
-        type: invoice
-        invoice_id: hc_inv_dbj84b2q3gpgqfoq5c4k
-        credited_to_balance_cents: 0
-        reduced_open_invoices_cents: 0
-        held_on_draft_invoices_cents: 0
-
-    SubscriptionNewPeriodInvoice:
-      type: object
-      required: [id, invoice_number, status, total_amount_cents, currency]
-      description: |
-        The invoice an immediate change to a plan with another billing
-        interval created for the new period it starts.
-      properties:
-        id:
-          type: string
-          description: The invoice's ID (`hc_inv_…`).
-        invoice_number:
-          type: string
-          description: The invoice's number, as printed on it.
-        status:
-          type: string
-          enum: [draft, finalized]
-          description: |
-            `draft` when the invoice was not issued yet: collection is
-            paused, or its tax could not be calculated yet. Its total may
-            then change before it is finalized.
-        total_amount_cents:
-          type: integer
-          format: int64
-          description: |
-            The invoice total when the change created it, in the
-            currency's minor unit (cents for USD). On a `draft` whose tax
-            could not be calculated yet, it has no tax in it.
-        currency:
-          type: string
-          description: The invoice's currency, uppercase (for example `USD`).
-      example:
-        id: hc_inv_dbj84b2q3gpgqfoq5c4k
-        invoice_number: HC-000043
-        status: finalized
-        total_amount_cents: 49000
-        currency: USD
-
     SubscriptionItemChangeResult:
       type: object
       required: [item, effective_at]
       description: |
-        What `PATCH /v1/subscriptions/{id}/items/{itemID}` did: the item
-        after the change, when the change takes effect, and how the rest
-        of the period was settled.
+        What `PATCH /v1/subscriptions/{id}/items/{itemID}` did: the item,
+        which keeps its plan and carries the scheduled one, and when the
+        change takes effect.
       properties:
         item:
           $ref: "#/components/schemas/SubscriptionItem"
         effective_at:
           type: string
           format: date-time
-          description: When the change takes effect. For a scheduled plan change, the end of the current period.
-        proration:
-          $ref: "#/components/schemas/SubscriptionItemProration"
-        new_period_invoice:
-          $ref: "#/components/schemas/SubscriptionNewPeriodInvoice"
+          description: When the change takes effect, the end of the current period.
       example:
         item:
           id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
           subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
           plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-          quantity: 2
+          quantity: 1
+          pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
+          pending_plan_effective_at: "2026-11-01T00:00:00Z"
           created_at: "2026-10-01T09:12:44Z"
           updated_at: "2026-10-16T10:30:00Z"
-        effective_at: "2026-10-16T10:30:00Z"
-        proration:
-          old_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-          new_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-          proration_factor: 0.5161290322580645
-          amount_cents: 2529
-          type: invoice
-          invoice_id: hc_inv_dbj84b2q3gpgqfoq5c4k
-          credited_to_balance_cents: 0
-          reduced_open_invoices_cents: 0
-          held_on_draft_invoices_cents: 0
+        effective_at: "2026-11-01T00:00:00Z"
 
     SubscriptionTimelineEvent:
       type: object
@@ -16488,216 +16346,31 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/subscriptions/{id}/items:
-    post:
-      tags: [Subscriptions]
-      summary: Add an item to a subscription
-      operationId: addSubscriptionItem
-      description: |
-        Adds a plan to the subscription as a new item. The plan must use
-        the same billing interval, base-fee timing and currency as the
-        other items. It must not bill a meter that another item of this
-        subscription, or another `active` subscription of the customer,
-        bills. A period that ended and is
-        not invoiced yet is billed first. The subscription must not be
-        `canceled`.
-
-        On an active subscription, a plan whose base fee is billed in
-        advance is charged for the rest of the current period, on an
-        invoice saved in the same database transaction as the add, when the
-        period's base-fee invoice exists. An item added on the first day
-        of the period (in your account's billing time zone) pays for the
-        whole period. A plan billed in arrears is billed at the end of the
-        period for the days it was on the subscription.
-
-        Sends the `subscription.item.added` webhook event.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [plan_id]
-              properties:
-                plan_id:
-                  type: string
-                  description: The plan to add (`hc_pln_…`). Not archived, and not already on the subscription.
-                quantity:
-                  type: integer
-                  format: int64
-                  minimum: 1
-                  default: 1
-                  description: How many of the plan to bill. 0 or absent means 1.
-            example:
-              plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
-              quantity: 1
-      responses:
-        "201":
-          description: The new item.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SubscriptionItem"
-              example:
-                id: hc_si_3f9c0e2a1b4d5c6e7f8a9b1d
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
-                quantity: 1
-                created_at: "2026-10-16T10:30:00Z"
-                updated_at: "2026-10-16T10:30:00Z"
-        "400":
-          description: The body is not valid JSON, or a field has a value of the wrong JSON type.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid JSON body
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `already_exists`: the subscription already has an item for
-            this plan. Code `invalid_state`: the subscription is `canceled`;
-            the plan is archived; the plan's meters (the meters it has a
-            price for) overlap another item of this subscription or another
-            `active` subscription of the customer; or the plan's currency
-            differs from the subscription's, the customer's billing profile
-            or the customer's other `active` subscriptions.
-            Code
-            `unpaid_invoice_blocks_change`: the invoice for the current
-            period is unpaid (a written-off invoice is unpaid); settle or
-            void it first. Code
-            `unbilled_period`: a billing period ended and could not be
-            invoiced; retry billing first. Code `concurrent_change`: Postgres
-            stopped the add because of another change to the same records (it
-            broke a deadlock, or ended a wait for a lock), so no item was added;
-            send the same request again, with the same `Idempotency-Key`. A
-            period that had ended and was billed first stays billed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: already_exists
-                  message: subscription already has an item for plan "hc_pln_dajr5o2q3gpgqfoq5c3k"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: plan_id
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            Code `validation_error`: `plan_id` is missing
-            (`param: plan_id`); the plan is not found, or its billing interval or
-            base-fee timing differs from the other items' (`param: items`);
-            or `quantity` is less than 1.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: plan_id is required
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: plan_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          description: |
-            Code `proration_unavailable`: Hardcount could not check whether
-            the current period's invoice is paid, or could not work out the
-            proration's tax because the tax settings or the customer's
-            billing profile could not be read or the tax calculation could
-            not be saved, so the item was not added.
-            This answer is not stored under the `Idempotency-Key`: send the
-            same request with the same key after `Retry-After`.
-          headers:
-            Retry-After:
-              description: Seconds to wait before you send the request again.
-              schema:
-                type: integer
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: proration_unavailable
-                  message: could not check whether this period's invoice is paid, so the change was not made — please retry
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-
   /v1/subscriptions/{id}/items/{itemID}:
     patch:
       tags: [Subscriptions]
-      summary: Change a subscription item
+      summary: Schedule a plan change on a subscription item
       operationId: updateSubscriptionItem
       description: |
-        Changes the quantity or the plan of one item. Send exactly one of
-        `quantity` or `new_plan_id`. The subscription must be `active`. A
-        period that ended and is not invoiced yet is billed first.
+        Moves one item to another plan at the end of the current period.
+        The subscription must be `active`. A period that ended and is not
+        invoiced yet is billed first, so the change is scheduled for the end
+        of the period that is running.
 
-        - **Quantity.** Takes effect now.
-        - **Plan, `immediate: true`.** Takes effect now. If the new plan
-          has a different billing interval, the current period ends now
-          and a new period starts on the new plan.
-        - **Plan, `immediate: false` (default).** Scheduled for the end of
-          the current period. The item shows it in `pending_plan_id` and
-          `pending_plan_effective_at`. Cancel it with
-          `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`.
+        The item keeps its plan until then, and shows the change in
+        `pending_plan_id` and `pending_plan_effective_at`. When the period
+        ends, Hardcount bills it on the item's current plan, moves the item
+        to the new plan and sends `subscription.pending_change.applied`.
+        Cancel the change with
+        `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`. A
+        second change on the item replaces the first.
 
-        For a change that takes effect now on a plan billed in advance,
-        Hardcount settles the rest of the period at once. An increase is
-        invoiced in the same database transaction as the change. A
-        decrease is credited with credit notes on the invoices that charged
-        the item. The notes are saved as drafts in the same database
-        transaction, and issued right after it is saved (a failed issue is
-        retried): on a paid invoice the
-        credit goes to the customer's balance, on an unpaid one it reduces
-        the amount due. `proration` in the response describes the result.
-        A plan billed in arrears is settled at the end of the period.
+        A subscription's items do not change in the middle of a period. To
+        move a customer to another plan now, cancel the subscription
+        (`POST /v1/subscriptions/{id}/cancel`, which bills the usage so far)
+        and create a new one.
 
-        Changes to one subscription's items run one at a time. Hardcount
-        works out each change's charge or credit from the item as the
-        previous change left it. A request
-        that repeats a change that already finished finds nothing to change
-        and gets 422.
-
-        Sends `subscription.item.updated`, or
-        `subscription.pending_change.scheduled` for a scheduled plan
-        change.
+        Sends `subscription.pending_change.scheduled`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: id
@@ -16718,24 +16391,16 @@ paths:
           application/json:
             schema:
               type: object
+              required: [new_plan_id]
               properties:
-                quantity:
-                  type: integer
-                  format: int64
-                  minimum: 1
-                  description: The new quantity. Must differ from the current one.
                 new_plan_id:
                   type: string
-                  description: The plan to move the item to. Must differ from the current one and use the same base-fee billing timing (in advance or in arrears).
-                immediate:
-                  type: boolean
-                  default: false
-                  description: Apply a plan change now instead of at the end of the period. Ignored for quantity changes.
+                  description: The plan to move the item to at the end of the current period. Must differ from the current one and use the same base-fee billing timing (in advance or in arrears).
             example:
-              quantity: 2
+              new_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
       responses:
         "200":
-          description: The changed item and when the change takes effect.
+          description: The item, with the scheduled change, and when the change takes effect.
           content:
             application/json:
               schema:
@@ -16746,20 +16411,12 @@ paths:
                   tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                   subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                   plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  quantity: 2
+                  quantity: 1
+                  pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
+                  pending_plan_effective_at: "2026-11-01T00:00:00Z"
                   created_at: "2026-10-01T09:12:44Z"
                   updated_at: "2026-10-16T10:30:00Z"
-                effective_at: "2026-10-16T10:30:00Z"
-                proration:
-                  old_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  new_plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  proration_factor: 0.5161290322580645
-                  amount_cents: 2529
-                  type: invoice
-                  invoice_id: hc_inv_dbj84b2q3gpgqfoq5c4k
-                  credited_to_balance_cents: 0
-                  reduced_open_invoices_cents: 0
-                  held_on_draft_invoices_cents: 0
+                effective_at: "2026-11-01T00:00:00Z"
         "400":
           description: The body is not valid JSON, or a field has a value of the wrong JSON type.
           content:
@@ -16799,25 +16456,15 @@ paths:
             subscription of the customer, or its currency differs from the
             item's current plan, the other items, the customer's billing
             profile or the customer's other `active` subscriptions. Code
-            `unpaid_invoice_blocks_change`: an increase would charge against
-            an unpaid invoice for the current period (a written-off invoice
-            is unpaid); settle or void it first. Code `subscription_period_moved`: the billing period
-            changed while the request ran; read the subscription again and
-            retry. It is also returned for an immediate change to a plan
-            with another billing interval when a spend-threshold invoice
-            has billed past the current time, or, for plans billed in
-            arrears, up to it. Code `item_changed`: a plan change found the
-            subscription's items changed by another request that finished
-            first; read the subscription again and retry. Code
-            `unbilled_period`: a billing period ended and could not be
-            invoiced; retry billing first. Code
-            `funding_invoice_tax_pending`: an invoice a decrease would
-            credit is a draft whose tax is not calculated yet; retry once it
-            is. Code `concurrent_change`: Postgres stopped the change because
-            of another change to the same records (it broke a deadlock, or
-            ended a wait for a lock), so the item is unchanged; send the same
-            request again, with the same `Idempotency-Key`. A period that had
-            ended and was billed first stays billed.
+            `item_changed`: the subscription's items changed by another
+            request that finished first; read the subscription again and
+            retry. Code `unbilled_period`: a billing period ended and could
+            not be invoiced; retry billing first. Code `concurrent_change`:
+            Postgres stopped the change because of another change to the
+            same records (it broke a deadlock, or ended a wait for a lock),
+            so the item is unchanged; send the same request again, with the
+            same `Idempotency-Key`. A period that had ended and was billed
+            first stays billed.
           content:
             application/json:
               schema:
@@ -16832,12 +16479,11 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`: neither or both of `quantity` and
-            `new_plan_id` are set (`param: body`); the value equals the
-            current one; `quantity` is less than 1; the new plan is not
-            found; or the new plan's billing timing or interval does not
-            fit the subscription.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here).
+            Code `validation_error`: `new_plan_id` is missing
+            (`param: new_plan_id`); the new plan equals the current one or is
+            not found; or its billing timing or interval does not fit the
+            subscription.
+            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here). `quantity` and `immediate` are such fields.
           content:
             application/json:
               schema:
@@ -16846,133 +16492,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: new quantity is the same as current quantity
+                  message: unknown field "immediate"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: quantity
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          description: |
-            Code `proration_unavailable`: an increase that takes effect now
-            could not check whether the current period's invoice is paid, or
-            could not work out the proration's tax because the tax settings
-            or the customer's billing profile could not be read or the tax
-            calculation could not be saved, so the item was not changed. This answer is not stored under the
-            `Idempotency-Key`: send the same request with the same key after
-            `Retry-After`.
-          headers:
-            Retry-After:
-              description: Seconds to wait before you send the request again.
-              schema:
-                type: integer
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: proration_unavailable
-                  message: could not check whether this period's invoice is paid, so the change was not made — please retry
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-    delete:
-      tags: [Subscriptions]
-      summary: Remove a subscription item
-      operationId: removeSubscriptionItem
-      description: |
-        Removes an item from an active subscription. A
-        subscription's last item cannot be removed; cancel the subscription
-        instead. A
-        period that ended and is not invoiced yet is billed first. Takes
-        no body.
-
-        On an active subscription, the unused part of a base fee billed in
-        advance is credited with credit notes on the invoices that charged
-        the item. The notes are saved as drafts in the same database
-        transaction as the removal, and issued right after it is saved (a
-        failed issue is retried). On a paid
-        invoice the credit goes to the customer's balance, on an unpaid
-        one it reduces the amount due. A plan billed in arrears is billed
-        at the end of the period for the days it was on the subscription.
-
-        Sends the `subscription.item.removed` webhook event.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-        - name: itemID
-          in: path
-          required: true
-          description: The item's ID (`hc_si_…`), an item of this subscription.
-          schema:
-            type: string
-      responses:
-        "204":
-          description: Item removed.
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: |
-            No subscription with this ID in this account and mode (message
-            `subscription not found`), or the item is not on this
-            subscription (`subscription item not found`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription item not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the subscription is canceled, or this is its
-            last item (to stop billing, cancel the subscription). Code
-            `unbilled_period`: a billing period ended and
-            could not be invoiced; retry billing first. Code
-            `funding_invoice_tax_pending`: an invoice the credit would go on
-            is a draft whose tax is not calculated yet; retry once it is.
-            Code `concurrent_change`: Postgres stopped the removal because of
-            another change to the same records (it broke a deadlock, or ended
-            a wait for a lock), so the item is still on the subscription; send
-            the same request again. A period that had ended and was billed
-            first stays billed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: A subscription needs at least one item. To stop billing, cancel the subscription instead.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "quantity"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: quantity
+                  param: immediate
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -18548,11 +18070,9 @@ paths:
 
         Without `period`, the preview mirrors the invoice the subscription's
         current period will close with: base fees prorate for a short first
-        period and per segment after a mid-period item add, quantity change,
-        plan swap or removal, and each meter's usage counts only while a
-        plan carrying it was on the subscription. With an explicit `period`,
-        it is a flat estimate over that window, at today's prices, and warns
-        when a mid-period change makes the invoice differ.
+        period, and each meter's usage counts only while a plan carrying it
+        was on the subscription. With an explicit `period`, it is a flat
+        estimate over that window, at today's prices.
 
         Without `subscription_id`, Hardcount uses the customer's active
         subscription whose current period started last.
@@ -19357,17 +18877,12 @@ paths:
         payable until it expires, at most an hour after it opened.
 
         If the invoice billed its subscription's current period in advance,
-        it still counts as unpaid for that subscription. While it has an
-        amount due, a plan change, added item or seat increase that would
-        charge for the rest of the period is refused with
-        `unpaid_invoice_blocks_change`, unless a charge on the invoice is
-        still being confirmed with Stripe. A cancel, downgrade, removed item
-        or plan swap lowers what it asks for by the unused time; a cancel or
-        a change of billing interval on the period's first day voids it
-        instead, if nothing is paid on it, no charge on it is being
-        confirmed with Stripe and it bills nothing else. A written-off invoice from an earlier period, or one not
-        tied to a subscription's period, does not affect subscription
-        changes.
+        it still counts as unpaid for that subscription. A cancel lowers
+        what it asks for by the unused time; a cancel on the period's first
+        day voids it instead, if nothing is paid on it, no charge on it is
+        being confirmed with Stripe and it bills nothing else. A written-off
+        invoice from an earlier period, or one not tied to a subscription's
+        period, is not affected by a cancel.
 
         An invoice whose payment is `unknown` (a charge whose answer from
         Stripe was unclear) can be written off once that charge is no longer
@@ -25393,8 +24908,8 @@ paths:
         keyed by the price, so it keeps applying when the price's rate
         changes; removing the price ends it. If the customer already has an
         active override for that price, it is closed and replaced by this one.
-        The override takes the plan's currency. A plan swap does not carry it:
-        the new plan's price is another price.
+        The override takes the plan's currency. A plan change does not carry
+        it: the new plan's price is another price.
 
         A new or replaced rate applies from the customer's next billing
         period; the current period keeps the rate it started with. It applies from the
@@ -25635,8 +25150,8 @@ paths:
         to the price's rate from its next billing period, in the customer's
         time; the current period keeps the rate it started with. A
         subscription of the customer that first joins the plan in a period
-        after the override ends (a new subscription, an immediate plan change,
-        an added item) pays the price's rate from the join. The end is written
+        after the override ends (a new subscription, or a plan change onto
+        the plan) pays the price's rate from the join. The end is written
         to the audit log. Send no body.
       operationId: deletePriceOverride
       parameters:

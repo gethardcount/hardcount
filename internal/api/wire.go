@@ -180,7 +180,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	if sharedEnc != nil {
 		creditNoteStore.SetEncryptor(sharedEnc)
 	}
-	subH.SetProrationDeps(pricingSvc, &prorationInvoiceCreatorAdapter{PostgresStore: invoiceStore, numberer: settingsStore})
 
 	// Credit notes and refunds, and the operator's webhook endpoints.
 	stripeRefunder := payment.NewStripeRefunder(stripeClients)
@@ -428,13 +427,11 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	usageSvc.SetClock(clk)
 	usageSvc.SetOpenPeriodReader(usageOpenPeriods{subs: subStore, pricing: pricingStore, thresholds: invoiceStore})
 	subH.SetTenantLocator(engine)
-	subH.SetNetTermsReader(engine)
-	subH.SetInvoiceFinalizeRecorder(engine)
 	subSvc.SetBiller(engine)
 	subSvc.SetDueBiller(engine)
 	subSvc.SetInvoiceGrace(o.invoiceGrace)
-	// The relief for the unused part of an in_advance period, on a cancel or
-	// a plan swap, is a credit note or a void (ADR-031, ADR-118).
+	// The relief for the unused part of an in_advance period, on a cancel,
+	// is a credit note or a void (ADR-031, ADR-118).
 	engine.SetInvoiceVoider(invoiceSvc)
 	engine.SetCreditNoteAdjuster(creditNoteSvc)
 	engine.SetCreditHeadroomReader(creditNoteSvc)
@@ -500,8 +497,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
 	invoiceSvc.SetStripeChecker(stripeClients)
 	creditNoteSvc.SetTaxReverser(engine)
-	subH.SetProrationTaxApplier(&prorationTaxApplierAdapter{engine: engine})
-	subH.SetCreditNoteIssuer(creditNoteSvc)
 
 	billingH := billing.NewHandler(engine)
 	createPreviewH := billing.NewCreatePreviewHandler(

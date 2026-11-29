@@ -15,9 +15,9 @@ package domain
 // AuditActionCancel and AuditActionUpdate. AuditActionActivate has no writer:
 // only rows written by earlier releases carry it.
 const (
-	// AuditActionSubscriptionItemUpdated: an item's plan or quantity changed,
-	// or a plan change was scheduled. Its metadata "action" says which
-	// (SubAuditItemPlanChanged, SubAuditItemQuantityChanged).
+	// AuditActionSubscriptionItemUpdated: a plan change was scheduled on an
+	// item (metadata "action" SubAuditItemPlanChanged). Rows earlier releases
+	// wrote also record a plan or quantity changed at once.
 	AuditActionSubscriptionItemUpdated = "subscription.item_updated"
 	// AuditActionSubscriptionPendingChangeApplied: a scheduled plan change
 	// took effect at the period boundary.
@@ -50,11 +50,8 @@ const (
 	SubAuditBillingRetried            = "billing_retried"
 	SubAuditThresholdsSet             = "billing_thresholds_set"
 	SubAuditThresholdsCleared         = "billing_thresholds_cleared"
-	SubAuditItemAdded                 = "item_added"
-	SubAuditItemRemoved               = "item_removed"
 	SubAuditPendingPlanChangeCanceled = "cancel_pending_item_plan_change"
-	// SubAuditItemPlanChanged and SubAuditItemQuantityChanged ride an
-	// AuditActionSubscriptionItemUpdated row.
-	SubAuditItemPlanChanged     = "item_plan_changed"
-	SubAuditItemQuantityChanged = "item_quantity_changed"
+	// SubAuditItemPlanChanged rides an AuditActionSubscriptionItemUpdated
+	// row.
+	SubAuditItemPlanChanged = "item_plan_changed"
 )

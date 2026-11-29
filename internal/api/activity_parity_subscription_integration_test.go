@@ -18,11 +18,10 @@ import (
 // lines (ADR-128, PR 4): the standard's words, in the order they happened,
 // with no Recorded time.
 //
-// The story: the plan changes now, a plan change is scheduled for renewal
-// and then canceled; a cancellation is scheduled and undone; collection is
-// paused and resumed; spend thresholds are set and removed; an item is
-// added, its quantity changed, and removed. The plans bill in arrears, so no
-// change makes a proration invoice and the story needs no payment method.
+// The story: a plan change is scheduled for renewal and then canceled; a
+// cancellation is scheduled and undone; collection is paused and resumed;
+// spend thresholds are set and removed. The plans bill in arrears, so the
+// story needs no payment method.
 //
 // Each date inside a line is checked against the instant it names: the
 // current period's end.
@@ -46,9 +45,7 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 		}}).want(t, 201, "create plan "+name).body, "id")
 	}
 	starter := plan("parity-starter", "Parity Starter", 1000)
-	pro := plan("parity-pro", "Parity Pro", 2000)
 	basic := plan("parity-basic", "Parity Basic", 500)
-	extra := plan("parity-extra", "Parity Extra", 300)
 
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "sub-parity-real", "display_name": "Sub Parity real", "email": "billing@parity.test",
@@ -65,8 +62,7 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	itemID := flowStr(items[0].(map[string]any), "id")
 	base := "/v1/subscriptions/" + subID
 
-	call("PATCH", base+"/items/"+itemID, flowReq{body: map[string]any{"new_plan_id": pro, "immediate": true}}).want(t, 200, "change plan now")
-	call("PATCH", base+"/items/"+itemID, flowReq{body: map[string]any{"new_plan_id": basic, "immediate": false}}).want(t, 200, "schedule plan change")
+	call("PATCH", base+"/items/"+itemID, flowReq{body: map[string]any{"new_plan_id": basic}}).want(t, 200, "schedule plan change")
 	call("DELETE", base+"/items/"+itemID+"/pending-change", flowReq{}).want(t, 200, "cancel scheduled plan change")
 	call("POST", base+"/schedule-cancel", flowReq{}).want(t, 200, "schedule cancel")
 	call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "undo scheduled cancel")
@@ -74,10 +70,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	call("DELETE", base+"/pause-collection", flowReq{}).want(t, 200, "resume collection")
 	call("PUT", base+"/billing-thresholds", flowReq{body: map[string]any{"amount_gte": 50000}}).want(t, 200, "set spend thresholds")
 	call("DELETE", base+"/billing-thresholds", flowReq{}).want(t, 200, "remove spend thresholds")
-	added := call("POST", base+"/items", flowReq{body: map[string]any{"plan_id": extra, "quantity": 2}}).want(t, 201, "add item").body
-	addedID := flowStr(added, "id")
-	call("PATCH", base+"/items/"+addedID, flowReq{body: map[string]any{"quantity": 3}}).want(t, 200, "change quantity")
-	call("DELETE", base+"/items/"+addedID, flowReq{}).want(t, 204, "remove item")
 
 	after := call("GET", base, flowReq{}).want(t, 200, "read subscription").body
 	periodEnd, err := time.Parse(time.RFC3339, flowStr(after, "current_billing_period_end"))
@@ -87,13 +79,12 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	lines := linesOf(t, flowList(call("GET", base+"/timeline", flowReq{}).want(t, 200, "timeline").body, "events"))
 	names := map[string]time.Time{"<period end>": periodEnd}
 
-	if len(lines) < 10 {
+	if len(lines) < 9 {
 		t.Fatalf("%d rows, want the whole story", len(lines))
 	}
 	want := []string{
 		"Subscription created | by API key",
-		"Plan changed | Parity Starter → Parity Pro · by API key",
-		"Plan change scheduled | Parity Pro → Parity Basic at renewal on <period end> · by API key",
+		"Plan change scheduled | Parity Starter → Parity Basic at renewal on <period end> · by API key",
 		"Scheduled plan change canceled | by API key",
 		"Cancellation scheduled | At the end of the current period (<period end>) · by API key",
 		"Scheduled cancellation cleared | by API key",
@@ -101,9 +92,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 		"Collection resumed | by API key",
 		"Spend thresholds set | $500.00 usage total · by API key",
 		"Spend thresholds removed | by API key",
-		"Item added | Parity Extra · Quantity 2 · by API key",
-		"Quantity changed | Parity Extra · 2 → 3 · by API key",
-		"Item removed | Parity Extra · by API key",
 	}
 	if got := subscriptionSummaries(lines, names); !reflect.DeepEqual(got, want) {
 		t.Errorf("subscription lines\n got: %q\nwant: %q", got, want)

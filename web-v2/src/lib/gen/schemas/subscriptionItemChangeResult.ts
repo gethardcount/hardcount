@@ -12,18 +12,14 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { SubscriptionItem } from './subscriptionItem';
-import type { SubscriptionItemProration } from './subscriptionItemProration';
-import type { SubscriptionNewPeriodInvoice } from './subscriptionNewPeriodInvoice';
 
 /**
- * What `PATCH /v1/subscriptions/{id}/items/{itemID}` did: the item
- * after the change, when the change takes effect, and how the rest
- * of the period was settled.
+ * What `PATCH /v1/subscriptions/{id}/items/{itemID}` did: the item,
+ * which keeps its plan and carries the scheduled one, and when the
+ * change takes effect.
  */
 export interface SubscriptionItemChangeResult {
   item: SubscriptionItem;
-  /** When the change takes effect. For a scheduled plan change, the end of the current period. */
+  /** When the change takes effect, the end of the current period. */
   effective_at: string;
-  proration?: SubscriptionItemProration;
-  new_period_invoice?: SubscriptionNewPeriodInvoice;
 }

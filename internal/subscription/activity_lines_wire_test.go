@@ -52,8 +52,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 			"action": "collection_resumed", "triggered_by": "schedule"}},
 		{"aud_qty", "subscription.item_updated", "user", "alice@example.com", map[string]any{
 			"action": "item_quantity_changed", "plan_id": "plan_a", "old_quantity": float64(3), "quantity": float64(5)}},
-		{"aud_qty_legacy", "subscription.item_updated", "user", "alice@example.com", map[string]any{
-			"action": "item_quantity_changed", "quantity": float64(5)}},
 		{"aud_plan_scheduled", "subscription.item_updated", "user", "alice@example.com", map[string]any{
 			"action": "item_plan_changed", "immediate": false, "old_plan_id": "plan_a", "new_plan_id": "plan_b",
 			"effective_at": periodEnd.Format(time.RFC3339)}},
@@ -124,8 +122,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		"aud_paused":       {title: "Collection paused", status: "warning", detail: "Payment retries ran out", actor: "automatic/"},
 		"aud_paused_until": {title: "Collection paused", status: "warning", detail: "Resumes", detailTS: resumes.Format(time.RFC3339), actor: "person/alice@example.com"},
 		"aud_resumed":      {title: "Collection resumed", status: "neutral", detail: "On its scheduled date", actor: "automatic/"},
-		"aud_qty":          {title: "Quantity changed", status: "neutral", detail: "plan_a · 3 → 5", actor: "person/alice@example.com"},
-		"aud_qty_legacy":   {title: "Quantity changed", status: "neutral", detail: "To 5", actor: "person/alice@example.com"},
+		"aud_qty":          {title: "Quantity changed", status: "neutral", actor: "person/alice@example.com"},
 		"aud_plan_scheduled": {title: "Plan change scheduled", status: "neutral", detail: "plan_a → plan_b at renewal on",
 			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
 		"aud_plan_applied": {title: "Scheduled plan change applied", status: "neutral", detail: "plan_a → plan_b", actor: "automatic/"},
@@ -137,7 +134,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 			problem: "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
 			actor:   "automatic/"},
 		"aud_canceled":       {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation · Prorated credit $12.00", actor: "automatic/"},
-		"aud_item_added":     {title: "Item added", status: "neutral", detail: "plan_b · Quantity 3 · Proration invoice $18.00", actor: "person/alice@example.com"},
+		"aud_item_added":     {title: "Item added", status: "neutral", actor: "person/alice@example.com"},
 		"aud_unknown":        {title: "Subscription changed", status: "neutral", actor: "automatic/"},
 		"aud_cancel_cleared": {title: "Scheduled cancellation cleared", status: "neutral", actor: "person/alice@example.com"},
 	}
@@ -184,11 +181,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	crossed := byID["aud_crossed"]["line"].(map[string]any)
 	if got := mustJSONString(t, crossed["detail"]); !strings.Contains(got, `{"link":{"id":"hc_inv_1","kind":"invoice","label":"HC-000123"}}`) {
 		t.Errorf("threshold crossing does not link its invoice: %s", got)
-	}
-
-	added := byID["aud_item_added"]["line"].(map[string]any)
-	if got := mustJSONString(t, added["detail"]); strings.Contains(got, `"link"`) {
-		t.Errorf("a proration invoice that no longer exists is linked: %s", got)
 	}
 
 	// B10: the raw Go error stays in the audit entry, never on the timeline.

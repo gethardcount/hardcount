@@ -209,7 +209,7 @@ func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueu
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if _, err := f.subSvc.UpdateItem(base, f.tenantID, f.subID, f.itemID, subscription.UpdateItemInput{NewPlanID: next.ID}); err != nil {
+	if _, err := f.subSvc.SchedulePlanChange(base, f.tenantID, f.subID, f.itemID, subscription.PlanChangeInput{NewPlanID: next.ID}); err != nil {
 		t.Fatalf("schedule the plan change: %v", err)
 	}
 

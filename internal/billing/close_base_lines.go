@@ -20,8 +20,8 @@ type closeBaseLine struct {
 // closeBaseFeeLines returns the base-fee lines the cycle close bills for
 // [periodStart, periodEnd]. Moved out of buildLineItems unchanged so the
 // close and the operator preview (previewCycle) run ONE copy of the
-// proration math: a calendar stub, a mid-period item add, a quantity change
-// or a plan swap prorates in the estimate exactly as on the invoice
+// proration math: a calendar stub, or a period an earlier release's item
+// change split, prorates in the estimate exactly as on the invoice
 // (M-SUB-1, 2026-10-16 — the preview used to show the full base fee).
 //
 // segsByItem is windowSegments over the period; plans must already hold
@@ -52,8 +52,8 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 	//
 	// ADR-031 + segment-aware (Lago/Chargebee/Orb):
 	//   - in_arrears: one line per segment within [periodStart, periodEnd].
-	//     Multi-segment when the customer changed plan or quantity
-	//     mid-period; single-segment otherwise. Each segment bills at
+	//     Multi-segment when an earlier release changed the plan or
+	//     quantity mid-period; single-segment otherwise. Each segment bills at
 	//     its own rate × (segment_days / cycle_days).
 	//   - in_advance: one line for the UPCOMING period at the current
 	//     (post-swap) plan. The just-elapsed period's base was paid
