@@ -1073,6 +1073,13 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		return domain.CreditNote{}, err
 	}
 
+	// The transaction takes the credit back, then Stripe is asked for the
+	// refund. Both run on a ctx the caller cannot cancel, taken before the
+	// transaction, as CreateRefund takes its own: a client that hangs up, or
+	// the route's time limit, between the commit and the Stripe call would
+	// leave the credit taken back and the refund never sent.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+	defer cancel()
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("begin commit relief tx: %w", err)
@@ -1702,11 +1709,12 @@ func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn dom
 	return domain.CreditNote{}, draftStays
 }
 
-// stepsBudget bounds a refund's create and issue (with its Stripe call), and
-// Issue's Checkout expiry, each run on a ctx their caller cannot cancel. A
-// refund takes it before the create: a unit
-// that calls Stripe between its transactions takes one steps budget before
-// its first transaction (docs/dev/code-standard.md). 5 minutes is the
+// stepsBudget bounds a refund's create and issue (with its Stripe call), a
+// relief's transaction and refund, and Issue's Checkout expiry, each run on a
+// ctx their caller cannot cancel. A refund takes it before the create, and a
+// relief before its transaction: a unit that calls Stripe between its
+// transactions takes one steps budget before its first transaction
+// (docs/dev/code-standard.md). 5 minutes is the
 // invoice package's value, above three Stripe calls at their limit, so a call
 // that can still succeed is not cut. Unexported, one per package; a var so
 // a test can shorten it.
@@ -2135,8 +2143,13 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 				cn.RefundStatus = domain.RefundUnknown
 				unknownKey = idempotencyKey
 			case err != nil:
-				slog.Warn("stripe refused the refund, credit note will be issued with failed refund status",
-					"credit_note_id", cn.ID, "error", err)
+				msg := "stripe refused the refund; the credit note's refund is 'failed' until Retry refund"
+				if refundRequestNotRun(err) {
+					// Nothing reached Stripe, or Stripe refused the API key
+					// before running the request.
+					msg = "refund not made: Stripe ran nothing for it (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'failed' until Retry refund"
+				}
+				slog.WarnContext(ctx, msg, "credit_note_id", cn.ID, "error", err)
 				cn.RefundStatus = domain.RefundFailed
 			default:
 				cn.StripeRefundID = refundID

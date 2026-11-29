@@ -1,0 +1,153 @@
+package creditnote_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/credit"
+	"github.com/gethardcount/hardcount/internal/creditnote"
+	"github.com/gethardcount/hardcount/internal/customer"
+	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/payment"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tenant"
+	"github.com/gethardcount/hardcount/internal/tenantstripe"
+	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/webhook"
+)
+
+// TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent: a refund
+// of a top-up's unused credit commits its credit note, with the credit taken
+// back, then asks Stripe for the refund. The request can end in between: its
+// client hangs up (a request with no Idempotency-Key gets the cancel), or the
+// route's time limit passes. The refund still reaches Stripe, once, and the
+// note records it as succeeded. On the request's context, the Stripe
+// credentials could not be read, nothing was sent, and the note recorded the
+// refund as failed.
+//
+// The real Stripe refunder runs with Stripe's API stubbed. The request ends
+// as the refunder starts reading the credentials, its first step.
+func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+
+	for _, c := range []struct {
+		name string
+		// request returns the request's context, and what ends it once the
+		// relief has committed.
+		request func() (context.Context, func())
+	}{
+		{"the client hangs up", func() (context.Context, func()) {
+			reqCtx, cancel := context.WithCancel(ctx)
+			return reqCtx, cancel
+		}},
+		{"the route's time limit passes", func() (context.Context, func()) {
+			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			t.Cleanup(cancel)
+			return reqCtx, func() { <-reqCtx.Done() }
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tenantID := testutil.CreateTestTenant(t, db, "Relief request ends "+c.name)
+			if _, err := tenantstripe.NewStore(db).Upsert(auth.WithTenantID(ctx, tenantID), tenantstripe.UpsertInput{
+				TenantID: tenantID, Livemode: false, SecretKey: "sk_test_relief_ends", PublishableKey: "pk_test_relief_ends",
+			}); err != nil {
+				t.Fatalf("store the Stripe key: %v", err)
+			}
+			creditStore := credit.NewPostgresStore(db)
+			creditStore.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
+			credits := credit.NewService(creditStore)
+			settings := tenant.NewSettingsStore(db)
+			invStore := invoice.NewPostgresStore(db)
+			invStore.SetCommitFunder(credits)
+			invStore.SetInvoiceNumberer(settings)
+			cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_relief_ends", DisplayName: "Relief"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant := int64(10000)
+			topup, err := invoice.NewService(invStore, nil, settings).Create(ctx, tenantID, invoice.CreateInput{
+				CustomerID: cust.ID, Currency: "usd",
+				LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}},
+			})
+			if err != nil {
+				t.Fatalf("create the top-up: %v", err)
+			}
+			if _, err := invStore.MarkPaid(ctx, tenantID, topup.ID, "pi_relief_ends", time.Now().UTC()); err != nil {
+				t.Fatalf("pay the top-up by card: %v", err)
+			}
+
+			reqCtx, endRequest := c.request()
+			stripeAPI := &refundsAPI{}
+			creds := &endingCreds{inner: tenantstripe.NewService(tenantstripe.NewStore(db), nil), end: endRequest}
+			refunder := payment.NewStripeRefunder(payment.NewStripeClientsWithHTTPClient(creds, &http.Client{Transport: stripeAPI}))
+			cnStore := creditnote.NewPostgresStore(db)
+			svc := creditnote.NewService(cnStore, invStore, refunder, ledgerGranter{credits})
+			svc.SetNumberGenerator(settings)
+			svc.SetUnbilledUsageReader(noUnbilledUsage{})
+			svc.SetStripeRefundRecording(cnStore, invStore, webhook.NewOutboxStore(db))
+
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"invoice_id":"`+topup.ID+`","commit_relief":{"retire_all":true}}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes().ServeHTTP(rec, req.WithContext(auth.WithTenantID(reqCtx, tenantID)))
+
+			if !creds.ended.Load() {
+				t.Fatalf("the refunder never read the Stripe credentials: %d %s", rec.Code, rec.Body.String())
+			}
+			notes, err := svc.List(ctx, creditnote.ListFilter{TenantID: tenantID, InvoiceID: topup.ID})
+			if err != nil || len(notes) != 1 {
+				t.Fatalf("notes %v, err %v; want the one relief note", notes, err)
+			}
+			if n := stripeAPI.refunds.Load(); n != 1 || notes[0].RefundStatus != domain.RefundSucceeded {
+				t.Errorf("Stripe got %d refunds and the note's refund is %q; want 1 and succeeded", n, notes[0].RefundStatus)
+			}
+		})
+	}
+}
+
+// endingCreds ends the request as the refunder starts reading the Stripe
+// credentials, then reads them on the context it was given.
+type endingCreds struct {
+	inner payment.StripeCredentials
+	end   func()
+	ended atomic.Bool
+}
+
+func (c *endingCreds) GetPlaintext(ctx context.Context, tenantID string, livemode bool) (tenantstripe.PlaintextSecrets, error) {
+	if c.ended.CompareAndSwap(false, true) {
+		c.end()
+	}
+	return c.inner.GetPlaintext(ctx, tenantID, livemode)
+}
+
+// refundsAPI answers Stripe's create-refund call with a succeeded refund and
+// counts the calls.
+type refundsAPI struct{ refunds atomic.Int64 }
+
+func (a *refundsAPI) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && req.URL.Path == "/v1/refunds" {
+		a.refunds.Add(1)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"re_relief_ends","object":"refund","amount":9000,"currency":"usd","status":"succeeded"}`)),
+		Request:    req,
+	}, nil
+}
+
+// noUnbilledUsage is billing with no usage not invoiced yet.
+type noUnbilledUsage struct{}
+
+func (noUnbilledUsage) UnbilledUsage(context.Context, string, string) (map[string]int64, error) {
+	return nil, nil
+}

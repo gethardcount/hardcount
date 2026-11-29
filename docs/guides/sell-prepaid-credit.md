@@ -238,10 +238,16 @@ A credit note with a `commit_relief` block takes back the credit a customer
 has not used on a paid top-up, and refunds what they paid for it, at the
 price they paid. $60.00 of credit from a $90 top-up of $100 refunds $54.00.
 
+Send an `Idempotency-Key`. A retry with the same key answers what the first
+call answered and never refunds twice. Without one, a retried partial refund
+(`retire_cents`) takes back more credit and refunds it again
+([idempotency](../api/idempotency.md)).
+
 ```bash
 curl -s -X POST "$HARDCOUNT/v1/credit-notes" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d "{\"invoice_id\": \"$TOPUP_ID\", \"commit_relief\": {\"retire_all\": true}}" \
   | jq -c '{status, total_cents, commit_retired_cents, refund_amount_cents, out_of_band_amount_cents}'
 ```
@@ -290,14 +296,17 @@ and no usage reported):
   written yet, relief answers `409` `dispute_loss_unrecorded` and names
   `record-loss`, which writes it.
 - **A card refund that fails** leaves the credit note's `refund_status`
-  `failed`. When it failed because a chargeback opened during the refund,
-  don't pay the customer back while the dispute is open. If you win it,
-  retry the refund. If you lose it, the bank has already returned the money:
-  mark the refund as returned another way without paying
-  (`POST /v1/credit-notes/{id}/mark-returned-another-way`). For any other
-  failure, such as a closed card, pay the customer back outside Stripe, then
-  mark it. Returned another way means outside Stripe: a refund you make
-  later in the Stripe dashboard is recorded as a refund made in Stripe,
+  `failed`. Use **Retry refund** first
+  (`POST /v1/credit-notes/{id}/retry-refund`): it looks in Stripe for the
+  refund before it sends one, so it never refunds twice. When the refund
+  failed because a chargeback opened during it, don't pay the customer back
+  while the dispute is open. If you win it, retry the refund. If you lose
+  it, the bank has already returned the money: mark the refund as returned
+  another way without paying
+  (`POST /v1/credit-notes/{id}/mark-returned-another-way`). Pay the customer
+  back outside Stripe, then mark it, only when Stripe refused the card, such
+  as a closed card. Returned another way means outside Stripe: a refund you
+  make later in the Stripe dashboard is recorded as a refund made in Stripe,
   apart from this credit note.
 
 ### Money returned in Stripe takes the credit back
@@ -350,8 +359,8 @@ threshold.
   grant, an adjustment or an expiry is written, not as usage arrives
   ([why](../webhooks.md#the-credit-events-follow-the-settled-balance)).
 - `credit.balance_depleted` fires when a balance reaches zero or less, with
-  or without a threshold. Handle it the same way if you top up only when
-  the credit is gone.
+  or without a threshold. After a low crossing whose top-up was not paid,
+  it is the next event that comes, so the handler below takes both.
 - **`data.reason` says why the balance fell:** `usage`, `expiry`,
   `adjustment` or `refund`. Top up only on `usage`. `refund` is credit a
   top-up bought, taken back because its money went back to the customer: a
@@ -365,12 +374,13 @@ Call `on_webhook` from your web framework's route with the raw request body
 and the `Hardcount-Signature` header, and answer with the status it returns.
 
 ```python
-import json, os, urllib.error, urllib.request
+import collections, json, os, threading, urllib.error, urllib.request
 
 HARDCOUNT, KEY = os.environ["HARDCOUNT"], os.environ["HARDCOUNT_KEY"]
 SECRET = os.environ["HARDCOUNT_WEBHOOK_SECRET"]  # whsec_…, shown when the endpoint is made
 SELL = {"unit_amount_cents": 5000, "commit_granted_cents": 5000}  # what one top-up sells
 handled = set()  # event ids you acted on: keep them in your database
+locks = collections.defaultdict(threading.Lock)  # one event per customer at a time
 
 def api(method, path, body=None, key=None):
     headers = {"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
@@ -387,23 +397,30 @@ def on_webhook(raw: bytes, signature: str) -> int:
     if not verify_hardcount_signature(raw, signature, SECRET):
         return 400
     event = json.loads(raw)
-    if event["event_type"] != "credit.balance_low" or event["id"] in handled:
+    data = event["data"]
+    if event["event_type"] not in ("credit.balance_low", "credit.balance_depleted") or event["id"] in handled:
         return 200
-    if event["data"]["reason"] != "usage":  # never top up for credit taken back
+    if data["reason"] != "usage":  # never top up for credit taken back
         return 200
-    cus, cur = event["data"]["credit_balance"]["customer_id"], event["data"]["credit_balance"]["currency"]
-    balances = api("GET", f"/credits/balance/{cus}")[1]["data"]
-    if not any(b["currency"] == cur and b["balance_cents"] >= event["data"]["threshold_cents"] for b in balances):
-        drafts = api("GET", f"/invoices?customer_id={cus}&status=draft")[1]["data"]
-        topup = next((i for i in drafts if i["billing_reason"] == "topup" and i["currency"] == cur), None)
-        if topup is None:
-            line = {"description": "Prepaid credit", "line_type": "add_on", "quantity": 1, **SELL}
-            topup = api("POST", "/invoices", {"customer_id": cus, "currency": cur, "line_items": [line]},
-                        key=f"topup-create-{event['id']}")[1]
-        status, _ = api("POST", f"/invoices/{topup['id']}/collect", key=f"topup-collect-{event['id']}")
-        if status == 422:  # no saved card: email the customer the payment link instead
-            email = api("GET", f"/customers/{cus}")[1]["email"]
-            api("POST", f"/invoices/{topup['id']}/send", {"email": email}, key=f"topup-send-{event['id']}")
+    cus, cur = data["credit_balance"]["customer_id"], data["credit_balance"]["currency"]
+    enough = data.get("threshold_cents", 1)  # balance_depleted has no threshold: any credit is enough
+    with locks[cus]:
+        balances = api("GET", f"/credits/balance/{cus}")[1]["data"]
+        if not any(b["currency"] == cur and b["balance_cents"] >= enough for b in balances):
+            drafts = api("GET", f"/invoices?customer_id={cus}&status=draft")[1]["data"]
+            topup = next((i for i in drafts if i["billing_reason"] == "topup" and i["currency"] == cur), None)
+            if topup is None:
+                line = {"description": "Prepaid credit", "line_type": "add_on", "quantity": 1, **SELL}
+                status, topup = api("POST", "/invoices", {"customer_id": cus, "currency": cur, "line_items": [line]},
+                                    key=f"topup-create-{event['id']}")
+                if status != 201:
+                    return 500  # keep the event: Hardcount sends it again
+            status, _ = api("POST", f"/invoices/{topup['id']}/collect", key=f"topup-collect-{topup['id']}")
+            if status == 422:  # no saved card: email the customer the payment link instead
+                email = api("GET", f"/customers/{cus}")[1]["email"]
+                api("POST", f"/invoices/{topup['id']}/send", {"email": email}, key=f"topup-send-{topup['id']}")
+            elif status != 200:
+                return 500  # keep the event: Hardcount sends it again
     handled.add(event["id"])
     return 200
 ```
@@ -411,21 +428,31 @@ def on_webhook(raw: bytes, signature: str) -> int:
 What it does, in order:
 
 1. **Checks the signature and skips an event it has handled**, by the
-   event's `id` (`hc_whevt_…`), and one whose `reason` is not `usage`. Hardcount retries a failed delivery for about
-   26 hours, so a short outage of your endpoint loses nothing
-   ([Retries](../webhooks.md#retries)). Keep `handled` in your database, so a
-   restart does not forget it.
-2. **Reads the balance again.** If it is back at or above the threshold, a
-   payment already landed, and it does nothing.
-3. **Reuses an unpaid top-up** in the event's currency, so a second event
+   event's `id` (`hc_whevt_…`), one that is neither `credit.balance_low` nor
+   `credit.balance_depleted`, and one whose `reason` is not `usage`. Keep
+   `handled` in your database, so a restart does not forget it.
+2. **Takes the customer's lock.** One change can send both events, and the
+   second must find the first's top-up. With more than one process, use a
+   lock in your database instead.
+3. **Reads the balance again.** If it is back at or above the threshold (or
+   above zero, for `credit.balance_depleted`), a payment already landed, and
+   it does nothing.
+4. **Reuses an unpaid top-up** in the event's currency, so a second event
    never makes a second top-up. Otherwise it creates one, with the key
    `topup-create-<event id>`.
-4. **Charges it** with the key `topup-collect-<event id>`. Hardcount keeps a
-   key's answer for 24 hours, so a delivery repeated within a day gets the
-   first answer back and charges nothing. After that, step 1's record is
-   what stops it.
-5. **Sends the payment link** when the charge answers `422`: the customer
-   has no saved card.
+5. **Charges it** with the key `topup-collect-<top-up id>`, so each top-up
+   is charged at most once for all its events and deliveries.
+6. **Treats only `200` as done.** On `422` it sends the payment link: the
+   customer has no saved card. On any other answer it returns `500`, which
+   keeps the event: Hardcount sends it again after 1 minute, 5 minutes,
+   30 minutes, 2 hours and 24 hours ([Retries](../webhooks.md#retries)),
+   and the charge runs again with the same key.
+
+**A `500`, `502` or `504` is kept under its key for 24 hours:** a charge
+sent again with that key gets the same answer and runs nothing. After one,
+read the invoice. If its `payment_status` is `pending` or `failed`, nothing
+was charged: collect it with a new key, or withdraw it. If it is
+`processing` or `unknown`, wait for `invoice.paid`.
 
 **You see**, on a test server with no Stripe connected: the handler creates
 the top-up (`201`), and the charge answers `422` "customer has no payment
@@ -438,11 +465,13 @@ that top-up, and a delivery sent again is skipped.
 | Answer | What happened | Do |
 |---|---|---|
 | `200`, `status` `paid` | Paid, and the credit added | Nothing |
-| `200`, `payment_status` `processing` | Stripe is confirming the payment | Wait for `invoice.paid` |
+| `200`, `payment_status` `processing` | Stripe is confirming the payment | Nothing: `invoice.paid` follows |
 | `422`, "customer has no payment method set up" | No saved card. Nothing charged | Send the link |
-| `502` `provider_error` | Declined. The top-up stays an unpaid draft | Leave it for the next event, which reuses it, or withdraw it |
-| `502` `payment_outcome_unknown` | Stripe never answered; the card may be charged | Do not retry. Hardcount reads the payment from Stripe, usually within an hour, and sends `invoice.paid` if it went through. If nothing has changed after an hour, look the payment up in the Stripe dashboard |
-| `409` `payment_in_flight` | A charge on it is still running | Nothing |
+| `409` `payment_in_flight` | A charge on it is still running | Nothing: the event comes back, and its balance check finds the payment |
+| `503` | Nothing ran | Nothing: the event comes back and charges with the same key |
+| `502` `provider_error` | Declined. The top-up stays an unpaid draft | The key answers the same `502` for 24 hours. Send the customer the payment link, or withdraw the top-up |
+| `502` `payment_outcome_unknown` | Stripe never answered; the card may be charged | Do not collect again. Hardcount reads the payment from Stripe, usually within an hour, and sends `invoice.paid` if it went through. If nothing has changed after an hour, look the payment up in the Stripe dashboard |
+| `500` | Hardcount failed during the charge; the card may be charged | Read the invoice, as above |
 
 ## What to ask a lawyer
 

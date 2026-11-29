@@ -1,9 +1,11 @@
 package creditnote
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -542,4 +544,34 @@ func TestRetryRefund_NoneResendsTheIssueRequest(t *testing.T) {
 			t.Fatalf("refund leg = (%q, key %q), want (unknown, hardcount_cn_%s)", got.RefundStatus, got.RefundUnknownKey, cn.ID)
 		}
 	})
+}
+
+// A refund Stripe ran nothing for (no Stripe credentials could be read, or
+// Stripe refused the API key) is logged as a refund not made, never as one
+// Stripe refused: Stripe saw no refund to refuse. A refusal is logged as one.
+// Not parallel: it swaps the default logger.
+func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	for _, tc := range []struct {
+		err       error
+		said, not string
+	}{
+		{errRefundNotRun, "refund not made: Stripe ran nothing for it", "stripe refused"},
+		{errRefundRefused, "stripe refused the refund", "refund not made"},
+	} {
+		logs.Reset()
+		svc, _, _, refunder := setupRefundSvc(t)
+		refunder.failWith = tc.err
+		cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
+		if err != nil || cn.RefundStatus != domain.RefundFailed {
+			t.Fatalf("%v: note %q, err %v; want the note issued with its refund failed", tc.err, cn.RefundStatus, err)
+		}
+		if !strings.Contains(logs.String(), tc.said) || strings.Contains(logs.String(), tc.not) {
+			t.Errorf("%v: logged %q, want %q and not %q", tc.err, logs.String(), tc.said, tc.not)
+		}
+	}
 }
