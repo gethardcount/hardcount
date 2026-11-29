@@ -184,11 +184,6 @@ log "Backup file: $BACKUP_FILE"
 log "File size:   $(numfmt --to=iec "$BACKUP_SIZE" 2>/dev/null || echo "${BACKUP_SIZE} bytes")"
 log "File type:   $FILE_TYPE"
 
-# Extract target database info for display.
-DB_HOST=$(echo "$DATABASE_URL" | sed -E 's|.*@([^:/]*)[:/].*|\1|')
-DB_PORT=$(echo "$DATABASE_URL" | sed -E 's|.*:([0-9]+)/.*|\1|')
-DB_NAME=$(echo "$DATABASE_URL" | sed -E 's|.*://[^/]*/([^?]*).*|\1|')
-
 # Check required tools. PG_RESTORE lets an operator point at a
 # version-matched binary when host tools don't match the target server —
 # e.g. PG_RESTORE="docker run --rm -i --network host postgres:16-alpine pg_restore"
@@ -196,6 +191,19 @@ DB_NAME=$(echo "$DATABASE_URL" | sed -E 's|.*://[^/]*/([^?]*).*|\1|')
 PG_RESTORE="${PG_RESTORE:-pg_restore}"
 command -v "${PG_RESTORE%% *}" >/dev/null 2>&1 || die "pg_restore not found in PATH." 1
 command -v psql >/dev/null 2>&1 || die "psql not found in PATH." 1
+
+# Test database connectivity first: the checks below ask the database. The
+# tools get DATABASE_URL whole, and their errors are dropped because libpq
+# repeats a part of a URL it cannot parse, which can be the password.
+if command -v pg_isready >/dev/null 2>&1; then
+  pg_isready -d "$DATABASE_URL" -q 2>/dev/null \
+    || die "Database is not reachable. Run psql \"\$DATABASE_URL\" to see why." 1
+fi
+# psql names the database, host and port it connected to, and none of them
+# holds the password.
+CONNECTION=$(psql "$DATABASE_URL" -X -tA -c "\echo :DBNAME'\t':HOST'\t':PORT" 2>/dev/null) \
+  || die "Cannot connect to the database. Run psql \"\$DATABASE_URL\" to see why." 1
+IFS=$'\t' read -r DB_NAME DB_HOST DB_PORT <<< "$CONNECTION"
 
 # pg_restore emits client-version SET commands (SET transaction_timeout is
 # PG17+) regardless of the archive's origin, so a pg_restore major newer
@@ -233,11 +241,6 @@ elif [ "$FILE_TYPE" = "sql" ]; then
   if [ "$HAS_DEFAULT_PRIVILEGES" != "f" ]; then
     die "The target database gives the restoring user's new tables default privileges (ALTER DEFAULT PRIVILEGES), or the check failed, and restore.sh cannot take those back from a plain SQL dump: tables such as audit_log would come back with more access for hardcount_app than the backup gives. Restore a custom-format backup (scripts/backup.sh makes one), or restore this file into a database without default privileges." 1
   fi
-fi
-
-# Test database connectivity.
-if command -v pg_isready >/dev/null 2>&1; then
-  pg_isready -h "${DB_HOST:-localhost}" -p "${DB_PORT:-5432}" -q || die "Database is not reachable at ${DB_HOST}:${DB_PORT}." 1
 fi
 
 # ---------------------------------------------------------------------------

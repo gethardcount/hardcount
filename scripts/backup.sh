@@ -41,17 +41,6 @@ BACKUP_S3_BUCKET="${BACKUP_S3_BUCKET:-}"
 BACKUP_S3_PREFIX="${BACKUP_S3_PREFIX:-logical-backups}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 
-# Extract database name from URL for the filename.
-# Handles: postgres://user:pass@host:port/dbname?params
-DB_NAME=$(echo "$DATABASE_URL" | sed -E 's|.*://[^/]*/([^?]*).*|\1|')
-if [ -z "$DB_NAME" ]; then
-  DB_NAME="hardcount"
-fi
-
-TIMESTAMP=$(date -u +"%Y%m%d_%H%M%S")
-BACKUP_FILE="${BACKUP_DIR}/${DB_NAME}_${TIMESTAMP}.dump"
-BACKUP_FILENAME="${DB_NAME}_${TIMESTAMP}.dump"
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -66,7 +55,7 @@ die() {
 }
 
 cleanup_on_failure() {
-  if [ -f "$BACKUP_FILE" ]; then
+  if [ -f "${BACKUP_FILE:-}" ]; then
     rm -f "$BACKUP_FILE"
     log "Cleaned up partial backup file."
   fi
@@ -85,8 +74,22 @@ trap cleanup_on_failure ERR
 PG_DUMP="${PG_DUMP:-pg_dump}"
 
 command -v "${PG_DUMP%% *}" >/dev/null 2>&1 || die "pg_dump not found in PATH." 1
+command -v psql >/dev/null 2>&1 || die "psql not found in PATH." 1
 
 mkdir -p "$BACKUP_DIR" || die "Cannot create backup directory: $BACKUP_DIR" 1
+
+# Test database connectivity first: the checks below ask the database. The
+# tools get DATABASE_URL whole, and their errors are dropped because libpq
+# repeats a part of a URL it cannot parse, which can be the password.
+if command -v pg_isready >/dev/null 2>&1; then
+  pg_isready -d "$DATABASE_URL" -q 2>/dev/null \
+    || die "Database is not reachable. Run psql \"\$DATABASE_URL\" to see why." 1
+fi
+# psql names the database, host and port it connected to, and none of them
+# holds the password. The backup is named after the database.
+CONNECTION=$(psql "$DATABASE_URL" -X -tA -c "\echo :DBNAME'\t':HOST'\t':PORT" 2>/dev/null) \
+  || die "Cannot connect to the database. Run psql \"\$DATABASE_URL\" to see why." 1
+IFS=$'\t' read -r DB_NAME DB_HOST DB_PORT <<< "$CONNECTION"
 
 # A pg_dump whose MAJOR is newer than the server's produces archives the
 # server's own major cannot restore (the 2026-08-11 restore drill caught
@@ -97,21 +100,15 @@ mkdir -p "$BACKUP_DIR" || die "Cannot create backup directory: $BACKUP_DIR" 1
 # Override (e.g. deliberately migrating majors via dump/restore):
 # HARDCOUNT_BACKUP_TOOL_MISMATCH_OK=yes
 TOOL_MAJOR=$($PG_DUMP --version | sed -E 's/.* ([0-9]+)(\.[0-9]+)?.*/\1/')
-if command -v psql >/dev/null 2>&1; then
-  SERVER_MAJOR=$(psql "$DATABASE_URL" -tAc "SHOW server_version" 2>/dev/null | sed -E 's/^([0-9]+).*/\1/')
-  if [ -n "$SERVER_MAJOR" ] && [ -n "$TOOL_MAJOR" ] && [ "$TOOL_MAJOR" -gt "$SERVER_MAJOR" ] \
-     && [ "${HARDCOUNT_BACKUP_TOOL_MISMATCH_OK:-no}" != "yes" ]; then
-    die "pg_dump major ($TOOL_MAJOR) is newer than the server major ($SERVER_MAJOR): the archive may not restore into postgres $SERVER_MAJOR. Use matching tools (e.g. PG_DUMP=\"docker run --rm -i --network host postgres:${SERVER_MAJOR}-alpine pg_dump\") or set HARDCOUNT_BACKUP_TOOL_MISMATCH_OK=yes if the mismatch is deliberate." 1
-  fi
+SERVER_MAJOR=$(psql "$DATABASE_URL" -tAc "SHOW server_version" 2>/dev/null | sed -E 's/^([0-9]+).*/\1/')
+if [ -n "$SERVER_MAJOR" ] && [ -n "$TOOL_MAJOR" ] && [ "$TOOL_MAJOR" -gt "$SERVER_MAJOR" ] \
+   && [ "${HARDCOUNT_BACKUP_TOOL_MISMATCH_OK:-no}" != "yes" ]; then
+  die "pg_dump major ($TOOL_MAJOR) is newer than the server major ($SERVER_MAJOR): the archive may not restore into postgres $SERVER_MAJOR. Use matching tools (e.g. PG_DUMP=\"docker run --rm -i --network host postgres:${SERVER_MAJOR}-alpine pg_dump\") or set HARDCOUNT_BACKUP_TOOL_MISMATCH_OK=yes if the mismatch is deliberate." 1
 fi
 
-# Test database connectivity.
-if command -v pg_isready >/dev/null 2>&1; then
-  # Parse host and port from DATABASE_URL for pg_isready.
-  DB_HOST=$(echo "$DATABASE_URL" | sed -E 's|.*@([^:/]*)[:/].*|\1|')
-  DB_PORT=$(echo "$DATABASE_URL" | sed -E 's|.*:([0-9]+)/.*|\1|')
-  pg_isready -h "${DB_HOST:-localhost}" -p "${DB_PORT:-5432}" -q || die "Database is not reachable." 1
-fi
+TIMESTAMP=$(date -u +"%Y%m%d_%H%M%S")
+BACKUP_FILE="${BACKUP_DIR}/${DB_NAME}_${TIMESTAMP}.dump"
+BACKUP_FILENAME="${DB_NAME}_${TIMESTAMP}.dump"
 
 # ---------------------------------------------------------------------------
 # Create backup
@@ -207,7 +204,7 @@ ln -sf "$BACKUP_FILE" "${BACKUP_DIR}/latest.dump"
 
 log "========================================"
 log "Backup Summary"
-log "  Database:  ${DB_NAME}"
+log "  Database:  ${DB_NAME} @ ${DB_HOST}:${DB_PORT}"
 log "  File:      ${BACKUP_FILE}"
 log "  Size:      $(numfmt --to=iec "$BACKUP_SIZE" 2>/dev/null || echo "${BACKUP_SIZE} bytes")"
 log "  Duration:  ${DURATION}s"

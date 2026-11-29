@@ -23,10 +23,21 @@
 # ignores. An edit here makes `git checkout <release>` refuse to upgrade
 # (docs/settings.md, "Compose only").
 
+# Every service's log goes through Docker's local driver, which keeps at most
+# 5 compressed files of 10 MB. Docker's default json-file driver keeps logs
+# without limit, and the API writes one access-log line per request, health
+# checks included, so the logs could fill the disk Postgres is on.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-hardcount}
       POSTGRES_USER: ${POSTGRES_USER:-hardcount}
@@ -53,6 +64,7 @@ services:
     # limit) — see internal/api/router.go. Used for rate limiting only.
     image: redis:8.10.2-alpine
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -81,6 +93,7 @@ services:
       context: ../..
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -188,6 +201,7 @@ services:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.dashboard
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
       interval: 10s
@@ -198,6 +212,7 @@ services:
   nginx:
     image: nginx:1.31-alpine
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - hardcount-api
       - hardcount-dashboard
