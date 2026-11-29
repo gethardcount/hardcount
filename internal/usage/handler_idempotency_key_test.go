@@ -151,9 +151,9 @@ func TestUsageIngest_IdempotencyKeyLengthLimit(t *testing.T) {
 		key  string
 		want int
 	}{
-		"255 ascii":     {strings.Repeat("k", MaxIdempotencyKeyLen), http.StatusCreated},
-		"255 multibyte": {strings.Repeat("é", MaxIdempotencyKeyLen), http.StatusCreated},
-		"256":           {strings.Repeat("k", MaxIdempotencyKeyLen+1), http.StatusUnprocessableEntity},
+		"255 ascii":     {strings.Repeat("k", domain.MaxIdempotencyKeyLen), http.StatusCreated},
+		"255 multibyte": {strings.Repeat("é", domain.MaxIdempotencyKeyLen), http.StatusCreated},
+		"256":           {strings.Repeat("k", domain.MaxIdempotencyKeyLen+1), http.StatusUnprocessableEntity},
 		"3000":          {strings.Repeat("k", 3000), http.StatusUnprocessableEntity},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -16,7 +16,10 @@
  * Makes the call safe to retry. Send a random UUID, and the same value
  * on every retry. Keys are kept per account and mode, and every API key
  * and dashboard user of the account shares them, so make a key
- * unpredictable.
+ * unpredictable. A key over 255 characters is refused with 422
+ * `validation_error`, `param: Idempotency-Key`. A request sent with a
+ * key runs to its end even if the client disconnects: retry with the
+ * same key for its answer.
  * For 24 hours, a repeat from the same caller (the same API key or the
  * same dashboard user) with the same key, method, path, query string
  * and body gets the first response again, byte for byte, with an

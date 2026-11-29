@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -205,5 +207,68 @@ func TestIdempotency_StoreWriteErrorsAreCountedAndLogged(t *testing.T) {
 				t.Errorf("log attrs = %v, want tenant_id=t1, stage=begin and the error", attrs)
 			}
 		})
+	}
+}
+
+// An Idempotency-Key over 255 characters, counted as an event's
+// idempotency_key is, in runes, is refused with 422 before the key is
+// reserved: the store refuses every transaction here, so a reserve would
+// answer 503. A key of 255 characters, each two bytes, gets past the check to
+// the reserve.
+func TestIdempotency_KeyOver255CharactersRefusedBeforeTheReserve(t *testing.T) {
+	var calls atomic.Int64
+	handler := requesttest.Root(Idempotency(closedDB(t), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	})))
+	// A key that passes reaches the reserve, which the closed database
+	// answers 503; a refused key never gets there.
+	for name, tc := range map[string]struct {
+		key, refusal string
+	}{
+		"255 two-byte characters": {key: strings.Repeat("é", 255)},
+		"256 characters":          {key: strings.Repeat("k", 256), refusal: "Idempotency-Key is longer than 255 characters"},
+		"Latin-1 bytes":           {key: "caf\xe9", refusal: "Idempotency-Key must be UTF-8 text"},
+	} {
+		req := keyedPost(auth.Caller{TenantID: "t1", KeyID: "key_test"}, strings.NewReader(`{}`))
+		req.Header.Set("Idempotency-Key", tc.key)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if tc.refusal == "" {
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s: %d %s, want it to reach the reserve (503)", name, rec.Code, rec.Body.String())
+			}
+			continue
+		}
+		var body struct {
+			Error struct{ Code, Param, Message string } `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %d %q is not a JSON error: %v", name, rec.Code, rec.Body.String(), err)
+		}
+		if rec.Code != http.StatusUnprocessableEntity || body.Error.Code != "validation_error" ||
+			body.Error.Param != "Idempotency-Key" || body.Error.Message != tc.refusal {
+			t.Errorf("%s: %d %s, want 422 validation_error on Idempotency-Key: %q", name, rec.Code, rec.Body.String(), tc.refusal)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the handler ran %d time(s), want 0", n)
+	}
+}
+
+// A request with no Idempotency-Key runs on the request's own context, so the
+// client's hang-up still reaches its handler.
+func TestIdempotency_NoKey_TheClientsCancelReachesTheHandler(t *testing.T) {
+	var got error
+	handler := Idempotency(nil, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.Context().Err()
+	}))
+	req := keyedPost(auth.Caller{TenantID: "t1", KeyID: "key_test"}, strings.NewReader(`{}`))
+	req.Header.Del("Idempotency-Key")
+	ctx, hangUp := context.WithCancel(req.Context())
+	hangUp()
+	handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+	if !errors.Is(got, context.Canceled) {
+		t.Errorf("the handler's context: %v, want context.Canceled", got)
 	}
 }

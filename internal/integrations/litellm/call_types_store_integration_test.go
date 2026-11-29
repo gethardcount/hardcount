@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/customer"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -171,8 +172,8 @@ func TestSpend_NewCallTypes_RealStore(t *testing.T) {
 			t.Fatalf("%d rows, want 3", len(keys))
 		}
 		for _, k := range keys {
-			if utf8.RuneCountInString(k) > usage.MaxIdempotencyKeyLen {
-				t.Errorf("stored key is %d characters, over %d", utf8.RuneCountInString(k), usage.MaxIdempotencyKeyLen)
+			if utf8.RuneCountInString(k) > domain.MaxIdempotencyKeyLen {
+				t.Errorf("stored key is %d characters, over %d", utf8.RuneCountInString(k), domain.MaxIdempotencyKeyLen)
 			}
 		}
 	})

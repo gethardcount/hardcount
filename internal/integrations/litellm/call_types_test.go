@@ -11,9 +11,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
-
-	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // The litellm-1.83.9-proxy-*.json records were built by LiteLLM 1.83.9's own
@@ -315,13 +314,13 @@ func TestMapPayload_KeyShape(t *testing.T) {
 	})
 	t.Run("a Responses id over the limit is hashed", func(t *testing.T) {
 		p := proxyRecord(t, "responses")
-		if utf8.RuneCountInString(p.ID) <= usage.MaxIdempotencyKeyLen {
+		if utf8.RuneCountInString(p.ID) <= domain.MaxIdempotencyKeyLen {
 			t.Fatalf("fixture id is %d characters; the test needs one over the limit", utf8.RuneCountInString(p.ID))
 		}
 		first := keys(t, p)
 		for _, k := range first {
-			if utf8.RuneCountInString(k) > usage.MaxIdempotencyKeyLen || !strings.HasPrefix(k, "sha256-") {
-				t.Errorf("key %q (%d characters), want a sha256- key within %d", k, utf8.RuneCountInString(k), usage.MaxIdempotencyKeyLen)
+			if utf8.RuneCountInString(k) > domain.MaxIdempotencyKeyLen || !strings.HasPrefix(k, "sha256-") {
+				t.Errorf("key %q (%d characters), want a sha256- key within %d", k, utf8.RuneCountInString(k), domain.MaxIdempotencyKeyLen)
 			}
 		}
 		if again := keys(t, p); strings.Join(again, ",") != strings.Join(first, ",") {
@@ -338,7 +337,7 @@ func TestMapPayload_KeyShape(t *testing.T) {
 		// is; one more character and it is hashed. Either way every key of a
 		// call with both cache-write roles fits, so HoldCall accepts it.
 		rec := proxyRecord(t, "messages-split")
-		limit := usage.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
+		limit := domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
 		for _, n := range []int{limit, limit + 1} {
 			p := rec
 			p.ID = strings.Repeat("r", n)
@@ -347,8 +346,8 @@ func TestMapPayload_KeyShape(t *testing.T) {
 				t.Fatalf("id of %d: %d keys, want 5 (every role)", n, len(ks))
 			}
 			for _, k := range ks {
-				if utf8.RuneCountInString(k) > usage.MaxIdempotencyKeyLen {
-					t.Errorf("id of %d: key of %d characters, over %d", n, utf8.RuneCountInString(k), usage.MaxIdempotencyKeyLen)
+				if utf8.RuneCountInString(k) > domain.MaxIdempotencyKeyLen {
+					t.Errorf("id of %d: key of %d characters, over %d", n, utf8.RuneCountInString(k), domain.MaxIdempotencyKeyLen)
 				}
 			}
 			if hashed := strings.HasPrefix(ks[0], "sha256-"); hashed != (n > limit) {

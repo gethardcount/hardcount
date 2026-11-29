@@ -186,14 +186,11 @@ func (c *resolveCache) putMeter(key, id string) {
 	}
 }
 
+var longKeyMessage = fmt.Sprintf("idempotency_key is longer than %d characters", domain.MaxIdempotencyKeyLen)
+
 // missingKeyMessage is the 422 text for an event with no idempotency_key. It
 // names the fix, since a client that answers the 422 with a fresh key on every
 // attempt still double-counts.
-// MaxIdempotencyKeyLen is the longest idempotency_key accepted, in characters.
-const MaxIdempotencyKeyLen = 255
-
-const longKeyMessage = "idempotency_key is longer than 255 characters"
-
 const missingKeyMessage = "idempotency_key is required — give each event its own key and send the same key when you retry that event"
 
 // resolve converts public API identifiers to internal IDs. cache may be nil
@@ -220,7 +217,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	// A longer key would pass validation and then fail the UNIQUE index
 	// (Postgres caps a btree row near 2.7 KB) with a 5xx, which tells an
 	// ingest client to retry: forever. 255 characters is at most 1,020 bytes.
-	if utf8.RuneCountInString(evt.IdempotencyKey) > MaxIdempotencyKeyLen {
+	if utf8.RuneCountInString(evt.IdempotencyKey) > domain.MaxIdempotencyKeyLen {
 		return IngestInput{}, errs.Invalid("idempotency_key", longKeyMessage)
 	}
 

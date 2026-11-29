@@ -20,10 +20,13 @@ import (
 // It is WARN when the request's client went away, for example by closing a
 // browser tab: ctx ended with context.Canceled and err wraps
 // context.Canceled. This relies on net/http being the only code that cancels
-// a request's context, which it does when the client disconnects. Every
-// other failure is ERROR, the level operators alert on. That includes the
-// 30s route timeout, which ends ctx with context.DeadlineExceeded, because a
-// slow request is a server problem.
+// a request's context, which it does when the client disconnects. A write
+// sent with an Idempotency-Key is the exception: once its key is held, it
+// runs on a context the client's hang-up does not cancel
+// (middleware.Idempotency), so it runs to its end. Every other failure is
+// ERROR, the level operators alert on. That includes the 30s route timeout,
+// which ends ctx with context.DeadlineExceeded, because a slow request is a
+// server problem.
 //
 // Use it only where the harm ends with the request, such as a failed read
 // for its answer. A line about work lost or left half done, such as an audit

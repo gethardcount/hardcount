@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
@@ -52,9 +54,9 @@ const (
 // the key when its caller (the API key, or the dashboard user), method, path,
 // query string and body match:
 //
-//   - The first request runs, and its handler's answer is stored, unless
-//     freesKey says the answer frees the key: then the next request with the
-//     key runs.
+//   - The first request runs, to its end even if its client hangs up, and
+//     its handler's answer is stored, unless freesKey says the answer frees
+//     the key: then the next request with the key runs.
 //   - The same request again gets the stored answer replayed, with
 //     Idempotent-Replayed: true. While the first still runs, it gets 409
 //     conflict_idempotency at once, and the client retries with the key.
@@ -83,6 +85,19 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	if !writes || (g.ignore != nil && g.ignore(r)) || key == "" {
 		g.next.ServeHTTP(w, r)
+		return
+	}
+	// A key the reserve cannot store would get the 503 on every retry: one
+	// longer than an event's idempotency_key may be, counted the same way, or
+	// one that isn't UTF-8 (net/http accepts any byte from 0x80 up in a
+	// header), which Postgres text refuses.
+	if utf8.RuneCountInString(key) > domain.MaxIdempotencyKeyLen {
+		respond.ValidationField(w, r, "Idempotency-Key",
+			fmt.Sprintf("Idempotency-Key is longer than %d characters", domain.MaxIdempotencyKeyLen))
+		return
+	}
+	if !utf8.ValidString(key) {
+		respond.ValidationField(w, r, "Idempotency-Key", "Idempotency-Key must be UTF-8 text")
 		return
 	}
 
@@ -139,7 +154,12 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		statusCode:     http.StatusOK,
 		body:           &bytes.Buffer{},
 	}
-	ctx, bodyRefused := respond.TrackBodyRefusal(r.Context())
+	// The request runs to its end even if its client hangs up, as the retry
+	// with the key expects: net/http's cancel would fail its writes, and the
+	// 500 would be stored under the key for its 24 hours. The route's time
+	// limit, mounted inside, still ends it, and ends its context when the
+	// handler returns.
+	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
 	g.next.ServeHTTP(recorder, r.WithContext(ctx))
 
 	// The answer is stored on a background context, so a client that hangs
