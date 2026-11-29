@@ -4971,7 +4971,9 @@ export const getReceiveStripeWebhookUrl = (endpointId: string,) => {
  * The request is checked against the `Stripe-Signature` header and
  * that mode's signing secret, so save the secret first
  * (`PATCH /v1/settings/stripe/{mode}/webhook`). The body can be at
- * most 64 KB.
+ * most 64 KB. It must be a snapshot event (top-level `object` is
+ * `event`): set the Stripe event destination's payload style to
+ * Snapshot. A thin event is refused with 400.
  *
  * An event whose object carries no Hardcount metadata is answered 200
  * with `status: skipped`, except setup, refund and dispute events,

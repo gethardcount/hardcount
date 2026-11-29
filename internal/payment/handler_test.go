@@ -38,7 +38,7 @@ func TestStripeWebhook_SignatureGate(t *testing.T) {
 		}}
 		return NewHandler(stripeAdapter, resolver)
 	}
-	body := []byte(`{"id":"evt_gate_1","type":"charge.refunded","created":1700000000,"livemode":true,"data":{"object":{}}}`)
+	body := []byte(`{"id":"evt_gate_1","object":"event","type":"charge.refunded","created":1700000000,"livemode":true,"data":{"object":{}}}`)
 	post := func(t *testing.T, body []byte, header string) int {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/stripe/hc_spc_gate", strings.NewReader(string(body)))
@@ -96,6 +96,7 @@ func TestWebhookHandler_SuccessfulPayment(t *testing.T) {
 
 	event := map[string]any{
 		"id":       "evt_success_1",
+		"object":   "event",
 		"type":     "payment_intent.succeeded",
 		"created":  time.Now().Unix(),
 		"livemode": true,
@@ -191,6 +192,7 @@ func TestWebhookHandler_NoHardcountMetadata(t *testing.T) {
 
 	event := map[string]any{
 		"id":       "evt_foreign",
+		"object":   "event",
 		"type":     "payment_intent.succeeded",
 		"created":  time.Now().Unix(),
 		"livemode": true,
@@ -220,6 +222,44 @@ func TestWebhookHandler_NoHardcountMetadata(t *testing.T) {
 	}
 }
 
+// TestWebhookHandler_ThinEventRefused: a thin event (top-level object
+// "v2.core.event") carries no event object to read, so the endpoint refuses
+// it with 400 snapshot_events_only, where Stripe shows the deliveries
+// failing, and records nothing. The first body is Stripe's documented
+// notification, whose created is a timestamp string; the second has no
+// created at all.
+func TestWebhookHandler_ThinEventRefused(t *testing.T) {
+	secret := "whsec_thin_test"
+	store := newMockWebhookStoreHandler()
+	handler := NewHandler(NewStripe(nil, newMockInvoiceUpdaterH(), store, nil), &stubResolver{rows: map[string]tenantstripe.EndpointLookup{
+		"hc_spc_thin": {ID: "hc_spc_thin", TenantID: "t1", Livemode: true, WebhookSecret: secret},
+	}})
+	for _, body := range []string{
+		`{"id":"evt_thin_doc","object":"v2.core.event","type":"v1.payment_intent.succeeded","livemode":true,` +
+			`"created":"2026-03-09T13:00:28.435Z","context":null,"reason":{"type":"request","request":{"id":"req_thin","idempotency_key":"ik_thin"}},` +
+			`"related_object":{"id":"pi_thin","type":"payment_intent","url":"/v1/payment_intents/pi_thin"}}`,
+		`{"id":"evt_thin_min","object":"v2.core.event","type":"v1.payment_intent.succeeded","livemode":true,"data":null}`,
+	} {
+		req := httptest.NewRequest("POST", "/stripe/hc_spc_thin", strings.NewReader(body))
+		req.Header.Set("Stripe-Signature", signStripePayload([]byte(body), secret))
+		rec := httptest.NewRecorder()
+		handler.Routes().ServeHTTP(rec, req)
+
+		var resp struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusBadRequest || resp.Error.Code != "snapshot_events_only" {
+			t.Errorf("thin event: %d %s, want 400 snapshot_events_only", rec.Code, rec.Body.String())
+		}
+	}
+	if len(store.seen) != 0 {
+		t.Errorf("thin events were recorded: %v", store.seen)
+	}
+}
+
 // TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches — the end-to-end
 // regression for the hosted "update payment" / operator add-card Checkout
 // bug: a setup_intent.succeeded created by Stripe Checkout carries NO metadata
@@ -241,6 +281,7 @@ func TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches(t *testing.T) {
 
 	event := map[string]any{
 		"id":       "evt_seti_http",
+		"object":   "event",
 		"type":     "setup_intent.succeeded",
 		"created":  time.Now().Unix(),
 		"livemode": true,
@@ -320,6 +361,7 @@ func TestWebhookHandler_TenantMismatchRejects(t *testing.T) {
 
 	event := map[string]any{
 		"id":       "evt_mismatch",
+		"object":   "event",
 		"type":     "payment_intent.succeeded",
 		"created":  time.Now().Unix(),
 		"livemode": true,
@@ -370,6 +412,7 @@ func TestWebhookHandler_TransientFailureRedelivers(t *testing.T) {
 
 	event := map[string]any{
 		"id":       "evt_transient_1",
+		"object":   "event",
 		"type":     "payment_intent.succeeded",
 		"created":  time.Now().Unix(),
 		"livemode": true,

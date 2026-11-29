@@ -78,8 +78,10 @@ Hardcount**.
 1. Send Stripe's events to that address.
 
    - **On a server Stripe can reach:** in Stripe, open
-     **Developers → Webhooks** and add an endpoint with that address. Pick
-     these 12 events, the ones Hardcount lists under the address:
+     **Developers → Webhooks** and add an endpoint with that address. Choose
+     the **Snapshot** payload style, with any API version: Hardcount refuses
+     a thin event with `400`. Pick these 12 events, the ones Hardcount lists
+     under the address:
 
      - `payment_intent.succeeded`, `payment_intent.payment_failed`
      - `checkout.session.completed`

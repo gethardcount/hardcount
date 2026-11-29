@@ -96,6 +96,7 @@ original text.
 
 ### Fixed
 
+- **A Stripe event in the Thin payload style is refused with `400` `snapshot_events_only`, and logged as a warning with its account and event id.** Hardcount reads Snapshot events only: set the event destination's payload style to Snapshot, with any API version ([Connect Stripe](docs/guides/connect-stripe.md#2-send-stripes-events-to-hardcount)).
 - **Links built from an address setting stay valid when it ends in `/` or has a query.** A trailing `/` on `HOSTED_INVOICE_BASE_URL` sent a customer back from Stripe Checkout to `//invoice/…`. A query on `PAYMENT_UPDATE_URL` gave the setup-link email a second `?`, which lost its token; one on `CUSTOMER_PORTAL_URL` broke the setup Checkout's return address, and one on `HARDCOUNT_API_BASE_URL` the shareable cost-dashboard link.
 - **The `stripe listen` command in Settings → Payments starts on the current Stripe CLI.** The CLI now refuses to start without a choice of events ("must specify events to forward"), so connecting Stripe on your own computer stopped at step 2. The command names the 12 events Hardcount handles, as the guide does.
 - **Refunding a top-up's credit refunded too much.** Commit relief took expired credit not yet written off, and credit already used by usage not invoiced yet. It now takes only unused credit (`retire_cents` above it answers `422`), and waits while an invoice is still to draw on it, naming that invoice and what to do. Its card cap counts refunds made in Stripe.

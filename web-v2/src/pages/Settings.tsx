@@ -1693,7 +1693,9 @@ function WebhookSetup({ current, onSuccess }: {
           , click <em>Add endpoint</em> and paste this URL:
         </p>
         <CopyValueRow label="Webhook URL" value={webhookUrl} copied="Webhook URL copied" />
-        <p className="text-xs text-muted-foreground pt-1">Subscribe to these events:</p>
+        <p className="text-xs text-muted-foreground pt-1">
+          Choose the <em>Snapshot</em> payload style, with any API version, and subscribe to these events:
+        </p>
         <ul className="space-y-0.5 pl-1">
           {STRIPE_WEBHOOK_EVENTS.map(e => (
             <li key={e.name} className="flex items-baseline gap-2 text-xs">
