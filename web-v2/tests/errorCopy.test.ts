@@ -14,6 +14,9 @@ import {
   outcomeUnknown,
   rawErrorDetail,
   SESSION_ENDED_MESSAGE,
+  UNANSWERED_MESSAGE,
+  UNANSWERED_TITLE,
+  firstTryUnanswered,
 } from '../src/lib/errorCopy.ts'
 
 // Same shape as lib/api's ApiError (the real one pulls in the whole client).
@@ -177,4 +180,27 @@ test('a load answered by a 5xx stays a server error: a read changes nothing', ()
   assert.equal(outcomeUnknown(err), false)
   assert.equal(errorToast(err, 'Export failed').tone, 'error')
   assert.equal(errorToast(err, 'Export failed').title, 'Export failed')
+})
+
+// The server answers 409 conflict_idempotency at once while an earlier try
+// under the same key is still running. Nothing failed, and trying again from
+// the same dialog sends the same key, so the toast says to wait a moment and
+// try again here. A caller title such as "Failed to add line item" would
+// invite a new try under a new key.
+test('a try turned away because the first has not answered reads as not answered yet, not as a failure', () => {
+  const err = new FakeApiError('A request with this Idempotency-Key is still running. Retry in a moment with the same key.', 409, { code: 'conflict_idempotency', requestId: 'req_4', method: 'POST' })
+  assert.equal(firstTryUnanswered(err), true)
+  assert.equal(outcomeUnknown(err), false)
+  assert.equal(errorSentence(err), UNANSWERED_MESSAGE)
+  assert.deepEqual(errorToast(err, 'Failed to add line item'), {
+    show: true,
+    tone: 'warning',
+    title: UNANSWERED_TITLE,
+    description: UNANSWERED_MESSAGE,
+    copyId: undefined,
+  })
+  assert.equal(errorToast(err).title, UNANSWERED_TITLE)
+  assert.doesNotMatch(UNANSWERED_MESSAGE, /idempoten/i)
+  // A try that died without an answer has ended: it is not still running.
+  assert.equal(firstTryUnanswered(new FakeApiError('never recorded an outcome', 409, { code: 'conflict_idempotency_unresolved', method: 'POST' })), false)
 })

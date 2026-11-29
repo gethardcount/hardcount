@@ -90,6 +90,8 @@ export function errorSentence(err: unknown): string {
       }
       return sentence(api.message)
     case 'request':
+      // The server's sentence names the Idempotency-Key, a word for API callers.
+      if (api!.code === 'conflict_idempotency') return UNANSWERED_MESSAGE
       return sentence(api!.message)
     default:
       // Not an API error: a message the page threw on purpose, or a bug.
@@ -151,12 +153,27 @@ export const NO_ANSWER_TITLE = 'Result unknown'
 export const NO_ANSWER_MESSAGE =
   "The server didn't say whether this went through. Refresh to check before trying again."
 
+// firstTryUnanswered is true when the server turned a try away because an
+// earlier try holds the same Idempotency-Key and has stored no answer (409
+// conflict_idempotency): it is still running, it ended without one, or its
+// state could not be read. Nothing was done twice: the same key sent again
+// in a moment gets that try's answer, or runs. So the dialog keeps its key,
+// and the try reads as not answered yet, not as a failure.
+export function firstTryUnanswered(err: unknown): boolean {
+  return asApiError(err)?.code === 'conflict_idempotency'
+}
+
+export const UNANSWERED_TITLE = 'No answer yet'
+export const UNANSWERED_MESSAGE =
+  "The first try hasn't answered yet. Wait a moment, then try again here: it won't be done twice."
+
 export interface ErrorToast {
   // false: show nothing. A 401 is handled once for the whole dashboard
   // (sign-in redirect), so each failed request must not also toast.
   show: boolean
-  // 'warning' when the action may have gone through (outcomeUnknown):
-  // that is uncertain, not a failure, so it is not drawn as an error.
+  // 'warning' when the action may have gone through (outcomeUnknown) or is
+  // still going (firstTryUnanswered): that is uncertain, not a failure, so it is
+  // not drawn as an error.
   tone: 'error' | 'warning'
   title: string
   description?: string
@@ -177,6 +194,8 @@ export function errorToast(err: unknown, title?: string): ErrorToast {
     }
     return { show, tone: 'warning', title: NO_ANSWER_TITLE, description: NO_ANSWER_MESSAGE, copyId }
   }
+  // A caller title like "Failed to add line item" would say it failed.
+  if (firstTryUnanswered(err)) return { show, tone: 'warning', title: UNANSWERED_TITLE, description: body, copyId }
   if (!title) return { show, tone: 'error', title: body, copyId }
   return { show, tone: 'error', title, description: body, copyId }
 }

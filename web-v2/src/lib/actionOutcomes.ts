@@ -233,8 +233,10 @@ export function isStripeRefundUnresolved(err: unknown): boolean {
 //     (ISSUE_CREDIT_ENDED). Any other stored answer says what happened.
 //   - conflict_idempotency_unresolved: the try under the key died without an
 //     answer. It has ended too (ISSUE_CREDIT_ENDED).
-//   - A bare 5xx, or conflict_idempotency (a try under the key is still
-//     running). Unknown; keep the key.
+//   - A bare 5xx. Unknown; keep the key.
+//   - conflict_idempotency: a try under the key has not answered. Unknown
+//     until it ends; keep the key, and say to issue again in a moment
+//     (ISSUE_CREDIT_UNANSWERED).
 //   - idempotency_error: other values under a key the server has seen.
 //     Nothing was made; settle.
 //   - A refusal from the handler (HANDLER_REFUSALS), or a 5xx with its own
@@ -248,6 +250,9 @@ export function isStripeRefundUnresolved(err: unknown): boolean {
 //     an earlier try whose result is unknown, it still reads as unknown.
 export const ISSUE_CREDIT_UNKNOWN =
   "The credit note may have been made. The amounts above are read again, so they count it if it was. Issuing again with the same values can't make a second note, and says what became of the first try once it has ended."
+
+export const ISSUE_CREDIT_UNANSWERED =
+  "The first try hasn't answered yet. Issue again in a moment with the same values: that can't make a second note."
 
 // The server refuses other values under a key it has seen (422
 // idempotency_error). After a try whose result is unknown, that means the
@@ -284,7 +289,8 @@ export function issueCreditFailure(err: unknown, earlierUnknown: boolean): Issue
     return { unknown: true, settles: true, message: ISSUE_CREDIT_ENDED }
   }
   if (replayed === true) return { unknown: false, settles: true, message: errorSentence(err) }
-  if (outcomeUnknown(err) || code === 'conflict_idempotency') return mayHaveMadeIt
+  if (outcomeUnknown(err)) return mayHaveMadeIt
+  if (code === 'conflict_idempotency') return { unknown: true, settles: false, message: ISSUE_CREDIT_UNANSWERED }
   if (code === 'idempotency_error') return { unknown: false, settles: true, message: ISSUE_CREDIT_VALUES_DIFFER }
   if (HANDLER_REFUSALS.has(status) || (status >= 500 && status !== 503)) {
     return { unknown: false, settles: true, message: errorSentence(err) }

@@ -29,11 +29,6 @@ import (
 const statusPending = 0
 
 const (
-	// A request that finds the key held by a running request reads it this
-	// often, for this long, before it answers 409.
-	idempotencyPollInterval = 25 * time.Millisecond
-	idempotencyPollTimeout  = 5 * time.Second
-
 	// idempotencyOrphanAfter is the age past which a pending reservation has
 	// no live owner: it died, or panicked (the Recoverer sits outside this
 	// middleware), before it stored an answer. Its change may have committed,
@@ -61,8 +56,8 @@ const (
 //     freesKey says the answer frees the key: then the next request with the
 //     key runs.
 //   - The same request again gets the stored answer replayed, with
-//     Idempotent-Replayed: true, after waiting for it while the first still
-//     runs.
+//     Idempotent-Replayed: true. While the first still runs, it gets 409
+//     conflict_idempotency at once, and the client retries with the key.
 //   - Any other request with the key gets 422 idempotency_error at once,
 //     finished or not. So a stored answer goes only to its own caller, never
 //     to another key or user of the account.
@@ -351,7 +346,7 @@ func inKeyTx(ctx context.Context, db *postgres.DB, tenantID, stage string, state
 }
 
 // replayExistingKey answers a request whose key another request holds. It
-// reads the key's row until one of these applies, checked in this order:
+// reads the key's row once and answers, checked in this order:
 //
 //   - the row cannot be read: 409 conflict_idempotency;
 //   - the row's fingerprint is not this request's: 422 idempotency_error;
@@ -359,66 +354,56 @@ func inKeyTx(ctx context.Context, db *postgres.DB, tenantID, stage string, state
 //   - the owner freed the key: 409 conflict_idempotency;
 //   - the reservation is older than idempotencyOrphanAfter: 409
 //     conflict_idempotency_unresolved;
-//   - idempotencyPollTimeout has passed, or the client went away: 409
+//   - otherwise the first request is still running: 409
 //     conflict_idempotency.
+//
+// It never waits for the first request: the client retries with the key.
 func replayExistingKey(w http.ResponseWriter, r *http.Request, db *postgres.DB, tenantID, key string, fingerprint []byte) {
 	ctx := r.Context()
-	deadline := time.Now().Add(idempotencyPollTimeout)
-	for {
-		row, found, err := readKey(ctx, db, tenantID, key)
-		if err != nil {
-			// Not running the request: the first one may be running it now.
-			respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
-				"A request with this idempotency key is being processed. Please retry.")
-			return
-		}
-		// Checked first, while the first request still runs too, so another
-		// caller never waits on it or learns how it ended.
-		if found && !bytes.Equal(row.Fingerprint, fingerprint) {
-			respond.Error(w, r, http.StatusUnprocessableEntity, "idempotency_error",
-				"This Idempotency-Key was first used by another caller or with a different request. Use a new key for a new request.")
-			return
-		}
-		if found && row.StatusCode != statusPending {
-			// A replay changes nothing, and the first request wrote the audit
-			// row. Without the mark, the audit detector, which wraps this
-			// middleware, would report every replayed 2xx; a second row would
-			// record a change that never happened.
-			audit.MarkSkip(ctx)
-
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Hardcount-Version", version.Version)
-			w.Header().Set("Idempotent-Replayed", "true")
-			w.WriteHeader(row.StatusCode)
-			_, _ = w.Write(row.Body)
-			return
-		}
-		// The owner freed the key. This request still lost the race, so it
-		// retries rather than run beside whatever took the key next.
-		if !found {
-			respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
-				"A concurrent request with this idempotency key did not complete. Please retry.")
-			return
-		}
-		// No polling can tell what an orphaned reservation's owner did.
-		if age := time.Since(row.ReservedAt); age > idempotencyOrphanAfter {
-			respond.Error(w, r, http.StatusConflict, "conflict_idempotency_unresolved",
-				fmt.Sprintf("A request with this idempotency key started %s ago and never recorded an outcome — the replica handling it may have died mid-request. Whether its side effect committed is unknown: fetch the resource to check, then retry with a NEW idempotency key only if it does not exist.", age.Round(time.Minute)))
-			return
-		}
-		if time.Now().After(deadline) {
-			respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
-				"A request with this idempotency key is still being processed. Please retry.")
-			return
-		}
-		select {
-		case <-ctx.Done():
-			respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
-				"A request with this idempotency key is being processed. Please retry.")
-			return
-		case <-time.After(idempotencyPollInterval):
-		}
+	row, found, err := readKey(ctx, db, tenantID, key)
+	if err != nil {
+		// Not running the request: the first one may be running it now.
+		respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
+			"Another request holds this Idempotency-Key, and its state could not be read. Retry in a moment with the same key.")
+		return
 	}
+	// Checked before the row's state, so another caller learns nothing of
+	// the first request: not whether it has ended, nor how.
+	if found && !bytes.Equal(row.Fingerprint, fingerprint) {
+		respond.Error(w, r, http.StatusUnprocessableEntity, "idempotency_error",
+			"This Idempotency-Key was first used by another caller or with a different request. Use a new key for a new request.")
+		return
+	}
+	if found && row.StatusCode != statusPending {
+		// A replay changes nothing, and the first request wrote the audit
+		// row. Without the mark, the audit detector, which wraps this
+		// middleware, would report every replayed 2xx; a second row would
+		// record a change that never happened.
+		audit.MarkSkip(ctx)
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Hardcount-Version", version.Version)
+		w.Header().Set("Idempotent-Replayed", "true")
+		w.WriteHeader(row.StatusCode)
+		_, _ = w.Write(row.Body)
+		return
+	}
+	// The owner freed the key. This request still lost the race, so it
+	// retries rather than run beside whatever took the key next.
+	if !found {
+		respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
+			"The request that held this Idempotency-Key ended without a stored answer. Retry with the same key.")
+		return
+	}
+	// An orphaned reservation never gets an answer, so a retry with the key
+	// would never learn what its owner did.
+	if age := time.Since(row.ReservedAt); age > idempotencyOrphanAfter {
+		respond.Error(w, r, http.StatusConflict, "conflict_idempotency_unresolved",
+			fmt.Sprintf("A request with this Idempotency-Key started %s ago and never recorded an outcome — the replica handling it may have died mid-request. Whether its side effect committed is unknown: fetch the resource to check, then retry with a NEW idempotency key only if it does not exist.", age.Round(time.Minute)))
+		return
+	}
+	respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
+		"A request with this Idempotency-Key is still running. Retry in a moment with the same key.")
 }
 
 // responseRecorder keeps a copy of the answer it writes to the client.
