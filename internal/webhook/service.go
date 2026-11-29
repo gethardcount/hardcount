@@ -328,11 +328,13 @@ func assertDialAddrAllowed(host string, allowLoopback bool) error {
 // isBlockedIP reports whether a webhook must not reach addr: a loopback,
 // private, link-local, multicast or unspecified address, one in
 // blockedPrefixes, or the zero Addr. An IPv4-mapped IPv6 address
-// (::ffff:a.b.c.d) is judged as its IPv4 address.
+// (::ffff:a.b.c.d), and an address in nat64Prefix, is judged as the IPv4
+// address it carries.
 //
 // It is the only address predicate: create-time validation, the dial
 // pre-check and dialControl all call it, and nothing else reads
-// blockedPrefixes, so create refuses exactly what delivery refuses.
+// blockedPrefixes or nat64Prefix, so create refuses exactly what delivery
+// refuses.
 func isBlockedIP(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
@@ -340,6 +342,10 @@ func isBlockedIP(addr netip.Addr) bool {
 	// A prefix matches no IPv4-mapped address, the form a 16-byte net.IP
 	// from the resolver converts to, and no address with a zone.
 	addr = addr.Unmap().WithZone("")
+	if nat64Prefix.Contains(addr) {
+		b := addr.As16()
+		addr = netip.AddrFrom4([4]byte(b[12:]))
+	}
 	if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() ||
 		addr.IsPrivate() || addr.IsUnspecified() {
 		return true
@@ -381,16 +387,20 @@ func NewTestService(store Store, client HTTPClient) *Service {
 	return svc
 }
 
+// nat64Prefix is the NAT64 well-known prefix (RFC 6052). Behind DNS64 an
+// IPv4-only receiver resolves into it, and the gateway delivers to the IPv4
+// address in its last four bytes.
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
 // blockedPrefixes are the reserved ranges isBlockedIP refuses beyond those
-// netip.Addr's own predicates name. The IPv6 ones carry an IPv4 address,
-// which a gateway on the path may deliver to.
+// netip.Addr's own predicates name. The IPv6 ones reach IPv4 through a relay
+// on the path, so they are refused whole.
 var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),     // "this" network (RFC 1122)
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT (RFC 6598)
 	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments (RFC 6890)
 	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking (RFC 2544)
 	netip.MustParsePrefix("240.0.0.0/4"),   // reserved (RFC 1112), with the broadcast address
-	netip.MustParsePrefix("64:ff9b::/96"),  // NAT64 (RFC 6052)
 	netip.MustParsePrefix("2001::/32"),     // Teredo (RFC 4380)
 	netip.MustParsePrefix("2002::/16"),     // 6to4 (RFC 3056)
 }

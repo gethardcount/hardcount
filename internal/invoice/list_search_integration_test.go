@@ -109,8 +109,9 @@ func TestList_SearchMatchesTheCustomer(t *testing.T) {
 	}
 }
 
-// TestList_IDsFilterTakesALongList: the ids filter answers a list longer
-// than the 65,535 parameters a Postgres query takes, with exactly the listed
+// TestList_IDsFilterTakesALongList: the store's ids filter is one array
+// parameter, so it has no parameter limit. A list of 70,000 ids, more than
+// the 65,535 parameters a Postgres query takes, returns exactly the listed
 // invoices.
 func TestList_IDsFilterTakesALongList(t *testing.T) {
 	db := testutil.SetupTestDB(t)

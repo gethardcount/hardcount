@@ -7,8 +7,9 @@ import "net/url"
 
 // Build returns base with elem joined onto its path and query added to its
 // query string. A trailing "/" or a query already on base stays valid: the
-// link has no "//" and no second "?". It fails only when base does not parse
-// as a URL.
+// link has no "//" and no second "?". An existing query is re-encoded in
+// sorted key order, with the same meaning. It fails only when base does not
+// parse as a URL.
 func Build(base string, query url.Values, elem ...string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {

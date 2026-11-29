@@ -262,8 +262,9 @@ func TestPostgresStore_SearchBeyondFirstPage(t *testing.T) {
 	}
 }
 
-// TestPostgresStore_ListIDsTakesALongList: the ids filter answers a list
-// longer than the 65,535 parameters a Postgres query takes, with exactly the
+// TestPostgresStore_ListIDsTakesALongList: the store's ids filter is one
+// array parameter, so it has no parameter limit. A list of 70,000 ids, more
+// than the 65,535 parameters a Postgres query takes, returns exactly the
 // listed customers.
 func TestPostgresStore_ListIDsTakesALongList(t *testing.T) {
 	db := testutil.SetupTestDB(t)

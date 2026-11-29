@@ -1670,11 +1670,12 @@ func TestDialControl(t *testing.T) {
 
 // TestAddressGuard_ReservedRanges: create (validateWebhookURL) and delivery
 // (dialControl, the hook that binds the connection) both refuse an address
-// in each reserved range, and judge an IPv4-mapped address as its IPv4
-// address. The allowed addresses sit just outside the ranges.
+// in each reserved range, and judge an IPv4-mapped address, and a NAT64
+// address, as the IPv4 address it carries. The allowed addresses sit just
+// outside the ranges, and a NAT64 address of a public IPv4 address passes.
 func TestAddressGuard_ReservedRanges(t *testing.T) {
 	refused := []struct{ name, ip string }{
-		{"NAT64 64:ff9b::/96", "64:ff9b::a00:1"},
+		{"NAT64 of a private IPv4 address", "64:ff9b::a00:1"},
 		{"6to4 2002::/16", "2002:a00:1::1"},
 		{"Teredo 2001::/32", "2001:0:a00:1::1"},
 		{"benchmarking 198.18.0.0/15", "198.19.255.254"},
@@ -1696,7 +1697,7 @@ func TestAddressGuard_ReservedRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, ip := range []string{"198.20.0.1", "192.0.1.1", "2001:4860:4860::8888", "2003::1"} {
+	for _, ip := range []string{"198.20.0.1", "192.0.1.1", "2001:4860:4860::8888", "2003::1", "64:ff9b::808:808"} {
 		addr := net.JoinHostPort(ip, "443")
 		if err := validateWebhookURL("https://"+addr+"/hook", false); err != nil {
 			t.Errorf("create refused %s: %v", ip, err)

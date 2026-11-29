@@ -153,14 +153,11 @@ the endpoints of the caller's mode.
 - The URL must start with `https://` and must not point to a private or
   reserved network address, IPv4 or IPv6, such as `10.0.0.1`,
   `169.254.169.254`, `fd00::1` or `fe80::1`. Reserved means multicast,
-  `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, and the
-  IPv6 ranges that carry an IPv4 address: NAT64 `64:ff9b::/96`, Teredo
-  `2001::/32` and 6to4 `2002::/16`. Hardcount checks every address the name
-  resolves to when you save the URL, and again each time it sends.
-- Where Hardcount's resolver uses DNS64 with the well-known prefix, a
-  receiver with only an IPv4 address also resolves to a `64:ff9b::/96`
-  address, so it is refused. Give the receiver an IPv6 address, or use a
-  resolver without DNS64.
+  `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, Teredo
+  `2001::/32` and 6to4 `2002::/16`. An address in `64:ff9b::/96` (NAT64) is
+  refused when the IPv4 address it carries is refused. Hardcount checks
+  every address the name resolves to when you save the URL, and again each
+  time it sends.
 - With `APP_ENV=production`, `localhost` and loopback addresses
   (`127.0.0.1`, `::1`) are refused too. With any other `APP_ENV`, staging
   included, they are allowed, over `http://` as well.
