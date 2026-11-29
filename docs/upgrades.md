@@ -377,7 +377,7 @@ of change it was.
 A change made before the upgrade, in a billing period that is still open,
 is billed at that period's close as it would have been: each part of the
 period at its own plan, for its own days. From migration 00258 a quantity
-no longer counts, and parts on one plan bill as one line
+no longer counts, and touching parts on one plan bill as one line
 ([items have no quantity](#migration-00258-items-have-no-quantity)).
 
 To move a customer to another plan in the middle of a period, do one of:
@@ -576,8 +576,9 @@ that keeps running fails on every subscription it reads: the migration drops
 The release with migration `00258_remove_item_quantity` removes a
 subscription item's quantity. Each item is charged its plan's base fee
 once. Items made with the dashboard's default, the demo or the tutorials
-have quantity 1, and no route has changed a quantity since migration 00254,
-so most installs have nothing to do.
+have quantity 1. The release before this one could set a higher one, in the
+dashboard's **Change quantity** or with `quantity` on the API, so run step 1
+whether or not you remember using it.
 
 After the upgrade, an item stored with a quantity above 1 bills a lower base
 fee on its next invoice:
@@ -642,9 +643,10 @@ Before you upgrade, on the release you run now:
    (`POST /v1/price-overrides`) before the item moves. Then schedule the
    item onto the plan: **Change plan** on the subscription's page, or
    `PATCH /v1/subscriptions/{id}/items/{itemID}` with
-   `{"new_plan_id": "hc_pln_…"}`. The change applies at the end of the
-   current period, and the version that closes that period decides what is
-   billed:
+   `{"new_plan_id": "hc_pln_…"}`. Leave the change scheduled: do not choose
+   **Immediately**, and send no `immediate`. It then applies at the end of
+   the current period, and the version that closes that period decides what
+   is billed:
    - **Billed in advance:** that close bills the next period's fee on the
      new plan. The release you run now multiplies it by the stored quantity
      again, so schedule the change and upgrade before the period ends.

@@ -13,7 +13,8 @@ import (
 // A plan's pin of a period is the later of the period start and the first
 // instant in the period at which the subscription had an item on the plan
 // (ADR-130 §4 step 3, amended 2026-10-26). A swap onto the plan, an add and
-// the subscription's start move it. A plan
+// the subscription's start move it; a split of the plan's own stretch does
+// not. A plan
 // left and joined again in the period keeps the first pin. A current item
 // pins its plan even when the read has no stretch of it, and an item added
 // after the period has no stretch in it.
@@ -31,7 +32,9 @@ func TestPinsOf_EachPlanAtItsFirstJoinInThePeriod(t *testing.T) {
 		}
 	}
 
-	t.Run("start, swap", func(t *testing.T) {
+	// The two rows on pln_a touch: an earlier release split a period that
+	// way, and the split does not move the pin.
+	t.Run("start, a split on one plan, swap", func(t *testing.T) {
 		started := ps.Add(15 * time.Hour)
 		beforeSwap := ps.AddDate(0, 0, 3)
 		swap := ps.AddDate(0, 0, 9)
@@ -40,7 +43,8 @@ func TestPinsOf_EachPlanAtItsFirstJoinInThePeriod(t *testing.T) {
 			Items: []domain.SubscriptionItem{{ID: "it", PlanID: "pln_b", CreatedAt: started, PlanChangedAt: &swap}},
 		}
 		rows := map[string][]domain.ItemInterval{"it": {
-			{SubscriptionItemID: "it", PlanID: "pln_a", StartsAt: ps, EndsAt: &swap, ItemCreatedAt: started},
+			{SubscriptionItemID: "it", PlanID: "pln_a", StartsAt: ps, EndsAt: &beforeSwap, ItemCreatedAt: started},
+			{SubscriptionItemID: "it", PlanID: "pln_a", StartsAt: beforeSwap, EndsAt: &swap, ItemCreatedAt: started},
 			{SubscriptionItemID: "it", PlanID: "pln_b", StartsAt: swap, ItemCreatedAt: started},
 		}}
 		pins := pinsOf(sub, planStretches(sub, intervalSegmentsByItem(rows, ps, pe), ps, pe), ps)

@@ -140,8 +140,8 @@ func intervalSegmentsByItem(rowsByItem map[string][]domain.ItemInterval, windowS
 }
 
 // mergeEqualAdjacent collapses touching segments on the same plan, so a
-// split that changes nothing billed never bills as two lines. Input is start-ordered (store sort)
-// and non-overlapping (DB exclusion constraint).
+// split that changes nothing billed never bills as two lines. Input is
+// start-ordered (store sort) and non-overlapping (DB exclusion constraint).
 func mergeEqualAdjacent(segs []baseSegment) []baseSegment {
 	if len(segs) < 2 {
 		return segs

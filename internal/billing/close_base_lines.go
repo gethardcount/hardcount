@@ -51,8 +51,9 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 	//
 	// ADR-031 + segment-aware (Lago/Chargebee/Orb):
 	//   - in_arrears: one line per segment within [periodStart, periodEnd].
-	//     Multi-segment when an earlier release changed the plan
-	//     mid-period; single-segment otherwise. Each segment bills at
+	//     Multi-segment when an earlier release changed the plan, or added
+	//     or removed an item, mid-period; single-segment otherwise. Each
+	//     segment bills at
 	//     its own rate × (segment_days / cycle_days).
 	//   - in_advance: one line for the UPCOMING period at the current
 	//     (post-swap) plan. The just-elapsed period's base was paid

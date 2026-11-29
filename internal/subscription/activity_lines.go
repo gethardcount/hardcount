@@ -108,7 +108,7 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 	case domain.AuditActionSubscriptionProrationFailed:
 		// B10: what did not happen, per change type. The raw error stays in
 		// the audit entry. Only earlier releases, which changed items at
-		// once, wrote these rows: one about a quantity names no quantities.
+		// once, wrote these rows.
 		l.Kind, l.Title, l.Tone = kindProrationNotApplied, "Proration not applied", activity.ToneWarning
 		ct := domain.ItemChangeType(metaString(meta, "change_type"))
 		switch ct {

@@ -51,8 +51,9 @@ func intervalOpenForItems(ctx context.Context, tx *sql.Tx, sub domain.Subscripti
 }
 
 // intervalChangePlan ends the item's open interval at `at` and opens its
-// successor on newPlanID: the writer of a scheduled plan change, applied at the period boundary it was due at. `at` must fall
-// inside the open interval. An item with no open interval, or an instant
+// successor on newPlanID: the writer of a scheduled plan change, applied at
+// the period boundary it was due at. `at` must fall inside the open
+// interval. An item with no open interval, or an instant
 // before it starts, is a writer bug and fails the tx. An item already on
 // newPlanID writes nothing.
 func intervalChangePlan(ctx context.Context, tx *sql.Tx, itemID string, at time.Time, newPlanID string) error {
