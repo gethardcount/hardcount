@@ -380,7 +380,10 @@ HARDCOUNT, KEY = os.environ["HARDCOUNT"], os.environ["HARDCOUNT_KEY"]
 SECRET = os.environ["HARDCOUNT_WEBHOOK_SECRET"]  # whsec_…, shown when the endpoint is made
 SELL = {"unit_amount_cents": 5000, "commit_granted_cents": 5000}  # what one top-up sells
 handled = set()  # event ids you acted on: keep them in your database
-locks = collections.defaultdict(threading.Lock)  # one event per customer at a time
+linked = set()   # top-ups whose payment link you emailed: keep them in your database
+# One event per customer at a time. With more than one worker or process,
+# use a lock in your database instead.
+locks = collections.defaultdict(threading.Lock)
 
 def api(method, path, body=None, key=None):
     headers = {"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
@@ -415,12 +418,20 @@ def on_webhook(raw: bytes, signature: str) -> int:
                                     key=f"topup-create-{event['id']}")
                 if status != 201:
                     return 500  # keep the event: Hardcount sends it again
-            status, _ = api("POST", f"/invoices/{topup['id']}/collect", key=f"topup-collect-{topup['id']}")
-            if status == 422:  # no saved card: email the customer the payment link instead
-                email = api("GET", f"/customers/{cus}")[1]["email"]
-                api("POST", f"/invoices/{topup['id']}/send", {"email": email}, key=f"topup-send-{topup['id']}")
-            elif status != 200:
-                return 500  # keep the event: Hardcount sends it again
+            status, inv = api("POST", f"/invoices/{topup['id']}/collect", key=f"topup-collect-{topup['id']}")
+            if status != 200 or inv["status"] != "paid":
+                status, body = api("GET", f"/invoices/{topup['id']}")  # decide from the top-up, not the answer
+                if status != 200:
+                    return 500
+                inv = body["invoice"]
+                if inv["status"] == "draft" and inv["payment_status"] in ("processing", "unknown"):
+                    return 500  # still settling: invoice.paid or payment.failed follows
+                if inv["status"] == "draft" and topup["id"] not in linked:  # nothing was charged
+                    email = api("GET", f"/customers/{cus}")[1]["email"]
+                    status, _ = api("POST", f"/invoices/{topup['id']}/send", {"email": email}, key=f"topup-send-{topup['id']}")
+                    if status != 200:
+                        return 500
+                    linked.add(topup["id"])
     handled.add(event["id"])
     return 200
 ```
@@ -430,48 +441,49 @@ What it does, in order:
 1. **Checks the signature and skips an event it has handled**, by the
    event's `id` (`hc_whevt_…`), one that is neither `credit.balance_low` nor
    `credit.balance_depleted`, and one whose `reason` is not `usage`. Keep
-   `handled` in your database, so a restart does not forget it.
+   `handled` and `linked` in your database, so a restart does not forget
+   them.
 2. **Takes the customer's lock.** One change can send both events, and the
-   second must find the first's top-up. With more than one process, use a
-   lock in your database instead.
+   second must find the first's top-up. **With more than one worker or
+   process, use a lock in your database instead**: a lock in memory holds
+   only within one process.
 3. **Reads the balance again.** If it is back at or above the threshold (or
    above zero, for `credit.balance_depleted`), a payment already landed, and
    it does nothing.
 4. **Reuses an unpaid top-up** in the event's currency, so a second event
-   never makes a second top-up. Otherwise it creates one, with the key
-   `topup-create-<event id>`.
+   never makes a second top-up, and a delivery after a crash between the
+   create and the charge charges the top-up already made. Otherwise it
+   creates one, with the key `topup-create-<event id>`.
 5. **Charges it** with the key `topup-collect-<top-up id>`, so each top-up
    is charged at most once for all its events and deliveries.
-6. **Treats only `200` as done.** On `422` it sends the payment link: the
-   customer has no saved card. On any other answer it returns `500`, which
-   keeps the event: Hardcount sends it again after 1 minute, 5 minutes,
-   30 minutes, 2 hours and 24 hours ([Retries](../webhooks.md#retries)),
-   and the charge runs again with the same key.
+6. **Decides from the top-up, not from the charge's answer.** Unless the
+   charge answered `200` with `status` `paid`, it reads the top-up once and
+   acts on its state. The answer alone misleads: `422` has six causes, from
+   no saved card to a top-up you withdrew, and a stored `502` comes back
+   unchanged for 24 hours under the same key.
 
-**A `500`, `502` or `504` is kept under its key for 24 hours:** a charge
-sent again with that key gets the same answer and runs nothing. After one,
-read the invoice. If its `payment_status` is `pending` or `failed`, nothing
-was charged: collect it with a new key, or withdraw it. If it is
-`processing` or `unknown`, wait for `invoice.paid`.
+**What it does with the top-up's state** (`GET /v1/invoices/{id}`). A
+top-up stays a draft until it is paid; it is never finalized or written off.
+
+| `status` | `payment_status` | What it means | The handler |
+|---|---|---|---|
+| `paid` | `succeeded` | Paid, and the credit added | Done |
+| `draft` | `pending` or `failed` | Nothing was charged: no saved card, a declined or refused card, or no Stripe | Emails the payment link, once per top-up, and is done |
+| `draft` | `processing` or `unknown` | Stripe is confirming the payment, or did not answer | Answers `500`, so the event comes again; `invoice.paid` or `payment.failed` settles it |
+| `voided` | any | You withdrew the top-up | Done, and sends nothing |
+
+Answering `500` keeps the event: Hardcount sends it again after 1 minute,
+5 minutes, 30 minutes, 2 hours and 24 hours
+([Retries](../webhooks.md#retries)). To charge the card again yourself, for
+example after the customer adds a new one, collect the top-up with a new
+key: the handler's key keeps the first answer for 24 hours.
 
 **You see**, on a test server with no Stripe connected: the handler creates
 the top-up (`201`), and the charge answers `422` "customer has no payment
-method set up". The send then answers `409`, because the payment page cannot
-take a card without Stripe. A second crossing for the same customer reuses
-that top-up, and a delivery sent again is skipped.
-
-**What the charge answers, and what to do:**
-
-| Answer | What happened | Do |
-|---|---|---|
-| `200`, `status` `paid` | Paid, and the credit added | Nothing |
-| `200`, `payment_status` `processing` | Stripe is confirming the payment | Nothing: `invoice.paid` follows |
-| `422`, "customer has no payment method set up" | No saved card. Nothing charged | Send the link |
-| `409` `payment_in_flight` | A charge on it is still running | Nothing: the event comes back, and its balance check finds the payment |
-| `503` | Nothing ran | Nothing: the event comes back and charges with the same key |
-| `502` `provider_error` | Declined. The top-up stays an unpaid draft | The key answers the same `502` for 24 hours. Send the customer the payment link, or withdraw the top-up |
-| `502` `payment_outcome_unknown` | Stripe never answered; the card may be charged | Do not collect again. Hardcount reads the payment from Stripe, usually within an hour, and sends `invoice.paid` if it went through. If nothing has changed after an hour, look the payment up in the Stripe dashboard |
-| `500` | Hardcount failed during the charge; the card may be charged | Read the invoice, as above |
+method set up". The top-up is a draft with `payment_status` `pending`, so
+the handler emails the payment link. That send answers `409`, because the
+payment page cannot take a card without Stripe, so the handler answers
+`500` and the event comes again.
 
 ## What to ask a lawyer
 
