@@ -8,6 +8,7 @@ import type { TopupRefundPreview } from './gen/schemas/topupRefundPreview'
 import { issueCreditFailure, type IssueCreditFailure, type Outcome } from './actionOutcomes'
 import { cardRefundWords } from './creditNoteRefunds'
 import { formatCents } from './money'
+import type { RetryKeys } from './retryKeys'
 
 export type RefundChoice = 'all' | 'part'
 
@@ -18,13 +19,14 @@ export function unusedCreditLine(customer: string, p: TopupRefundPreview): strin
   return `${customer} can still spend ${formatCents(p.unused_credit_cents, p.currency)} of the credit this top-up bought.`
 }
 
-// refundLine is the cash, said to be at the price paid when it differs from
-// the credit it takes back (a top-up sold at a discount). The credit is all
+// refundLine is the cash and, when it differs, the credit it takes back: all
 // the unused credit, or the part asked for unless that part takes it all.
+// They differ for a top-up sold at a discount, or when the payment has
+// already returned money, so the line names no cause.
 export function refundLine(p: TopupRefundPreview, choice: RefundChoice, partCents: number): string {
   const credit = choice === 'all' || p.takes_all ? p.unused_credit_cents : partCents
   const cash = formatCents(p.refund_cents, p.currency)
-  return p.refund_cents === credit ? `Refund: ${cash}` : `Refund: ${cash}, at the price paid for this credit.`
+  return p.refund_cents === credit ? `Refund: ${cash}` : `Refund: ${cash} for ${formatCents(credit, p.currency)} of credit.`
 }
 
 export function refundButtonLabel(p: TopupRefundPreview): string {
@@ -151,10 +153,30 @@ export function refundOutcome(cn: ReliefNote): Outcome {
 
 export const REFUND_UNKNOWN = "We didn't hear back. Check the credit notes before trying again: the refund may have gone through."
 
-// refundFailure reads a failed relief as Issue credit note does (the same
-// key rules): a result unknown keeps the opening's key, so a second try gets
-// the first try's note back; a refusal is the server's sentence.
+// REFUND_ENDED: the try under the kept key ended without saying what it did,
+// and the key is dropped.
+export const REFUND_ENDED = "We didn't hear back, and the first try has ended. Check the credit notes before trying again: the next try is a new refund."
+
+// REFUND_VALUES_DIFFER: the server refused a try under the kept key whose
+// request differs from the first. The operator changed nothing: the
+// preview's figures did.
+export const REFUND_VALUES_DIFFER = 'The figures changed since the first try. Check the credit notes: if the first refund is there, close this; if not, refund again.'
+
+// refundFailure reads a failed relief with Issue credit note's key rules
+// (issueCreditFailure), in a refund's words: a result unknown keeps the
+// invoice's key, so a later try gets the first try's note back; a refusal is
+// the server's sentence.
 export function refundFailure(err: unknown, earlierUnknown: boolean): IssueCreditFailure {
   const f = issueCreditFailure(err, earlierUnknown)
-  return f.unknown ? { ...f, message: REFUND_UNKNOWN } : f
+  if (f.unknown) return { ...f, message: f.settles ? REFUND_ENDED : REFUND_UNKNOWN }
+  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined
+  return code === 'idempotency_error' ? { ...f, message: REFUND_VALUES_DIFFER } : f
+}
+
+// keepRefundKey applies a failed try to the invoice's kept key, as Issue
+// credit note does: an answer that settles drops it, and a result unknown
+// marks it, so a later try still reads as unknown.
+export function keepRefundKey(keys: RetryKeys, invoiceId: string, f: IssueCreditFailure): void {
+  if (f.settles) keys.settle(invoiceId)
+  else if (f.unknown) keys.markUnknown(invoiceId)
 }

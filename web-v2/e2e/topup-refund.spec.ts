@@ -34,7 +34,7 @@ test('refund a top-up paid outside Stripe: all of its credit, returned another w
   await expect(dialog).toContainText(`${customer.display_name} can still spend $100.00 of the credit this top-up bought.`)
   await expect(dialog).toContainText('Usage so far this period is kept back.')
   await expect(dialog.getByRole('radio', { name: 'All of it' })).toBeChecked()
-  await expect(dialog).toContainText('Refund: $90.00, at the price paid for this credit.')
+  await expect(dialog).toContainText('Refund: $90.00 for $100.00 of credit.')
   await expect(dialog).toContainText('This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records $90.00 as returned another way.')
   await dialog.getByRole('button', { name: 'Refund $90.00' }).click()
   await expect(dialog).toBeHidden()
@@ -140,7 +140,6 @@ test('a lost dispute whose credit note is not written: Record the loss asks firs
     id: disputeId, invoice_id: invoice.id, stripe_dispute_id: 'du_e2e_loss', stripe_payment_intent_id: 'pi_e2e_loss',
     status: 'lost', amount_cents: 9000, currency: 'USD', opened_at: now, closed_at: now, livemode: false, created_at: now, updated_at: now,
   }
-  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/disputes`, route => route.fulfill({ json: { data: [dispute], total: 1 } }))
   const keys: (string | undefined)[] = []
   await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/disputes/${disputeId}/record-loss`, async route => {
     keys.push(route.request().headers()['idempotency-key'])
@@ -152,13 +151,113 @@ test('a lost dispute whose credit note is not written: Record the loss asks firs
 
   await page.goto(`/invoices/${invoice.id}`)
   await page.getByRole('button', { name: 'Record the loss' }).click()
-  const confirm = page.getByRole('alertdialog', { name: 'Record the loss of $90.00?' })
-  await expect(confirm).toContainText("Hardcount writes a credit note for $90.00 as returned by the customer's bank, and takes back the unused credit that money paid for. Nothing is sent to the card.")
+  const confirm = page.getByRole('alertdialog', { name: 'Record the lost dispute?' })
+  await expect(confirm).toContainText("Hardcount writes a credit note for the money the customer's bank took back that no credit note holds yet, and takes back the unused credit that money paid for. Nothing is sent to the card.")
   await confirm.getByRole('button', { name: 'Record the loss' }).click()
   await expect(confirm).toBeHidden()
   await expect(page.getByText('Loss recorded')).toBeVisible()
   await expect(page.getByText("CN-E2E-LOSS records $90.00 as returned by the customer's bank.")).toBeVisible()
   expect(keys).toHaveLength(1)
   expect(keys[0]).toBeTruthy()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// The preview's figures, as GET /v1/invoices/{id}/unused-credit answers them.
+const preview = (over: Record<string, unknown> = {}) => ({
+  currency: 'USD', unused_credit_cents: 10000, refund_cents: 9000, takes_all: false, room_cents: 9000, card_cents: 0,
+  paid_by_card: false, refund_amount_cents: 0, out_of_band_amount_cents: 9000, already_returned_cents: 0, ...over,
+})
+
+async function openRefund(page: Page, invoiceId: string) {
+  await page.goto(`/invoices/${invoiceId}`)
+  await page.getByRole('button', { name: 'More invoice actions' }).click()
+  await page.getByRole('menuitem', { name: 'Refund unused credit' }).click()
+  return page.getByRole('dialog', { name: 'Refund unused credit' })
+}
+
+// The page keeps the refund's key, as it does Issue credit note's: after an
+// answer is lost, a try from the dialog opened again sends the same key, so
+// the server answers it with the first try's note instead of a second refund.
+test('a refund whose answer was lost sends the same key from the dialog opened again', async ({ page }) => {
+  const { customer, invoice } = await paidTopup()
+  const keys: (string | undefined)[] = []
+  await page.route(url => url.pathname === '/v1/credit-notes', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    keys.push(route.request().headers()['idempotency-key'])
+    if (keys.length === 1) return route.abort('failed')
+    await route.fulfill({ status: 201, json: failedRefundNote(invoice.id, customer.id, {
+      credit_note_number: 'CN-E2E-REFUND', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none', commit_retired_cents: 10000,
+    }) })
+  })
+  let dialog = await openRefund(page, invoice.id)
+  await dialog.getByRole('button', { name: /^Refund \$/ }).click()
+  await expect(dialog.getByText('Result unknown')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  // Opened again on the same page, which keeps the key.
+  await page.getByRole('button', { name: 'More invoice actions' }).click()
+  await page.getByRole('menuitem', { name: 'Refund unused credit' }).click()
+  dialog = page.getByRole('dialog', { name: 'Refund unused credit' })
+  await dialog.getByRole('button', { name: /^Refund \$/ }).click()
+  await expect(page.getByText('Refund recorded')).toBeVisible()
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a failed read of the part’s figures says so, with Retry', async ({ page }) => {
+  const { invoice } = await paidTopup()
+  let failPart = true
+  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit`, route => {
+    const part = new URL(route.request().url()).searchParams.has('credit_cents')
+    if (part && failPart) return route.fulfill({ status: 500, json: { error: { type: 'api_error', code: 'internal_error', message: 'an internal error occurred' } } })
+    return route.fulfill({ json: part ? preview({ refund_cents: 2700, out_of_band_amount_cents: 2700 }) : preview() })
+  })
+  const dialog = await openRefund(page, invoice.id)
+  await dialog.getByRole('radio', { name: 'Part of it' }).check()
+  await dialog.getByLabel(/Credit to take back/).fill('30')
+  await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
+  failPart = false
+  await dialog.getByRole('button', { name: 'Retry' }).click()
+  await expect(dialog.getByRole('button', { name: 'Refund $27.00' })).toBeEnabled()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// A part that takes the last of the payment moves the dialog to All of it,
+// which is read again, and Refund waits for that read.
+test('moving to All of it reads its figures again, and Refund waits for them', async ({ page }) => {
+  const { invoice } = await paidTopup()
+  let allReads = 0
+  let release: () => void = () => {}
+  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit`, async route => {
+    if (new URL(route.request().url()).searchParams.has('credit_cents')) {
+      return route.fulfill({ json: preview({ takes_all: true, refused: { code: 'validation_error', message: 'send retire_all.' } }) })
+    }
+    allReads++
+    if (allReads === 2) await new Promise<void>(r => { release = r })
+    return route.fulfill({ json: preview() })
+  })
+  const dialog = await openRefund(page, invoice.id)
+  await expect(dialog.getByRole('button', { name: 'Refund $90.00' })).toBeEnabled()
+  await dialog.getByRole('radio', { name: 'Part of it' }).check()
+  await dialog.getByLabel(/Credit to take back/).fill('100')
+  await expect(dialog.getByRole('radio', { name: 'All of it' })).toBeChecked()
+  await expect.poll(() => allReads).toBe(2)
+  await expect(dialog.getByRole('button', { name: 'Refund $90.00' })).toBeDisabled()
+  release()
+  await expect(dialog.getByRole('button', { name: 'Refund $90.00' })).toBeEnabled()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// Home's line opens the list filtered; once nothing matches, the list says so
+// and offers to clear the filter.
+test('the invoice list filtered by attention with nothing left says no invoice matches', async ({ page }) => {
+  await page.route(url => url.pathname === '/v1/invoices' && url.searchParams.get('attention') === 'outside_return_unrecorded', route =>
+    route.fulfill({ json: { data: [], total: 0 } }))
+  await page.goto('/invoices?attention=outside_return_unrecorded')
+  await expect(page.getByText('No invoices match “Refund or lost dispute not recorded”')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page).toHaveURL(/\/invoices$/)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

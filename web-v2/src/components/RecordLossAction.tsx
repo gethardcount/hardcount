@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
-import { getCreditNote, recordInvoiceDisputeLoss, useListInvoiceDisputes } from '@/lib/gen/queries.gen'
-import { recordLossConfirm, recordLossOutcome } from '@/lib/disputeLoss'
+import { getCreditNote, recordInvoiceDisputeLoss } from '@/lib/gen/queries.gen'
+import { RECORD_LOSS_CONFIRM as confirm, recordLossOutcome } from '@/lib/disputeLoss'
 import { showOutcome } from '@/lib/outcomeToast'
 import { showApiError } from '@/lib/formErrors'
 import { Button } from '@/components/ui/button'
@@ -19,8 +19,8 @@ import {
 // RecordLossAction is "Record the loss", the button on a top-up's lost
 // dispute whose credit note is not written yet: the notice's
 // record_dispute_loss action names the dispute (target_id). It asks first,
-// with the dispute's amount, and holds one Idempotency-Key per opening. The
-// toast reads the credit note the server wrote.
+// and holds one Idempotency-Key per opening. The toast reads the credit note
+// the server wrote.
 export function RecordLossAction({ invoiceId, disputeId, primary, onChanged }: {
   invoiceId: string
   disputeId: string
@@ -30,10 +30,6 @@ export function RecordLossAction({ invoiceId, disputeId, primary, onChanged }: {
   const [open, setOpen] = useState(false)
   const [recording, setRecording] = useState(false)
   const key = useRef('')
-  const { data: disputes } = useListInvoiceDisputes(invoiceId)
-  const dispute = disputes?.data.find(d => d.id === disputeId)
-  if (!dispute) return null
-  const confirm = recordLossConfirm(dispute)
 
   const record = async () => {
     setRecording(true)

@@ -14,6 +14,7 @@ import {
   dismissConsequences,
   dismissNoteError,
   flaggedStripeRefunds,
+  primaryRefundId,
   recordConsequences,
   recordStripeRefundRequest,
   stripeRefundChoices,
@@ -54,17 +55,17 @@ interface RefundInvoice {
 
 // StripeRefundActions is the buttons for the refunds made in Stripe that
 // Hardcount flagged on this invoice (ADR-134), drawn in the invoice notice's
-// button row: Record as credit note (for the refund the notice's
-// record_stripe_refund action names), Attach to <note> (when a credit note's
+// button row: Record as credit note, Attach to <note> (when a credit note's
 // own refund failed and this refund may replace it), and Dismiss. Each opens
 // a confirmation first. One refund gets plain buttons; several get one row
-// each, naming the refund. lib/stripeRefunds decides which are offered.
+// each, naming the refund, and the refund the notice names leads.
+// lib/stripeRefunds decides which are offered.
 export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActions, primary, onChanged }: {
   invoice: RefundInvoice
   refunds: InvoiceStripeRefund[] | undefined
   creditNotes: CreditNote[]
-  // The notice's own actions: record_stripe_refund names the refund Record
-  // is offered for.
+  // The notice's own actions: record_stripe_refund names the refund whose
+  // button leads.
   noticeActions: readonly { code: string; target_id?: string }[]
   // Whether the first button is the notice's main one. False when the
   // notice already has the server's own button first.
@@ -93,13 +94,14 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActio
 
   if (flagged.length === 0) return null
   const several = flagged.length > 1
+  const leadId = primaryRefundId(flagged, noticeActions)
   const amount = (r: InvoiceStripeRefund) => formatCents(r.amount_cents, r.currency)
   const day = (r: InvoiceStripeRefund) => formatInvoiceDate(r.refund_created_at, invoice.billing_timezone)
 
   return (
     <>
-      {flagged.map((r, i) => {
-        const choices = stripeRefundChoices(r, invoice, creditNotes, noticeActions)
+      {flagged.map(r => {
+        const choices = stripeRefundChoices(r, invoice, creditNotes)
         const buttons = [
           ...choices.attachTo.map(note => ({
             key: `attach-${note.id}`,
@@ -126,7 +128,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActio
               </span>
             )}
             {buttons.map((b, j) => (
-              <Button key={b.key} size="sm" variant={primary && i === 0 && j === 0 ? 'default' : 'outline'} onClick={b.onClick}>
+              <Button key={b.key} size="sm" variant={primary && r.stripe_refund_id === leadId && j === 0 ? 'default' : 'outline'} onClick={b.onClick}>
                 {b.label}
               </Button>
             ))}

@@ -24,8 +24,9 @@ export interface RefundNote {
 // needs-attention filter (domain.CreditNoteRefundNeedsAttentionSQL) waits
 // the same hour, so a refund still being sent is not flagged. Retry refund
 // recovers it: the server looks for the Stripe refund before sending one.
-export function refundUnconfirmed(note: RefundNote, nowMs: number): boolean {
-  if (note.status !== 'issued' || note.refund_amount_cents <= 0) return false
+// While now is not known (undefined), no refund reads as unconfirmed.
+export function refundUnconfirmed(note: RefundNote, nowMs: number | undefined): boolean {
+  if (nowMs === undefined || note.status !== 'issued' || note.refund_amount_cents <= 0) return false
   if (note.refund_status !== 'none') return false
   const issued = Date.parse(note.issued_at || note.created_at)
   return Number.isFinite(issued) && nowMs - issued > 60 * 60 * 1000
@@ -34,7 +35,7 @@ export function refundUnconfirmed(note: RefundNote, nowMs: number): boolean {
 // retryRefundShown: Retry refund is offered while the card refund has not
 // succeeded: failed, pending, unknown (the server checks Stripe before it
 // sends a new one) or never confirmed.
-export function retryRefundShown(note: RefundNote, nowMs: number): boolean {
+export function retryRefundShown(note: RefundNote, nowMs: number | undefined): boolean {
   if (note.status !== 'issued' || note.refund_amount_cents <= 0) return false
   return note.refund_status === 'failed' || note.refund_status === 'pending' || note.refund_status === 'unknown' || refundUnconfirmed(note, nowMs)
 }
@@ -84,18 +85,20 @@ export function retryRefundOutcome(cn: Pick<RefundNote, 'currency' | 'refund_amo
   return line ? { tone, title, description: line } : { tone, title }
 }
 
-// markOutcome reads the note the mark answers with.
-export function markOutcome(cn: Pick<RefundNote, 'credit_note_number' | 'currency' | 'out_of_band_amount_cents'>): Outcome {
+// markOutcome names the amount the mark moved: the failed card refund, the
+// figure the confirm names (the server moves exactly that or refuses). The
+// note's whole returned-another-way amount can be more.
+export function markOutcome(note: Pick<RefundNote, 'credit_note_number' | 'currency' | 'refund_amount_cents'>): Outcome {
   return {
     tone: 'success',
     title: 'Marked as returned another way',
-    description: `${cn.credit_note_number} records ${formatCents(cn.out_of_band_amount_cents ?? 0, cn.currency)} as returned another way.`,
+    description: `${note.credit_note_number} records ${formatCents(note.refund_amount_cents, note.currency)} as returned another way.`,
   }
 }
 
 // returnedAnotherWayBadge is the badge of a note whose failed card refund
 // was marked as returned another way.
-export function returnedAnotherWayBadge(note: Pick<RefundNote, 'status' | 'returned_another_way_at'>): string | null {
+export function returnedAnotherWayBadge(note: { returned_another_way_at?: string | null }): string | null {
   return note.returned_another_way_at ? 'returned another way' : null
 }
 
@@ -112,10 +115,21 @@ export function creditNoteChannelLabel(note: Pick<RefundNote, 'refund_amount_cen
 // adjustmentNotes are the notes a paid invoice lists under Post-payment
 // adjustments: each that settled a part (credit and money returned another
 // way settle at once, a card refund when it succeeds), and each whose card
-// refund failed, so its buttons are there.
-export function adjustmentNotes<T extends RefundNote>(notes: readonly T[]): T[] {
+// refund has a button (retryRefundShown, canMarkReturnedAnotherWay), so the
+// buttons the toasts point to are there.
+export function adjustmentNotes<T extends RefundNote>(notes: readonly T[], nowMs: number | undefined): T[] {
   return notes.filter(cn =>
     cn.credit_amount_cents > 0 ||
     (cn.out_of_band_amount_cents ?? 0) > 0 ||
-    (cn.refund_amount_cents > 0 && (cn.refund_status === 'succeeded' || cn.refund_status === 'failed')))
+    (cn.refund_amount_cents > 0 && cn.refund_status === 'succeeded') ||
+    retryRefundShown(cn, nowMs))
+}
+
+// cardPartState is what follows a note's card part on the invoice page: ''
+// once the refund succeeded, otherwise how it stands.
+export function cardPartState(cn: RefundNote, nowMs: number | undefined): string {
+  if (cn.refund_status === 'succeeded') return ''
+  if (cn.refund_status === 'failed') return ' (refund failed)'
+  if (cn.refund_status === 'unknown' || refundUnconfirmed(cn, nowMs)) return ' (refund not confirmed)'
+  return ' (refund pending)'
 }

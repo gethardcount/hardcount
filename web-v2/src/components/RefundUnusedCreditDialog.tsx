@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { createCreditNote, getInvoiceUnusedCredit } from '@/lib/gen/queries.gen'
@@ -8,8 +8,10 @@ import { NO_ANSWER_TITLE } from '@/lib/errorCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import type { IssueCreditFailure } from '@/lib/actionOutcomes'
+import type { RetryKeys } from '@/lib/retryKeys'
 import {
   KEPT_BACK_LINE,
+  keepRefundKey,
   partAmountSettled,
   previewRefusal,
   refundButtonLabel,
@@ -33,18 +35,18 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 // RefundUnusedCreditDialog refunds a paid top-up's unused credit (commit
 // relief). It shows only what the server's preview says (lib/topupRefund),
 // reads the preview again for "Part of it" as the amount is typed, and sends
-// relief the preview's own split. Mounted only while open, so each opening
-// has its own Idempotency-Key: a try after a result unknown sends it again
-// and gets the first try's note back.
-export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRefunded }: {
+// relief the preview's own split. The page keeps the Idempotency-Key per
+// invoice (retryKeys), as for Issue credit note: a try after a result
+// unknown, also after the dialog was closed and opened again, sends the same
+// key and gets the first try's note back.
+export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onClose, onRefunded }: {
   invoice: { id: string; customer_id: string; currency: string }
   customerName: string
+  retryKeys: RetryKeys
   onClose: () => void
   onRefunded: (cn: CreditNote) => void
 }) {
   const queryClient = useQueryClient()
-  const key = useRef(crypto.randomUUID())
-  const unknownKey = useRef(false)
   const [{ choice, partInput, movedToAll }, step] = useReducer(refundChoiceStep, { choice: 'all', partInput: '', movedToAll: false })
   const [failure, setFailure] = useState<IssueCreditFailure | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -73,9 +75,17 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
   useEffect(() => {
     if (part.data) step({ type: 'partPreview', preview: part.data })
   }, [part.data])
+  // All of it is read again on the move: its figures may be older than the
+  // part's.
+  const refetchAll = all.refetch
+  useEffect(() => {
+    if (movedToAll) void refetchAll()
+  }, [movedToAll, refetchAll])
 
   const preview = choice === 'all' ? all.data : partCents > 0 ? part.data : undefined
-  const loading = choice === 'all' ? all.isLoading : part.isFetching
+  // Refund waits while the figures are read again, after a failed try too.
+  const loading = choice === 'all' ? all.isFetching : part.isFetching
+  const partReadError = choice === 'part' && partCents > 0 ? part.error : null
   const refusal = preview ? previewRefusal(preview, choice) : null
   const canSubmit = !!preview && !refusal && !loading && !partError && !submitting && partAmountSettled(choice, partInput, partText)
 
@@ -86,21 +96,17 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
     setFailure(null)
     try {
       const cn = await createCreditNote(reliefRequest(invoice.id, choice, partCents, preview), {
-        headers: { 'Idempotency-Key': key.current },
+        headers: { 'Idempotency-Key': retryKeys.keyFor(invoice.id) },
       })
+      retryKeys.settle(invoice.id)
       invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
       onRefunded(cn)
     } catch (err) {
       // A failed try may still have made the note: read the money again.
       invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
       queryClient.invalidateQueries({ queryKey: ['topup-refund-preview', invoice.id] })
-      const f = refundFailure(err, unknownKey.current)
-      if (f.settles) {
-        key.current = crypto.randomUUID()
-        unknownKey.current = false
-      } else if (f.unknown) {
-        unknownKey.current = true
-      }
+      const f = refundFailure(err, retryKeys.unknown(invoice.id))
+      keepRefundKey(retryKeys, invoice.id, f)
       setFailure(f)
     } finally {
       setSubmitting(false)
@@ -182,6 +188,10 @@ export function RefundUnusedCreditDialog({ invoice, customerName, onClose, onRef
                 <p className="text-xs text-muted-foreground">{takesAllLine(all.data)}</p>
               )}
             </fieldset>
+
+            {partReadError && (
+              <LoadError what="the refund for this amount" error={partReadError} onRetry={() => part.refetch()} />
+            )}
 
             {preview && !refusal && (
               <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-sm" aria-live="polite">

@@ -56,7 +56,7 @@ export function useCardRefundActions(note: RefundNote & { id: string }, { onChan
   })
   const mark = useMutation({
     mutationFn: () => markCreditNoteReturnedAnotherWay(note.id),
-    onSuccess: (cn) => { setConfirming(false); onChanged(); showOutcome(markOutcome(cn)) },
+    onSuccess: () => { setConfirming(false); onChanged(); showOutcome(markOutcome(note)) },
     onError: (err) => { setConfirming(false); onChanged(); showApiError(err, "Couldn't mark the refund") },
   })
 
@@ -107,7 +107,6 @@ export function CardRefundActions({ note, onChanged }: {
           size="sm"
           onClick={actions.retry}
           disabled={actions.retrying}
-          title={note.refund_status === 'failed' ? 'Retry Stripe refund' : 'Process Stripe refund'}
         >
           Retry refund
         </Button>

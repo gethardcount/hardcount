@@ -365,7 +365,7 @@ export default function InvoicesPage() {
           ) : loading ? (
             <TableSkeleton columns={7} />
           ) : total === 0 ? (
-            statusFilter || paymentStatusFilter || overdueFilter || customerFilter || debouncedSearch || dateFrom || dateTo ? (
+            statusFilter || paymentStatusFilter || overdueFilter || customerFilter || attentionFilterLabel(attentionFilter) || debouncedSearch || dateFrom || dateTo ? (
               <EmptyState
                 title={
                   debouncedSearch
@@ -378,6 +378,8 @@ export default function InvoicesPage() {
                     ? `No ${statusTabLabel(statusFilter).toLowerCase()} invoices`
                     : paymentStatusFilter
                     ? `No invoices match “${paymentStatusLabel(paymentStatusFilter)}”`
+                    : attentionFilterLabel(attentionFilter)
+                    ? `No invoices match “${attentionFilterLabel(attentionFilter)}”`
                     : 'No invoices match the current filters'
                 }
                 description="Try a different filter to see more results."

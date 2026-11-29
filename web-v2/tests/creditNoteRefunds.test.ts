@@ -4,6 +4,7 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   adjustmentNotes,
+  cardPartState,
   canMarkReturnedAnotherWay,
   creditNoteChannelLabel,
   markConfirm,
@@ -17,7 +18,7 @@ const NOW = Date.parse('2026-11-29T12:00:00Z')
 const note = (over: Record<string, unknown> = {}) => ({
   status: 'issued', credit_note_number: 'CN-0007', currency: 'USD', total_cents: 5400, refund_amount_cents: 5400,
   credit_amount_cents: 0, out_of_band_amount_cents: 0, refund_status: 'failed', issued_at: '2026-11-29T11:00:00Z',
-  created_at: '2026-11-29T11:00:00Z', ...over,
+  created_at: '2026-11-29T11:00:00Z', returned_another_way_at: null as string | null, ...over,
 })
 
 // The server retries a refund whose result was never recorded (unknown).
@@ -48,7 +49,9 @@ test('the mark asks first, and its toast reads the answer', () => {
     ],
     action: 'Mark as returned another way',
   })
-  assert.deepEqual(markOutcome(note({ refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' })), {
+  // The amount the mark moves: the failed card refund, not all the note
+  // records as returned another way.
+  assert.deepEqual(markOutcome(note({ out_of_band_amount_cents: 1000 })), {
     tone: 'success', title: 'Marked as returned another way', description: 'CN-0007 records $54.00 as returned another way.',
   })
 })
@@ -61,16 +64,28 @@ test('a marked note reads "returned another way"', () => {
   assert.equal(creditNoteChannelLabel(note({ refund_amount_cents: 0 })), 'applied to invoice')
 })
 
-// A note whose only leg is a card refund that failed is listed too, so its
-// buttons are on the invoice page.
-test('post-payment adjustments list settled notes and a failed card refund', () => {
+// Every note with a card refund button is listed, so Retry refund is on the
+// invoice page as well as on the Credit notes page.
+test('post-payment adjustments list settled notes and every card refund with a button', () => {
   const notes = [
     note({ credit_note_number: 'CN-1', refund_status: 'failed' }),
     note({ credit_note_number: 'CN-2', refund_status: 'pending' }),
     note({ credit_note_number: 'CN-3', refund_status: 'succeeded' }),
     note({ credit_note_number: 'CN-4', refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' }),
+    note({ credit_note_number: 'CN-5', refund_status: 'unknown' }),
+    note({ credit_note_number: 'CN-6', refund_status: 'none', issued_at: '2026-11-29T10:00:00Z' }),
+    note({ credit_note_number: 'CN-7', refund_status: 'none' }),
   ]
-  assert.deepEqual(adjustmentNotes(notes).map(n => n.credit_note_number), ['CN-1', 'CN-3', 'CN-4'])
+  assert.deepEqual(adjustmentNotes(notes, NOW).map(n => n.credit_note_number), ['CN-1', 'CN-2', 'CN-3', 'CN-4', 'CN-5', 'CN-6'])
+})
+
+test('the card part says how its refund stands', () => {
+  assert.equal(cardPartState(note({ refund_status: 'succeeded' }), NOW), '')
+  assert.equal(cardPartState(note({ refund_status: 'failed' }), NOW), ' (refund failed)')
+  assert.equal(cardPartState(note({ refund_status: 'pending' }), NOW), ' (refund pending)')
+  assert.equal(cardPartState(note({ refund_status: 'unknown' }), NOW), ' (refund not confirmed)')
+  assert.equal(cardPartState(note({ refund_status: 'none', issued_at: '2026-11-29T10:00:00Z' }), NOW), ' (refund not confirmed)')
+  assert.equal(cardPartState(note({ refund_status: 'none' }), NOW), ' (refund pending)')
 })
 
 // Retry refund's toast reads the note it answers with.

@@ -17,7 +17,7 @@ import { IssueCreditDialog } from '@/components/IssueCreditDialog'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
 import { RecordLossAction } from '@/components/RecordLossAction'
 import { CardRefundActions } from '@/components/CardRefundActions'
-import { adjustmentNotes, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
+import { adjustmentNotes, cardPartState, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
 import { refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
@@ -190,6 +190,9 @@ export default function InvoiceDetailPage() {
   // Issue credit note's Idempotency-Keys. They live here, not in the dialog,
   // so closing and reopening it after a result unknown keeps the key.
   const [creditNoteKeys] = useState(newRetryKeys)
+  // The refund's keys, kept as Issue credit note's are: a try after a result
+  // unknown, from the dialog opened again, sends the same key.
+  const [refundCreditKeys] = useState(newRetryKeys)
   const [showAddLineItem, setShowAddLineItem] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
 
@@ -1537,9 +1540,9 @@ export default function InvoiceDetailPage() {
                     </div>
 
                     {/* Post-payment adjustments: notes that settled a part, and
-                        notes whose card refund failed, with their buttons. */}
+                        notes whose card refund has a button, with it. */}
                     {(() => {
-                      const completedCNs = adjustmentNotes(postPaymentCNs)
+                      const completedCNs = adjustmentNotes(postPaymentCNs, now)
                       const channelDescription = (cn: CreditNote): string => {
                         const parts: string[] = []
                         // A mixed-allocation CN reaches this list via its settled
@@ -1547,9 +1550,7 @@ export default function InvoiceDetailPage() {
                         // state — say so instead of printing "→ card" for cash that
                         // failed or hasn't moved.
                         if (cn.refund_amount_cents > 0) {
-                          const cardNote = cn.refund_status === 'succeeded' ? '' :
-                            cn.refund_status === 'failed' ? ' (refund failed)' : ' (refund pending)'
-                          parts.push(`${formatCents(cn.refund_amount_cents, invoice.currency)} → card${cardNote}`)
+                          parts.push(`${formatCents(cn.refund_amount_cents, invoice.currency)} → card${cardPartState(cn, now)}`)
                         }
                         if (cn.credit_amount_cents > 0) parts.push(`${formatCents(cn.credit_amount_cents, invoice.currency)} → credit`)
                         if ((cn.out_of_band_amount_cents ?? 0) > 0) parts.push(`${formatCents(cn.out_of_band_amount_cents ?? 0, invoice.currency)} returned another way`)
@@ -1956,6 +1957,7 @@ export default function InvoiceDetailPage() {
         <RefundUnusedCreditDialog
           invoice={invoice}
           customerName={customer?.display_name || invoice.bill_to_snapshot?.display_name || 'The customer'}
+          retryKeys={refundCreditKeys}
           onClose={() => setShowRefundCredit(false)}
           onRefunded={(cn) => { setShowRefundCredit(false); invalidateAll(); showOutcome(refundOutcome(cn)) }}
         />

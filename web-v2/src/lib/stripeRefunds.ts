@@ -2,11 +2,12 @@
 // offers for each one Hardcount flagged instead of recording. Pure, so each
 // rule is pinned by tests/stripeRefunds.test.ts; the page only renders it.
 //
-// The rows come from GET /v1/invoices/{id}/stripe-refunds, so every flagged
-// refund gets Dismiss (and Attach where it fits), also on a payment anomaly's
-// notice, which names a refund but keeps the anomaly's reason. Record follows
-// the notice's own action (record_stripe_refund), which names the one refund
-// the server can record now.
+// The buttons come from GET /v1/invoices/{id}/stripe-refunds, not from the
+// notice's actions: the notice names one refund at most (record_stripe_refund),
+// and on an invoice whose payment Hardcount also flagged it keeps that
+// anomaly's reason and carries no refund action. Reading the refunds themselves
+// covers every refund the invoice holds. The notice's action only says whose
+// button leads (primaryRefundId).
 
 // The fields of a refund made in Stripe these rules read
 // (components["schemas"]["InvoiceStripeRefund"]).
@@ -50,15 +51,34 @@ export function flaggedStripeRefunds<T extends StripeRefundRow>(refunds: readonl
   return [...flagged.filter(unwritten), ...flagged.filter(r => !unwritten(r))]
 }
 
+// primaryRefundId is the refund whose first button leads: the one the
+// notice's record action names, else the first flagged.
+export function primaryRefundId(
+  flagged: readonly StripeRefundRow[],
+  noticeActions: readonly { code: string; target_id?: string }[],
+): string | undefined {
+  const named = noticeActions.find(a => a.code === 'record_stripe_refund')?.target_id
+  return flagged.find(r => r.stripe_refund_id === named)?.stripe_refund_id ?? flagged[0]?.stripe_refund_id
+}
+
+// Review reasons whose refund can be recorded as a credit note. The others
+// are refused by the server's checks, and the notice tells the operator to
+// handle them in Stripe or their own books and dismiss them:
+// exceeds_card_refundable and exceeds_creditable fail the caps, and
+// currency_mismatch fails the currency check. credit_note_not_written is a
+// refund whose note Hardcount has not written yet: recording it writes it,
+// and on a top-up takes back the credit the refund paid for.
+const RECORDABLE_REASONS = new Set(['seen_late', 'invoice_not_paid', 'credit_note_refund_failed', 'credit_note_not_written'])
+
 // stripeRefundChoices is what the notice offers for one flagged refund. Record
-// is offered when the notice's action names this refund, and Attach follows
-// the server's own checks, so a button is never offered for a request it
-// refuses: the refund succeeded at Stripe, and Record needs a paid invoice.
+// and Attach follow the server's own checks, so a button is never offered for
+// a request it refuses: the refund succeeded at Stripe, and Record needs a
+// paid invoice (a refund flagged invoice_not_paid can be recorded once the
+// invoice is paid).
 export function stripeRefundChoices(
   refund: StripeRefundRow,
   invoice: { status: string; payment_status: string },
   creditNotes: readonly StripeRefundNote[],
-  noticeActions: readonly { code: string; target_id?: string }[],
 ): StripeRefundChoices {
   if (refund.outcome !== 'needs_review') return { attachTo: [], record: false, dismiss: false }
   const succeeded = refund.status === 'succeeded'
@@ -69,7 +89,7 @@ export function stripeRefundChoices(
     : []
   return {
     attachTo,
-    record: succeeded && paid && noticeActions.some(a => a.code === 'record_stripe_refund' && a.target_id === refund.stripe_refund_id),
+    record: succeeded && paid && RECORDABLE_REASONS.has(refund.review_reason ?? ''),
     dismiss: true,
   }
 }

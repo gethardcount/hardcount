@@ -4,13 +4,12 @@
 import type { Outcome } from './actionOutcomes'
 import { formatCents } from './money'
 
-export function recordLossConfirm(dispute: { amount_cents: number; currency: string }): { title: string; body: string; action: string } {
-  const amount = formatCents(dispute.amount_cents, dispute.currency)
-  return {
-    title: `Record the loss of ${amount}?`,
-    body: `Hardcount writes a credit note for ${amount} as returned by the customer's bank, and takes back the unused credit that money paid for. Nothing is sent to the card.`,
-    action: 'Record the loss',
-  }
+// The note is for what the bank took back that no credit note holds yet,
+// which can be less than the dispute, so the confirm names no amount.
+export const RECORD_LOSS_CONFIRM = {
+  title: 'Record the lost dispute?',
+  body: "Hardcount writes a credit note for the money the customer's bank took back that no credit note holds yet, and takes back the unused credit that money paid for. Nothing is sent to the card.",
+  action: 'Record the loss',
 }
 
 export function recordLossOutcome(cn: { credit_note_number: string; total_cents: number; currency: string }): Outcome {

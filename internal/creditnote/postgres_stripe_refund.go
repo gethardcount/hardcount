@@ -59,7 +59,8 @@ type StripeRefundStore interface {
 	ListStripeRefundsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	// StripeRefundsNeedingReviewByInvoices returns, for a page of invoices,
-	// the needs_review refund each one's notice shows: invoice id → row.
+	// the needs_review refund a refunded_in_stripe notice would show on each
+	// (another notice can win): invoice id → row.
 	StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error)
 }
 

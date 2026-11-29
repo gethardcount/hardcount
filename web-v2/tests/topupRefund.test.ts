@@ -10,6 +10,9 @@ import {
   partAmountSettled,
   previewRefusal,
   refundButtonLabel,
+  REFUND_ENDED,
+  REFUND_VALUES_DIFFER,
+  keepRefundKey,
   refundFailure,
   refundLine,
   refundChoiceStep,
@@ -20,6 +23,7 @@ import {
   whereItGoes,
 } from '../src/lib/topupRefund.ts'
 import type { TopupRefundPreview } from '../src/lib/gen/schemas/topupRefundPreview.ts'
+import { newRetryKeys } from '../src/lib/retryKeys.ts'
 
 // $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
 const preview = (over: Partial<TopupRefundPreview> = {}): TopupRefundPreview => ({
@@ -33,10 +37,12 @@ test('the first lines say what the customer can still spend, with usage kept bac
   assert.equal(KEPT_BACK_LINE, 'Usage so far this period is kept back.')
 })
 
-test('the refund is said at the price paid when it differs from the credit taken back', () => {
-  assert.equal(refundLine(preview(), 'all', 0), 'Refund: $54.00, at the price paid for this credit.')
+// The cash and the credit can differ for a discount or for money already
+// returned on the payment, so the line gives both figures and no cause.
+test('the refund line gives the cash and, when it differs, the credit it takes back', () => {
+  assert.equal(refundLine(preview(), 'all', 0), 'Refund: $54.00 for $60.00 of credit.')
   assert.equal(refundLine(preview({ unused_credit_cents: 5400 }), 'all', 0), 'Refund: $54.00')
-  assert.equal(refundLine(preview({ refund_cents: 2700, refund_amount_cents: 2700 }), 'part', 3000), 'Refund: $27.00, at the price paid for this credit.')
+  assert.equal(refundLine(preview({ refund_cents: 2700, refund_amount_cents: 2700 }), 'part', 3000), 'Refund: $27.00 for $30.00 of credit.')
   assert.equal(refundLine(preview({ refund_cents: 3000, refund_amount_cents: 3000 }), 'part', 3000), 'Refund: $30.00')
   assert.equal(refundButtonLabel(preview()), 'Refund $54.00')
 })
@@ -136,4 +142,29 @@ test('a lost answer reads as a result unknown, and a refusal as the server’s s
   assert.equal(REFUND_UNKNOWN, "We didn't hear back. Check the credit notes before trying again: the refund may have gone through.")
   const refused = Object.assign(new Error('This top-up has no unused credit: it is used, expired or already refunded.'), { status: 409, method: 'POST', code: 'invalid_state' })
   assert.deepEqual(refundFailure(refused, false), { unknown: false, settles: true, message: 'This top-up has no unused credit: it is used, expired or already refunded.' })
+})
+
+// The page keeps the refund's key per invoice (lib/retryKeys), as Issue credit
+// note does: a try after a result unknown, also after closing and reopening the
+// dialog, sends the same key; an answer that settles drops it.
+test('the refund key outlives the dialog after a result unknown, and an answer that settles drops it', () => {
+  const keys = newRetryKeys()
+  const first = keys.keyFor('hc_inv_1')
+  const lost = Object.assign(new Error('Failed to fetch'), { status: 0, method: 'POST' })
+  keepRefundKey(keys, 'hc_inv_1', refundFailure(lost, keys.unknown('hc_inv_1')))
+  // Closed and opened again: the same key.
+  assert.equal(keys.keyFor('hc_inv_1'), first)
+  assert.equal(keys.unknown('hc_inv_1'), true)
+  const refused = Object.assign(new Error('This top-up has no unused credit.'), { status: 409, method: 'POST', code: 'invalid_state' })
+  keepRefundKey(keys, 'hc_inv_1', refundFailure(refused, keys.unknown('hc_inv_1')))
+  assert.notEqual(keys.keyFor('hc_inv_1'), first)
+})
+
+test('what a kept key\'s other answers say about a refund', () => {
+  const differ = Object.assign(new Error('Keys are for one request.'), { status: 422, method: 'POST', code: 'idempotency_error' })
+  assert.deepEqual(refundFailure(differ, true), { unknown: false, settles: true, message: REFUND_VALUES_DIFFER })
+  assert.equal(REFUND_VALUES_DIFFER, 'The figures changed since the first try. Check the credit notes: if the first refund is there, close this; if not, refund again.')
+  const ended = Object.assign(new Error('the first try has not ended'), { status: 409, method: 'POST', code: 'conflict_idempotency_unresolved' })
+  assert.deepEqual(refundFailure(ended, true), { unknown: true, settles: true, message: REFUND_ENDED })
+  assert.match(REFUND_ENDED, /the next try is a new refund/)
 })

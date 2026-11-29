@@ -79,7 +79,7 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
   if (c.unrecordedReturns) {
     lines.push({
       severity: 'danger',
-      text: `${plural(c.unrecordedReturns, 'refund or lost dispute is', 'refunds or lost disputes are')} not recorded yet`,
+      text: `${plural(c.unrecordedReturns, 'top-up has', 'top-ups have')} a refund or lost dispute not recorded yet`,
       to: ATTENTION_LISTS.unrecordedReturns.to,
     })
   }

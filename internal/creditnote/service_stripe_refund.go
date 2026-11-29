@@ -607,9 +607,10 @@ func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID str
 }
 
 // StripeRefundsNeedingReview returns, for a page of invoices, the refund made
-// in Stripe on each that the refunded_in_stripe notice shows: invoice id →
-// row. That is the newest one flagged credit_note_not_written, whose
-// customer can still spend the credit it paid for, else the newest flagged.
+// in Stripe on each that a refunded_in_stripe notice would show (another
+// notice can win): invoice id → row. That is the newest one flagged
+// credit_note_not_written, whose customer can still spend the credit it paid
+// for, else the newest flagged.
 func (s *Service) StripeRefundsNeedingReview(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error) {
 	if s.refunds == nil {
 		return map[string]domain.InvoiceStripeRefund{}, nil

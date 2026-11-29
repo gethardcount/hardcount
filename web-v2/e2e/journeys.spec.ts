@@ -1343,7 +1343,7 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   // Critical lines first, then warnings, then information.
   await expect(lines).toHaveText([
     /^1 top-up payment is disputed/,
-    /^2 refunds or lost disputes are not recorded yet/,
+    /^2 top-ups have a refund or lost dispute not recorded yet/,
     /^3 open invoices with a failed payment/,
     /^1 credit balance has run out/,
     /^2 invoices in payment retry/,

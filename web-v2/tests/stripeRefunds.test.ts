@@ -7,6 +7,7 @@ import {
   dismissConsequences,
   dismissNoteError,
   flaggedStripeRefunds,
+  primaryRefundId,
   recordConsequences,
   recordStripeRefundRequest,
   stripeRefundChoices,
@@ -34,37 +35,42 @@ test('only flagged refunds get buttons', () => {
     .map(outcome => refund({ outcome, stripe_refund_id: `re_${outcome}` }))
   assert.deepEqual(flaggedStripeRefunds(rows).map(r => r.stripe_refund_id), ['re_needs_review'])
   assert.deepEqual(flaggedStripeRefunds(undefined), [])
-  assert.deepEqual(stripeRefundChoices(refund({ outcome: 'dismissed' }), paid, [], recordAction()), { attachTo: [], record: false, dismiss: false })
+  assert.deepEqual(stripeRefundChoices(refund({ outcome: 'dismissed' }), paid, []), { attachTo: [], record: false, dismiss: false })
 })
 
-// The notice names the refund it can record (record_stripe_refund with the
-// refund's id): Record follows it, on a paid invoice, for a refund that
-// succeeded at Stripe.
-const recordAction = (target_id = 're_1') => [{ code: 'record_stripe_refund', target_id }]
+// Record follows the server's own checks: the refund succeeded, the invoice
+// is paid, and its reason is one the server records. The notice's record
+// action, which names one refund at most, only says whose button leads.
+test('a recordable refund keeps Record without a notice action, and so does a second one', () => {
+  assert.deepEqual(stripeRefundChoices(refund(), paid, []), { attachTo: [], record: true, dismiss: true })
+  const second = refund({ stripe_refund_id: 're_2', review_reason: 'credit_note_not_written' })
+  assert.equal(stripeRefundChoices(second, paid, []).record, true)
+})
 
-test('the notice\'s record action offers Record for its refund', () => {
-  assert.deepEqual(stripeRefundChoices(refund(), paid, [], recordAction()), { attachTo: [], record: true, dismiss: true })
-  assert.equal(stripeRefundChoices(refund(), paid, [], recordAction('re_other')).record, false)
-  assert.equal(stripeRefundChoices(refund(), paid, [], []).record, false)
-  assert.equal(stripeRefundChoices(refund(), paid, [], [{ code: 'retry_payment' }]).record, false)
+test('the refund the notice\'s record action names leads; without one, the first flagged', () => {
+  const rows = [refund({ stripe_refund_id: 're_1' }), refund({ stripe_refund_id: 're_2' })]
+  assert.equal(primaryRefundId(rows, [{ code: 'record_stripe_refund', target_id: 're_2' }]), 're_2')
+  assert.equal(primaryRefundId(rows, [{ code: 'record_stripe_refund', target_id: 're_gone' }]), 're_1')
+  assert.equal(primaryRefundId(rows, []), 're_1')
+  assert.equal(primaryRefundId([], []), undefined)
 })
 
 test('a refund on an invoice that is not paid can be recorded only once it is paid', () => {
   const r = refund({ review_reason: 'invoice_not_paid' })
-  assert.equal(stripeRefundChoices(r, { status: 'finalized', payment_status: 'pending' }, [], recordAction()).record, false)
-  assert.equal(stripeRefundChoices(r, paid, [], recordAction()).record, true)
-  assert.equal(stripeRefundChoices(r, { status: 'paid', payment_status: 'processing' }, [], recordAction()).record, false)
+  assert.equal(stripeRefundChoices(r, { status: 'finalized', payment_status: 'pending' }, []).record, false)
+  assert.equal(stripeRefundChoices(r, paid, []).record, true)
+  assert.equal(stripeRefundChoices(r, { status: 'paid', payment_status: 'processing' }, []).record, false)
 })
 
-test('a refund the notice offers no record action for offers Dismiss only', () => {
+test('refunds the server refuses to record offer Dismiss only', () => {
   for (const review_reason of ['exceeds_card_refundable', 'exceeds_creditable', 'currency_mismatch']) {
-    assert.deepEqual(stripeRefundChoices(refund({ review_reason }), paid, [failedNote()], []), { attachTo: [], record: false, dismiss: true }, review_reason)
+    assert.deepEqual(stripeRefundChoices(refund({ review_reason }), paid, [failedNote()]), { attachTo: [], record: false, dismiss: true }, review_reason)
   }
 })
 
 test('a refund that no longer succeeded at Stripe is not recorded or attached', () => {
   for (const status of ['failed', 'canceled', 'pending']) {
-    const c = stripeRefundChoices(refund({ status, review_reason: 'credit_note_refund_failed' }), paid, [failedNote()], recordAction())
+    const c = stripeRefundChoices(refund({ status, review_reason: 'credit_note_refund_failed' }), paid, [failedNote()])
     assert.deepEqual(c, { attachTo: [], record: false, dismiss: true }, status)
   }
 })
@@ -76,7 +82,7 @@ test('a refund that may replace a failed refund can be attached to that note, or
     failedNote({ id: 'cn_3', credit_note_number: 'CN-0003', refund_status: 'succeeded' }),
     failedNote({ id: 'cn_4', credit_note_number: 'CN-0004', status: 'voided' }),
   ]
-  const c = stripeRefundChoices(refund({ review_reason: 'credit_note_refund_failed' }), paid, notes, recordAction())
+  const c = stripeRefundChoices(refund({ review_reason: 'credit_note_refund_failed' }), paid, notes)
   assert.deepEqual(c.attachTo.map(n => n.credit_note_number), ['CN-0001'])
   assert.equal(c.record, true)
   assert.equal(c.dismiss, true)
@@ -94,7 +100,7 @@ test('a refund whose credit note is not written comes first', () => {
 })
 
 test('Attach is offered only for the reason the server flags it for', () => {
-  assert.deepEqual(stripeRefundChoices(refund({ review_reason: 'seen_late' }), paid, [failedNote()], recordAction()).attachTo, [])
+  assert.deepEqual(stripeRefundChoices(refund({ review_reason: 'seen_late' }), paid, [failedNote()]).attachTo, [])
 })
 
 test('Record sends the refund as the whole card refund of an issued note, nothing to the balance', () => {
