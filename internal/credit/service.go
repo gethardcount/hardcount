@@ -98,14 +98,7 @@ type GrantInput struct {
 	Currency    string     `json:"currency"`
 	AmountCents int64      `json:"amount_cents"`
 	Description string     `json:"description"`
-	InvoiceID   string     `json:"invoice_id,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-
-	// SourceCreditNoteID dedups grants created by credit-note Issue()
-	// (GrantForCreditNoteTx sets it): a second grant for the same credit
-	// note hits the unique partial index (migration 0093) and the store
-	// returns ErrAlreadyExists.
-	SourceCreditNoteID string `json:"source_credit_note_id,omitempty"`
 
 	// GrantKind classifies the grant's cost basis (ADR-078). Operator/API
 	// callers may set 'promotional' (free marketing credits — drained
@@ -150,19 +143,10 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	if len(desc) > 500 {
 		return domain.CreditLedgerEntry{}, errs.Invalid("description", "must be at most 500 characters")
 	}
-	// Reject past expires_at — a grant that's already expired at
-	// creation time is dead-on-arrival: it briefly inflates the
-	// balance, then the next expiry sweep retires it (with my
-	// fullCycleDays/consumed-aware fixes, net effect is $0). But the
-	// operator clearly didn't intend this — they likely picked the
-	// wrong year/date. Industry parity: Stripe credit-grant API
-	// returns 422 on past expires_at.
-	//
-	// Compare against the request's instant, which the ledger entry's
-	// created_at carries too. Internal engine callers
-	// (cancel / plan-swap relief, CN Issue) don't set
-	// ExpiresAt on their grants, so this gate doesn't affect refund
-	// flows — only operator-driven and SDK-driven Grant calls.
+	// A grant that has already expired is refused: it would raise the
+	// balance until the next expiry sweep took it back, and the caller most
+	// likely picked the wrong date. The compare is against the request's
+	// instant, which the ledger entry's created_at carries too.
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(clock.Now(ctx)) {
 		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
 			"must be in the future — a grant that expires at or before now is dead on arrival")
@@ -179,15 +163,13 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	}
 
 	return s.store.AppendEntryAudited(ctx, tenantID, domain.CreditLedgerEntry{
-		CustomerID:         input.CustomerID,
-		EntryType:          domain.CreditGrant,
-		Currency:           currency,
-		AmountCents:        input.AmountCents,
-		Description:        desc,
-		InvoiceID:          input.InvoiceID,
-		ExpiresAt:          input.ExpiresAt,
-		SourceCreditNoteID: input.SourceCreditNoteID,
-		GrantKind:          input.GrantKind,
+		CustomerID:  input.CustomerID,
+		EntryType:   domain.CreditGrant,
+		Currency:    currency,
+		AmountCents: input.AmountCents,
+		Description: desc,
+		ExpiresAt:   input.ExpiresAt,
+		GrantKind:   input.GrantKind,
 	}, s.grantEmission(ctx))
 }
 
@@ -335,83 +317,6 @@ func topupGrant(st commitGrantState) TopupGrant {
 	return g
 }
 
-// GrantTx is the in-transaction variant used by the subscription
-// handler's atomic AddItem-with-proration flow. The caller owns the
-// tx; this method runs the same validation as Grant but writes the
-// ledger entry via the store's AppendEntryTx so it shares the caller's
-// tx. ADR-030 atomic-proration follow-through (2026-05-29).
-//
-// It runs inside its caller's transaction, at the instant bound on its
-// caller's ctx.
-func (s *Service) GrantTx(ctx context.Context, tx *sql.Tx, tenantID string, input GrantInput) (domain.CreditLedgerEntry, error) {
-	if input.CustomerID == "" {
-		return domain.CreditLedgerEntry{}, errs.Required("customer_id")
-	}
-	currency, err := normalizeCurrency(input.Currency)
-	if err != nil {
-		return domain.CreditLedgerEntry{}, err
-	}
-	if input.AmountCents <= 0 {
-		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", "must be greater than 0")
-	}
-	if input.AmountCents > 100_000_000 {
-		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", grantCapMessage)
-	}
-	desc := strings.TrimSpace(input.Description)
-	if desc == "" {
-		return domain.CreditLedgerEntry{}, errs.Required("description")
-	}
-	if len(desc) > 500 {
-		return domain.CreditLedgerEntry{}, errs.Invalid("description", "must be at most 500 characters")
-	}
-	if input.ExpiresAt != nil && !input.ExpiresAt.After(clock.Now(ctx)) {
-		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
-			"must be in the future — a grant that expires at or before now is dead on arrival")
-	}
-	// Same kind gate as Grant — 'commit' stays reserved for a top-up's
-	// payment (ADR-078).
-	switch input.GrantKind {
-	case "", domain.GrantKindPromotional:
-	default:
-		return domain.CreditLedgerEntry{}, errs.Invalid("grant_kind",
-			"must be empty or 'promotional' — commit grants are created when a top-up is paid")
-	}
-	out, err := s.store.AppendEntryTx(ctx, tx, tenantID, domain.CreditLedgerEntry{
-		CustomerID:  input.CustomerID,
-		EntryType:   domain.CreditGrant,
-		Currency:    currency,
-		AmountCents: input.AmountCents,
-		Description: desc,
-		InvoiceID:   input.InvoiceID,
-		ExpiresAt:   input.ExpiresAt,
-		// GrantKind was silently dropped here pre-2026-07-05 (the struct
-		// literal omitted the field while Grant carried it), so every
-		// in-tx grant minted a NULL-kind block — misclassified into the
-		// paid drain class and invisible to kind-scoped reporting.
-		GrantKind:          input.GrantKind,
-		SourceCreditNoteID: input.SourceCreditNoteID,
-	})
-	if err != nil {
-		return out, err
-	}
-	// ADR-090: the caller-tx twin emits on the CALLER's tx — this closes
-	// the Grant/GrantTx audit divergence declared in ADR-090 §3 (CN-issue
-	// grants, atomic proration grants). Same frozen content as
-	// grantEmission; the error aborts the caller's whole coordinator tx.
-	if s.auditLogger != nil {
-		if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionGrant,
-			ResourceType:  "credit",
-			ResourceID:    out.ID,
-			ResourceLabel: out.Description,
-			Metadata:      grantAuditMetadata(out),
-		}); err != nil {
-			return domain.CreditLedgerEntry{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return out, nil
-}
-
 // CreditNoteReturnInput is the credit a credit note hands to the customer's
 // balance, from creditnote.Issue.
 type CreditNoteReturnInput struct {
@@ -448,8 +353,9 @@ type CreditNoteReturnInput struct {
 // Issue() rather than committing a poisoned tx. Given the CAS invariant it
 // never fires; if it does, the invariant is broken.
 //
-// It runs GrantTx's checks and writes the same in-tx "grant" audit row
-// (ADR-090). It runs at the instant bound on its caller's ctx.
+// It checks the amount and the description as Grant does, and writes the
+// same in-tx "grant" audit row (ADR-090). It runs at the instant bound on its
+// caller's ctx.
 func (s *Service) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, creditNoteID string, input CreditNoteReturnInput) (domain.CreditReturn, error) {
 	if creditNoteID == "" {
 		return domain.CreditReturn{}, errs.Required("credit_note_id")

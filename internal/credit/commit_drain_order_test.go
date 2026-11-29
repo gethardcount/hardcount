@@ -85,7 +85,7 @@ func TestDrainOrder_PromotionalFirst_NullSafe(t *testing.T) {
 	// clause it would drain before the promo.
 	legacy, err := svc.Grant(ctx, tenantID, credit.GrantInput{
 		Currency:   "USD",
-		CustomerID: custID, AmountCents: 20000, Description: "legacy proration credit",
+		CustomerID: custID, AmountCents: 20000, Description: "legacy unclassified credit",
 	})
 	if err != nil {
 		t.Fatalf("legacy grant: %v", err)

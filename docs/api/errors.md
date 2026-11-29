@@ -201,7 +201,7 @@ the credit ledger, and report it if the state looks wrong:
 `invoice_threshold_cycle_taken`,
 `invoice_public_token_collision`, `invoice_unique_violation`,
 `credit_note_source_taken`,
-`credit_reversal_source_taken`, `credit_proration_source_taken`,
+`credit_reversal_source_taken`,
 `credit_commit_fund_taken`, `credit_unique_violation` and
 `credit_source_amount_mismatch`.
 

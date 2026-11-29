@@ -143,11 +143,9 @@ func (s *PostgresStore) AppendEntryAudited(ctx context.Context, tenantID string,
 	return out, nil
 }
 
-// AppendEntryTx is the in-transaction variant used by the subscription
-// handler's atomic AddItem+proration flow: the caller has already
-// opened a tx wrapping the sub-item insert + invoice/credit insert,
-// and this entry needs to share that tx so a failure here rolls back
-// the item add too. ADR-030 atomic-proration follow-through.
+// AppendEntryTx is AppendEntry on the caller's tx, so the entry commits or
+// rolls back with the caller's other writes: a top-up's payment writes its
+// commit grant in the settle transaction. The caller owns Begin and Commit.
 func (s *PostgresStore) AppendEntryTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, error) {
 	return s.appendEntryInTx(ctx, tx, tenantID, entry, domain.CreditBalanceAdjustment)
 }
@@ -224,7 +222,7 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 		return domain.CreditLedgerEntry{}, 0, err
 	}
 	// A second entry for the same source (credit note, invoice reversal,
-	// commit funding, proration) is refused by the dedup indexes; the INSERT
+	// commit funding) is refused by the dedup indexes; the INSERT
 	// fails, the tx is aborted, and every caller returns the error. A
 	// different amount for the same source is a worse fault: some code path
 	// computed it differently (P06). This check names it and logs it at
@@ -264,24 +262,17 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
 			amount_cents, balance_after, description, invoice_id, expires_at, metadata, created_at,
-			source_subscription_id, source_subscription_item_id, source_plan_changed_at, source_change_type,
 			source_credit_note_id, source_invoice_reversal_id, grant_kind, source_invoice_id, currency,
 			consumed_cents)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		RETURNING id, tenant_id, customer_id, entry_type, amount_cents, balance_after,
 			description, COALESCE(invoice_id,''), expires_at, metadata, created_at,
-			COALESCE(source_subscription_id,''), COALESCE(source_subscription_item_id,''),
-			source_plan_changed_at, COALESCE(source_change_type,''),
 			COALESCE(source_credit_note_id,''), COALESCE(grant_kind,''), COALESCE(source_invoice_id,''), currency,
 			consumed_cents
 	`, entry.ID, tenantID, entry.CustomerID, entry.EntryType,
 		entry.AmountCents, entry.BalanceAfter, entry.Description,
 		postgres.NullableString(entry.InvoiceID), postgres.NullableTime(entry.ExpiresAt),
 		metaJSON, createdAt,
-		postgres.NullableString(entry.SourceSubscriptionID),
-		postgres.NullableString(entry.SourceSubscriptionItemID),
-		postgres.NullableTime(entry.SourcePlanChangedAt),
-		postgres.NullableString(string(entry.SourceChangeType)),
 		postgres.NullableString(entry.SourceCreditNoteID),
 		postgres.NullableString(entry.SourceInvoiceReversalID),
 		postgres.NullableString(string(entry.GrantKind)),
@@ -291,8 +282,6 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 	).Scan(&entry.ID, &entry.TenantID, &entry.CustomerID, &entry.EntryType,
 		&entry.AmountCents, &entry.BalanceAfter, &entry.Description,
 		&entry.InvoiceID, &entry.ExpiresAt, &metaJSON, &entry.CreatedAt,
-		&entry.SourceSubscriptionID, &entry.SourceSubscriptionItemID, &entry.SourcePlanChangedAt,
-		(*string)(&entry.SourceChangeType),
 		&entry.SourceCreditNoteID, (*string)(&entry.GrantKind), &entry.SourceInvoiceID, &entry.Currency,
 		&entry.ConsumedCents)
 
@@ -301,13 +290,8 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 			// Route by constraint name so the error says which source
 			// was already taken. The violation has aborted the tx, so no
 			// caller can recover inside it: each one returns the error
-			// and its tx rolls back. Pre-2026-05-28 every unique
-			// violation collapsed into a generic ErrAlreadyExists and the
-			// caller assumed it was proration (ADR-030 cross-flow audit).
+			// and its tx rolls back.
 			switch postgres.UniqueViolationConstraint(err) {
-			case "idx_credit_ledger_proration_dedup":
-				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("proration_source",
-					"credit ledger entry already exists for this item change").WithCode("credit_proration_source_taken")
 			case "idx_credit_ledger_credit_note_dedup":
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("credit_note_source",
 					"credit ledger entry already exists for this credit note").WithCode("credit_note_source_taken")
@@ -1847,8 +1831,8 @@ func (s *PostgresStore) ListGrantSummaries(ctx context.Context, tenantID, custom
 }
 
 // checkSameSourceAmount looks for an existing entry with the same dedup key as
-// entry — the keys of the four partial unique indexes on the ledger — and
-// refuses with a mismatch error when its amount or its currency differs
+// entry — the keys of the ledger's partial unique indexes — and refuses
+// with a mismatch error when its amount or its currency differs
 // (ADR-129: the same source in another currency is a different computation,
 // not a replay). A matching amount and currency, or no existing entry, returns
 // nil: the INSERT then either succeeds or hits the index and reports the usual
@@ -1865,9 +1849,6 @@ func checkSameSourceAmount(ctx context.Context, tx *sql.Tx, tenantID string, ent
 		where, args = "source_invoice_reversal_id = $2", []any{tenantID, entry.SourceInvoiceReversalID}
 	case entry.SourceInvoiceID != "" && entry.GrantKind == domain.GrantKindCommit:
 		where, args = "source_invoice_id = $2 AND grant_kind = 'commit'", []any{tenantID, entry.SourceInvoiceID}
-	case entry.SourceSubscriptionID != "" && entry.SourcePlanChangedAt != nil:
-		where = "source_subscription_id = $2 AND source_subscription_item_id = $3 AND source_change_type = $4 AND source_plan_changed_at = $5"
-		args = []any{tenantID, entry.SourceSubscriptionID, entry.SourceSubscriptionItemID, string(entry.SourceChangeType), *entry.SourcePlanChangedAt}
 	default:
 		return nil
 	}
@@ -1890,7 +1871,7 @@ func checkSameSourceAmount(ctx context.Context, tx *sql.Tx, tenantID string, ent
 		"existing_amount_cents", existing, "existing_currency", existingCurrency,
 		"new_amount_cents", entry.AmountCents, "new_currency", entry.Currency,
 		"source_credit_note_id", entry.SourceCreditNoteID, "source_invoice_reversal_id", entry.SourceInvoiceReversalID,
-		"source_invoice_id", entry.SourceInvoiceID, "source_subscription_id", entry.SourceSubscriptionID)
+		"source_invoice_id", entry.SourceInvoiceID)
 	return errs.InvalidState(fmt.Sprintf("a credit entry for this source already exists with a different amount or currency (%d %s, now %d %s)",
 		existing, existingCurrency, entry.AmountCents, entry.Currency)).
 		WithCode("credit_source_amount_mismatch")

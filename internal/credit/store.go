@@ -23,11 +23,9 @@ type Store interface {
 	// per-block remaining (amount - consumed) — the commit/promo burndown
 	// rows. includeExhausted=false returns live blocks only.
 	ListGrantSummaries(ctx context.Context, tenantID, customerID string, includeExhausted bool) ([]GrantSummary, error)
-	// AppendEntryTx is the in-transaction variant used by callers that
-	// need to compose a credit-ledger insert atomically with other
-	// writes (e.g. the subscription handler's AddItem-with-proration
-	// flow inserts the sub item + the credit entry in one tx). The
-	// caller owns the tx; the store just executes inside it.
+	// AppendEntryTx is AppendEntry on the caller's tx, for an entry that
+	// must commit with the caller's other writes (a top-up's commit grant
+	// with its payment). The caller owns the tx.
 	AppendEntryTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, error)
 	// LockCustomerCreditTx takes the customer's credit lock on tx, the lock
 	// every balance writer takes; re-entrant within tx.

@@ -543,15 +543,12 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}
 	}
 
-	// Credit grant: fixed. The body used to be decoded into the service's
-	// input, which also carries invoice and source_* ids the engine sets on
-	// its own grants, so a caller could stamp any of them on a ledger row.
-	// The endpoint now reads only its documented fields and refuses any
-	// other key (422): no grant is made and none of those ids reach the
-	// database.
+	// Credit grant: the endpoint reads only its documented fields and
+	// refuses any other key (422), so an invoice or source id in the body
+	// makes no grant and never reaches the database.
 	for _, f := range foreign {
 		t.Run("fixed: credit grant refuses engine-only ids/"+f.name, func(t *testing.T) {
-			ids := []string{f.refs.sub, f.refs.item, f.refs.draftInv, f.refs.creditNote}
+			ids := []string{f.refs.draftInv, f.refs.creditNote}
 			mentions := func() (n int) {
 				for _, l := range strings.Split(snapshot(ids), "\n") {
 					var table string
@@ -566,8 +563,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			code, out := call("POST", "/v1/credits/grant", aLive, map[string]any{
 				"customer_id": own.cus, "currency": "USD", "amount_cents": 100, "description": "scope check",
 				"invoice_id": f.refs.draftInv, "source_credit_note_id": f.refs.creditNote,
-				"source_subscription_id": f.refs.sub, "source_subscription_item_id": f.refs.item,
-				"source_plan_changed_at": "2026-03-01T00:00:00Z", "source_change_type": "plan",
 			})
 			if code != 422 {
 				t.Fatalf("status = %d, want 422; body: %v", code, out)
