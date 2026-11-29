@@ -111,16 +111,22 @@ var errInfra = errors.New("dial tcp 127.0.0.1:5432: connect: connection refused"
 // filed as a per-row error, which LiteLLM read as delivered and discarded.
 // Fail-fast: the second payload of the batch is never attempted. The raw
 // driver error never reaches the body (ADR-026).
-// Mutation-verify: drop the errIngestUnavailable arm in spend → 200.
+// Mutation-verify: drop the errs.ErrUnavailable arm in spend → 200.
 func TestSpend_StoreUnavailableIs503(t *testing.T) {
 	ing := &fakeIngester{errs: []error{errInfra, nil}}
 	h := New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{})
-	code, body := postSpend(t, h, spendPayload("a"), spendPayload("b"))
-	if code != http.StatusServiceUnavailable {
-		t.Fatalf("status %d, want 503; body %s", code, body)
+	payload, _ := json.Marshal(map[string]any{"events": []StandardLoggingPayload{spendPayload("a"), spendPayload("b")}})
+	req := httptest.NewRequest(http.MethodPost, "/spend", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req.WithContext(auth.WithTenantID(context.Background(), "hc_ten_test")))
+	code, body := rec.Code, rec.Body.String()
+	if code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("status %d, Retry-After %q, want 503 with Retry-After 1; body %s", code, rec.Header().Get("Retry-After"), body)
 	}
-	if !strings.Contains(body, "ingest_unavailable") {
-		t.Fatalf("body should carry code ingest_unavailable: %s", body)
+	const msg = "usage store temporarily unavailable — retry the whole batch; rows already recorded replay as deduplicated"
+	if !strings.Contains(body, `"code":"ingest_unavailable"`) || !strings.Contains(body, msg) {
+		t.Fatalf("body should carry code ingest_unavailable and its message: %s", body)
 	}
 	if strings.Contains(body, "5432") || strings.Contains(body, "connection refused") {
 		t.Fatalf("driver error leaked to the caller: %s", body)

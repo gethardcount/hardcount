@@ -16517,8 +16517,9 @@ paths:
                     for exact decimals). At most 12 decimal places; trailing
                     zeros do not count. Its size must be under 10^26, and it
                     is at most 100 characters. A negative value is a
-                    correction. A missing quantity, or any other value, is
-                    refused with 422 and `param: quantity`.
+                    correction, which a usage-only key cannot send. A
+                    missing quantity, or any other value, is refused with
+                    422 and `param: quantity`.
                 dimensions:
                   type: object
                   additionalProperties: true
@@ -16642,8 +16643,10 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of
-            the customer's billing periods, or the read of the meter's
-            aggregation could not be answered. Nothing was recorded; retry.
+            the customer's billing periods, the read of the meter's
+            aggregation, or the write could not be answered. Retry with the
+            same key after `Retry-After` (1 second): the event is recorded
+            once.
           content:
             application/json:
               schema:
@@ -16652,7 +16655,7 @@ paths:
                 error:
                   type: api_error
                   code: ingest_unavailable
-                  message: usage store temporarily unavailable — nothing was recorded; retry the request
+                  message: usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once
                   request_id: req_dbjg652q3gpgqfoq5cd0
     get:
       tags: [Usage]
@@ -16811,8 +16814,9 @@ paths:
                       for exact decimals). At most 12 decimal places;
                       trailing zeros do not count. Its size must be under
                       10^26, and it is at most 100 characters. A negative
-                      value is a correction. A missing quantity, or any
-                      other value, fails validation.
+                      value is a correction, which a usage-only key cannot
+                      send. A missing quantity, or any other value, fails
+                      validation.
                   dimensions:
                     type: object
                     additionalProperties: true
@@ -16965,9 +16969,10 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of a
-            customer's billing periods, or the read of a meter's aggregation
-            could not be answered. Nothing was recorded; retry the whole
-            batch.
+            customer's billing periods, the read of a meter's aggregation,
+            or the write could not be answered. Retry the whole batch with
+            the same keys after `Retry-After` (1 second): each event is
+            recorded once.
           content:
             application/json:
               schema:
@@ -16976,7 +16981,7 @@ paths:
                 error:
                   type: api_error
                   code: ingest_unavailable
-                  message: usage store temporarily unavailable — nothing was recorded; retry the request
+                  message: usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/usage-events/backfill:
@@ -17160,8 +17165,10 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: the customer or meter lookup, the read of
-            the customer's billing periods, or the read of the meter's
-            aggregation could not be answered. Nothing was recorded; retry.
+            the customer's billing periods, the read of the meter's
+            aggregation, or the write could not be answered. Retry with the
+            same key after `Retry-After` (1 second): the event is recorded
+            once.
           content:
             application/json:
               schema:
@@ -17170,7 +17177,7 @@ paths:
                 error:
                   type: api_error
                   code: ingest_unavailable
-                  message: usage store temporarily unavailable — nothing was recorded; retry the request
+                  message: usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/usage-events/held:
@@ -25242,8 +25249,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: the usage store could not be reached.
-            Retry the whole batch; events already recorded come back as
-            `deduplicated`.
+            Retry the whole batch after `Retry-After` (1 second); events
+            already recorded come back as `deduplicated`.
           content:
             application/json:
               schema:
