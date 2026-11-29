@@ -57,12 +57,11 @@ type Biller interface {
 	// unbilled_period) a cancel at or after current_period_end: that period
 	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
-	// BillOnCreateTx is the in-tx variant of BillOnCreate: it inserts the day-1
-	// in_advance invoice on the caller's tx (no finalize). ok=false means there
-	// was nothing to bill (no in_advance items / zero subtotal) or an idempotent
-	// skip. Used by create. startAt is the instant the billed period began
-	// (the request's now); the pause is read as it stood then.
-	BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, startAt time.Time) (domain.Invoice, bool, error)
+	// BillOnCreateTx inserts the day-1 in_advance invoice of sub, the row the
+	// create just wrote, on the caller's tx (no finalize), issued at sub's
+	// started_at. ok=false means there was nothing to bill (no in_advance
+	// items / zero subtotal). Used by create.
+	BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (domain.Invoice, bool, error)
 	// FinalizeOnCreateInvoice runs the post-commit external steps (tax
 	// commit, auto-charge) for an invoice inserted via BillOnCreateTx or a
 	// cancel's writer. Called AFTER the tx commits — never inside it. The
@@ -79,7 +78,7 @@ type Biller interface {
 //
 // grace is the invoice grace the attempt honours (ADR-120): a due instant
 // counts only once grace has passed after it. 0 closes every ended period
-// now, as the operator's writes do; dunning's final pause and cancel pass
+// now, as the operator's writes do; dunning's final cancel passes
 // INVOICE_GRACE_PERIOD, so a catch-up closes the periods past their grace and
 // leaves the newest to its grace.
 type DueBiller interface {
@@ -92,9 +91,8 @@ type Service struct {
 	// bills by. Who binds a subscription action's time:
 	//   - a request, the API (api.bindRequestTime), with one read of the
 	//     server's clock;
-	//   - the billing run and this service's job (pause resume), each
-	//     subscription its own instant;
-	//   - dunning's final action (a pause or a cancel), its run's time.
+	//   - the billing run, each subscription its own instant;
+	//   - dunning's final cancel, its run's time.
 	// Each entry point keeps that time. Without one, two reads of the time in
 	// one action could differ, and a store's stamp could fall on another time
 	// than the action's.
@@ -109,7 +107,7 @@ type Service struct {
 	biller     Biller
 	dueBiller  DueBiller
 	// invoiceGrace is INVOICE_GRACE_PERIOD (ADR-120). Only dunning's final
-	// pause and cancel wait for it; see SetInvoiceGrace.
+	// cancel waits for it; see SetInvoiceGrace.
 	invoiceGrace time.Duration
 	// No event dispatcher: the service sends no webhook itself. A writer's
 	// events are queued in its transaction by the store
@@ -121,21 +119,18 @@ type Service struct {
 // AuditLogger is the narrow audit-write interface the service uses to
 // record state-changing operations that are reachable from multiple
 // callers (operator-driven via Handler + system-driven via the dunning
-// adapter, etc). Pre-fix the audit-write lived only in Handler — which
-// meant dunning's auto-pause path bypassed it entirely, leaving the
-// Activity timeline blank for any sub paused by exhausted dunning.
+// adapter, etc), so every caller's change gets its row.
 // Matches *audit.Logger so SetAuditLogger(auditLogger) wires it.
 type AuditLogger interface {
-	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx is the ADR-090 in-tx emission: the audit row rides the
 	// caller's transaction (Cancel uses it inside CancelAtomicWithBill so
 	// the cancel flip, the final invoice, and the audit row share fate).
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SetAuditLogger wires the audit logger used by state-changing service
-// methods (PauseCollection / ResumeCollection today). Optional — without
-// it those methods skip the audit write (test-friendly).
+// SetAuditLogger wires the audit logger whose rows ride a cancel's and a
+// billing retry's transactions. Optional — without it those methods skip
+// the audit write (test-friendly).
 func (s *Service) SetAuditLogger(l AuditLogger) {
 	s.audit = l
 }
@@ -209,8 +204,8 @@ func (s *Service) SetDueBiller(b DueBiller) {
 
 // SetInvoiceGrace sets INVOICE_GRACE_PERIOD (ADR-120), the same value the
 // billing engine's runs wait for (billing.Engine.SetInvoiceGrace). Dunning's
-// final pause and cancel (PauseCollectionForDunning, CancelForDunning) do not
-// close a period that ended less than this long ago: dunning is not the
+// final cancel (CancelForDunning) does not close a period that ended less
+// than this long ago: dunning is not the
 // operator acting now, so it waits for the grace like the billing run, and
 // usage that arrives inside the grace is on the period's invoice. Every other
 // subscription write closes the ended period at once. Unset (0) waits for
@@ -219,8 +214,8 @@ func (s *Service) SetInvoiceGrace(d time.Duration) {
 	s.invoiceGrace = d
 }
 
-// InsideInvoiceGraceError is the answer of a dunning final action (pause or
-// cancel) that would close a period still inside its invoice grace. Nothing
+// InsideInvoiceGraceError is the answer of dunning's final cancel when it
+// would close a period still inside its invoice grace. Nothing
 // was billed or changed. Until is when the grace ends (the due instant plus
 // INVOICE_GRACE_PERIOD, truncated to the microsecond the database keeps): the
 // action can run then.
@@ -733,7 +728,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		if s.biller == nil {
 			return nil
 		}
-		inv, ok, billErr := s.biller.BillOnCreateTx(ctx, tx, created, now)
+		inv, ok, billErr := s.biller.BillOnCreateTx(ctx, tx, created)
 		if billErr != nil {
 			return fmt.Errorf("first-invoice-on-create: %w", billErr)
 		}
@@ -1162,9 +1157,8 @@ func CancelOrigin(ctx context.Context) string {
 // after downtime or a failed attempt), and until then the row still describes
 // the ended period. A write that lands in that gap would act on the ended
 // period, and the close would then read the result: a cancel scheduled "at
-// period end" would cancel retroactively at the boundary, a pause or resume
-// would decide the ended period's invoice, a plan change would be scheduled
-// for a boundary that has passed. So every subscription write runs this
+// period end" would cancel retroactively at the boundary, a plan change would
+// be scheduled for a boundary that has passed. So every subscription write runs this
 // first, and then
 // acts on the period that is running, as if the billing run had gone first.
 //
@@ -1176,7 +1170,7 @@ func CancelOrigin(ctx context.Context) string {
 //
 // grace is the invoice grace the close waits for (ADR-120). The operator's
 // writes pass 0: the operator is acting now, so the ended period closes now.
-// Dunning's final pause and cancel pass INVOICE_GRACE_PERIOD (amendment
+// Dunning's final cancel passes INVOICE_GRACE_PERIOD (amendment
 // 2026-10-22): periods past their grace are closed, and a period still
 // inside it is left open and answered with *InsideInvoiceGraceError, so the
 // action runs when the grace ends and usage arriving inside the grace is on
@@ -1619,259 +1613,6 @@ func (s *Service) ClearScheduledCancel(ctx context.Context, tenantID, id string)
 		return domain.Subscription{}, false, err
 	}
 	return sub, true, nil
-}
-
-// PauseCollectionInput carries the collection-pause intent. Behavior is
-// required and must be one of the supported modes (v1: keep_as_draft).
-// ResumesAt is optional; once it passes, the resume sweep lifts the pause,
-// dated at ResumesAt (ProcessExpiredPauseCollections). A period that
-// ended before ResumesAt still closes first, as a draft. When nil, only an
-// explicit DELETE clears it.
-type PauseCollectionInput struct {
-	Behavior  domain.PauseCollectionBehavior `json:"behavior"`
-	ResumesAt *time.Time                     `json:"resumes_at,omitempty"`
-}
-
-// PauseCollection sets the operator's Stripe-parity collection-pause state.
-// The subscription's status is not touched. The cycle keeps advancing;
-// while pause_collection is non-null the engine generates each new invoice
-// as a draft, so it is not finalized, not charged and starts no dunning run.
-// The pause is the operator's (set_by=operator), also when it replaces a
-// dunning pause, so a payment no longer lifts it. Dunning pauses through
-// PauseCollectionForDunning.
-//
-// It does not stop collection on invoices finalized before the pause. A
-// dunning run already open on one keeps its retry schedule and charges the
-// customer's default card, as Stripe keeps retrying invoices created before a
-// pause unless they are voided. Only automatic collection (the collect after
-// a finalize, the queued auto-charge and the charge when a card is added)
-// skips a paused subscription. To stop an
-// open run, void the invoice or mark it uncollectible (ADR-036, amended
-// 2026-10-22).
-//
-// Idempotent: a second call with the same input replaces the row's
-// pause_collection_* columns with the same values. Switching from one
-// resumes_at to another is supported because each call is a full
-// replacement.
-func (s *Service) PauseCollection(ctx context.Context, tenantID, id string, input PauseCollectionInput) (domain.Subscription, error) {
-	if input.Behavior == "" {
-		return domain.Subscription{}, errs.Invalid("behavior", "behavior is required")
-	}
-	if input.Behavior != domain.PauseCollectionKeepAsDraft {
-		// The old message claimed uncollectible "does not yet exist" —
-		// false since ADR-064 shipped mark-uncollectible as a live endpoint
-		// AND a dunning final action; the API was lying about the product
-		// to exactly the API-first engineers evaluating it (2026-07-06
-		// truth pass). The honest reason the other behaviors are deferred:
-		// pause-time auto-void / auto-mark-uncollectible of each cycle's
-		// draft touches five invoice-writer sites and no design partner has
-		// asked for Stripe's void/mark_uncollectible pause flavors yet.
-		return domain.Subscription{}, errs.Invalid("behavior",
-			"only 'keep_as_draft' is supported today — paused cycles keep drafting invoices without collecting; the 'void' and 'mark_uncollectible' pause behaviors (auto-resolving each cycle's draft) are not implemented yet")
-	}
-
-	// The ended period's invoice follows the pause state at its end, so a
-	// pause landing after the boundary must not turn it into a draft.
-	if _, err := s.CloseEndedPeriodFirst(ctx, tenantID, id); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	pc := domain.PauseCollection{Behavior: input.Behavior}
-	if input.ResumesAt != nil {
-		ts := input.ResumesAt.UTC()
-		if !ts.After(s.clock.Now(ctx)) {
-			return domain.Subscription{}, errs.Invalid("resumes_at", "must be in the future")
-		}
-		pc.ResumesAt = &ts
-	}
-
-	sub, err := s.store.SetPauseCollection(ctx, tenantID, id, pc, s.resumeAudit())
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if s.audit != nil {
-		meta := map[string]any{
-			"action":       domain.SubAuditCollectionPaused,
-			"customer_id":  sub.CustomerID,
-			"behavior":     string(input.Behavior),
-			"triggered_by": "operator",
-		}
-		if sub.PauseCollection != nil && sub.PauseCollection.ResumesAt != nil {
-			meta["resumes_at"] = sub.PauseCollection.ResumesAt.UTC()
-		}
-		_ = s.audit.Log(ctx, tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, meta)
-	}
-
-	return sub, nil
-}
-
-// PauseCollectionForDunning is dunning's pause final action for the unpaid
-// invoice invoiceID. applied reports whether collection is paused when it
-// returns: true when this call paused it, and when a pause was already in
-// force (the operator's, which it leaves as it is, this run's earlier
-// attempt, or another invoice's dunning pause). It is false when the invoice
-// was paid before the pause could land; nothing is paused then.
-//
-// The "Collection paused" audit row and the subscription.collection_paused
-// event (triggered_by dunning) are written in the pause's transaction, and
-// only when this call paused collection. A re-attempted exhaustion that
-// finds the pause in force writes neither again. One that finds no pause,
-// because the operator resumed collection after the first attempt, pauses
-// again and writes both again.
-//
-// The pause lifts when invoiceID is paid (ADR-036 amendment 2026-10-22,
-// PostgresStore.ReleaseDunningPauseTx). Dunning never resumes collection
-// itself.
-func (s *Service) PauseCollectionForDunning(ctx context.Context, tenantID, id, invoiceID string) (bool, error) {
-	// The ended period's invoice follows the pause state at its end, as
-	// for an operator's pause. Unlike the operator's, this close waits for
-	// the invoice grace: inside it nothing is paused, the answer is
-	// *InsideInvoiceGraceError, and dunning pauses when the grace ends
-	// (ADR-120 amendment 2026-10-22).
-	if _, err := s.closeEndedPeriodFirstWithin(ctx, tenantID, id, s.invoiceGrace); err != nil {
-		return false, err
-	}
-	var auditTx func(tx *sql.Tx, sub domain.Subscription) error
-	if s.audit != nil {
-		auditTx = func(tx *sql.Tx, sub domain.Subscription) error {
-			if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionUpdate,
-				ResourceType:  "subscription",
-				ResourceID:    sub.ID,
-				ResourceLabel: sub.Code,
-				Metadata: map[string]any{
-					"action":       domain.SubAuditCollectionPaused,
-					"customer_id":  sub.CustomerID,
-					"behavior":     string(domain.PauseCollectionKeepAsDraft),
-					"triggered_by": "dunning",
-					"invoice_id":   invoiceID,
-				},
-			}); err != nil {
-				return fmt.Errorf("audit emission: %w", err)
-			}
-			return nil
-		}
-	}
-	_, outcome, err := s.store.SetDunningPause(ctx, tenantID, id, invoiceID, auditTx, s.resumeAudit())
-	if err != nil {
-		return false, err
-	}
-	return outcome != DunningPauseInvoiceSettled, nil
-}
-
-// ResumeCollection clears any active collection-pause. The store queues
-// subscription.collection_resumed (triggered_by operator) in the resume's
-// transaction, and this method writes the audit row. Idempotent: a row
-// without an active pause returns unchanged, with resumed false, and nothing
-// is queued or audited. A pause that had already lifted (a payment released
-// it, or its date came) is resumed as the scheduled resumer would resume it:
-// the store queues the event with that trigger, and resumed is false too.
-//
-// Its one caller is the operator (handler). The scheduled resumers write
-// their own row (triggered_by "schedule", or "payment" for a dunning pause
-// a payment released) and do not call this method.
-func (s *Service) ResumeCollection(ctx context.Context, tenantID, id string) (domain.Subscription, bool, error) {
-	// A period that ended while paused keeps a draft invoice; the resume
-	// applies from the period that is running.
-	if _, err := s.CloseEndedPeriodFirst(ctx, tenantID, id); err != nil {
-		return domain.Subscription{}, false, err
-	}
-	sub, err := s.store.ClearPauseCollection(ctx, tenantID, id, s.resumeAudit())
-	if errors.Is(err, ErrNotPaused) || errors.Is(err, ErrPauseLifted) {
-		// Idempotent for the operator: nothing was paused, so nothing is
-		// queued or audited for the operator. A lifted pause's resume was
-		// queued by the store, with its own trigger.
-		sub, err = s.store.Get(ctx, tenantID, id)
-		return sub, false, err
-	}
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	if s.audit != nil {
-		_ = s.audit.Log(ctx, tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, map[string]any{
-			"action":       domain.SubAuditCollectionResumed,
-			"customer_id":  sub.CustomerID,
-			"triggered_by": "operator",
-		})
-	}
-	return sub, true, nil
-}
-
-// ProcessExpiredPauseCollections scans subs whose
-// pause_collection_resumes_at has elapsed and resumes each
-// (resumeListedPause).
-func (s *Service) ProcessExpiredPauseCollections(ctx context.Context, batch int) (int, []error) {
-	if batch <= 0 {
-		batch = 100
-	}
-	now := s.clock.Now(ctx)
-	expired, err := s.store.ListExpiredPauseCollections(ctx, now, batch)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list expired pause collections: %w", err)}
-	}
-	return s.resumeListedPauses(ctx, expired)
-}
-
-// resumeListedPause resumes one lifted pause a resumer listed, and reports
-// whether it did. The clear is a compare-and-set on the pause as listed (Store.ResumeLiftedPause):
-// the "Collection resumed" row and subscription.collection_resumed commit
-// with it, triggered_by "schedule" for an operator's timed pause or
-// "payment" for a dunning pause, resumed_at the CONTRACTED resumes_at, not
-// when the scan ran. When another writer got to the row after the list (a sibling
-// leader, the operator, a new pause), the clear misses and the row is
-// skipped: that writer announced what it did.
-func (s *Service) resumeListedPause(ctx context.Context, sub domain.Subscription) (bool, error) {
-	_, err := s.store.ResumeLiftedPause(ctx, sub.TenantID, sub, s.resumeAudit())
-	if errors.Is(err, ErrNotPaused) {
-		slog.InfoContext(ctx, "pause collection changed since the list — skipping resume announcement", "subscription_id", sub.ID)
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("resume pause %s: %w", sub.ID, err)
-	}
-	return true, nil
-}
-
-// resumeListedPauses resumes the pauses of one page of the list
-// ProcessExpiredPauseCollections reads.
-func (s *Service) resumeListedPauses(ctx context.Context, listed []domain.Subscription) (int, []error) {
-	var (
-		processed int
-		batchErrs []error
-	)
-	for _, sub := range listed {
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this subscription's work; the tick binds none
-		ok, err := s.resumeListedPause(ctx, sub)
-		if err != nil {
-			batchErrs = append(batchErrs, err)
-			continue
-		}
-		if ok {
-			processed++
-		}
-	}
-	return processed, batchErrs
-}
-
-// resumeAudit writes the "Collection resumed" audit row of a lifted pause
-// in the store's clearing transaction. Nil without an audit logger.
-func (s *Service) resumeAudit() ResumeAudit {
-	if s.audit == nil {
-		return nil
-	}
-	return func(ctx context.Context, tx *sql.Tx, cleared domain.Subscription, r PauseResume) error {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "subscription",
-			ResourceID:    cleared.ID,
-			ResourceLabel: cleared.Code,
-			Metadata:      r.auditMetadata(cleared),
-		}); err != nil {
-			return fmt.Errorf("audit emission: %w", err)
-		}
-		return nil
-	}
 }
 
 // ItemThresholdInput is one configured per-item usage cap on a subscription.

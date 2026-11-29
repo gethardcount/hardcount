@@ -21,7 +21,6 @@ export interface SubscriptionPeriodInput {
   cancel_at_period_end?: boolean
   cancel_effective_at?: string
   canceled_at?: string
-  pause_collection?: { resumes_at?: string } | null
 }
 
 export interface PeriodDateFormat {

@@ -129,7 +129,7 @@ func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 // created already-finalized (cycle close, subscription create, cancel-final,
 // threshold), or returns ok=false for a draft.
 //
-// Drafts (tax-pending / pause-collection) are skipped: they finalize later,
+// Drafts (tax pending) are skipped: they finalize later,
 // and invoice.Service.finalizeHook writes the row on that finalize's
 // transaction (the operator's Finalize, or the tax retry's in-transaction
 // finalize) — auditing here too would double-count. LogInTx derives tenant_id
@@ -227,7 +227,7 @@ type InvoiceEmailer interface {
 //
 // Why this exists: a card DECLINE already starts dunning inline
 // (ChargeInvoice → StartDunning), so the declined-card customer is
-// escalated toward a terminal (pause/cancel/uncollectible). But an
+// escalated toward a terminal (cancel/uncollectible). But an
 // invoice with NO resolvable payment method is only flagged
 // auto_charge_pending + emailed once, then visited by RetryPendingCharges
 // every tick with nothing to charge — with no escalation it would sit unpaid
@@ -255,7 +255,7 @@ type DunningStarter interface {
 // resolved dunning before this). Without it, a paid invoice keeps an active
 // dunning run: a stale red badge, and — worse — on the run's next due tick
 // dunning.processRun could fire a dunning email or a TERMINAL action
-// (pause-collection / subscription-cancel) on a fully-paid invoice. The resolve
+// (subscription-cancel) on a fully-paid invoice. The resolve
 // is idempotent (no active run → no-op via GetActiveRunByInvoice) so it's safe to
 // call on every settle, and it is best-effort post-commit — a failure logs and
 // never fails the settle; the dunning.processRun paid-pre-check is the durable
@@ -798,8 +798,8 @@ func (e *Engine) SetDunningResolver(d DunningResolver) {
 //
 // The other closers do not wait. An operator acting on one subscription
 // (immediate cancel, retry-billing, the pre-close of every other
-// subscription write) closes the ended period now. Dunning's final pause
-// and cancel do wait: they close through BillDue with the same grace
+// subscription write) closes the ended period now. Dunning's final cancel
+// does wait: it closes through BillDue with the same grace
 // (subscription.Service.SetInvoiceGrace, ADR-120 amendment 2026-10-22). Unset (0) closes as soon as the period is due.
 func (e *Engine) SetInvoiceGrace(d time.Duration) {
 	e.invoiceGrace = d
@@ -2283,9 +2283,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// base for the just-elapsed period. commitPeriodClose then fires the
 	// scheduled cancel in the same tx as this invoice (ADR-115).
 	// (audit finding flagged during the 2026-05-18 cancel-flow walk
-	// through; same bug class would re-appear if hard-pause is ever
-	// re-added — paused subs at pause-activation should likewise
-	// skip the next-period in_advance base line.)
+	// through.)
 	terminalCycleClose := shouldFireScheduledCancel(sub, periodEnd, now)
 
 	// Threshold-fired invoice for THIS cycle: when fireThreshold ran
@@ -2436,9 +2434,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	//   - IssuedAt / CreatedAt / DueAt stamped at the cycle close, so a
 	//     close that bills several ended periods gives each invoice its
 	//     own period-correct timestamp.
-	//   - The pause is read at the cycle close: the period ending May 1
-	//     stays a draft when the pause resumes May 5, even when the
-	//     close runs May 20.
 	//   - Cancel-at-period-end / scheduled-change applications stamp
 	//     their `canceled_at` / `applied_at` at the cycle boundary.
 	//   - Tax calculation date matches the cycle, so the tax rate
@@ -2453,12 +2448,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, fmt.Errorf("bill a period of subscription %s: it has no next_billing_at", sub.ID)
 	}
 	now := *sub.NextBillingAt
-
-	// The pause is cleared by the scheduled resumer, not here
-	// (Scheduler.pauseResumer). It runs after the billing run and never
-	// clears a pause while a period ending before resumes_at is still
-	// unclosed, so the row still holds the pause this close must read; the
-	// finalization gate below reads it as of `now`, the period's end.
 
 	// Apply any scheduled plan changes due at this cycle boundary before
 	// reading plans (see applyDueScheduledPlanChanges).
@@ -2585,14 +2574,10 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	totalWithTax := taxApp.SubtotalCents - taxApp.DiscountCents + taxApp.TaxAmountCents
 	dueAt := domain.AddDaysIn(now, netDays, billingLoc)
 
-	// Single source of truth for the draft/finalized decision —
-	// shared across all four invoice-emitting paths (cycle close,
-	// BillOnCreate, the cancel's final invoice that priceFinalOnCancel
-	// prices).
-	// Encodes: tax pending → draft; collection paused at the period's
-	// end → draft; otherwise finalized. See
-	// domain.InvoiceFinalizationStatus.
-	invStatus := domain.InvoiceFinalizationStatus(taxApp.TaxStatus, sub.PauseCollection, now)
+	// Tax pending → draft; otherwise finalized
+	// (domain.InvoiceFinalizationStatus, shared by every engine invoice
+	// writer).
+	invStatus := domain.InvoiceFinalizationStatus(taxApp.TaxStatus)
 
 	// ADR-031: when ANY plan on the sub is in_advance, the cycle
 	// invoice's header period shifts to the UPCOMING period. The base
@@ -2693,8 +2678,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// card (or email for one). The finalize write already queued the invoice,
 	// so this is a nudge to the one collector; a crash here leaves it for the
 	// next sweep. Anchored at the period instant so the credits live at the
-	// boundary are the ones that apply. A draft (tax pending, collection
-	// paused) is skipped by CollectInvoice and collected when it finalizes.
+	// boundary are the ones that apply. A draft (tax pending) is skipped by
+	// CollectInvoice and collected when it finalizes.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
 
 	slog.Info("invoice generated",
@@ -2727,9 +2712,8 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 // Returns ok=false (nil error) for the no-op cases (no in_advance items / zero
 // subtotal). A unique violation is an error: it poisons the caller's tx.
 //
-// startAt is the instant the billed period began for this subscription: the
-// request's now on create. The pause is read as it stood then.
-func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, startAt time.Time) (domain.Invoice, bool, error) {
+// The invoice is issued at sub's started_at: the instant the create ran.
+func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (domain.Invoice, bool, error) {
 	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.BillOnCreateTx",
 		trace.WithAttributes(
 			attribute.String("subscription_id", sub.ID),
@@ -2738,7 +2722,7 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 	)
 	defer span.End()
 
-	inv, lineItems, ok, err := e.buildOnCreateInvoice(ctx, sub, startAt)
+	inv, lineItems, ok, err := e.buildOnCreateInvoice(ctx, sub)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
@@ -2781,22 +2765,22 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 // caller persists (BillOnCreate via the store's own tx, BillOnCreateTx on a
 // coordinator tx) and finalizes. Returns ok=false (nil error) for the no-op
 // cases: inactive sub, no in_advance items, or zero subtotal. The returned
-// invoice has no InvoiceNumber and carries IssuedAt == CreatedAt == startAt,
-// the instant the billed period began (see BillOnCreateTx); the pause is read
-// as it stood then, and DueAt counts the net terms from it.
-func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscription, startAt time.Time) (domain.Invoice, []domain.InvoiceLineItem, bool, error) {
+// invoice has no InvoiceNumber and carries IssuedAt == CreatedAt == sub's
+// started_at (see BillOnCreateTx), and DueAt counts the net terms from it.
+func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscription) (domain.Invoice, []domain.InvoiceLineItem, bool, error) {
 	if sub.Status != domain.SubscriptionActive {
 		return domain.Invoice{}, nil, false, nil
 	}
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return domain.Invoice{}, nil, false, fmt.Errorf("subscription has no billing period set")
 	}
+	if sub.StartedAt == nil {
+		return domain.Invoice{}, nil, false, fmt.Errorf("subscription has no started_at")
+	}
 
-	// The invoice is issued when its period began. The caller passes that
-	// instant: effective-now for create. Reading the clock
-	// here would date a day-1 invoice billed late after the cycle invoices it
-	// precedes (B12, P-3).
-	now := startAt
+	// The invoice is issued when the subscription started: the create's
+	// instant, which its row records.
+	now := *sub.StartedAt
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
 
@@ -2883,11 +2867,9 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 		CustomerID:      sub.CustomerID,
 		SubscriptionID:  sub.ID,
 		BillingTimezone: billingLoc.String(),
-		// Tax-deferred + pause-collection gate (matches billOnePeriod).
-		// Pre-fix this path hardcoded Finalized regardless of tax;
-		// invoices with tax_status=pending finalized with
-		// TaxAmountCents=0, lying about authoritative amounts.
-		Status:        domain.InvoiceFinalizationStatus(taxApp.TaxStatus, sub.PauseCollection, startAt),
+		// Tax pending → draft, as for every engine invoice
+		// (domain.InvoiceFinalizationStatus).
+		Status:        domain.InvoiceFinalizationStatus(taxApp.TaxStatus),
 		PaymentStatus: domain.PaymentPending,
 		Currency:      invoiceCurrency,
 		SubtotalCents: taxApp.SubtotalCents,
@@ -3043,8 +3025,7 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 //     comes after this read waits for the commit, and the window it covered
 //     is forgiven (ADR-066 amendment 2026-10-23).
 //  2. The final invoice: the tenant's invoice number row, the insert, the
-//     finalize audit row and the usage-below-zero row. Its status follows
-//     the collection pause of locked, not of the row the plan read.
+//     finalize audit row and the usage-below-zero row.
 //
 // This is the period close's order (commitPeriodClose): the subscription row,
 // the threshold invoice, then the number row. The cancel takes no credit-note
@@ -3401,9 +3382,8 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 // writeFinalOnCancel writes on tx, the cancel's transaction, what
 // priceFinalOnCancel priced: the invoice with its number, finalize audit row
 // and usage-below-zero row, or, for a zero subtotal, only that row. sub is the
-// row the cancel's compare-and-set locked; the invoice takes its collection
-// pause from it. It leaves the tax commit and collection to the caller's
-// post-commit FinalizeOnCreateInvoice.
+// row the cancel's compare-and-set locked. It leaves the tax commit and
+// collection to the caller's post-commit FinalizeOnCreateInvoice.
 func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, p finalOnCancel) (domain.Invoice, error) {
 	// Usage below zero billed 0 (#1193). Its row rides tx, the transaction
 	// that makes this decision final.
@@ -3436,13 +3416,9 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		SubscriptionID:  sub.ID,
 		BillingTimezone: p.billingLoc.String(),
 		InvoiceNumber:   invoiceNumber,
-		// Tax-deferred + pause-collection gate (matches billOnePeriod).
-		// Pre-fix this path hardcoded Finalized regardless of tax;
-		// invoices with tax_status=pending finalized with
-		// TaxAmountCents=0, lying about authoritative amounts. The pause
-		// is the locked row's: one set while the cancel was priced holds
-		// this invoice too.
-		Status:        domain.InvoiceFinalizationStatus(taxApp.TaxStatus, sub.PauseCollection, p.canceledAt),
+		// Tax pending → draft, as for every engine invoice
+		// (domain.InvoiceFinalizationStatus).
+		Status:        domain.InvoiceFinalizationStatus(taxApp.TaxStatus),
 		PaymentStatus: domain.PaymentPending,
 		Currency:      p.invoiceCurrency,
 		SubtotalCents: taxApp.SubtotalCents,
@@ -3684,8 +3660,7 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	if !hold.Held() {
 		// Refused: another charge attempt has not finished, the customer is
-		// paying on the hosted page, collection is paused, or nothing is left
-		// to charge. chargeNotMadeFor asks the store which.
+		// paying on the hosted page, or nothing is left to charge. chargeNotMadeFor asks the store which.
 		if nerr := e.chargeNotMadeFor(ctx, inv, "another charge of it was running just then, and has since stopped", errChargeClaimRefused); nerr != nil {
 			errs = append(errs, nerr)
 		}
@@ -3829,7 +3804,7 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 		// Owed, credits already applied, and genuinely no card: start
 		// no-payment dunning so the invoice reaches a terminal
-		// (pause/cancel/write-off) instead of waiting forever. This is
+		// (cancel/write-off) instead of waiting forever. This is
 		// the one place it starts, the no-card twin of the charger
 		// starting dunning on a decline. Being here is what makes it
 		// correct: the credit step above succeeded and still left money
@@ -3981,9 +3956,9 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 	}
 	// pending is the classic retry shape. The second admitted shape
 	// is a draft whose calculation SUCCEEDED at build time but has since
-	// expired at the provider (a Stripe Tax calculation lasts 90 days) — a
-	// paused-collection sub's cycle invoice is the way a draft sits that
-	// long. Finalize refuses
+	// expired at the provider (a Stripe Tax calculation lasts 90 days), such
+	// as a draft an earlier release made while collection was paused on its
+	// subscription. Finalize refuses
 	// those with "retry tax to refresh, then finalize" (the expiry
 	// pre-check), so the refresh it names must be performable; recomputing
 	// a DRAFT's tax is always safe, its totals are not yet issued.

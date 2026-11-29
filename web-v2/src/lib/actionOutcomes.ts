@@ -56,28 +56,9 @@ export function collectOutcome(inv: {
   }
 }
 
-// writeOffOutcome: marking an invoice uncollectible and pausing its
-// subscription are two requests. The write-off has already happened when the
-// pause runs, so a failed pause must not be reported as either "failed" (the
-// write-off stands) or "collection paused" (it is not) — one warning says both.
-export function writeOffOutcome(
-  invoiceNumber: string,
-  pause: 'not_requested' | 'paused' | 'failed',
-): Outcome & { openSubscription: boolean } {
-  const n = invoiceNumber
-  switch (pause) {
-    case 'failed':
-      return {
-        tone: 'warning',
-        title: 'Collection not paused',
-        description: `${n} was written off, but the subscription is still billing. Pause it from the subscription page.`,
-        openSubscription: true,
-      }
-    case 'paused':
-      return { tone: 'success', title: `${n} marked uncollectible, collection paused`, openSubscription: false }
-    default:
-      return { tone: 'success', title: `${n} marked uncollectible`, openSubscription: false }
-  }
+// writeOffOutcome is the message after an invoice is marked uncollectible.
+export function writeOffOutcome(invoiceNumber: string): Outcome {
+  return { tone: 'success', title: `${invoiceNumber} marked uncollectible` }
 }
 
 // invoicePageOutcome is the message after an action on the invoice page. An

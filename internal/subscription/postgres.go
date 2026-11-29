@@ -117,7 +117,6 @@ func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id strin
 const subCols = `id, tenant_id, code, display_name, customer_id, status, billing_time,
 	started_at, canceled_at,
 	COALESCE(cancel_at_period_end, false),
-	pause_collection_behavior, pause_collection_resumes_at, pause_collection_invoice_id,
 	billing_threshold_amount_gte,
 	current_billing_period_start, current_billing_period_end, next_billing_at,
 	COALESCE(billing_anchor_day, 0),
@@ -297,39 +296,6 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.Su
 		return domain.Subscription{}, err
 	}
 	return sub, nil
-}
-
-// PauseCollections returns the collection-pause state of the given
-// subscriptions in one read, keyed by id; a subscription with no pause set
-// maps to nil and an id with no row is absent. The pause is composed by
-// scanSubRow, the same path Get takes, so both reads agree on it. Backs the
-// invoice list's attention banners (issue #1142), which need the pause of
-// many rows at once and none of the children Get hydrates.
-func (s *PostgresStore) PauseCollections(ctx context.Context, tenantID string, ids []string) (map[string]*domain.PauseCollection, error) {
-	out := make(map[string]*domain.PauseCollection, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx,
-		`SELECT `+subCols+` FROM subscriptions WHERE id = ANY($1::text[])`, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return nil, err
-		}
-		out[sub.ID] = sub.PauseCollection
-	}
-	return out, rows.Err()
 }
 
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error) {
@@ -523,13 +489,6 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 // they made the API and the dashboard show a scheduled cancel (with Undo) or
 // a coming plan change on a canceled subscription. A column added later that
 // only a live subscription uses is cleared here too.
-//
-// The collection pause is not live-only, so it stays. It holds the
-// subscription's unpaid invoices after the cancel: the auto-charge sweep
-// (domain.NotPausedForCollectionSQL) and the tax retry's auto-finalize read it, and a
-// cancel's own keep_as_draft final invoice is one of them. Clearing it would
-// let Hardcount charge invoices the operator, or dunning's pause, held back.
-// Resume collection releases them.
 //
 // The pending plan lives on subscription_items, so it takes a second UPDATE.
 func retireLiveOnlyStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
@@ -740,411 +699,6 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 	return s.db.WithTenantTx(ctx, tenantID, fn)
 }
 
-// SetPauseCollection writes the operator's (behavior, resumes_at) onto the
-// row and clears pause_collection_invoice_id: an operator who re-pauses a
-// subscription dunning paused takes the pause over, and a payment no longer
-// lifts it. It queues subscription.collection_paused (triggered_by
-// operator) in the same transaction. A lifted pause still on the row is
-// resumed first, with its own trigger (clearLiftedPauseTx; onResume writes
-// its audit row). Rejects a
-// canceled row since collection-pause on a terminated sub has no meaning —
-// the engine wouldn't observe the row anyway, but failing loudly here keeps
-// the API honest. Active is allowed; there is no paused status.
-func (s *PostgresStore) SetPauseCollection(ctx context.Context, tenantID, id string, pc domain.PauseCollection, onResume ResumeAudit) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	locked, err := lockSubForPauseTx(ctx, tx, id)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if locked.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf("Collection can't be paused on a %s subscription.", locked.Status))
-	}
-	now := clock.Now(ctx)
-	if err := s.resumeIfLiftedTx(ctx, tx, locked, now, onResume); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pause_collection_behavior = $1,
-		    pause_collection_resumes_at = $2,
-		    pause_collection_invoice_id = NULL,
-		    updated_at = $3
-		WHERE id = $4
-		RETURNING `+subCols,
-		string(pc.Behavior), postgres.NullableTime(pc.ResumesAt), now, id,
-	), &sub)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := hydrateSubChildrenTx(ctx, tx, &sub); err != nil {
-		return domain.Subscription{}, err
-	}
-	// The row's pause_collection holds the behavior and resumes_at.
-	// Dunning's pause queues the same event from SetDunningPause, with
-	// triggered_by dunning.
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCollectionPaused, sub, map[string]any{
-		"triggered_by": "operator",
-	}); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// lockSubForPauseTx reads the subscription row FOR NO KEY UPDATE, the lock
-// every writer of the pause takes first (lockSubscriptionRow's order).
-func lockSubForPauseTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `SELECT `+subCols+` FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, id), &sub)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Subscription{}, fmt.Errorf("lock subscription for the pause: %w", err)
-	}
-	return sub, nil
-}
-
-// resumeIfLiftedTx resumes locked's pause when it has lifted at now: a
-// writer about to replace or clear it announces its resume first. The row
-// is locked, so the clear cannot miss.
-func (s *PostgresStore) resumeIfLiftedTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription, now time.Time, onResume ResumeAudit) error {
-	if locked.PauseCollection == nil || locked.PauseCollection.InForceAt(now) {
-		return nil
-	}
-	_, ok, err := s.clearLiftedPauseTx(ctx, tx, locked, onResume)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("resume the lifted pause on %s: the locked row changed", locked.ID)
-	}
-	return nil
-}
-
-// clearLiftedPauseTx clears the lifted pause listed holds, and in the same
-// transaction runs onResume (its "Collection resumed" audit row) and
-// queues subscription.collection_resumed, with the trigger and instant of
-// liftedPauseResume. It is the one writer that removes a lifted pause.
-//
-// The clear is a compare-and-set on the pause listed: the row must still
-// hold a lifted pause with the same resumes_at and the same setter
-// (pause_collection_invoice_id set or not). Every writer that replaces a
-// pause writes a new resumes_at (none, or a future one) or clears it, and a
-// payment stamps resumes_at only on a dunning pause with none. So the pair
-// changes whenever the pause does, except when a payment lifts a new
-// dunning pause at the very instant an operator's timed pause reached its
-// date: the setter tells them apart, and with it the trigger. Two dunning
-// pauses lifted at the same instant are not told apart, and need not be:
-// the resume is the same (payment, at that instant). The invoice id is not
-// part of the key for that reason.
-//
-// ok is false when the CAS misses: the pause changed since it was listed,
-// and nothing is written or announced.
-func (s *PostgresStore) clearLiftedPauseTx(ctx context.Context, tx *sql.Tx, listed domain.Subscription, onResume ResumeAudit) (domain.Subscription, bool, error) {
-	pc := listed.PauseCollection
-	if pc == nil || pc.ResumesAt == nil {
-		return domain.Subscription{}, false, nil
-	}
-	r := liftedPauseResume(*pc)
-	now := clock.Now(ctx)
-	var cleared domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pause_collection_behavior = NULL,
-		    pause_collection_resumes_at = NULL,
-		    pause_collection_invoice_id = NULL,
-		    updated_at = $1
-		WHERE id = $2
-		  AND pause_collection_behavior IS NOT NULL
-		  AND pause_collection_resumes_at = $3
-		  AND pause_collection_resumes_at <= $1
-		  AND (pause_collection_invoice_id IS NOT NULL) = $4
-		RETURNING `+subCols,
-		now, listed.ID, *pc.ResumesAt, pc.SetBy == domain.PauseSetByDunning,
-	), &cleared)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, false, nil
-	}
-	if err != nil {
-		return domain.Subscription{}, false, fmt.Errorf("clear the lifted pause: %w", err)
-	}
-	if err := hydrateSubChildrenTx(ctx, tx, &cleared); err != nil {
-		return domain.Subscription{}, false, err
-	}
-	if onResume != nil {
-		if err := onResume(ctx, tx, cleared, r); err != nil {
-			return domain.Subscription{}, false, err
-		}
-	}
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCollectionResumed, cleared, r.eventExtras()); err != nil {
-		return domain.Subscription{}, false, err
-	}
-	return cleared, true, nil
-}
-
-// SetDunningPause is dunning's pause final action for the unpaid invoice
-// invoiceID: keep_as_draft with no resumes_at, recording invoiceID as the
-// invoice whose payment lifts it (ReleaseDunningPauseTx).
-//
-// It locks the subscription row, then the invoice, the order every writer
-// of both takes (lockSubscriptionRow), and pauses only while that invoice
-// is still owed (finalized or uncollectible). A payment that commits
-// between dunning's paid re-check and this write is seen here, and nothing
-// is paused (DunningPauseInvoiceSettled): a pause written after the payment
-// would have nothing left to lift it.
-//
-// It never overrides a pause in force (DunningPauseAlreadyHeld). An
-// operator's pause, timed or not, keeps its resumes_at and stays the
-// operator's; a dunning pause already set, by this run's earlier attempt or
-// by another invoice's dunning, keeps its invoice. A pause whose resumes_at
-// has passed but which the resumer has not cleared yet is not in force: it
-// is resumed first, with its own trigger and onResume's audit row, as the
-// resumer would have (clearLiftedPauseTx), and then replaced.
-// errs.InvalidState covers a canceled subscription.
-//
-// When it pauses, it runs inTx (the service's "Collection paused" audit
-// row) and queues subscription.collection_paused (triggered_by dunning), all
-// in the same transaction.
-func (s *PostgresStore) SetDunningPause(ctx context.Context, tenantID, subID, invoiceID string, inTx func(tx *sql.Tx, sub domain.Subscription) error, onResume ResumeAudit) (domain.Subscription, DunningPauseOutcome, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	defer postgres.Rollback(tx)
-
-	locked, err := lockSubForPauseTx(ctx, tx, subID)
-	if err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	if locked.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, 0, errs.InvalidState(fmt.Sprintf("Collection can't be paused on a %s subscription.", locked.Status))
-	}
-
-	var invStatus string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, invoiceID).Scan(&invStatus)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, 0, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Subscription{}, 0, fmt.Errorf("lock invoice for the dunning pause: %w", err)
-	}
-	if invStatus != string(domain.InvoiceFinalized) && invStatus != string(domain.InvoiceUncollectible) {
-		return domain.Subscription{}, DunningPauseInvoiceSettled, nil
-	}
-
-	now := clock.Now(ctx)
-	if locked.PauseCollection.InForceAt(now) {
-		return domain.Subscription{}, DunningPauseAlreadyHeld, nil
-	}
-	if err := s.resumeIfLiftedTx(ctx, tx, locked, now, onResume); err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pause_collection_behavior = $1,
-		    pause_collection_resumes_at = NULL,
-		    pause_collection_invoice_id = $2,
-		    updated_at = $3
-		WHERE id = $4 AND pause_collection_behavior IS NULL
-		RETURNING `+subCols,
-		string(domain.PauseCollectionKeepAsDraft), invoiceID, now, subID,
-	), &sub)
-	if err != nil {
-		// The row is locked and holds no pause: a miss is a bug, not a race.
-		return domain.Subscription{}, 0, fmt.Errorf("write the dunning pause: %w", err)
-	}
-	if err := hydrateSubChildrenTx(ctx, tx, &sub); err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	// The audit row and the event are written with the pause, so they exist
-	// exactly when the pause commits. A re-attempted exhaustion finds the
-	// pause in force above and writes nothing, so a post-commit write that
-	// failed or a crash dropped would never come.
-	if inTx != nil {
-		if err := inTx(tx, sub); err != nil {
-			return domain.Subscription{}, 0, err
-		}
-	}
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCollectionPaused, sub, map[string]any{
-		"triggered_by": "dunning",
-	}); err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	return sub, DunningPauseWritten, nil
-}
-
-// LockDunningPauseTx is the first statement of a transaction that may mark
-// invoiceID paid (the invoice store's paid entry points, through
-// invoice.DunningPauseReleaser). When a dunning pause on the invoice's
-// subscription waits for this invoice's payment, it locks the subscription
-// row before the caller locks the invoice, so the release keeps the order
-// every writer of both takes (lockSubscriptionRow): SetDunningPause, which
-// holds the subscription and then locks the invoice, is waited for, not
-// deadlocked with. Any other subscription is not locked, so a payment
-// waits behind nothing it did not wait behind before.
-//
-// A pause dunning sets after this read usually cannot need the lock:
-// SetDunningPause locks the subscription, then waits for the invoice lock
-// this transaction takes next, and then finds the invoice paid. Not when
-// SetDunningPause already holds the invoice at this read and commits after
-// it: this transaction then waits for the invoice, holds it when the pause
-// commits, and its ReleaseDunningPauseTx waits for the subscription row
-// lock. A transaction holding the subscription that then waits for this
-// invoice's row lock deadlocks with it (40P01: one side fails; ADR-136 lists
-// who runs it again). The period closers' watermark read takes FOR KEY
-// SHARE, which does not wait for a payment, for this reason.
-func (s *PostgresStore) LockDunningPauseTx(ctx context.Context, tx *sql.Tx, invoiceID string) error {
-	var one int
-	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM subscriptions
-		WHERE id = (SELECT subscription_id FROM invoices WHERE id = $1)
-		  AND pause_collection_invoice_id = $1
-		  AND pause_collection_resumes_at IS NULL
-		FOR NO KEY UPDATE`, invoiceID).Scan(&one)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("lock subscription for the dunning-pause release: %w", err)
-	}
-	return nil
-}
-
-// ReleaseDunningPauseTx runs in the transaction that marks paidInvoiceID
-// paid (the invoice store's markPaidLockedTx, through
-// invoice.DunningPauseReleaser), after LockDunningPauseTx. When dunning
-// paused the subscription's collection for this invoice, it stamps
-// pause_collection_resumes_at = at, the time the payment is recorded. From
-// that instant every reader treats the pause as lifted
-// (PauseCollection.InForceAt), and the scheduled resumer clears it, writes
-// the "Collection resumed" row and sends subscription.collection_resumed,
-// after any period that ended under the pause has closed as a draft.
-//
-// Only the payment of the invoice whose dunning set the pause lifts it
-// (Sagar's A3 decision, 2026-10-21); another invoice still owed does not
-// hold it. An operator's pause (no invoice), a pause already timed, and a
-// canceled subscription are left alone.
-func (s *PostgresStore) ReleaseDunningPauseTx(ctx context.Context, tx *sql.Tx, subID, paidInvoiceID string, at time.Time) error {
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE subscriptions SET pause_collection_resumes_at = $1, updated_at = $1
-		WHERE id = $2
-		  AND pause_collection_invoice_id = $3
-		  AND pause_collection_resumes_at IS NULL
-		  AND status <> 'canceled'`, at, subID, paidInvoiceID); err != nil {
-		return fmt.Errorf("release the dunning pause: %w", err)
-	}
-	return nil
-}
-
-// ClearPauseCollection is the operator's resume: it nulls the
-// pause_collection_* columns, including the invoice a dunning pause waits
-// for, and queues subscription.collection_resumed (triggered_by operator) in
-// the same transaction. A row with no pause returns ErrNotPaused; a missing row
-// errs.ErrNotFound. A lifted pause (its resumes_at has passed) is resumed
-// with its own trigger and onResume's audit row (clearLiftedPauseTx), and
-// the call returns ErrPauseLifted after the commit: collection had already
-// resumed, so the operator resumed nothing. Status is not checked: a
-// canceled subscription keeps its pause, which still holds its unpaid
-// invoices, and clearing it is how an operator releases them.
-func (s *PostgresStore) ClearPauseCollection(ctx context.Context, tenantID, id string, onResume ResumeAudit) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	// The row lock serializes two clearers (an operator's double click, or
-	// an operator and the resumer); the second reads the cleared row and
-	// gets ErrNotPaused, so only the winner announces the resume (hazard 5
-	// root fix, 2026-08-30).
-	locked, err := lockSubForPauseTx(ctx, tx, id)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if locked.PauseCollection == nil {
-		return domain.Subscription{}, ErrNotPaused
-	}
-	now := clock.Now(ctx)
-	if !locked.PauseCollection.InForceAt(now) {
-		if err := s.resumeIfLiftedTx(ctx, tx, locked, now, onResume); err != nil {
-			return domain.Subscription{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return domain.Subscription{}, err
-		}
-		return domain.Subscription{}, ErrPauseLifted
-	}
-
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pause_collection_behavior = NULL,
-		    pause_collection_resumes_at = NULL,
-		    pause_collection_invoice_id = NULL,
-		    updated_at = $1
-		WHERE id = $2
-		RETURNING `+subCols,
-		now, id,
-	), &sub)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := hydrateSubChildrenTx(ctx, tx, &sub); err != nil {
-		return domain.Subscription{}, err
-	}
-	// The operator's resume carries no resumed_at: it is the event's own
-	// time. A scheduled or payment resume carries one (clearLiftedPauseTx).
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCollectionResumed, sub, map[string]any{
-		"triggered_by": "operator",
-	}); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ResumeLiftedPause is the scheduled resumers' clear of a lifted pause
-// they listed: clearLiftedPauseTx in its own transaction, with the audit
-// row and subscription.collection_resumed queued in it. It returns
-// ErrNotPaused when the row no longer holds the pause it listed: another
-// writer resumed or replaced it after the list, and announced what it did.
-func (s *PostgresStore) ResumeLiftedPause(ctx context.Context, tenantID string, listed domain.Subscription, onResume ResumeAudit) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	cleared, ok, err := s.clearLiftedPauseTx(ctx, tx, listed, onResume)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if !ok {
-		return domain.Subscription{}, ErrNotPaused
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return cleared, nil
-}
-
 // GetDueBilling takes two instants. now is the run's anchored wall-clock
 // instant, and the billing-failure gate compares against it, so a failing
 // sub's wait (ADR-119) is not stretched. dueBy is now less the invoice grace
@@ -1285,80 +839,6 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 		return nil, err
 	}
 
-	for i := range subs {
-		if err := hydrateSubChildrenTx(ctx, tx, &subs[i]); err != nil {
-			return nil, err
-		}
-	}
-	return subs, nil
-}
-
-// resumeNotWaitingOnCloseSQL keeps a scheduled resume from clearing a pause
-// while the subscription still owes a close at an instant before
-// resumes_at: its due instant (domain.SubscriptionDueInstantSQL, the period
-// end). That close bills the pause as it stood at that instant
-// (PauseCollection.InForceAt), so the row must still carry it. The close
-// runs late when the billing run falls behind or a billing attempt
-// failed; once it has run, the due instant has moved past resumes_at and
-// the next resumer pass clears the pause. Strict < matches InForceAt: an
-// instant equal to resumes_at bills as resumed. The status term mirrors
-// the due scans (GetDueBilling), so a subscription the billing run will
-// never close again (canceled) is not held. A parked billing failure holds
-// the pause until the period is billed.
-func resumeNotWaitingOnCloseSQL(a string) string {
-	due := domain.SubscriptionDueInstantSQL(a)
-	return `NOT (` + a + `.status = 'active' AND ` + due + ` IS NOT NULL AND ` + due + ` < ` + a + `.pause_collection_resumes_at)`
-}
-
-// ListExpiredPauseCollections returns subs whose
-// pause_collection_resumes_at has passed. Used by the scheduler's
-// pause-resume tick (a dedicated scan, independent of cycle billing).
-//
-// Stripe-parity rationale: Stripe resumes collection AT resumes_at
-// rather than at the next cycle close. Before this method existed,
-// the engine's auto-resume gate lived inside billOnePeriod and only
-// fired when a cycle was due — so a sub whose resumes_at had passed
-// but whose next_billing_at was still in the future would stay
-// paused indefinitely. The new scan closes that gap.
-func (s *PostgresStore) ListExpiredPauseCollections(ctx context.Context, before time.Time, limit int) ([]domain.Subscription, error) {
-	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	if limit <= 0 {
-		limit = 50
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
-		WHERE s.livemode = $1
-		  AND s.pause_collection_resumes_at IS NOT NULL
-		  AND s.pause_collection_resumes_at <= $2
-		  AND `+resumeNotWaitingOnCloseSQL("s")+`
-		ORDER BY s.pause_collection_resumes_at ASC LIMIT $3
-		FOR UPDATE OF s SKIP LOCKED
-	`, live, before, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var subs []domain.Subscription
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return nil, err
-		}
-		subs = append(subs, sub)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	for i := range subs {
 		if err := hydrateSubChildrenTx(ctx, tx, &subs[i]); err != nil {
 			return nil, err
@@ -1536,14 +1016,8 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // (LockForItemChangeTx) takes the customer-rules lock next
 // (lockCustomerRulesTx). A writer that references more than one
 // plan takes them after that (lockPlansTx); item rows, billing_intervals and
-// invoices come after. The dunning pause takes the same
-// order: its write (SetDunningPause) and the payment that lifts it
-// (LockDunningPauseTx, before the payment locks the invoice) lock the
-// subscription row first, except when the pause commits after the payment's
-// check (see
-// LockDunningPauseTx). So two of them cannot deadlock, and a change
-// that read the state under this lock (LockForItemChangeTx) has seen every
-// item write that committed before it. A transaction that already holds the
+// invoices come after. So a change that read the state under this lock
+// (LockForItemChangeTx) has seen every item write that committed before it. A transaction that already holds the
 // row (a plan change after LockForItemChangeTx) takes it again without
 // waiting.
 func lockSubscriptionRow(ctx context.Context, tx *sql.Tx, subscriptionID string) error {
@@ -2347,15 +1821,11 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanSubRow scans subCols into sub. Handles fields that need post-processing
-// — currently the nullable (behavior, resumes_at) pair that composes into
-// the *PauseCollection field on the domain struct, plus amount_gte, which
-// composes into BillingThresholds. Per-item
-// thresholds are hydrated separately by hydrateThresholds since they
-// live in an aux table.
+// scanSubRow scans subCols into sub. Handles fields that need post-processing:
+// amount_gte composes into BillingThresholds, and the billing_* columns into
+// BillingFailure. Per-item thresholds are hydrated separately by
+// hydrateThresholds since they live in an aux table.
 func scanSubRow(row rowScanner, sub *domain.Subscription) error {
-	var pauseBehavior, pauseInvoiceID sql.NullString
-	var pauseResumesAt sql.NullTime
 	var thresholdAmountGTE sql.NullInt64
 	var failedFor, failedAt, nextAttemptAt sql.NullTime
 	var failureCount int
@@ -2364,7 +1834,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
 		&sub.Status, &sub.BillingTime, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CancelAtPeriodEnd,
-		&pauseBehavior, &pauseResumesAt, &pauseInvoiceID,
 		&thresholdAmountGTE,
 		&sub.CurrentBillingPeriodStart,
 		&sub.CurrentBillingPeriodEnd, &sub.NextBillingAt,
@@ -2376,20 +1845,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		return err
 	}
 	sub.BillingFailure = composeBillingFailure(*sub, failedFor, failureCount, failedAt, nextAttemptAt, lastError)
-	if pauseBehavior.Valid {
-		pc := &domain.PauseCollection{
-			Behavior: domain.PauseCollectionBehavior(pauseBehavior.String),
-			SetBy:    domain.PauseSetByOperator,
-		}
-		if pauseInvoiceID.Valid {
-			pc.SetBy = domain.PauseSetByDunning
-		}
-		if pauseResumesAt.Valid {
-			t := pauseResumesAt.Time
-			pc.ResumesAt = &t
-		}
-		sub.PauseCollection = pc
-	}
 	// BillingThresholds is partially populated here from the columns on the
 	// row. ItemThresholds is filled in by hydrateThresholds because it lives
 	// in an aux table. The struct is allocated here only when amount_gte is
@@ -2560,17 +2015,6 @@ func buildSubWhere(f ListFilter) (string, []any) {
 		// The shared predicate, so the list, the due scans and the gauge
 		// can never disagree about which subscriptions are failing.
 		clauses = append(clauses, domain.SubscriptionBillingFailingSQL("s"))
-	}
-	if f.Collection == ListCollectionPaused {
-		// Live rows only, the same rule as the dashboard's pause chip: a
-		// canceled row can still carry the pause columns, and nothing is
-		// collected from it for a reason the pause explains. And only a
-		// pause in force now, the engine's rule (PauseCollection.InForceAt):
-		// a timed pause stops holding collection at resumes_at, though the
-		// resumer leaves it on the row while a period that ended before then
-		// is still open.
-		clauses = append(clauses, `(s.pause_collection_behavior IS NOT NULL AND s.status = 'active'
-			AND (s.pause_collection_resumes_at IS NULL OR s.pause_collection_resumes_at > now()))`)
 	}
 	if f.Search != "" {
 		// One placeholder reused across both columns — Postgres

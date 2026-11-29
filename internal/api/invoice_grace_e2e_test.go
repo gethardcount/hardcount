@@ -183,12 +183,12 @@ func TestInvoiceGrace_CatchUpOverHTTP(t *testing.T) {
 }
 
 // Dunning's final actions and the grace (ADR-120 amendment 2026-10-22).
-// Dunning is not the operator acting now: its final pause or cancel, landing
-// inside an ended period's grace, waits for the grace like the billing run,
-// so usage that arrives inside the grace is on the period's invoice. The run
-// is due again when the grace ends, and only then pauses or cancels and
-// escalates. The unpaid invoice is a manual one on the subscription (a
-// threshold or one-off invoice can exhaust its dunning at any time of day).
+// Dunning is not the operator acting now: its final cancel, landing inside an
+// ended period's grace, waits for the grace like the billing run, so usage
+// that arrives inside the grace is on the period's invoice. The run is due
+// again when the grace ends, and only then cancels and escalates. The unpaid
+// invoice is a manual one on the subscription (a threshold or one-off invoice
+// can exhaust its dunning at any time of day).
 
 // graceDunning is a dunning policy on the lag rig and the run under it.
 type graceDunning struct {
@@ -313,31 +313,31 @@ func (d *graceDunning) escalated() {
 	}
 }
 
-// TestInvoiceGrace_DunningPauseWaitsForTheGrace: a dunning run on the
-// subscription exhausts at B+5m under a pause policy that also writes the
+// TestInvoiceGrace_DunningCancelWaitsForTheGrace: a dunning run on the
+// subscription exhausts at B+5m under a cancel policy that also writes the
 // invoice off. April ended 5 minutes ago and is inside its grace, so the
-// pause waits: April stays open, nothing is paused or written off, the run is
-// not escalated and is due again at B+1h. An April event arriving at B+20m is
-// then on April's invoice, which dunning's own close builds at B+1h05m before
-// it pauses.
+// cancel waits: the subscription stays active with April open, nothing is
+// written off, the run is not escalated and is due again at B+1h. An April
+// event arriving at B+20m is then on April's invoice, which dunning's own
+// close builds at B+1h05m before it cancels.
 //
-// Mutation checks: remove the grace guard from closeEndedPeriods → the pause
+// Mutation checks: remove the grace guard from closeEndedPeriods → the cancel
 // is refused unbilled_period and the run is action_failed, due a day later;
-// pass 0 to BillDue from closeEndedPeriods → the pause closes April at B+5m
+// pass 0 to BillDue from closeEndedPeriods → the cancel closes April at B+5m
 // (April usage 100); send the wait down the action_failed path → the run is
 // due a day later.
-func TestInvoiceGrace_DunningPauseWaitsForTheGrace(t *testing.T) {
+func TestInvoiceGrace_DunningCancelWaitsForTheGrace(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	d := r.exhaustedDunning(domain.SubActionPause, domain.InvActionMarkUncollectible, lagB)
+	d := r.exhaustedDunning(domain.SubActionCancel, domain.InvActionMarkUncollectible, lagB)
 
 	d.tick(lagB.Add(5 * time.Minute))
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagP0) || s.PauseCollection != nil || s.BillingFailure != nil {
-		t.Fatalf("at B+5m: period start=%v pause=%+v failure=%+v, want April open, no pause, no failure", s.CurrentBillingPeriodStart, s.PauseCollection, s.BillingFailure)
+	if s := r.sub(); s.Status != domain.SubscriptionActive || !s.CurrentBillingPeriodStart.Equal(lagP0) || s.BillingFailure != nil {
+		t.Fatalf("at B+5m: status=%s period start=%v failure=%+v, want active, April open, no failure", s.Status, s.CurrentBillingPeriodStart, s.BillingFailure)
 	}
 	d.waiting("at B+5m", lagB.Add(e2eGrace))
 	if inv := flowStr(r.invoice(d.invID), "status"); inv != string(domain.InvoiceFinalized) {
-		t.Fatalf("at B+5m the invoice is %s, want finalized: the write-off waits with the pause", inv)
+		t.Fatalf("at B+5m the invoice is %s, want finalized: the write-off waits with the cancel", inv)
 	}
 
 	r.ingestAt(lagB.Add(-10*time.Minute), lagB.Add(20*time.Minute), 40)
@@ -346,8 +346,8 @@ func TestInvoiceGrace_DunningPauseWaitsForTheGrace(t *testing.T) {
 
 	d.tick(lagB.Add(e2eGrace + 5*time.Minute))
 	s := r.sub()
-	if s.PauseCollection == nil || s.PauseCollection.SetBy != domain.PauseSetByDunning {
-		t.Fatalf("after the grace: pause=%+v, want dunning's pause", s.PauseCollection)
+	if s.Status != domain.SubscriptionCanceled {
+		t.Fatalf("after the grace: status=%s, want canceled", s.Status)
 	}
 	if !s.CurrentBillingPeriodStart.Equal(lagB) {
 		t.Fatalf("after the grace: period start=%v, want May", s.CurrentBillingPeriodStart)
@@ -362,35 +362,8 @@ func TestInvoiceGrace_DunningPauseWaitsForTheGrace(t *testing.T) {
 	}
 }
 
-// TestInvoiceGrace_DunningCancelWaitsForTheGrace is the cancel policy's
-// version: the subscription stays active inside the grace and is canceled
-// after it, with April's invoice carrying the usage that arrived inside the
-// grace.
-func TestInvoiceGrace_DunningCancelWaitsForTheGrace(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	d := r.exhaustedDunning(domain.SubActionCancel, domain.InvActionNone, lagB)
-
-	d.tick(lagB.Add(5 * time.Minute))
-	if s := r.sub(); s.Status != domain.SubscriptionActive || !s.CurrentBillingPeriodStart.Equal(lagP0) || s.BillingFailure != nil {
-		t.Fatalf("at B+5m: status=%s period start=%v failure=%+v, want active, April open, no failure", s.Status, s.CurrentBillingPeriodStart, s.BillingFailure)
-	}
-	d.waiting("at B+5m", lagB.Add(e2eGrace))
-
-	r.ingestAt(lagB.Add(-10*time.Minute), lagB.Add(20*time.Minute), 40)
-	d.tick(lagB.Add(e2eGrace + 5*time.Minute))
-	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
-		t.Fatalf("after the grace: status=%s, want canceled", s.Status)
-	}
-	d.escalated()
-	if got := r.cycleInvoice(r.invoices(), lagP0).sum("usage"); got != 140 {
-		r.logInvoices(r.invoices())
-		t.Errorf("April usage = %dc, want 140c: the 40 calls that arrived inside the grace belong on April's invoice", got)
-	}
-}
-
 // TestInvoiceGrace_DunningCatchUpClosesTheOlderPeriodAndWaits: the billing
-// run was down over two period ends. Dunning's pause at Jun 1 00:05 closes
+// run was down over two period ends. Dunning's cancel at Jun 1 00:05 closes
 // April, whose grace passed long ago, and waits for May's: May stays open
 // until Jun 1 01:00, and a May event arriving at 00:20 is on May's invoice.
 //
@@ -400,12 +373,12 @@ func TestInvoiceGrace_DunningCatchUpClosesTheOlderPeriodAndWaits(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.ingest(lagB.AddDate(0, 0, 9), 30)
-	d := r.exhaustedDunning(domain.SubActionPause, domain.InvActionNone, lagP2)
+	d := r.exhaustedDunning(domain.SubActionCancel, domain.InvActionNone, lagP2)
 
 	d.tick(lagP2.Add(5 * time.Minute))
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) || s.PauseCollection != nil || s.BillingFailure != nil {
-		t.Fatalf("at Jun 1 00:05: period start=%v pause=%+v failure=%+v, want April closed, May open, no pause, no failure",
-			s.CurrentBillingPeriodStart, s.PauseCollection, s.BillingFailure)
+	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) || s.Status != domain.SubscriptionActive || s.BillingFailure != nil {
+		t.Fatalf("at Jun 1 00:05: period start=%v status=%s failure=%+v, want April closed, May open, active, no failure",
+			s.CurrentBillingPeriodStart, s.Status, s.BillingFailure)
 	}
 	if got := r.cycleInvoice(r.invoices(), lagP0).sum("usage"); got != 100 {
 		t.Errorf("April usage = %dc, want 100c", got)
@@ -414,8 +387,8 @@ func TestInvoiceGrace_DunningCatchUpClosesTheOlderPeriodAndWaits(t *testing.T) {
 
 	r.ingestAt(lagP2.Add(-10*time.Minute), lagP2.Add(20*time.Minute), 40)
 	d.tick(lagP2.Add(e2eGrace + 5*time.Minute))
-	if s := r.sub(); s.PauseCollection == nil || !s.CurrentBillingPeriodStart.Equal(lagP2) {
-		t.Fatalf("after May's grace: pause=%+v period start=%v, want paused with June running", s.PauseCollection, s.CurrentBillingPeriodStart)
+	if s := r.sub(); s.Status != domain.SubscriptionCanceled || !s.CurrentBillingPeriodStart.Equal(lagP2) {
+		t.Fatalf("after May's grace: status=%s period start=%v, want canceled with June running", s.Status, s.CurrentBillingPeriodStart)
 	}
 	d.escalated()
 	if got := r.cycleInvoice(r.invoices(), lagB).sum("usage"); got != 70 {

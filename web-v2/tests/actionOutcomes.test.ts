@@ -1,8 +1,7 @@
 // Pins which message an operator sees for which real outcome. Each of these
 // was a message that claimed something the code had not done: "Payment
-// initiated" for an invoice credit settled with no charge, "collection paused"
-// after the pause failed, "Draft saved" for a finalized invoice, and a spinner
-// that never stopped after a failed load.
+// initiated" for an invoice credit settled with no charge, "Draft saved" for a
+// finalized invoice, and a spinner that never stopped after a failed load.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
@@ -103,26 +102,11 @@ test('invoice page: an unpaid top-up is withdrawn, paid and sent as a top-up', (
   }
 })
 
-test('write-off: a failed pause is one warning that says collection was NOT paused', () => {
-  const o = writeOffOutcome('INV-1', 'failed')
-  assert.equal(o.tone, 'warning')
-  assert.equal(o.title, 'Collection not paused')
-  assert.equal(o.description, 'INV-1 was written off, but the subscription is still billing. Pause it from the subscription page.')
-  assert.equal(o.openSubscription, true)
-})
-
-test('write-off: "collection paused" appears only when the pause succeeded', () => {
-  assert.equal(writeOffOutcome('INV-1', 'paused').title, 'INV-1 marked uncollectible, collection paused')
-  assert.equal(writeOffOutcome('INV-1', 'paused').tone, 'success')
-  assert.doesNotMatch(writeOffOutcome('INV-1', 'not_requested').title, /paused/)
-  assert.doesNotMatch(writeOffOutcome('INV-1', 'failed').title, /collection paused/)
-})
-
-test('write-off: every title fits the six-word notice shape', () => {
-  for (const p of ['not_requested', 'paused', 'failed'] as const) {
-    const words = writeOffOutcome('INV-1', p).title.split(/\s+/).length
-    assert.ok(words <= 6, `${p}: ${words} words`)
-  }
+test('write-off: the message names the invoice and fits the six-word notice shape', () => {
+  const o = writeOffOutcome('INV-1')
+  assert.deepEqual(o, { tone: 'success', title: 'INV-1 marked uncollectible' })
+  const words = o.title.split(/\s+/).length
+  assert.ok(words <= 6, `${words} words`)
 })
 
 test('new invoice: each result gets its own single message', () => {

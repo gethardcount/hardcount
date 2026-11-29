@@ -55,15 +55,12 @@ func TestCancelAtomic_OneWinnerUnderContention(t *testing.T) {
 				successes.Add(1)
 				return
 			}
-			// Every non-winner must see an already-terminated/invalid-state
-			// error — any other error (deadlock, tenant-scope, FK) is a bug.
-			// The atomic cancel path reports "cannot cancel canceled
-			// subscription (already terminated)"; the validation path reports
-			// "can only cancel active or paused". Both are valid race-loser
-			// outcomes.
+			// Every non-winner must see the already-terminated error — any
+			// other error (deadlock, tenant-scope, FK) is a bug. The atomic
+			// cancel path reports "cannot cancel canceled subscription
+			// (already terminated)".
 			msg := err.Error()
-			if !strings.Contains(msg, "can only cancel active or paused") &&
-				!strings.Contains(msg, "cannot cancel canceled subscription") {
+			if !strings.Contains(msg, "cannot cancel canceled subscription") {
 				t.Errorf("unexpected error: %v", err)
 			}
 		}()
@@ -258,151 +255,7 @@ func fireScheduledCancellation(ctx context.Context, store *subscription.Postgres
 	return fired, err
 }
 
-// TestPauseCollection_Roundtrip exercises the full set → re-set → clear
-// pipeline against postgres. The contract tested: (1) SetPauseCollection
-// persists behavior + resumes_at and a SELECT round-trips both, (2) a second
-// Set replaces both columns (no merge), (3) a Set with nil ResumesAt clears
-// the timestamp column, (4) ClearPauseCollection wipes both columns and is
-// idempotent, and (5) Set on a canceled sub is rejected.
-func TestPauseCollection_Roundtrip(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Sub Pause Collection")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_pc", "plan_pc", "sub-pc")
-
-	resumesAt := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
-
-	// 1. Set behavior + resumes_at, both columns round-trip.
-	paused, err := store.SetPauseCollection(ctx, tenantID, subID, domain.PauseCollection{
-		Behavior:  domain.PauseCollectionKeepAsDraft,
-		ResumesAt: &resumesAt,
-	}, nil)
-	if err != nil {
-		t.Fatalf("set: %v", err)
-	}
-	if paused.PauseCollection == nil {
-		t.Fatal("PauseCollection must be non-nil after set")
-	}
-	if paused.PauseCollection.Behavior != domain.PauseCollectionKeepAsDraft {
-		t.Errorf("behavior: got %q, want %q", paused.PauseCollection.Behavior, domain.PauseCollectionKeepAsDraft)
-	}
-	if paused.PauseCollection.ResumesAt == nil || !paused.PauseCollection.ResumesAt.Equal(resumesAt) {
-		t.Errorf("resumes_at round-trip: got %v, want %v", paused.PauseCollection.ResumesAt, resumesAt)
-	}
-
-	// SELECT path: another Get hits the read columns directly.
-	read, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("get after set: %v", err)
-	}
-	if read.PauseCollection == nil || read.PauseCollection.ResumesAt == nil {
-		t.Errorf("pause_collection not visible to Get: %+v", read.PauseCollection)
-	}
-
-	// 2. Re-set with nil ResumesAt clears the timestamp column.
-	paused2, err := store.SetPauseCollection(ctx, tenantID, subID, domain.PauseCollection{
-		Behavior: domain.PauseCollectionKeepAsDraft,
-	}, nil)
-	if err != nil {
-		t.Fatalf("re-set: %v", err)
-	}
-	if paused2.PauseCollection == nil {
-		t.Fatal("PauseCollection should still be non-nil after re-set")
-	}
-	if paused2.PauseCollection.ResumesAt != nil {
-		t.Errorf("resumes_at should be nil after re-set without it, got %v", paused2.PauseCollection.ResumesAt)
-	}
-
-	// 3. Clear wipes both columns.
-	cleared, err := store.ClearPauseCollection(ctx, tenantID, subID, nil)
-	if err != nil {
-		t.Fatalf("clear: %v", err)
-	}
-	if cleared.PauseCollection != nil {
-		t.Errorf("clear left pause_collection set: %+v", cleared.PauseCollection)
-	}
-
-	// 4. Clear again is a CAS miss at the store (2026-08-30, HA hazard 5):
-	// nothing changed, so it reports ErrNotPaused instead of pretending it
-	// cleared — the schedule callers use that to announce nothing; the
-	// operator path (Service.ResumeCollection) stays idempotent by returning
-	// the row unchanged.
-	if _, err := store.ClearPauseCollection(ctx, tenantID, subID, nil); !errors.Is(err, subscription.ErrNotPaused) {
-		t.Fatalf("second clear: got %v, want ErrNotPaused", err)
-	}
-	svc := subscription.NewService(store, nil)
-	if again, resumed, err := svc.ResumeCollection(ctx, tenantID, subID); err != nil || resumed || again.ID != subID || again.PauseCollection != nil {
-		t.Fatalf("operator resume on an unpaused sub must be an idempotent no-op that resumes nothing: resumed=%v %+v %v", resumed, again.PauseCollection, err)
-	}
-
-	// 5. Set on a canceled sub is rejected.
-	if _, err := subscriptiontest.Cancel(ctx, store, tenantID, subID); err != nil {
-		t.Fatalf("cancel: %v", err)
-	}
-	_, err = store.SetPauseCollection(ctx, tenantID, subID, domain.PauseCollection{
-		Behavior: domain.PauseCollectionKeepAsDraft,
-	}, nil)
-	if err == nil {
-		t.Fatal("expected error setting pause_collection on canceled sub, got nil")
-	}
-}
-
 // --- HA-readiness hazard 5 root fix (2026-08-30, ADR-114 PR-B) ---
-
-// TestClearPauseCollection_CASOneWinner: two leaders resuming the same
-// lifted pause (a failover window, a resumed frozen process) must produce
-// exactly ONE success — the winner announces `subscription.collection_resumed`,
-// every other resumer gets ErrNotPaused and announces nothing.
-// Mutation-verify: cut clearLiftedPauseTx's UPDATE down to `WHERE id = $2`
-// → every goroutine succeeds.
-func TestClearPauseCollection_CASOneWinner(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Pause Clear Race")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_pause_race", "plan_pause_race", "sub-pause-race")
-
-	resumes := time.Now().Add(-time.Minute)
-	listed, err := store.SetPauseCollection(ctx, tenantID, subID, domain.PauseCollection{Behavior: domain.PauseCollectionBehavior("keep_as_draft"), ResumesAt: &resumes}, nil)
-	if err != nil {
-		t.Fatalf("set pause: %v", err)
-	}
-
-	const goroutines = 20
-	var (
-		wg        sync.WaitGroup
-		successes atomic.Int64
-		notPaused atomic.Int64
-	)
-	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := store.ResumeLiftedPause(ctx, tenantID, listed, nil)
-			switch {
-			case err == nil:
-				successes.Add(1)
-			case errors.Is(err, subscription.ErrNotPaused):
-				notPaused.Add(1)
-			default:
-				t.Errorf("unexpected error: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	if successes.Load() != 1 || notPaused.Load() != goroutines-1 {
-		t.Fatalf("successes=%d notPaused=%d, want exactly 1 winner and %d ErrNotPaused", successes.Load(), notPaused.Load(), goroutines-1)
-	}
-	// And a clear on an unpaused row is ErrNotPaused, never a silent no-op.
-	if _, err := store.ClearPauseCollection(ctx, tenantID, subID, nil); !errors.Is(err, subscription.ErrNotPaused) {
-		t.Fatalf("second clear: got %v, want ErrNotPaused", err)
-	}
-	if _, err := store.ClearPauseCollection(ctx, tenantID, "sub_does_not_exist", nil); !errors.Is(err, errs.ErrNotFound) {
-		t.Fatalf("missing row: got %v, want ErrNotFound", err)
-	}
-}
 
 // TestClearScheduledCancellation_CASOneWinner: of 20 clears racing on one
 // scheduled cancel, exactly one changes the row and so may announce

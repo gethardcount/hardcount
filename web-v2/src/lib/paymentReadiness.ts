@@ -2,9 +2,9 @@ import type { Subscription, CustomerPaymentMethod } from '@/lib/api'
 
 // A customer "needs a payment method" when they have no card on file yet
 // have a subscription that will try to auto-charge one. Hardcount has no
-// collection_method concept — every active, non-paused
-// subscription is auto-charge by definition — so this is simply "a
-// subscription that will attempt a charge against a card that isn't there".
+// collection_method concept — every active subscription is auto-charge by
+// definition — so this is simply "a subscription that will attempt a charge
+// against a card that isn't there".
 //
 // For usage-based billing the amount is unknown until period close, so a
 // silent no-card subscription is a guaranteed future failed charge. This
@@ -16,14 +16,13 @@ import type { Subscription, CustomerPaymentMethod } from '@/lib/api'
 // fires on the customer/subscription surfaces BEFORE any invoice exists;
 // the banner fires on a finalized invoice. The two never co-render.
 
-export type AutoChargeFields = Pick<Subscription, 'status' | 'pause_collection'>
+export type AutoChargeFields = Pick<Subscription, 'status'>
 
 // A scheduled cancel does not stop the warning: the period before it is
 // still billed.
 export function subscriptionWillAutoCharge(sub: AutoChargeFields): boolean {
   switch (sub.status) {
-    // A paused-collection subscription won't attempt a charge — no warning.
-    case 'active': return !sub.pause_collection
+    case 'active': return true
     case 'canceled': return false
   }
 }

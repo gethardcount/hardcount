@@ -54,8 +54,8 @@ func subscriptionAuditActions() []string {
 // audit row is written with.
 func subscriptionAuditSubActions() []string {
 	return []string{
-		domain.SubAuditCancelScheduled, domain.SubAuditCancelCleared, domain.SubAuditCollectionPaused, domain.SubAuditCollectionResumed,
-		domain.SubAuditBillingRetried, domain.SubAuditThresholdsSet, domain.SubAuditThresholdsCleared,
+		domain.SubAuditCancelScheduled, domain.SubAuditCancelCleared, domain.SubAuditBillingRetried,
+		domain.SubAuditThresholdsSet, domain.SubAuditThresholdsCleared,
 		domain.SubAuditPendingPlanChangeCanceled, domain.SubAuditItemPlanChanged,
 	}
 }
@@ -403,14 +403,6 @@ func goldenActionCases(t *testing.T) []actionCase {
 			// cancel on a date, and their rows still read with it.
 			add(name+"/on a date, from an earlier release", parent, m(map[string]any{"cancel_at_period_end": false, "cancel_at": at(45), "cancel_effective_at": at(45)}))
 			add(name+"/no date", parent, m(map[string]any{}))
-		case domain.SubAuditCollectionPaused:
-			add(name+"/by dunning", parent, m(map[string]any{"triggered_by": "dunning", "behavior": "keep_as_draft"}))
-			add(name+"/until a date", parent, m(map[string]any{"triggered_by": "operator", "behavior": "keep_as_draft", "resumes_at": at(30)}))
-			add(name+"/open ended", parent, m(map[string]any{"triggered_by": "operator", "behavior": "keep_as_draft"}))
-		case domain.SubAuditCollectionResumed:
-			add(name+"/on schedule", parent, m(map[string]any{"triggered_by": "schedule", "resumed_at": at(30)}))
-			add(name+"/by hand", parent, m(map[string]any{"triggered_by": "operator"}))
-			add(name+"/by payment", parent, m(map[string]any{"triggered_by": "payment", "resumed_at": at(30)}))
 		case domain.SubAuditBillingRetried:
 			for _, n := range []float64{0, 1, 3} {
 				add(name+"/attempts_before="+strconv.Itoa(int(n)), parent, m(map[string]any{"attempts_before": n, "was_parked": n > 2}))
@@ -546,8 +538,8 @@ func TestActivityLines_NoFallback(t *testing.T) {
 				}
 			}
 		}
-		// A warning or failure row says what it means, unless its title does.
-		if (l.Tone == activity.ToneWarning || l.Tone == activity.ToneFailure) && l.Problem == "" && l.Title != "Collection paused" {
+		// A warning or failure row says what it means.
+		if (l.Tone == activity.ToneWarning || l.Tone == activity.ToneFailure) && l.Problem == "" {
 			t.Errorf("%s: %s row %q has no problem line", c.Case, l.Tone, l.Title)
 		}
 		// Green only for money (ADR-128 decision 3): no subscription line
@@ -565,6 +557,29 @@ func TestDescribeUpdate_TrialRowsOfEarlierReleasesStillRead(t *testing.T) {
 	for action, title := range map[string]string{"trial_ended": "Trial ended", "trial_extended": "Trial extended"} {
 		if l := describeUpdate(map[string]any{"action": action}, lineLabels{}); l.Title != title {
 			t.Errorf("update row %q reads %q, want %q", action, l.Title, title)
+		}
+	}
+}
+
+// TestDescribeUpdate_CollectionRowsOfEarlierReleasesStillRead: only earlier
+// releases, which could pause collection, wrote a collection_paused or
+// collection_resumed row, but a database upgraded from one still holds them,
+// and its history must name them. They read as a title alone: the trigger
+// and the dates those rows carry are not shown.
+func TestDescribeUpdate_CollectionRowsOfEarlierReleasesStillRead(t *testing.T) {
+	resumesAt := goldenAt.Format(time.RFC3339)
+	for _, c := range []struct {
+		meta  map[string]any
+		title string
+	}{
+		{map[string]any{"action": "collection_paused", "triggered_by": "dunning", "behavior": "keep_as_draft"}, "Collection paused"},
+		{map[string]any{"action": "collection_paused", "triggered_by": "operator", "behavior": "keep_as_draft", "resumes_at": resumesAt}, "Collection paused"},
+		{map[string]any{"action": "collection_resumed", "triggered_by": "payment", "resumed_at": resumesAt}, "Collection resumed"},
+		{map[string]any{"action": "collection_resumed", "triggered_by": "operator"}, "Collection resumed"},
+	} {
+		l := describeUpdate(c.meta, lineLabels{})
+		if l.Title != c.title || l.Tone != activity.ToneNeutral || len(l.Detail) != 0 || l.Problem != "" {
+			t.Errorf("update row %v reads %q, tone %s, meta %v, problem %q; want %q alone, neutral", c.meta, l.Title, l.Tone, lineText(l), l.Problem, c.title)
 		}
 	}
 }
@@ -639,9 +654,9 @@ func TestLegacyDetail(t *testing.T) {
 	}{
 		{"no meta", nil, "", ""},
 		{"text and money", []activity.Segment{activity.Text("Starter → Pro"), {activity.T("Credit "), activity.M(1980, "EUR")}}, "Starter → Pro · Credit €19.80", ""},
-		{"trailing time", []activity.Segment{{activity.T("Resumes "), activity.At(at)}}, "Resumes", at.Format(time.RFC3339)},
+		{"trailing time", []activity.Segment{{activity.T("On "), activity.At(at)}}, "On", at.Format(time.RFC3339)},
 		{"time in brackets", []activity.Segment{{activity.T("At the end of the current period ("), activity.At(at), activity.T(")")}}, "At the end of the current period", at.Format(time.RFC3339)},
-		{"text then time", []activity.Segment{activity.Text("Seat"), {activity.T("Resumes "), activity.At(at)}}, "Seat · Resumes", at.Format(time.RFC3339)},
+		{"text then time", []activity.Segment{activity.Text("Seat"), {activity.T("On "), activity.At(at)}}, "Seat · On", at.Format(time.RFC3339)},
 		{"a link", []activity.Segment{{activity.T("Invoice "), activity.L(activity.LinkInvoice, "hc_inv_1", "HC-000123"), activity.T(" issued early")}}, "Invoice HC-000123 issued early", ""},
 	} {
 		got, ts := legacyDetail(activity.Line{Detail: c.detail})

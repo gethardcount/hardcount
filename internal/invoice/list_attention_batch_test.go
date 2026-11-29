@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -64,26 +63,6 @@ func (r *countingDunning) ListRunsByInvoices(_ context.Context, _ string, ids []
 	return out, nil
 }
 
-type countingPauses struct {
-	paused map[string]bool
-	calls  int
-}
-
-func (r *countingPauses) Get(_ context.Context, _, id string) (domain.Subscription, error) {
-	return domain.Subscription{ID: id}, nil
-}
-
-func (r *countingPauses) PauseCollections(_ context.Context, _ string, ids []string) (map[string]*domain.PauseCollection, error) {
-	r.calls++
-	out := map[string]*domain.PauseCollection{}
-	for _, id := range ids {
-		if r.paused[id] {
-			out[id] = &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}
-		}
-	}
-	return out, nil
-}
-
 type countingPages struct {
 	live  map[string]bool
 	calls int
@@ -123,7 +102,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 	pms := &countingPMReader{ready: map[string]bool{}}
 	custs := &countingCustomers{email: map[string]string{}}
 	runs := &countingDunning{escalated: map[string]bool{}}
-	pauses := &countingPauses{paused: map[string]bool{}}
 	pages := &countingPages{live: map[string]bool{}}
 	stripe := &countingStripe{}
 
@@ -159,9 +137,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		if i%4 == 0 {
 			runs.escalated[inv.ID] = true
 		}
-		if i%2 == 0 {
-			pauses.paused[subID] = true
-		}
 		if i%8 == 3 {
 			pages.live[inv.ID] = true
 		}
@@ -171,7 +146,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 	svc.SetPaymentMethodReader(pms)
 	svc.SetCustomerReader(custs)
 	svc.SetDunningRunReader(runs)
-	svc.SetSubscriptionPauseReader(pauses)
 	svc.SetPaymentPageReader(pages)
 	svc.SetStripeChecker(stripe)
 
@@ -185,7 +159,7 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 
 	for name, calls := range map[string]int{
 		"payment readiness": pms.calls, "customer email": custs.calls, "dunning runs": runs.calls,
-		"pause state": pauses.calls, "payment pages": pages.calls, "stripe credentials": stripe.calls,
+		"payment pages": pages.calls, "stripe credentials": stripe.calls,
 	} {
 		if calls != 1 {
 			t.Errorf("%s: %d reads for a 25-row page, want 1", name, calls)
@@ -201,9 +175,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		if awaitsNoCard {
 			atc.CustomerHasEmail = custs.email[raw.CustomerID] != ""
 			atc.DunningEscalated = runs.escalated[raw.ID]
-		}
-		if (raw.AutoChargePending || !atc.HasPaymentMethod) && raw.Status == domain.InvoiceFinalized && raw.PaymentStatus == domain.PaymentPending {
-			atc.CollectionPaused = pauses.paused[raw.SubscriptionID]
 		}
 		if raw.Status == domain.InvoiceFinalized && (raw.PaymentStatus == domain.PaymentPending || raw.PaymentStatus == domain.PaymentFailed) {
 			atc.PaymentPageOpen = pages.live[raw.ID]
@@ -226,7 +197,6 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	svc := NewService(store, nil, newMemNumberer())
 	svc.SetCustomerReader(&countingCustomers{email: map[string]string{"cus_1": "a@acme.test"}})
 	svc.SetDunningRunReader(&countingDunning{escalated: map[string]bool{"inv_1": true}})
-	svc.SetSubscriptionPauseReader(&countingPauses{paused: map[string]bool{"sub_1": true}})
 	svc.SetStripeChecker(&countingStripe{})
 
 	one, err := svc.Get(ctx, "t1", "inv_1")
@@ -237,12 +207,11 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	// Escalated run + paused subscription + email on file: every fact the
-	// page-of-one read reached the banner.
+	// Escalated run + email on file: every fact the page-of-one read reached
+	// the banner.
 	if one.Attention == nil || one.Attention.Code != "payment.dunning_exhausted" ||
-		!strings.Contains(one.Attention.Message, "collection is paused") ||
 		len(one.Attention.Actions) == 0 || one.Attention.Actions[0].Code != domain.AttentionActionSendReminder {
-		t.Fatalf("get attention = %+v, want dunning_exhausted, paused copy, Resend first", one.Attention)
+		t.Fatalf("get attention = %+v, want dunning_exhausted, Resend first", one.Attention)
 	}
 	if !reflect.DeepEqual(one.Attention, list[0].Attention) {
 		t.Fatalf("get attention %+v != list row attention %+v", one.Attention, list[0].Attention)

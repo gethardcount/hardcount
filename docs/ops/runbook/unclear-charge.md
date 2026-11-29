@@ -171,15 +171,14 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
    - When Stripe can never show the PI, the reconciler still tries to read
      it on each run, and logs a `reconciler error` line for it each time.
 4. A write-off closes the invoice's dunning run without the policy's final
-   action (cancel or pause the subscription). Check whether that action was
-   due:
+   action (cancel the subscription). Check whether that action was due:
    - Find the run with `GET /v1/dunning/runs?invoice_id=<invoice id>`, then
      the account's policy with `GET /v1/dunning/policy`, using a key of the
      run's mode. Every run follows that policy as it is now.
    - If the run's `attempt_count` has reached its `max_retry_attempts` (the
      number of entries in the policy's `retry_days`) and the policy's
-     `final_subscription_action` is `cancel` or `pause`, apply that action by
-     hand on the subscription page. Dunning held it because a payment was in
+     `final_subscription_action` is `cancel`, cancel the subscription by
+     hand on its page. Dunning held the cancel because a payment was in
      flight.
    - With no run, or with retries left, the final action was never due. The
      charge went out before dunning started or before its last retry.

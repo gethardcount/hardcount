@@ -28,7 +28,7 @@ type createBillerSpy struct {
 	calls int
 }
 
-func (b *createBillerSpy) BillOnCreateTx(context.Context, *sql.Tx, domain.Subscription, time.Time) (domain.Invoice, bool, error) {
+func (b *createBillerSpy) BillOnCreateTx(context.Context, *sql.Tx, domain.Subscription) (domain.Invoice, bool, error) {
 	b.calls++
 	return domain.Invoice{}, false, nil
 }

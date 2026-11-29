@@ -11,8 +11,7 @@ const removeCancelRefundVersion = 256
 // removeCancelRefundSeed is one account with a customer, a credit grant on its
 // ledger and five credit notes. Three are waiting to issue (draft, with
 // issue_pending), one on each kind of invoice such a note waited on: a draft
-// invoice (collection paused when a cancel credited it), an invoice whose
-// charge is in flight, and a paid invoice whose note failed to issue. The
+// invoice, an invoice whose charge is in flight, and a paid invoice whose note failed to issue. The
 // other two are an issued note and an operator's ordinary draft, which never
 // had the flag.
 const removeCancelRefundSeed = `

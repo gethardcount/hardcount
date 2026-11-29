@@ -646,29 +646,6 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 	})
 
-	// (d) A collection pause: it moves nothing the plan priced, so there is no
-	// second plan, and the final invoice follows the locked row's pause: a
-	// draft. Mutation M14 (status from the pause read before the
-	// transaction) → the invoice is finalized.
-	t.Run("collection paused", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 pause during pricing", prepaidRigOpts{usageUnits: 3000})
-		evidenced(r)
-		var pe probeErrs
-		p := changeDuringFirstCall(r, &pe, "pause", func(ctx context.Context) error {
-			_, err := r.subSvc.PauseCollection(ctx, r.tenantID, r.subID, subscription.PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft})
-			return err
-		})
-		r.cancelImmediately(t)
-		pe.check(t)
-		if n := p.count(); n != 1 {
-			t.Errorf("tax calculations = %d, want 1: a pause changes nothing the plan priced", n)
-		}
-		if final := r.finalInvoice(t); final.Status != domain.InvoiceDraft {
-			t.Errorf("final invoice status = %s, want draft: the subscription's collection was paused before the cancel committed", final.Status)
-		}
-		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
-	})
-
 	// (e) Changes that leave the live items as they were: an item added then
 	// removed, a quantity changed and changed back. sameItems passes; the
 	// billing-interval rows do not. Mutation M4 (drop sameIntervals) → one

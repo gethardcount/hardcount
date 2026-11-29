@@ -40,8 +40,7 @@ func modePolicy(t *testing.T, svc *dunning.Service, tenantID string, livemode bo
 }
 
 // assertSeeded checks that each mode has its policy, enabled, retrying on
-// day 3, 7 and 14, with final actions none/none (not the pause an empty
-// value would normalize to).
+// day 3, 7 and 14, with final actions none/none.
 func assertSeeded(t *testing.T, svc *dunning.Service, tenantID string) {
 	t.Helper()
 	for _, live := range []bool{false, true} {

@@ -87,7 +87,7 @@ func newInFlightHarness(t *testing.T, retrier PaymentRetrier) *inFlightHarness {
 	h.svc = NewService(h.store, retrier, h.clk)
 	h.svc.SetEmailNotifier(h.emails)
 	h.svc.SetCustomerEmailFetcher(stubCustomerEmail{})
-	h.svc.SetSubscriptionPauser(nil, h.invoice)
+	h.svc.SetInvoiceGetter(h.invoice)
 	run, err := h.svc.StartDunning(h.ctx, "t1", "inv_1", "cus_1", domain.DunningCausePaymentFailed)
 	if err != nil {
 		t.Fatalf("start dunning: %v", err)
@@ -483,7 +483,7 @@ func TestRetryInFlight_FinalRetryFailingAtOnceEscalatesAtTheFailure(t *testing.T
 	h.svc = NewService(wrapped, h.svc.retrier, h.clk)
 	h.svc.SetEmailNotifier(h.emails)
 	h.svc.SetCustomerEmailFetcher(stubCustomerEmail{})
-	h.svc.SetSubscriptionPauser(nil, h.invoice)
+	h.svc.SetInvoiceGetter(h.invoice)
 	run := h.run()
 	run.AttemptCount = 2
 	h.store.runs[h.runID] = run

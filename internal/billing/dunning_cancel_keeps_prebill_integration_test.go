@@ -160,7 +160,7 @@ func newPrebillRig(t *testing.T, name string, policy domain.DunningPolicy) *preb
 	r.subSvc.SetPlanReader(pricingStore)
 
 	movers := finalActionMovers{svc: r.subSvc}
-	r.dsvc.SetSubscriptionPauser(movers, r.invStore)
+	r.dsvc.SetInvoiceGetter(r.invStore)
 	r.dsvc.SetSubscriptionCanceler(movers)
 	r.dsvc.SetSubscriptionStateReader(movers)
 	r.dsvc.SetInvoiceUncollectibleMarker(finalActionWriteOff{svc: invSvc})
@@ -399,10 +399,6 @@ func TestDunningFinalCancel_ThePrebillFollowsThePolicysInvoiceAction(t *testing.
 // finalActionMovers is dunning's view of the subscription service, as the
 // adapters in internal/api/adapters.go give it.
 type finalActionMovers struct{ svc *subscription.Service }
-
-func (m finalActionMovers) PauseCollection(ctx context.Context, tenantID, subID, invoiceID string) (bool, error) {
-	return m.svc.PauseCollectionForDunning(ctx, tenantID, subID, invoiceID)
-}
 
 func (m finalActionMovers) Cancel(ctx context.Context, tenantID, id string) error {
 	_, err := m.svc.Cancel(subscription.WithCancelOrigin(ctx, "dunning"), tenantID, id)

@@ -340,7 +340,9 @@ func isNoPMRetry(reason string) bool {
 }
 
 // The outcome tokens an escalated event's reason joins with "+"
-// (domain.DunningEscalationOutcome.Reason).
+// (domain.DunningEscalationOutcome.Reason). Only earlier releases, whose
+// policies could pause collection, wrote tokenSubscriptionPaused; it is kept
+// so their events still read.
 const (
 	tokenSubscriptionPaused   = "subscription_paused"
 	tokenSubscriptionCanceled = "subscription_canceled"
@@ -408,7 +410,8 @@ type dunningContext struct {
 	writeOffShown bool
 	// email is the payment-recovery email this row carries as a clause.
 	email *EmailEventRow
-	// sub links the subscription an escalation paused or canceled.
+	// sub links the subscription an escalation canceled (or, in an earlier
+	// release, paused).
 	sub *activity.Part
 	// resolvedBy is the actor of an operator's resolve, from the run's audit
 	// row; nil when no such row exists.

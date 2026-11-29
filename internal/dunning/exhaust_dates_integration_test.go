@@ -153,7 +153,7 @@ func TestExhaust_FinalActionsDatedWhenTheyRun(t *testing.T) {
 			subSvc := subscription.NewService(subStore, wall)
 			subSvc.SetAuditLogger(audit.NewLogger(db))
 			invSvc := invoice.NewService(invoices, wall, tenant.NewSettingsStore(db))
-			svc.SetSubscriptionPauser(dunningMovers{svc: subSvc}, invoices)
+			svc.SetInvoiceGetter(invoices)
 			svc.SetSubscriptionCanceler(dunningMovers{svc: subSvc})
 			svc.SetSubscriptionStateReader(dunningMovers{svc: subSvc})
 			svc.SetInvoiceUncollectibleMarker(writeOff{svc: invSvc})

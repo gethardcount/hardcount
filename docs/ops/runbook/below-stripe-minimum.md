@@ -30,8 +30,8 @@ One of these:
   automatically, starts no dunning run, and does not email the
   customer about it. A dunning run already running on the invoice ends
   with resolution `amount_below_minimum`, at once or at its next scheduled
-  step, so its policy's final action (a pause, a cancel or a write-off, if
-  the policy has one) does not run.
+  step, so its policy's final action (a cancel or a write-off, if the
+  policy has one) does not run.
 - **Hardcount learns the minimum from Stripe's answer**, so it always tries
   to charge the invoice once first. For a customer with no card on file, Hardcount learns it when
   the customer clicks Pay on the hosted page, or when a card is saved and

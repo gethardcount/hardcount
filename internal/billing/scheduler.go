@@ -58,18 +58,6 @@ type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
-// PauseResumer is the narrow hook the scheduler uses to auto-resume
-// subs whose pause_collection_resumes_at has elapsed. Implemented by
-// *subscription.Service
-// via ProcessExpiredPauseCollections. Stripe-parity: resume happens
-// AT resumes_at, not at the next cycle close. Without this, a
-// production sub whose resumes_at is past but whose next_billing_at
-// is in the future stays paused indefinitely — the engine's in-cycle
-// gate would only fire when a cycle was actually due.
-type PauseResumer interface {
-	ProcessExpiredPauseCollections(ctx context.Context, batch int) (int, []error)
-}
-
 // TokenCleaner cleans up expired payment update tokens.
 type TokenCleaner interface {
 	Cleanup(ctx context.Context) (int, error)
@@ -103,7 +91,6 @@ type Scheduler struct {
 	loginThrottle     LoginThrottleCleaner
 	taxRetrier        TaxRetrier
 	cnTaxReversals    CreditNoteTaxReversalRetrier
-	pauseResumer      PauseResumer
 	paymentReconciler PaymentReconciler
 	gate              leader.Gate
 	interval          time.Duration
@@ -166,13 +153,6 @@ func (s *Scheduler) SetCreditNoteTaxReversalRetrier(r CreditNoteTaxReversalRetri
 	s.cnTaxReversals = r
 }
 
-// SetPauseResumer wires the pause-resume phase. Without it, subs whose
-// pause_collection_resumes_at has elapsed stay paused until a cycle is independently due — diverging from
-// Stripe's "resume AT resumes_at" semantics.
-func (s *Scheduler) SetPauseResumer(p PauseResumer) {
-	s.pauseResumer = p
-}
-
 // SetPaymentReconciler wires a resolver for PaymentUnknown invoices. Runs
 // each tick after auto-charge retries, before the billing cycle generates
 // new invoices, so a charge stuck in the unknown state can clear before
@@ -229,8 +209,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 }
 
 // runBillingHalf runs the leader-gated half that generates money — recovery
-// reconcilers, auto-charge retries, invoice issuance, and the pause
-// auto-resume that follows it. Splitting from
+// reconcilers, auto-charge retries, invoice issuance and credit expiry.
+// Splitting from
 // dunning lets two replicas divvy up roles instead of one replica monopolising
 // every periodic job.
 //
@@ -269,7 +249,7 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 
 // runBillingCycleForMode runs a single mode's half-cycle, in the step order
 // below: reconcile → auto-charge retry (which also starts no-payment dunning
-// for a card-less invoice) → threshold scan → bill → pause auto-resume → expire credits.
+// for a card-less invoice) → threshold scan → bill → expire credits.
 // Called twice per tick — once with ctx livemode=true, once with
 // livemode=false. Logs are tagged with the mode so operators can distinguish
 // partitions.
@@ -365,26 +345,7 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 		}
 	}()
 
-	// 2. Pause auto-resume — clear pause_collection on any sub whose
-	// resumes_at has elapsed. It runs AFTER the billing run: a period that
-	// ended before resumes_at was paused at its end and must close as a
-	// draft, and the close reads the pause off the row. The store query
-	// also skips a sub that still owes such a close (a failed or
-	// unfinished run), so the order is the fast path, not the guard.
-	if s.pauseResumer != nil {
-		func() {
-			defer panics.Guard("step", "pause_resume", "mode", mode)
-			resumed, pErrs := s.pauseResumer.ProcessExpiredPauseCollections(ctx, s.batch)
-			if resumed > 0 || len(pErrs) > 0 {
-				slog.Info("pause auto-resume", "mode", mode, "resumed", resumed, "errors", len(pErrs))
-			}
-			for _, err := range pErrs {
-				slog.Error("pause auto-resume error", "mode", mode, "error", err)
-			}
-		}()
-	}
-
-	// 3. Credit expiry sweep
+	// 2. Credit expiry sweep
 	if s.credits != nil {
 		func() {
 			defer panics.Guard("step", "credit_expiry", "mode", mode)
@@ -405,7 +366,7 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 // of which partition it belonged to), so fanning out would just double the
 // DB round-trips for no additional work.
 func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.Panics) {
-	// 5. Payment update token cleanup (expired > 7 days)
+	// 3. Payment update token cleanup (expired > 7 days)
 	if s.tokenCleaner != nil {
 		func() {
 			defer panics.Guard("step", "token_cleanup")
@@ -419,7 +380,7 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 		}()
 	}
 
-	// 6. Idempotency key cleanup (expires_at < now, default 24h retention).
+	// 4. Idempotency key cleanup (expires_at < now, default 24h retention).
 	// Prevents unbounded growth of idempotency_keys, which would slow every
 	// cache lookup as the B-tree deepens.
 	if s.idempotencyClean != nil {
@@ -435,7 +396,7 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 		}()
 	}
 
-	// 7. Sign-in throttle rows: no attempt for a day, no wait running, and
+	// 5. Sign-in throttle rows: no attempt for a day, no wait running, and
 	// no sign-in from that browser for 180 days.
 	if s.loginThrottle != nil {
 		func() {

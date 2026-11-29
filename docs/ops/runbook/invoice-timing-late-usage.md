@@ -276,16 +276,14 @@ with its memo.
 
 - **Dunning's final step.** Dunning is Hardcount's retrying of a failed
   payment. When the retries run out while a period's grace is running, the
-  final pause or cancel waits until that grace ends. The invoice page shows
-  that time as "Final step", and the Payment retries page as "Final step in …".
-  No charge is retried then: the pause or cancel runs.
+  final cancel waits until that grace ends. The invoice page shows that
+  time as "Final step", and the Payment retries page as "Final step in …".
+  No charge is retried then: the cancel runs.
 - **A cancel or plan change scheduled for the period's end.** It takes
   effect when Hardcount builds that period's invoice, up to one grace period
   after the period ends. Until then the subscription is `active` on its old
   plan. `subscription.canceled` is sent then, with `canceled_at` at the
-  period's end. A scheduled end of a collection pause (a pause in charging the
-  customer) that falls after a period end waits for that period's invoice
-  too.
+  period's end.
 - **The subscription's period.** During the grace the subscription still
   shows the ended period. Spend thresholds and the current credit balance
   do not count the new period's usage until the invoice is built.

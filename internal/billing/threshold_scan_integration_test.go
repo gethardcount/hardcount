@@ -166,9 +166,9 @@ func (f *thresholdFixture) insertSubscription(t *testing.T, ctx context.Context,
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, status, billing_time,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			started_at, current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8)
+		) VALUES ($1, $2, $3, $4, $5, 'active', 'anniversary', $6, $6, $7, $7, $8, $8)
 	`, subID, f.tenantID, code, "Threshold Sub", customerID, f.cycleStart, f.cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)

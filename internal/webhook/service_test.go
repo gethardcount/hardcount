@@ -1862,6 +1862,16 @@ func TestCreateEndpoint_RejectsUnknownEventNames(t *testing.T) {
 			t.Errorf("phantom event %q must be rejected at create", bad)
 		}
 	}
+	// Nor are these two in the catalog: a subscriber to them is refused on
+	// the events field.
+	for _, bad := range []string{"subscription.collection_paused", "subscription.collection_resumed"} {
+		_, err := svc.CreateEndpoint(ctx, "t1", CreateEndpointInput{
+			URL: "http://localhost:9099/hook", Events: []string{bad},
+		})
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "events" {
+			t.Errorf("event %q: got %v, want a validation error on events", bad, err)
+		}
+	}
 	// The two payment_method.* events were EMITTED long before they were
 	// admitted to the catalog — a subscriber to events Hardcount actually fires
 	// was told "Hardcount never emits it" (2026-07-10 design census). Pin their

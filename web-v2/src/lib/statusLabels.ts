@@ -83,8 +83,6 @@ const PAYMENT_IN_BADGE = new Set(['succeeded', 'processing', 'failed'])
 
 export interface SubscriptionStatusInput {
   status: SubscriptionStatus
-  pause_collection?: { behavior?: string; resumes_at?: string | null } | null
-  cancel_at_period_end?: boolean
 }
 
 // subscriptionStatus is the main badge for a subscription.
@@ -93,33 +91,6 @@ export function subscriptionStatus(sub: SubscriptionStatusInput): StatusDisplay 
     case 'active': return { label: 'Active', tone: 'success' }
     case 'canceled': return { label: 'Canceled', tone: 'neutral' }
   }
-}
-
-// collectionPausedFlag is the chip a list shows beside a live subscription
-// whose collection is paused (by an operator or by dunning), or null. The
-// same rule as GET /v1/subscriptions?collection=paused: live means active
-// (a canceled row can keep the pause columns), and a timed pause
-// ends at resumes_at, though the row can keep it a while after. `nowMs` is
-// the subscription's now (hooks/useNow). While it is not known (undefined),
-// the chip follows the stored pause and a passed resumes_at is not checked.
-export function collectionPausedFlag(sub: SubscriptionStatusInput, nowMs: number | undefined): StatusDisplay | null {
-  if (sub.status !== 'active') return null
-  const pause = sub.pause_collection
-  if (!pause) return null
-  if (nowMs !== undefined && pause.resumes_at && new Date(pause.resumes_at).getTime() <= nowMs) return null
-  return { label: 'Collection paused', tone: 'warning' }
-}
-
-// subscriptionFlags are the secondary chips shown beside the main badge, for
-// states the main status does not carry: collection paused (often by
-// dunning) and a scheduled cancel. Only for live subscriptions.
-export function subscriptionFlags(sub: SubscriptionStatusInput, nowMs: number | undefined): StatusDisplay[] {
-  if (sub.status !== 'active') return []
-  const flags: StatusDisplay[] = []
-  const paused = collectionPausedFlag(sub, nowMs)
-  if (paused) flags.push(paused)
-  if (sub.cancel_at_period_end) flags.push({ label: 'Cancel scheduled', tone: 'warning' })
-  return flags
 }
 
 // dunningRunStatus is a dunning run's badge. An active run is a payment

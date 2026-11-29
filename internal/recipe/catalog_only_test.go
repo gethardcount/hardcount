@@ -89,7 +89,7 @@ func TestParseRecipe_RefusesRemovedSections(t *testing.T) {
 		t.Fatalf("control: the catalog recipe should parse, got %v", err)
 	}
 	cases := []struct{ name, yaml, want string }{
-		{"dunning", catalogRecipe + "dunning:\n  policy:\n    name: Retry\n    retry_days: [1]\n    final_subscription_action: pause\n    final_invoice_action: none\n", "dunning"},
+		{"dunning", catalogRecipe + "dunning:\n  policy:\n    name: Retry\n    retry_days: [1]\n    final_subscription_action: cancel\n    final_invoice_action: none\n", "dunning"},
 		{"webhook", catalogRecipe + "webhook:\n  events: [invoice.paid]\n  url_placeholder: 'https://example.com/hook'\n", "webhook"},
 		{"rating_rules", catalogRecipe + "rating_rules:\n  - key: r\n    mode: per_unit\n    currency: USD\n    unit_amount_cents: '1'\n", "rating_rules"},
 		{"pricing_rules", catalogRecipe + "pricing_rules:\n  - meter: tokens\n    rating_rule: r\n    dimension_match: {}\n    priority: 100\n", "pricing_rules"},

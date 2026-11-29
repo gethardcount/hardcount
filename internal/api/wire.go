@@ -210,7 +210,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 
 	invoiceStore.SetCommitFunder(creditSvc)
 	invoiceStore.SetInvoiceNumberer(settingsStore)
-	invoiceStore.SetDunningPauseReleaser(subStore)
 
 	// Audit, API keys, the cost dashboard and settings.
 	auditLogger := audit.NewLogger(db)
@@ -282,7 +281,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		credits:       creditSvc,
 		stripeReady:   stripeClients,
 	})
-	dunningSvc.SetSubscriptionPauser(&subscriptionPauserAdapter{svc: subSvc}, invoiceStore)
+	dunningSvc.SetInvoiceGetter(invoiceStore)
 	dunningSvc.SetSubscriptionCanceler(&subscriptionCancelerAdapter{svc: subSvc})
 	dunningSvc.SetSubscriptionStateReader(&subscriptionStateAdapter{svc: subSvc})
 	webhookH := payment.NewHandler(stripeAdapter, tenantStripeSvc)
@@ -434,7 +433,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	creditNoteSvc.SetUnbilledUsageReader(unbilledUsageAdapter{engine: engine})
 	invoiceSvc.SetCustomerReader(customerStore)
 	invoiceSvc.SetDunningRunReader(dunningStore)
-	invoiceSvc.SetSubscriptionPauseReader(subStore)
+	invoiceSvc.SetSubscriptionReader(subStore)
 	invoiceSvc.SetCustomerSearcher(customerStore)
 	invoiceSvc.SetTopupCreditReader(creditNoteSvc)
 	invoiceSvc.SetPaymentPageReader(invoiceStore)

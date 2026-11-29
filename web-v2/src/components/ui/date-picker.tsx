@@ -295,9 +295,7 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               // captionLayout="dropdown" gives month + year dropdowns
               // next to the prev/next arrows (Stripe / Linear / Vercel
               // pattern). Without this, jumping to a year far from
-              // today requires clicking the arrow ~12 times per year,
-              // which is what the user hit on the pause-collection
-              // resume-date field.
+              // today requires clicking the arrow ~12 times per year.
               captionLayout="dropdown"
               // startMonth / endMonth bound the year dropdown. Anchor
               // the lower bound to minDate when provided so disabled

@@ -9,13 +9,14 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize (#1279): an invoice born
-// a draft (collection paused) sends no invoice.finalized and writes no
-// finalize audit row until it is finalized; then it gets exactly one of each,
-// from the finalize itself, with the payload the engine sends for the
-// invoices it creates finalized.
+// a draft (its tax pending) sends no invoice.finalized and writes no finalize
+// audit row until it is finalized; then it gets exactly one of each, from the
+// finalize itself. An engine draft is finalized by the tax retry that
+// resolves its tax.
 //
 // The subscription's first invoice (born finalized) is the control: the same
 // queries find its event and its row, so a zero for the draft is the missing
@@ -24,12 +25,12 @@ func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 	r := newLagRig(t, "in_advance", false)
 	first := r.checkFirstInvoice()
 	r.must(http.MethodPost, "/v1/invoices/"+first+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/pause-collection", lagP0.AddDate(0, 0, 2),
-		map[string]any{"behavior": "keep_as_draft"}, http.StatusOK)
+	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
+	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
 	r.run(lagB.Add(time.Hour))
 	draft := r.cycleInvoice(r.invoices(), lagB)
 	if draft.status != string(domain.InvoiceDraft) {
-		t.Fatalf("cycle invoice status = %s, want draft (collection paused)", draft.status)
+		t.Fatalf("cycle invoice status = %s, want draft (tax pending)", draft.status)
 	}
 	if n := r.finalizedEvents(draft.id); n != 0 {
 		t.Errorf("draft cycle invoice: %d invoice.finalized events, want 0", n)
@@ -38,7 +39,11 @@ func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 		t.Errorf("draft cycle invoice: %d finalize audit rows, want 0", n)
 	}
 
-	r.must(http.MethodPost, "/v1/invoices/"+draft.id+"/finalize", lagB.Add(2*time.Hour), nil, http.StatusOK)
+	resolver.refuse = false
+	r.must(http.MethodPost, "/v1/invoices/"+draft.id+"/retry-tax", lagB.Add(2*time.Hour), nil, http.StatusOK)
+	if got := flowStr(r.invoice(draft.id), "status"); got != string(domain.InvoiceFinalized) {
+		t.Fatalf("cycle invoice status = %s after its tax resolved, want finalized", got)
+	}
 	if n := r.finalizedEvents(draft.id); n != 1 {
 		t.Errorf("after finalize: %d invoice.finalized events, want 1", n)
 	}

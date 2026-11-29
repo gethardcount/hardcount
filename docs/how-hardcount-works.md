@@ -55,9 +55,9 @@ flowchart TB
    invoice has a
    line for each price that has usage, and one for the base fee; tax is
    added to the total. It is finalized at once: issued, and no longer a
-   draft. It stays a draft only while tax cannot be worked out yet, or while
-   collection is paused. Hardcount tells your app with an
-   `invoice.finalized` [webhook](webhooks.md).
+   draft. It stays a draft only while tax cannot be worked out yet.
+   Hardcount tells your app with an `invoice.finalized`
+   [webhook](webhooks.md).
 
    **You see:** the invoice under **Invoices**. Its page shows each line,
    and its **⋯** menu has the PDF.
@@ -84,11 +84,8 @@ flowchart TB
    emails the customer. Each retry first uses any credit the customer got
    since the last try, so credit added later can pay an older invoice. If
    every retry fails, it does what your dunning policy says. The policy
-   makes two separate choices. For the subscription: pause it, cancel it,
-   or do nothing. For the invoice: write it off, or leave it open. A
-   pause from dunning lifts by itself once the customer pays that
-   invoice, unless the subscription was canceled; a pause you set lasts
-   until you resume it, or until its end date if you gave one.
+   makes two separate choices. For the subscription: cancel it, or do
+   nothing. For the invoice: write it off, or leave it open.
 
    **You see:** the invoice on the **Payment retries** page while it is
    being retried. The schedule is under **Payment retries → Policy**: one

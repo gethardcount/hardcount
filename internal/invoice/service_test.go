@@ -22,10 +22,6 @@ import (
 type memStore struct {
 	invoices  map[string]domain.Invoice
 	lineItems map[string][]domain.InvoiceLineItem
-	// pausedSubs: subscriptions with pause_collection in force
-	// (CollectionPausedTx); pauseErr fails that read.
-	pausedSubs map[string]bool
-	pauseErr   error
 }
 
 func newMemStore() *memStore {
@@ -212,18 +208,6 @@ func (m *memStore) FinalizeWithDates(_ context.Context, tenantID, id string, iss
 		}
 	}
 	return m.mintToken(id), nil
-}
-
-// CollectionPausedTx reads pausedSubs; the tx is ignored (nil here).
-func (m *memStore) CollectionPausedTx(_ context.Context, _ *sql.Tx, invoiceID string, _ time.Time) (bool, error) {
-	if m.pauseErr != nil {
-		return false, m.pauseErr
-	}
-	inv, ok := m.invoices[invoiceID]
-	if !ok {
-		return false, errs.ErrNotFound
-	}
-	return m.pausedSubs[inv.SubscriptionID], nil
 }
 
 // FinalizeDraftTx is FinalizeDraft; the memStore has no transaction.
@@ -1679,142 +1663,6 @@ func TestRetryTax_AutoFinalize_QueuesForCollection(t *testing.T) {
 	}
 }
 
-// stubPauseReader answers the pause lookup the attention banners and Create
-// use. The tax retry's auto-finalize reads the pause on its transaction
-// (memStore.CollectionPausedTx).
-type stubPauseReader struct {
-	paused bool
-	err    error
-	calls  int
-}
-
-func (s *stubPauseReader) Get(_ context.Context, _, id string) (domain.Subscription, error) {
-	s.calls++
-	if s.err != nil {
-		return domain.Subscription{}, s.err
-	}
-	sub := domain.Subscription{ID: id}
-	if s.paused {
-		sub.PauseCollection = &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}
-	}
-	return sub, nil
-}
-
-// PauseCollections mirrors the real store: a missing subscription is absent
-// from the map (the stub's ErrNotFound), any other error is returned.
-func (s *stubPauseReader) PauseCollections(_ context.Context, _ string, ids []string) (map[string]*domain.PauseCollection, error) {
-	s.calls++
-	out := map[string]*domain.PauseCollection{}
-	if errors.Is(s.err, errs.ErrNotFound) {
-		return out, nil
-	}
-	if s.err != nil {
-		return nil, s.err
-	}
-	for _, id := range ids {
-		if s.paused {
-			out[id] = &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}
-		} else {
-			out[id] = nil
-		}
-	}
-	return out, nil
-}
-
-// TestRetryTax_AutoFinalize_RespectsPauseCollection pins that a paused
-// subscription's draft stays a draft when its tax resolves.
-//
-// A tax-deferred invoice on a paused sub is draft for two independent reasons;
-// resolving the tax clears only one. Auto-finalizing on that would issue an
-// invoice the operator asked us not to send — and since auto-finalize now
-// queues for collection, its banner would promise an automatic charge that the
-// sweeps (correctly) refuse to make. keep_as_draft means keep it as a draft.
-func TestRetryTax_AutoFinalize_RespectsPauseCollection(t *testing.T) {
-	newStuckInvoice := func(store *memStore) {
-		store.invoices["inv_paused"] = domain.Invoice{
-			ID: "inv_paused", TenantID: "t1", CustomerID: "cus_a",
-			SubscriptionID: "sub_1",
-			Status:         domain.InvoiceDraft,
-			PaymentStatus:  domain.PaymentPending,
-			TaxFacts: domain.TaxFacts{
-				TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage",
-			},
-			BillingReason:    "subscription_cycle",
-			Currency:         "USD",
-			TotalAmountCents: 5000,
-			AmountDueCents:   5000,
-			CreatedAt:        time.Now().UTC(),
-		}
-	}
-
-	t.Run("paused → stays draft, not queued", func(t *testing.T) {
-		store := newMemStore()
-		newStuckInvoice(store)
-		svc := NewService(store, nil, newMemNumberer())
-		svc.SetTaxRetrier(&stubTaxRetrier{store: store})
-		store.pausedSubs = map[string]bool{"sub_1": true}
-
-		out, err := svc.RetryTax(context.Background(), "t1", "inv_paused")
-		if err != nil {
-			t.Fatalf("RetryTax: %v", err)
-		}
-		if out.Status != domain.InvoiceDraft {
-			t.Errorf("status = %s, want draft (pause_collection keeps it a draft)", out.Status)
-		}
-		if store.invoices["inv_paused"].AutoChargePending {
-			t.Error("a paused subscription's invoice must not be queued for collection")
-		}
-		// The tax recompute itself must still stick — the gate withholds
-		// issuance, it does not discard the retry.
-		if store.invoices["inv_paused"].TaxStatus != domain.InvoiceTaxOK {
-			t.Error("tax retry result must persist even when finalize is withheld")
-		}
-	})
-
-	t.Run("not paused → finalizes and queues", func(t *testing.T) {
-		store := newMemStore()
-		newStuckInvoice(store)
-		svc := NewService(store, nil, newMemNumberer())
-		svc.SetTaxRetrier(&stubTaxRetrier{store: store})
-
-		out, err := svc.RetryTax(context.Background(), "t1", "inv_paused")
-		if err != nil {
-			t.Fatalf("RetryTax: %v", err)
-		}
-		if out.Status != domain.InvoiceFinalized {
-			t.Errorf("status = %s, want finalized", out.Status)
-		}
-		if !store.invoices["inv_paused"].AutoChargePending {
-			t.Error("a running subscription's invoice must still be queued (the pause gate over-reached)")
-		}
-	})
-
-	// The pause is read on the tax write's transaction (P1-29): a failed read
-	// rolls the tax write back, so the row is listed again, and RetryTax
-	// returns the error so the sweep counts it.
-	t.Run("read error → stays a draft with tax pending (never charge on a guess) and RetryTax errors", func(t *testing.T) {
-		store := newMemStore()
-		newStuckInvoice(store)
-		svc := NewService(store, nil, newMemNumberer())
-		svc.SetTaxRetrier(&stubTaxRetrier{store: store})
-		store.pauseErr = errors.New("connection reset")
-
-		if _, err := svc.RetryTax(context.Background(), "t1", "inv_paused"); err == nil {
-			t.Fatal("RetryTax = nil on an unread pause state, want the error")
-		}
-		got := store.invoices["inv_paused"]
-		if got.Status != domain.InvoiceDraft {
-			t.Errorf("status = %s, want draft — an unreadable pause state must not issue and queue a charge", got.Status)
-		}
-		if got.AutoChargePending {
-			t.Error("auto_charge_pending set on an unread pause state")
-		}
-		if got.TaxStatus != domain.InvoiceTaxPending {
-			t.Errorf("tax_status = %s, want pending (the tax write rolled back with the read)", got.TaxStatus)
-		}
-	})
-}
-
 // expiredTaxCommitter is a TaxCommitter whose pre-check reports the calc as
 // expired — the shape the engine returns for a build-time calculation older
 // than the provider's 24h TTL.
@@ -1847,8 +1695,7 @@ func TestFinalize_ExpiredTaxCalculationBlocks(t *testing.T) {
 	ctx := context.Background()
 
 	// Engine-built shape: a cycle draft carrying a successful build-time
-	// calculation (the paused-collection sub's invoice is the common way one
-	// sits long enough to age).
+	// calculation that has sat long enough to age.
 	store.invoices["draft1"] = domain.Invoice{
 		ID: "draft1", TenantID: "t1", Status: domain.InvoiceDraft,
 		BillingReason: domain.BillingReasonSubscriptionCycle,
@@ -1876,10 +1723,11 @@ func TestFinalize_ExpiredTaxCalculationBlocks(t *testing.T) {
 }
 
 // TestFinalize_CommittedCalcSkipsExpiryCheck is the refinement the LIVE walk
-// forced: engine-built cycle invoices commit their tax at BUILD time, so the
-// common paused-collection draft carries calc + transaction together. An aged
-// calc with a committed transaction must NOT block finalize (nothing is left
-// to commit) and must NOT re-commit (expiry noise, pointless provider call).
+// forced: engine-built cycle invoices commit their tax at BUILD time, so an
+// engine draft whose calc has aged usually carries calc + transaction
+// together. An aged calc with a committed transaction must NOT block finalize
+// (nothing is left to commit) and must NOT re-commit (expiry noise, pointless
+// provider call).
 // The first version of the pre-check blocked this shape — sending the
 // operator to "retry tax", which would have minted a second calculation
 // beside the committed transaction: double-reported tax.

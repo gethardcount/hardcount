@@ -675,7 +675,7 @@ func TestClassifyInvoiceAttention_DunningExhausted(t *testing.T) {
 		t.Errorf("code = %s, want payment.dunning_exhausted", att.Code)
 	}
 	if att.Message != "Retries stopped; this invoice is charged automatically once the customer adds a card." {
-		t.Errorf("escalated (not paused) banner must state retries stopped and keep charge-on-attach as the fix, got %q", att.Message)
+		t.Errorf("escalated banner must state retries stopped and keep charge-on-attach as the fix, got %q", att.Message)
 	}
 	if !strings.Contains(att.Detail, "ended without collecting") {
 		t.Errorf("escalated detail must state recovery ended, got %q", att.Detail)
@@ -721,49 +721,6 @@ func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
 	}
 	if !att.Since.Equal(updated) {
 		t.Errorf("Since = %v, want UpdatedAt %v", att.Since, updated)
-	}
-}
-
-// TestClassify_CollectionPaused_BeatsPaymentScheduled pins that a queued
-// invoice on a paused subscription does not claim a charge is coming.
-//
-// Both auto-charge sweeps skip paused subscriptions, so the queue flag alone
-// no longer means "the engine will charge this". The state is reachable
-// whenever a subscription is paused AFTER its invoice was queued — which is
-// exactly what dunning's `pause` final action does to every in-flight invoice.
-func TestClassify_CollectionPaused_BeatsPaymentScheduled(t *testing.T) {
-	inv := domain.Invoice{
-		Status:            domain.InvoiceFinalized,
-		PaymentStatus:     domain.PaymentPending,
-		AutoChargePending: true,
-		TaxFacts:          domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-	}
-
-	scheduled := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true})
-	if scheduled == nil || scheduled.Reason != domain.AttentionReasonPaymentScheduled {
-		t.Fatalf("unpaused: reason = %v, want payment_scheduled", scheduled)
-	}
-
-	paused := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true, CollectionPaused: true})
-	if paused == nil {
-		t.Fatal("paused: got no attention, want collection_paused")
-	}
-	if paused.Reason != domain.AttentionReasonCollectionPaused {
-		t.Errorf("paused: reason = %s, want collection_paused", paused.Reason)
-	}
-	if strings.Contains(paused.Message, "within an hour") {
-		t.Errorf("paused copy must not promise an automatic charge, got %q", paused.Message)
-	}
-	// Charge now survives: a manual collect is an explicit operator override
-	// and has no pause filter.
-	var hasChargeNow bool
-	for _, a := range paused.Actions {
-		if a.Code == domain.AttentionActionChargeNow {
-			hasChargeNow = true
-		}
-	}
-	if !hasChargeNow {
-		t.Error("paused banner must still offer Charge now — the pause governs automation, not the operator")
 	}
 }
 
@@ -880,8 +837,8 @@ func TestClassifyInvoiceAttention_PaymentPageOpen(t *testing.T) {
 // is one plain sentence of 25 words or fewer; a notice that must show a
 // second fact up front adds it as a second line after "\n"; the mechanism and
 // longer instructions go in Detail. These tests pin every branch's wording to
-// the real signal it depends on (collection paused, customer email, email
-// sending), so a branch that stops branching fails here.
+// the real signal it depends on (customer email, email sending, recovery
+// ended), so a branch that stops branching fails here.
 
 var sentenceBreak = regexp.MustCompile(`[.!?]\s+[A-Z]`)
 
@@ -940,13 +897,12 @@ func noPMInvoice() domain.Invoice {
 	}
 }
 
-// TestNoPaymentMethodCopy_EveryBranch: line 1 branches on paused; line 2
-// branches on customer email, then on email sending; the
-// Resend action exists only when an email can actually be sent.
+// TestNoPaymentMethodCopy_EveryBranch: line 1 says the invoice is charged
+// once a card is added; line 2 branches on customer email, then on email
+// sending; the Resend action exists only when an email can actually be sent.
 func TestNoPaymentMethodCopy_EveryBranch(t *testing.T) {
 	const (
-		wall   = "This invoice is charged automatically once the customer adds a card."
-		paused = "Collection is paused on the subscription, so adding a card won't charge this invoice until you resume it."
+		wall = "This invoice is charged automatically once the customer adds a card."
 
 		sent    = "A setup link is emailed to the customer once; use Resend setup link to send it again."
 		noEmail = "Setup links are emailed only to customers with an email address, so copy one from the customer page and send it."
@@ -954,25 +910,21 @@ func TestNoPaymentMethodCopy_EveryBranch(t *testing.T) {
 	)
 	cases := []struct {
 		name               string
-		pause              bool
 		hasEmail, emailOff bool
 		line1, line2       string
 		resend             bool
 	}{
-		{"email", false, true, false, wall, sent, true},
-		{"no email", false, false, false, wall, noEmail, false},
-		{"email off", false, true, true, wall, off, false},
-		{"paused, email", true, true, false, paused, sent, true},
-		{"paused, no email", true, false, false, paused, noEmail, false},
-		{"paused, email off", true, true, true, paused, off, false},
+		{"email", true, false, wall, sent, true},
+		{"no email", false, false, wall, noEmail, false},
+		{"email off", true, true, wall, off, false},
 		// No email AND email off: the missing address is the first thing to fix.
-		{"no email and email off", false, false, true, wall, noEmail, false},
+		{"no email and email off", false, true, wall, noEmail, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected:  true,
-				CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff, CollectionPaused: tc.pause,
+				CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff,
 			})
 			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
 				t.Fatalf("got %+v, want no_payment_method", att)
@@ -998,10 +950,10 @@ func TestNoPaymentMethodCopy_EveryBranch(t *testing.T) {
 	}
 }
 
-// TestRecoveryEndedCopy_EveryBranch: once dunning has escalated, the fix
-// depends on whether the final step paused collection. When no setup link can
-// be emailed, the reason Resend is missing shows as a second line, not only
-// in Details.
+// TestRecoveryEndedCopy_EveryBranch: once dunning has escalated, line 1 says
+// retries stopped and a card the customer adds is charged. When no setup link
+// can be emailed, the reason Resend is missing shows as a second line, not
+// only in Details.
 func TestRecoveryEndedCopy_EveryBranch(t *testing.T) {
 	const (
 		noEmailLine  = "Setup links are emailed only to customers with an email address, so copy one from the customer page and send it."
@@ -1009,25 +961,22 @@ func TestRecoveryEndedCopy_EveryBranch(t *testing.T) {
 	)
 	cases := []struct {
 		name               string
-		pause              bool
 		hasEmail, emailOff bool
 		msg                string
 		resend             bool
 	}{
-		{"paused", true, true, false,
-			"Retries stopped and collection is paused; ask the customer to add a card, then resume collection.", true},
-		{"paused, no email", true, false, false,
-			"Retries stopped and collection is paused; ask the customer to add a card, then resume collection.\n" + noEmailLine, false},
-		{"not paused", false, true, false,
+		{"email", true, false,
 			"Retries stopped; this invoice is charged automatically once the customer adds a card.", true},
-		{"not paused, email off", false, true, true,
+		{"no email", false, false,
+			"Retries stopped; this invoice is charged automatically once the customer adds a card.\n" + noEmailLine, false},
+		{"email off", true, true,
 			"Retries stopped; this invoice is charged automatically once the customer adds a card.\n" + emailOffLine, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected:  true,
-				DunningEscalated: true, CollectionPaused: tc.pause,
+				DunningEscalated: true,
 				CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff,
 			})
 			if att == nil || att.Reason != domain.AttentionReasonDunningExhausted {
@@ -1073,11 +1022,7 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 		{"scheduled", queued(), withCard, domain.AttentionReasonPaymentScheduled, domain.AttentionSeverityInfo,
 			"The card on file is charged automatically, usually within an hour; use Charge now to collect it right away.",
 			"hourly by default", []domain.AttentionAction{domain.AttentionActionChargeNow}},
-		{"collection paused, card on file", queued(), attentionContext{HasPaymentMethod: true, CollectionPaused: true},
-			domain.AttentionReasonCollectionPaused, domain.AttentionSeverityInfo,
-			"Collection is paused on the subscription, so this invoice won't be charged automatically; use Charge now to collect it anyway.",
-			"Resume collection", []domain.AttentionAction{domain.AttentionActionChargeNow}},
-		{"awaiting (pre-ADR-116 row)", func() domain.Invoice { i := queued(); i.AutoChargePending = false; return i }(), withCard,
+		{"awaiting (not queued)", func() domain.Invoice { i := queued(); i.AutoChargePending = false; return i }(), withCard,
 			domain.AttentionReasonAwaitingPayment, domain.AttentionSeverityInfo,
 			"This invoice hasn't been charged yet; use Charge now, or email the customer a payment link.",
 			"", []domain.AttentionAction{domain.AttentionActionChargeNow, domain.AttentionActionSendReminder}},
@@ -1217,55 +1162,6 @@ func TestTaxCopy_Shape(t *testing.T) {
 	}
 }
 
-// TestPausedCollectionCopy_OpenRunKeepsRetrying (sweep A2, 2026-10-21): a
-// collection pause keeps NEW invoices as drafts, but a dunning run already
-// open on an invoice keeps retrying it, as Stripe keeps retrying invoices
-// created before a pause. The paused notices said "adding a card won't charge
-// this invoice" and "won't be charged automatically" whatever the run was
-// doing, so an operator was told a charge would not happen that the next
-// retry made. With an open run, both notices say the retries continue and the
-// Details say how to stop them; without one, the old copy stays (it is true).
-func TestPausedCollectionCopy_OpenRunKeepsRetrying(t *testing.T) {
-	const (
-		noCardRetrying   = "Collection is paused, but payment retries for this invoice continue, so the next retry charges a card the customer adds."
-		noCardStopped    = "Collection is paused on the subscription, so adding a card won't charge this invoice until you resume it."
-		withCardRetrying = "Collection is paused, but payment retries for this invoice continue, so the next retry charges the card on file."
-		withCardStopped  = "Collection is paused on the subscription, so this invoice won't be charged automatically; use Charge now to collect it anyway."
-		howToStop        = "To stop the retries, void this invoice or mark it uncollectible from the ⋯ menu above."
-	)
-	cases := []struct {
-		name     string
-		hasCard  bool
-		retrying bool
-		reason   domain.AttentionReason
-		line1    string
-		stopHint bool
-	}{
-		{"no card, run retrying", false, true, domain.AttentionReasonNoPaymentMethod, noCardRetrying, true},
-		{"no card, no open run", false, false, domain.AttentionReasonNoPaymentMethod, noCardStopped, false},
-		{"card on file, run retrying", true, true, domain.AttentionReasonCollectionPaused, withCardRetrying, true},
-		{"card on file, no open run", true, false, domain.AttentionReasonCollectionPaused, withCardStopped, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
-				HasPaymentMethod: tc.hasCard, CollectionPaused: true, DunningRetrying: tc.retrying,
-				CustomerHasEmail: true, StripeConnected: true,
-			})
-			if att == nil || att.Reason != tc.reason {
-				t.Fatalf("got %+v, want %s", att, tc.reason)
-			}
-			if got := strings.Split(att.Message, "\n")[0]; got != tc.line1 {
-				t.Errorf("line 1 =\n%q\nwant\n%q", got, tc.line1)
-			}
-			checkShape(t, att.Message)
-			if has := strings.Contains(att.Detail, howToStop); has != tc.stopHint {
-				t.Errorf("detail says how to stop the retries = %v, want %v:\n%s", has, tc.stopHint, att.Detail)
-			}
-		})
-	}
-}
-
 // With no HOSTED_INVOICE_BASE_URL the hosted invoice page takes no payment
 // and the payment email has no link. The authentication_required notice
 // must not tell the operator to email that link: it says to set the address,
@@ -1378,7 +1274,6 @@ func TestClassify_AmountBelowMinimum(t *testing.T) {
 	for name, atc := range map[string]attentionContext{
 		"card on file":       {HasPaymentMethod: true},
 		"no card on file":    {},
-		"collection paused":  {HasPaymentMethod: true, CollectionPaused: true},
 		"retry still queued": {HasPaymentMethod: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1549,24 +1444,21 @@ func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 	)
 	cases := []struct {
 		name                      string
-		pause                     bool
 		hasEmail, emailOff, ended bool
 		reason                    domain.AttentionReason
 		message                   string
 	}{
-		{"email", false, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent},
-		{"no email", false, false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
-		{"email off", false, true, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + off},
-		{"no email and email off", false, false, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
-		{"paused, email", true, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent},
-		{"recovery ended", false, true, false, true, domain.AttentionReasonDunningExhausted, "Retries stopped; " + line1 + "\n" + sent},
-		{"recovery ended, paused", true, true, false, true, domain.AttentionReasonDunningExhausted, "Retries stopped and collection is paused; " + line1 + "\n" + sent},
+		{"email", true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent},
+		{"no email", false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
+		{"email off", true, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + off},
+		{"no email and email off", false, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
+		{"recovery ended", true, false, true, domain.AttentionReasonDunningExhausted, "Retries stopped; " + line1 + "\n" + sent},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected: false, CustomerHasEmail: tc.hasEmail, InvoiceEmailOff: tc.emailOff,
-				CollectionPaused: tc.pause, DunningEscalated: tc.ended,
+				DunningEscalated: tc.ended,
 			})
 			if att == nil || att.Reason != tc.reason {
 				t.Fatalf("got %+v, want %s", att, tc.reason)

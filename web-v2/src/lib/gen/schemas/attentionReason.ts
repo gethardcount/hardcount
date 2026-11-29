@@ -41,25 +41,20 @@
  * - `payment_scheduled`: the invoice is queued, and the automatic
  *   charge collects it on its next run.
  * - `awaiting_payment`: the invoice is unpaid and not queued for an
- *   automatic charge. Only invoices written by older releases reach
- *   this state.
+ *   automatic charge, so the automatic charge skips it. Collect it
+ *   with Charge now (`POST /v1/invoices/{id}/collect`), or email the
+ *   customer a payment link. Every invoice is queued when it is finalized, so
+ *   only an invoice taken out of the queue reaches this state: one an
+ *   older release wrote, or one held by paused collection when the
+ *   upgrade that removed it ran.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
- *   first run after a card is added, unless collection is paused on
- *   the subscription. When Stripe is not connected for the invoice's
- *   mode, no card can be added online and the invoice is emailed
- *   instead. `message` says which applies.
+ *   first run after a card is added. When Stripe is not connected for
+ *   the invoice's mode, no card can be added online and the invoice is
+ *   emailed instead. `message` says which applies.
  * - `dunning_exhausted`: the customer still has no card and automatic
  *   recovery has ended without collecting; the policy's final action
- *   ran. If that action paused collection on the subscription, resume
- *   it too: the automatic charge skips a paused subscription even
- *   after a card is added.
- * - `collection_paused`: the invoice is queued for an automatic charge,
- *   but its subscription has `pause_collection` set, so the automatic
- *   charge skips it. A dunning run already open on the invoice keeps
- *   retrying it through the pause, and `message` then says so. With no
- *   open run it is not charged automatically until collection
- *   resumes.
+ *   ran.
  * - `dispute_lost`: the customer disputed a payment on the invoice with
  *   their bank, and the dispute closed as `lost`, so the bank took the
  *   money back. The invoice stays paid. On an ordinary invoice you
@@ -126,7 +121,6 @@ export const AttentionReason = {
   awaiting_payment: 'awaiting_payment',
   no_payment_method: 'no_payment_method',
   dunning_exhausted: 'dunning_exhausted',
-  collection_paused: 'collection_paused',
   dispute_lost: 'dispute_lost',
   dispute_open: 'dispute_open',
   dispute_won_after_loss: 'dispute_won_after_loss',

@@ -104,9 +104,7 @@ func (h *Handler) getPolicy(w http.ResponseWriter, r *http.Request) {
 // read as off, empty or a default. It also declares the keys those settings
 // replaced, only so they can be refused by name with what to send instead:
 // the pre-ADR-112 `final_action`, and the three schedule fields that
-// retry_days replaced (2026-10-23). A caller still sending
-// `final_action: "cancel_subscription"` would otherwise store a policy that
-// pauses and never writes off.
+// retry_days replaced (2026-10-23).
 type policyBody struct {
 	domain.DunningPolicy
 	Enabled                 *bool                             `json:"enabled"`
@@ -141,7 +139,7 @@ func decodePolicyBody(w http.ResponseWriter, r *http.Request) (domain.DunningPol
 	}
 	if body.FinalAction != nil {
 		respond.ValidationField(w, r, "final_action",
-			"final_action is no longer accepted — it decided two separate things. Send final_subscription_action (none|pause|cancel) and final_invoice_action (none|mark_uncollectible) instead")
+			"final_action is no longer accepted — it decided two separate things. Send final_subscription_action (none|cancel) and final_invoice_action (none|mark_uncollectible) instead")
 		return domain.DunningPolicy{}, false
 	}
 	for _, old := range []struct {

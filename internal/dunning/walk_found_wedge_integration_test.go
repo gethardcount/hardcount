@@ -166,7 +166,7 @@ func TestProcessDueRuns_TerminalInvoiceResolvesWithoutPolicy(t *testing.T) {
 	}
 
 	svc := dunning.NewService(dstore, nil, nil)
-	svc.SetSubscriptionPauser(nil, istore) // wires the InvoiceGetter the terminal check reads
+	svc.SetInvoiceGetter(istore) // wires the InvoiceGetter the terminal check reads
 
 	if _, errs := svc.ProcessDueRuns(ctx, tenantID, 50); len(errs) != 0 {
 		t.Fatalf("processing a terminal-invoice run with a missing policy must not error — the resolve needs no policy: %v", errs)

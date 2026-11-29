@@ -218,11 +218,9 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 			writtenOff   bool
 			problem      string
 		}{
-			{"pause", "subscription_paused", false, "Collection paused"},
 			{"cancel", "subscription_canceled", false, "Subscription canceled"},
 			{"write-off alone: the uncollectible row beside it says so", "invoice_marked_uncollectible", true, ""},
 			{"cancel and write-off", "subscription_canceled+invoice_marked_uncollectible", true, "Subscription canceled"},
-			{"pause and write-off", "subscription_paused+invoice_marked_uncollectible", true, "Collection paused"},
 			{"nothing changed", "", false, "Nothing else changes; the invoice stays open."},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -620,4 +618,37 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestActivityLines_EarlierReleasePauseStillReads: only earlier releases,
+// whose retry policies could pause collection, wrote the escalation outcome
+// token subscription_paused. Their escalated events stay in the database, so
+// the payment-recovery row still says what exhaustion did, alone and beside a
+// write-off that the uncollectible row already shows.
+//
+// Mutation: drop tokenSubscriptionPaused from escalationProblem, and both
+// rows lose their problem line.
+func TestActivityLines_EarlierReleasePauseStillReads(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, reason string
+		writtenOff   bool
+	}{
+		{"pause", "subscription_paused", false},
+		{"pause and write-off", "subscription_paused+invoice_marked_uncollectible", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed, AmountDueCents: 4900, TotalAmountCents: 4900, IssuedAt: &at}
+			if tc.writtenOff {
+				inv.Status, inv.UncollectibleAt = domain.InvoiceUncollectible, &at
+			}
+			events := fetchWire(t, wireCase{
+				inv:    inv,
+				runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningEscalated, Resolution: domain.ResolutionRetriesExhausted}},
+				events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventEscalated, AttemptCount: 3, Reason: tc.reason, CreatedAt: at}},
+			})
+			wantRow(t, oneRow(t, events, "escalated"), "Payment retries ran out", "warning", "Collection paused", "Automatic")
+		})
+	}
 }

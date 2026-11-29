@@ -32,13 +32,6 @@ type recordingSubCanceler struct{ calls int }
 
 func (c *recordingSubCanceler) Cancel(_ context.Context, _, _ string) error { c.calls++; return nil }
 
-type recordingPauser struct{ calls int }
-
-func (p *recordingPauser) PauseCollection(_ context.Context, _, _, _ string) (bool, error) {
-	p.calls++
-	return true, nil
-}
-
 // dueRunAt seeds an active run for inv_1 that is due now (backdated
 // next_action_at) with the given attempt count.
 func dueRunAt(t *testing.T, store *memStore, svc *Service, attempt int) domain.InvoiceDunningRun {
@@ -168,7 +161,7 @@ func TestProcessRun_PaidInvoice_ResolvesWithoutRetrying(t *testing.T) {
 	store := newMemStore()
 	retrier := &recordingRetrier{}
 	svc := NewService(store, retrier, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: paidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: paidInv()})
 
 	run := dueRunAt(t, store, svc, 1)
 	svc.ProcessDueRuns(context.Background(), "t1", 20)
@@ -201,7 +194,7 @@ func TestProcessRun_MaxRetriesPaid_DoesNotCancelSubscription(t *testing.T) {
 
 	canceler := &recordingSubCanceler{}
 	svc := NewService(store, &recordingRetrier{}, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: paidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: paidInv()})
 	svc.SetSubscriptionCanceler(canceler)
 
 	run := dueRunAt(t, store, svc, 3) // == default MaxRetryAttempts → would hit exhaustRun
@@ -228,7 +221,7 @@ func TestProcessRun_GatesOnStatusNotAmountDue(t *testing.T) {
 		ID: "inv_1", TenantID: "t1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, AmountDueCents: 0,
 	}
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: inv})
+	svc.SetInvoiceGetter(stubInvGet{inv: inv})
 
 	dueRunAt(t, store, svc, 1)
 	svc.ProcessDueRuns(context.Background(), "t1", 20)
@@ -261,7 +254,7 @@ func TestProcessRun_TerminalInvoice_ResolutionNamesWhichTerminal(t *testing.T) {
 			retrier := &recordingRetrier{}
 			svc := NewService(store, retrier, nil)
 			inv := domain.Invoice{ID: "inv_1", TenantID: "t1", Status: tc.status}
-			svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: inv})
+			svc.SetInvoiceGetter(stubInvGet{inv: inv})
 
 			run := dueRunAt(t, store, svc, 1)
 			svc.ProcessDueRuns(context.Background(), "t1", 20)
@@ -285,7 +278,7 @@ func TestProcessRun_InvoiceGetError_FallsThrough(t *testing.T) {
 	store := newMemStore()
 	retrier := &recordingRetrier{}
 	svc := NewService(store, retrier, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{err: errors.New("db blip")})
+	svc.SetInvoiceGetter(stubInvGet{err: errors.New("db blip")})
 
 	dueRunAt(t, store, svc, 1)
 	svc.ProcessDueRuns(context.Background(), "t1", 20)
@@ -340,7 +333,7 @@ func TestExhaustRun_LatePaidRecheck_DoesNotCancel(t *testing.T) {
 	canceler := &recordingSubCanceler{}
 	svc := NewService(store, &noopRetrier{}, nil)
 	svc.SetRetrier(&settlingDeclineRetrier{paid: &paid})
-	svc.SetSubscriptionPauser(&recordingPauser{}, flagInvGet{paid: &paid})
+	svc.SetInvoiceGetter(flagInvGet{paid: &paid})
 	svc.SetSubscriptionCanceler(canceler)
 
 	// attempt 2 → this tick is the final (3rd) attempt → a failed charge reaches exhaustRun.
@@ -382,7 +375,7 @@ func TestExhaustRun_ResolvedDuringTerminalAction_NoEscalatedClobber(t *testing.T
 	store.policy = &p
 
 	svc := NewService(store, &noopRetrier{}, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	canceler := &resolvingCanceler{svc: svc}
 	svc.SetSubscriptionCanceler(canceler)
 
@@ -440,39 +433,5 @@ func TestProcessRun_StaleSnapshot_DoesNotChargeOrClobber(t *testing.T) {
 	}
 	if got.State != domain.DunningActive {
 		t.Fatalf("state = %q, want active", got.State)
-	}
-}
-
-// settlingPauser models the payment that commits between exhaustRun's late
-// paid re-check and dunning's pause write: the pause finds the invoice paid
-// and pauses nothing (subscription.PostgresStore.SetDunningPause).
-type settlingPauser struct{ paid *bool }
-
-func (p settlingPauser) PauseCollection(_ context.Context, _, _, _ string) (bool, error) {
-	*p.paid = true
-	return false, nil
-}
-
-// An invoice paid just before dunning's pause lands closes the run as
-// recovered in that same tick. Before, the run was saved active with
-// resolution action_failed and a retry a day out, beside a paid invoice.
-func TestExhaust_PauseFindsInvoicePaid_ResolvesRecovered(t *testing.T) {
-	store := newMemStore()
-	twoAxisPolicy(store, domain.SubActionPause, domain.InvActionNone)
-	svc := NewService(store, &noopRetrier{}, nil)
-	paid := false
-	emails := &capturingEscalationEmail{}
-	svc.SetSubscriptionPauser(settlingPauser{paid: &paid}, flagInvGet{paid: &paid})
-	svc.SetEmailNotifier(emails)
-
-	run := exhaustedRun(t, store, svc)
-	svc.ProcessDueRuns(context.Background(), "t1", 20)
-
-	got := store.runs[run.ID]
-	if got.State != domain.DunningResolved || got.Resolution != domain.ResolutionPaymentRecovered {
-		t.Fatalf("run = state %q, resolution %q; want resolved as payment_recovered", got.State, got.Resolution)
-	}
-	if len(emails.outcomes) != 0 {
-		t.Errorf("escalation emails %v for a paid invoice, want none", emails.outcomes)
 	}
 }

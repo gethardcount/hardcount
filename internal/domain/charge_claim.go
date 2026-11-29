@@ -14,9 +14,6 @@ const (
 	// not in the auto-charge queue (paid, voided, failed into dunning, or
 	// gone).
 	ChargeNothingToCharge
-	// ChargeCollectionPaused: its subscription's collection is paused at the
-	// invoice's own now.
-	ChargeCollectionPaused
 	// ChargePayingOnHostedPage: the customer may be paying it on the hosted
 	// page (HostedCheckoutLiveSQL).
 	ChargePayingOnHostedPage

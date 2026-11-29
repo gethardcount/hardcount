@@ -1,7 +1,7 @@
 // Plain words for the reason tokens on dunning runs and their timeline
 // events. The server stores stable machine tokens (domain/dunning.go); the
 // Dunning page used to print them as-is ("no_payment_method",
-// "subscription_paused+invoice_marked_uncollectible").
+// "subscription_canceled+invoice_marked_uncollectible").
 //
 // run.reason is why recovery STARTED, not a payment failure: a card-less run
 // never charged anything, so a red "Last failure reason" box was wrong.
@@ -26,7 +26,6 @@ const LABELS: Record<string, string> = {
   // A retry whose payment Stripe is still processing: recovery waits for it.
   payment_processing: 'Payment processing',
   // Final actions at exhaustion (DunningEscalationOutcome.Reason, joined by "+")
-  subscription_paused: 'Subscription paused',
   subscription_canceled: 'Subscription canceled',
   invoice_marked_uncollectible: 'Invoice written off',
 }

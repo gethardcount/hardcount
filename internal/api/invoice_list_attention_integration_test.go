@@ -36,7 +36,7 @@ func (c *tenantTxCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQue
 
 // Issue #1142: GET /v1/invoices took ~110 ms for 25 rows because every row
 // read its own attention facts (payment setup, Stripe credentials, and for
-// unpaid rows customer, dunning run, pause, payment page), each its own
+// unpaid rows customer, dunning run, payment page), each its own
 // transaction. Real Postgres, production wiring (router.go): the page now
 // costs the same number of transactions at 7 rows as at 47, and every
 // batched fact still reaches its row's banner, the same banner Get shows.
@@ -101,14 +101,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	// "scheduled".
 	scheduled := newInvoice("scheduled", newCustomer("ready", "ready@acme.test", true), "", domain.InvoiceFinalized, domain.PaymentPending)
 
-	pausedCust := newCustomer("paused", "paused@acme.test", true)
-	exec(`INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status, billing_time, pause_collection_behavior)
-		VALUES ('hc_sub_paused', $1, 'paused', 'paused', $2, 'active', 'anniversary', 'keep_as_draft')`, tenantID, pausedCust)
-	paused := newInvoice("paused", pausedCust, "hc_sub_paused", domain.InvoiceFinalized, domain.PaymentPending)
-	if err := seedInv.SetAutoChargePending(ctx, tenantID, paused, true); err != nil {
-		t.Fatalf("queue: %v", err)
-	}
-
 	noCardEmail := newInvoice("nocard-email", newCustomer("nocard-email", "nocard@acme.test", false), "", domain.InvoiceFinalized, domain.PaymentPending)
 	noCardNoEmail := newInvoice("nocard-noemail", newCustomer("nocard-noemail", "", false), "", domain.InvoiceFinalized, domain.PaymentPending)
 
@@ -136,7 +128,7 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	})
 	svc.SetCustomerReader(custStore)
 	svc.SetDunningRunReader(dunning.NewPostgresStore(traced))
-	svc.SetSubscriptionPauseReader(subscription.NewPostgresStore(traced))
+	svc.SetSubscriptionReader(subscription.NewPostgresStore(traced))
 	svc.SetPaymentPageReader(invStore)
 	svc.SetStripeChecker(stripeConnectedForTest{connected: true})
 
@@ -171,7 +163,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		scheduled:     "payment.scheduled",         // ready card, queued at finalize: payment readiness
-		paused:        "payment.collection_paused", // queued on a paused sub: pause state
 		noCardEmail:   "payment.no_payment_method", // no card
 		noCardNoEmail: "payment.no_payment_method", // no card
 		escalated:     "payment.dunning_exhausted", // escalated run: dunning
@@ -215,8 +206,8 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 			smallTx, len(rows), bigTx, len(bigRows))
 	}
 	// List (1) + readiness (customers, payment methods: 2) + email (1) +
-	// dunning (1) + pause (1) + payment pages (1).
-	if bigTx > 7 {
-		t.Errorf("tenant transactions for a %d-row page = %d, want <= 7", len(bigRows), bigTx)
+	// dunning (1) + payment pages (1).
+	if bigTx > 6 {
+		t.Errorf("tenant transactions for a %d-row page = %d, want <= 6", len(bigRows), bigTx)
 	}
 }

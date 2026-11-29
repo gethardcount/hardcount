@@ -401,22 +401,18 @@ func (crashingTaxCommitter) CheckTaxCalculationUsable(context.Context, string, s
 	return nil
 }
 
-// stoppingStore stops the process inside a tax retry's transaction: in the
-// pause read, before the finalize (beforeFinalize), or right after the
+// stoppingStore stops the process inside a tax retry's transaction: after the
+// tax write, before the finalize (beforeFinalize), or right after the
 // finalize's writes, before the commit (afterFinalize).
 type stoppingStore struct {
 	*invoice.PostgresStore
 	beforeFinalize, afterFinalize bool
 }
 
-func (s stoppingStore) CollectionPausedTx(ctx context.Context, tx *sql.Tx, invoiceID string, at time.Time) (bool, error) {
+func (s stoppingStore) FinalizeDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, onFinalized func(*sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
 	if s.beforeFinalize {
 		panic("process stopped in the tax retry's transaction, before the finalize")
 	}
-	return s.PostgresStore.CollectionPausedTx(ctx, tx, invoiceID, at)
-}
-
-func (s stoppingStore) FinalizeDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, onFinalized func(*sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
 	inv, err := s.PostgresStore.FinalizeDraftTx(ctx, tx, tenantID, id, onFinalized)
 	if err == nil && s.afterFinalize {
 		panic("process stopped in the tax retry's transaction, after the finalize")

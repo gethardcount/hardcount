@@ -10,12 +10,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// Dunning's final pause and cancel wait for the invoice grace (ADR-120
-// amendment 2026-10-22); the operator's writes close the ended period at
-// once. These tests pin which closes wait, on the in-memory store with a
-// biller that closes whole periods the way the engine does. The
-// real-Postgres proof is api.TestInvoiceGrace_DunningPauseWaitsForTheGrace and
-// its siblings.
+// Dunning's final cancel waits for the invoice grace (ADR-120 amendment
+// 2026-10-22); the operator's writes close the ended period at once. These
+// tests pin which closes wait, on the in-memory store with a biller that
+// closes whole periods the way the engine does. The real-Postgres proof is
+// api.TestInvoiceGrace_DunningCancelWaitsForTheGrace and its siblings.
 
 var (
 	graceB  = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
@@ -78,23 +77,10 @@ func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 
 func (f *graceFixture) sub() domain.Subscription { return f.store.subs[f.subID] }
 
-// dunningAction runs dunning's pause or cancel.
-func (f *graceFixture) dunningAction(action string) error {
-	ctx := context.Background()
-	if action == "pause" {
-		_, err := f.svc.PauseCollectionForDunning(ctx, "t1", f.subID, "inv_1")
-		return err
-	}
-	_, err := f.svc.CancelForDunning(ctx, "t1", f.subID)
+// dunningCancel runs dunning's final cancel.
+func (f *graceFixture) dunningCancel() error {
+	_, err := f.svc.CancelForDunning(context.Background(), "t1", f.subID)
 	return err
-}
-
-// applied reports whether the action's end state holds.
-func (f *graceFixture) applied(action string) bool {
-	if action == "pause" {
-		return f.sub().PauseCollection != nil
-	}
-	return f.sub().Status == domain.SubscriptionCanceled
 }
 
 func wantGraceWait(t *testing.T, err error, until time.Time) {
@@ -110,33 +96,30 @@ func wantGraceWait(t *testing.T, err error, until time.Time) {
 
 // The close is asked with the grace and closes nothing; the guard after it
 // answers the wait. Mutation checks: remove the guard from closeEndedPeriods
-// → the pause is refused unbilled_period and the cancel applies; pass 0 to
-// BillDue → April closes.
-func TestDunningActions_InsideTheGrace_WaitAndBillNothing(t *testing.T) {
-	for _, action := range []string{"pause", "cancel"} {
-		t.Run(action, func(t *testing.T) {
-			f := newGraceFixture(t, graceB, graceB.Add(5*time.Minute))
-			wantGraceWait(t, f.dunningAction(action), graceB.Add(testGrace))
-			if len(f.biller.graces) != 1 || f.biller.graces[0] != testGrace {
-				t.Fatalf("graces=%v, want one close with the grace", f.biller.graces)
-			}
-			if f.applied(action) || !f.sub().CurrentBillingPeriodStart.Equal(graceB.AddDate(0, -1, 0)) {
-				t.Fatalf("status=%s pause=%+v period start=%v, want nothing changed", f.sub().Status, f.sub().PauseCollection, f.sub().CurrentBillingPeriodStart)
-			}
-		})
+// → the cancel applies; pass 0 to BillDue → April closes.
+func TestDunningCancel_InsideTheGrace_WaitsAndBillsNothing(t *testing.T) {
+	f := newGraceFixture(t, graceB, graceB.Add(5*time.Minute))
+	wantGraceWait(t, f.dunningCancel(), graceB.Add(testGrace))
+	if len(f.biller.graces) != 1 || f.biller.graces[0] != testGrace {
+		t.Fatalf("graces=%v, want one close with the grace", f.biller.graces)
+	}
+	if f.sub().Status == domain.SubscriptionCanceled || !f.sub().CurrentBillingPeriodStart.Equal(graceB.AddDate(0, -1, 0)) {
+		t.Fatalf("status=%s period start=%v, want nothing changed", f.sub().Status, f.sub().CurrentBillingPeriodStart)
 	}
 }
 
 // Mutation check: pass the grace from the operator's paths → they wait too.
+// The schedule goes through CloseEndedPeriodFirst, the pre-step of every
+// write other than a cancel; the cancel closes through its own attempt.
 func TestOperatorWrites_InsideTheGrace_CloseNow(t *testing.T) {
 	now := graceB.Add(5 * time.Minute)
-	t.Run("pause", func(t *testing.T) {
+	t.Run("schedule cancel", func(t *testing.T) {
 		f := newGraceFixture(t, graceB, now)
-		if _, err := f.svc.PauseCollection(context.Background(), "t1", f.subID, PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft}); err != nil {
-			t.Fatalf("PauseCollection: %v", err)
+		if _, err := f.svc.ScheduleCancel(context.Background(), "t1", f.subID); err != nil {
+			t.Fatalf("ScheduleCancel: %v", err)
 		}
-		if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || !f.sub().CurrentBillingPeriodStart.Equal(graceB) || f.sub().PauseCollection == nil {
-			t.Fatalf("graces=%v period start=%v pause=%+v, want one close with no grace, May running, paused", f.biller.graces, f.sub().CurrentBillingPeriodStart, f.sub().PauseCollection)
+		if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || !f.sub().CurrentBillingPeriodStart.Equal(graceB) || !f.sub().CancelAtPeriodEnd {
+			t.Fatalf("graces=%v period start=%v cancel_at_period_end=%v, want one close with no grace, May running, scheduled", f.biller.graces, f.sub().CurrentBillingPeriodStart, f.sub().CancelAtPeriodEnd)
 		}
 	})
 	t.Run("cancel", func(t *testing.T) {
@@ -150,8 +133,8 @@ func TestOperatorWrites_InsideTheGrace_CloseNow(t *testing.T) {
 	})
 }
 
-// The cases where dunning's action does not wait.
-func TestDunningActions_CloseWhenNoGraceApplies(t *testing.T) {
+// The cases where dunning's cancel does not wait.
+func TestDunningCancel_ClosesWhenNoGraceApplies(t *testing.T) {
 	cases := []struct {
 		name      string
 		now       time.Time
@@ -162,36 +145,34 @@ func TestDunningActions_CloseWhenNoGraceApplies(t *testing.T) {
 		{"past the grace", graceB.Add(testGrace), testGrace, testGrace},
 	}
 	for _, c := range cases {
-		for _, action := range []string{"pause", "cancel"} {
-			t.Run(c.name+"/"+action, func(t *testing.T) {
-				f := newGraceFixture(t, graceB, c.now)
-				f.svc.SetInvoiceGrace(c.grace)
-				if err := f.dunningAction(action); err != nil {
-					t.Fatalf("%s: %v", action, err)
-				}
-				if len(f.biller.graces) != 1 || f.biller.graces[0] != c.wantGrace {
-					t.Fatalf("graces=%v, want one close with grace %v", f.biller.graces, c.wantGrace)
-				}
-				if !f.applied(action) || !f.sub().CurrentBillingPeriodStart.Equal(graceB) {
-					t.Fatalf("status=%s pause=%+v period start=%v, want the action applied with May running", f.sub().Status, f.sub().PauseCollection, f.sub().CurrentBillingPeriodStart)
-				}
-			})
-		}
+		t.Run(c.name, func(t *testing.T) {
+			f := newGraceFixture(t, graceB, c.now)
+			f.svc.SetInvoiceGrace(c.grace)
+			if err := f.dunningCancel(); err != nil {
+				t.Fatalf("cancel: %v", err)
+			}
+			if len(f.biller.graces) != 1 || f.biller.graces[0] != c.wantGrace {
+				t.Fatalf("graces=%v, want one close with grace %v", f.biller.graces, c.wantGrace)
+			}
+			if f.sub().Status != domain.SubscriptionCanceled || !f.sub().CurrentBillingPeriodStart.Equal(graceB) {
+				t.Fatalf("status=%s period start=%v, want canceled with May running", f.sub().Status, f.sub().CurrentBillingPeriodStart)
+			}
+		})
 	}
 }
 
-// TestDunningActions_CatchUp_ClosesTheOlderPeriodAndWaits: April and May both
-// ended unbilled. Dunning's pause at Jun 1 00:05 closes April, which is past
+// TestDunningCancel_CatchUp_ClosesTheOlderPeriodAndWaits: April and May both
+// ended unbilled. Dunning's cancel at Jun 1 00:05 closes April, which is past
 // its grace, and waits for May's.
 //
 // Mutation check: pass 0 to BillDue from closeEndedPeriods → May closes too.
-func TestDunningActions_CatchUp_ClosesTheOlderPeriodAndWaits(t *testing.T) {
+func TestDunningCancel_CatchUp_ClosesTheOlderPeriodAndWaits(t *testing.T) {
 	f := newGraceFixture(t, graceB, graceP2.Add(5*time.Minute))
-	wantGraceWait(t, f.dunningAction("pause"), graceP2.Add(testGrace))
+	wantGraceWait(t, f.dunningCancel(), graceP2.Add(testGrace))
 	if len(f.biller.graces) != 1 || f.biller.graces[0] != testGrace {
 		t.Fatalf("graces=%v, want one close with the grace", f.biller.graces)
 	}
-	if !f.sub().CurrentBillingPeriodStart.Equal(graceB) || f.sub().PauseCollection != nil {
-		t.Fatalf("period start=%v pause=%+v, want April closed, May open, not paused", f.sub().CurrentBillingPeriodStart, f.sub().PauseCollection)
+	if !f.sub().CurrentBillingPeriodStart.Equal(graceB) || f.sub().Status == domain.SubscriptionCanceled {
+		t.Fatalf("period start=%v status=%s, want April closed, May open, not canceled", f.sub().CurrentBillingPeriodStart, f.sub().Status)
 	}
 }

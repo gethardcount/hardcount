@@ -67,7 +67,7 @@ func TestExhaust_LateRecheckReadErrorFiresNothing(t *testing.T) {
 		{inv: paid},        // any later read
 	}}
 	canceler := &recordingSubCanceler{}
-	svc.SetSubscriptionPauser(&recordingPauser{}, getter)
+	svc.SetInvoiceGetter(getter)
 	svc.SetSubscriptionCanceler(canceler)
 
 	run := exhaustedRun(t, store, svc)
@@ -107,7 +107,7 @@ func TestExhaust_NoActionPolicyReadErrorRetries(t *testing.T) {
 	store := newMemStore()
 	twoAxisPolicy(store, domain.SubActionNone, domain.InvActionNone)
 	svc := NewService(store, &noopRetrier{}, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, &seqInvGet{steps: []stubInvGet{{inv: unpaidInv()}, {err: errBlip}}})
+	svc.SetInvoiceGetter(&seqInvGet{steps: []stubInvGet{{inv: unpaidInv()}, {err: errBlip}}})
 	run := exhaustedRun(t, store, svc)
 	_, runErrs := svc.ProcessDueRuns(context.Background(), "t1", 20)
 	if len(runErrs) == 0 {

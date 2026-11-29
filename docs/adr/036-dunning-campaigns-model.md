@@ -1,7 +1,7 @@
 # ADR-036: Dunning campaigns model (multi-policy-per-tenant)
 
 **Date:** 2026-05-16
-**Status:** Accepted (amended 2026-05-16 — terminal-action set + pause-semantics fix; amended 2026-07-05 — initial-default-at-first-create + no-policy = deliberate skip; amended 2026-10-17 — new accounts start with a seeded default, [ADR-123](123-new-accounts-start-with-a-default-dunning-policy.md); amended 2026-10-22 — a collection pause does not stop open runs; amended 2026-10-22 — a dunning pause lifts when its invoice is paid; amended 2026-10-23 — the schedule is one list of days, `retry_days`; **the terminal-action half is SUPERSEDED by [ADR-112](112-dunning-exhaustion-settles-two-questions.md), 2026-08-05**; see Amendment sections below); amended 2026-11-25: one policy per account and mode, no named policies and no per-customer assignment
+**Status:** Accepted (amended 2026-05-16 — terminal-action set + pause-semantics fix; amended 2026-07-05 — initial-default-at-first-create + no-policy = deliberate skip; amended 2026-10-17 — new accounts start with a seeded default, [ADR-123](123-new-accounts-start-with-a-default-dunning-policy.md); amended 2026-10-22 — a collection pause does not stop open runs; amended 2026-10-22 — a dunning pause lifts when its invoice is paid; amended 2026-10-23 — the schedule is one list of days, `retry_days`; **the terminal-action half is SUPERSEDED by [ADR-112](112-dunning-exhaustion-settles-two-questions.md), 2026-08-05**; see Amendment sections below); amended 2026-11-25: one policy per account and mode, no named policies and no per-customer assignment; amended 2026-11-29: pausing collection is removed
 
 > ⚠️ **The 2026-05-16 amendment below describes a `final_action` column that no
 > longer exists.** [ADR-112](112-dunning-exhaustion-settles-two-questions.md)
@@ -575,3 +575,10 @@ and deleted the others. Only the customer page and `PATCH /v1/customers`
 could assign a policy; no recipe, demo or seed ever did, and the job the
 product serves has one schedule for every customer. The rest of this record (the
 schedule, the final actions, the no-policy skip) stands.
+
+## Amendment 2026-11-29 — no pause
+
+Pausing collection is removed, so the `pause` row of the 2026-05-16
+amendment and both amendments of 2026-10-22 no longer apply. A policy's
+final subscription action is `none` or `cancel` (ADR-112), and migration
+00257 turns a stored `pause` into `none`.

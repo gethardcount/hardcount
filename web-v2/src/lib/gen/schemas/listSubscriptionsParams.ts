@@ -13,7 +13,6 @@
  */
 import type { LimitParameter } from './limitParameter';
 import type { ListSubscriptionsBilling } from './listSubscriptionsBilling';
-import type { ListSubscriptionsCollection } from './listSubscriptionsCollection';
 import type { ListSubscriptionsDir } from './listSubscriptionsDir';
 import type { ListSubscriptionsSort } from './listSubscriptionsSort';
 import type { ListSubscriptionsStatus } from './listSubscriptionsStatus';
@@ -30,8 +29,6 @@ customer_id?: string;
 plan_id?: string;
 /**
  * Exact status. Any other value is a 422 with `param: status`.
- * Paused collection is not
- * a status: use `collection=paused`.
  */
 status?: ListSubscriptionsStatus;
 /**
@@ -42,15 +39,6 @@ status?: ListSubscriptionsStatus;
  * `param: billing`.
  */
 billing?: ListSubscriptionsBilling;
-/**
- * `paused` returns only active subscriptions whose
- * `pause_collection` is in force, whether a dashboard user or an
- * API key set it, or dunning (Hardcount's automatic payment
- * retries) did. A timed pause ends at `resumes_at`, even while the
- * response still carries it.
- * Any other value is a 422 with `param: collection`.
- */
-collection?: ListSubscriptionsCollection;
 /**
  * Case-insensitive substring match on display name or code.
  */

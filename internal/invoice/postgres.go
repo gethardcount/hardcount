@@ -24,13 +24,12 @@ import (
 )
 
 type PostgresStore struct {
-	db                  *postgres.DB
-	enc                 *crypto.Encryptor
-	outbox              OutboxEnqueuer
-	commitFunder        CommitFunder
-	numberer            InvoiceNumberer
-	dunningPauseRelease DunningPauseReleaser
-	disputeLoss         DisputeLossRecorder
+	db           *postgres.DB
+	enc          *crypto.Encryptor
+	outbox       OutboxEnqueuer
+	commitFunder CommitFunder
+	numberer     InvoiceNumberer
+	disputeLoss  DisputeLossRecorder
 }
 
 func NewPostgresStore(db *postgres.DB) *PostgresStore {
@@ -79,33 +78,6 @@ func (s *PostgresStore) SetCommitFunder(f CommitFunder) { s.commitFunder = f }
 // SetInvoiceNumberer wires the number a top-up takes when its payment issues
 // it. Unwired, paying a top-up fails loud and nothing is written.
 func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
-
-// DunningPauseReleaser lifts a dunning collection pause in the transaction
-// that marks the invoice it was set for paid (ADR-036 amendment
-// 2026-10-22). Every paid flip goes through markPaidLockedTx, so every
-// payment path (card, offline, credit note, credits) releases the pause the
-// same way. LockDunningPauseTx runs first in each transaction that can reach
-// that flip, before the invoice row is locked, so the release takes the
-// subscription row before the invoice like every other writer of both.
-// Satisfied by *subscription.PostgresStore; declared consumer-side so the
-// invoice store needs no subscription import. The producer always wires it;
-// unwired, a dunning pause stays until the operator resumes it.
-type DunningPauseReleaser interface {
-	LockDunningPauseTx(ctx context.Context, tx *sql.Tx, invoiceID string) error
-	ReleaseDunningPauseTx(ctx context.Context, tx *sql.Tx, subID, paidInvoiceID string, at time.Time) error
-}
-
-// lockDunningPauseTx takes the subscription lock a release of invoiceID's
-// dunning pause needs, before the caller locks the invoice row.
-func (s *PostgresStore) lockDunningPauseTx(ctx context.Context, tx *sql.Tx, invoiceID string) error {
-	if s.dunningPauseRelease == nil {
-		return nil
-	}
-	return s.dunningPauseRelease.LockDunningPauseTx(ctx, tx, invoiceID)
-}
-
-// SetDunningPauseReleaser wires the dunning-pause release on payment.
-func (s *PostgresStore) SetDunningPauseReleaser(r DunningPauseReleaser) { s.dunningPauseRelease = r }
 
 // DisputeLossRecorder writes the credit note that records a lost dispute on
 // a top-up's own payment, on the dispute recorder's transaction
@@ -1230,14 +1202,10 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// An unpaid top-up is the one draft that may be paid: its line, tax and
 	// credit validity were decided when it was created, and this payment
 	// issues it (issueAndPayTopupLockedTx).
-	if err := s.lockDunningPauseTx(ctx, tx, id); err != nil {
-		return domain.Invoice{}, false, err
-	}
 	// FOR NO KEY UPDATE serializes with every other writer of the row and
 	// leaves a period closer's FOR KEY SHARE watermark read free
-	// (GetLatestThresholdInvoiceForCycleTx): this transaction can need the
-	// subscription lock that closer holds (the dunning-pause release), so
-	// the closer must not wait for it.
+	// (GetLatestThresholdInvoiceForCycleTx): a payment does not move the
+	// watermark, so the closer need not wait for it.
 	var status, taxStatus string
 	var reason sql.NullString
 	var amountDue int64
@@ -1588,14 +1556,6 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 		domain.ChargeAttemptSucceeded, "", inv.AmountPaidCents, "", ""); err != nil {
 		return domain.Invoice{}, err
 	}
-	// A dunning pause set for this invoice lifts in this transaction, so
-	// the release cannot be lost to a crash after commit. The caller took
-	// the subscription lock it needs first (lockDunningPauseTx).
-	if inv.SubscriptionID != "" && s.dunningPauseRelease != nil {
-		if err := s.dunningPauseRelease.ReleaseDunningPauseTx(ctx, tx, inv.SubscriptionID, inv.ID, now); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
 	return inv, nil
 }
 
@@ -1640,12 +1600,8 @@ func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand,
 // credit application, a settle, a void). FOR NO KEY UPDATE serializes with
 // those writers without blocking the foreign-key checks of rows that reference
 // the invoice. A note that leaves nothing due marks the invoice paid on this
-// tx (SettleZeroDueTx), so the subscription lock a dunning-pause release
-// needs is taken first.
+// tx (SettleZeroDueTx).
 func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
-	if err := s.lockDunningPauseTx(ctx, tx, id); err != nil {
-		return domain.Invoice{}, err
-	}
 	var inv domain.Invoice
 	err := tx.QueryRowContext(ctx,
 		`SELECT `+invCols+` FROM invoices WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE`,
@@ -1750,8 +1706,8 @@ func (s *PostgresStore) ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenan
 //
 // It settles only a finalized invoice whose payment is pending or failed, with
 // nothing due, tax ok, and no charge hold. Any hold refuses: dunning's final
-// action holds the invoice while it cancels or pauses the subscription and
-// writes the invoice off, and an invoice paid in the middle of that would turn
+// action holds the invoice while it cancels the subscription and writes the
+// invoice off, and an invoice paid in the middle of that would turn
 // the write-off into a failed final action. A stale hold refuses too
 // (ADR-127): its charge may have taken the money.
 //
@@ -1797,9 +1753,6 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 	}
 	defer postgres.Rollback(tx)
 
-	if err := s.lockDunningPauseTx(ctx, tx, id); err != nil {
-		return domain.Invoice{}, false, err
-	}
 	var one int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -2002,9 +1955,8 @@ func (s *PostgresStore) AddLineItemAtomicAudited(
 			errs.Invalid("", fmt.Sprintf("can only add line items to draft invoices, current status: %s", status))
 	}
 	// Lines are added only to an invoice the operator made (POST
-	// /v1/invoices). A draft billing made for a subscription (a period
-	// closed while collection was paused, or while tax could not be worked
-	// out) keeps billing's lines: its finalize does not work the tax out
+	// /v1/invoices). A draft billing made for a subscription (one whose tax
+	// could not be worked out yet) keeps billing's lines: its finalize does not work the tax out
 	// again, so an added line went out untaxed, and a Stripe Tax calculation
 	// committed when the draft was built left it out of the tax reported.
 	// Checked under the row lock, against the stored reason. The engine
@@ -2708,15 +2660,6 @@ func chargeClaimWhere(eligibility string) string {
 // charged stale. Since ADR-127 it also refuses while ANY hold is set,
 // including an expired one (chargeHoldFree).
 //
-// It refuses an invoice whose subscription has collection paused, read at the
-// database's now(), as the sweep's list does. The
-// collect that runs right after a finalize claims here without a list, so
-// without this an operator's Finalize on a paused subscription's draft
-// charged the card, while the finalize dialog said nothing is charged until
-// collection resumes. A refused invoice stays queued; the sweep collects it
-// once the pause ends. Charge now (ClaimChargeForManualCollect) and dunning
-// retries do not read the pause.
-//
 // Two load-bearing choices:
 //   - updated_at is NOT touched. It feeds the attention banner's age
 //     ("since"), the reconciler sweeps' staleness cool-offs, and the past-due
@@ -2756,7 +2699,6 @@ var autoChargeClaim = claimConditions{
 	{`auto_charge_pending = TRUE`, domain.ChargeNothingToCharge},
 	{chargeHoldFree, domain.ChargeHeldByAttempt},
 	{noLiveHostedPageSQL, domain.ChargePayingOnHostedPage},
-	{domain.NotPausedForCollectionSQL("invoices", "now()"), domain.ChargeCollectionPaused},
 }
 
 // where is the conditions' AND: the claim's predicate.
@@ -3005,8 +2947,8 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 }
 
 // ClaimChargeHoldForFinalAction takes the hold for dunning's final action
-// (ADR-112 amendment, ADR-127): while the subscription is canceled or paused
-// nothing can start a charge on the invoice, and the final action does not
+// (ADR-112 amendment, ADR-127): while the subscription is canceled nothing
+// can start a charge on the invoice, and the final action does not
 // run at all while a hold is set (a charge running, or one whose result was
 // lost). It closes two races: canceling a customer whose lost charge
 // succeeded, and the auto-charge sweep charging a no-card invoice whose card
@@ -3263,29 +3205,6 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id stri
 	return tx.Commit()
 }
 
-// CollectionPausedTx reports, on the caller's transaction, whether the
-// invoice's subscription has pause_collection in force at `at` (the same
-// predicate as the sweeps, domain.NotPausedForCollectionSQL). An invoice with no
-// subscription, or whose subscription is gone, is not paused. A tax retry
-// reads it inside UpdateTaxAtomic's transaction before it finalizes: a paused
-// subscription keeps its invoices as drafts.
-//
-// It takes no lock on the subscription. A cancel locks the subscription and
-// then its invoices; this transaction already holds the invoice row, so a
-// lock here would take the two in the other order.
-func (s *PostgresStore) CollectionPausedTx(ctx context.Context, tx *sql.Tx, invoiceID string, at time.Time) (bool, error) {
-	var notPaused bool
-	err := tx.QueryRowContext(ctx, `SELECT `+domain.NotPausedForCollectionSQL("i", "$2::timestamptz")+` FROM invoices i WHERE i.id = $1`,
-		invoiceID, at).Scan(&notPaused)
-	if err == sql.ErrNoRows {
-		return false, errs.ErrNotFound
-	}
-	if err != nil {
-		return false, fmt.Errorf("read the subscription's pause_collection: %w", err)
-	}
-	return !notPaused, nil
-}
-
 // ListAutoChargePending returns one page of invoices queued for the
 // auto-charge sweep, after the cursor `after`, oldest first — CRON path. The
 // engine pages through the whole queue every tick. A single oldest-first page
@@ -3315,7 +3234,6 @@ func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Ke
 		  AND i.payment_status = 'pending'
 		  AND i.status = 'finalized'
 		  AND i.livemode = $1
-		  AND `+domain.NotPausedForCollectionSQL("i", "now()")+`
 		  AND (i.created_at, i.id) > ($3, $4)
 		ORDER BY i.created_at ASC, i.id ASC
 		LIMIT $2
@@ -4193,12 +4111,8 @@ func (s *PostgresStore) GetLatestThresholdInvoiceForCycle(ctx context.Context, t
 // FOR KEY SHARE, not FOR SHARE: the paid flips (markPaidReportingTransition,
 // the credit note's LockForCreditNoteTx, SettleZeroDue) lock the invoice FOR
 // NO KEY UPDATE, which this lock does not wait for and does not block. Only
-// a void changes the watermark, and a paid flip can need the subscription
-// row while it holds the invoice: when dunning's SetDunningPause for this
-// invoice commits after the payment's LockDunningPauseTx read, the
-// payment's pause release waits for the subscription lock this closer
-// holds. Had this read waited for the payment, the two would deadlock.
-// Every writer that locks the invoice FOR UPDATE (void, write-off, charge
+// a void changes the watermark, so a payment need not wait for the closer,
+// nor the closer for it. Every writer that locks the invoice FOR UPDATE (void, write-off, charge
 // claims, payment failures, draft edits, disputes) takes no subscription
 // lock in that transaction, except the cancel's own prebill void, which
 // already holds it.

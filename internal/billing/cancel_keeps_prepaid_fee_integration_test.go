@@ -78,7 +78,7 @@ const (
 	day1Paid     day1State = iota // paid at the period's start
 	day1Unpaid                    // finalized and owed in full
 	day1InFlight                  // its charge is still running at Stripe
-	day1Draft                     // a draft: collection was paused
+	day1Draft                     // a draft: tax pending, the provider down
 )
 
 type prepaidCancelRig struct {
@@ -97,6 +97,9 @@ type prepaidCancelRig struct {
 	charger    *invoiceCharger
 	noPM       *testNoPMNotifier
 	cancelAt   time.Time
+	// taxOutage is the tax provider, down, of a day1Draft rig; nil for the
+	// other states.
+	taxOutage *outageTax
 }
 
 // prepaidRigOpts shapes one rig.
@@ -115,6 +118,9 @@ func newPrepaidCancelRig(t *testing.T, db *postgres.DB, name string, o prepaidRi
 	t.Helper()
 	if o.day1 != day1Paid && o.card {
 		t.Fatal("rig: a card on file would collect the day-1 invoice; the other day-1 states need card=false")
+	}
+	if o.day1 == day1Draft && o.taxRate > 0 {
+		t.Fatal("rig: a draft day-1 invoice comes from a tax outage, which computes no tax rate")
 	}
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, name)
@@ -169,7 +175,14 @@ func newPrepaidCancelRig(t *testing.T, db *postgres.DB, name string, o prepaidRi
 		creditSvc, settings, payments, charger, clock.NewFake(prepaidPeriodStart.Add(time.Hour)),
 	)
 	e.SetIntervalReader(subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
+	var taxOutage *outageTax
+	if o.day1 == day1Draft {
+		taxOutage = &outageTax{Provider: tax.NewNoneProvider()}
+		taxOutage.down.Store(true)
+		e.SetTaxProviderResolver(fixedTaxResolver{taxOutage})
+	} else {
+		e.SetTaxProviderResolver(tax.NewResolver(nil))
+	}
 	e.SetNoPaymentMethodNotifier(noPM)
 	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
@@ -190,12 +203,6 @@ func newPrepaidCancelRig(t *testing.T, db *postgres.DB, name string, o prepaidRi
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
 	subSvc := subscription.NewService(subStore, clock.NewFake(prepaidCancelAt))
 	subSvc.SetBiller(e)
-	if o.day1 == day1Draft {
-		if _, err := subSvc.PauseCollection(clock.WithEffectiveNow(ctx, periodStart), tenantID, sub.ID,
-			subscription.PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft}); err != nil {
-			t.Fatalf("pause collection: %v", err)
-		}
-	}
 	if sub, err = subStore.Get(ctx, tenantID, sub.ID); err != nil {
 		t.Fatalf("re-read subscription: %v", err)
 	}
@@ -225,10 +232,13 @@ func newPrepaidCancelRig(t *testing.T, db *postgres.DB, name string, o prepaidRi
 		t.Fatalf("ingest usage: %v", err)
 	}
 
+	invSvc := invoice.NewService(invStore, clock.Real(), settings)
+	invSvc.SetTaxRetrier(e)
 	return &prepaidCancelRig{
 		ctx: ctx, db: db, tenantID: tenantID, customerID: cust.ID, subID: sub.ID, day1ID: day1.ID,
-		invStore: invStore, invSvc: invoice.NewService(invStore, clock.Real(), settings), credit: creditSvc, cn: cnSvc,
+		invStore: invStore, invSvc: invSvc, credit: creditSvc, cn: cnSvc,
 		engine: e, subSvc: subSvc, charger: charger, noPM: noPM, cancelAt: prepaidCancelAt,
+		taxOutage: taxOutage,
 	}
 }
 
@@ -386,31 +396,35 @@ func TestCancel_PrepaidFeeChargeInFlight_InvoiceUnchanged(t *testing.T) {
 	}
 }
 
-// Collection was paused, so the day-1 invoice is a draft of 4900c. The cancel
-// leaves it a draft of 4900c with no note, and the final invoice, 3000c, is a
-// draft too and not collected. Finalized as usual afterwards, the day-1
-// invoice asks for its whole 4900c.
+// Tax is pending (the provider is down), so the day-1 invoice is a draft of
+// 4900c. The cancel leaves it a draft of 4900c with no note, and the final
+// invoice, 3000c, is a draft with its tax pending too and not collected. Once
+// the provider is back, the tax retry finalizes the day-1 invoice as usual,
+// and it asks for its whole 4900c.
 func TestCancel_PrepaidFeeOnADraft_StaysADraftUntilFinalized(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newPrepaidCancelRig(t, db, "R1 draft", prepaidRigOpts{usageUnits: prepaidUsageCents, day1: day1Draft})
 	before := r.invoice(t, r.day1ID)
-	if before.Status != domain.InvoiceDraft || before.TotalAmountCents != prepaidBaseCents {
-		t.Fatalf("fixture: day-1 invoice status=%s total=%dc, want a draft of %dc", before.Status, before.TotalAmountCents, prepaidBaseCents)
+	if before.Status != domain.InvoiceDraft || before.TaxStatus != domain.InvoiceTaxPending || before.TotalAmountCents != prepaidBaseCents {
+		t.Fatalf("fixture: day-1 invoice status=%s tax=%s total=%dc, want a draft of %dc with tax pending",
+			before.Status, before.TaxStatus, before.TotalAmountCents, prepaidBaseCents)
 	}
 	r.cancelImmediately(t)
 
 	r.requireDay1Unchanged(t, before)
 	final := r.finalInvoice(t)
-	if final.Status != domain.InvoiceDraft || final.TotalAmountCents != prepaidUsageCents {
-		t.Errorf("final invoice status=%s total=%dc, want a draft of %dc: collection is paused", final.Status, final.TotalAmountCents, prepaidUsageCents)
+	if final.Status != domain.InvoiceDraft || final.TaxStatus != domain.InvoiceTaxPending || final.TotalAmountCents != prepaidUsageCents {
+		t.Errorf("final invoice status=%s tax=%s total=%dc, want a draft of %dc: its tax is pending",
+			final.Status, final.TaxStatus, final.TotalAmountCents, prepaidUsageCents)
 	}
 	if charges, notified := r.charger.charges(final.ID), r.noPMNotified(final.ID); len(charges) != 0 || len(notified) != 0 {
 		t.Errorf("final invoice charges=%v no-card emails=%v, want none: a draft is not collected", charges, notified)
 	}
 
-	finalized, err := r.invSvc.Finalize(clock.WithEffectiveNow(r.ctx, r.cancelAt.Add(time.Hour)), r.tenantID, r.day1ID)
+	r.taxOutage.down.Store(false)
+	finalized, err := r.invSvc.RetryTax(clock.WithEffectiveNow(r.ctx, r.cancelAt.Add(time.Hour)), r.tenantID, r.day1ID)
 	if err != nil {
-		t.Fatalf("finalize the day-1 invoice: %v", err)
+		t.Fatalf("retry the day-1 invoice's tax: %v", err)
 	}
 	if finalized.Status != domain.InvoiceFinalized || finalized.TotalAmountCents != prepaidBaseCents || finalized.AmountDueCents != prepaidBaseCents {
 		t.Errorf("day-1 invoice after finalize: status=%s total=%dc amount_due=%dc, want finalized asking for %dc",

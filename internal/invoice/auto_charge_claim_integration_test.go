@@ -11,6 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
+	"github.com/gethardcount/hardcount/internal/pricing"
+	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -44,6 +46,111 @@ func seedClaimableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 		t.Fatalf("set auto_charge_pending: %v", err)
 	}
 	return inv
+}
+
+// seedQueuedSubInvoice is a finalized, owed, queued invoice on a fresh
+// subscription of a fresh customer: what an operator's Finalize of a cycle
+// draft leaves behind.
+func seedQueuedSubInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, num string) (inv domain.Invoice, subID string) {
+	t.Helper()
+	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_" + num, DisplayName: num})
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
+		Code: "plan-" + num, Name: num, Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Status: domain.PlanActive, BaseAmountCents: 5000, BaseBillTiming: domain.BillInArrears,
+	})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	ps := time.Now().UTC().AddDate(0, -1, 0)
+	pe := ps.AddDate(0, 1, 0)
+	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
+		Code: "sub-" + num, DisplayName: num, CustomerID: cust.ID,
+		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		StartedAt: &ps, Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
+	})
+	if err != nil {
+		t.Fatalf("create subscription: %v", err)
+	}
+	store := invoice.NewPostgresStore(db)
+	inv, err = store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		CustomerID: cust.ID, SubscriptionID: sub.ID, InvoiceNumber: num,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+		BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD",
+		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+		BillingPeriodStart: ps, BillingPeriodEnd: pe,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create invoice: %v", err)
+	}
+	if err := store.SetAutoChargePending(ctx, tenantID, inv.ID, true); err != nil {
+		t.Fatalf("queue invoice: %v", err)
+	}
+	return inv, sub.ID
+}
+
+func bypassExec(t *testing.T, db *postgres.DB, query string, args ...any) {
+	t.Helper()
+	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.Exec(query, args...); err != nil {
+		t.Fatalf("exec %q: %v", query, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
+
+// TestCollection_UnqueuedInvoiceWaitsForTheOperator: a finalized, owed
+// invoice that is not queued for collection (auto_charge_pending false) is
+// left to the operator. The auto-charge sweep does not list it and its claim
+// refuses it, so nothing charges it on its own, not even once a card is
+// added; Charge now claims it. Migration 00257 relies on this when it takes
+// invoices out of the queue: the upgrade charges none of them.
+//
+// Mutation: drop auto_charge_pending from ListAutoChargePending, and the
+// unqueued invoice is listed; require it in ClaimChargeForManualCollect, and
+// Charge now is refused.
+func TestCollection_UnqueuedInvoiceWaitsForTheOperator(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Unqueued Waits")
+	store := invoice.NewPostgresStore(db)
+
+	queued, _ := seedQueuedSubInvoice(t, db, ctx, tenantID, "INV-UNQ-QUEUED")
+	unqueued, _ := seedQueuedSubInvoice(t, db, ctx, tenantID, "INV-UNQ-OUT")
+	if err := store.SetAutoChargePending(ctx, tenantID, unqueued.ID, false); err != nil {
+		t.Fatalf("take the invoice out of the queue: %v", err)
+	}
+
+	page, err := store.ListAutoChargePending(ctx, walk.Key{}, 100)
+	if err != nil {
+		t.Fatalf("ListAutoChargePending: %v", err)
+	}
+	listed := map[string]bool{}
+	for _, inv := range page {
+		listed[inv.ID] = true
+	}
+	if listed[unqueued.ID] {
+		t.Error("the auto-charge sweep lists an invoice that is not queued")
+	}
+	// Control: the list holds the queued twin, so the check above can fail.
+	if !listed[queued.ID] {
+		t.Fatal("the auto-charge sweep does not list the queued invoice")
+	}
+
+	if h, err := store.ClaimAutoCharge(ctx, tenantID, unqueued.ID); err != nil || h.Held() {
+		t.Errorf("auto-charge claim on an invoice that is not queued: held=%v err=%v, want refused", h.Held(), err)
+	}
+	if h, err := store.ClaimChargeForManualCollect(ctx, tenantID, unqueued.ID); err != nil || !h.Held() {
+		t.Errorf("Charge now claim on an invoice that is not queued: held=%v err=%v, want held", h.Held(), err)
+	}
 }
 
 // TestClaimAutoCharge_CollisionExactlyOne is the real-Postgres CAS pin

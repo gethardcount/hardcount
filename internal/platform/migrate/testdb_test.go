@@ -3,8 +3,10 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,6 +18,29 @@ import (
 // Helpers for the real-Postgres tests in this package. Each test gets a
 // scratch database of its own, so the shared hardcount_test database the
 // other packages use is never touched.
+
+// filesBefore is the embedded migration set without version v and later.
+func filesBefore(t *testing.T, v int64) fstest.MapFS {
+	t.Helper()
+	all := migrationFiles()
+	out := fstest.MapFS{}
+	entries, err := fs.ReadDir(all, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		n, err := strconv.ParseInt(e.Name()[:min(5, len(e.Name()))], 10, 64)
+		if err != nil || n >= v {
+			continue
+		}
+		data, err := fs.ReadFile(all, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = &fstest.MapFile{Data: data}
+	}
+	return out
+}
 
 func adminTestURL() string {
 	if u := strings.TrimSpace(os.Getenv("TEST_ADMIN_DATABASE_URL")); u != "" {

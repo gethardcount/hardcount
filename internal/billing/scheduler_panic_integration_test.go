@@ -11,8 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// tickStep is a scheduler step double (payment reconcile, pause resume,
-// credit expiry, token cleanup) that records the mode of every call.
+// tickStep is a scheduler step double (payment reconcile, credit expiry,
+// token cleanup) that records the mode of every call.
 // panicLive makes it panic in the live pass.
 type tickStep struct {
 	mu        sync.Mutex
@@ -44,11 +44,6 @@ func (s *tickStep) Run(ctx context.Context, _ int) (int, []error) {
 	return 0, nil
 }
 
-func (s *tickStep) ProcessExpiredPauseCollections(ctx context.Context, _ int) (int, []error) {
-	s.record(ctx)
-	return 0, nil
-}
-
 func (s *tickStep) ExpireCredits(ctx context.Context) (int, []error) {
 	s.record(ctx)
 	return 0, nil
@@ -72,10 +67,9 @@ func TestScheduler_StepPanic_RestOfTheTickRuns(t *testing.T) {
 	sub := env.dueSub(t, "sub-healthy", env.planOK, env.periodEnd)
 
 	payments := &tickStep{panicLive: true}
-	pauses, credits, tokens := &tickStep{}, &tickStep{}, &tickStep{}
+	credits, tokens := &tickStep{}, &tickStep{}
 	s := billing.NewScheduler(env.engine, time.Hour, 50, nil, nil, env.clock, credits)
 	s.SetPaymentReconciler(payments)
-	s.SetPauseResumer(pauses)
 	s.SetTokenCleaner(tokens)
 
 	recovered := func() (r any) {
@@ -91,7 +85,7 @@ func TestScheduler_StepPanic_RestOfTheTickRuns(t *testing.T) {
 		t.Fatalf("the due subscription has %d invoices after the tick, want 1", n)
 	}
 	both := []string{"live", "test"}
-	for name, step := range map[string]*tickStep{"payment reconcile": payments, "pause resume": pauses, "credit expiry": credits} {
+	for name, step := range map[string]*tickStep{"payment reconcile": payments, "credit expiry": credits} {
 		if got := step.seen(); !reflect.DeepEqual(got, both) {
 			t.Errorf("%s ran in %v, want %v", name, got, both)
 		}

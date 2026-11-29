@@ -111,8 +111,8 @@ export interface IssueDates {
 // issueDates is what the document shows for Issued and Due. `fmt` formats a
 // timestamp as a date (the page passes its own, timezone-aware formatter).
 // A composed (manual) draft gets its dates at finalize: due is Net N from
-// then. A cycle draft (a paused subscription's invoice, for example) keeps
-// the due date it was built with, so that date is shown. "Composed" matches
+// then. A cycle draft (one whose tax is pending, for example) keeps the due
+// date it was built with, so that date is shown. "Composed" matches
 // the server's isOperatorComposed: billing_reason 'manual', or none at all
 // (drafts written before the reason was stamped). A top-up has no due date
 // and is issued by its payment; one withdrawn unpaid was never issued.

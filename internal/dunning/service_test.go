@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -632,8 +633,9 @@ func TestPutPolicy(t *testing.T) {
 	ctx := context.Background()
 
 	policy, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{
-		Enabled:   true,
-		RetryDays: []int{3, 3, 5},
+		Enabled:                 true,
+		RetryDays:               []int{3, 3, 5},
+		FinalSubscriptionAction: domain.SubActionCancel,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -641,12 +643,8 @@ func TestPutPolicy(t *testing.T) {
 	if policy.Retries() != 3 {
 		t.Errorf("retries: got %d, want 3 (the length of retry_days)", policy.Retries())
 	}
-	// Default flipped from manual_review → pause in migration 0071 so
-	// dunning-exhausted subs go into pause_collection.keep_as_draft
-	// automatically instead of stacking finalized invoices each cycle.
-	// ADR-112 split the axes and kept this default exactly.
-	if policy.FinalSubscriptionAction != domain.SubActionPause {
-		t.Errorf("default final_subscription_action: got %q, want pause", policy.FinalSubscriptionAction)
+	if policy.FinalSubscriptionAction != domain.SubActionCancel {
+		t.Errorf("final_subscription_action: got %q, want cancel as sent", policy.FinalSubscriptionAction)
 	}
 	// The invoice half deliberately does NOT default to a write-off, even
 	// though Recurly defaults its equivalent on: writing off asserts bad
@@ -656,8 +654,39 @@ func TestPutPolicy(t *testing.T) {
 	}
 
 	// No schedule is no policy: there is no default schedule to fall back to.
-	if _, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{Enabled: true}); err == nil {
+	if _, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{Enabled: true, FinalSubscriptionAction: domain.SubActionNone}); err == nil {
 		t.Error("expected an error for a policy with no retry_days")
+	}
+}
+
+// TestPutPolicy_FinalSubscriptionActionIsNoneOrCancel: the subscription half
+// takes none or cancel, and nothing else. An empty value is refused rather
+// than given a default the caller did not choose, and pause is not an
+// action.
+func TestPutPolicy_FinalSubscriptionActionIsNoneOrCancel(t *testing.T) {
+	svc := NewService(newMemStore(), &noopRetrier{}, nil)
+	ctx := context.Background()
+	put := func(action domain.DunningSubscriptionAction) error {
+		_, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{
+			Enabled: true, RetryDays: []int{3}, FinalSubscriptionAction: action, FinalInvoiceAction: domain.InvActionNone,
+		})
+		return err
+	}
+	for _, action := range []domain.DunningSubscriptionAction{"", "pause"} {
+		err := put(action)
+		var de *errs.DomainError
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "final_subscription_action" || !errors.As(err, &de) {
+			t.Errorf("final_subscription_action %q: got %v, want a final_subscription_action validation error", action, err)
+			continue
+		}
+		if !strings.Contains(de.Message, "none, cancel") {
+			t.Errorf("final_subscription_action %q: message %q, want it to name the allowed values none, cancel", action, de.Message)
+		}
+	}
+	for _, action := range []domain.DunningSubscriptionAction{domain.SubActionNone, domain.SubActionCancel} {
+		if err := put(action); err != nil {
+			t.Errorf("final_subscription_action %q: %v, want it saved", action, err)
+		}
 	}
 }
 
@@ -691,7 +720,7 @@ func TestPutPolicy_RetryDaysBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for writer, upsert := range map[string]func() error{
 				"PutPolicy": func() error {
-					_, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{Enabled: true, RetryDays: tc.days})
+					_, err := svc.PutPolicy(ctx, "t1", domain.DunningPolicy{Enabled: true, RetryDays: tc.days, FinalSubscriptionAction: domain.SubActionNone})
 					return err
 				},
 			} {

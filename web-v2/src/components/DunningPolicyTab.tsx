@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { putDunningPolicy, getGetDunningPolicyQueryKey } from '@/lib/gen/queries.gen'
-import type { DunningPolicy, DunningPolicyInputFinalInvoiceAction, DunningPolicyInputFinalSubscriptionAction } from '@/lib/gen/schemas'
+import type { DunningPolicy, DunningPolicyInputFinalInvoiceAction } from '@/lib/gen/schemas'
 import { useDunningPolicy } from '@/hooks/useDunningPolicy'
 import { LoadError } from '@/components/LoadError'
 import { FeedSkeleton } from '@/components/ui/TableSkeleton'
@@ -27,10 +27,8 @@ import {
 
 // The final actions (ADR-112). One list feeds both the <SelectItem>s and the
 // Base UI `items` prop that lets <SelectValue> render the selected label
-// (Base UI shows the raw value otherwise). Labels say what each does (pause
-// is collection only, not a hard pause).
+// (Base UI shows the raw value otherwise). Labels say what each does.
 const SUBSCRIPTION_ACTION_OPTIONS = [
-  { value: 'pause', label: 'Pause collection (keep drafting invoices)' },
   { value: 'cancel', label: 'Cancel the subscription' },
   { value: 'none', label: 'Leave it active' },
 ]
@@ -46,10 +44,7 @@ const INVOICE_ACTION_OPTIONS = [
 // no closer anywhere in the system. Finance/ops read this, so it names
 // money and next steps, not enum values.
 function outcomeSentence(sub: string, inv: string): string {
-  const subPart =
-    sub === 'cancel' ? 'The subscription is canceled.'
-    : sub === 'pause' ? 'Invoices created while collection is paused stay drafts, so nothing charges them. Retries already running on other unpaid invoices continue.'
-    : 'The subscription keeps billing as normal.'
+  const subPart = sub === 'cancel' ? 'The subscription is canceled.' : 'The subscription keeps billing as normal.'
   const invPart =
     inv === 'mark_uncollectible'
       ? 'The unpaid invoice is written off as bad debt — it leaves your receivables and stays on the books for audit. If the customer pays later, record the offline payment or issue a recovery invoice; nothing charges the written-off invoice itself.'
@@ -107,7 +102,7 @@ function PolicyForm({ policy }: { policy: DunningPolicy | null }) {
       await putDunningPolicy({
         enabled: form.enabled,
         retry_days: schedule.days,
-        final_subscription_action: form.final_subscription_action as DunningPolicyInputFinalSubscriptionAction,
+        final_subscription_action: form.final_subscription_action,
         final_invoice_action: form.final_invoice_action as DunningPolicyInputFinalInvoiceAction,
       })
       await queryClient.invalidateQueries({ queryKey: getGetDunningPolicyQueryKey() })
@@ -149,7 +144,7 @@ function PolicyForm({ policy }: { policy: DunningPolicy | null }) {
               <legend className="px-1 text-sm font-medium">When all retries fail</legend>
               <div className="space-y-2">
                 <Label>Do this to the subscription</Label>
-                <Select items={SUBSCRIPTION_ACTION_OPTIONS} value={form.final_subscription_action} onValueChange={(val) => setForm(f => ({ ...f, final_subscription_action: val ?? 'pause' }))}>
+                <Select items={SUBSCRIPTION_ACTION_OPTIONS} value={form.final_subscription_action} onValueChange={(val) => { if (val) setForm(f => ({ ...f, final_subscription_action: val })) }}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>

@@ -196,12 +196,8 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_customer_id": "cus_golden"})
 	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared:
 		return SubscriptionWebhookData(goldenSubscription(), nil)
-	case EventSubscriptionCollectionPaused:
-		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"triggered_by": "operator"})
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "schedule"})
-	case EventSubscriptionCollectionResumed:
-		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"triggered_by": "schedule", "resumed_at": goldenAt})
 	case EventSubscriptionPendingChangeScheduled, EventSubscriptionPendingChangeCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"item_id": "hc_si_golden"})
 	case EventSubscriptionPendingChangeApplied:

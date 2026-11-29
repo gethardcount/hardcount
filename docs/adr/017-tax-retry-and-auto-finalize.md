@@ -1,6 +1,6 @@
 # ADR-017: Background tax-retry reconciler + auto-finalize on success
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-29: pausing collection is removed)
 **Date:** 2026-05-04
 
 ## Summary
@@ -253,3 +253,10 @@ Tests: `TestRetryTax_ProcessStops_NeverLeavesATaxedDraft`,
 `TestUpdateTaxAtomic_ThenRunsOnTheTransaction`,
 `TestRetryTaxForInvoice_PassesTheHook`,
 `TestFinalize_AuditFailureRollsTheFinalizeBack`.
+
+## Amendment 2026-11-29: no pause keeps a draft
+
+Pausing collection is removed, so the hook reads no pause. A retry that
+works out the tax of a draft the engine made finalizes it in the tax
+write's transaction; a failed finalize still leaves the tax pending and
+counts a try.

@@ -57,8 +57,8 @@ func scheduleCases() []scheduleCase {
 		{
 			name: "recipe policy",
 			policy: domain.DunningPolicy{RetryDays: []int{3, 1, 3, 7},
-				FinalSubscriptionAction: domain.SubActionPause, FinalInvoiceAction: domain.InvActionMarkUncollectible},
-			wantDays: []int{3, 4, 7, 14}, wantOutcome: "subscription_paused+invoice_marked_uncollectible",
+				FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: domain.InvActionMarkUncollectible},
+			wantDays: []int{3, 4, 7, 14}, wantOutcome: "subscription_canceled+invoice_marked_uncollectible",
 		},
 		{
 			name: "one retry",
@@ -81,8 +81,8 @@ func scheduleCases() []scheduleCase {
 		{
 			name: "uneven waits",
 			policy: domain.DunningPolicy{RetryDays: []int{5, 5, 1, 10},
-				FinalSubscriptionAction: domain.SubActionPause, FinalInvoiceAction: domain.InvActionNone},
-			wantDays: []int{5, 10, 11, 21}, wantOutcome: "subscription_paused",
+				FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: domain.InvActionNone},
+			wantDays: []int{5, 10, 11, 21}, wantOutcome: "subscription_canceled",
 		},
 	}
 }
@@ -162,7 +162,7 @@ func runScheduleCase(t *testing.T, tc scheduleCase) {
 	subSvc := subscription.NewService(subStore, wall)
 	invSvc := invoice.NewService(invoices, wall, tenant.NewSettingsStore(db))
 	subSvc.SetAuditLogger(audit.NewLogger(db))
-	svc.SetSubscriptionPauser(dunningMovers{svc: subSvc}, invoices)
+	svc.SetInvoiceGetter(invoices)
 	svc.SetSubscriptionCanceler(dunningMovers{svc: subSvc})
 	svc.SetSubscriptionStateReader(dunningMovers{svc: subSvc})
 	svc.SetInvoiceUncollectibleMarker(writeOff{svc: invSvc})
@@ -312,13 +312,9 @@ func runScheduleCase(t *testing.T, tc scheduleCase) {
 		if gotSub.Status != domain.SubscriptionCanceled || gotSub.CanceledAt == nil || !gotSub.CanceledAt.Equal(last) {
 			t.Errorf("subscription %s canceled_at %v, want canceled at %v", gotSub.Status, gotSub.CanceledAt, last)
 		}
-	case domain.SubActionPause:
-		if gotSub.PauseCollection == nil {
-			t.Errorf("subscription collection not paused")
-		}
 	case domain.SubActionNone:
-		if gotSub.Status != domain.SubscriptionActive || gotSub.PauseCollection != nil {
-			t.Errorf("subscription %s pause=%v, want untouched", gotSub.Status, gotSub.PauseCollection)
+		if gotSub.Status != domain.SubscriptionActive {
+			t.Errorf("subscription %s, want untouched", gotSub.Status)
 		}
 	}
 }
@@ -328,8 +324,6 @@ func outcomeOf(reason string) domain.DunningEscalationOutcome {
 	var o domain.DunningEscalationOutcome
 	for _, part := range strings.Split(reason, "+") {
 		switch part {
-		case "subscription_paused":
-			o.SubscriptionPaused = true
 		case "subscription_canceled":
 			o.SubscriptionCanceled = true
 		case "invoice_marked_uncollectible":

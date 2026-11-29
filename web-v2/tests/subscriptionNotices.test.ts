@@ -1,6 +1,5 @@
 // The subscription page shows at most one notice box (the most urgent that
-// applies); every other notice is a one-line row that keeps its button. It
-// used to stack up to four boxes above the page.
+// applies); every other notice is a one-line row that keeps its button.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
@@ -9,51 +8,44 @@ import {
   billingFailureNextLine,
   billingFailureTitle,
   cancelScheduledSentence,
-  collectionPausedSentence,
   hasScheduledCancel,
   subscriptionNoticeLayout,
 } from '../src/lib/subscriptionNotices.ts'
 
-const none = { billingFailure: false, needsCard: false, cancelScheduled: false, collectionPaused: false }
+const none = { billingFailure: false, needsCard: false, cancelScheduled: false }
 
 test('a healthy subscription shows no notice', () => {
   assert.deepEqual(subscriptionNoticeLayout(none), { box: null, rows: [] })
 })
 
 test('a single notice is the box, with no rows', () => {
-  assert.deepEqual(subscriptionNoticeLayout({ ...none, collectionPaused: true }), { box: 'collection_paused', rows: [] })
   assert.deepEqual(subscriptionNoticeLayout({ ...none, cancelScheduled: true }), { box: 'cancel_scheduled', rows: [] })
   assert.deepEqual(subscriptionNoticeLayout({ ...none, needsCard: true }), { box: 'no_card', rows: [] })
   assert.deepEqual(subscriptionNoticeLayout({ ...none, billingFailure: true }), { box: 'billing_failure', rows: [] })
 })
 
-test('order: billing failure, then no card, then scheduled cancel, then collection paused', () => {
-  const all = { billingFailure: true, needsCard: true, cancelScheduled: true, collectionPaused: true }
+test('order: billing failure, then no card, then scheduled cancel', () => {
+  const all = { billingFailure: true, needsCard: true, cancelScheduled: true }
   assert.deepEqual(subscriptionNoticeLayout(all), {
     box: 'billing_failure',
-    rows: ['no_card', 'cancel_scheduled', 'collection_paused'],
+    rows: ['no_card', 'cancel_scheduled'],
   })
   assert.deepEqual(subscriptionNoticeLayout({ ...all, billingFailure: false }), {
     box: 'no_card',
-    rows: ['cancel_scheduled', 'collection_paused'],
+    rows: ['cancel_scheduled'],
   })
-  assert.deepEqual(subscriptionNoticeLayout({ ...none, cancelScheduled: true, collectionPaused: true }), {
-    box: 'cancel_scheduled',
-    rows: ['collection_paused'],
-  })
-  assert.deepEqual(subscriptionNoticeLayout({ ...none, billingFailure: true, collectionPaused: true }), {
+  assert.deepEqual(subscriptionNoticeLayout({ ...none, billingFailure: true, cancelScheduled: true }), {
     box: 'billing_failure',
-    rows: ['collection_paused'],
+    rows: ['cancel_scheduled'],
   })
 })
 
 test('never more than one box', () => {
-  for (let mask = 0; mask < 16; mask++) {
+  for (let mask = 0; mask < 8; mask++) {
     const s = {
       billingFailure: !!(mask & 1),
       needsCard: !!(mask & 2),
       cancelScheduled: !!(mask & 4),
-      collectionPaused: !!(mask & 8),
     }
     const l = subscriptionNoticeLayout(s)
     const count = Object.values(s).filter(Boolean).length
@@ -92,12 +84,4 @@ test('scheduled cancel: names the last day and the renewal that stops', () => {
   assert.equal(cancelScheduledSentence({ cancel_at_period_end: true }, { cancelsOn: 'Nov 1' }), "It doesn't renew on Nov 1.")
   assert.equal(cancelScheduledSentence({ cancel_at_period_end: false }, { accessThrough: 'Oct 31', cancelsOn: 'Nov 1' }), null)
   assert.equal(cancelScheduledSentence({ cancel_at_period_end: true }, {}), null)
-})
-
-test('collection paused: names the auto-resume date only when there is one', () => {
-  assert.equal(collectionPausedSentence(), 'New invoices are saved as drafts and not charged.')
-  assert.equal(
-    collectionPausedSentence('Nov 1'),
-    'New invoices are saved as drafts and not charged. Collection resumes Nov 1.',
-  )
 })

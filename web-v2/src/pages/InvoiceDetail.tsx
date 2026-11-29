@@ -30,7 +30,7 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { collectionPausedNow, finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
+import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
 import { creditLastsText, hasDocument, invoiceLabel, isUnpaidTopup, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -56,7 +56,6 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Separator } from '@/components/ui/separator'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
@@ -518,56 +517,12 @@ export default function InvoiceDetailPage() {
     if (confirm === 'record') setShowRecordPaymentDialog(true)
     setSearchParams(p => { p.delete('next'); return p }, { replace: true })
   }, [next, invoice, customer, setSearchParams])
-  // Writing an invoice off and stopping the subscription are two decisions,
-  // not one (ADR-112 — the same split the dunning policy now makes). The
-  // dialog offers both; this is the second, defaulted OFF because a write-off
-  // must not silently change what a live subscription bills.
-  const [pauseSubOnWriteOff, setPauseSubOnWriteOff] = useState(false)
-  // Only offerable when there IS a subscription still collecting: a one-off
-  // invoice has none, a canceled sub refuses the pause outright
-  // (SetPauseCollection rejects terminal rows), and an already-paused one has
-  // nothing to pause.
-  const canPauseSubOnWriteOff = Boolean(
-    subscription &&
-    subscription.status !== 'canceled' &&
-    !subscription.pause_collection
-  )
   const markUncollectibleMutation = useMutation({
-    mutationFn: async () => {
-      await api.markInvoiceUncollectible(id!)
-      if (!(pauseSubOnWriteOff && canPauseSubOnWriteOff && invoice?.subscription_id)) {
-        return 'not_requested' as const
-      }
-      // Sequential, not parallel: the write-off is the decision being
-      // confirmed, and pausing a subscription whose write-off failed would
-      // stop billing for nothing. A pause failure is not thrown: the
-      // write-off HAS happened by then, so onError's "failed" would misstate
-      // it. writeOffOutcome reports both facts in one warning instead.
-      try {
-        await api.pauseSubscriptionCollection(invoice.subscription_id, { behavior: 'keep_as_draft' })
-        return 'paused' as const
-      } catch {
-        return 'failed' as const
-      }
-    },
-    onSuccess: (pause) => {
+    mutationFn: () => api.markInvoiceUncollectible(id!),
+    onSuccess: () => {
       invalidateAll()
-      const subId = invoice?.subscription_id
-      // The pause changed the subscription. This page's written-off notice
-      // and the subscription page both read ['subscription', id]; without
-      // this they kept showing it as still billing.
-      if (pause === 'paused' && subId) {
-        queryClient.invalidateQueries({ queryKey: ['subscription', subId] })
-        queryClient.invalidateQueries({ queryKey: ['subscription-preview', subId] })
-        queryClient.invalidateQueries({ queryKey: ['subscription-activity-timeline', subId] })
-        queryClient.invalidateQueries({ queryKey: ['subscriptions'] })
-      }
       setShowMarkUncollectibleConfirm(false)
-      setPauseSubOnWriteOff(false)
-      const outcome = writeOffOutcome(invoice?.invoice_number ?? '', pause)
-      showOutcome(outcome, outcome.openSubscription && subId
-        ? { label: 'Open subscription', onClick: () => navigate(`/subscriptions/${subId}`) }
-        : undefined)
+      showOutcome(writeOffOutcome(invoice?.invoice_number ?? ''))
     },
     onError: (err) => showApiError(err, 'Failed to mark uncollectible'),
   })
@@ -1696,7 +1651,6 @@ export default function InvoiceDetailPage() {
           </AlertDialogHeader>
           <div className="space-y-2 text-sm text-muted-foreground">
             {finalizeConfirmLines({
-              collectionPaused: collectionPausedNow(subscription?.pause_collection, now),
               stripeConnected,
               hasCard: paymentMethodsList === undefined ? undefined : hasPaymentMethod,
               hasEmail: !!customer?.email,
@@ -1822,30 +1776,13 @@ export default function InvoiceDetailPage() {
             The charges on this spend-threshold invoice will not be billed again. Voiding it later can change that.
           </p>
         )}
-        {canPauseSubOnWriteOff ? (
-          <div className="rounded-md border p-3 space-y-2">
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="pause-sub-on-writeoff"
-                checked={pauseSubOnWriteOff}
-                onCheckedChange={(val) => setPauseSubOnWriteOff(val === true)}
-                disabled={markUncollectibleMutation.isPending}
-              />
-              <Label htmlFor="pause-sub-on-writeoff" className="text-sm font-normal leading-snug">
-                Also pause collection on this subscription
-              </Label>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {pauseSubOnWriteOff
-                ? 'The subscription keeps drafting invoices for each cycle, but they stay drafts and nothing charges them. Retries already running on its other unpaid invoices continue.'
-                : 'The subscription keeps billing and charging as normal. Writing off this invoice does not stop the next one.'}
-            </p>
-          </div>
-        ) : subscription ? (
+        {subscription && (
           <p className="text-xs text-muted-foreground">
-            Collection on this subscription is already stopped, so writing off this invoice changes nothing about future billing.
+            {subscription.status === 'canceled'
+              ? 'The subscription is canceled, so writing off this invoice changes nothing about future billing.'
+              : 'The subscription keeps billing and charging as normal. Writing off this invoice does not stop the next one.'}
           </p>
-        ) : null}
+        )}
       </TypedConfirmDialog>
 
       {/* Rotate public-token Confirm — defensive affordance for when the

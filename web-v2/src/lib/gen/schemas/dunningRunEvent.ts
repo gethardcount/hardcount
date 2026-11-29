@@ -44,8 +44,9 @@ export interface DunningRunEvent {
      * funds.`), or a reason nothing was charged (`no_payment_method`,
      * `card_refused`, `needs_confirmation`, `amount_below_minimum`,
      * `payment_processing`). On `escalated`, what the final action did,
-     * joined with `+` (`subscription_paused`, `subscription_canceled`,
-     * `invoice_marked_uncollectible`), empty when it changed nothing. On
+     * joined with `+` (`subscription_canceled`,
+     * `invoice_marked_uncollectible`), empty when it changed nothing; an
+     * event from an earlier release can also carry `subscription_paused`. On
      * `resolved`, what ended the run, such as `payment_recovered` or
      * `invoice_voided`. Absent when empty.
      */

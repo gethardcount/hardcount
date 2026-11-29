@@ -15,7 +15,6 @@ import type { BillingFailure } from './billingFailure';
 import type { SubscriptionBillingThresholds } from './subscriptionBillingThresholds';
 import type { SubscriptionBillingTime } from './subscriptionBillingTime';
 import type { SubscriptionItem } from './subscriptionItem';
-import type { SubscriptionPauseCollection } from './subscriptionPauseCollection';
 import type { SubscriptionStatus } from './subscriptionStatus';
 
 /**
@@ -59,8 +58,6 @@ export interface Subscription {
      *   and no route makes it `active` again. A subscription
      *   canceled before it started has no `started_at` and no
      *   billing period.
-     *
-     * A paused collection is not a status: see `pause_collection`.
      */
   status: SubscriptionStatus;
   /**
@@ -94,7 +91,6 @@ export interface Subscription {
      * when no cancel is scheduled.
      */
   cancel_effective_at?: string;
-  pause_collection?: SubscriptionPauseCollection;
   billing_thresholds?: SubscriptionBillingThresholds;
   /**
      * Start of the current billing period, the beginning of a day in

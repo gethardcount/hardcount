@@ -39,7 +39,7 @@ import { paymentTermOptions } from '@/lib/paymentTerms'
 import { invoiceCurrencyPin, type CustomerCurrency } from '@/lib/customerCurrency'
 import { creditTotalsLine, invoiceCreditNote, outstandingIncludesCredit } from '@/lib/customerCredits'
 import { CustomerCreditsSection } from '@/components/customer/CustomerCreditsSection'
-import { collectionPausedFlag, genericStatus, invoiceStatus, sentEmailStatus, subscriptionStatus } from '@/lib/statusLabels'
+import { genericStatus, invoiceStatus, sentEmailStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 
 import { Button } from '@/components/ui/button'
@@ -175,8 +175,7 @@ export default function CustomerDetailPage() {
     enabled: !!id,
   })
 
-  // The customer's "now", for Past due on the recent-invoice badges and for
-  // when a timed collection pause ends on the subscription rows.
+  // The customer's "now", for Past due on the recent-invoice badges.
   const invoiceNow = useNowFor(customer)
 
   const { data: overview } = useQuery({
@@ -671,10 +670,6 @@ export default function CustomerDetailPage() {
                     <Link key={sub.id} to={`/subscriptions/${sub.id}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-6 py-2.5 hover:bg-accent/50 transition-colors">
                       <div className="flex items-center gap-2 min-w-0 grow">
                         <StatusBadge status={subscriptionStatus(sub)} className="shrink-0" />
-                        {(() => {
-                          const paused = collectionPausedFlag(sub, invoiceNow)
-                          return paused && <StatusBadge status={paused} className="shrink-0" />
-                        })()}
                         <span className="text-sm font-medium text-foreground truncate">{sub.display_name}</span>
                       </div>
                       <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(sub)}</span>
@@ -2071,7 +2066,6 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
           </AlertDialogHeader>
           <div className="space-y-2 text-sm text-muted-foreground">
             {finalizeConfirmLines({
-              collectionPaused: false,
               stripeConnected,
               hasCard,
               hasEmail: !!customer.email,

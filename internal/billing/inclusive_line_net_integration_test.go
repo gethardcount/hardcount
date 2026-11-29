@@ -41,8 +41,10 @@ var inclusiveLineCases = []struct {
 }
 
 // A subscription's cycle invoice: a base fee and one usage line per further
-// price, each at 1 cent a unit. Collection is paused, so the invoice stays a
-// draft and its tax can be worked out again from the stored lines.
+// price, each at 1 cent a unit. The tax provider is down at the close, so the
+// invoice is a draft waiting for tax. Once the provider is back, the tax is
+// worked out from the stored lines, and worked out again from the lines
+// that first computation stored.
 func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range inclusiveLineCases {
@@ -93,9 +95,6 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 				t.Fatalf("create subscription: %v", err)
 			}
 			subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
-			if _, err := subs.SetPauseCollection(ctx, tenantID, sub.ID, domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}, nil); err != nil {
-				t.Fatalf("pause collection: %v", err)
-			}
 
 			usageStore := usage.NewPostgresStore(db)
 			usedAt := periodStart.AddDate(0, 0, 2)
@@ -115,7 +114,9 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 				clock.NewFake(periodEnd.Add(time.Hour)), customers,
 			)
 			engine.SetIntervalReader(subs)
-			engine.SetTaxProviderResolver(tax.NewResolver(nil))
+			manual := &outageTax{Provider: tax.NewManualProvider(tc.rate, "VAT")}
+			manual.down.Store(true)
+			engine.SetTaxProviderResolver(fixedTaxResolver{manual})
 			engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 			engine.SetDunningStarter(testDunningStarter{})
 			engine.SetStripeReadiness(testStripeConnected{})
@@ -129,13 +130,22 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			if err != nil || len(invs) != 1 {
 				t.Fatalf("invoices = %d, %v; want 1", len(invs), err)
 			}
-			built := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true)
+			if invs[0].Status != domain.InvoiceDraft || invs[0].TaxStatus != domain.InvoiceTaxPending {
+				t.Fatalf("after the close: status/tax_status = %s/%s, want draft/pending", invs[0].Status, invs[0].TaxStatus)
+			}
+
+			// ComputeTaxForInvoice taxes a draft and leaves it a draft.
+			manual.down.Store(false)
+			if _, err := engine.ComputeTaxForInvoice(ctx, tenantID, invs[0].ID); err != nil {
+				t.Fatalf("compute tax: %v", err)
+			}
+			first := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true)
 
 			if _, err := engine.ComputeTaxForInvoice(ctx, tenantID, invs[0].ID); err != nil {
 				t.Fatalf("compute tax again: %v", err)
 			}
-			if again := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true); !slices.Equal(again, built) {
-				t.Errorf("after computing the tax again, lines (amount, tax, total) = %v, want %v as built", again, built)
+			if again := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true); !slices.Equal(again, first) {
+				t.Errorf("after computing the tax again, lines (amount, tax, total) = %v, want %v as first computed", again, first)
 			}
 		})
 	}

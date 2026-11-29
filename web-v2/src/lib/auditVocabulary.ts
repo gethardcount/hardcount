@@ -94,8 +94,6 @@ export function describeAction(entry: AuditEntry): string {
     // activated. Kept so those rows still read.
     case 'activate': return `Activated ${label || 'subscription'}`
     case 'cancel': return `Canceled ${label || 'subscription'}`
-    case 'pause': return `Paused ${label || 'subscription'}`
-    case 'resume': return `Resumed ${label || 'subscription'}`
     case 'finalize': return `Finalized ${label || 'invoice'}`
     // A top-up's row says so (metadata.billing_reason): it has no number, its
     // email is its payment link, and voiding it withdraws it.
@@ -221,7 +219,7 @@ export const DEFAULT_RESOURCE_TYPES = [
 // not loaded. Otherwise the filter lists the actions the account has recorded
 // (GET /v1/audit-log/filters), a retired one such as 'activate' among them.
 export const DEFAULT_ACTIONS = [
-  'create', 'update', 'delete', 'cancel', 'pause', 'resume',
+  'create', 'update', 'delete', 'cancel',
   'finalize', 'void', 'run', 'grant', 'revoke',
   // Read egress — the CSV exports. The only action that records a READ, and the
   // one an auditor asks for by name.

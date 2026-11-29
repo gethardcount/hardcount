@@ -162,7 +162,7 @@ func (d *dunningRetryRig) useCharger(charger *payment.Stripe) {
 		charger: charger, invoiceStore: d.faults, paymentSetups: d.retrier.paymentSetups, credits: d.credits,
 		stripeReady: stripeConnectedForTest{connected: true},
 	}, nil)
-	svc.SetSubscriptionPauser(nil, d.invoices)
+	svc.SetInvoiceGetter(d.invoices)
 	svc.SetInvoiceUncollectibleMarker(&invoiceUncollectibleAdapter{svc: d.invSvc})
 	svc.SetChargeHoldClaimer(d.invoices)
 	svc.SetEmailNotifier(email.NewOutboxSender(email.NewOutboxStore(d.db)))

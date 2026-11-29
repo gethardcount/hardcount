@@ -416,43 +416,6 @@ func TestCloseLag_ClearScheduledCancel_InGap(t *testing.T) {
 	}
 }
 
-// --- D1: collection pause -----------------------------------------------------
-
-// TestCloseLag_PauseCollection_InGap: collection is paused two hours after B.
-// April was not paused at its end, so its invoice is finalized for
-// collection, not left as a draft.
-func TestCloseLag_PauseCollection_InGap(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/pause-collection", lagB.Add(2*time.Hour), map[string]any{"behavior": "keep_as_draft"}, http.StatusOK)
-	r.run(lagB.Add(3 * time.Hour))
-
-	invs := r.invoices()
-	r.logInvoices(invs)
-	apr := r.cycleInvoice(invs, lagP0)
-	if apr.status == string(domain.InvoiceDraft) {
-		t.Errorf("April's invoice is %s, want finalized: collection was paused after April ended", apr.status)
-	}
-}
-
-// TestCloseLag_ResumeCollection_InGap: collection was paused during April and
-// is resumed two hours after B. April was paused at its end, so its invoice
-// stays a draft and is not collected.
-func TestCloseLag_ResumeCollection_InGap(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/pause-collection", lagP0.AddDate(0, 0, 9), map[string]any{"behavior": "keep_as_draft"}, http.StatusOK)
-	r.must(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/pause-collection", lagB.Add(2*time.Hour), nil, http.StatusOK)
-	r.run(lagB.Add(3 * time.Hour))
-
-	invs := r.invoices()
-	r.logInvoices(invs)
-	apr := r.cycleInvoice(invs, lagP0)
-	if apr.status != string(domain.InvoiceDraft) {
-		t.Errorf("April's invoice is %s, want draft: collection was paused when April ended", apr.status)
-	}
-}
-
 // --- D1: plan changes ---------------------------------------------------------
 
 // TestCloseLag_ScheduledPlanChange_InGap: two hours after B the operator

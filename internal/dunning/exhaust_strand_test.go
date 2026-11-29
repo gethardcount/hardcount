@@ -79,7 +79,7 @@ func TestExhaust_InterruptedAfterFinalAttempt_IsRedriven(t *testing.T) {
 	manualReviewPolicy(mem)
 	store := &escalateFailsOnce{memStore: mem}
 	svc := NewService(store, &failingRetrier{}, nil)
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: unpaidInv()})
+	svc.SetInvoiceGetter(stubInvGet{inv: unpaidInv()})
 	ctx := context.Background()
 
 	run := finalAttemptRun(t, mem, svc)
@@ -180,7 +180,7 @@ func TestExhaust_InterruptedEscalation_WriteOffRollsBackAndRedrives(t *testing.T
 	store := &escalateFailsOnce{memStore: mem}
 	svc := NewService(store, &failingRetrier{}, nil)
 	inv := unpaidInv()
-	svc.SetSubscriptionPauser(&recordingPauser{}, ptrInvGet{inv: &inv})
+	svc.SetInvoiceGetter(ptrInvGet{inv: &inv})
 	mover := &writeOffMover{inv: &inv}
 	svc.SetInvoiceUncollectibleMarker(mover)
 	ctx := context.Background()
@@ -505,7 +505,7 @@ func TestExhaust_StaleResolveCannotUnescalate(t *testing.T) {
 
 	inv := unpaidInv()
 	inv.Status = domain.InvoiceUncollectible
-	svc.SetSubscriptionPauser(&recordingPauser{}, stubInvGet{inv: inv})
+	svc.SetInvoiceGetter(stubInvGet{inv: inv})
 	if err := svc.processRun(context.Background(), "t1", stale); err != nil {
 		t.Fatalf("stale processor: %v", err)
 	}

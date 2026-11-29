@@ -42,8 +42,8 @@ func modePolicy(svc *dunning.Service, tenantID string, livemode bool) (domain.Du
 // each mode sees only its own row.
 //
 // Mutation checks: drop one mode from the seed loop (that mode has no
-// policy); seed an empty final action (it normalizes to pause and the value
-// check fails).
+// policy); seed an empty final_subscription_action (validation refuses it
+// and the seed fails).
 func TestSeedPolicies_OnePerMode(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	svc := dunning.NewService(dunning.NewPostgresStore(db), nil, nil)
@@ -61,7 +61,7 @@ func TestSeedPolicies_OnePerMode(t *testing.T) {
 			t.Errorf("%s: enabled=%v retry_days=%v, want enabled [3 4 7]", p.ID, p.Enabled, p.RetryDays)
 		}
 		if p.FinalSubscriptionAction != domain.SubActionNone || p.FinalInvoiceAction != domain.InvActionNone {
-			t.Errorf("%s: final actions %q/%q, want none/none — the seed must not pause, cancel or write off on the account's behalf",
+			t.Errorf("%s: final actions %q/%q, want none/none — the seed must not cancel or write off on the account's behalf",
 				p.ID, p.FinalSubscriptionAction, p.FinalInvoiceAction)
 		}
 	}

@@ -36,7 +36,7 @@ func TestRunListReads_CarryThePolicyLimit(t *testing.T) {
 	store := dunning.NewPostgresStore(db)
 	policy, err := store.PutPolicy(ctx, tenantID, domain.DunningPolicy{
 		Enabled: true, RetryDays: []int{3, 3, 4},
-		FinalSubscriptionAction: domain.SubActionPause, FinalInvoiceAction: domain.InvActionNone,
+		FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: domain.InvActionNone,
 	})
 	if err != nil {
 		t.Fatalf("upsert policy: %v", err)

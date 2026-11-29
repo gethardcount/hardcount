@@ -40,7 +40,7 @@ func TestListRuns_OneOffInvoiceRun(t *testing.T) {
 	mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 		VALUES ('cus_dun_pin', $1, 'dun_pin', 'Pin', '', $2, $2)`, tenantID, base)
 	mustExec(`INSERT INTO dunning_policies (id, tenant_id, enabled, retry_days, final_subscription_action, final_invoice_action, livemode)
-		VALUES ('dpol_oneoff', $1, true, '[3, 3, 3]', 'pause', 'none', false)`, tenantID)
+		VALUES ('dpol_oneoff', $1, true, '[3, 3, 3]', 'cancel', 'none', false)`, tenantID)
 	// A one-off invoice: subscription_id NULL.
 	mustExec(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number,
 			status, payment_status, currency, subtotal_cents, total_amount_cents,

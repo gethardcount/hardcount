@@ -11,8 +11,7 @@ import { api, formatCents, formatDate, formatDateTime, type PlanDetail, type Cus
 import { applyApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
 import { Callout } from '@/components/Callout'
-import { useNowResolver } from '@/hooks/useNow'
-import { collectionPausedFlag, genericStatus, subscriptionStatus } from '@/lib/statusLabels'
+import { genericStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 
 import { Button } from '@/components/ui/button'
@@ -66,9 +65,6 @@ export default function PlanDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // Each subscription's "now", for when a timed collection pause ends. While
-  // it is not known, the chip follows the stored pause.
-  const resolveNow = useNowResolver()
   const [showEdit, setShowEdit] = useState(false)
   // The setup list: once a plan has a usage price, a customer is next.
   const { stepLeft } = useOnboardingSteps()
@@ -275,13 +271,7 @@ export default function PlanDetailPage() {
                       </Link>
                     </TableCell>
                     <TableCell>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={subscriptionStatus(sub)} />
-                        {(() => {
-                          const paused = collectionPausedFlag(sub, resolveNow(sub))
-                          return paused && <StatusBadge status={paused} />
-                        })()}
-                      </div>
+                      <StatusBadge status={subscriptionStatus(sub)} />
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {sub.current_billing_period_display || '\u2014'}

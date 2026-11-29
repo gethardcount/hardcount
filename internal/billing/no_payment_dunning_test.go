@@ -60,7 +60,7 @@ func noPMEngine(t *testing.T, inv *mockInvoices) *Engine {
 // The collector starts no-payment dunning itself, at the one point where it
 // is known to be right: credits applied, money still owed, and no card. That
 // is what keeps a card-less invoice from waiting forever with nothing to
-// charge (it reaches pause/cancel/write-off), and it is the only start site.
+// charge (it reaches cancel/write-off), and it is the only start site.
 func TestCollector_NoCard_StartsNoPaymentDunningOnce(t *testing.T) {
 	inv := &mockInvoices{invoices: []domain.Invoice{pendingInvoice()}}
 	engine := noPMEngine(t, inv)

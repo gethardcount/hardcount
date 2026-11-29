@@ -236,32 +236,18 @@ const (
 	InvoiceTaxPending InvoiceTaxStatus = "pending"
 )
 
-// InvoiceFinalizationStatus returns the Status an invoice must be stamped
-// with at creation, given its tax and pause-collection state. It is the one
-// source of this rule for all four invoice-emitting paths
-// (engine.billOnePeriod, engine.BillOnCreate, the cancel's final invoice
-// that engine.priceFinalOnCancel prices). So
-// the rule "tax_status=pending or pause_collection set → draft" cannot drift
-// between flows.
+// InvoiceFinalizationStatus returns the Status an invoice the engine makes
+// is stamped with at creation: a draft while its tax is pending, finalized
+// otherwise. Every engine invoice writer (the period close, the first-day
+// invoice, the cancel's final invoice and the threshold fire) reads it, so
+// the rule cannot drift between them.
 //
-//   - Tax pending: a finalized invoice implies its amounts are correct. With
-//     tax deferred, TotalAmountCents is the subtotal plus zero tax, which is
-//     wrong at finalize. The retry worker moves the invoice from draft to
-//     finalized when calculation succeeds.
-//   - Pause-collection set: this matches Stripe. The cycle continues and
-//     line items are captured, but finalize, charge and dunning are skipped
-//     until the pause is cleared.
-//
-// pauseCollection is the subscription's *PauseCollection (nil means
-// collection runs normally). at is the instant the invoice bills to: a
-// period's end, a cancel's canceled_at, or now. The pause is read as it
-// stood then, because a close can run after resumes_at has passed for a
-// period that ended while still paused.
-func InvoiceFinalizationStatus(taxStatus InvoiceTaxStatus, pauseCollection *PauseCollection, at time.Time) InvoiceStatus {
+// A finalized invoice implies its amounts are correct. With tax deferred,
+// TotalAmountCents is the subtotal plus zero tax, which is wrong at
+// finalize. The tax retry moves the invoice from draft to finalized when the
+// calculation succeeds.
+func InvoiceFinalizationStatus(taxStatus InvoiceTaxStatus) InvoiceStatus {
 	if taxStatus == InvoiceTaxPending {
-		return InvoiceDraft
-	}
-	if pauseCollection.InForceAt(at) {
 		return InvoiceDraft
 	}
 	return InvoiceFinalized

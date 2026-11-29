@@ -33,7 +33,7 @@ tags:
   - name: Pricing
     description: Meters, plans, prices and price overrides.
   - name: Subscriptions
-    description: Subscriptions, their items, pauses and cancellations.
+    description: Subscriptions, their items and cancellations.
   - name: Usage
     description: Sending usage events and reading usage totals.
   - name: Invoices
@@ -1145,8 +1145,6 @@ components:
               and no route makes it `active` again. A subscription
               canceled before it started has no `started_at` and no
               billing period.
-
-            A paused collection is not a status: see `pause_collection`.
         billing_time:
           type: string
           enum: [calendar, anniversary]
@@ -1183,8 +1181,6 @@ components:
             When a scheduled cancel takes effect: with
             `cancel_at_period_end`, `current_billing_period_end`. Absent
             when no cancel is scheduled.
-        pause_collection:
-          $ref: "#/components/schemas/SubscriptionPauseCollection"
         billing_thresholds:
           $ref: "#/components/schemas/SubscriptionBillingThresholds"
         current_billing_period_start:
@@ -1682,7 +1678,6 @@ components:
         - awaiting_payment
         - no_payment_method
         - dunning_exhausted
-        - collection_paused
         - dispute_lost
         - dispute_open
         - dispute_won_after_loss
@@ -1717,25 +1712,20 @@ components:
         - `payment_scheduled`: the invoice is queued, and the automatic
           charge collects it on its next run.
         - `awaiting_payment`: the invoice is unpaid and not queued for an
-          automatic charge. Only invoices written by older releases reach
-          this state.
+          automatic charge, so the automatic charge skips it. Collect it
+          with Charge now (`POST /v1/invoices/{id}/collect`), or email the
+          customer a payment link. Every invoice is queued when it is finalized, so
+          only an invoice taken out of the queue reaches this state: one an
+          older release wrote, or one held by paused collection when the
+          upgrade that removed it ran.
         - `no_payment_method`: the customer has no card ready to charge. The
           invoice stays queued, and the automatic charge collects it on its
-          first run after a card is added, unless collection is paused on
-          the subscription. When Stripe is not connected for the invoice's
-          mode, no card can be added online and the invoice is emailed
-          instead. `message` says which applies.
+          first run after a card is added. When Stripe is not connected for
+          the invoice's mode, no card can be added online and the invoice is
+          emailed instead. `message` says which applies.
         - `dunning_exhausted`: the customer still has no card and automatic
           recovery has ended without collecting; the policy's final action
-          ran. If that action paused collection on the subscription, resume
-          it too: the automatic charge skips a paused subscription even
-          after a card is added.
-        - `collection_paused`: the invoice is queued for an automatic charge,
-          but its subscription has `pause_collection` set, so the automatic
-          charge skips it. A dunning run already open on the invoice keeps
-          retrying it through the pause, and `message` then says so. With no
-          open run it is not charged automatically until collection
-          resumes.
+          ran.
         - `dispute_lost`: the customer disputed a payment on the invoice with
           their bank, and the dispute closed as `lost`, so the bank took the
           money back. The invoice stays paid. On an ordinary invoice you
@@ -2041,8 +2031,8 @@ components:
         start when a fee is billed in advance, a cancel or a spend
         threshold); you can also create one-off invoices with
         `POST /v1/invoices`. The engine creates its invoices already
-        `finalized`, or as a `draft` while their tax is pending or collection
-        is paused on the subscription. An invoice you create starts as a
+        `finalized`, or as a `draft` while their tax is pending. An invoice
+        you create starts as a
         `draft` until you finalize it. A finalized invoice ends `paid`,
         `voided` or `uncollectible`. Every amount is a whole number in the
         currency's minor unit (cents for USD). The invoice routes and the
@@ -4892,46 +4882,6 @@ components:
         created_at: "2026-10-01T09:12:44Z"
         updated_at: "2026-10-01T09:12:44Z"
 
-    SubscriptionPauseCollection:
-      type: object
-      required: [behavior, set_by]
-      description: |
-        Present on a subscription while collection is paused. New invoices
-        are still created, but stay drafts and are not charged. Absent when
-        collection runs normally. A cancel leaves it in place: it still
-        holds the subscription's unpaid invoices, and
-        `DELETE /v1/subscriptions/{id}/pause-collection` releases them.
-      properties:
-        behavior:
-          type: string
-          enum: [keep_as_draft]
-          description: |
-            What happens to the invoices built during the pause. Only
-            `keep_as_draft`: they stay drafts, so they are not finalized,
-            charged or dunned.
-        resumes_at:
-          type: string
-          format: date-time
-          description: |
-            When collection resumes. Absent when the pause lasts until it is
-            cleared. On a pause set by dunning, it is when Hardcount recorded the
-            payment of the invoice the pause was set for.
-        set_by:
-          type: string
-          enum: [operator, dunning]
-          readOnly: true
-          description: |
-            Who paused collection. `operator`: you, through the API or the
-            dashboard; the pause lasts until you resume it or until
-            `resumes_at`. `dunning`: a dunning policy's `pause` final action.
-            A dunning pause lifts by itself once the invoice whose dunning
-            set it is paid, even if another invoice is still owed. Periods
-            that ended during the pause keep their draft invoices.
-      example:
-        behavior: keep_as_draft
-        resumes_at: "2026-12-01T00:00:00Z"
-        set_by: operator
-
     SubscriptionBillingThresholds:
       type: object
       required: [item_thresholds]
@@ -5044,7 +4994,7 @@ components:
         detail_timestamp:
           type: string
           format: date-time
-          description: The date the end of `detail` refers to, for the client to format, as in "Resumes" followed by this date.
+          description: The date the end of `detail` refers to, for the client to format after it.
         error:
           type: string
           description: The line's problem.
@@ -6598,7 +6548,7 @@ components:
           description: |
             How the run ended, set when it is resolved. Exception:
             `action_failed` is set on a run that is still `active`. The
-            final action (pause, cancel or mark uncollectible) failed and
+            final action (cancel or mark uncollectible) failed and
             will be retried at `next_action_at`. `amount_below_minimum`: a
             charge on the invoice was refused by Stripe because the amount is
             below its minimum charge, so the run ended without its final
@@ -6629,8 +6579,8 @@ components:
             How many retries the run's policy makes: the length of its
             `retry_days`. Filled in on list responses.
             When `attempt_count` has reached it, no charge is retried:
-            `next_action_at` is when the final action (pause, cancel or
-            mark uncollectible) runs.
+            `next_action_at` is when the final action (cancel or mark
+            uncollectible) runs.
       example:
         id: hc_drun_dc7m3m2q3gpgqfoq5c70
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -6691,8 +6641,9 @@ components:
             funds.`), or a reason nothing was charged (`no_payment_method`,
             `card_refused`, `needs_confirmation`, `amount_below_minimum`,
             `payment_processing`). On `escalated`, what the final action did,
-            joined with `+` (`subscription_paused`, `subscription_canceled`,
-            `invoice_marked_uncollectible`), empty when it changed nothing. On
+            joined with `+` (`subscription_canceled`,
+            `invoice_marked_uncollectible`), empty when it changed nothing; an
+            event from an earlier release can also carry `subscription_paused`. On
             `resolved`, what ended the run, such as `payment_recovered` or
             `invoice_voided`. Absent when empty.
         attempt_count:
@@ -7000,13 +6951,10 @@ components:
             `grace_period_days` and `final_action` are refused.
         final_subscription_action:
           type: string
-          enum: [none, pause, cancel]
+          enum: [none, cancel]
           description: |
-            What happens to the subscription when retries run out. `pause`
-            pauses collection and sends `subscription.collection_paused`
-            with `triggered_by: dunning`. It does nothing if collection is
-            already paused, the subscription is canceled, or the invoice
-            was paid first. `cancel` cancels the subscription and sends
+            What happens to the subscription when retries run out. `cancel`
+            cancels the subscription and sends
             `subscription.canceled` with `canceled_by: dunning`. It does
             nothing if the subscription is already canceled. If a scheduled
             cancel was already due, that cancel happens instead, and its
@@ -7049,7 +6997,7 @@ components:
           description: Days to wait before each retry; the number of retries is its length.
         final_subscription_action:
           type: string
-          enum: [none, pause, cancel]
+          enum: [none, cancel]
           description: What happens to the subscription when retries run out.
         final_invoice_action:
           type: string
@@ -15260,8 +15208,6 @@ paths:
           in: query
           description: |
             Exact status. Any other value is a 422 with `param: status`.
-            Paused collection is not
-            a status: use `collection=paused`.
           schema:
             type: string
             enum: [active, canceled]
@@ -15276,18 +15222,6 @@ paths:
           schema:
             type: string
             enum: [failing]
-        - name: collection
-          in: query
-          description: |
-            `paused` returns only active subscriptions whose
-            `pause_collection` is in force, whether a dashboard user or an
-            API key set it, or dunning (Hardcount's automatic payment
-            retries) did. A timed pause ends at `resumes_at`, even while the
-            response still carries it.
-            Any other value is a 422 with `param: collection`.
-          schema:
-            type: string
-            enum: [paused]
         - name: search
           in: query
           description: Case-insensitive substring match on display name or code.
@@ -15376,7 +15310,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: "status must be one of active, canceled; paused collection is not a status, use collection=paused"
+                  message: "status must be one of active, canceled"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: status
         "429":
@@ -15936,264 +15870,6 @@ paths:
                   message: unknown field "at_period_end"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: at_period_end
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/pause-collection:
-    put:
-      tags: [Subscriptions]
-      summary: Pause collection
-      operationId: pauseSubscriptionCollection
-      description: |
-        Pauses payment collection. The subscription keeps running: each
-        period still closes and its invoice is created, but the invoice
-        stays a draft. Hardcount does not finalize it, charge it or start
-        dunning (automatic payment retries). A period that ended before the
-        call and is not invoiced yet is billed first, as it stood.
-
-        Invoices finalized before the pause are not drafts. Payment retries
-        already under way for them continue, as in Stripe. To stop them,
-        void the invoice or mark it uncollectible.
-
-        Only `behavior: keep_as_draft` is supported. With `resumes_at`,
-        periods that end before that instant bill as drafts, and later
-        periods bill normally. Without it, the pause lasts until you call
-        `DELETE /v1/subscriptions/{id}/pause-collection`. A new call
-        replaces the current pause, including one dunning set; the pause is
-        then yours (`set_by: operator`), and a payment no longer lifts it.
-
-        Sends the `subscription.collection_paused` webhook event, with
-        `triggered_by: operator`. If the current pause had already ended
-        (its `resumes_at` has passed), its `subscription.collection_resumed`
-        is sent first.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [behavior]
-              properties:
-                behavior:
-                  type: string
-                  enum: [keep_as_draft]
-                  description: |
-                    What happens to invoices built during the pause. Only
-                    `keep_as_draft`, which keeps them as drafts.
-                resumes_at:
-                  type: string
-                  format: date-time
-                  description: When collection resumes. Must be in the future.
-            example:
-              behavior: keep_as_draft
-              resumes_at: "2026-12-01T00:00:00Z"
-      responses:
-        "200":
-          description: The subscription with `pause_collection` set.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                pause_collection:
-                  behavior: keep_as_draft
-                  resumes_at: "2026-12-01T00:00:00Z"
-                  set_by: operator
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-20T16:45:00Z"
-        "400":
-          description: The body is not valid JSON, a field has a value of the wrong JSON type, or `resumes_at` is not an RFC 3339 date-time.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid JSON body
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the subscription is `canceled`. Code
-            `unbilled_period`: a billing period ended and
-            could not be invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: Collection can't be paused on a canceled subscription.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            Code `validation_error`: `behavior` is missing or not
-            `keep_as_draft`, or `resumes_at` is not in the future.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: must be in the future
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: resumes_at
-        "429":
-          $ref: "#/components/responses/RateLimited"
-    delete:
-      tags: [Subscriptions]
-      summary: Resume collection
-      operationId: resumeSubscriptionCollection
-      description: |
-        Ends a collection pause. The period that is running bills
-        normally; a period that ended during the pause keeps its draft
-        invoice. It works on a canceled subscription too, whose pause
-        still holds its unpaid invoices. Sends the
-        `subscription.collection_resumed` webhook event. If the pause had
-        already ended (its `resumes_at` has passed), the event says what
-        ended it: `triggered_by` is `payment` or `schedule`, not
-        `operator`. Calling it on a subscription that is
-        not paused returns the subscription unchanged and sends no event.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with no `pause_collection`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-24T11:00:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `unbilled_period`: a billing period ended and could not be
-            invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: unbilled_period
-                  message: this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then try again
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "behavior"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: behavior
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -18641,8 +18317,8 @@ paths:
         `unit_amount_cents`, and the line takes the invoice's currency. Only
         draft invoices you created (`billing_reason` `manual`) accept new
         lines; their tax is calculated at finalize. A draft the billing
-        engine made for a subscription, such as a period that closed while
-        collection was paused, keeps the lines and tax it was built with:
+        engine made for a subscription, such as one whose tax is pending,
+        keeps the lines and tax it was built with:
         a line added to it answers 409 `invoice_not_manual`. Bill a one-off
         charge on its own invoice (`POST /v1/invoices`).
       parameters:
@@ -21487,8 +21163,8 @@ paths:
         invoice, so check its `attention`.
 
         When the tax resolves on an invoice the billing engine made, the
-        call also finalizes it, in the same transaction as the tax, unless
-        collection is paused on its subscription. If nothing is then due,
+        call also finalizes it, in the same transaction as the tax. If
+        nothing is then due,
         the invoice is marked paid at once; otherwise the automatic charge
         collects it on its next run. An invoice you created stays a draft
         for you to finalize. If the finalize fails, the call returns 500 or

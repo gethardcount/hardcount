@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -24,12 +23,8 @@ import (
 // does — it covers just the behaviour the service layer depends on (item CRUD,
 // atomic transitions, and pending-item bookkeeping).
 type memStore struct {
-	// clearPauseOverride, when set, is what ResumeLiftedPause returns —
-	// simulates a sibling leader having cleared the pause between the list
-	// and the clear (HA hazard 5).
-	clearPauseOverride error
-	subs               map[string]domain.Subscription
-	items              map[string]domain.SubscriptionItem
+	subs  map[string]domain.Subscription
+	items map[string]domain.SubscriptionItem
 	// events records each EnqueueEventTx call: the item events the service
 	// queues on the change's tx. The store's own writers queue the
 	// lifecycle events, which the real-Postgres tests check.
@@ -227,7 +222,7 @@ func (m *memStore) ListItemIntervalsTx(context.Context, *sql.Tx, string) ([]doma
 
 // retireLiveOnlyState mirrors the store's retireLiveOnlyStateTx: the last
 // write of every cancel writer clears the schedule and the items' pending
-// plan changes, and keeps the pause.
+// plan changes.
 func (m *memStore) retireLiveOnlyState(id string) domain.Subscription {
 	s := m.subs[id]
 	s.CancelAtPeriodEnd = false
@@ -292,156 +287,6 @@ func (m *memStore) ClearScheduledCancellation(ctx context.Context, tenantID, id 
 	m.subs[id] = s
 	s.Items = m.hydrateItems(id)
 	return s, nil
-}
-
-// resumeLifted mirrors PostgresStore.clearLiftedPauseTx: a CAS on listed's
-// pause (its resumes_at and setter), then the resume's audit hook.
-func (m *memStore) resumeLifted(ctx context.Context, listed domain.Subscription, onResume ResumeAudit) (domain.Subscription, bool, error) {
-	s, ok := m.subs[listed.ID]
-	pc := listed.PauseCollection
-	if !ok || pc == nil || pc.ResumesAt == nil || s.PauseCollection == nil || s.PauseCollection.ResumesAt == nil ||
-		!s.PauseCollection.ResumesAt.Equal(*pc.ResumesAt) || s.PauseCollection.SetBy != pc.SetBy {
-		return domain.Subscription{}, false, nil
-	}
-	r := liftedPauseResume(*pc)
-	if pc.ResumesAt.After(clock.Now(ctx)) {
-		return domain.Subscription{}, false, nil
-	}
-	s.PauseCollection = nil
-	s.UpdatedAt = clock.Now(ctx)
-	out := s
-	out.Items = m.hydrateItems(s.ID)
-	if onResume != nil {
-		if err := onResume(ctx, nil, out, r); err != nil {
-			return domain.Subscription{}, false, err
-		}
-	}
-	m.subs[s.ID] = s
-	return out, true, nil
-}
-
-// resumeIfLifted mirrors PostgresStore.resumeIfLiftedTx.
-func (m *memStore) resumeIfLifted(ctx context.Context, id string, onResume ResumeAudit) error {
-	s := m.subs[id]
-	if s.PauseCollection == nil || s.PauseCollection.InForceAt(clock.Now(ctx)) {
-		return nil
-	}
-	_, _, err := m.resumeLifted(ctx, s, onResume)
-	return err
-}
-
-func (m *memStore) ResumeLiftedPause(ctx context.Context, tenantID string, listed domain.Subscription, onResume ResumeAudit) (domain.Subscription, error) {
-	if m.clearPauseOverride != nil {
-		return domain.Subscription{}, m.clearPauseOverride
-	}
-	if s, ok := m.subs[listed.ID]; !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, ErrNotPaused
-	}
-	out, ok, err := m.resumeLifted(ctx, listed, onResume)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if !ok {
-		return domain.Subscription{}, ErrNotPaused
-	}
-	return out, nil
-}
-
-func (m *memStore) SetPauseCollection(ctx context.Context, tenantID, id string, pc domain.PauseCollection, onResume ResumeAudit) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if s.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, fmt.Errorf("Collection can't be paused on a %s subscription.", s.Status)
-	}
-	if err := m.resumeIfLifted(ctx, id, onResume); err != nil {
-		return domain.Subscription{}, err
-	}
-	s = m.subs[id]
-	pcCopy := pc
-	if pc.ResumesAt != nil {
-		t := *pc.ResumesAt
-		pcCopy.ResumesAt = &t
-	}
-	pcCopy.SetBy = domain.PauseSetByOperator
-	s.PauseCollection = &pcCopy
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[id] = s
-	s.Items = m.hydrateItems(id)
-	return s, nil
-}
-
-// SetDunningPause mirrors the real store's write rule (the invoice gate is
-// the real store's alone: memStore has no invoices).
-func (m *memStore) SetDunningPause(ctx context.Context, tenantID, subID, _ string, inTx func(tx *sql.Tx, sub domain.Subscription) error, onResume ResumeAudit) (domain.Subscription, DunningPauseOutcome, error) {
-	s, ok := m.subs[subID]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, 0, errs.ErrNotFound
-	}
-	if s.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, 0, errs.InvalidState("terminal")
-	}
-	if s.PauseCollection.InForceAt(clock.Now(ctx)) {
-		return domain.Subscription{}, DunningPauseAlreadyHeld, nil
-	}
-	if err := m.resumeIfLifted(ctx, subID, onResume); err != nil {
-		return domain.Subscription{}, 0, err
-	}
-	s = m.subs[subID]
-	s.PauseCollection = &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft, SetBy: domain.PauseSetByDunning}
-	s.UpdatedAt = clock.Now(ctx)
-	out := s
-	out.Items = m.hydrateItems(subID)
-	if inTx != nil {
-		if err := inTx(nil, out); err != nil {
-			return domain.Subscription{}, 0, err
-		}
-	}
-	m.subs[subID] = s
-	return out, DunningPauseWritten, nil
-}
-
-func (m *memStore) ClearPauseCollection(ctx context.Context, tenantID, id string, onResume ResumeAudit) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if s.PauseCollection == nil {
-		return domain.Subscription{}, ErrNotPaused // mirrors the real store's CAS
-	}
-	if !s.PauseCollection.InForceAt(clock.Now(ctx)) {
-		if err := m.resumeIfLifted(ctx, id, onResume); err != nil {
-			return domain.Subscription{}, err
-		}
-		return domain.Subscription{}, ErrPauseLifted
-	}
-	s.PauseCollection = nil
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[id] = s
-	s.Items = m.hydrateItems(id)
-	return s, nil
-}
-
-func (m *memStore) ListExpiredPauseCollections(_ context.Context, before time.Time, limit int) ([]domain.Subscription, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	var out []domain.Subscription
-	for _, s := range m.subs {
-		if s.PauseCollection == nil || s.PauseCollection.ResumesAt == nil {
-			continue
-		}
-		if s.PauseCollection.ResumesAt.After(before) {
-			continue
-		}
-		s.Items = m.hydrateItems(s.ID)
-		out = append(out, s)
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
 }
 
 // LockForItemChangeTx: the in-memory store has no locks or transactions, so
@@ -863,7 +708,7 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 	}, nil
 }
 
-func (f *fakeBiller) BillOnCreateTx(_ context.Context, _ *sql.Tx, _ domain.Subscription, _ time.Time) (domain.Invoice, bool, error) {
+func (f *fakeBiller) BillOnCreateTx(_ context.Context, _ *sql.Tx, _ domain.Subscription) (domain.Invoice, bool, error) {
 	f.createTxCalls++
 	return f.createTxInv, f.createTxOK, f.createTxErr
 }
@@ -1175,149 +1020,6 @@ func TestScheduleCancel(t *testing.T) {
 			t.Error("cancel_at_period_end should be false after clear")
 		}
 	})
-}
-
-// TestPauseCollection covers the v1 service-layer validation for the
-// pause_collection surface: behavior whitelist (only keep_as_draft for now),
-// resumes_at must be future or nil, and the round-trip pause → resume path.
-func TestPauseCollection(t *testing.T) {
-	now := time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)
-
-	mkSvc := func() (*Service, domain.Subscription) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		sub, _ := svc.Create(context.Background(), "t1", CreateInput{
-			Code: "sub-pause", DisplayName: "Test", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p"}},
-		})
-		stored, _ := svc.Get(context.Background(), "t1", sub.ID)
-		return svc, stored
-	}
-
-	t.Run("behavior keep_as_draft accepted, no resumes_at", func(t *testing.T) {
-		svc, sub := mkSvc()
-		out, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior: domain.PauseCollectionKeepAsDraft,
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if out.PauseCollection == nil {
-			t.Fatal("PauseCollection must be set")
-		}
-		if out.PauseCollection.Behavior != domain.PauseCollectionKeepAsDraft {
-			t.Errorf("behavior: got %q, want %q", out.PauseCollection.Behavior, domain.PauseCollectionKeepAsDraft)
-		}
-		if out.PauseCollection.ResumesAt != nil {
-			t.Error("ResumesAt must be nil when not provided")
-		}
-	})
-
-	t.Run("future resumes_at accepted", func(t *testing.T) {
-		svc, sub := mkSvc()
-		future := now.Add(7 * 24 * time.Hour)
-		out, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior:  domain.PauseCollectionKeepAsDraft,
-			ResumesAt: &future,
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if out.PauseCollection == nil || out.PauseCollection.ResumesAt == nil {
-			t.Fatal("ResumesAt must be set")
-		}
-		if !out.PauseCollection.ResumesAt.Equal(future) {
-			t.Errorf("ResumesAt: got %v, want %v", out.PauseCollection.ResumesAt, future)
-		}
-	})
-
-	t.Run("rejects empty behavior", func(t *testing.T) {
-		svc, sub := mkSvc()
-		_, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{})
-		if err == nil {
-			t.Fatal("expected error for empty behavior")
-		}
-	})
-
-	t.Run("rejects unsupported behavior", func(t *testing.T) {
-		svc, sub := mkSvc()
-		_, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior: domain.PauseCollectionBehavior("mark_uncollectible"),
-		})
-		if err == nil {
-			t.Fatal("expected error for unsupported behavior")
-		}
-	})
-
-	t.Run("rejects past resumes_at", func(t *testing.T) {
-		svc, sub := mkSvc()
-		past := now.Add(-time.Hour)
-		_, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior:  domain.PauseCollectionKeepAsDraft,
-			ResumesAt: &past,
-		})
-		if err == nil {
-			t.Fatal("expected error for past resumes_at")
-		}
-	})
-
-	t.Run("resume clears the pause", func(t *testing.T) {
-		svc, sub := mkSvc()
-		// In force on the store's clock too (the ctx clock, wall time here):
-		// a pause lifted by then resumes with its own trigger, not the
-		// operator's (TestLiftedPause_AResumeCallAnnouncesTheLift).
-		future := time.Now().Add(time.Hour)
-		if _, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior:  domain.PauseCollectionKeepAsDraft,
-			ResumesAt: &future,
-		}); err != nil {
-			t.Fatalf("pause: %v", err)
-		}
-		out, resumed, err := svc.ResumeCollection(context.Background(), "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("resume: %v", err)
-		}
-		if !resumed {
-			t.Error("resumed = false, want true: a pause was cleared")
-		}
-		if out.PauseCollection != nil {
-			t.Errorf("PauseCollection should be nil after resume, got %+v", out.PauseCollection)
-		}
-	})
-
-	t.Run("re-pause replaces resumes_at", func(t *testing.T) {
-		svc, sub := mkSvc()
-		first := now.Add(time.Hour)
-		if _, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior:  domain.PauseCollectionKeepAsDraft,
-			ResumesAt: &first,
-		}); err != nil {
-			t.Fatalf("first: %v", err)
-		}
-		second := now.Add(48 * time.Hour)
-		out, err := svc.PauseCollection(context.Background(), "t1", sub.ID, PauseCollectionInput{
-			Behavior:  domain.PauseCollectionKeepAsDraft,
-			ResumesAt: &second,
-		})
-		if err != nil {
-			t.Fatalf("second: %v", err)
-		}
-		if !out.PauseCollection.ResumesAt.Equal(second) {
-			t.Errorf("ResumesAt: got %v, want %v (second call must replace first)",
-				out.PauseCollection.ResumesAt, second)
-		}
-	})
-}
-
-// steppingClock reads one second later each time and keeps every read.
-type steppingClock struct {
-	at     time.Time
-	issued []time.Time
-}
-
-func (c *steppingClock) Now(context.Context) time.Time {
-	c.at = c.at.Add(time.Second)
-	c.issued = append(c.issued, c.at)
-	return c.at
 }
 
 // TestPeriodAnchoring: a created subscription's first billing period starts
@@ -1882,180 +1584,9 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 	})
 }
 
-// captureAudit lets the test inspect what Service writes when pause /
-// resume auto-clears via the new scan phases.
-type captureAudit struct {
-	entries []capturedAuditEntry
-}
-
-// LogInTx captures like Log (nil tx fine for content-level unit tests).
-func (c *captureAudit) LogInTx(_ context.Context, _ *sql.Tx, e audit.Entry) error {
-	c.entries = append(c.entries, capturedAuditEntry{
-		action: e.Action, resourceID: e.ResourceID, resourceType: e.ResourceType, metadata: e.Metadata,
-	})
-	return nil
-}
-
-type capturedAuditEntry struct {
-	action       string
-	resourceID   string
-	metadata     map[string]any
-	resourceType string
-}
-
-// Log captures the row's content.
-func (c *captureAudit) Log(_ context.Context, _, action, resourceType, resourceID, _ string, metadata map[string]any) error {
-	c.entries = append(c.entries, capturedAuditEntry{
-		action: action, resourceType: resourceType, resourceID: resourceID, metadata: metadata,
-	})
-	return nil
-}
-
-// TestProcessExpiredPauseCollections covers the new wall-clock scan
-// that replaces the engine's in-cycle auto-resume gate. The gate
-// only fired when a cycle was due; the scan runs every scheduler
-// tick and is the Stripe-parity "resume AT resumes_at" mechanism.
-func TestProcessExpiredPauseCollections(t *testing.T) {
-	t.Run("resumes wall-clock subs whose resumes_at has passed", func(t *testing.T) {
-		now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
-		mem := newMemStore()
-		svc := NewService(mem, clock.NewFake(now))
-		audit := &captureAudit{}
-		svc.SetAuditLogger(audit)
-
-		// One sub paused with resumes_at in the past — should resume.
-		// One sub paused with resumes_at in the future — should NOT.
-		// One sub paused with no resumes_at — should NOT (indefinite).
-		// Past-resumes_at is set by poking the store directly: the
-		// Service.PauseCollection contract rejects past timestamps
-		// (operator should never queue an already-elapsed resume), so
-		// we simulate state that arose from time passing a
-		// previously-future resumes_at.
-		past := now.Add(-24 * time.Hour)
-		future := now.Add(24 * time.Hour)
-		ctx := context.Background()
-		mkSub := func(code string, pc *domain.PauseCollection) string {
-			s, _ := svc.Create(ctx, "t1", CreateInput{Code: code, DisplayName: code, CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}}})
-			if pc != nil {
-				row := mem.subs[s.ID]
-				row.PauseCollection = pc
-				mem.subs[s.ID] = row
-			}
-			return s.ID
-		}
-		dueID := mkSub("due", &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft, ResumesAt: &past})
-		futureID := mkSub("future", &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft, ResumesAt: &future})
-		indefiniteID := mkSub("indef", &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft})
-
-		audit.entries = nil // discard setup pauses
-		processed, errs := svc.ProcessExpiredPauseCollections(ctx, 50)
-		if len(errs) > 0 {
-			t.Fatalf("unexpected errors: %v", errs)
-		}
-		if processed != 1 {
-			t.Errorf("processed: got %d, want 1 (only the past-resumes_at sub)", processed)
-		}
-
-		got, _ := svc.Get(ctx, "t1", dueID)
-		if got.PauseCollection != nil {
-			t.Errorf("due sub should be resumed, got pause %+v", got.PauseCollection)
-		}
-		stillPaused, _ := svc.Get(ctx, "t1", futureID)
-		if stillPaused.PauseCollection == nil {
-			t.Error("future-resumes_at sub should still be paused")
-		}
-		indef, _ := svc.Get(ctx, "t1", indefiniteID)
-		if indef.PauseCollection == nil {
-			t.Error("indefinite-pause sub should still be paused")
-		}
-
-		// Audit row written with triggered_by=schedule.
-		if len(audit.entries) != 1 {
-			t.Fatalf("audit entries: got %d, want 1", len(audit.entries))
-		}
-		e := audit.entries[0]
-		if e.metadata["action"] != "collection_resumed" {
-			t.Errorf("audit action: got %v, want collection_resumed", e.metadata["action"])
-		}
-		if e.metadata["triggered_by"] != "schedule" {
-			t.Errorf("audit triggered_by: got %v, want schedule", e.metadata["triggered_by"])
-		}
-		// Regression (FLOW TC9 live find): resumed_at is the CONTRACTED
-		// resumes_at instant, not the tick time that happened to sweep
-		// it — same contractual-instant split as ADR-097 cancels.
-		if got, ok := e.metadata["resumed_at"].(time.Time); !ok || !got.Equal(past) {
-			t.Errorf("resumed_at: got %v, want the contracted resumes_at %v (not scan-time now)", e.metadata["resumed_at"], past)
-		}
-	})
-}
-
 // CustomerSubPlanCurrencies (ADR-100 pin) — the fake has no plan table, so
 // it reports no cross-sub currencies; the pin's cross-sub clause is covered
 // by the real-Postgres integration tests.
 func (m *memStore) CustomerSubPlanCurrencies(_ context.Context, _, _, _ string) ([]SubPlanCurrency, error) {
 	return nil, nil
-}
-
-// The pause scan resumes each subscription on its own instant: the
-// tick binds none, so a row reads the server's clock once.
-func TestProcessExpiredPauseCollections_EachSubscriptionOnItsOwnInstant(t *testing.T) {
-	createdAt := time.Date(2025, 11, 29, 12, 0, 0, 0, time.UTC)
-	ctx := postgres.WithLivemode(context.Background(), true)
-	svc := NewService(newMemStore(), clock.NewFake(createdAt))
-	mem := svc.store.(*memStore)
-	resumes := createdAt.Add(24 * time.Hour)
-	var ids []string
-	for _, code := range []string{"sub-pause-1", "sub-pause-2"} {
-		sub, err := svc.Create(ctx, "t1", CreateInput{Code: code, DisplayName: "Paused", CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}}})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		paused := mem.subs[sub.ID]
-		paused.PauseCollection = &domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft, ResumesAt: &resumes, SetBy: domain.PauseSetByOperator}
-		mem.subs[sub.ID] = paused
-		ids = append(ids, sub.ID)
-	}
-
-	server := &steppingClock{at: resumes.Add(time.Hour)}
-	if n, errs := NewService(mem, server).ProcessExpiredPauseCollections(ctx, 100); n != 2 || len(errs) != 0 {
-		t.Fatalf("resumed %d, errors %v; want 2", n, errs)
-	}
-	first, second := mem.subs[ids[0]].UpdatedAt, mem.subs[ids[1]].UpdatedAt
-	for _, at := range []time.Time{first, second} {
-		if !slices.Contains(server.issued, at) || !at.After(server.issued[0]) {
-			t.Errorf("resumed at %v: want a read of the server's clock after the list's %v", at, server.issued[0])
-		}
-	}
-	if first.Equal(second) {
-		t.Errorf("both resumed at %v: want each subscription on its own read", first)
-	}
-}
-
-// TestProcessExpiredPauseCollections_AlreadyClearedAnnouncesNothing pins the
-// hazard-5 root fix at the service seam: when the store reports the pause was
-// already cleared (a sibling leader won the CAS), the cron counts nothing and
-// reports no error. The event and the audit row are the store's, written only
-// when its clear wins (TestClearPauseCollection_CASOneWinner). Mutation-verify:
-// remove the ErrNotPaused branch in resumeListedPause → the batch reports an
-// error.
-func TestProcessExpiredPauseCollections_AlreadyClearedAnnouncesNothing(t *testing.T) {
-	store := newMemStore()
-	resumes := time.Now().Add(-time.Hour)
-	store.subs["sub_paused"] = domain.Subscription{ID: "sub_paused", TenantID: "t1", CustomerID: "cus_1", Status: domain.SubscriptionActive,
-		PauseCollection: &domain.PauseCollection{Behavior: "keep_as_draft", ResumesAt: &resumes}}
-	store.clearPauseOverride = ErrNotPaused // the sibling got there first
-	svc := NewService(store, nil)
-	audit := &captureAudit{}
-	svc.SetAuditLogger(audit)
-
-	processed, errsOut := svc.ProcessExpiredPauseCollections(context.Background(), 10)
-	if len(errsOut) != 0 {
-		t.Fatalf("an already-cleared pause is not an error: %v", errsOut)
-	}
-	if processed != 0 {
-		t.Fatalf("processed=%d, want 0 — nothing was resumed by this leader", processed)
-	}
-	if len(audit.entries) != 0 {
-		t.Fatalf("wrote %d audit rows, want 0", len(audit.entries))
-	}
 }

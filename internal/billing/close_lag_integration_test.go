@@ -10,7 +10,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -108,146 +107,6 @@ func TestLateClose_Last_CatchUp_EachPeriodBillsItsOwnValue(t *testing.T) {
 	}
 }
 
-// pauseUntil pauses the rig's subscription's collection a day into [P0, P1),
-// until resumesAt (nil: until an operator resumes it).
-func (r *cancelRig) pauseUntil(t *testing.T, resumesAt *time.Time) {
-	t.Helper()
-	if _, err := r.f.subSvc.PauseCollection(r.at(r.f.cycleStart.Add(24*time.Hour)), r.f.tenantID, r.f.subID, subscription.PauseCollectionInput{
-		Behavior: domain.PauseCollectionKeepAsDraft, ResumesAt: resumesAt,
-	}); err != nil {
-		t.Fatalf("pause collection: %v", err)
-	}
-}
-
-// resumeExpired runs the scheduler's pause resumer at the given instant.
-func (r *cancelRig) resumeExpired(t *testing.T, at time.Time) {
-	t.Helper()
-	if _, errs := r.f.subSvc.ProcessExpiredPauseCollections(r.at(at), 100); len(errs) != 0 {
-		t.Fatalf("pause resumer: %v", errs)
-	}
-}
-
-func wantStatus(t *testing.T, inv domain.Invoice, want domain.InvoiceStatus, why string) {
-	t.Helper()
-	if inv.Status != want {
-		t.Errorf("[%v, %v) invoice status = %s, want %s: %s", inv.BillingPeriodStart, inv.BillingPeriodEnd, inv.Status, want, why)
-	}
-}
-
-// TestLateClose_ScheduledResumeAfterBoundary_EndedPeriodStaysDraft: collection
-// is paused with resumes_at 30 minutes after P1, and the billing run closes
-// [P0, P1) late, at P1+45m. The period was paused at its end, so its invoice
-// must be a draft. The resumer runs first here, the order the tick used to
-// have and the state a failed or unfinished run leaves: it must leave the
-// pause on the row while that close is owed. Once the period is closed, the
-// next pass clears the pause.
-//
-// Mutation seams: drop resumeNotWaitingOnCloseSQL from
-// ListExpiredPauseCollections → the resumer clears the pause and the close
-// finalizes; make InvoiceFinalizationStatus read `pause != nil` → the catch-up
-// test below drafts the period that ended after resumes_at.
-func TestLateClose_ScheduledResumeAfterBoundary_EndedPeriodStaysDraft(t *testing.T) {
-	r := newCancelRig(t, "close lag scheduled resume")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	resumesAt := p1.Add(30 * time.Minute)
-	r.pauseUntil(t, &resumesAt)
-
-	tick := p1.Add(45 * time.Minute)
-	r.resumeExpired(t, tick)
-	if sub := r.sub(t); sub.PauseCollection == nil {
-		t.Fatal("the resumer cleared the pause while [P0, P1), which ended before resumes_at, was still unclosed")
-	}
-	if gen, failures := r.f.engine.RunCycleForTenant(r.at(tick), r.f.tenantID, 50); gen != 1 || len(failures) != 0 {
-		t.Fatalf("billing run: generated=%d failures=%v", gen, failures)
-	}
-	invs, _ := r.liveInvoices(t)
-	wantStatus(t, invoiceFor(t, invs, p0, p1), domain.InvoiceDraft, "collection was paused at P1 (resumes_at P1+30m)")
-
-	r.resumeExpired(t, tick)
-	if sub := r.sub(t); sub.PauseCollection != nil {
-		t.Errorf("after the close, pause = %+v, want cleared: no period ending before resumes_at is left to close", sub.PauseCollection)
-	}
-}
-
-// TestLateClose_ScheduledResume_CatchUp_EachPeriodReadsPauseAtItsEnd: the
-// billing run is two periods behind and resumes_at falls between the two
-// boundaries. [P0, P1) ended while paused and is a draft; [P1, P2) ended after
-// the resume and is finalized, although both close in one run with the pause
-// still on the row.
-func TestLateClose_ScheduledResume_CatchUp_EachPeriodReadsPauseAtItsEnd(t *testing.T) {
-	r := newCancelRig(t, "close lag scheduled resume catch-up")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	resumesAt := p1.AddDate(0, 0, 3)
-	r.pauseUntil(t, &resumesAt)
-
-	tick := p1.AddDate(0, 1, 0).Add(45 * time.Minute)
-	r.resumeExpired(t, tick)
-	if gen, failures := r.f.engine.RunCycleForTenant(r.at(tick), r.f.tenantID, 50); gen != 2 || len(failures) != 0 {
-		t.Fatalf("billing run: generated=%d failures=%v, want 2 and none", gen, failures)
-	}
-	invs, _ := r.liveInvoices(t)
-	sub := r.sub(t)
-	wantStatus(t, invoiceFor(t, invs, p0, p1), domain.InvoiceDraft, "collection was paused at P1")
-	wantStatus(t, invoiceFor(t, invs, p1, *sub.CurrentBillingPeriodStart), domain.InvoiceFinalized, "collection resumed at P1+3d, before P2")
-
-	r.resumeExpired(t, tick)
-	if sub := r.sub(t); sub.PauseCollection != nil {
-		t.Errorf("after the catch-up, pause = %+v, want cleared", sub.PauseCollection)
-	}
-}
-
-// TestLateClose_ScheduledResumeAfterScheduledCancel_FinalInvoiceStaysDraft:
-// the same window on a subscription scheduled to cancel at the period's end.
-// Collection resumes 30 minutes after P1, and the run that closes [P0, P1)
-// and cancels comes 45 minutes after it. The final invoice bills [P0, P1),
-// which ended while paused: a draft.
-//
-// Mutation seam: drop resumeNotWaitingOnCloseSQL from
-// ListExpiredPauseCollections → the resumer clears the pause first and the
-// final invoice is finalized.
-func TestLateClose_ScheduledResumeAfterScheduledCancel_FinalInvoiceStaysDraft(t *testing.T) {
-	r := newCancelRig(t, "close lag scheduled resume at a scheduled cancel")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	if _, err := r.f.subSvc.ScheduleCancel(r.at(p0.Add(24*time.Hour)), r.f.tenantID, r.f.subID); err != nil {
-		t.Fatalf("schedule cancel: %v", err)
-	}
-	resumesAt := p1.Add(30 * time.Minute)
-	r.pauseUntil(t, &resumesAt)
-
-	tick := p1.Add(45 * time.Minute)
-	r.resumeExpired(t, tick)
-	if _, failures := r.f.engine.RunCycleForTenant(r.at(tick), r.f.tenantID, 50); len(failures) != 0 {
-		t.Fatalf("billing run: failures=%v", failures)
-	}
-	sub := r.sub(t)
-	if sub.Status != domain.SubscriptionCanceled || sub.CanceledAt == nil || !sub.CanceledAt.Equal(p1) {
-		t.Fatalf("status=%s canceled_at=%v, want canceled at %v", sub.Status, sub.CanceledAt, p1)
-	}
-	invs, _ := r.liveInvoices(t)
-	wantStatus(t, invoiceFor(t, invs, p0, p1), domain.InvoiceDraft, "collection was paused at P1 (resumes_at P1+30m)")
-}
-
-// TestLateClose_PauseWithoutResumesAt_CatchUp_AllDraft (control): a pause with
-// no resumes_at holds every period, and no scheduled resume clears it.
-func TestLateClose_PauseWithoutResumesAt_CatchUp_AllDraft(t *testing.T) {
-	r := newCancelRig(t, "close lag indefinite pause")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	r.pauseUntil(t, nil)
-
-	tick := p1.AddDate(0, 1, 0).Add(45 * time.Minute)
-	if gen, failures := r.f.engine.RunCycleForTenant(r.at(tick), r.f.tenantID, 50); gen != 2 || len(failures) != 0 {
-		t.Fatalf("billing run: generated=%d failures=%v, want 2 and none", gen, failures)
-	}
-	r.resumeExpired(t, tick)
-	invs, _ := r.liveInvoices(t)
-	sub := r.sub(t)
-	wantStatus(t, invoiceFor(t, invs, p0, p1), domain.InvoiceDraft, "collection is paused with no resume date")
-	wantStatus(t, invoiceFor(t, invs, p1, *sub.CurrentBillingPeriodStart), domain.InvoiceDraft, "collection is paused with no resume date")
-	if sub.PauseCollection == nil {
-		t.Error("the scheduled resumer cleared a pause that has no resumes_at")
-	}
-}
-
 // wantWriteRefusedUnbilled: a subscription write was refused because a period
 // ended and could not be billed.
 func wantWriteRefusedUnbilled(t *testing.T, err error) {
@@ -276,12 +135,12 @@ func TestCloseLag_WriteWhileBillingFails_Refused(t *testing.T) {
 
 	_, err := r.f.subSvc.ScheduleCancel(r.at(now), r.f.tenantID, r.f.subID)
 	wantWriteRefusedUnbilled(t, err)
-	_, err = r.f.subSvc.PauseCollection(r.at(now), r.f.tenantID, r.f.subID, subscription.PauseCollectionInput{Behavior: domain.PauseCollectionKeepAsDraft})
+	_, _, err = r.f.subSvc.ClearScheduledCancel(r.at(now), r.f.tenantID, r.f.subID)
 	wantWriteRefusedUnbilled(t, err)
 	sub := r.sub(t)
-	if sub.CancelAtPeriodEnd || sub.PauseCollection != nil || !sub.CurrentBillingPeriodStart.Equal(p0) {
-		t.Fatalf("after the refusals: cancel_at_period_end=%v pause=%v period start=%v, want nothing written and the period still [P0, P1)",
-			sub.CancelAtPeriodEnd, sub.PauseCollection, sub.CurrentBillingPeriodStart)
+	if sub.CancelAtPeriodEnd || !sub.CurrentBillingPeriodStart.Equal(p0) {
+		t.Fatalf("after the refusals: cancel_at_period_end=%v period start=%v, want nothing written and the period still [P0, P1)",
+			sub.CancelAtPeriodEnd, sub.CurrentBillingPeriodStart)
 	}
 	if sub.BillingFailure == nil || sub.BillingFailure.Attempts != 1 {
 		t.Fatalf("billing failure = %+v, want the first refused write's attempt saved (attempt 1); the second write ran inside the wait and attempted nothing", sub.BillingFailure)
@@ -327,63 +186,5 @@ func TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx(t *testing.T) {
 	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.Items[0].PlanID != r.f.planID || sub.Items[0].PendingPlanID != "" {
 		t.Fatalf("after the refusal: period start=%v plan=%s pending=%q, want [P0, P1) on the first plan with nothing scheduled",
 			sub.CurrentBillingPeriodStart, sub.Items[0].PlanID, sub.Items[0].PendingPlanID)
-	}
-}
-
-// TestHeldTimedPause_DoesNotBlockOtherInvoicesPastResumesAt: a timed pause
-// whose resumes_at has passed stays on the row while the subscription still
-// owes a close before resumes_at (here: billing parked on a failure). Its
-// other invoices resume collection at resumes_at all the same: the auto-charge
-// sweep picks up an invoice finalized before the pause. A pause still in
-// force, and one with no resumes_at, keep it out.
-//
-// Mutation seam: drop the resumes_at arm from domain.NotPausedForCollectionSQL → the
-// sweep skips the invoice while the expired pause is held.
-func TestHeldTimedPause_DoesNotBlockOtherInvoicesPastResumesAt(t *testing.T) {
-	r := newCancelRig(t, "held timed pause collection")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	if gen, failures := r.f.engine.RunCycleForTenant(r.at(p1.Add(time.Hour)), r.f.tenantID, 50); gen != 1 || len(failures) != 0 {
-		t.Fatalf("close [P0, P1): generated=%d failures=%v", gen, failures)
-	}
-	invs, _ := r.liveInvoices(t)
-	inv := invoiceFor(t, invs, p0, p1)
-	if inv.Status != domain.InvoiceFinalized || !inv.AutoChargePending {
-		t.Fatalf("invoice status=%s auto_charge_pending=%v, want finalized and queued (card-less)", inv.Status, inv.AutoChargePending)
-	}
-
-	// The sweep reads the database clock, so the pause is stamped against
-	// it. next_billing_at before resumes_at is the shape of a close still
-	// owed (a parked billing failure): the resumer must keep the pause.
-	r.exec(t, `UPDATE subscriptions SET pause_collection_behavior = 'keep_as_draft',
-		pause_collection_resumes_at = now() - interval '1 hour', next_billing_at = now() - interval '2 hours' WHERE id = $1`, r.f.subID)
-	r.resumeExpired(t, time.Now().UTC())
-	if sub := r.sub(t); sub.PauseCollection == nil {
-		t.Fatal("the resumer cleared a pause while a close before resumes_at is still owed")
-	}
-
-	queued := func() bool {
-		t.Helper()
-		list, err := r.f.invStore.ListAutoChargePending(r.base, walk.Key{}, 1000)
-		if err != nil {
-			t.Fatalf("list auto-charge pending: %v", err)
-		}
-		for _, q := range list {
-			if q.ID == inv.ID {
-				return true
-			}
-		}
-		return false
-	}
-	if !queued() {
-		t.Error("the auto-charge sweep skips the invoice although the pause's resumes_at has passed")
-	}
-
-	r.exec(t, `UPDATE subscriptions SET pause_collection_resumes_at = now() + interval '1 hour' WHERE id = $1`, r.f.subID)
-	if queued() {
-		t.Error("the auto-charge sweep picks up the invoice while the pause is in force")
-	}
-	r.exec(t, `UPDATE subscriptions SET pause_collection_resumes_at = NULL WHERE id = $1`, r.f.subID)
-	if queued() {
-		t.Error("the auto-charge sweep picks up the invoice under a pause with no resumes_at")
 	}
 }

@@ -28,8 +28,8 @@ import type { RecoveryWarning } from './recoveryWarning';
  * start when a fee is billed in advance, a cancel or a spend
  * threshold); you can also create one-off invoices with
  * `POST /v1/invoices`. The engine creates its invoices already
- * `finalized`, or as a `draft` while their tax is pending or collection
- * is paused on the subscription. An invoice you create starts as a
+ * `finalized`, or as a `draft` while their tax is pending. An invoice
+ * you create starts as a
  * `draft` until you finalize it. A finalized invoice ends `paid`,
  * `voided` or `uncollectible`. Every amount is a whole number in the
  * currency's minor unit (cents for USD). The invoice routes and the

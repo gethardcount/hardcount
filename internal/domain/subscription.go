@@ -297,88 +297,6 @@ func AddBillingInterval(t time.Time, interval BillingInterval, loc *time.Locatio
 	return advanceAnchored(t, interval, loc, anchorDay)
 }
 
-// PauseCollectionBehavior says what happens to the invoice a cycle builds
-// while collection is paused. KeepAsDraft is the only one: the invoice stays
-// a draft. Stripe's other two modes, mark_uncollectible and void, are not
-// built, and the API refuses them.
-type PauseCollectionBehavior string
-
-const (
-	PauseCollectionKeepAsDraft PauseCollectionBehavior = "keep_as_draft"
-)
-
-// PauseCollectionSetBy says who set a collection pause, and so what lifts
-// it. The store derives it from pause_collection_invoice_id: a dunning pause
-// records the invoice whose dunning set it, an operator's pause none.
-type PauseCollectionSetBy string
-
-const (
-	// PauseSetByOperator: the API or the dashboard. The pause lifts when the
-	// operator resumes collection, or at resumes_at.
-	PauseSetByOperator PauseCollectionSetBy = "operator"
-	// PauseSetByDunning: a dunning policy's pause final action. The pause
-	// lifts when the invoice whose dunning set it is paid: that payment
-	// stamps resumes_at, and the scheduled resumer clears it.
-	PauseSetByDunning PauseCollectionSetBy = "dunning"
-)
-
-// PauseCollection is the per-subscription collection-pause state. The
-// pointer-on-Subscription form mirrors Stripe's nullable subscription.
-// pause_collection — nil = running normally, non-nil = paused.
-type PauseCollection struct {
-	Behavior  PauseCollectionBehavior `json:"behavior"`
-	ResumesAt *time.Time              `json:"resumes_at,omitempty"`
-	SetBy     PauseCollectionSetBy    `json:"set_by"`
-}
-
-// InForceAt reports whether collection was paused at instant t. A pause
-// with no resumes_at holds until something sets one or clears the pause:
-// the operator resuming, or, for a dunning pause, the payment of the
-// invoice whose dunning set it. A timed pause holds strictly before
-// resumes_at, so a period ending exactly at resumes_at bills as resumed.
-// The scheduled resumers leave the pause set until every period ending
-// before resumes_at is closed, so this stays answerable from the row.
-func (p *PauseCollection) InForceAt(t time.Time) bool {
-	return p != nil && (p.ResumesAt == nil || p.ResumesAt.After(t))
-}
-
-// NotPausedForCollectionSQL is the SQL predicate the auto-charge sweep and the
-// auto-charge claim (ClaimAutoCharge) use to honour `pause_collection`. A
-// paused subscription means the operator (or dunning's `pause` final action)
-// stopped automatic collection on it, so nothing automatic may charge its
-// invoices — "pause_collection neuters the financial side without touching
-// the cycle".
-//
-// The engine's own finalize sites already skip collection for a paused sub,
-// which used to make this unreachable by accident: nothing set
-// auto_charge_pending on a paused sub's invoice, so the sweeps never saw one.
-// That stopped being true once the tax-retry chain queued the invoices it
-// auto-finalizes — a paused sub's tax-deferred draft finalizes on retry and
-// would otherwise have been charged, contradicting the pause. An operator's
-// Finalize of a paused sub's draft queues it too, and its collect claims
-// without a list. Enforcing it in the predicate keeps the rule with the
-// collection owner rather than with whichever writer happened to set the flag.
-//
-// One-off invoices (no subscription) are unaffected — NOT EXISTS holds when
-// there is nothing to join to.
-//
-// The pause is read as in force at `at` (an SQL expression for the sweep's
-// now): a timed pause whose resumes_at has passed no longer holds collection,
-// even while the row still carries it. The scheduled resumer leaves it there
-// until the sub's periods ending before resumes_at are closed (a parked
-// billing failure can hold it indefinitely), and those closes read it; the
-// sub's other invoices resume at resumes_at. Mirrors
-// PauseCollection.InForceAt. Commit relief reads it too, to say why an
-// invoice still to draw on the credit has not drawn it.
-func NotPausedForCollectionSQL(alias, at string) string {
-	return `NOT EXISTS (
-			SELECT 1 FROM subscriptions ps
-			 WHERE ps.id = ` + alias + `.subscription_id
-			   AND ps.pause_collection_behavior IS NOT NULL
-			   AND (ps.pause_collection_resumes_at IS NULL OR ps.pause_collection_resumes_at > ` + at + `)
-		)`
-}
-
 // SubscriptionItemThreshold is one configured per-item usage cap on a
 // subscription. UsageGTE is decimal because meter quantities can be
 // fractional (cached-token ratios, GPU-hours) and we want round-trip
@@ -478,12 +396,6 @@ type Subscription struct {
 	// CancelAtPeriodEnd is set, nil otherwise. Set by DeriveCancelEffectiveAt;
 	// never persisted.
 	CancelEffectiveAt *time.Time `json:"cancel_effective_at,omitempty"`
-	// PauseCollection holds the Stripe-parity collection-pause state. When
-	// non-nil, the cycle still advances but the engine generates the
-	// invoice as draft and skips finalize/charge/dunning. It is the only
-	// pause: there is no paused status. Nil means collection is running
-	// normally.
-	PauseCollection *PauseCollection `json:"pause_collection,omitempty"`
 	// BillingThresholds holds the early-invoice (billing threshold) config. When
 	// non-nil, the threshold scan tick computes the in-cycle running
 	// totals and fires an early finalize once any configured cap is

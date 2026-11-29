@@ -738,18 +738,6 @@ func (a *dunningStarterAdapter) StartDunning(ctx context.Context, tenantID, invo
 	return nil
 }
 
-// subscriptionPauserAdapter implements dunning.SubscriptionPauser over
-// subscription.Service. It sets a keep_as_draft pause marked as dunning's.
-// Paying the invoice the pause was set for lifts it (ADR-036 amendments).
-type subscriptionPauserAdapter struct {
-	svc *subscription.Service
-}
-
-func (a *subscriptionPauserAdapter) PauseCollection(ctx context.Context, tenantID, subID, invoiceID string) (bool, error) {
-	applied, err := a.svc.PauseCollectionForDunning(ctx, tenantID, subID, invoiceID)
-	return applied, dunningGraceWait(err)
-}
-
 // dunningGraceWait maps subscription's answer "the period is inside its
 // invoice grace" to dunning's SubscriptionActionNotYet. The invoice grace is
 // the wait after a period ends before its invoice is built. With this
@@ -796,9 +784,8 @@ func (a *subscriptionStateAdapter) IsCanceled(ctx context.Context, tenantID, id 
 	if err != nil {
 		return false, err
 	}
-	// Canceled is the state in which both actions, cancel and pause, refuse.
-	// The cancel's compare-and-set (CancelAtomicWithBill) matches only an
-	// active row, and SetPauseCollection rejects canceled outright.
+	// Canceled is the state in which the cancel refuses: its compare-and-set
+	// (CancelAtomicWithBill) matches only an active row.
 	return sub.Status == domain.SubscriptionCanceled, nil
 }
 

@@ -181,16 +181,13 @@ A subscription puts a customer on a plan.
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its items |
 | `PATCH` | `/v1/subscriptions/{id}/items/{itemID}` | Move the item to another plan at the end of the current period. Takes `new_plan_id` only. |
 | `DELETE` | `/v1/subscriptions/{id}/items/{itemID}/pending-change` | Cancel the scheduled plan change |
-| `PUT` | `/v1/subscriptions/{id}/pause-collection` | Keep the billing cycle, but leave new invoices as drafts |
-| `DELETE` | `/v1/subscriptions/{id}/pause-collection` | Resume collection |
 | `POST` | `/v1/subscriptions/{id}/schedule-cancel` | Cancel at the end of the current period. Takes no body. |
 | `DELETE` | `/v1/subscriptions/{id}/scheduled-cancel` | Remove a scheduled cancel |
 | `POST` | `/v1/subscriptions/{id}/cancel` | Cancel now |
 | `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |
-| `GET` | `/v1/subscriptions?collection=paused` | List active subscriptions whose collection is paused, by you or by dunning (Hardcount's automatic retries of a failed payment) |
 
-Changing, pausing or canceling a subscription first bills any period that
+Changing or canceling a subscription first bills any period that
 has already ended, then applies the change. If that period cannot be billed,
 the call returns `409` with code `unbilled_period`. A cancel keeps a fee
 billed in advance, including the fee that billing an ended period first
@@ -335,15 +332,13 @@ An event counts toward the billing period its `timestamp` falls in.
   period, whether they come through the API or the dashboard:
   - an immediate cancel;
   - a plan change scheduled, or a scheduled plan change canceled;
-  - a pause or resume of collection;
   - a scheduled cancel, or its removal;
   - `retry-billing`;
   - a spend-threshold invoice.
 
   Setting or clearing spend thresholds does not.
-- Dunning's final pause or cancel waits for the grace period. When retries
-  run out inside the grace period, the run waits until it ends, then pauses
-  or cancels.
+- Dunning's final cancel waits for the grace period. When retries run out
+  inside the grace period, the run waits until it ends, then cancels.
 
 The metric `hardcount_usage_unbilled_total{reason, origin}` counts the events
 answered with each `billing_status` (`reason="after_close"` for late usage).

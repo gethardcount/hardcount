@@ -418,16 +418,6 @@ func (m *mockSubs) FireScheduledCancellationTx(_ context.Context, _ *sql.Tx, _, 
 	return s, nil
 }
 
-func (m *mockSubs) ClearPauseCollection(_ context.Context, _, id string) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	s.PauseCollection = nil
-	m.subs[id] = s
-	return s, nil
-}
-
 // ApplyDuePendingItemPlansAtomic mirrors the postgres store: for every item on
 // the subscription whose pending change is due (effective_at <= now), swap
 // plan_id ← pending_plan_id and clear the pending fields in one pass. Returns
@@ -1220,12 +1210,13 @@ func TestBillOnCreateTx_PricesNewPlanOverNewPeriod(t *testing.T) {
 		ID: "sub_x", TenantID: "t1", CustomerID: "c1",
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeAnniversary,
+		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now,
 		CurrentBillingPeriodEnd:   &newPE,
 		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv", Quantity: 1}},
 	}
 
-	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, prospective, now)
+	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, prospective)
 	if err != nil {
 		t.Fatalf("BillOnCreateTx: %v", err)
 	}
@@ -1244,6 +1235,55 @@ func TestBillOnCreateTx_PricesNewPlanOverNewPeriod(t *testing.T) {
 	if len(invoices.lineItems) == 0 || invoices.lineItems[0].Description == "" {
 		t.Error("expected a base-fee line item for the new plan")
 	}
+}
+
+// BillOnCreateTx issues the day-1 invoice at the subscription's started_at,
+// whatever the clock reads when it runs, and counts the net terms from it. A
+// subscription with no started_at is refused, and nothing is written.
+func TestBillOnCreateTx_IssuedAtStartedAt(t *testing.T) {
+	startedAt := time.Date(2026, 6, 19, 9, 30, 0, 0, time.UTC)
+	periodEnd := startedAt.AddDate(0, 1, 0)
+	newEngineAndSub := func() (*Engine, *mockInvoices, domain.Subscription) {
+		pricing := &mockPricing{plans: map[string]domain.Plan{
+			"p_m_adv": {ID: "p_m_adv", Name: "Monthly Adv", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
+		}}
+		invoices := &mockInvoices{}
+		// The clock reads a day later: the invoice must not take its instant.
+		engine := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{}}, &mockUsage{}, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(startedAt.Add(24*time.Hour))))
+		return engine, invoices, domain.Subscription{
+			ID: "sub_x", TenantID: "t1", CustomerID: "c1",
+			Status:                    domain.SubscriptionActive,
+			BillingTime:               domain.BillingTimeAnniversary,
+			StartedAt:                 &startedAt,
+			CurrentBillingPeriodStart: &startedAt,
+			CurrentBillingPeriodEnd:   &periodEnd,
+			Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv", Quantity: 1}},
+		}
+	}
+
+	t.Run("started_at set", func(t *testing.T) {
+		engine, _, sub := newEngineAndSub()
+		inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
+		if err != nil || !ok {
+			t.Fatalf("BillOnCreateTx: ok=%v err=%v", ok, err)
+		}
+		wantDue := startedAt.AddDate(0, 0, inv.NetPaymentTermDays)
+		if inv.IssuedAt == nil || !inv.IssuedAt.Equal(startedAt) || !inv.CreatedAt.Equal(startedAt) || inv.DueAt == nil || !inv.DueAt.Equal(wantDue) {
+			t.Errorf("issued_at=%v created_at=%v due_at=%v, want issued and created at started_at %v, due %v", inv.IssuedAt, inv.CreatedAt, inv.DueAt, startedAt, wantDue)
+		}
+	})
+
+	t.Run("no started_at", func(t *testing.T) {
+		engine, invoices, sub := newEngineAndSub()
+		sub.StartedAt = nil
+		_, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
+		if err == nil || ok {
+			t.Fatalf("BillOnCreateTx: ok=%v err=%v, want an error", ok, err)
+		}
+		if len(invoices.invoices) != 0 {
+			t.Errorf("%d invoices written, want none", len(invoices.invoices))
+		}
+	})
 }
 
 func TestRunCycle_GeneratesInvoice(t *testing.T) {
@@ -2372,70 +2412,6 @@ func TestShouldFireScheduledCancel(t *testing.T) {
 		})
 	}
 }
-
-// TestRunCycle_PauseCollection_GeneratesDraft locks in the Stripe-parity
-// behavior: a sub with pause_collection set still has its cycle advanced and
-// an invoice generated, but the invoice is created as draft (which keeps it
-// out of finalize/charge/dunning). Distinct from a hard pause
-// (status=paused), which excludes the sub from GetDueBilling — the sub here
-// is still active.
-func TestRunCycle_PauseCollection_GeneratesDraft(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1", Quantity: 1}},
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-				PauseCollection: &domain.PauseCollection{
-					Behavior: domain.PauseCollectionKeepAsDraft,
-				},
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {
-				ID: "pln_1", Name: "Pro", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
-			},
-		},
-	}
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-
-	if len(invoices.invoices) != 1 {
-		t.Fatalf("got %d invoices, want 1 (cycle should still emit invoice during pause_collection)", len(invoices.invoices))
-	}
-	got := invoices.invoices[0]
-	if got.Status != domain.InvoiceDraft {
-		t.Errorf("invoice status: got %q, want %q (pause_collection forces draft)", got.Status, domain.InvoiceDraft)
-	}
-	if !subs.cycleUpdated["sub_1"] {
-		t.Error("billing cycle should still advance during pause_collection")
-	}
-
-	updated := subs.subs["sub_1"]
-	if updated.PauseCollection == nil {
-		t.Error("PauseCollection must remain set when no resumes_at is configured")
-	}
-}
-
-// The engine's cycle scan never resumes pause_collection: the scheduler
-// runs Service.ProcessExpiredPauseCollections as its own phase after the
-// cycle scan, covered by service-level tests in the subscription package.
 
 // TestRunCycle_InAdvance_ScheduledCancelAtPeriodEnd_NoOvercharge locks in
 // the PR-9 fix: when a scheduled cancel is set to fire at the upcoming

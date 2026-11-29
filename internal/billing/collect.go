@@ -33,11 +33,8 @@ const (
 // live at the boundary are the ones that apply, and paid_at lands there); a
 // nil at uses the instant bound on ctx (a request's, or a job's row's).
 //
-// A draft (tax pending, collection paused) is not collected: the claim
-// requires status=finalized, so the call is a no-op until it finalizes. Nor
-// is a finalized invoice whose subscription has collection paused, such as a
-// paused draft the operator finalized: the claim refuses it as the sweeps'
-// lists do, and it stays queued until collection resumes.
+// A draft (tax pending) is not collected: the claim requires
+// status=finalized, so the call is a no-op until it finalizes.
 //
 // Collection is not abortable by the caller's cancellation. Request-time
 // callers would otherwise abort the Stripe call at its most ambiguous moment

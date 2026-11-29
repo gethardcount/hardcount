@@ -169,7 +169,7 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
 
 	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "pause", "final_invoice_action": "none",
+		"final_subscription_action": "cancel", "final_invoice_action": "none",
 		"enabled": true, "retry_days": []int{3, 3},
 	}}).want(t, 200, "create dunning policy")
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
@@ -492,29 +492,14 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 	checkEventResource(t, "subscription.cancel_scheduled", ev, getSub(subID))
 	ev = step("clear scheduled cancel", domain.EventSubscriptionCancelCleared, "DELETE", base+"/scheduled-cancel", nil, 200)
 	checkEventResource(t, "subscription.cancel_cleared", ev, getSub(subID))
-	ev = step("pause collection", domain.EventSubscriptionCollectionPaused, "PUT", base+"/pause-collection", map[string]any{"behavior": "keep_as_draft"}, 200)
-	checkEventResource(t, "subscription.collection_paused", ev, getSub(subID))
-	if ev.Data["triggered_by"] != "operator" {
-		t.Errorf("subscription.collection_paused triggered_by = %v, want operator", ev.Data["triggered_by"])
-	}
-	ev = step("resume collection", domain.EventSubscriptionCollectionResumed, "DELETE", base+"/pause-collection", nil, 200)
-	checkEventResource(t, "subscription.collection_resumed", ev, getSub(subID))
-	if ev.Data["triggered_by"] != "operator" {
-		t.Errorf("subscription.collection_resumed triggered_by = %v, want operator", ev.Data["triggered_by"])
-	}
 	// Again, with nothing to undo: 200 with the subscription as it is, and
 	// no event, since nothing changed.
 	unchanged := getSub(subID)
-	for _, again := range []struct{ what, path string }{
-		{"resume collection again", base + "/pause-collection"},
-		{"clear scheduled cancel again", base + "/scheduled-cancel"},
-	} {
-		if body := call("DELETE", again.path, flowReq{}).want(t, 200, again.what).body; body["updated_at"] != unchanged["updated_at"] {
-			t.Errorf("%s: updated_at %v, want %v (nothing changed)", again.what, body["updated_at"], unchanged["updated_at"])
-		}
-		if extra := events.next(again.what); len(extra) != 0 {
-			t.Errorf("%s queued %v, want none", again.what, extra)
-		}
+	if body := call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "clear scheduled cancel again").body; body["updated_at"] != unchanged["updated_at"] {
+		t.Errorf("clear scheduled cancel again: updated_at %v, want %v (nothing changed)", body["updated_at"], unchanged["updated_at"])
+	}
+	if extra := events.next("clear scheduled cancel again"); len(extra) != 0 {
+		t.Errorf("clear scheduled cancel again queued %v, want none", extra)
 	}
 
 	items, _ := sub["items"].([]any)

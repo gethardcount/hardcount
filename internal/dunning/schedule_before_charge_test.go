@@ -92,7 +92,7 @@ func TestProcessRun_RetryPaidButResolveFails_RunIsDueAgain(t *testing.T) {
 	store := &resolveFailStore{memStore: mem, failures: 1}
 	svc := NewService(store, &noopRetrier{}, nil)
 	paid := false
-	svc.SetSubscriptionPauser(&recordingPauser{}, invGetFunc(func() domain.Invoice {
+	svc.SetInvoiceGetter(invGetFunc(func() domain.Invoice {
 		if paid {
 			return paidInv()
 		}

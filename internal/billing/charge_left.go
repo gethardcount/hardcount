@@ -52,8 +52,8 @@ func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextR
 // claim would be taken now, and if not, why not (ChargeClaimStateOf, the
 // claim's own SQL), since a charger can keep its hold or fail to release it,
 // so the error that stopped the charge does not say on its own what is left.
-//   - Nothing to charge, collection paused, or the customer paying on the
-//     hosted page: nil. Nothing is this job's to do.
+//   - Nothing to charge, or the customer paying on the hosted page: nil.
+//     Nothing is this job's to do.
 //   - An earlier charge attempt has not finished: a chargeNotMade, held.
 //   - Claimable after all (the other attempt let go in between, or this run
 //     let go): a chargeNotMade.

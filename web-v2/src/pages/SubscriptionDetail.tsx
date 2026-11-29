@@ -5,9 +5,9 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
-import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, PAUSE_DIALOG_SENTENCE, pauseCollectionToast, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
+import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
 import { api, formatCents, formatCentsBare, formatDate, formatDateTime, type Subscription, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
-import { civilDateFrom, formatCivilDate, formatCivilPeriod, startOfDayInTZ } from '@/lib/dates'
+import { formatCivilDate, formatCivilPeriod } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
 import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import { Combobox, type ComboboxOption } from '@/components/Combobox'
@@ -16,12 +16,11 @@ import { NoticeRow } from '@/components/NoticeRow'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
 import {
   NO_CARD_SENTENCE, NO_CARD_TITLE, billingFailureNextLine, billingFailureTitle, cancelScheduledSentence,
-  collectionPausedSentence, hasScheduledCancel, subscriptionNoticeLayout, type SubscriptionNoticeKind,
+  hasScheduledCancel, subscriptionNoticeLayout, type SubscriptionNoticeKind,
 } from '@/lib/subscriptionNotices'
 import { cancelAtPeriodEndText, periodLabels } from '@/lib/subscriptionPeriod'
 import { previewView } from '@/lib/invoicePreview'
 import { useNowResolver } from '@/hooks/useNow'
-import { useTenantTimezone } from '@/hooks/useTenantTimezone'
 import { cn } from '@/lib/utils'
 import { invoicePaymentChip, invoiceStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -34,7 +33,6 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
-import { DatePicker } from '@/components/ui/date-picker'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog'
@@ -76,8 +74,6 @@ export default function SubscriptionDetailPage() {
   // / GitHub all default to the safer choice on destructive flows so a misclick
   // doesn't escalate. Operator picks "immediately" deliberately.
   const [cancelMode, setCancelMode] = useState<'period_end' | 'immediately'>('period_end')
-  const [showPauseConfirm, setShowPauseConfirm] = useState(false)
-  const [pauseResumesAt, setPauseResumesAt] = useState('')
   const [itemDialog, setItemDialog] = useState<ItemDialogState>(null)
   const [showThresholdsDialog, setShowThresholdsDialog] = useState(false)
   const [setupLinkOpen, setSetupLinkOpen] = useState(false)
@@ -96,8 +92,8 @@ export default function SubscriptionDetailPage() {
 
   // Shift-left no-card warning (2026-07-22 audit, P1-5): fetch the
   // customer's payment methods only when this subscription actually
-  // auto-charges — a paused/terminal sub won't, so no query and no
-  // warning. One existing call, no new endpoint.
+  // auto-charges — a canceled sub won't, so no query and no warning. One
+  // existing call, no new endpoint.
   const subAutoCharges = !!sub && subscriptionWillAutoCharge(sub)
   const { data: subCustomerPMs } = useQuery({
     queryKey: ['customer-payment-methods', sub?.customer_id],
@@ -132,17 +128,11 @@ export default function SubscriptionDetailPage() {
   })
   const previewNotes = preview ? invoicePreviewNotes(preview) : null
 
-  // The subscription's "now": the anchor for the date-picker floor below. It
-  // is asked again on each render, so a page left open moves with real time,
-  // for example across midnight. While it is not known (the subscription has
-  // not loaded), the date picker stays disabled.
+  // The subscription's "now", for Past due on the invoice badges. It is asked
+  // again on each render, so a page left open moves with real time. While it
+  // is not known (the subscription has not loaded), the badges show the
+  // stored status only.
   const now = useNowResolver()(sub)
-  // The account's zone, which the resume date is picked and sent in.
-  const tz = useTenantTimezone()
-  // Earliest auto-resume date: tomorrow in tenant TZ. The pick is sent as
-  // start of that day (startOfDayInTZ), and start of today is already past,
-  // which the server refuses ("must be in the future").
-  const pauseResumeMin = now === undefined ? undefined : civilDateFrom(now, 1, tz)
 
   // Activity timeline (T0-18) — chronological feed of lifecycle events
   // pulled from the audit log. Separate query key from the period-
@@ -175,8 +165,8 @@ export default function SubscriptionDetailPage() {
     // Cross-page caches that surface this subscription's state.
     // CustomerDetail's overview + sub list show a sub badge / status
     // pill; the Subscriptions list uses the same base query. Without these,
-    // pausing/canceling here left the CustomerDetail page stale until a
-    // hard refresh.
+    // canceling here left the CustomerDetail page stale until a hard
+    // refresh.
     if (sub?.customer_id) {
       queryClient.invalidateQueries({ queryKey: ['customer-overview', sub.customer_id] })
       queryClient.invalidateQueries({ queryKey: ['customer-subs-upcoming', sub.customer_id] })
@@ -224,36 +214,6 @@ export default function SubscriptionDetailPage() {
     onError: (err) => { invalidateAll(); showApiError(err, 'Failed to clear scheduled cancellation') },
   })
 
-  const pauseCollectionMutation = useMutation({
-    mutationFn: () => {
-      const body: { behavior: 'keep_as_draft'; resumes_at?: string } = { behavior: 'keep_as_draft' }
-      // DatePicker emits yyyy-MM-dd (date-only). Interpret it as start-of-day
-      // in the TENANT timezone (not the browser's): the backend's auto-resume
-      // scan compares the instant literally, and every other operator-picked
-      // civil date (a credit expiry, for one) anchors in tenant TZ. A
-      // browser-local parse shifted the resume by the operator/tenant offset.
-      if (pauseResumesAt.trim() !== '') {
-        body.resumes_at = startOfDayInTZ(pauseResumesAt, tz)
-      }
-      return api.pauseSubscriptionCollection(id!, body)
-    },
-    onSuccess: (updated) => {
-      invalidateAll()
-      const resumesAt = updated?.pause_collection?.resumes_at
-      const t = pauseCollectionToast(resumesAt ? formatDate(resumesAt) : undefined)
-      toast.success(t.title, { description: t.description })
-      setShowPauseConfirm(false)
-      setPauseResumesAt('')
-    },
-    onError: (err) => { invalidateAll(); showApiError(err, 'Failed to pause collection') },
-  })
-
-  const resumeCollectionMutation = useMutation({
-    mutationFn: () => api.resumeSubscriptionCollection(id!),
-    onSuccess: () => { invalidateAll(); toast.success('Collection resumed', { description: 'New invoices are finalized and charged again.' }) },
-    onError: (err) => { invalidateAll(); showApiError(err, 'Failed to resume collection') },
-  })
-
   const cancelPendingMutation = useMutation({
     mutationFn: (itemID: string) => api.cancelPendingItemChange(id!, itemID),
     onSuccess: () => { invalidateAll(); toast.success('Pending plan change canceled') },
@@ -263,9 +223,7 @@ export default function SubscriptionDetailPage() {
   const acting =
     cancelMutation.isPending ||
     scheduleCancelMutation.isPending ||
-    clearScheduledCancelMutation.isPending ||
-    pauseCollectionMutation.isPending ||
-    resumeCollectionMutation.isPending
+    clearScheduledCancelMutation.isPending
 
   const loading = isLoading
   const error = loadError instanceof Error ? loadError.message : loadError ? String(loadError) : null
@@ -301,7 +259,6 @@ export default function SubscriptionDetailPage() {
     billingFailure: !!sub.billing_failure,
     needsCard: subNeedsCard,
     cancelScheduled,
-    collectionPaused: !!sub.pause_collection,
   })
 
   // One notice, drawn as the page's box or as a one-line row under the
@@ -354,19 +311,6 @@ export default function SubscriptionDetailPage() {
           ? <Callout tone="amber" title="Cancellation scheduled" actions={action}>{sentence}</Callout>
           : <NoticeRow tone="amber" title="Cancellation scheduled" action={action}>{sentence}</NoticeRow>
       }
-      case 'collection_paused': {
-        // The sub stays active, but invoices generate as drafts and skip
-        // finalize/charge/dunning until resumed. A deliberate state, so the neutral tone.
-        const action = (
-          <Button variant="outline" size="sm" onClick={() => resumeCollectionMutation.mutate()} disabled={acting}>
-            {resumeCollectionMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Resuming…</> : 'Resume collection'}
-          </Button>
-        )
-        const sentence = collectionPausedSentence(sub.pause_collection?.resumes_at ? formatDateTime(sub.pause_collection.resumes_at) : undefined)
-        return as === 'box'
-          ? <Callout title="Collection paused" actions={action}>{sentence}</Callout>
-          : <NoticeRow title="Collection paused" action={action}>{sentence}</NoticeRow>
-      }
     }
   }
 
@@ -394,30 +338,16 @@ export default function SubscriptionDetailPage() {
             Audit log
           </Button>
           {sub.status === 'active' && (
-            <>
-              {/* Pause hidden when collection is already paused — the
-                  Resume Collection banner below owns the toggle once a
-                  pause is in effect. Stripe-style soft pause keeps
-                  status=active, so without this guard both the Pause
-                  button and the Resume Collection banner would render
-                  simultaneously. */}
-              {!sub.pause_collection && (
-                <Button variant="outline" onClick={() => setShowPauseConfirm(true)} disabled={acting}>
-                  Pause collection…
-                </Button>
-              )}
-              <Button variant="outline" className="border-destructive text-destructive hover:bg-destructive/10" onClick={() => setShowCancelChoice(true)} disabled={acting}>
-                Cancel
-              </Button>
-            </>
+            <Button variant="outline" className="border-destructive text-destructive hover:bg-destructive/10" onClick={() => setShowCancelChoice(true)} disabled={acting}>
+              Cancel
+            </Button>
           )}
           <StatusBadge status={subscriptionStatus(sub)} />
         </div>
       </div>
 
       {/* Notices: at most one box, the most urgent present (billing failure,
-          then no card, then scheduled cancel, then collection paused; see
-          lib/subscriptionNotices). Any other that applies is a one-line row
+          then no card, then scheduled cancel; see lib/subscriptionNotices). Any other that applies is a one-line row
           under the box, so the most urgent reads first, keeping its button. */}
       {noticeLayout.box && (
         <div className="mb-6 space-y-3">
@@ -463,15 +393,6 @@ export default function SubscriptionDetailPage() {
           }
           if (labels.cancelsOn) {
             timelinePoints.push({ label: 'Cancels', date: labels.cancelsOn, isPast: false })
-          } else if (sub.pause_collection) {
-            // Collection paused: invoices draft but don't charge, so the
-            // next point is the resume. With no resume date the pause is
-            // open-ended ("Indefinite").
-            timelinePoints.push({
-              label: sub.pause_collection.resumes_at ? 'Collection resumes' : 'Collection paused',
-              date: sub.pause_collection.resumes_at ? formatDate(sub.pause_collection.resumes_at) : 'Indefinite',
-              isPast: false,
-            })
           } else if (labels.renewsOn) {
             timelinePoints.push({ label: 'Renews', date: labels.renewsOn, isPast: false })
           }
@@ -991,54 +912,6 @@ export default function SubscriptionDetailPage() {
         </Card>
       )}
 
-      {/* Pause collection (Stripe-style soft pause). Cycle keeps
-          drafting invoices on schedule; new invoices land at
-          status=draft and skip auto-charge until collection is
-          resumed. The "Resume on" input is optional — blank means
-          indefinite pause (operator manually resumes via Resume
-          Collection); filled means the catchup orchestrator
-          auto-clears pause_collection at that timestamp. Matches
-          Stripe's dashboard UX where the same modal exposes both
-          options. */}
-      <Dialog open={showPauseConfirm} onOpenChange={(open) => { if (!open) { setShowPauseConfirm(false); setPauseResumesAt('') } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Pause collection</DialogTitle>
-            <DialogDescription>
-              {PAUSE_DIALOG_SENTENCE}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label htmlFor="pause-resumes-at">Auto-resume on (optional)</Label>
-            <DatePicker
-              value={pauseResumesAt}
-              onChange={setPauseResumesAt}
-              placeholder="Pick a date"
-              timeZone={tz}
-              now={now}
-              min={pauseResumeMin}
-            />
-            <p className="text-xs text-muted-foreground">
-              Leave blank to pause until you resume it. With a date, collection resumes on that day.
-            </p>
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer select-none hover:text-foreground">Details</summary>
-              <p className="mt-1.5">
-                The billing period keeps running while collection is paused, so the invoices show what was owed. Paused days are not taken off; to offset them, grant credit after you resume.
-              </p>
-            </details>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setShowPauseConfirm(false); setPauseResumesAt('') }} disabled={pauseCollectionMutation.isPending}>
-              Keep active
-            </Button>
-            <Button onClick={() => pauseCollectionMutation.mutate()} disabled={pauseCollectionMutation.isPending}>
-              Pause collection
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       {/* Cancel Confirm */}
       <TypedConfirmDialog
         open={showCancelConfirm}
@@ -1439,10 +1312,10 @@ function EditBillingThresholdsDialog({ subscription, items, planById, onClose, o
   )
 }
 
-// RadioCard renders a selectable option for choice-dialogs (Cancel,
-// Pause). Industry-standard shape: visible radio dot, title + sub-line,
-// clear selected/destructive states. Local to this file until a third
-// use case appears — premature to extract to /ui.
+// RadioCard renders a selectable option for a choice dialog (the Cancel
+// choice). Industry-standard shape: visible radio dot, title + sub-line,
+// clear selected/destructive states. Local to this file until another
+// page needs it.
 function RadioCard({
   selected, onClick, disabled, destructive, title, description,
 }: {

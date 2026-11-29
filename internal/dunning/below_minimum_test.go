@@ -24,9 +24,9 @@ func (subInvoiceGetter) Get(_ context.Context, _, id string) (domain.Invoice, er
 // A retry Stripe refuses as below its minimum ends the run there: resolved
 // with amount_below_minimum at the retry's instant, no warning email, no
 // escalation, and, on what would have been the last retry, no final action
-// (the default pauses the subscription). Before, it counted as a decline: a
-// warning ("was declined. Reason: payment failed: Amount must be at least
-// $0.50 usd"), then the final action over an amount no card can pay.
+// (here a cancel). Before, it counted as a decline: a warning ("was
+// declined. Reason: payment failed: Amount must be at least $0.50 usd"), then
+// the final action over an amount no card can pay.
 func TestProcessRun_BelowMinimum_EndsTheRun(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -37,9 +37,10 @@ func TestProcessRun_BelowMinimum_EndsTheRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHardDeclineHarness(t, &scriptedRetrier{results: []error{belowMinimum()}})
-			twoAxisPolicy(h.store, domain.SubActionPause, domain.InvActionNone)
-			pauser := &recordingPauser{}
-			h.svc.SetSubscriptionPauser(pauser, subInvoiceGetter{})
+			twoAxisPolicy(h.store, domain.SubActionCancel, domain.InvActionNone)
+			canceler := &recordingSubCanceler{}
+			h.svc.SetInvoiceGetter(subInvoiceGetter{})
+			h.svc.SetSubscriptionCanceler(canceler)
 			run := h.store.runs[h.runID]
 			run.AttemptCount = tc.attempts
 			h.store.runs[h.runID] = run
@@ -58,8 +59,8 @@ func TestProcessRun_BelowMinimum_EndsTheRun(t *testing.T) {
 			if h.emails.warnings != 0 || h.emails.escalations != 0 {
 				t.Errorf("warnings %d escalations %d, want none", h.emails.warnings, h.emails.escalations)
 			}
-			if pauser.calls != 0 {
-				t.Errorf("final action paused the subscription %d times, want never", pauser.calls)
+			if canceler.calls != 0 {
+				t.Errorf("final action canceled the subscription %d times, want never", canceler.calls)
 			}
 			if evt := h.lastRetryEvent(); evt.Reason != domain.DunningRetryReasonBelowMinimum {
 				t.Errorf("retry event reason %q, want %q", evt.Reason, domain.DunningRetryReasonBelowMinimum)
@@ -102,7 +103,7 @@ func (r *stampingRetrier) RetryPayment(context.Context, string, string, string) 
 // should have ended it was lost (a DB blip, the customer closing the tab, a
 // restart between the stamp and the resolve). A card-less or refused-card
 // retry never asks Stripe again, so without this nothing ended the run: the
-// customer got reminders and the final action paused the subscription. The
+// customer got reminders and the final action canceled the subscription. The
 // last case is the final retry's crash window: its lease was recorded, the
 // stamp committed, the process died, and exhaust-on-entry picks it up.
 func TestProcessRun_InvoiceStampedBelowMinimum_EndsTheRun(t *testing.T) {
@@ -116,9 +117,10 @@ func TestProcessRun_InvoiceStampedBelowMinimum_EndsTheRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			retrier := &scriptedRetrier{results: []error{domain.ErrNoPaymentMethodOnRetry}}
 			h := newHardDeclineHarness(t, retrier)
-			twoAxisPolicy(h.store, domain.SubActionPause, domain.InvActionNone)
-			pauser := &recordingPauser{}
-			h.svc.SetSubscriptionPauser(pauser, &stampableInvoiceGetter{stamped: true})
+			twoAxisPolicy(h.store, domain.SubActionCancel, domain.InvActionNone)
+			canceler := &recordingSubCanceler{}
+			h.svc.SetInvoiceGetter(&stampableInvoiceGetter{stamped: true})
+			h.svc.SetSubscriptionCanceler(canceler)
 			run := h.store.runs[h.runID]
 			run.AttemptCount = tc.attempts
 			h.store.runs[h.runID] = run
@@ -137,8 +139,8 @@ func TestProcessRun_InvoiceStampedBelowMinimum_EndsTheRun(t *testing.T) {
 			if h.emails.warnings != 0 || h.emails.escalations != 0 {
 				t.Errorf("warnings %d escalations %d, want none", h.emails.warnings, h.emails.escalations)
 			}
-			if pauser.calls != 0 {
-				t.Errorf("final action paused the subscription %d times, want never", pauser.calls)
+			if canceler.calls != 0 {
+				t.Errorf("final action canceled the subscription %d times, want never", canceler.calls)
 			}
 		})
 	}
@@ -147,14 +149,15 @@ func TestProcessRun_InvoiceStampedBelowMinimum_EndsTheRun(t *testing.T) {
 // The stamp can land during the final retry itself (a hosted Pay click
 // Stripe refuses while the tick runs), after the tick-start check read the
 // invoice. The final action's own late re-check reads it again and ends the
-// run instead of pausing the subscription.
+// run instead of canceling the subscription.
 func TestExhaustRun_StampedDuringTheFinalRetry_EndsTheRun(t *testing.T) {
 	getter := &stampableInvoiceGetter{}
 	retrier := &stampingRetrier{getter: getter}
 	h := newHardDeclineHarness(t, retrier)
-	twoAxisPolicy(h.store, domain.SubActionPause, domain.InvActionNone)
-	pauser := &recordingPauser{}
-	h.svc.SetSubscriptionPauser(pauser, getter)
+	twoAxisPolicy(h.store, domain.SubActionCancel, domain.InvActionNone)
+	canceler := &recordingSubCanceler{}
+	h.svc.SetInvoiceGetter(getter)
+	h.svc.SetSubscriptionCanceler(canceler)
 	run := h.store.runs[h.runID]
 	run.AttemptCount = 2 // the next retry is the last
 	h.store.runs[h.runID] = run
@@ -167,7 +170,7 @@ func TestExhaustRun_StampedDuringTheFinalRetry_EndsTheRun(t *testing.T) {
 	if got.State != domain.DunningResolved || got.Resolution != domain.ResolutionAmountBelowMinimum {
 		t.Errorf("run %s/%s, want resolved/amount_below_minimum", got.State, got.Resolution)
 	}
-	if pauser.calls != 0 || h.emails.escalations != 0 {
-		t.Errorf("pauses %d escalations %d, want none", pauser.calls, h.emails.escalations)
+	if canceler.calls != 0 || h.emails.escalations != 0 {
+		t.Errorf("cancels %d escalations %d, want none", canceler.calls, h.emails.escalations)
 	}
 }

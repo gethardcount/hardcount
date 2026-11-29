@@ -254,7 +254,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		r.activeSub, r.activeItem = id(sub), id(sub["items"].([]any)[0].(map[string]any))
 		// The policy comes first: finalizing an unpaid invoice starts a
 		// dunning run only when the tenant has one.
-		create("PUT", "/v1/dunning/policy", map[string]any{"final_subscription_action": "pause", "final_invoice_action": "none", "enabled": true, "retry_days": []int{3, 3}})
+		create("PUT", "/v1/dunning/policy", map[string]any{"final_subscription_action": "cancel", "final_invoice_action": "none", "enabled": true, "retry_days": []int{3, 3}})
 		r.draftInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": r.cus, "line_items": line}))
 		r.finalInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": cus2, "line_items": line}))
 		create("POST", "/v1/invoices/"+r.finalInv+"/finalize", nil)
@@ -445,10 +445,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}, none, 404, "", 0},
 		{"subscription schedule cancel [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-cancel", sub), none, 404, "", 0},
 		{"subscription scheduled cancel clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-cancel", sub), none, 404, "", 0},
-		{"subscription pause collection [path subscription]", "PUT", at("/v1/subscriptions/%s/pause-collection", sub), func(_, _ scopeRefs) any {
-			return map[string]any{"behavior": "keep_as_draft"}
-		}, 404, "", 0},
-		{"subscription resume collection [path subscription]", "DELETE", at("/v1/subscriptions/%s/pause-collection", sub), none, 404, "", 0},
 		{"subscription billing thresholds [path subscription]", "PUT", at("/v1/subscriptions/%s/billing-thresholds", sub), func(_, _ scopeRefs) any {
 			return map[string]any{"amount_gte": 1000}
 		}, 404, "", 0},

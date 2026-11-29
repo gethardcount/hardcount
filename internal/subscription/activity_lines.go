@@ -39,8 +39,6 @@ const (
 	kindCanceled            = "subscription.canceled"
 	kindCancelScheduled     = "subscription.cancel_scheduled"
 	kindCancelCleared       = "subscription.cancel_cleared"
-	kindCollectionPaused    = "subscription.collection_paused"
-	kindCollectionResumed   = "subscription.collection_resumed"
 	kindBillingRetried      = "subscription.billing_retried"
 	kindThresholdsSet       = "subscription.spend_thresholds_set"
 	kindThresholdsRemoved   = "subscription.spend_thresholds_removed"
@@ -152,29 +150,6 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		}
 	case domain.SubAuditCancelCleared:
 		l.Kind, l.Title = kindCancelCleared, "Scheduled cancellation cleared"
-	case domain.SubAuditCollectionPaused:
-		// Warning: invoices will not be collected while it lasts. The title
-		// says it all, so there is no problem line; the meta says why or
-		// until when.
-		l.Kind, l.Title, l.Tone = kindCollectionPaused, "Collection paused", activity.ToneWarning
-		resumes, hasResume := metaTime(meta, "resumes_at")
-		switch {
-		case metaString(meta, "triggered_by") == "dunning":
-			l.Detail = append(l.Detail, activity.Text("Payment retries ran out"))
-		case hasResume:
-			l.Detail = append(l.Detail, activity.Segment{activity.T("Resumes "), activity.At(resumes)})
-		default:
-			l.Detail = append(l.Detail, activity.Text("Invoices are created but not charged until collection resumes"))
-		}
-	case domain.SubAuditCollectionResumed:
-		l.Kind, l.Title = kindCollectionResumed, "Collection resumed"
-		switch metaString(meta, "triggered_by") {
-		case "schedule":
-			l.Detail = append(l.Detail, activity.Text("On its scheduled date"))
-		case "payment":
-			// Dunning paused it, and the invoice it paused for was paid.
-			l.Detail = append(l.Detail, activity.Text("The overdue invoice was paid"))
-		}
 	case domain.SubAuditBillingRetried:
 		// The title matches the "Retry billing" button.
 		l.Kind, l.Title = kindBillingRetried, "Billing retried"
@@ -200,6 +175,12 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		l.Kind, l.Title = kindChanged, "Trial ended"
 	case "trial_extended":
 		l.Kind, l.Title = kindChanged, "Trial extended"
+	case "collection_paused":
+		// Written only by earlier releases, which could pause collection.
+		// Kept, with the next case, so those rows still read.
+		l.Kind, l.Title = kindChanged, "Collection paused"
+	case "collection_resumed":
+		l.Kind, l.Title = kindChanged, "Collection resumed"
 	case "item_added":
 		// Written only by earlier releases, which changed a subscription's
 		// items at once. Kept, with the next case and the at-once plan and
@@ -414,7 +395,7 @@ func legacyStatus(t activity.Tone) string {
 // fields, without the actor, which the card shows from actor_name. The card
 // prints detail_timestamp after detail, in the account's timezone, so a time
 // part in the last segment becomes detail_timestamp with the words before it
-// as the end of detail ("Resumes " + the instant). A time part's
+// as the end of detail ("On " + the instant). A time part's
 // closing ")" has no place there and is left out.
 func legacyDetail(l activity.Line) (string, string) {
 	var segs []string

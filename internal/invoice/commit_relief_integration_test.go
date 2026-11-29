@@ -18,7 +18,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
@@ -491,14 +490,6 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 			"Draft invoice HC-DRAFT-1 for Jun 1, 2026 – Jun 30, 2026 is waiting to use this credit; finalize or void it, then try again."},
 		{"queued", func(t *testing.T) string { return cycleInvoice(t, "HC-QUEUED-1", domain.InvoiceFinalized) },
 			"Invoice HC-QUEUED-1 draws this credit at the next collection pass; try again once that pass has run."},
-		{"paused", func(t *testing.T) string {
-			inv, subID := seedQueuedSubInvoice(t, h.db, ctx, h.tenantID, "HC-PAUSED-1")
-			if _, err := subscription.NewPostgresStore(h.db).SetPauseCollection(ctx, h.tenantID, subID,
-				domain.PauseCollection{Behavior: domain.PauseCollectionKeepAsDraft}, nil); err != nil {
-				t.Fatalf("pause collection: %v", err)
-			}
-			return inv.CustomerID
-		}, "Invoice HC-PAUSED-1 is waiting to use this credit, but its collection is paused; resume collection or void the invoice, then try again."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := *h

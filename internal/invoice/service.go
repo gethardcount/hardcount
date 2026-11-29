@@ -192,7 +192,7 @@ type Service struct {
 	stripeChecker  StripeChecker
 	customerReader CustomerReader
 	dunningReader  DunningRunReader
-	subPauseReader SubscriptionPauseReader
+	subReader      SubscriptionReader
 	customerSearch CustomerSearcher
 	topupCredit    TopupCreditReader
 	paymentPages   PaymentPageReader
@@ -436,24 +436,18 @@ func (s *Service) SetDunningRunReader(r DunningRunReader) {
 	s.dunningReader = r
 }
 
-// SubscriptionPauseReader is the narrow subscription lookup Create uses to
-// confirm an operator-supplied subscription id is the caller's, and the
-// attention banners use to honour `pause_collection`. The read is tenant- and
-// mode-scoped. Satisfied by *subscription.PostgresStore. PauseCollections
-// reads the pause of many subscriptions at once (nil = no pause; an id with
-// no row is absent), so a list page's banners cost one read (issue #1142).
-// The tax-retry auto-finalize does not use it: it reads the pause on its own
-// transaction (Store.CollectionPausedTx).
-type SubscriptionPauseReader interface {
+// SubscriptionReader is the narrow subscription lookup Create uses to
+// confirm an operator-supplied subscription id is the caller's. The read is
+// tenant- and mode-scoped. Satisfied by *subscription.PostgresStore.
+type SubscriptionReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
-	PauseCollections(ctx context.Context, tenantID string, ids []string) (map[string]*domain.PauseCollection, error)
 }
 
-// SetSubscriptionPauseReader wires the pause lookup (see
-// SubscriptionPauseReader). Optional: when nil, Create does not check the
-// subscription id and the banners assume no pause.
-func (s *Service) SetSubscriptionPauseReader(r SubscriptionPauseReader) {
-	s.subPauseReader = r
+// SetSubscriptionReader wires the subscription lookup (see
+// SubscriptionReader). Optional: when nil, Create does not check the
+// subscription id.
+func (s *Service) SetSubscriptionReader(r SubscriptionReader) {
+	s.subReader = r
 }
 
 // CustomerSearcher finds the customers an invoice search names: the ids of
@@ -661,29 +655,6 @@ func (s *Service) ListInvoiceDisputes(ctx context.Context, tenantID, invoiceID s
 	return s.ListDisputes(ctx, tenantID, invoiceID)
 }
 
-// collectionPausedMany reports, for several subscriptions in one read, whether
-// each has pause_collection in force now, keyed by id. Unwired reader → empty
-// map; an id with no row is absent (false). On a read error the map is empty
-// and the error returned.
-func (s *Service) collectionPausedMany(ctx context.Context, tenantID string, subscriptionIDs []string) (map[string]bool, error) {
-	out := make(map[string]bool, len(subscriptionIDs))
-	if s.subPauseReader == nil || len(subscriptionIDs) == 0 {
-		return out, nil
-	}
-	pauses, err := s.subPauseReader.PauseCollections(ctx, tenantID, subscriptionIDs)
-	if err != nil {
-		return out, fmt.Errorf("read subscription pause state: %w", err)
-	}
-	// In force now, not merely set: a timed pause past resumes_at can stay on
-	// the row until the sub's paused periods are closed (see
-	// domain.PauseCollection.InForceAt).
-	now := s.clock.Now(ctx)
-	for id, pc := range pauses {
-		out[id] = pc.InForceAt(now)
-	}
-	return out, nil
-}
-
 // SetCustomerReader wires the customer lookup used to (a) check the customer
 // at Create and (b) pick the no-PM banner variant from email presence at read.
 // Optional — when nil (narrow unit tests), Create skips the check and the no-PM
@@ -715,16 +686,16 @@ func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID stri
 // the caller's tenant and mode, and that it belongs to this customer. Same
 // reason as the customer read above: the foreign key on
 // invoices.subscription_id is on the id alone, so it says nothing about
-// tenant, mode or owner. Dunning, the collection-paused gate and the cycle
-// slot all act on the invoice's subscription, so another
+// tenant, mode or owner. Dunning and the cycle slot both act on the
+// invoice's subscription, so another
 // customer's id would make this invoice act on that customer's account.
 // Both columns are write-once, so checking here at create closes it.
 // Unwired reader (narrow unit tests) skips the read.
 func (s *Service) requireSubscription(ctx context.Context, tenantID, customerID, subscriptionID string) error {
-	if s.subPauseReader == nil || subscriptionID == "" {
+	if s.subReader == nil || subscriptionID == "" {
 		return nil
 	}
-	sub, err := s.subPauseReader.Get(ctx, tenantID, subscriptionID)
+	sub, err := s.subReader.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return errs.NotFound("subscription")
@@ -1138,7 +1109,7 @@ func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domai
 // attentionFacts is what the attention classifier needs from outside the
 // invoice row, read for a whole page at once. Before issue #1142 every row
 // read its own facts — a payment-setup read (customer + payment methods), a
-// Stripe-credential read and, for unpaid rows, customer, dunning, pause and
+// Stripe-credential read and, for unpaid rows, customer, dunning and
 // payment-page reads — each its own transaction. A 25-row page cost ~75-175
 // transactions, ~110 ms. Batched, a page costs a fixed handful whatever its
 // size. The per-row guards below decide WHICH ids join each batch, so a row
@@ -1148,7 +1119,6 @@ type attentionFacts struct {
 	paymentReady    map[string]bool                       // customer id → ready payment method
 	hasEmail        map[string]bool                       // customer id → email on file
 	escalated       map[string]bool                       // invoice id → dunning run escalated
-	paused          map[string]bool                       // subscription id → pause_collection in force
 	pageLive        map[string]bool                       // invoice id → hosted payment page live
 	refusedCard     map[string]string                     // invoice id → decline code that stops retries charging the default card
 	retrying        map[string]bool                       // invoice id → a charge retry is still to come (RetryScheduled)
@@ -1187,15 +1157,6 @@ func (s *Service) attachAttentionAll(ctx context.Context, invs []domain.Invoice)
 // branches: finalized, payment pending, no ready payment method.
 func awaitsPaymentNoCard(inv domain.Invoice, ready bool) bool {
 	return !ready && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending
-}
-
-// pauseCandidate reports whether a row's notice depends on the subscription's
-// collection pause: an unpaid finalized invoice that is queued for the
-// auto-charge, or that waits for a card. Its notice also depends on the
-// invoice's dunning run, which the pause does not stop.
-func pauseCandidate(inv domain.Invoice, ready bool) bool {
-	return (inv.AutoChargePending || !ready) && inv.Status == domain.InvoiceFinalized &&
-		inv.PaymentStatus == domain.PaymentPending
 }
 
 // readAttentionFacts reads one tenant's attention facts for a page of
@@ -1291,15 +1252,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// then says no retry is scheduled — the direction that still sends the
 	// operator to get a new card, rather than waiting on a retry that may
 	// never run.
-	//
-	// The paused-collection notices join it too (sweep A2): a collection
-	// pause does not stop a run already open on the invoice, so every row the
-	// pause state is read for (pauseCandidate) needs the run as well. No run,
-	// or a read error, leaves retrying false and the notice says nothing
-	// charges the invoice until collection resumes.
 	if s.dunningReader != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if pauseCandidate(inv, f.paymentReady[inv.CustomerID]) || f.refusedCard[inv.ID] != "" {
+			if awaitsPaymentNoCard(inv, f.paymentReady[inv.CustomerID]) || f.refusedCard[inv.ID] != "" {
 				return inv.ID
 			}
 			return ""
@@ -1317,29 +1272,6 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 				}
 			}
 		}
-	}
-
-	// Pause state for the queued-but-not-scheduled banner, gated on the exact
-	// precondition of the branch that reads it: QUEUED rows, and card-less
-	// rows, whose notice says "charged once the customer adds a card" — false
-	// while collection is paused (the sweep that charges on attach skips
-	// paused subscriptions). Healthy, paid, draft and failed rows skip it.
-	// Display-only: a read error shows the not-paused banner (logged); the
-	// charge sweeps themselves skip a paused subscription. Dunning retries do
-	// not, which is why these rows also read their dunning run above.
-	subIDs := distinct(page, func(inv domain.Invoice) string {
-		if pauseCandidate(inv, f.paymentReady[inv.CustomerID]) {
-			return inv.SubscriptionID
-		}
-		return ""
-	})
-	if len(subIDs) > 0 {
-		paused, err := s.collectionPausedMany(ctx, tenantID, subIDs)
-		if err != nil {
-			slog.Warn("invoice: attention could not read pause state", "error", err,
-				"tenant_id", tenantID, "subscriptions", len(subIDs))
-		}
-		f.paused = paused
 	}
 
 	// A live hosted payment page holds every Hardcount charge (ADR-068). Only a
@@ -1475,9 +1407,6 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	if awaitsPaymentNoCard(inv, atc.HasPaymentMethod) {
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 		atc.DunningEscalated = f.escalated[inv.ID]
-	}
-	if pauseCandidate(inv, atc.HasPaymentMethod) {
-		atc.CollectionPaused = f.paused[inv.SubscriptionID]
 	}
 	atc.PaymentPageOpen = f.pageLive[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
@@ -1679,8 +1608,8 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	// The TaxTransactionID gate is load-bearing, found by walking the
 	// first version of this check against a live engine-built draft:
 	// cycle invoices commit their tax AT BUILD TIME (best-effort, right
-	// after the row is durable), so the common paused-collection draft
-	// already carries its transaction and its aged calc needs NO commit
+	// after the row is durable), so an engine-built draft whose calc has
+	// aged usually already carries its transaction and needs NO commit
 	// at finalize. Blocking that shape would send the operator to "retry
 	// tax", minting a second calculation beside a committed transaction —
 	// double-reported tax. Only the shape where the build-time commit
@@ -2542,9 +2471,8 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 // the finalize commit together or not at all, so no engine draft is left
 // with tax ok and no finalize. (See ADR-017.)
 //
-// A subscription with pause_collection in force, read on that transaction at
-// the invoice's now, keeps the draft. A failed pause read or finalize leaves
-// the row as it was before the try and returns an error naming the finalize;
+// A failed finalize leaves the row as it was before the try and returns an
+// error naming the finalize;
 // the engine counts the try when the tax was pending. A rival that finalized
 // during the calculation gets the store's 409. After the commit, the
 // finalize's steps and the $0 settle run on a stepsBudget ctx. Manual
@@ -2561,25 +2489,6 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	)
 	then := func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error {
 		if !shouldAutoFinalizeAfterRetry(taxed) {
-			return nil
-		}
-		// A paused subscription keeps its invoices as drafts: that is what
-		// pause_collection's keep_as_draft means, and the engine holds the
-		// same line at cycle close. A tax-deferred draft is a draft for two
-		// independent reasons, and resolving the tax clears only one.
-		// Issuing it would send an invoice the operator asked us not to
-		// send. It stays a draft until an operator finalizes it: resuming
-		// collection does not finalize it (Stripe: after a resume, "set
-		// auto_advance=true on each draft invoice"). The pause is read at
-		// the instant bound on ctx.
-		paused, err := s.store.CollectionPausedTx(ctx, tx, taxed.ID, s.clock.Now(ctx))
-		if err != nil {
-			hookErr = fmt.Errorf("read whether collection is paused: %w", err)
-			return hookErr
-		}
-		if paused {
-			slog.InfoContext(ctx, "invoice: tax resolved but collection is paused on the subscription; leaving the invoice as a draft",
-				"tenant_id", tenantID, "invoice_id", invoiceID, "subscription_id", taxed.SubscriptionID)
 			return nil
 		}
 		if _, err := s.store.FinalizeDraftTx(ctx, tx, tenantID, taxed.ID, s.finalizeHook(ctx, tenantID)); err != nil {
