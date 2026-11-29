@@ -25,6 +25,6 @@ export type CreditNoteStatsByCurrencyItem = {
   refund_failed_cents: number;
   /** Added to customers' credit balances. */
   credited_cents: number;
-  /** Recorded as paid back outside Stripe. */
+  /** Recorded as returned another way (outside Stripe). */
   out_of_band_cents: number;
 };

@@ -317,14 +317,14 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		})
 		row := oneRow(t, events, "credit_note.issued")
 		wantRow(t, row, "Credit note issued", "success", "",
-			"CN-000012 · Plan downgrade · $15.00 refunded to card · $5.00 to credit balance · $3.00 refunded outside Hardcount · by alice@example.com")
+			"CN-000012 · Plan downgrade · $15.00 refunded to card · $5.00 to credit balance · $3.00 returned another way · by alice@example.com")
 		if row.Amount != 2300 {
 			t.Errorf("credit note amount %d, want the total 2300", row.Amount)
 		}
 	})
 
 	// The note of a lost dispute: the customer's bank returned the money, so
-	// its row never says it was refunded outside Hardcount.
+	// its row never says it was returned another way.
 	t.Run("a lost dispute's credit note says the bank returned the money", func(t *testing.T) {
 		events := fetchWire(t, wireCase{
 			inv: domain.Invoice{Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, AmountPaidCents: 9000, PaidAt: &at, StripePaymentIntentID: "pi_card"},
@@ -335,6 +335,33 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		})
 		wantRow(t, oneRow(t, events, "credit_note.issued"), "Credit note issued", "success", "",
 			"CN-000013 · Payment reversed in a dispute · $90.00 returned by the customer's bank in a dispute")
+	})
+
+	// A failed card refund marked as returned another way: the note's row
+	// stays as it was issued, with the card part and its failure, and a row
+	// of its own says the refund was returned another way, and by whom.
+	t.Run("a failed card refund marked as returned another way", func(t *testing.T) {
+		marked := at.Add(2 * time.Hour)
+		events := fetchWire(t, wireCase{
+			inv: domain.Invoice{Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, AmountPaidCents: 9000, PaidAt: &at, StripePaymentIntentID: "pi_card"},
+			cns: []domain.CreditNote{{
+				ID: "cn_1", CreditNoteNumber: "CN-000014", Status: domain.CreditNoteIssued, IssuedAt: &at, Currency: "USD",
+				Reason: "Billing error", TotalCents: 5400, OutOfBandAmountCents: 5400, RefundStatus: domain.RefundNone, ReturnedAnotherWayAt: &marked,
+			}},
+			audit: map[string][]domain.AuditEntry{"credit_note:cn_1": {
+				{Action: "credit_note.issued", ActorType: "user", ActorName: "alice@example.com", CreatedAt: at},
+				{Action: domain.AuditActionUpdate, Metadata: map[string]any{"action": "refund_status_changed", "refund_status": "failed"}, CreatedAt: at.Add(time.Minute)},
+				{Action: domain.AuditActionUpdate, ActorType: "user", ActorName: "bob@example.com", CreatedAt: marked,
+					Metadata: map[string]any{"action": "refund_returned_another_way", "refund_amount_cents": float64(5400)}},
+			}},
+		})
+		wantRow(t, oneRow(t, events, "credit_note.issued"), "Credit note issued", "failure", "Card refund failed.",
+			"CN-000014 · Billing error · $54.00 to card · by alice@example.com")
+		mark := oneRow(t, events, "credit_note.refund_returned_another_way")
+		wantRow(t, mark, "Refund returned another way", "success", "", "CN-000014 · by bob@example.com")
+		if mark.Amount != 5400 {
+			t.Errorf("mark row amount %d, want 5400", mark.Amount)
+		}
 	})
 
 	t.Run("credit note reasons and refund states", func(t *testing.T) {

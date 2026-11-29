@@ -164,8 +164,9 @@ The status tells you where the dispute is:
    by a full refund is recorded the same way.
 5. **If a lost dispute later turns into a win** (Stripe calls it a late
    win), Stripe returns the money to your balance, the disputes list shows
-   `won` and the notice goes away. On a top-up, the loss's credit note
-   stands and the credit it took back stays taken back. If the customer
+   `won` and the lost notice goes away. On a top-up, the loss's credit note
+   stands and the credit it took back stays taken back, and an Info notice
+   (`dispute_won_after_loss`) says what to do. If the customer
    keeps that credit, sell it to them again: create a top-up for the money
    the bank returned and the credit it bought
    ([Sell prepaid credit](../../guides/sell-prepaid-credit.md)), then

@@ -41,6 +41,11 @@ original text.
 - **`stripe_refund_id` is accepted on a top-up.** `POST /v1/credit-notes` records a flagged refund made in Stripe on a top-up's payment, and the note takes back the unused credit the refund paid for (`commit_retired_cents`). On a top-up it answers `503` `unbilled_usage_unavailable`, having written nothing, when the usage not invoiced yet cannot be read.
 - **`credit.balance_low` and `credit.balance_depleted` say why the balance fell.** `data.reason` is `usage`, `expiry`, `adjustment` or `refund`. Never top up automatically on `refund`: that credit went back with its money.
 - **A chargeback open on a top-up raises a Critical notice** (`dispute_open`): what Stripe took, the date and time to respond by and the credit the customer can still spend, or that none is left. It clears when the dispute closes.
+- **Preview a top-up's refund: `GET /v1/invoices/{id}/unused-credit`.** It answers the unused credit, the cash for all of it or for `credit_cents`, what the card can take, and whether it takes all. When the refund would be refused, `refused` carries the same code and sentence. It writes nothing.
+- **The invoice list filters what needs a top-up's money recorded.** `GET /v1/invoices?attention=dispute_open` lists paid top-ups whose payment the bank is disputing; `attention=outside_return_unrecorded` lists those with a refund made in Stripe, or a lost dispute, whose credit note is not written yet.
+- **A paid top-up states its credit's real expiry.** `GET /v1/invoices/{id}` adds `credit_grant` (`credit_cents`, `expires_at`) on a paid top-up. The invoice page and the hosted page read it, so a top-up from v0.10.0 no longer reads "Never expires" when its credit expires.
+- **A lost dispute Stripe later records as won leaves an Info notice** (`dispute_won_after_loss`) on a top-up whose loss has its credit note: the note stands, so sell the credit again as a top-up.
+- **A credit note says when its failed card refund was returned another way:** `returned_another_way_at`, and the invoice's activity adds "Refund returned another way". Notices that record a refund or a loss name it in `actions` (`record_stripe_refund`, `record_dispute_loss`, with `target_id`).
 
 ### Changed
 

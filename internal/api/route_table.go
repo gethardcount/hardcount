@@ -442,7 +442,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/usage-events/held"}:          needs(usageRead),
 
 	// --- invoices -----------------------------------------------------------
-	{"GET", "/v1/invoices"}:                                                 needs(invoiceRead).withPaging().withQuery("customer_id", "dir", "from", "ids", "overdue", "payment_status", "search", "sort", "status", "subscription_id", "to"),
+	{"GET", "/v1/invoices"}:                                                 needs(invoiceRead).withPaging().withQuery("attention", "customer_id", "dir", "from", "ids", "overdue", "payment_status", "search", "sort", "status", "subscription_id", "to"),
 	{"POST", "/v1/invoices"}:                                                needs(invoiceWrite).withAudit(explicit("invoice.Service.Create (LogInTx)")),
 	{"POST", "/v1/invoices/create_preview"}:                                 needs(invoiceRead).withAudit(exempt(reasonNonMutatingPreview, "Computes an estimate and writes nothing (billing.CreatePreviewHandler calls audit.MarkSkip).")),
 	{"GET", "/v1/invoices/{id}"}:                                            needs(invoiceRead),
@@ -453,6 +453,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/invoices/{id}/line-items"}:                                needs(invoiceWrite).withAudit(explicit("invoice.Service.AddLineItem (LogInTx)")),
 	{"POST", "/v1/invoices/{id}/mark-uncollectible"}:                        needs(invoiceWrite).withAudit(explicit("invoice.Service.MarkUncollectible (Log)")),
 	{"GET", "/v1/invoices/{id}/payment-timeline"}:                           needs(invoiceRead),
+	{"GET", "/v1/invoices/{id}/unused-credit"}:                              needs(invoiceRead).withQuery("credit_cents"),
 	{"GET", "/v1/invoices/{id}/pdf"}:                                        needs(invoiceRead),
 	{"POST", "/v1/invoices/{id}/record-payment"}:                            needs(invoiceWrite).withAudit(explicit("invoice.Service.RecordOfflinePayment (Log)")),
 	{"POST", "/v1/invoices/{id}/refund"}:                                    needs(invoiceWrite).withAudit(explicit("invoice.Handler.refund (Log)")),

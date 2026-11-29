@@ -175,3 +175,12 @@ export function collectionPausedNow(pause: { resumes_at?: string | null } | null
   if (nowMs === undefined) return { until: pause.resumes_at }
   return new Date(pause.resumes_at).getTime() > nowMs
 }
+
+// The record actions name a refund made in Stripe or a lost dispute that the
+// notice's own buttons act on (StripeRefundActions draws the refunds'). The
+// generic action row leaves them out, so no button shows twice or disabled.
+const OWN_BUTTON_ACTIONS = new Set(['record_stripe_refund', 'record_dispute_loss'])
+
+export function genericActions<T extends { code: string }>(actions: readonly T[] | undefined | null): T[] {
+  return (actions ?? []).filter(a => !OWN_BUTTON_ACTIONS.has(a.code))
+}

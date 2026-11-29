@@ -149,6 +149,12 @@ const (
 	// dispute closes, and a loss raises dispute_lost.
 	AttentionReasonDisputeOpen AttentionReason = "dispute_open"
 
+	// AttentionReasonDisputeWonAfterLoss: Stripe recorded a top-up's lost
+	// dispute as won after Hardcount wrote the loss's credit note. Info: the
+	// money is back and the note stands, so the operator sells the credit
+	// again if the customer should have it.
+	AttentionReasonDisputeWonAfterLoss AttentionReason = "dispute_won_after_loss"
+
 	// AttentionReasonRefundedInStripe: a refund of this invoice's payment was
 	// made in Stripe outside Hardcount, and Hardcount did not record it as a
 	// credit note (ADR-134): the invoice was not paid yet, the currency
@@ -223,6 +229,15 @@ const (
 	// will never charge): void destroys an invoice, so it must never become a
 	// generic "something is wrong here" suggestion.
 	AttentionActionVoidInvoice AttentionAction = "void_invoice"
+	// AttentionActionRecordDisputeLoss writes the credit note of a dispute
+	// lost on a top-up's payment that Hardcount could not write as the loss
+	// arrived (POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss).
+	// Its TargetID is the dispute's id.
+	AttentionActionRecordDisputeLoss AttentionAction = "record_dispute_loss"
+	// AttentionActionRecordStripeRefund records a refund made in Stripe that
+	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
+	// with stripe_refund_id). Its TargetID is the refund's Stripe id.
+	AttentionActionRecordStripeRefund AttentionAction = "record_stripe_refund"
 )
 
 // AttentionActionItem is one entry in Attention.Actions. Frontend
@@ -232,6 +247,9 @@ const (
 type AttentionActionItem struct {
 	Code  AttentionAction `json:"code"`
 	Label string          `json:"label,omitempty"`
+	// TargetID names what the action acts on when the invoice alone does
+	// not: a dispute's id, a refund's Stripe id.
+	TargetID string `json:"target_id,omitempty"`
 }
 
 // Attention is the unified "this invoice needs operator attention"

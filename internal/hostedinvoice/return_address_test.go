@@ -18,7 +18,7 @@ func noBaseHandler(t *testing.T, token string) (*Handler, *fakeCheckout, *fakeRe
 	stripe := &fakeCheckout{}
 	ready := &fakeReady{ready: true}
 	h := New(Deps{
-		Invoices: fi, Customers: fc, Settings: fs, CreditNotes: fakeCreditNotes{},
+		Invoices: fi, Customers: fc, Settings: fs, CreditNotes: fakeCreditNotes{}, TopupGrants: fixedGrant{},
 		Stripe: stripe, StripeReady: ready, BaseURL: "",
 	})
 	return h, stripe, ready

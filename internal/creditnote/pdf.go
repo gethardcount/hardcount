@@ -728,7 +728,7 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future invoices in %s.", cnFormatCents(cn.CreditAmountCents, symbol), ccy, ccy))
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		lines = append(lines, fmt.Sprintf("%s settled outside this billing system (recorded for your records).", cnFormatCents(cn.OutOfBandAmountCents, symbol)))
+		lines = append(lines, fmt.Sprintf("%s returned to you another way, outside this billing system.", cnFormatCents(cn.OutOfBandAmountCents, symbol)))
 	}
 	if len(lines) > 0 {
 		return lines

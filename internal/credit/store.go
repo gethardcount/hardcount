@@ -96,11 +96,11 @@ type Store interface {
 	// note on a top-up uses (ADR-080): read the funded grant's frozen state
 	// under the customer's credit lock, live or not at `at`, then retire an
 	// explicit slice (bumping the telescoping anchor cn_retired_cents) with a
-	// loud error on a missing grant. ReadTopupGrantAndBalance is the same
+	// loud error on a missing grant. ReadTopupGrantAndBalanceTx is the same
 	// read with no lock, for display.
 	LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error)
 	RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (commitGrantState, error)
-	ReadTopupGrantAndBalance(ctx context.Context, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error)
+	ReadTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error)
 }
 
 type ListFilter struct {

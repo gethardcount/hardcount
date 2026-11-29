@@ -1691,6 +1691,7 @@ components:
         - collection_paused
         - dispute_lost
         - dispute_open
+        - dispute_won_after_loss
         - refunded_in_stripe
         - amount_below_minimum
       description: |
@@ -1759,6 +1760,11 @@ components:
           Stripe took, the date to respond by and the unused credit. Pause
           the customer's key at your gateway while it is open. It clears
           when the dispute closes.
+        - `dispute_won_after_loss`: Stripe recorded a top-up's lost dispute
+          as won after Hardcount wrote the loss's credit note. Info: the money
+          is back in your Stripe balance and the credit note stands, so sell
+          the credit again as a top-up and record its payment as paid outside
+          Hardcount.
         - `refunded_in_stripe`: a refund of the invoice's payment was made
           in Stripe outside Hardcount, and Hardcount did not record it as a
           credit note: the invoice was not paid yet, the currency differs,
@@ -1842,6 +1848,8 @@ components:
         - update_payment_method
         - connect_tax_provider
         - void_invoice
+        - record_dispute_loss
+        - record_stripe_refund
       description: |
         A recommended next step, as a closed code. Each code maps to an API
         route or a dashboard page.
@@ -1865,6 +1873,13 @@ components:
         - `connect_tax_provider`: connect the tax provider under Settings.
         - `void_invoice`: `POST /v1/invoices/{id}/void`. Offered only on
           `amount_below_minimum`.
+        - `record_dispute_loss`:
+          `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, with
+          the action's `target_id` as the dispute. Offered on a top-up's
+          `dispute_lost` notice while the loss's credit note is not written.
+        - `record_stripe_refund`: `POST /v1/credit-notes` with
+          `stripe_refund_id` set to the action's `target_id`. Offered on a
+          `refunded_in_stripe` notice the refund can be recorded from.
 
     AttentionActionItem:
       type: object
@@ -1878,6 +1893,12 @@ components:
           description: |
             A default button label. You can show your own, translated text
             instead. Absent when there is none.
+        target_id:
+          type: string
+          description: |
+            What the action acts on when the invoice alone does not say: the
+            dispute's id (`hc_dsp_…`) for `record_dispute_loss`, the refund's
+            Stripe id (`re_…`) for `record_stripe_refund`. Absent otherwise.
       example:
         code: update_payment_method
         label: Update payment method
@@ -2913,6 +2934,54 @@ components:
         unattributed_revenue_cents: 3750
         unresolved_events: 0
 
+    TopupRefundPreview:
+      type: object
+      description: |
+        What refunding a paid top-up's unused credit would do now
+        (`GET /v1/invoices/{id}/unused-credit`).
+      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, already_returned_cents]
+      properties:
+        currency:
+          type: string
+          description: The top-up's currency, uppercase.
+        unused_credit_cents:
+          type: integer
+          format: int64
+          description: The credit the customer can still spend from the top-up, less the usage not invoiced yet, which counts as used.
+        refund_cents:
+          type: integer
+          format: int64
+          description: The cash for all of the unused credit, or for `credit_cents`, at the price paid for the credit.
+        takes_all:
+          type: boolean
+          description: True when that refund returns the last of the payment, so it takes all of the unused credit.
+        room_cents:
+          type: integer
+          format: int64
+          description: What the payment's credit notes and refunds still leave to return.
+        card_cents:
+          type: integer
+          format: int64
+          description: What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it. The rest of a refund is returned another way (outside Stripe).
+        paid_by_card:
+          type: boolean
+          description: True when a card paid the top-up.
+        already_returned_cents:
+          type: integer
+          format: int64
+          description: What earlier credit notes, and refunds made in Stripe that no note holds, already returned on the payment.
+        refused:
+          type: object
+          description: Set when relief would refuse, with relief's code and sentence. Absent otherwise.
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: The code relief answers with, for example `payment_disputed`, `stripe_refund_unresolved`, `dispute_loss_unrecorded`, `invalid_state` or `validation_error`.
+            message:
+              type: string
+              description: Relief's sentence, for the operator.
+
     InvoiceWithLineItems:
       type: object
       description: |
@@ -2927,6 +2996,24 @@ components:
           description: The invoice's lines. An empty list when it has none.
           items:
             $ref: "#/components/schemas/InvoiceLineItem"
+        credit_grant:
+          type: object
+          description: |
+            On a paid top-up only: the credit its payment granted. Its
+            `expires_at` says how long the credit lasts; the line's
+            `credit_valid_days` is only what the top-up offered, and a top-up
+            from before that field has none.
+          required: [credit_cents, expires_at]
+          properties:
+            credit_cents:
+              type: integer
+              format: int64
+              description: The credit granted, in the currency's minor unit (cents for USD).
+            expires_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: When the credit expires; null when it never does.
       example:
         invoice:
           id: hc_inv_dbj84b2q3gpgqfoq5c40
@@ -5546,7 +5633,7 @@ components:
               out_of_band_cents:
                 type: integer
                 format: int64
-                description: Recorded as paid back outside Stripe.
+                description: Recorded as returned another way (outside Stripe).
       example:
         draft_count: 1
         issued_count: 3
@@ -5567,8 +5654,8 @@ components:
         money back after it was paid. On an unpaid invoice it lowers
         `amount_due_cents`. On a paid invoice its total is split three ways:
         refund to the card (`refund_amount_cents`), credit to the customer's
-        balance (`credit_amount_cents`), and money returned outside Hardcount
-        (`out_of_band_amount_cents`). Amounts are whole numbers in the
+        balance (`credit_amount_cents`), and money returned another way
+        (outside Stripe: `out_of_band_amount_cents`). Amounts are whole numbers in the
         currency's minor unit (cents for USD). The credit note routes and
         `POST /v1/invoices/{id}/refund` return it.
       required:
@@ -5660,9 +5747,17 @@ components:
           type: integer
           format: int64
           description: |
-            Part of the total paid back outside Hardcount (a bank transfer,
-            cash), recorded for the books, in the currency's minor unit
-            (cents for USD). 0 on a note against an unpaid invoice.
+            Part of the total returned another way (outside Stripe: a bank
+            transfer, cash, or the customer's bank reversing the payment in
+            a lost dispute), recorded for the books, in the currency's minor
+            unit (cents for USD). 0 on a note against an unpaid invoice.
+        returned_another_way_at:
+          type: string
+          format: date-time
+          description: |
+            When the note's failed card refund was marked as returned another
+            way (`POST /v1/credit-notes/{id}/mark-returned-another-way`), which
+            moved it to `out_of_band_amount_cents`. Absent on every other note.
         commit_retired_cents:
           type: integer
           format: int64
@@ -8873,8 +8968,8 @@ components:
             (`before_payment`). One issued after payment is listed once a
             part of it has settled, with what came back: a card refund once
             Stripe confirmed it, credit added to the customer's balance, an
-            amount settled another way, or the money the customer's bank
-            returned in a dispute. Empty when there are none.
+            amount returned another way (outside Stripe), or the money the
+            customer's bank returned in a dispute. Empty when there are none.
           items:
             type: object
             required: [number, amount_cents, before_payment]
@@ -8900,7 +8995,7 @@ components:
               settled_outside_cents:
                 type: integer
                 format: int64
-                description: For a note after payment, the amount paid back another way. Absent when 0.
+                description: For a note after payment, the amount returned another way (outside Stripe). Absent when 0.
               returned_by_bank_cents:
                 type: integer
                 format: int64
@@ -12258,8 +12353,8 @@ paths:
           most the amount due plus the customer credit applied.
         - On a paid invoice, split the note's total across
           `refund_amount_cents` (back to the card), `credit_amount_cents` (to
-          the customer's credit balance) and `out_of_band_amount_cents` (paid
-          back outside Hardcount). The three must add up to the total. With
+          the customer's credit balance) and `out_of_band_amount_cents`
+          (returned another way, outside Stripe). The three must add up to the total. With
           all three 0, the whole note goes to the credit balance, or to the
           channel `refund_type` names. The refund part can be at most what
           was paid by card less the refunds on earlier notes.
@@ -12335,7 +12430,7 @@ paths:
                   description: Part of the total added to the customer's credit balance, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief.
                 out_of_band_amount_cents:
                   type: integer
-                  description: Part of the total paid back outside Hardcount, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief.
+                  description: Part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief.
                 refund_type:
                   type: string
                   enum: [refund, credit]
@@ -12375,7 +12470,7 @@ paths:
                     relief's split goes in here, not at the top level: a top-level
                     `refund_amount_cents`, `out_of_band_amount_cents` or
                     `refund_type` is a 422. Example, all the unused credit
-                    refunded outside Stripe:
+                    returned another way (outside Stripe):
                     `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
                   properties:
                     invoice_id:
@@ -12404,7 +12499,7 @@ paths:
                       description: Optional. Part of the cash refunded to the card. With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band.
                     out_of_band_amount_cents:
                       type: integer
-                      description: Optional. Part of the cash paid back outside Hardcount.
+                      description: Optional. Part of the cash returned another way (outside Stripe).
             example:
               invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
               reason: Service outage on Oct 14
@@ -18234,6 +18329,22 @@ paths:
             no filter. The dashboard's Past due view uses it.
           schema:
             type: boolean
+        - name: attention
+          in: query
+          description: |
+            Keeps only the invoices that need one kind of action; with
+            `limit=1`, `total` counts them. Another value is a 422.
+            `dispute_open`: a paid top-up whose own payment the customer's
+            bank holds in a chargeback, an appeal included (not an inquiry).
+            `outside_return_unrecorded`: a paid top-up with money returned
+            outside Hardcount whose credit note is not written yet, so the
+            customer can still spend its credit: a refund made in Stripe
+            flagged `credit_note_not_written`, or a lost dispute that
+            `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` can
+            still record.
+          schema:
+            type: string
+            enum: [dispute_open, outside_return_unrecorded]
         - name: ids
           in: query
           description: Comma-separated invoice IDs to fetch exactly.
@@ -18680,7 +18791,9 @@ paths:
       operationId: getInvoice
       description: |
         Returns the invoice and its lines as two keys, `invoice` and
-        `line_items`. The invoice carries its `attention`, if any.
+        `line_items`, and on a paid top-up a third, `credit_grant`: the
+        credit its payment granted and when that credit expires. The
+        invoice carries its `attention`, if any.
       parameters:
         - name: id
           in: path
@@ -20268,6 +20381,85 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /v1/invoices/{id}/unused-credit:
+    get:
+      tags: [Invoices]
+      summary: Preview refunding a top-up's unused credit
+      operationId: getInvoiceUnusedCredit
+      description: |
+        Says what refunding a paid top-up's unused credit with commit relief
+        (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
+        it, or `credit_cents` of it. Hardcount works it out with relief's own
+        steps and writes nothing. When relief would refuse, `refused` carries
+        relief's code and sentence, and the figures are what was worked out
+        before the refusal. The credit can change before the refund runs;
+        the refund checks again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The top-up's invoice id (`hc_inv_…`).
+          schema:
+            type: string
+        - name: credit_cents
+          in: query
+          required: false
+          description: |
+            Credit to take back, in the currency's minor unit (cents for
+            USD), a whole number from 1. Absent: all of the unused credit
+            (`retire_all`).
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        "200":
+          description: What the refund would do, or why relief would refuse.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopupRefundPreview"
+              example:
+                currency: USD
+                unused_credit_cents: 6000
+                refund_cents: 5400
+                takes_all: false
+                room_cents: 9000
+                card_cents: 9000
+                paid_by_card: true
+                already_returned_cents: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No invoice with this id in this account and mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: invoice not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "422":
+          description: "`credit_cents` is not a whole number from 1, or another query parameter was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: credit_cents is not a positive whole number of cents.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: credit_cents
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /v1/invoices/{id}/disputes:
     get:
       tags: [Invoices]
@@ -20346,8 +20538,8 @@ paths:
         payment, when Hardcount could not write it as the loss arrived (it
         could not read the customer's usage not invoiced yet). The note is
         for the money the customer's bank returned, no more than the
-        payment's credit notes still allow, recorded as returned out of band
-        (not a card refund, not emailed), and it takes back the unused credit
+        payment's credit notes still allow, recorded as returned another way
+        (outside Stripe: not a card refund, not emailed), and it takes back the unused credit
         that money paid for. It is the same step Hardcount runs on a loss,
         once per dispute. No request body. A dispute not on the invoice is a
         404 before any other answer.

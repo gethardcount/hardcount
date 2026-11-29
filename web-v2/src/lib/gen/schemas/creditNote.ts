@@ -22,8 +22,8 @@ import type { DocumentSupplier } from './documentSupplier';
  * money back after it was paid. On an unpaid invoice it lowers
  * `amount_due_cents`. On a paid invoice its total is split three ways:
  * refund to the card (`refund_amount_cents`), credit to the customer's
- * balance (`credit_amount_cents`), and money returned outside Hardcount
- * (`out_of_band_amount_cents`). Amounts are whole numbers in the
+ * balance (`credit_amount_cents`), and money returned another way
+ * (outside Stripe: `out_of_band_amount_cents`). Amounts are whole numbers in the
  * currency's minor unit (cents for USD). The credit note routes and
  * `POST /v1/invoices/{id}/refund` return it.
  */
@@ -82,11 +82,18 @@ export interface CreditNote {
      */
   credit_amount_cents: number;
   /**
-     * Part of the total paid back outside Hardcount (a bank transfer,
-     * cash), recorded for the books, in the currency's minor unit
-     * (cents for USD). 0 on a note against an unpaid invoice.
+     * Part of the total returned another way (outside Stripe: a bank
+     * transfer, cash, or the customer's bank reversing the payment in
+     * a lost dispute), recorded for the books, in the currency's minor
+     * unit (cents for USD). 0 on a note against an unpaid invoice.
      */
   out_of_band_amount_cents: number;
+  /**
+     * When the note's failed card refund was marked as returned another
+     * way (`POST /v1/credit-notes/{id}/mark-returned-another-way`), which
+     * moved it to `out_of_band_amount_cents`. Absent on every other note.
+     */
+  returned_another_way_at?: string;
   /** Prepaid commit credits this note retired, in the currency's minor unit (cents for USD). Absent on other notes. */
   commit_retired_cents?: number;
   /** The invoice's currency, uppercase. */

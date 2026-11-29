@@ -58,6 +58,20 @@ func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID str
 	return topupHold{TopupGrant: g, grossPaid: inv.TotalAmountCents, unused: unusedCredit(g, spendable, unbilledCents)}, nil
 }
 
+// readTopupHoldTx is holdTopupGrantTx read with no lock, for the refund's
+// preview: a moment stale beside a draw, which relief reads again under its
+// locks.
+func (s *Service) readTopupHoldTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {
+	g, spendable, found, err := s.credits.TopupGrantAndBalanceTx(ctx, tx, tenantID, inv.ID, clock.Now(ctx))
+	if err != nil {
+		return topupHold{}, err
+	}
+	if !found {
+		return topupHold{}, fmt.Errorf("invoice %s is a paid top-up with no funded grant: its payment funds the grant in the same transaction, so this is corrupted state", inv.ID)
+	}
+	return topupHold{TopupGrant: g, grossPaid: inv.TotalAmountCents, unused: unusedCredit(g, spendable, unbilledCents)}, nil
+}
+
 // cash is what r credit refunds at the price paid (topupNoteCash).
 func (h topupHold) cash(r int64) int64 {
 	return topupNoteCash(h.grossPaid, h.GrantedCents, h.CNRetiredCents, r)
@@ -362,7 +376,12 @@ func (s *Service) UnusedCredit(ctx context.Context, tenantID, invoiceID string, 
 	if err != nil {
 		return 0, err
 	}
-	g, spendable, found, err := s.credits.TopupGrantAndBalance(ctx, tenantID, invoiceID, at)
+	tx, err := s.store.BeginTx(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	defer postgres.Rollback(tx)
+	g, spendable, found, err := s.credits.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
 		return 0, err
 	}

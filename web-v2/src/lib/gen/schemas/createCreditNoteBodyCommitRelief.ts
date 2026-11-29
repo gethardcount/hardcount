@@ -17,7 +17,7 @@
  * relief's split goes in here, not at the top level: a top-level
  * `refund_amount_cents`, `out_of_band_amount_cents` or
  * `refund_type` is a 422. Example, all the unused credit
- * refunded outside Stripe:
+ * returned another way (outside Stripe):
  * `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
  */
 export type CreateCreditNoteBodyCommitRelief = {
@@ -42,6 +42,6 @@ export type CreateCreditNoteBodyCommitRelief = {
   retire_all?: boolean;
   /** Optional. Part of the cash refunded to the card. With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band. */
   refund_amount_cents?: number;
-  /** Optional. Part of the cash paid back outside Hardcount. */
+  /** Optional. Part of the cash returned another way (outside Stripe). */
   out_of_band_amount_cents?: number;
 };

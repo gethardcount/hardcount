@@ -195,9 +195,9 @@ func TestSettlementLines(t *testing.T) {
 			// "applied to reduce the amount due" line — false: OOB means
 			// the money was handled entirely outside Hardcount and the
 			// invoice's amount due was never touched (2026-08-04 census).
-			name:    "out-of-band only says outside, not amount-due",
+			name:    "out-of-band only says returned another way, not amount-due",
 			cn:      domain.CreditNote{OutOfBandAmountCents: 1000, TotalCents: 1000, Currency: "USD"},
-			want:    "outside this billing system",
+			want:    "returned to you another way, outside this billing system.",
 			wantAll: 1,
 		},
 		{

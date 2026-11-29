@@ -505,6 +505,18 @@ type TopupCreditReader interface {
 	ListIssuedForInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
 	DocumentsRoom(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
 	UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error)
+	// PreviewCommitRelief works out what refunding the top-up's unused
+	// credit would do, by relief's own steps.
+	PreviewCommitRelief(ctx context.Context, tenantID, invoiceID string, ask domain.TopupRefundAsk) (domain.TopupRefundPreview, error)
+}
+
+// PreviewTopupRefund is what refunding the paid top-up's unused credit would
+// do, and why relief would refuse (GET /v1/invoices/{id}/unused-credit).
+func (s *Service) PreviewTopupRefund(ctx context.Context, tenantID, invoiceID string, ask domain.TopupRefundAsk) (domain.TopupRefundPreview, error) {
+	if s.topupCredit == nil {
+		return domain.TopupRefundPreview{}, fmt.Errorf("the refund preview has no top-up credit reader wired (SetTopupCreditReader)")
+	}
+	return s.topupCredit.PreviewCommitRelief(ctx, tenantID, invoiceID, ask)
 }
 
 // SetTopupCreditReader wires the reads behind the dispute notices on a
@@ -1493,9 +1505,12 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
 	atc.DunningRetrying = f.retrying[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
-		if d.Status == domain.DisputeLost {
+		switch d.Status {
+		case domain.DisputeLost:
 			atc.LostDispute = &d
-		} else {
+		case domain.DisputeWon: // only a won loss with its credit note is read
+			atc.WonAfterLoss = &d
+		default:
 			atc.OpenChargeback = &d
 		}
 	}

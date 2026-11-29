@@ -332,6 +332,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		Customers:   customerStore,
 		Settings:    settingsStore,
 		CreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
+		TopupGrants: creditStore,
 		Stripe:      hostedInvoiceStripe,
 		StripeReady: stripeClients,
 		BaseURL:     hostedInvoiceBaseURL,

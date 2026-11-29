@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -364,6 +365,7 @@ func (h *Handler) Routes() chi.Router {
 	// operator do it directly without waiting for retries.
 	r.Post("/{id}/mark-uncollectible", h.markUncollectible)
 	r.Get("/{id}/payment-timeline", h.paymentTimeline)
+	r.Get("/{id}/unused-credit", h.unusedCredit)
 	r.Get("/{id}/disputes", h.listDisputes)
 	r.Post("/{id}/disputes/{dispute_id}/record-loss", h.recordDisputeLoss)
 	r.Get("/{id}/stripe-refunds", h.listStripeRefunds)
@@ -477,7 +479,13 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	attention, ok := respond.ParseFilter(w, r, "attention", AttentionDisputeOpen, AttentionOutsideReturnUnrecorded)
+	if !ok {
+		return
+	}
+
 	filter := ListFilter{
+		Attention:      attention,
 		TenantID:       tenantID,
 		CustomerID:     r.URL.Query().Get("customer_id"),
 		SubscriptionID: r.URL.Query().Get("subscription_id"),
@@ -524,11 +532,51 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []domain.InvoiceLineItem{}
 	}
+	resp := map[string]any{"invoice": inv, "line_items": items}
+	// A paid top-up's credit is the grant it funded: its line is only the
+	// offer, and a top-up from before credit_valid_days has no validity on
+	// its line while its grant may expire.
+	if h.topupGrants != nil && inv.BillingReason == domain.BillingReasonTopup && inv.Status == domain.InvoicePaid {
+		cents, expires, found, err := h.topupGrants.TopupGrant(r.Context(), tenantID, inv.ID)
+		if err != nil {
+			respond.InternalError(w, r)
+			slog.ErrorContext(r.Context(), "get invoice: read the top-up's grant", "invoice_id", inv.ID, "error", err)
+			return
+		}
+		if found {
+			resp["credit_grant"] = CreditGrant{CreditCents: cents, ExpiresAt: expires}
+		}
+	}
+	respond.JSON(w, r, http.StatusOK, resp)
+}
 
-	respond.JSON(w, r, http.StatusOK, map[string]any{
-		"invoice":    inv,
-		"line_items": items,
-	})
+// unusedCredit answers what refunding a paid top-up's unused credit would do:
+// all of it, or credit_cents of it.
+func (h *Handler) unusedCredit(w http.ResponseWriter, r *http.Request) {
+	tenantID := auth.TenantID(r.Context())
+	ask := domain.TopupRefundAsk{RetireAll: true}
+	if v := r.URL.Query().Get("credit_cents"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			respond.ValidationField(w, r, "credit_cents", "credit_cents is not a positive whole number of cents.")
+			return
+		}
+		ask = domain.TopupRefundAsk{RetireCents: n}
+	}
+	preview, err := h.svc.PreviewTopupRefund(r.Context(), tenantID, chi.URLParam(r, "id"), ask)
+	if err != nil {
+		respond.FromError(w, r, err, "invoice")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, preview)
+}
+
+// CreditGrant is the credit a paid top-up granted, as GET
+// /v1/invoices/{id} returns it (credit_grant): the amount and when
+// it expires (null: never).
+type CreditGrant struct {
+	CreditCents int64      `json:"credit_cents"`
+	ExpiresAt   *time.Time `json:"expires_at"`
 }
 
 func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
@@ -2001,8 +2049,9 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		// The issue row is written in the Issue transaction (ADR-090), so
 		// every issued note has one: it names who issued it. A failed card
 		// refund's provider reason is on its refund_status_changed row.
-		var issuedBy *activity.Actor
+		var issuedBy, markedBy *activity.Actor
 		var refundFailure string
+		var marked *domain.AuditEntry
 		for _, e := range cnAudit[cn.ID] {
 			switch {
 			case e.Action == "credit_note.issued" && issuedBy == nil:
@@ -2010,7 +2059,21 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 				issuedBy = actorFrom(&ec)
 			case refundFailure == "" && e.Metadata["action"] == "refund_status_changed" && e.Metadata["refund_status"] == string(domain.RefundFailed):
 				refundFailure, _ = e.Metadata["provider_failure_reason"].(string)
+			case marked == nil && e.Metadata["action"] == "refund_returned_another_way":
+				ec := e
+				marked, markedBy = &ec, actorFrom(&ec)
 			}
+		}
+		// A failed card refund marked as returned another way moved to
+		// out_of_band. Its note's row stays as it was issued, with the card
+		// part and its failure, read back from the mark's row, and the mark
+		// gets a row of its own.
+		asIssued := cn
+		var markedCents int64
+		if marked != nil {
+			markedCents, _ = metaNumber(marked.Metadata, "refund_amount_cents")
+			asIssued.RefundAmountCents, asIssued.OutOfBandAmountCents = markedCents, cn.OutOfBandAmountCents-markedCents
+			asIssued.RefundStatus = domain.RefundFailed
 		}
 		events = append(events, TimelineEvent{
 			ID:        "cn:" + cn.ID,
@@ -2019,8 +2082,19 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			tieRank:   rankCreditNote,
 			Source:    "credit_note",
 			EventType: "credit_note.issued",
-			Line:      creditNoteLine(cn, issuedBy, refundFailure),
+			Line:      creditNoteLine(asIssued, issuedBy, refundFailure),
 		})
+		if cn.ReturnedAnotherWayAt != nil {
+			events = append(events, TimelineEvent{
+				ID:        "cn_returned:" + cn.ID,
+				Timestamp: cn.ReturnedAnotherWayAt.Format(time.RFC3339),
+				sortAt:    *cn.ReturnedAnotherWayAt,
+				tieRank:   rankCreditNote,
+				Source:    "credit_note",
+				EventType: "credit_note.refund_returned_another_way",
+				Line:      refundReturnedAnotherWayLine(cn, markedCents, markedBy),
+			})
+		}
 	}
 
 	// Customer-notification email rows: the durable trace that the

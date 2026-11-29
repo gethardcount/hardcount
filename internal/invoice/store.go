@@ -215,6 +215,18 @@ type CurrencyAmount struct {
 	AmountCents int64  `json:"amount_cents"`
 }
 
+// The invoice list's attention values.
+const (
+	// AttentionDisputeOpen: a top-up whose own payment the customer's bank
+	// holds in a chargeback, an appeal included (the open-chargeback notice).
+	AttentionDisputeOpen = "dispute_open"
+	// AttentionOutsideReturnUnrecorded: a top-up with money returned outside
+	// Hardcount whose credit note is not written yet, so its credit can still
+	// be spent: a refund made in Stripe flagged credit_note_not_written, or a
+	// lost dispute record-loss can still write (the Critical notices).
+	AttentionOutsideReturnUnrecorded = "outside_return_unrecorded"
+)
+
 type ListFilter struct {
 	TenantID       string
 	CustomerID     string
@@ -250,6 +262,10 @@ type ListFilter struct {
 	IDs    []string
 	Limit  int
 	Offset int
+	// Attention narrows the list to invoices that need one kind of action
+	// (AttentionDisputeOpen, AttentionOutsideReturnUnrecorded). Empty = no
+	// filter. Home reads each kind's total with limit=1.
+	Attention string
 	// Sort: column name from a closed set (validated by the store).
 	// Empty string means default (created_at).
 	Sort string

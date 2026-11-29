@@ -65,7 +65,7 @@ test('an after-payment credit note says where the money went', () => {
   const money = (c: number) => `$${(c / 100).toFixed(2)}`
   assert.equal(
     creditNoteBackText({ number: 'CN-2', amount_cents: 2900, before_payment: false, refunded_cents: 2000, credited_cents: 500, settled_outside_cents: 400 }, money),
-    '$20.00 refunded to your card · $5.00 added to your account credit · $4.00 settled with you directly',
+    '$20.00 refunded to your card · $5.00 added to your account credit · $4.00 returned to you another way',
   )
   assert.equal(creditNoteBackText({ number: 'CN-3', amount_cents: 500, before_payment: false, credited_cents: 500 }, money), '$5.00 added to your account credit')
   assert.equal(

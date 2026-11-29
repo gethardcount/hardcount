@@ -23,7 +23,7 @@ export type HostedInvoiceCreditNotesItem = {
   refunded_cents?: number;
   /** For a note after payment, the credit added to the customer's balance. Absent when 0. */
   credited_cents?: number;
-  /** For a note after payment, the amount paid back another way. Absent when 0. */
+  /** For a note after payment, the amount returned another way (outside Stripe). Absent when 0. */
   settled_outside_cents?: number;
   /** For the note that records a dispute the customer's bank won, the amount the bank returned to the customer. Absent when 0. */
   returned_by_bank_cents?: number;

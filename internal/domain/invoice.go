@@ -704,6 +704,19 @@ func CreditValidityLine(validDays *int) string {
 	}
 }
 
+// CreditExpiryLine says how long a paid top-up's credit stays usable, from
+// its grant's expiry (nil: never), as of now, in the invoice's zone loc.
+func CreditExpiryLine(expiresAt *time.Time, now time.Time, loc *time.Location) string {
+	switch {
+	case expiresAt == nil:
+		return "It never expires."
+	case expiresAt.Before(now):
+		return "It expired on " + expiresAt.In(loc).Format("Jan 2, 2006") + "."
+	default:
+		return "It expires on " + expiresAt.In(loc).Format("Jan 2, 2006") + "."
+	}
+}
+
 // TaxReasonPrepaidCreditPurchase is the tax_reason on a prepaid-commit
 // purchase line. The purchase is an advance payment: the line is left out of
 // the tax request and carries no tax, and the usage the credit pays for is

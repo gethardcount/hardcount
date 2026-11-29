@@ -43,8 +43,8 @@ export interface HostedInvoice {
      * (`before_payment`). One issued after payment is listed once a
      * part of it has settled, with what came back: a card refund once
      * Stripe confirmed it, credit added to the customer's balance, an
-     * amount settled another way, or the money the customer's bank
-     * returned in a dispute. Empty when there are none.
+     * amount returned another way (outside Stripe), or the money the
+     * customer's bank returned in a dispute. Empty when there are none.
      */
   credit_notes: HostedInvoiceCreditNotesItem[];
   /**

@@ -13,7 +13,7 @@ import { timeAgo, isOlderThan, type EffectiveNow } from '@/lib/effectiveNow'
 import { Callout } from '@/components/Callout'
 import { toneForSeverity } from '@/lib/calloutTone'
 import { attentionReasonLabel, supportCodeLine } from '@/lib/attentionLabels'
-import { messageLines, stripePaymentUrl } from '@/lib/invoiceNotice'
+import { genericActions, messageLines, stripePaymentUrl } from '@/lib/invoiceNotice'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { invoiceDueCents, openForPayment } from '@/lib/invoiceTerminal'
@@ -91,9 +91,9 @@ export function InvoiceAttention({
           )}
         </span>
       }
-      actions={(att.actions?.length ?? 0) > 0 || extraActions ? (
+      actions={genericActions(att.actions).length > 0 || extraActions ? (
         <>
-          {(att.actions ?? []).map((action, idx) => (
+          {genericActions(att.actions).map((action, idx) => (
             <ActionButton
               key={action.code}
               action={action.code}
@@ -401,6 +401,9 @@ function defaultLabel(action: AttentionAction): string {
     update_payment_method: 'Update payment method',
     connect_tax_provider: 'Connect Stripe',
     void_invoice: 'Void invoice',
+    // Drawn by the notice's own buttons (genericActions leaves them out).
+    record_dispute_loss: 'Record the loss',
+    record_stripe_refund: 'Record as credit note',
   }
   return map[action] ?? action
 }

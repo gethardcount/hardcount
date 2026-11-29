@@ -242,6 +242,21 @@ func attemptLine(a domain.InvoiceChargeAttempt, inv domain.Invoice) activity.Lin
 // amount, and the parts saying where the total went. refundFailure is the
 // provider's reason for a failed card refund, from the credit note's audit
 // trail; empty when none was recorded.
+// refundReturnedAnotherWayLine is the row of a failed card refund the
+// operator marked as returned another way: its amount (0 when the mark's
+// audit row is missing: no amount is shown), the note, and who marked it.
+func refundReturnedAnotherWayLine(cn domain.CreditNote, cents int64, actor *activity.Actor) activity.Line {
+	l := activity.Line{
+		Kind: "credit_note.refund_returned_another_way", Title: "Refund returned another way", Tone: activity.ToneSuccess,
+		Actor:  actor,
+		Detail: []activity.Segment{{activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)}},
+	}
+	if cents > 0 {
+		l.Amount = activity.Amount(cents, cn.Currency)
+	}
+	return l
+}
+
 func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure string) activity.Line {
 	l := activity.Line{
 		Kind: "credit_note.issued", Title: "Credit note issued", Tone: activity.ToneSuccess,
