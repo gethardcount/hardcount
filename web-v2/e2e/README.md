@@ -79,6 +79,13 @@ the screen, and that the main things an operator does work end to end.
   server error that the server sends again for the key (Idempotent-Replayed)
   means the try has ended: the dialog must say to check the amounts, and the
   next try must make a new note. The browser gives these two answers.
+- `topup-refund.spec.ts` refunds a top-up's unused credit on screen. A
+  top-up paid by a recorded payment refunds all of its credit as money
+  returned another way: the note shows on the invoice, the balance drops to
+  nothing and the Bought row reads "Taken back". "Mark as returned another
+  way" on a failed card refund and "Record the loss" on a lost dispute ask
+  first. Only Stripe makes those two states, so their answers are stubbed in
+  the browser, and each test checks what the button sends.
 - `activity.spec.ts` takes screenshots of the activity cards for people to
   compare: the invoice and subscription Activity cards, a Dunning run and the
   customer's Sent emails, at 1440px and 390px wide. A person reads the

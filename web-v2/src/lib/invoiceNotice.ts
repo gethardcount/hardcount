@@ -184,3 +184,9 @@ const OWN_BUTTON_ACTIONS = new Set(['record_stripe_refund', 'record_dispute_loss
 export function genericActions<T extends { code: string }>(actions: readonly T[] | undefined | null): T[] {
   return (actions ?? []).filter(a => !OWN_BUTTON_ACTIONS.has(a.code))
 }
+
+// dueByShown: the notice's "Due by" line, except on an open chargeback,
+// whose message already names the date and time to respond by.
+export function dueByShown(att: { reason: string; due_by?: string | null }): boolean {
+  return !!att.due_by && att.reason !== 'dispute_open'
+}

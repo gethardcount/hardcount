@@ -5,6 +5,7 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   collectionPausedNow,
+  dueByShown,
   finalizeConfirmLines,
   genericActions,
   messageLines,
@@ -205,4 +206,12 @@ test('the generic action row leaves out the record actions', () => {
   const actions = [{ code: 'record_stripe_refund', target_id: 're_1' }, { code: 'retry_payment' }, { code: 'record_dispute_loss', target_id: 'hc_dsp_1' }]
   assert.deepEqual(genericActions(actions), [{ code: 'retry_payment' }])
   assert.deepEqual(genericActions(undefined), [])
+})
+
+// An open chargeback's message names the date to respond by, so the notice
+// draws no second "Due by" line.
+test('the due-by line is left out where the message names the date', () => {
+  assert.equal(dueByShown({ reason: 'dispute_open', due_by: '2026-12-01T00:00:00Z' }), false)
+  assert.equal(dueByShown({ reason: 'awaiting_payment', due_by: '2026-12-01T00:00:00Z' }), true)
+  assert.equal(dueByShown({ reason: 'awaiting_payment' }), false)
 })

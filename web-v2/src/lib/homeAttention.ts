@@ -20,6 +20,11 @@ export const ATTENTION_LISTS = {
   // these two lines count balances, not customers.
   outOfCredit: { query: 'balance=out', to: '/credits?balance=out' },
   lowOnCredit: { query: 'balance=low', to: '/credits?balance=low' },
+  // Paid top-ups: the bank holds a chargeback on the payment, or money went
+  // back outside Hardcount with no credit note yet. Either way the customer
+  // can still spend the credit.
+  disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
+  unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
   retrying: { query: 'state=active', to: '/dunning?state=active' },
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
@@ -30,6 +35,8 @@ export interface AttentionCounts {
   // lowOnCredit is 0 while the account has no low-balance setting.
   outOfCredit?: number
   lowOnCredit?: number
+  disputedTopups?: number
+  unrecordedReturns?: number
   failed?: number
   retrying?: number
   open?: number
@@ -42,6 +49,9 @@ export interface AttentionCounts {
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// Critical lines come first, then warnings, then information.
+const SEVERITY_ORDER: Record<AttentionSeverity, number> = { danger: 0, warning: 1, info: 2 }
 
 export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
   const lines: AttentionLine[] = []
@@ -57,6 +67,20 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       severity: 'info',
       text: `${plural(c.lowOnCredit, 'credit balance is', 'credit balances are')} low`,
       to: ATTENTION_LISTS.lowOnCredit.to,
+    })
+  }
+  if (c.disputedTopups) {
+    lines.push({
+      severity: 'danger',
+      text: `${plural(c.disputedTopups, 'top-up payment is', 'top-up payments are')} disputed`,
+      to: ATTENTION_LISTS.disputedTopups.to,
+    })
+  }
+  if (c.unrecordedReturns) {
+    lines.push({
+      severity: 'danger',
+      text: `${plural(c.unrecordedReturns, 'top-up has', 'top-ups have')} a refund or lost dispute not recorded yet`,
+      to: ATTENTION_LISTS.unrecordedReturns.to,
     })
   }
   if (c.failed) {
@@ -87,5 +111,6 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       to: ATTENTION_LISTS.open.to,
     })
   }
-  return lines
+  // A stable sort keeps each group in the order above.
+  return lines.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 }

@@ -4,7 +4,7 @@
 // list filter chip read "payment: unknown".
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { attentionReasonLabel, supportCodeLine } from '../src/lib/attentionLabels.ts'
+import { attentionFilterLabel, attentionReasonLabel, supportCodeLine } from '../src/lib/attentionLabels.ts'
 import { paymentStatusLabel } from '../src/lib/status.ts'
 
 test('payment_anomaly has a label', () => {
@@ -53,4 +53,11 @@ test('payment status filter chip reads in words', () => {
   assert.equal(paymentStatusLabel('failed'), 'Payment failed')
   assert.equal(paymentStatusLabel('succeeded'), 'Paid')
   assert.equal(paymentStatusLabel('requires_action'), 'Payment requires action')
+})
+
+// The invoice list's chip when Home opens it filtered to a kind of attention.
+test('the invoice list names its attention filter', () => {
+  assert.equal(attentionFilterLabel('dispute_open'), 'Top-up payment disputed')
+  assert.equal(attentionFilterLabel('outside_return_unrecorded'), 'Refund or lost dispute not recorded')
+  assert.equal(attentionFilterLabel('something_else'), null)
 })

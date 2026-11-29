@@ -10,10 +10,11 @@ import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { api, downloadCreditNotePDF, formatCents, formatDate, formatDateTime } from '@/lib/api'
 import type { CreditNote, Invoice, Customer } from '@/lib/api'
 import { wallClockNow } from '@/lib/effectiveNow'
+import { creditNoteChannelLabel, refundUnconfirmed, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
 import { showApiError } from '@/lib/formErrors'
-import { errorSentence } from '@/lib/errorCopy'
-import { isStripeRefundUnresolved } from '@/lib/actionOutcomes'
 import { RecordedFromStripeTag } from '@/components/StripeRefundActions'
+import { useCardRefundActions } from '@/components/CardRefundActions'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { downloadCSV } from '@/lib/csv'
 import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow } from '@/lib/creditNoteCsv'
 import { creditNoteStatFigures, creditNotesListView } from '@/lib/creditNoteStats'
@@ -71,7 +72,7 @@ import {
 } from '@/components/ui/pagination'
 import { TableSkeleton } from '@/components/ui/TableSkeleton'
 
-import { Plus, Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, FileMinus, Mail } from 'lucide-react'
+import { Plus, Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, FileMinus, Mail, MoreHorizontal, RotateCw, HandCoins } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 
 const PAGE_SIZE = 25
@@ -97,20 +98,6 @@ function SortableHead({
       </button>
     </TableHead>
   )
-}
-
-// refundUnconfirmed: an issued credit note with a refund amount whose refund
-// result was never recorded (a failed write after Stripe answered, or a crash
-// in that window). Same rule as the backend's needs-attention filter
-// (domain.CreditNoteRefundNeedsAttentionSQL): after a one-hour grace so a
-// refund still being issued is not flagged. The backend
-// times the hour from updated_at, which for this state is the issue time, so
-// issued_at is the same instant. Retry refund recovers it: the backend looks
-// for the Stripe refund before creating one.
-function refundUnconfirmed(note: CreditNote): boolean {
-  if (note.status !== 'issued' || note.refund_status !== 'none' || note.refund_amount_cents <= 0) return false
-  const issued = Date.parse(note.issued_at || note.created_at)
-  return Number.isFinite(issued) && wallClockNow() - issued > 60 * 60 * 1000
 }
 
 export default function CreditNotesPage() {
@@ -219,27 +206,6 @@ export default function CreditNotesPage() {
   })
 
   const navigate = useNavigate()
-  const retryRefundMutation = useMutation({
-    mutationFn: (note: CreditNote) => api.retryCreditNoteRefund(note.id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['credit-notes'] })
-      toast.success('Refund retried successfully')
-    },
-    onError: (err, note) => {
-      // Refused while the invoice has a refund made in Stripe that is not
-      // recorded yet (ADR-134): a retry could refund the customer twice. The
-      // server's sentence says so; the invoice is where it is recorded,
-      // attached to this note, or dismissed.
-      if (isStripeRefundUnresolved(err)) {
-        toast.error('Refund not retried', {
-          description: errorSentence(err),
-          action: { label: 'Open invoice', onClick: () => navigate(`/invoices/${note.invoice_id}`) },
-        })
-        return
-      }
-      showApiError(err, 'Failed to retry refund')
-    },
-  })
 
   // Header, tabs and stat cards come from the server, which counts every note
   // and sums money per currency. The list below is a page of at most 100 rows
@@ -455,13 +421,8 @@ export default function CreditNotesPage() {
                 <TableBody>
                   {paginated.map((note: CreditNote) => {
                     const isRefund = note.refund_amount_cents > 0
-                    const channels: string[] = []
-                    if (note.refund_amount_cents > 0) channels.push('refund')
-                    if (note.credit_amount_cents > 0) channels.push('credit')
-                    if ((note.out_of_band_amount_cents ?? 0) > 0) channels.push('out of band')
-                    // All three channels zero = an adjustment that reduced the
-                    // invoice's amount_due (the unpaid-downgrade path), not a refund/credit.
-                    const channelLabel = channels.length === 0 ? 'applied to invoice' : channels.join(' + ')
+                    const channelLabel = creditNoteChannelLabel(note)
+                    const marked = returnedAnotherWayBadge(note)
                     return (
                       <TableRow key={note.id}>
                         <TableCell>
@@ -470,7 +431,9 @@ export default function CreditNotesPage() {
                           </span>
                           <p className="text-xs text-muted-foreground mt-0.5">{channelLabel}</p>
                         </TableCell>
-                        <TableCell className="text-sm">
+                        {/* A long name is cut, with its whole text on hover, so the
+                            table fits the page with the row's menu. */}
+                        <TableCell className="text-sm max-w-[160px] truncate" title={customerMap[note.customer_id]?.display_name}>
                           <Link to={`/customers/${note.customer_id}`} className="text-primary hover:underline">
                             {customerMap[note.customer_id]?.display_name || unknownCustomer}
                           </Link>
@@ -485,7 +448,7 @@ export default function CreditNotesPage() {
                             "Quantity decrease" while the hover said
                             "subscription_quantity_decrease". For operator free text
                             the two are identical, so nothing is lost either way. */}
-                        <TableCell className="text-sm text-muted-foreground max-w-[220px] truncate" title={creditNoteReasonLabel(note.reason)}>
+                        <TableCell className="text-sm text-muted-foreground max-w-[180px] truncate" title={creditNoteReasonLabel(note.reason)}>
                           {creditNoteReasonLabel(note.reason)}
                           {/* A note whose card refund is a refund made in Stripe
                               (ADR-134), under the reason. The wrapper is 0 wide
@@ -501,9 +464,10 @@ export default function CreditNotesPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <div className="flex items-center gap-1.5">
+                          {/* The badges wrap, so a refund's state never widens the table. */}
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge status={genericStatus(note.status)} />
-                            {isRefund && refundUnconfirmed(note) && (
+                            {isRefund && refundUnconfirmed(note, wallClockNow()) && (
                               <Badge variant="danger" title="The refund's result was never recorded. Retry checks Stripe before creating a new refund.">
                                 not confirmed
                               </Badge>
@@ -513,6 +477,7 @@ export default function CreditNotesPage() {
                                 {note.refund_status === 'succeeded' ? 'refunded' : note.refund_status === 'failed' ? 'refund failed' : 'refund pending'}
                               </Badge>
                             )}
+                            {marked && <Badge variant="info">{marked}</Badge>}
                           </div>
                         </TableCell>
                         <TableCell className="text-right tabular-nums font-mono text-sm">
@@ -523,47 +488,14 @@ export default function CreditNotesPage() {
                             <span className="text-sm text-muted-foreground whitespace-nowrap">
                               {note.issued_at ? formatDate(note.issued_at) : formatDateTime(note.created_at)}
                             </span>
-                            {note.status === 'draft' && (
-                              <div className="flex items-center gap-1 ml-3">
-                                <Button variant="outline" size="sm" onClick={() => setConfirmIssue(note.id)}>
-                                  Issue
-                                </Button>
-                                <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => setConfirmVoid(note.id)}>
-                                  Void
-                                </Button>
-                              </div>
-                            )}
-                            {note.status === 'issued' && (
-                              <div className="flex items-center gap-1 ml-3">
-                                {(note.refund_status === 'failed' || note.refund_status === 'pending' || refundUnconfirmed(note)) && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => retryRefundMutation.mutate(note)}
-                                    disabled={retryRefundMutation.isPending}
-                                    title={note.refund_status === 'failed' ? 'Retry Stripe refund' : 'Process Stripe refund'}
-                                  >
-                                    Retry refund
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={async () => {
-                                    try {
-                                      await downloadCreditNotePDF(note.id, note.credit_note_number)
-                                    } catch (err) {
-                                      showApiError(err, 'Failed to download PDF')
-                                    }
-                                  }}
-                                >
-                                  <Download size={14} className="mr-1.5" /> PDF
-                                </Button>
-                                <Button variant="outline" size="sm" onClick={() => setSendTarget(note)}>
-                                  <Mail size={14} className="mr-1.5" /> Send
-                                </Button>
-                              </div>
-                            )}
+                            <CreditNoteRowMenu
+                              note={note}
+                              onIssue={() => setConfirmIssue(note.id)}
+                              onVoid={() => setConfirmVoid(note.id)}
+                              onSend={() => setSendTarget(note)}
+                              onChanged={() => invalidateMoneySurfaces(queryClient)}
+                              onOpenInvoice={() => navigate(`/invoices/${note.invoice_id}`)}
+                            />
                           </div>
                         </TableCell>
                       </TableRow>
@@ -694,6 +626,71 @@ export default function CreditNotesPage() {
 }
 
 // --- Send Credit Note Email Dialog (ADR-082) ---
+
+// CreditNoteRowMenu is a credit note row's actions in one "⋯" menu, so the
+// table fits the page: Issue and Void on a draft; Retry refund and "Mark as
+// returned another way" while its card refund has not succeeded, Download
+// PDF and Send on an issued note. The row's badges keep a failed refund
+// visible.
+function CreditNoteRowMenu({ note, onIssue, onVoid, onSend, onChanged, onOpenInvoice }: {
+  note: CreditNote
+  onIssue: () => void
+  onVoid: () => void
+  onSend: () => void
+  onChanged: () => void
+  onOpenInvoice: () => void
+}) {
+  const refund = useCardRefundActions(note, { onChanged, onOpenInvoice })
+  if (note.status !== 'draft' && note.status !== 'issued') return null
+  const downloadPDF = async () => {
+    try {
+      await downloadCreditNotePDF(note.id, note.credit_note_number)
+    } catch (err) {
+      showApiError(err, 'Failed to download PDF')
+    }
+  }
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="ml-3 size-10 md:size-8" aria-label={`Actions for ${note.credit_note_number}`} />}>
+          <MoreHorizontal size={16} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          {note.status === 'draft' ? (
+            <>
+              <DropdownMenuItem onClick={onIssue}>Issue</DropdownMenuItem>
+              <DropdownMenuItem onClick={onVoid} className="text-destructive focus:text-destructive">Void</DropdownMenuItem>
+            </>
+          ) : (
+            <>
+              {refund.showRetry && (
+                <DropdownMenuItem onClick={refund.retry} disabled={refund.retrying}>
+                  <RotateCw size={14} className="mr-2" />
+                  Retry refund
+                </DropdownMenuItem>
+              )}
+              {refund.showMark && (
+                <DropdownMenuItem onClick={refund.openMark}>
+                  <HandCoins size={14} className="mr-2" />
+                  Mark as returned another way
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={downloadPDF}>
+                <Download size={14} className="mr-2" />
+                Download PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onSend}>
+                <Mail size={14} className="mr-2" />
+                Send
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {refund.dialog}
+    </>
+  )
+}
 
 function SendCreditNoteDialog({ note, onClose, onSent }: {
   note: CreditNote; onClose: () => void; onSent: () => void
@@ -834,7 +831,7 @@ function ChooseInvoiceDialog({ onClose, onChoose }: {
                 <p className="text-sm text-muted-foreground py-3">
                   {search
                     ? 'No invoice of this customer with that number can take a credit note.'
-                    : 'This customer has no invoice that can take a credit note. Only finalized or paid invoices can, and not while a payment is in progress.'}
+                    : "This customer has no invoice that can take a credit note. Only finalized or paid invoices can, and not while a payment is in progress. A top-up's unused credit is refunded from the top-up's own page."}
                 </p>
               ) : (
                 <ScrollPane as="ul" className="max-h-72 rounded-md border divide-y">

@@ -31,6 +31,17 @@ const REASON_LABELS: Record<string, string> = {
   dispute_won_after_loss: 'Dispute won after loss',
 }
 
+// attentionFilterLabel names the invoice list's attention filter
+// (?attention=), which Home's top-up lines open. Null for a value the list
+// does not know.
+export function attentionFilterLabel(value: string): string | null {
+  switch (value) {
+    case 'dispute_open': return 'Top-up payment disputed'
+    case 'outside_return_unrecorded': return 'Refund or lost dispute not recorded'
+    default: return null
+  }
+}
+
 export function attentionReasonLabel(reason: string, code?: string): string {
   // Two cases share payment_processing: the customer is on the payment
   // page, or a payment on a written-off invoice is being confirmed.

@@ -13,7 +13,7 @@ import { timeAgo, isOlderThan, type EffectiveNow } from '@/lib/effectiveNow'
 import { Callout } from '@/components/Callout'
 import { toneForSeverity } from '@/lib/calloutTone'
 import { attentionReasonLabel, supportCodeLine } from '@/lib/attentionLabels'
-import { genericActions, messageLines, stripePaymentUrl } from '@/lib/invoiceNotice'
+import { dueByShown, genericActions, messageLines, stripePaymentUrl } from '@/lib/invoiceNotice'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { invoiceDueCents, openForPayment } from '@/lib/invoiceTerminal'
@@ -55,11 +55,11 @@ export function InvoiceAttention({
   // The invoice's now, from useNowResolver()(invoice), for "since X ago".
   // While it is not known (undefined), "since" is not drawn.
   now: EffectiveNow | undefined
-  // Buttons the page draws after the server's own, for facts the notice
-  // carries that its actions do not cover: the refunds made in Stripe that
-  // Hardcount flagged (ADR-134), which come with no server action and can
-  // ride on another reason's notice (a payment anomaly). Rendered only when
-  // the page passes something.
+  // Buttons the page draws after the server's own generic ones: the record
+  // actions the notice names (record_stripe_refund, record_dispute_loss),
+  // and the refunds made in Stripe that Hardcount flagged (ADR-134), which
+  // can ride on another reason's notice (a payment anomaly). Rendered only
+  // when the page passes something.
   extraActions?: ReactNode
   className?: string
 }) {
@@ -154,7 +154,7 @@ export function InvoiceAttention({
           Next automatic retry: <span className="text-foreground">{formatDateTime(att.next_attempt_at)}</span>
         </p>
       )}
-      {att.due_by && (
+      {dueByShown(att) && att.due_by && (
         // Date-only on purpose. due_at is computed as
         // finalize_at + net_payment_term_days; that arithmetic
         // carries finalize-time hour precision (e.g. "8:16 PM

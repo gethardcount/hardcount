@@ -11,8 +11,10 @@ import { showOutcome } from '@/lib/outcomeToast'
 import { applyApiError, showApiError } from '@/lib/formErrors'
 import { stripePaymentUrl } from '@/lib/invoiceNotice'
 import {
+  dismissConsequences,
   dismissNoteError,
   flaggedStripeRefunds,
+  primaryRefundId,
   recordConsequences,
   recordStripeRefundRequest,
   stripeRefundChoices,
@@ -56,11 +58,15 @@ interface RefundInvoice {
 // button row: Record as credit note, Attach to <note> (when a credit note's
 // own refund failed and this refund may replace it), and Dismiss. Each opens
 // a confirmation first. One refund gets plain buttons; several get one row
-// each, naming the refund. lib/stripeRefunds decides which are offered.
-export function StripeRefundActions({ invoice, refunds, creditNotes, primary, onChanged }: {
+// each, naming the refund, and the refund the notice names leads.
+// lib/stripeRefunds decides which are offered.
+export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActions, primary, onChanged }: {
   invoice: RefundInvoice
   refunds: InvoiceStripeRefund[] | undefined
   creditNotes: CreditNote[]
+  // The notice's own actions: record_stripe_refund names the refund whose
+  // button leads.
+  noticeActions: readonly { code: string; target_id?: string }[]
   // Whether the first button is the notice's main one. False when the
   // notice already has the server's own button first.
   primary: boolean
@@ -88,12 +94,13 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
 
   if (flagged.length === 0) return null
   const several = flagged.length > 1
+  const leadId = primaryRefundId(flagged, noticeActions)
   const amount = (r: InvoiceStripeRefund) => formatCents(r.amount_cents, r.currency)
   const day = (r: InvoiceStripeRefund) => formatInvoiceDate(r.refund_created_at, invoice.billing_timezone)
 
   return (
     <>
-      {flagged.map((r, i) => {
+      {flagged.map(r => {
         const choices = stripeRefundChoices(r, invoice, creditNotes)
         const buttons = [
           ...choices.attachTo.map(note => ({
@@ -121,7 +128,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
               </span>
             )}
             {buttons.map((b, j) => (
-              <Button key={b.key} size="sm" variant={primary && i === 0 && j === 0 ? 'default' : 'outline'} onClick={b.onClick}>
+              <Button key={b.key} size="sm" variant={primary && r.stripe_refund_id === leadId && j === 0 ? 'default' : 'outline'} onClick={b.onClick}>
                 {b.label}
               </Button>
             ))}
@@ -188,6 +195,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
       {dismissTarget && (
         <DismissStripeRefundDialog
           invoiceId={invoice.id}
+          billingReason={invoice.billing_reason}
           refund={dismissTarget}
           amountLabel={amount(dismissTarget)}
           dayLabel={day(dismissTarget)}
@@ -206,8 +214,9 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, primary, on
 // DismissStripeRefundDialog asks how the operator handled the refund; the
 // note is required (the server keeps it on the refund and in the audit log).
 // Mounted only while open, so each opening starts empty.
-function DismissStripeRefundDialog({ invoiceId, refund, amountLabel, dayLabel, onClose, onDismissed }: {
+function DismissStripeRefundDialog({ invoiceId, billingReason, refund, amountLabel, dayLabel, onClose, onDismissed }: {
   invoiceId: string
+  billingReason?: string
   refund: InvoiceStripeRefund
   amountLabel: string
   dayLabel: string
@@ -241,6 +250,7 @@ function DismissStripeRefundDialog({ invoiceId, refund, amountLabel, dayLabel, o
             No credit note is made, so this invoice and its PDF still won&apos;t show the refund.
           </DialogDescription>
         </DialogHeader>
+        {dismissConsequences(billingReason).map(line => <p key={line} className="text-sm text-muted-foreground">{line}</p>)}
         <form onSubmit={onSubmit} noValidate className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="dismiss-refund-note">How you handled it</Label>

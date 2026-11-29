@@ -27,3 +27,9 @@ test('each credit note row names its currency', () => {
   assert.equal(at('Customer'), 'Acme')
   assert.equal(at('Invoice'), 'INV-0001')
 })
+
+// One phrase for money paid back outside Stripe.
+test('the export names money returned another way', () => {
+  const row = creditNoteCsvRow({ ...note, out_of_band_amount_cents: 1400 }, 'Acme', 'INV-0001')
+  assert.equal(row[CREDIT_NOTE_CSV_HEADERS.indexOf('Returned another way')], '14.00')
+})
