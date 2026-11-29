@@ -19,7 +19,7 @@ export type CreateApiKeyBody = {
      * @maxLength 100
      */
   name: string;
-  /** `secret` for full access, or `ingest` for a key that can only send usage events. */
+  /** `secret` for full access, or `ingest` for a key that can only send usage events and read a customer's live credit balance. */
   key_type?: CreateApiKeyBodyKeyType;
   /** Optional. Must be in the future. Omit for a key that does not expire. */
   expires_at?: string;

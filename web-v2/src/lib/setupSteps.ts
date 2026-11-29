@@ -49,7 +49,7 @@ export function setupSteps(f: SetupFacts): SetupStep[] {
     {
       key: 'key',
       label: 'Make a key for your gateway',
-      desc: 'A usage-only key can only send usage. Put it in LiteLLM or your own gateway.',
+      desc: 'A usage-only key can only send usage and read live credit balances. Put it in LiteLLM or your own gateway.',
       optional: false,
       actions: [{ label: 'Make a key', to: '/api-keys' }],
       done: f.gatewayKey,

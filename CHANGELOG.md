@@ -60,6 +60,7 @@ original text.
 
 ### Changed
 
+- **A usage-only key can read a customer's live credit balance,** `GET /v1/credits/balance/{customer_id}/live`, so a gateway reports usage and stops serving a customer whose credit is used up with one key. It still cannot read customers, the settled balance, grants or the ledger ([Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)).
 - **An `Idempotency-Key` over 255 characters is refused with `422` `validation_error`** (`param: Idempotency-Key`) before the request runs, as an event's `idempotency_key` over 255 characters is. A key over about 2.7 KB used to answer `503` on every retry ([Idempotency](docs/api/idempotency.md)).
 - **A saved payment method that isn't a card is stored with its Stripe type, and Hardcount never charges it.** `GET /v1/customers/{id}/payment-methods` and the `payment_method.*` events add `chargeable`, true for a card. A method that isn't chargeable never becomes the default, and **Set as default** refuses it with `409`. The customer page says when no saved method can be charged.
 - **Checkout pages Hardcount opens no longer offer Link.** The hosted invoice's payment page, the setup link and the add-a-card link take cards only, the one method Hardcount charges.

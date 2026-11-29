@@ -1,7 +1,8 @@
 package api
 
 // Tests of the ingest key (ADR-133): the end-to-end walk of a key that sends
-// usage and nothing else, and the router walk that checks which routes refuse it.
+// usage and reads the live balance, and the router walk that checks which
+// routes refuse it.
 
 import (
 	"context"
@@ -22,17 +23,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestE2E_IngestKey_SendsUsageAndNothingElse walks an ingest key (ADR-133)
-// over the real router and database, the way a LiteLLM proxy uses one. The
-// owner creates it from the dashboard session; it sends usage through all
-// three ingest routes and the events land; minting a secret key, the example
-// of a call it may not make, gets the ordinary missing-permission 403 and
-// makes no key (TestIngestKey_RefusedOnEveryRouteButUsage checks every
-// route).
+// TestE2E_IngestKey_SendsUsageAndReadsTheLiveBalance walks an ingest key
+// (ADR-133) over the real router and database, the way a gateway uses one.
+// The owner creates it from the dashboard session; it sends usage through all
+// three ingest routes and the events land, and it reads the customer's live
+// credit balance. The settled balance and the grants list, and minting a
+// secret key, the example of a call it may not make, get the ordinary
+// missing-permission 403, and no key is made
+// (TestIngestKey_RefusedOnEveryRouteButUsage checks every route).
 //
 // Mutation: give the ingest key apikey:write, or gate the LiteLLM callback
-// on usage:write, and this fails.
-func TestE2E_IngestKey_SendsUsageAndNothingElse(t *testing.T) {
+// on usage:write, or the live balance on customer:write, and this fails.
+func TestE2E_IngestKey_SendsUsageAndReadsTheLiveBalance(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "ingest-key-flow-bootstrap")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
@@ -87,6 +89,19 @@ func TestE2E_IngestKey_SendsUsageAndNothingElse(t *testing.T) {
 		t.Errorf("the owner sees %d usage events, want 5 (1 single, 2 batch, 2 from LiteLLM): %s", got, events.raw)
 	}
 
+	// The live balance, which a gateway reads to stop serving a customer
+	// whose credit is used up; the settled balance and the grants list stay
+	// a secret key's.
+	live := as("GET", "/v1/credits/balance/"+customerID+"/live", nil).want(t, 200, "live balance with the ingest key")
+	if flowStr(live.body, "customer_id") != customerID {
+		t.Errorf("live balance %s, want the customer's", live.raw)
+	}
+	for _, path := range []string{"/v1/credits/balance/" + customerID, "/v1/credits/grants/" + customerID} {
+		if r := as("GET", path, nil); r.status != 403 || r.errCode() != "forbidden" {
+			t.Errorf("GET %s with the ingest key: %d %s, want 403 forbidden", path, r.status, r.raw)
+		}
+	}
+
 	// A call it may not make, minting a secret key: the ordinary
 	// missing-permission 403, and no key is made.
 	refused := as("POST", "/v1/api-keys", map[string]any{"name": "escalation", "key_type": "secret"})
@@ -104,17 +119,22 @@ func TestE2E_IngestKey_SendsUsageAndNothingElse(t *testing.T) {
 
 // ingestKeyRoutes names routes and whether an ingest key reaches them
 // (ADR-133). It reaches only sending usage, single and batch, the LiteLLM
-// callback, and whoami, which any credential may call to see which account
-// and mode it belongs to. Every route the router serves with API-key auth
+// callback, a customer's live credit balance (amendment 2026-11-30), and
+// whoami, which any credential may call to see which account and mode it
+// belongs to. Every route the router serves with API-key auth
 // and that is not listed here must refuse it; the false entries are the
 // ones a reader looks for first (refunds, void, key creation, the other
 // usage routes), listed so a renamed route fails here instead of going
 // unchecked.
 var ingestKeyRoutes = map[string]bool{
-	"POST /v1/usage-events":               true,
-	"POST /v1/usage-events/batch":         true,
-	"POST /v1/integrations/litellm/spend": true,
-	"GET /v1/whoami":                      true,
+	"POST /v1/usage-events":                      true,
+	"POST /v1/usage-events/batch":                true,
+	"POST /v1/integrations/litellm/spend":        true,
+	"GET /v1/whoami":                             true,
+	"GET /v1/credits/balance/{customer_id}/live": true,
+
+	"GET /v1/credits/balance/{customer_id}": false,
+	"GET /v1/credits/grants/{customer_id}":  false,
 
 	"GET /v1/usage-events":               false,
 	"GET /v1/usage-events/aggregate":     false,

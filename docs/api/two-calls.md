@@ -27,8 +27,8 @@ that prices the `tokens` meter. Steps 1 to 4 of
 [Send usage and get your first invoice](../first-invoice.md) make all of
 them: customer `acme-1`, priced per model and token type.
 
-Both calls need a secret key. A usage-only key can send the event but cannot
-read the balance.
+A usage-only key can make both calls. Looking up the customer's ID, below,
+needs a secret key: a usage-only key cannot read customers.
 
 Set four variables. Put your own test key in place of `hc_secret_test_…`.
 `CUSTOMER_REF` is your own ID for the customer. The balance route takes

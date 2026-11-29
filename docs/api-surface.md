@@ -14,8 +14,8 @@ Every call needs three things:
   [quick start](quick-start.md) it is `http://localhost:8080`. All routes
   start with `/v1/`.
 - **An API key** in the header `Authorization: Bearer <key>`. Use a secret
-  key from your server. A gateway that only sends usage, such as LiteLLM,
-  gets a usage-only key. See [Key types](api/authentication.md#key-types).
+  key from your server. A gateway that sends usage, such as LiteLLM, gets a
+  usage-only key, which can also read a customer's live credit balance. See [Key types](api/authentication.md#key-types).
 - **`Content-Type: application/json`** on calls that send a body.
 
 Send an `Idempotency-Key` header on every `POST`, `PUT` and `PATCH` you may
