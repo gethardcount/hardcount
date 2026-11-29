@@ -455,15 +455,17 @@ func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 
 // hostedInvoiceURL returns the shareable hosted-invoice URL for the
 // given public_token, or "" if either the token or the base URL is
-// missing, or the base URL does not parse (logged). Empty string means
-// "no CTA button" at the render layer.
+// missing. Empty string means "no CTA button" at the render layer.
 func (s *Sender) hostedInvoiceURL(publicToken string) string {
 	if publicToken == "" || s.hostedInvoiceBaseURL == "" {
 		return ""
 	}
 	link, err := weblink.Build(s.hostedInvoiceBaseURL, nil, "invoice", publicToken)
 	if err != nil {
-		slog.Error("HOSTED_INVOICE_BASE_URL is not a URL, so the email has no link to the hosted invoice page", "error", err)
+		// Start-up refuses a set HOSTED_INVOICE_BASE_URL that is not a URL,
+		// so only a process that skipped that check gets here. The email
+		// goes without the link, as with no address.
+		slog.Error("hosted invoice link not built", "error", err)
 		return ""
 	}
 	return link

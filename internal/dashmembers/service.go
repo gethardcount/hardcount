@@ -212,7 +212,7 @@ func (s *Service) Invite(ctx context.Context, tenantID, inviterUserID, email str
 	tenantName := s.tenantName(ctx, tenantID)
 	acceptURL, err := weblink.Build(s.dashboardBaseURL, url.Values{"token": {rawToken}}, "accept-invite")
 	if err != nil {
-		return Invitation{}, fmt.Errorf("DASHBOARD_BASE_URL is not a URL: %w", err)
+		return Invitation{}, fmt.Errorf("build accept link: %w", err)
 	}
 	now := s.clock.Now(ctx)
 	// A pending invitation with no email is a dead end for the invitee and

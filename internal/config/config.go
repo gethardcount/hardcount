@@ -202,8 +202,8 @@ func (c Config) validateFatal() error {
 		return fmt.Errorf("TRUST_PROXY is required in production — behind a load balancer or ingress every request's client address is the balancer's, so the per-IP limits on the public pay pages (60/min) and on /v1/auth (100/min) become ONE bucket shared by every customer and operator of the install; set TRUST_PROXY to the balancer/ingress CIDR(s), or TRUST_PROXY=none if replicas accept client connections directly (docs/ops/high-availability.md)")
 	}
 
-	// A set TRUST_PROXY, CORS_ALLOWED_ORIGINS or HARDCOUNT_ENCRYPTION_KEY
-	// must mean what it says, in every environment.
+	// A set TRUST_PROXY, CORS_ALLOWED_ORIGINS, HARDCOUNT_ENCRYPTION_KEY or
+	// public address must mean what it says, in every environment.
 	if err := c.Server.Check(); err != nil {
 		return err
 	}
@@ -240,7 +240,9 @@ func (c Config) validateFatal() error {
 
 // publicAddressSettings are the settings that hold Hardcount's own public
 // addresses: the dashboard, the customer pages and the API. internal/api
-// and internal/email read them; Validate only checks their scheme.
+// and internal/email read them. Server.Check refuses a set one that is not a
+// full http or https URL, and Validate warns on http:// in staging and
+// production.
 var publicAddressSettings = []string{
 	"DASHBOARD_BASE_URL",
 	"CUSTOMER_PORTAL_URL",

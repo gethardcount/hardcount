@@ -575,8 +575,7 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 
 	successURL, cancelURL, err := h.checkoutReturnURLs(inv.PublicToken)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "hostedinvoice: HOSTED_INVOICE_BASE_URL is not a URL", "error", err)
-		respond.InternalError(w, r)
+		respond.FromError(w, r, err, "invoice")
 		return
 	}
 	// The hosted-invoice token IS a customer credential — stamp the
@@ -665,7 +664,8 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 // but the flag lets the SPA render the thank-you view immediately instead
 // of waiting a beat for the status to refresh.
 // The caller has already checked onlinePaymentReady, which refuses an empty
-// baseURL. The error is a baseURL that does not parse.
+// baseURL. The error is a baseURL that does not parse, which start-up
+// refuses for HOSTED_INVOICE_BASE_URL.
 func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string, err error) {
 	if successURL, err = weblink.Build(h.baseURL, url.Values{"paid": {"1"}}, "invoice", token); err != nil {
 		return "", "", err

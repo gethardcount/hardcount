@@ -1125,7 +1125,7 @@ func (a *noPaymentMethodNotifierAdapter) NotifyNoPaymentMethod(ctx context.Conte
 	}
 	updateURL, err := weblink.Build(a.paymentUpdateURL, url.Values{"token": {rawToken}})
 	if err != nil {
-		return "", fmt.Errorf("PAYMENT_UPDATE_URL is not a URL: %w", err)
+		return "", fmt.Errorf("build payment update link: %w", err)
 	}
 	if err := a.email.SendPaymentSetupRequest(ctx, tenantID, to, name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, updateURL, inv.Status == domain.InvoiceUncollectible, trigger); err != nil {
 		return "", err
