@@ -124,18 +124,6 @@ func (m *memStore) AdjustAtomicAudited(ctx context.Context, tenantID, customerID
 }
 
 func (m *memStore) AppendEntry(ctx context.Context, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, error) {
-	// Emulate the proration dedup partial unique index. Without this, tests
-	// exercising retry-after-partial-failure paths silently double-insert
-	// rows the real DB would have rejected.
-	if entry.SourceSubscriptionID != "" && entry.SourcePlanChangedAt != nil {
-		for _, e := range m.entries {
-			if e.TenantID == tenantID && e.SourceSubscriptionID == entry.SourceSubscriptionID &&
-				e.SourcePlanChangedAt != nil && e.SourcePlanChangedAt.Equal(*entry.SourcePlanChangedAt) {
-				return domain.CreditLedgerEntry{}, errs.ErrAlreadyExists
-			}
-		}
-	}
-
 	// Emulate idx_credit_ledger_credit_note_dedup (migration 0093):
 	// one grant per (tenant, source_credit_note_id).
 	if entry.SourceCreditNoteID != "" {

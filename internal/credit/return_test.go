@@ -300,7 +300,7 @@ func TestReturns_UseTheBoundInstant(t *testing.T) {
 }
 
 // The credit-note grant is a return for the note, carrying whether the
-// invoice was paid, after GrantTx's own checks.
+// invoice was paid, after its own checks.
 func TestGrantForCreditNoteTx_IsAReturnForTheNote(t *testing.T) {
 	ctx := context.Background()
 	valid := CreditNoteReturnInput{CustomerID: "cus_1", Currency: "usd", AmountCents: 500, Description: " Credit note CN-1 ", InvoiceID: "inv_1", InvoicePaid: true, InvoiceTotalCents: 10000}

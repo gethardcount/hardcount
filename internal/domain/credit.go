@@ -50,18 +50,6 @@ type CreditLedgerEntry struct {
 	// (restored_blocks).
 	ConsumedCents int64 `json:"consumed_cents,omitempty"`
 
-	// SourceSubscriptionID, SourceSubscriptionItemID, SourcePlanChangedAt and
-	// SourceChangeType, when all are set, mark this entry as a proration
-	// credit from an item change (a downgrade plan change, a quantity
-	// decrease or an item removal). With TenantID they form the natural key
-	// that deduplicates retries of a proration grant. The item id and
-	// change_type tell apart simultaneous changes of different kinds that
-	// share a wall-clock timestamp.
-	SourceSubscriptionID     string         `json:"source_subscription_id,omitempty"`
-	SourceSubscriptionItemID string         `json:"source_subscription_item_id,omitempty"`
-	SourcePlanChangedAt      *time.Time     `json:"source_plan_changed_at,omitempty"`
-	SourceChangeType         ItemChangeType `json:"source_change_type,omitempty"`
-
 	// SourceCreditNoteID deduplicates the grants that credit-note Issue()
 	// creates. The credit-note refund-routing path sets it on every grant it
 	// appends. The partial unique index idx_credit_ledger_credit_note_dedup
@@ -83,10 +71,10 @@ type CreditLedgerEntry struct {
 	// purchased prepaid commit, funded by a real invoice. 'promotional' is
 	// credit explicitly marked free (marketing credit), and it drains before
 	// every paid-class block (zero cost basis first). Empty or NULL is a
-	// legacy or unclassified grant (proration credits, credit-note grants,
-	// goodwill). Those are liabilities that came from money, so they drain in
-	// the paid class with commits. Only drain order and reporting read this
-	// tag. Balance math ignores the kind.
+	// legacy or unclassified grant (credit-note grants, goodwill). Those are
+	// liabilities that came from money, so they drain in the paid class with
+	// commits. Only drain order and reporting read this tag. Balance math
+	// ignores the kind.
 	GrantKind GrantKind `json:"grant_kind,omitempty"`
 
 	// SourceInvoiceID links a commit grant to the invoice that funds it

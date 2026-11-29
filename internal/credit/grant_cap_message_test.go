@@ -24,10 +24,6 @@ func TestGrantCap_MessageNamesTheCapInTheFieldsUnit(t *testing.T) {
 			_, err := svc.Grant(ctx, "tnt_1", GrantInput{CustomerID: "cus_1", Currency: "USD", AmountCents: over, Description: "x"})
 			return err
 		},
-		"GrantTx": func() error {
-			_, err := svc.GrantTx(ctx, nil, "tnt_1", GrantInput{CustomerID: "cus_1", Currency: "USD", AmountCents: over, Description: "x"})
-			return err
-		},
 		"GrantForCreditNoteTx": func() error {
 			_, err := svc.GrantForCreditNoteTx(ctx, nil, "tnt_1", "cn_1", CreditNoteReturnInput{CustomerID: "cus_1", Currency: "USD", AmountCents: over, Description: "x", InvoiceID: "inv_1"})
 			return err

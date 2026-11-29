@@ -397,6 +397,29 @@ that keeps running fails on every invoice it reads or makes, which name the
 three dropped columns, and on every upcoming-invoice preview, which reads the
 dropped log.
 
+### Migration 00255: credit no longer names an item change
+
+The release with migration `00255_remove_ledger_item_change_source` removes
+`source_subscription_id`, `source_subscription_item_id`,
+`source_plan_changed_at` and `source_change_type` from credit ledger entries
+in the API. A proration credit that an earlier release granted for an item
+change keeps its amount and its description, and no longer names the
+subscription, the item or the change. To keep that record, save the output of
+this query before you upgrade, in the database shell
+(`docker compose exec postgres psql -U hardcount -d hardcount` on one VM):
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT id, tenant_id, livemode, customer_id, currency, amount_cents, description, created_at,
+       source_subscription_id, source_subscription_item_id, source_plan_changed_at, source_change_type
+FROM customer_credit_ledger
+WHERE source_subscription_id IS NOT NULL OR source_subscription_item_id IS NOT NULL
+   OR source_plan_changed_at IS NOT NULL OR source_change_type IS NOT NULL
+ORDER BY created_at;
+```
+
+**You see:** one row for each such credit, or `(0 rows)`.
+
 ### Coming from Velox
 
 Hardcount was called Velox before v0.9.0. v0.9.0 installs fresh only: it

@@ -551,7 +551,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 	// database.
 	for _, f := range foreign {
 		t.Run("fixed: credit grant refuses engine-only ids/"+f.name, func(t *testing.T) {
-			ids := []string{f.refs.sub, f.refs.item, f.refs.draftInv, f.refs.creditNote}
+			ids := []string{f.refs.draftInv, f.refs.creditNote}
 			mentions := func() (n int) {
 				for _, l := range strings.Split(snapshot(ids), "\n") {
 					var table string
@@ -566,8 +566,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			code, out := call("POST", "/v1/credits/grant", aLive, map[string]any{
 				"customer_id": own.cus, "currency": "USD", "amount_cents": 100, "description": "scope check",
 				"invoice_id": f.refs.draftInv, "source_credit_note_id": f.refs.creditNote,
-				"source_subscription_id": f.refs.sub, "source_subscription_item_id": f.refs.item,
-				"source_plan_changed_at": "2026-03-01T00:00:00Z", "source_change_type": "plan",
 			})
 			if code != 422 {
 				t.Fatalf("status = %d, want 422; body: %v", code, out)
