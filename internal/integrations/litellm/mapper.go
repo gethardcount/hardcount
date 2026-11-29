@@ -447,7 +447,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		return Mapping{}, ErrMissingUser
 	}
 	// The customer lookup fails on a NUL character on every resend.
-	if err := usage.CheckText("user", user); err != nil {
+	if err := usage.CheckNoNUL("user", user); err != nil {
 		return Mapping{}, err
 	}
 	// Every event key is built from the call id. Without one, every id-less

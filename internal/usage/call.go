@@ -224,7 +224,7 @@ func (s *Service) HoldCall(ctx context.Context, tenantID string, in HoldCallInpu
 		}
 		out := make([]domain.HeldUsageEvent, 0, len(evs))
 		for _, e := range evs {
-			ev, err := heldEvent(HoldInput{
+			ev, err := heldEvent(ctx, HoldInput{
 				Source:             in.Source,
 				ExternalCustomerID: in.ExternalCustomerID,
 				EventName:          in.EventName,

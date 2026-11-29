@@ -52,7 +52,26 @@ func TestIngest_NULInATextFieldIsAVerdict(t *testing.T) {
 				if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), named) {
 					t.Errorf("%d %s, want 422 naming %s", rec.Code, rec.Body.String(), c.field)
 				}
+				if n := storedEvents(t, db, tenantID); n != 0 {
+					t.Errorf("%d events stored, want 0", n)
+				}
 			})
 		}
 	}
+}
+
+// storedEvents counts the tenant's usage events, outside row-level security.
+func storedEvents(t *testing.T, db *postgres.DB, tenantID string) int {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM usage_events WHERE tenant_id = $1`, tenantID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

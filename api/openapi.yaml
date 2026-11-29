@@ -16644,8 +16644,9 @@ paths:
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of
             the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Nothing was
-            recorded; retry after `Retry-After` (1 second).
+            aggregation, or the write could not be answered. Retry with the
+            same key after `Retry-After` (1 second): the event is recorded
+            once.
           content:
             application/json:
               schema:
@@ -17165,8 +17166,9 @@ paths:
           description: |
             `ingest_unavailable`: the customer or meter lookup, the read of
             the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Nothing was
-            recorded; retry after `Retry-After` (1 second).
+            aggregation, or the write could not be answered. Retry with the
+            same key after `Retry-After` (1 second): the event is recorded
+            once.
           content:
             application/json:
               schema:
@@ -25247,8 +25249,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: the usage store could not be reached.
-            Retry the whole batch; events already recorded come back as
-            `deduplicated`.
+            Retry the whole batch after `Retry-After` (1 second); events
+            already recorded come back as `deduplicated`.
           content:
             application/json:
               schema:

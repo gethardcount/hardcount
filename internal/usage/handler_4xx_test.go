@@ -16,10 +16,12 @@ import (
 // branches most likely to regress silently since the happy-path e2e
 // never exercises them.
 
+// usageReq posts body to fn as a secret key, the caller that may send any
+// event, a correction included.
 func usageReq(t *testing.T, fn func(http.ResponseWriter, *http.Request), body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString(body))
-	req = req.WithContext(auth.WithTenantID(req.Context(), "tnt_test"))
+	req = req.WithContext(auth.WithCaller(req.Context(), auth.Caller{TenantID: "tnt_test", KeyID: "key_test", KeyType: auth.KeyTypeSecret}))
 	rr := httptest.NewRecorder()
 	fn(rr, req)
 	return rr

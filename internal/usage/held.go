@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
@@ -67,18 +66,13 @@ func init() {
 }
 
 // heldEvent checks one row to hold and builds it, at now, the call's time.
-// A row the checks refuse could never be released, so it is refused now.
-func heldEvent(in HoldInput, now time.Time) (domain.HeldUsageEvent, error) {
+// A row the checks refuse could never be released, so it is refused now. It
+// passes checkEvent, as an event written at once does.
+func heldEvent(ctx context.Context, in HoldInput, now time.Time) (domain.HeldUsageEvent, error) {
 	if strings.TrimSpace(in.IdempotencyKey) == "" {
 		// A row without a key cannot be released safely: a resend would
 		// bill it twice.
 		return domain.HeldUsageEvent{}, errs.Invalid("idempotency_key", missingKeyMessage)
-	}
-	if utf8.RuneCountInString(in.IdempotencyKey) > domain.MaxIdempotencyKeyLen {
-		return domain.HeldUsageEvent{}, errs.Invalid("idempotency_key", longKeyMessage)
-	}
-	if err := CheckText("idempotency_key", in.IdempotencyKey); err != nil {
-		return domain.HeldUsageEvent{}, err
 	}
 	if strings.TrimSpace(in.ExternalCustomerID) == "" {
 		return domain.HeldUsageEvent{}, errs.Required("external_customer_id")
@@ -91,11 +85,8 @@ func heldEvent(in HoldInput, now time.Time) (domain.HeldUsageEvent, error) {
 	default:
 		return domain.HeldUsageEvent{}, errs.Invalid("reason", "unknown hold reason")
 	}
-	if err := validateDimensions(in.Dimensions); err != nil {
-		return domain.HeldUsageEvent{}, err
-	}
-	// The same limits as an event, so a held row can always be released.
-	quantity, err := checkQuantity(in.Quantity)
+	// The same checks as an event, so a held row can always be released.
+	quantity, err := checkEvent(ctx, in.IdempotencyKey, in.Dimensions, in.Quantity)
 	if err != nil {
 		return domain.HeldUsageEvent{}, err
 	}
@@ -103,6 +94,9 @@ func heldEvent(in HoldInput, now time.Time) (domain.HeldUsageEvent, error) {
 	if in.EventAt != nil {
 		if in.EventAt.After(now.Add(usageFutureSkew)) {
 			return domain.HeldUsageEvent{}, errs.Invalid("timestamp", "must not be in the future")
+		}
+		if in.EventAt.Year() < 1 {
+			return domain.HeldUsageEvent{}, errs.Invalid("timestamp", "must not be before the year 1")
 		}
 		at = in.EventAt.UTC()
 	}
