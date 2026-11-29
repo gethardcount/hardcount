@@ -95,7 +95,7 @@ func NewHandler(users *Service, cookie session.CookieConfig, emailSender EmailSe
 		users:            users,
 		cookie:           cookie,
 		email:            emailSender,
-		dashboardBaseURL: strings.TrimRight(strings.TrimSpace(dashboardBaseURL), "/"),
+		dashboardBaseURL: strings.TrimSpace(dashboardBaseURL),
 		smtpConfigured:   smtpConfigured,
 	}
 }
@@ -388,7 +388,7 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 			// set DASHBOARD_BASE_URL to enable password-reset emails.
 			slog.Error("password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
 		case err != nil:
-			slog.Error("password reset email send failed", "err", err)
+			slog.Error("password reset link not built", "tenant_id", tenantID, "error", err)
 		default:
 			// This handler runs pre-auth (the /v1/auth group has no session
 			// middleware), so ctx carries no livemode. The reset email is

@@ -3,12 +3,16 @@ package customer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/audit"
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -378,6 +382,40 @@ func TestCustomerService_RotateCostDashboardToken(t *testing.T) {
 			t.Fatal("expected error for missing customer")
 		}
 	})
+}
+
+// TestRotateCostDashboardToken_PublicURL: the rotated token's public_url is
+// the cost dashboard under HARDCOUNT_API_BASE_URL. A trailing / on the
+// address changes nothing, and a query on it stays a query.
+func TestRotateCostDashboardToken_PublicURL(t *testing.T) {
+	svc := NewService(newMemoryStore())
+	ctx := auth.WithTenantID(context.Background(), "tenant1")
+	cust, err := svc.Create(ctx, "tenant1", CreateInput{ExternalID: "cus_link", DisplayName: "Link Tester"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, c := range []struct{ base, prefix, suffix string }{
+		{"https://api.example.test/", "https://api.example.test/v1/public/cost-dashboard/", ""},
+		{"https://api.example.test/hc?region=eu", "https://api.example.test/hc/v1/public/cost-dashboard/", "?region=eu"},
+	} {
+		h := NewHandler(svc)
+		h.SetAPIBaseURL(c.base)
+		rr := httptest.NewRecorder()
+		h.Routes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/"+cust.ID+"/rotate-cost-dashboard-token", nil).WithContext(ctx))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("base %q: got %d: %s", c.base, rr.Code, rr.Body.String())
+		}
+		var body struct {
+			Token     string `json:"token"`
+			PublicURL string `json:"public_url"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("base %q: decode: %v", c.base, err)
+		}
+		if want := c.prefix + body.Token + c.suffix; body.PublicURL != want {
+			t.Errorf("base %q: public_url = %q, want %q", c.base, body.PublicURL, want)
+		}
+	}
 }
 
 func TestCustomerService_BillingProfile(t *testing.T) {

@@ -468,7 +468,7 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 				FROM usage_events
 				WHERE tenant_id = $1 AND customer_id = $2
 				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id = ANY($5)
+				  AND meter_id = ANY($5::text[])
 				ORDER BY meter_id, timestamp DESC, id DESC`
 		} else {
 			aggFunc := "SUM"
@@ -482,7 +482,7 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 				FROM usage_events
 				WHERE tenant_id = $1 AND customer_id = $2
 				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id = ANY($5)
+				  AND meter_id = ANY($5::text[])
 				GROUP BY meter_id`, aggFunc)
 		}
 
@@ -547,7 +547,7 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		  AND customer_id = $2
 		  AND timestamp >= $3
 		  AND timestamp < $4
-		  AND meter_id = ANY($5)
+		  AND meter_id = ANY($5::text[])
 		GROUP BY 1, 2
 	`, tenantID, customerID, from, to, meterIDs)
 	if err != nil {
@@ -584,7 +584,7 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 		FROM usage_events
 		WHERE tenant_id = $1 AND customer_id = $2
 			AND timestamp >= $3 AND timestamp < $4
-			AND meter_id = ANY($5)
+			AND meter_id = ANY($5::text[])
 		GROUP BY meter_id
 	`, tenantID, customerID, from, to, meterIDs)
 	if err != nil {

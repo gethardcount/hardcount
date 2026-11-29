@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/platform/migrate"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/user"
 )
@@ -31,6 +32,10 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("load config: %v", err)
+	}
+	signIn, err := signInURL(cfg.Server.DashboardBaseURL)
+	if err != nil {
+		fatal("sign-in address: %v", err)
 	}
 
 	// Run the migrations first. migrate.Up manages its own short-lived pool.
@@ -93,7 +98,7 @@ func main() {
 	})
 	if err != nil {
 		if errors.Is(err, tenant.ErrOwnerEmailExists) {
-			printEmailExistsGuidance(bootstrapEmail, cfg.Server.DashboardBaseURL)
+			printEmailExistsGuidance(bootstrapEmail, signIn)
 		}
 		fatal("bootstrap: %v", err)
 	}
@@ -105,7 +110,7 @@ func main() {
 	fmt.Printf("  Tenant:     %s\n", result.Tenant.Name)
 	fmt.Printf("  Tenant ID:  %s\n", result.Tenant.ID)
 	fmt.Println()
-	fmt.Printf("  Dashboard sign-in (%s):\n", signInURL(cfg.Server.DashboardBaseURL))
+	fmt.Printf("  Dashboard sign-in (%s):\n", signIn)
 	fmt.Printf("  Email:    %s\n", result.OwnerUser.Email)
 	if result.PasswordGenerated {
 		fmt.Printf("  Password: %s   (generated — save this; not retrievable)\n", result.OwnerPassword)
@@ -146,14 +151,14 @@ func suggestFreeEmail(taken string) string {
 // printEmailExistsGuidance prints the ways to re-run the CLI after an
 // owner-email conflict. This is the one bootstrap failure a developer hits
 // routinely: re-running `make bootstrap` with the default email.
-func printEmailExistsGuidance(email, dashboardBaseURL string) {
+func printEmailExistsGuidance(email, signIn string) {
 	if email == "" {
 		email = "admin@hardcount.local"
 	}
 	fmt.Fprintf(os.Stderr, "ERROR: an account already exists for %s.\n\n", email)
 	fmt.Fprintln(os.Stderr, "Hardcount is already bootstrapped for this email. Pick one:")
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintf(os.Stderr, "  1. Sign in with the existing credentials at %s\n", signInURL(dashboardBaseURL))
+	fmt.Fprintf(os.Stderr, "  1. Sign in with the existing credentials at %s\n", signIn)
 	fmt.Fprintln(os.Stderr, "  2. Create an ADDITIONAL tenant in the same deployment — each tenant")
 	fmt.Fprintln(os.Stderr, "     needs its OWN owner email, so pick one you have not used yet:")
 	fmt.Fprintln(os.Stderr, "")
@@ -177,11 +182,12 @@ func fatal(format string, args ...any) {
 
 // signInURL is the dashboard's sign-in page: under the configured
 // DASHBOARD_BASE_URL when it is set, as the links in emails are, else the
-// dashboard's default local address.
-func signInURL(dashboardBaseURL string) string {
-	base := strings.TrimRight(dashboardBaseURL, "/")
+// dashboard's default local address. The error is a value that does not
+// parse, which config.Load refuses.
+func signInURL(dashboardBaseURL string) (string, error) {
+	base := dashboardBaseURL
 	if base == "" {
 		base = "http://localhost:5173"
 	}
-	return base + "/login"
+	return weblink.Build(base, nil, "login")
 }

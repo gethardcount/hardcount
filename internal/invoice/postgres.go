@@ -4463,7 +4463,7 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		// charge path will touch it and its money may already have been
 		// taken. The filter said what it meant; the SQL did not match it.
 		clauses = append(clauses, fmt.Sprintf(
-			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status <> ALL($%d))",
+			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status <> ALL($%d::text[]))",
 			idx, idx+1))
 		args = append(args,
 			string(domain.InvoiceFinalized),
@@ -4498,7 +4498,7 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		// their primary rows reference without depending on the
 		// default-pagination of an unrelated invoice list. One array
 		// parameter, so the list's length meets no parameter limit.
-		clauses = append(clauses, fmt.Sprintf("id = ANY($%d)", idx))
+		clauses = append(clauses, fmt.Sprintf("id = ANY($%d::text[])", idx))
 		args = append(args, f.IDs)
 	}
 

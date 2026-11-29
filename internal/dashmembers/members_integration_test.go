@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -79,12 +80,11 @@ func (c *capturingEmail) lastToken(t *testing.T) string {
 	if len(c.sent) == 0 {
 		t.Fatal("no invite email was captured")
 	}
-	url := c.sent[len(c.sent)-1].acceptURL
-	_, token, found := strings.Cut(url, "token=")
-	if !found {
-		t.Fatalf("accept URL %q has no token param", url)
+	link, err := url.Parse(c.sent[len(c.sent)-1].acceptURL)
+	if err != nil || link.Path != "/accept-invite" || link.Query().Get("token") == "" {
+		t.Fatalf("accept URL %q: want /accept-invite with a token (%v)", c.sent[len(c.sent)-1].acceptURL, err)
 	}
-	return token
+	return link.Query().Get("token")
 }
 
 type staticTenantNamer struct{ name string }
@@ -219,7 +219,7 @@ func newHarness(t *testing.T, tenantName string) *harness {
 		emails,
 		staticTenantNamer{name: tenantName},
 		clk,
-		"http://dash.test",
+		"http://dash.test/", // a trailing / changes nothing in the link
 	)
 	svc.SetEmailConfigured(true)
 

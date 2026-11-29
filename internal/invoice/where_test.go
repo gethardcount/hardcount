@@ -63,7 +63,7 @@ func TestBuildInvWhere_CreatedRange(t *testing.T) {
 
 func TestBuildInvWhere_Overdue(t *testing.T) {
 	where, args := buildInvWhere(ListFilter{Overdue: true})
-	for _, frag := range []string{"status = $1", "due_at IS NOT NULL", "due_at < now()", "payment_status <> ALL($2)"} {
+	for _, frag := range []string{"status = $1", "due_at IS NOT NULL", "due_at < now()", "payment_status <> ALL($2::text[])"} {
 		if !strings.Contains(where, frag) {
 			t.Fatalf("overdue clause missing %q in %q", frag, where)
 		}
@@ -100,7 +100,7 @@ func TestBuildInvWhere_ComposedPlaceholderNumbering(t *testing.T) {
 		t.Fatalf("want 9 args, got %d: %v", len(args), args)
 	}
 	// The highest placeholder must equal the arg count.
-	if !strings.Contains(where, "id = ANY($9)") || strings.Contains(where, "$10") {
+	if !strings.Contains(where, "id = ANY($9::text[])") || strings.Contains(where, "$10") {
 		t.Fatalf("placeholder numbering does not end at the ids array, $9: %q", where)
 	}
 	if !strings.Contains(where, "customer_id = $1") {

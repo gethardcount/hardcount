@@ -124,7 +124,7 @@ func NewService(store *PostgresStore, users UserDirectory, sessions SessionWrite
 	}
 	return &Service{
 		store: store, users: users, sessions: sessions, audit: auditor, email: email, tenants: tenants,
-		clock: clk, dashboardBaseURL: strings.TrimRight(strings.TrimSpace(dashboardBaseURL), "/"),
+		clock: clk, dashboardBaseURL: strings.TrimSpace(dashboardBaseURL),
 	}
 }
 

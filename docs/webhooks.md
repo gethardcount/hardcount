@@ -153,7 +153,9 @@ the endpoints of the caller's mode.
 - The URL must start with `https://` and must not point to a private or
   reserved network address, IPv4 or IPv6, such as `10.0.0.1`,
   `169.254.169.254`, `fd00::1` or `fe80::1`. Reserved means multicast,
-  `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, Teredo
+  `0.0.0.0/8`, `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`,
+  `240.0.0.0/4`, IPv4-compatible `::/96`, IPv4-translated `::ffff:0:0:0/96`,
+  local-use NAT64 `64:ff9b:1::/48`, site-local `fec0::/10`, Teredo
   `2001::/32` and 6to4 `2002::/16`. An address in `64:ff9b::/96` (NAT64) is
   refused when the IPv4 address it carries is refused. Hardcount checks
   every address the name resolves to when you save the URL, and again each

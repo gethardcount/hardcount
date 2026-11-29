@@ -393,16 +393,21 @@ func NewTestService(store Store, client HTTPClient) *Service {
 var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
 // blockedPrefixes are the reserved ranges isBlockedIP refuses beyond those
-// netip.Addr's own predicates name. The IPv6 ones reach IPv4 through a relay
-// on the path, so they are refused whole.
+// netip.Addr's own predicates name. The IPv6 ones carry or reach an IPv4
+// address in a layout the guard cannot judge, or are deprecated local
+// ranges, so they are refused whole.
 var blockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),     // "this" network (RFC 1122)
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT (RFC 6598)
-	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments (RFC 6890)
-	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking (RFC 2544)
-	netip.MustParsePrefix("240.0.0.0/4"),   // reserved (RFC 1112), with the broadcast address
-	netip.MustParsePrefix("2001::/32"),     // Teredo (RFC 4380)
-	netip.MustParsePrefix("2002::/16"),     // 6to4 (RFC 3056)
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network (RFC 1122)
+	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT (RFC 6598)
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking (RFC 2544)
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved (RFC 1112), with the broadcast address
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible (RFC 4291, deprecated)
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (RFC 6145)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64 (RFC 8215): its layout is the operator's
+	netip.MustParsePrefix("fec0::/10"),       // site-local (RFC 3879, deprecated)
+	netip.MustParsePrefix("2001::/32"),       // Teredo (RFC 4380)
+	netip.MustParsePrefix("2002::/16"),       // 6to4 (RFC 3056)
 }
 
 // isLoopbackHost reports whether host names the local machine: the literal

@@ -52,19 +52,25 @@ func TestCreateSetupSession_NoReturnAddress_Refused(t *testing.T) {
 }
 
 // With CUSTOMER_PORTAL_URL set, the session returns the customer to the
-// public success page on that address.
+// public success page on that address. A trailing / on the address changes
+// nothing, and a query on it stays beside ?status=.
 func TestCreateSetupSession_PortalAddress_Used(t *testing.T) {
-	stripe := &returnStripe{}
-	svc := NewService(newMemStore(), stripe, nil)
-	svc.SetPortalBaseURL("https://app.example.test/")
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	if _, _, err := svc.CreateSetupSession(ctx, "ten_1", "cus_1", ""); err != nil {
-		t.Fatalf("CreateSetupSession: %v", err)
-	}
 	const page = "https://app.example.test/payment-method-added"
-	if stripe.successURL != page+"?status=success" || stripe.cancelURL != page+"?status=cancel" {
-		t.Errorf("success=%q cancel=%q, want %q with ?status=success and ?status=cancel", stripe.successURL, stripe.cancelURL, page)
+	for _, c := range []struct{ base, success, cancel string }{
+		{"https://app.example.test/", page + "?status=success", page + "?status=cancel"},
+		{"https://app.example.test?ref=hc", page + "?ref=hc&status=success", page + "?ref=hc&status=cancel"},
+	} {
+		stripe := &returnStripe{}
+		svc := NewService(newMemStore(), stripe, nil)
+		svc.SetPortalBaseURL(c.base)
+		ctx := postgres.WithLivemode(context.Background(), false)
+
+		if _, _, err := svc.CreateSetupSession(ctx, "ten_1", "cus_1", ""); err != nil {
+			t.Fatalf("base %q: CreateSetupSession: %v", c.base, err)
+		}
+		if stripe.successURL != c.success || stripe.cancelURL != c.cancel {
+			t.Errorf("base %q: success=%q cancel=%q, want %q and %q", c.base, stripe.successURL, stripe.cancelURL, c.success, c.cancel)
+		}
 	}
 }
 

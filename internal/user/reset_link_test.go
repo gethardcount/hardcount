@@ -3,22 +3,25 @@ package user
 import (
 	"errors"
 	"testing"
+
+	"github.com/gethardcount/hardcount/internal/session"
 )
 
 // TestBuildResetLink: the reset link is built only from DASHBOARD_BASE_URL,
 // never from the request, so a poisoned Host header cannot send the token to
-// another domain. A trailing / on the setting changes nothing. With the
-// setting unset, no link is built.
+// another domain. A trailing / on the setting changes nothing, and a query
+// on it stays beside the token. With the setting unset, no link is built.
 func TestBuildResetLink(t *testing.T) {
 	t.Run("uses configured base url", func(t *testing.T) {
-		for _, base := range []string{"https://app.hardcount.dev", "https://app.hardcount.dev/"} {
-			h := &Handler{dashboardBaseURL: base}
+		for _, c := range []struct{ base, want string }{
+			{"https://app.hardcount.dev", "https://app.hardcount.dev/reset-password?token=tok_abc"},
+			{"https://app.hardcount.dev/", "https://app.hardcount.dev/reset-password?token=tok_abc"},
+			{"https://app.hardcount.dev/dash?tenant=a", "https://app.hardcount.dev/dash/reset-password?tenant=a&token=tok_abc"},
+		} {
+			h := NewHandler(nil, session.CookieConfig{}, nil, c.base, false)
 			link, err := h.buildResetLink("tok_abc")
-			if err != nil {
-				t.Fatalf("base %q: %v", base, err)
-			}
-			if link != "https://app.hardcount.dev/reset-password?token=tok_abc" {
-				t.Errorf("base %q: unexpected link: %q", base, link)
+			if err != nil || link != c.want {
+				t.Errorf("base %q: link %q, %v; want %q", c.base, link, err, c.want)
 			}
 		}
 	})

@@ -1193,7 +1193,7 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 		// customers their primary rows reference (avoids the
 		// "list-then-client-side-join" pagination bug). One array
 		// parameter, so the list's length meets no parameter limit.
-		clauses = append(clauses, fmt.Sprintf("id = ANY($%d)", idx))
+		clauses = append(clauses, fmt.Sprintf("id = ANY($%d::text[])", idx))
 		args = append(args, f.IDs)
 	}
 

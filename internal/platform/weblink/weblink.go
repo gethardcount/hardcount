@@ -3,7 +3,10 @@
 // an operator set.
 package weblink
 
-import "net/url"
+import (
+	"maps"
+	"net/url"
+)
 
 // Build returns base with elem joined onto its path and query added to its
 // query string. A trailing "/" or a query already on base stays valid: the
@@ -17,9 +20,7 @@ func Build(base string, query url.Values, elem ...string) (string, error) {
 	}
 	u = u.JoinPath(elem...)
 	q := u.Query()
-	for k, vs := range query {
-		q[k] = vs
-	}
+	maps.Copy(q, query)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

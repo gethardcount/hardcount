@@ -1557,7 +1557,7 @@ func TestLoopbackException_SameFlagAtBothLayers(t *testing.T) {
 		}
 	}
 	// Development: the exception is loopback ONLY — private/metadata stay blocked.
-	for _, h := range []string{"10.0.0.1", "169.254.169.254", "fd00::1"} {
+	for _, h := range []string{"10.0.0.1", "169.254.169.254", "fd00::1", "64:ff9b::7f00:1", "::ffff:10.0.0.1"} {
 		if err := assertDialAddrAllowed(h, true); err == nil {
 			t.Errorf("dev dial(%q) = nil, want blocked — the dev exception must not widen past loopback", h)
 		}
@@ -1655,13 +1655,16 @@ func TestDialControl(t *testing.T) {
 		}
 	}
 
-	// Development: loopback only. Everything else stays refused.
+	// Development: loopback only, ::1 included though it sits in the refused
+	// ::/96, because the loopback exception runs first. Everything else stays
+	// refused, a NAT64 address that carries 127.0.0.1 too.
 	for _, addr := range []string{"127.0.0.1:9099", "[::1]:9099", "[::ffff:127.0.0.1]:9099"} {
 		if err := dialControl(true)("tcp", addr, nil); err != nil {
 			t.Errorf("dialControl(dev)(%q) = %v, want allowed", addr, err)
 		}
 	}
-	for _, addr := range []string{"10.0.0.1:443", "169.254.169.254:80", "100.64.0.1:443", "[fd00::1]:443"} {
+	for _, addr := range []string{"10.0.0.1:443", "169.254.169.254:80", "100.64.0.1:443", "[fd00::1]:443",
+		"[64:ff9b::7f00:1]:443", "[::ffff:10.0.0.1]:443"} {
 		if err := dialControl(true)("tcp", addr, nil); err == nil {
 			t.Errorf("dialControl(dev)(%q) = nil, want refused", addr)
 		}
@@ -1678,6 +1681,10 @@ func TestAddressGuard_ReservedRanges(t *testing.T) {
 		{"NAT64 of a private IPv4 address", "64:ff9b::a00:1"},
 		{"6to4 2002::/16", "2002:a00:1::1"},
 		{"Teredo 2001::/32", "2001:0:a00:1::1"},
+		{"IPv4-compatible ::/96", "::a00:1"},
+		{"IPv4-translated ::ffff:0:0:0/96", "::ffff:0:a00:1"},
+		{"local-use NAT64 64:ff9b:1::/48, whatever it carries", "64:ff9b:1::808:808"},
+		{"site-local fec0::/10", "fec0::1"},
 		{"benchmarking 198.18.0.0/15", "198.19.255.254"},
 		{"reserved 240.0.0.0/4", "240.0.0.1"},
 		{"IETF protocol assignments 192.0.0.0/24", "192.0.0.170"},
@@ -1705,6 +1712,22 @@ func TestAddressGuard_ReservedRanges(t *testing.T) {
 		if err := dialControl(false)("tcp", addr, nil); err != nil {
 			t.Errorf("delivery refused %s: %v", ip, err)
 		}
+	}
+}
+
+// TestAddressGuard_AnswerThatIsNotAnAddress: a resolver answer of the wrong
+// length converts to the zero Addr, which create and the dial pre-check both
+// refuse.
+func TestAddressGuard_AnswerThatIsNotAnAddress(t *testing.T) {
+	orig := lookupIP
+	lookupIP = func(string) ([]net.IP, error) { return []net.IP{{10, 0, 1}}, nil }
+	defer func() { lookupIP = orig }()
+
+	if err := validateWebhookURL("https://receiver.example.test/hook", false); err == nil {
+		t.Error("create accepted a host whose answer is not an address")
+	}
+	if err := assertDialAddrAllowed("receiver.example.test", false); err == nil {
+		t.Error("the dial pre-check passed a host whose answer is not an address")
 	}
 }
 

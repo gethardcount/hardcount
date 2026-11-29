@@ -6,7 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stripe/stripe-go/v82"
@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
 // PublicPaymentCustomerReader is the narrow hook the public handler
@@ -254,6 +255,13 @@ func (h *PublicPaymentHandler) createCheckoutSession(w http.ResponseWriter, r *h
 		writeOnlinePaymentUnavailable(w, r)
 		return
 	}
+	// Built before the token is consumed, so a failure here leaves the link
+	// working.
+	successURL, cancelURL, err := setupReturnURLs(h.returnURL)
+	if err != nil {
+		respond.FromError(w, r, err, "payment")
+		return
+	}
 
 	// Scope ctx to the token's resolved (tenant, livemode) for all
 	// downstream tenant-scoped work, including the Stripe client lookup.
@@ -339,13 +347,6 @@ func (h *PublicPaymentHandler) createCheckoutSession(w http.ResponseWriter, r *h
 		return
 	}
 
-	// The return URL is the public /payment-method-added page, the same page
-	// the operator's "Add payment method" flow uses. A customer arriving from
-	// an email link has no session, so it must be a public route. Success and
-	// cancel get distinct ?status= values so the page shows the right words.
-	successURL := appendStatusQuery(h.returnURL, "success")
-	cancelURL := appendStatusQuery(h.returnURL, "cancel")
-
 	// Create a Checkout Session in setup mode for new payment method
 	sess, err := sc.V1CheckoutSessions.Create(r.Context(), &stripe.CheckoutSessionCreateParams{
 		Customer:           stripe.String(stripeCustomerID),
@@ -426,14 +427,15 @@ func (h *PublicPaymentHandler) createCheckoutSession(w http.ResponseWriter, r *h
 	})
 }
 
-// appendStatusQuery adds ?status=<v> (or &status=<v>) to the Stripe return URL
-// so the public /payment-method-added page renders success vs. cancel copy.
-// Inlined rather than pulling net/url: inputs are operator config + a constant.
-// Mirrors paymentmethods.appendQuery.
-func appendStatusQuery(rawURL, status string) string {
-	sep := "?"
-	if strings.Contains(rawURL, "?") {
-		sep = "&"
+// setupReturnURLs are the Stripe Checkout return addresses for an add-a-card
+// link: returnURL, the public /payment-method-added page the operator's "Add
+// payment method" flow uses too, with ?status=success or ?status=cancel so
+// the page shows the right words. A customer arriving from an email link has
+// no session, so it must be a public route.
+func setupReturnURLs(returnURL string) (successURL, cancelURL string, err error) {
+	if successURL, err = weblink.Build(returnURL, url.Values{"status": {"success"}}); err != nil {
+		return "", "", err
 	}
-	return rawURL + sep + "status=" + status
+	cancelURL, err = weblink.Build(returnURL, url.Values{"status": {"cancel"}})
+	return successURL, cancelURL, err
 }
