@@ -1288,9 +1288,6 @@ func errUnbilledPeriod() error {
 // unbilled_period rather than acting on the ended period; retry-billing is the
 // operator's way out. A plan change calls it before it reads the period it
 // schedules for.
-//
-// A subscription with no items is not refused: with nothing to bill, there is
-// nothing on the ended period a write could change.
 func (s *Service) CloseEndedPeriodFirst(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.closeEndedPeriodFirstWithin(ctx, tenantID, id, 0)
 }
@@ -1303,7 +1300,7 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	if sub.Status == domain.SubscriptionActive && len(sub.Items) > 0 && domain.BillingDueAt(sub, s.clock.Now(ctx)) {
+	if sub.Status == domain.SubscriptionActive && domain.BillingDueAt(sub, s.clock.Now(ctx)) {
 		return domain.Subscription{}, errUnbilledPeriod()
 	}
 	return sub, nil

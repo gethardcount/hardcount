@@ -364,8 +364,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// seedFailingHeadSubscription adds one subscription that can never bill (an
-// earlier release removed its only item, so the close refuses with "no items
+// seedFailingHeadSubscription adds one subscription that can never bill (its
+// only item is deleted in the database, so the close refuses with "no items
 // to bill") and is
 // due a month before the others, which puts it first in the oldest-first
 // queue. Its rows are well-formed; nothing is corrupted to make it fail.

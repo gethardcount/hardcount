@@ -511,26 +511,3 @@ func TestCloseLag_PlanChangeWhileBillingFails_Refused(t *testing.T) {
 		}
 	}
 }
-
-// TestCloseLag_NoItemsFailure_WriteNotRefused: the close of P0 fails because
-// the subscription has no items. A write in the gap is not refused with
-// unbilled_period: with nothing to bill, there is nothing on the ended period
-// it could change.
-//
-// Mutation seam: drop the no-items exemption from CloseEndedPeriodFirst → the
-// pause answers 409 unbilled_period.
-func TestCloseLag_NoItemsFailure_WriteNotRefused(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	r.exec(`UPDATE subscription_items SET deleted_at = $1 WHERE id = $2`, lagP0.AddDate(0, 0, 1), r.itemA)
-
-	if code, raw := r.do(http.MethodPost, "/v1/billing/run", lagB.Add(time.Hour), nil); code != http.StatusPartialContent {
-		t.Fatalf("billing run with no items: %d %s, want 206 with the failure", code, raw)
-	}
-	if f := r.sub().BillingFailure; f == nil {
-		t.Fatal("billing failure not saved, want the no-items failure")
-	}
-
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/pause-collection", lagB.Add(2*time.Hour),
-		map[string]any{"behavior": "keep_as_draft"}, http.StatusOK)
-}

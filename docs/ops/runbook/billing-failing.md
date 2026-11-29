@@ -60,12 +60,6 @@ After such an outage, retry the affected subscriptions
   pause or resume, and a plan change answer 409
   `unbilled_period`. Each would otherwise act on the period that ended
   instead of the one that is running.
-- The one exception is a subscription with no items: adding an item is how
-  that failure is fixed, so it is allowed.
-- A change the 409 rule allows, such as adding an item to a subscription
-  with none, clears the failure only if it changes when the subscription
-  is due. If `billing_failure` is still set afterwards, run retry-billing
-  ([Fix](#fix), step 2).
 
 ### Why the error rate falls
 
@@ -104,8 +98,9 @@ subscription when its wait ends. It and retry-billing make the same
 attempt, so each period is billed once, whichever runs first.
 
 1. **Fix the cause.**
-   - For a subscription with no items, add one
-     (`POST /v1/subscriptions/{id}/items`).
+   - "This subscription has no items": Hardcount never leaves a
+     subscription without an item, so its row was changed in the database.
+     Put the item back ([restoring data](../restore.md)).
    - `invoice_number_taken` in the `bill subscription failed` log line: the
      invoice-number counter was set back, so the number the close takes is
      already used. Set `tenant_settings.invoice_next_seq_live` (or
