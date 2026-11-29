@@ -195,8 +195,11 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 		Customer:           stripe.String(stripeCustomerID),
 		Mode:               stripe.String(string(stripe.CheckoutSessionModeSetup)),
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
-		SuccessURL:         stripe.String(successURL),
-		CancelURL:          stripe.String(cancelURL),
+		WalletOptions: &stripe.CheckoutSessionCreateWalletOptionsParams{
+			Link: &stripe.CheckoutSessionCreateWalletOptionsLinkParams{Display: stripe.String(domain.CheckoutLinkDisplay)},
+		},
+		SuccessURL: stripe.String(successURL),
+		CancelURL:  stripe.String(cancelURL),
 		// Propagate metadata to BOTH the Checkout Session AND the
 		// underlying SetupIntent. The setup_intent.succeeded webhook
 		// reads hardcount_customer_id off the SetupIntent's metadata —

@@ -499,9 +499,10 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 }
 
 // DetachAndRebalance does the detach and the replacement-default promotion
-// in one transaction so the invariant "≥1 active PM ⇒ exactly one default"
-// holds across the whole operation — no committed window with active cards
-// but no default. See the Store interface for the contract.
+// in one transaction so the invariant "a customer with an active chargeable
+// PM has exactly one default" holds across the whole operation — no
+// committed window with active cards but no default. See the Store
+// interface for the contract.
 func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, *PaymentMethod, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

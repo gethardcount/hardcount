@@ -466,7 +466,9 @@ that keeps running fails on every credit note it reads: the migration drops
 Releases before this one stored every payment method Stripe saved as a
 card. A method of another type, such as Link, sits as type `card` with no
 brand and no last 4 digits, and Hardcount can't charge it. The upgrade
-leaves these rows as they are. After you upgrade:
+leaves these rows as they are. A later Stripe event for the same method
+does not change its type either: Hardcount reads the method from Stripe
+again, but keeps the type it stored. After you upgrade:
 
 1. List them in the database shell
    (`docker compose exec postgres psql -U hardcount -d hardcount` on one VM):
@@ -476,7 +478,7 @@ leaves these rows as they are. After you upgrade:
    SELECT pm.tenant_id, pm.livemode, pm.customer_id, c.external_id, pm.id, pm.is_default, pm.created_at
    FROM payment_methods pm
    JOIN customers c ON c.tenant_id = pm.tenant_id AND c.id = pm.customer_id
-   WHERE pm.type = 'card' AND pm.card_last4 IS NULL AND pm.detached_at IS NULL
+   WHERE pm.type = 'card' AND COALESCE(pm.card_last4, '') = '' AND pm.detached_at IS NULL
    ORDER BY pm.tenant_id, pm.customer_id;
    ```
 

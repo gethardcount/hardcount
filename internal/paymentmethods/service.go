@@ -281,7 +281,7 @@ func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, pmID str
 }
 
 // Detach marks the PM detached both in Stripe and locally and, if it was
-// the default, promotes the newest remaining active PM to default — the
+// the default, promotes the newest remaining chargeable PM to default — the
 // detach + promote run in a single store transaction so there is never a
 // committed "active cards but no default" window. The promoted default is
 // then best-effort synced to Stripe for display parity.
@@ -303,13 +303,11 @@ func (s *Service) Detach(ctx context.Context, tenantID, customerID, pmID string)
 		}
 	}
 
-	// Detach and promote a replacement default atomically. Previously these
-	// were two separate transactions, so a crash — or, more plausibly, a
-	// transient DB error on the promote — could leave the customer with
-	// active cards but no default, silently gating auto-charge off until
-	// the next card action. Now the detach rolls back too if the promote
-	// fails: the "≥1 active card ⇒ exactly one default" invariant always
-	// holds across the operation.
+	// Detach and promote a replacement default in one transaction: if the
+	// promote fails, the detach rolls back too, so a customer with an active
+	// chargeable method always has exactly one default. Without it, a failed
+	// promote would leave active cards but no default, and auto-charge off
+	// until the next card action.
 	detached, newDefault, err := s.store.DetachAndRebalance(ctx, tenantID, customerID, pmID)
 	if err != nil {
 		return PaymentMethod{}, err

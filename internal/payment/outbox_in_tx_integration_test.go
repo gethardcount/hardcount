@@ -73,8 +73,8 @@ func (o *pevOutbox) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType
 // is the row the settle committed.
 type pevCards struct{ savedPM string }
 
-func (c *pevCards) FetchSavedPaymentMethod(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{PaymentMethodID: c.savedPM, Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
+func (c *pevCards) FetchCardDetails(context.Context, string) (payment.CardDetails, error) {
+	return payment.CardDetails{PaymentMethodID: c.savedPM, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
 }
 
 func (c *pevCards) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {

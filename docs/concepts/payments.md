@@ -21,9 +21,10 @@ any other tax ID there. A change to the display name does not reach Stripe.
 1. **The customer saves a card.** They enter it on a Stripe page, never on
    yours or Hardcount's. That page opens from a setup link you send, or
    from **Pay** on the hosted invoice page. A card saved through a setup
-   link becomes their default. Stripe can also save a payment method of
-   another type there, such as Link. Hardcount lists it with its type and
-   never charges it, so it never becomes the default.
+   link becomes their default. Those Stripe pages offer cards only. A
+   payment method of another type that reaches Hardcount another way is
+   listed with its type and never charged, so it never becomes the
+   default.
 2. **An invoice is issued.** Hardcount first uses any credit the customer
    holds ([Credits](credits.md)). If credit covers it all, the invoice is
    paid and nothing is charged.

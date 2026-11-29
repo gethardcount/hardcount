@@ -55,13 +55,16 @@ export function unchargeableNotice(pms: MethodWords[]): string | null {
 // another one. When other cards remain and this one is the default, the
 // server makes the newest remaining card the default in the same step
 // (paymentmethods.Service.Detach), so charging carries on. A method Hardcount
-// can't charge is never the default, so removing it changes no card.
+// can't charge is never the default, so removing it changes no card;
+// hasCard says whether the customer has one.
 //
 // It promises no email to the customer: a link to add a card goes out only
 // when the customer has an address and email sending is set up.
-export function removeMethodSentence(o: { chargeable: boolean; onlyCard: boolean; isDefault: boolean }): string {
+export function removeMethodSentence(o: { chargeable: boolean; hasCard: boolean; onlyCard: boolean; isDefault: boolean }): string {
   if (!o.chargeable) {
-    return 'The payment method is also removed in Stripe. The cards on file stay as they are.'
+    return o.hasCard
+      ? 'The payment method is also removed in Stripe. The cards on file stay as they are.'
+      : 'The payment method is also removed in Stripe. The customer still has no card to charge.'
   }
   if (o.onlyCard) {
     return "This is the customer's only card. New invoices won't be charged automatically until they add another one."

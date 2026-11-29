@@ -373,11 +373,11 @@ func classifyStripeError(err error) *PaymentError {
 // actionable signal ("connect Stripe under Settings → Payments").
 var ErrStripeNotConfigured = &PaymentError{Message: "stripe not configured for this mode"}
 
-// ErrNoSavedPaymentMethod is FetchSavedPaymentMethod's "the Stripe customer
-// has no saved payment method" — a one-off payment where the customer saved
-// nothing. It is the only FetchSavedPaymentMethod error that means "nothing
-// to record"; any other is a failed lookup and must be retried.
-var ErrNoSavedPaymentMethod = errors.New("no saved payment method on the Stripe customer")
+// ErrNoSavedCard is FetchCardDetails' "the Stripe customer has no card" — a
+// one-off payment where the customer did not save the card. It is the only
+// FetchCardDetails error that means "nothing to record"; any other is a
+// failed lookup and must be retried.
+var ErrNoSavedCard = errors.New("no saved card on the Stripe customer")
 
 // LiveStripeClient wraps the Stripe SDK for PaymentIntent operations. Despite
 // the "Live" in the name, it handles both live and test modes: each call
@@ -528,41 +528,42 @@ func classifyPaymentIntentWriteError(err error) error {
 	return classifyStripeError(err)
 }
 
-func (c *LiveStripeClient) FetchSavedPaymentMethod(ctx context.Context, stripeCustomerID string) (CardDetails, error) {
+func (c *LiveStripeClient) FetchCardDetails(ctx context.Context, stripeCustomerID string) (CardDetails, error) {
 	sc, err := c.client(ctx)
 	if err != nil {
 		return CardDetails{}, err
 	}
 
-	// The most recently created method, of every type: a list asked for one
-	// type would not see a method of another the session saved.
+	// Get the most recently created card
 	var latest *stripe.PaymentMethod
 	for pm, err := range sc.V1PaymentMethods.List(ctx, &stripe.PaymentMethodListParams{
 		Customer: stripe.String(stripeCustomerID),
+		Type:     stripe.String("card"),
 	}) {
 		if err != nil {
-			// A failed page is not "no method" (and a partial list could pick
-			// an older method as the newest): fail, the caller retries.
-			return CardDetails{}, fmt.Errorf("list payment methods for customer %s: %w", stripeCustomerID, classifyStripeError(err))
+			// A failed page is not "no card" (and a partial list could pick
+			// an older card as the newest): fail, the caller retries.
+			return CardDetails{}, fmt.Errorf("list cards for customer %s: %w", stripeCustomerID, classifyStripeError(err))
 		}
 		if latest == nil || pm.Created > latest.Created {
 			latest = pm
 		}
 	}
-	if latest == nil {
-		return CardDetails{}, fmt.Errorf("customer %s: %w", stripeCustomerID, ErrNoSavedPaymentMethod)
+	if latest == nil || latest.Card == nil {
+		return CardDetails{}, fmt.Errorf("customer %s: %w", stripeCustomerID, ErrNoSavedCard)
 	}
 
-	// Read only. Stripe's default follows Hardcount's, set by the
+	// Read only. This used to set the newest card as Stripe's default,
+	// ignoring errors, which split Stripe's copy from Hardcount's default (the
+	// card Hardcount charges). Stripe's default now follows Hardcount's, set by the
 	// payment-methods service whenever Hardcount's default changes (ADR-053).
-	d := CardDetails{PaymentMethodID: latest.ID, Type: string(latest.Type)}
-	if latest.Card != nil {
-		d.Brand = string(latest.Card.Brand)
-		d.Last4 = latest.Card.Last4
-		d.ExpMonth = int(latest.Card.ExpMonth)
-		d.ExpYear = int(latest.Card.ExpYear)
-	}
-	return d, nil
+	return CardDetails{
+		PaymentMethodID: latest.ID,
+		Brand:           string(latest.Card.Brand),
+		Last4:           latest.Card.Last4,
+		ExpMonth:        int(latest.Card.ExpMonth),
+		ExpYear:         int(latest.Card.ExpYear),
+	}, nil
 }
 
 // FetchCardForPaymentIntent retrieves the card actually charged on

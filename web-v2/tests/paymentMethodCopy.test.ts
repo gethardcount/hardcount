@@ -28,7 +28,8 @@ test('the notice shows only when no saved method can be charged, and names what 
   assert.equal(unchargeableNotice([link, acme]), `Link and acme_pay payment methods are saved. ${ask}`)
 })
 
-test('removing a method Hardcount can not charge changes no card', () => {
-  assert.equal(removeMethodSentence({ chargeable: false, onlyCard: false, isDefault: false }), 'The payment method is also removed in Stripe. The cards on file stay as they are.')
-  assert.match(removeMethodSentence({ chargeable: true, onlyCard: true, isDefault: true }), /only card/)
+test('removing a method Hardcount can not charge changes no card, with or without one on file', () => {
+  assert.equal(removeMethodSentence({ chargeable: false, hasCard: true, onlyCard: false, isDefault: false }), 'The payment method is also removed in Stripe. The cards on file stay as they are.')
+  assert.equal(removeMethodSentence({ chargeable: false, hasCard: false, onlyCard: false, isDefault: false }), 'The payment method is also removed in Stripe. The customer still has no card to charge.')
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: true, isDefault: true }), /only card/)
 })

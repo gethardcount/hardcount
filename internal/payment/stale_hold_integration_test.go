@@ -94,12 +94,12 @@ func (r shEmails) GetCustomerEmail(ctx context.Context, tenantID, customerID str
 
 type shCards struct{}
 
-func (shCards) FetchSavedPaymentMethod(context.Context, string) (CardDetails, error) {
-	return CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
+func (shCards) FetchCardDetails(context.Context, string) (CardDetails, error) {
+	return CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
 func (shCards) FetchCardForPaymentIntent(context.Context, string) (CardDetails, error) {
-	return CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
+	return CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
 // newSHRig wires the charge path and the reconciler as router.go does, on the

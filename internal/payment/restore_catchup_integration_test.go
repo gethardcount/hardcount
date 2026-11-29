@@ -258,16 +258,16 @@ func (r *refundBook) ApplyRefundWebhook(context.Context, string, string, domain.
 	return errs.ErrNotFound
 }
 
-// catchUpCards answers FetchSavedPaymentMethod as the live client does when the
+// catchUpCards answers FetchCardDetails as the live client does when the
 // Stripe customer holds a saved card: the card, with its PaymentMethod id.
 type catchUpCards struct{}
 
-func (catchUpCards) FetchSavedPaymentMethod(_ context.Context, stripeCustomerID string) (payment.CardDetails, error) {
-	return payment.CardDetails{PaymentMethodID: "pm_of_" + stripeCustomerID, Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
+func (catchUpCards) FetchCardDetails(_ context.Context, stripeCustomerID string) (payment.CardDetails, error) {
+	return payment.CardDetails{PaymentMethodID: "pm_of_" + stripeCustomerID, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
 }
 
 func (catchUpCards) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{Type: "card", Brand: "visa", Last4: "4242"}, nil
+	return payment.CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
 // catchUpCustomerResolver maps a Stripe customer to the Hardcount customer

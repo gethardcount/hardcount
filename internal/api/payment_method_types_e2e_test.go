@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -21,12 +23,13 @@ func stripeMethod(id, typ string, created int64) string {
 	return fmt.Sprintf(`{"id":%q,"object":"payment_method","type":%q,"created":%d}`, id, typ, created)
 }
 
-// TestE2E_NonCardPaymentMethods: a payment method Stripe saves that is not a
-// card is stored with its own type, as one Hardcount can't charge, by both
-// webhooks that save methods. It never becomes the default, so the customer
-// is not ready to charge, and the API shows its type and chargeable false.
-// A card on file stays the default, and removing it promotes no method
-// Hardcount can't charge.
+// TestE2E_NonCardPaymentMethods: a payment method that is not a card,
+// saved through setup_intent.succeeded, is stored with its own type, as one
+// Hardcount can't charge. It never becomes the default, so the customer is
+// not ready to charge, and the API shows its type and chargeable false. A
+// card on file stays the default, and removing it promotes no method
+// Hardcount can't charge. A finished Checkout session records the newest
+// card, whatever else is newer.
 func TestE2E_NonCardPaymentMethods(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
@@ -121,12 +124,6 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 				what, pm["type"], pm["chargeable"], pm["is_default"], typ, chargeable, isDefault)
 		}
 	}
-	setupsCompleted := func(customerID string) int {
-		t.Helper()
-		return flowCount(t, db, `SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND resource_id = $2
-			AND metadata->>'action' = 'payment_setup_completed'`, tenantID, customerID)
-	}
-
 	// A Hardcount setup link saves a method of each type that is not a card.
 	for _, c := range []struct{ pm, typ string }{
 		{"pm_link_setup", "link"}, {"pm_bank_setup", "us_bank_account"}, {"pm_acme_setup", "acme_pay"},
@@ -141,30 +138,32 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 		isMethod("setup link saved "+c.typ, got[0], c.typ, false, false)
 	}
 
-	// A hosted payment whose Stripe customer saved only a Link method.
-	linkOnly := newCustomer("checkout-link-only")
-	methods["pm_link_checkout"] = stripeMethod("pm_link_checkout", "link", 1767225800)
-	saved["cus_link_only"] = []string{methods["pm_link_checkout"]}
-	checkoutCompleted(linkOnly, "cus_link_only")
-	if got := methodsOf(linkOnly); len(got) != 1 {
-		t.Errorf("checkout saved a Link method: %d methods listed, want 1", len(got))
+	// A hosted payment whose Stripe customer holds an older card Hardcount
+	// never recorded and a newer Link method: the checkout records the card,
+	// as the default. It looks for the newest card, so a newer method of
+	// another type can't hide it.
+	olderCard := newCustomer("older-card-newer-link")
+	methods["pm_card_older"] = `{"id":"pm_card_older","object":"payment_method","type":"card","created":1767225600,` +
+		`"card":{"brand":"visa","last4":"1881","exp_month":12,"exp_year":2030,"fingerprint":"fp_older"}}`
+	methods["pm_link_newer"] = stripeMethod("pm_link_newer", "link", 1767226000)
+	saved["cus_older_card"] = []string{methods["pm_card_older"], methods["pm_link_newer"]}
+	checkoutCompleted(olderCard, "cus_older_card")
+	if got := methodsOf(olderCard); len(got) != 1 {
+		t.Errorf("older card, then a newer Link method, at checkout: %d methods listed, want the card", len(got))
 	} else {
-		isMethod("checkout saved a Link method", got[0], "link", false, false)
-	}
-	if n := setupsCompleted(linkOnly); n != 0 {
-		t.Errorf("checkout saved a Link method: %d payment_setup_completed audit rows, want 0 (no method to charge)", n)
+		isMethod("the older card the checkout recorded", got[0], "card", true, true)
 	}
 
-	// A customer with a card on file saves a newer Link method at checkout:
-	// the card stays the default, and the Link method is listed beside it.
+	// A customer with a card on file saves a Link method through a setup
+	// link: the card stays the default, and the Link method is listed beside
+	// it.
 	withCard := newCustomer("card-then-link")
 	setupSucceeded(withCard, "pm_flow")
 	methods["pm_link_beside"] = stripeMethod("pm_link_beside", "link", 1767225900)
-	saved["cus_card_then_link"] = []string{stubCard, methods["pm_link_beside"]}
-	checkoutCompleted(withCard, "cus_card_then_link")
+	setupSucceeded(withCard, "pm_link_beside")
 	got := methodsOf(withCard)
 	if len(got) != 2 {
-		t.Fatalf("card, then a Link method at checkout: %d methods listed, want 2", len(got))
+		t.Fatalf("card, then a Link method through a setup link: %d methods listed, want 2", len(got))
 	}
 	isMethod("the card on file", got[0], "card", true, true)
 	isMethod("the Link method beside it", got[1], "link", false, false)
@@ -181,4 +180,72 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 		t.Fatalf("after removing the card: %d methods listed, want 1", len(got))
 	}
 	isMethod("the Link method after the card is removed", got[0], "link", false, false)
+}
+
+// TestE2E_CheckoutOffersNoLink: every Stripe Checkout page Hardcount opens
+// sends wallet_options[link][display]=never beside payment_method_types
+// [card], so Checkout offers no Link method, which Hardcount could not
+// charge: the operator's setup link, the customer's add-a-card link and the
+// hosted invoice's payment page.
+func TestE2E_CheckoutOffersNoLink(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.no-link.test")
+	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.no-link.test")
+	t.Setenv("PAYMENT_UPDATE_URL", "https://app.no-link.test/update-payment")
+	t.Setenv("PAYMENT_UPDATE_RETURN_URL", "https://app.no-link.test/payment-method-added")
+	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	defer ts.Close()
+
+	tenantID := testutil.CreateTestTenant(t, db, "No Link Co")
+	key := createAPIKeyWithMode(t, db, tenantID, false)
+	call := func(method, path string, body any) flowResp {
+		t.Helper()
+		return flowDo(t, ts, method, path, flowReq{bearer: key, body: body})
+	}
+	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
+		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_no_link", PublishableKey: "pk_test_no_link",
+	}); err != nil {
+		t.Fatalf("connect stripe: %v", err)
+	}
+	stub := installStripeStub(t)
+	stub.extra = func(call string, form url.Values) (int, string, bool) {
+		if call == "POST /v1/checkout/sessions" && form.Get("mode") == "payment" {
+			return 200, fmt.Sprintf(`{"id":"cs_no_link","object":"checkout.session","mode":"payment","status":"open","url":"https://checkout.stripe.test/c/cs_no_link","expires_at":%d}`,
+				time.Now().Add(time.Hour).Unix()), true
+		}
+		return 0, "", false
+	}
+	// noLink checks the Checkout session the last step opened.
+	noLink := func(what, mode string) {
+		t.Helper()
+		form := stub.form("POST /v1/checkout/sessions")
+		if form.Get("mode") != mode {
+			t.Fatalf("%s: the last Checkout session has mode %q, want %q", what, form.Get("mode"), mode)
+		}
+		if got := form.Get("wallet_options[link][display]"); got != "never" {
+			t.Errorf("%s: wallet_options[link][display] = %q, want never", what, got)
+		}
+	}
+
+	cust := flowStr(call("POST", "/v1/customers", map[string]any{
+		"external_id": "no-link", "display_name": "No Link", "email": "ap@no-link.test",
+	}).want(t, 201, "create customer").body, "id")
+	call("POST", "/v1/customers/"+cust+"/payment-methods/setup-session", map[string]any{}).want(t, 201, "operator setup link")
+	noLink("the operator's setup link", "setup")
+
+	invoiceID := flowStr(call("POST", "/v1/invoices", map[string]any{
+		"customer_id": cust,
+		"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": 5000}},
+	}).want(t, 201, "create invoice").body, "id")
+	call("POST", "/v1/invoices/"+invoiceID+"/finalize", nil).want(t, 200, "finalize")
+	inv := flowObj(call("GET", "/v1/invoices/"+invoiceID, nil).want(t, 200, "get invoice").body, "invoice")
+	token, err := payment.NewTokenService(db).Create(postgres.WithLivemode(t.Context(), false), tenantID, cust, invoiceID)
+	if err != nil {
+		t.Fatalf("mint an add-a-card link: %v", err)
+	}
+	flowDo(t, ts, "POST", "/v1/public/payment-updates/"+token+"/checkout", flowReq{}).want(t, 201, "add-a-card checkout")
+	noLink("the customer's add-a-card link", "setup")
+
+	flowDo(t, ts, "POST", "/v1/public/invoices/"+flowStr(inv, "public_token")+"/checkout", flowReq{}).want(t, 200, "hosted invoice checkout")
+	noLink("the hosted invoice's payment page", "payment")
 }

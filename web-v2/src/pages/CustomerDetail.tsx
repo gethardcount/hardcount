@@ -627,7 +627,7 @@ export default function CustomerDetailPage() {
                               <AlertDialogHeader>
                                 <AlertDialogTitle>Remove {methodLabel(pm)}?</AlertDialogTitle>
                                 <AlertDialogDescription>
-                                  {removeMethodSentence({ chargeable: pm.chargeable, onlyCard: pm.chargeable && chargeableCount === 1, isDefault: pm.is_default })}
+                                  {removeMethodSentence({ chargeable: pm.chargeable, hasCard: chargeableCount > 0, onlyCard: pm.chargeable && chargeableCount === 1, isDefault: pm.is_default })}
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>

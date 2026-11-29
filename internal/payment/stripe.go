@@ -48,12 +48,9 @@ type DunningRetryFailure interface {
 	RetryPaymentFailed(ctx context.Context, tenantID string, inv domain.Invoice, paymentIntentID, declineCode, cardMessage string) func(tx *sql.Tx, fresh domain.Invoice) error
 }
 
-// CardDetails holds a payment method's info fetched from Stripe for display.
-// Type is the method's type as Stripe names it; the card fields are set for
-// a card.
+// CardDetails holds card info fetched from Stripe for display.
 type CardDetails struct {
 	PaymentMethodID string
-	Type            string
 	Brand           string
 	Last4           string
 	ExpMonth        int
@@ -62,11 +59,10 @@ type CardDetails struct {
 
 // CardFetcher fetches card details from Stripe.
 //
-// FetchSavedPaymentMethod returns the NEWEST payment method of any type saved
-// on the Stripe customer (by created time), not Stripe's or Hardcount's
-// default, or ErrNoSavedPaymentMethod when there is none. RecordCheckoutCard
-// uses it to find the method a finished Checkout session just saved; it reads
-// only and never changes Stripe's default.
+// FetchCardDetails returns the NEWEST card saved on the Stripe customer
+// (by created time), not Stripe's or Hardcount's default. RecordCheckoutCard
+// uses it to find the card a finished Checkout session just saved; it
+// reads only and never changes Stripe's default.
 //
 // FetchCardForPaymentIntent returns the card actually charged on a
 // specific PaymentIntent. Used by the payment-succeeded webhook
@@ -75,7 +71,7 @@ type CardDetails struct {
 // Checkout cards too — the customer doesn't have to save the PM
 // for the timeline to show what was charged.
 type CardFetcher interface {
-	FetchSavedPaymentMethod(ctx context.Context, stripeCustomerID string) (CardDetails, error)
+	FetchCardDetails(ctx context.Context, stripeCustomerID string) (CardDetails, error)
 	FetchCardForPaymentIntent(ctx context.Context, paymentIntentID string) (CardDetails, error)
 }
 
@@ -1676,8 +1672,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// A SetupIntent Hardcount created (both of its Checkout setup sessions stamp
 	// hardcount_customer_id in setup_intent_data.metadata: the operator's Add
 	// payment method link and the customer's payment-update link) saved a
-	// method to be charged: it becomes the default when it is a card Hardcount
-	// can charge (ADR-021). Read before the resolver fallback below, which also
+	// card to be charged: it becomes the default (ADR-021). Read before the resolver fallback below, which also
 	// lets in SetupIntents Hardcount did not create; their card is added beside.
 	fromHardcountSetup := customerID != ""
 
@@ -2311,10 +2306,8 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 
 // RecordCheckoutCard records the card a finished Checkout session saved to the
 // customer's Stripe customer (setup_future_usage, ADR-021) as the customer's
-// payment method. A saved method that is not a card is recorded with its own
-// type as one Hardcount can't charge: never the default, and the customer's
-// setup stays as it is. Two callers: the checkout.session.completed webhook,
-// and the reconciler's hosted sweep for a paid session whose webhooks were lost —
+// payment method. Two callers: the checkout.session.completed webhook, and
+// the reconciler's hosted sweep for a paid session whose webhooks were lost —
 // without the sweep's call, Hardcount recorded the payment but showed "no payment
 // method" and sent the next invoice to card-less dunning, asking for a card
 // the customer had just given. A default card already on file with the same
@@ -2330,11 +2323,11 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 
 	// A checkout.session.completed event fires for BOTH save-PM and
 	// no-save-PM flows. We only want to mark the customer's setup
-	// as 'ready' when a card was actually attached to the Stripe
+	// as 'ready' when a PM was actually attached to the Stripe
 	// customer (= can be auto-charged for future invoices).
-	// FetchSavedPaymentMethod lists PMs attached to the customer; success
-	// confirms attachment, ErrNoSavedPaymentMethod means no PM saved (a
-	// one-off hosted-invoice payment without ticking "save card").
+	// FetchCardDetails lists PMs attached to the customer; success
+	// confirms attachment, failure means no PM saved (a one-off
+	// hosted-invoice payment without ticking "save card").
 	//
 	// Pre-fix the upsert ran unconditionally with status='ready'
 	// + empty card details on no-save flows — operator-reported
@@ -2346,8 +2339,8 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 			"customer_id", customerID)
 		return nil
 	}
-	card, err := s.cardFetcher.FetchSavedPaymentMethod(ctx, stripeCustomerID)
-	if err != nil && !errors.Is(err, ErrNoSavedPaymentMethod) {
+	card, err := s.cardFetcher.FetchCardDetails(ctx, stripeCustomerID)
+	if err != nil && !errors.Is(err, ErrNoSavedCard) {
 		// A failed lookup (Stripe 5xx, rate limit, unreadable credentials)
 		// is not "no card saved": returning nil acked the webhook and let the
 		// hosted sweep mark the session done, so the card the customer just
@@ -2365,9 +2358,6 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 			"stripe_customer_id", stripeCustomerID,
 			"reason", err.Error())
 		return nil
-	}
-	if !domain.PaymentMethodChargeable(card.Type) {
-		return s.recordUnchargeableMethod(ctx, tenantID, customerID, stripeCustomerID, card)
 	}
 
 	if cur, err := s.paymentSetups.GetPaymentSetup(ctx, tenantID, customerID); err == nil &&
@@ -2411,7 +2401,6 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		TenantID:                    tenantID,
 		SetupStatus:                 domain.PaymentSetupReady,
 		DefaultPaymentMethodPresent: true,
-		PaymentMethodType:           "card",
 		StripeCustomerID:            stripeCustomerID,
 		LastVerifiedAt:              &now,
 		UpdatedAt:                   now,
@@ -2488,27 +2477,5 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		slog.ErrorContext(ctx, "payment_method.updated not sent: the checkout's card was not recorded as a payment method",
 			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "attacher_wired", s.pmAttacher != nil)
 	}
-	return nil
-}
-
-// recordUnchargeableMethod records a method a Checkout session saved that
-// Hardcount can't charge, such as Stripe's Link, with its own type. The store
-// never makes it the default, so the customer is not ready to charge, and no
-// payment_setup_completed row says otherwise. payment_method.updated rides
-// the attach's transaction, as for a card.
-func (s *Stripe) recordUnchargeableMethod(ctx context.Context, tenantID, customerID, stripeCustomerID string, method CardDetails) error {
-	if s.pmAttacher == nil || method.PaymentMethodID == "" {
-		slog.ErrorContext(ctx, "checkout.session.completed: the saved payment method was not recorded",
-			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "type", method.Type,
-			"attacher_wired", s.pmAttacher != nil)
-		return nil
-	}
-	if _, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, method.PaymentMethodID, false,
-		domain.EventPaymentMethodUpdated, map[string]any{"stripe_customer_id": stripeCustomerID}); err != nil {
-		return fmt.Errorf("record the checkout's payment method: %w", err)
-	}
-	slog.InfoContext(ctx, "checkout.session.completed: saved a payment method Hardcount can't charge; recorded, customer setup unchanged",
-		"customer_id", customerID, "stripe_customer_id", stripeCustomerID,
-		"stripe_pm_id", method.PaymentMethodID, "type", method.Type)
 	return nil
 }

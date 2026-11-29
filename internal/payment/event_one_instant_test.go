@@ -92,7 +92,7 @@ func TestHandleWebhook_ACheckoutEventWritesTheCustomerOnTheEventsInstant(t *test
 			s := NewStripe(nil, nil, newMockWebhookStore(), setups)
 			srv := &eventServer{}
 			s.SetClock(srv)
-			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{PaymentMethodID: "pm_saved", Type: "card", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
+			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{PaymentMethodID: "pm_saved", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
 			s.SetPaymentMethodAttacher(&recordingAttacher{})
 			raw := `{"id": "evt_cs_one", "type": "checkout.session.completed", "data": {"object": {
 				"id": "cs_one", "mode": "setup", "customer": "cus_stripe_1",
