@@ -556,18 +556,6 @@ func (m *memStore) MarkTaxReversed(_ context.Context, tenantID, id string) error
 }
 
 func (m *memStore) CreateWithLineItems(_ context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	// Emulate the proration dedup partial unique index. Without this, tests
-	// that exercise retry-after-partial-failure paths silently double-insert
-	// rows the real DB would have rejected.
-	if inv.SourcePlanChangedAt != nil {
-		for _, existing := range m.invoices {
-			if existing.TenantID == tenantID && existing.SubscriptionID == inv.SubscriptionID &&
-				existing.SourcePlanChangedAt != nil && existing.SourcePlanChangedAt.Equal(*inv.SourcePlanChangedAt) {
-				return domain.Invoice{}, errs.ErrAlreadyExists
-			}
-		}
-	}
-
 	inv.ID = fmt.Sprintf("hc_inv_%d", len(m.invoices)+1)
 	inv.TenantID = tenantID
 	now := time.Now().UTC()

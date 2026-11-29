@@ -199,7 +199,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		// rows themselves. Measured: with the index removed, four concurrent
 		// billing leaders produced 129 invoices across 40 periods and
 		// reported no failures.
-		SQL: `SELECT i.id, i.tenant_id, i.subscription_id, i.billing_period_start, i.billing_period_end, i.status, i.total_amount_cents FROM invoices i WHERE i.subscription_id IS NOT NULL AND i.status <> 'voided' AND i.source_plan_changed_at IS NULL AND i.billing_reason IS DISTINCT FROM 'manual' AND EXISTS (SELECT 1 FROM invoices d WHERE d.tenant_id = i.tenant_id AND d.subscription_id = i.subscription_id AND d.billing_period_start = i.billing_period_start AND d.billing_period_end = i.billing_period_end AND d.status <> 'voided' AND d.source_plan_changed_at IS NULL AND d.billing_reason IS DISTINCT FROM 'manual' AND d.id <> i.id);`,
+		SQL: `SELECT i.id, i.tenant_id, i.subscription_id, i.billing_period_start, i.billing_period_end, i.status, i.total_amount_cents FROM invoices i WHERE i.subscription_id IS NOT NULL AND i.status <> 'voided' AND i.billing_reason IS DISTINCT FROM 'subscription_update' AND i.billing_reason IS DISTINCT FROM 'manual' AND EXISTS (SELECT 1 FROM invoices d WHERE d.tenant_id = i.tenant_id AND d.subscription_id = i.subscription_id AND d.billing_period_start = i.billing_period_start AND d.billing_period_end = i.billing_period_end AND d.status <> 'voided' AND d.billing_reason IS DISTINCT FROM 'subscription_update' AND d.billing_reason IS DISTINCT FROM 'manual' AND d.id <> i.id);`,
 	},
 	{
 		Name:   "usage_billed_once_per_customer_meter_window",

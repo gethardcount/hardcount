@@ -279,6 +279,9 @@ func TestStrictBodies_PatchRefusesFieldsItCannotChange(t *testing.T) {
 		{"/v1/plans/" + planID + "/prices/" + priceID, "meter_id", "hc_mtr_other", "/v1/plans/" + planID},
 		{"/v1/settings/stripe/test/webhook", "livemode", true, ""},
 		{"/v1/subscriptions/" + subID + "/items/" + itemID, "plan_id", "hc_pln_other", "/v1/subscriptions/" + subID},
+		// An item changes only at the period's end, and only its plan.
+		{"/v1/subscriptions/" + subID + "/items/" + itemID, "immediate", true, "/v1/subscriptions/" + subID},
+		{"/v1/subscriptions/" + subID + "/items/" + itemID, "quantity", 3, "/v1/subscriptions/" + subID},
 		{"/v1/webhook-endpoints/endpoints/" + hook, "secret", "whsec_strict", ""},
 	}
 	for _, tc := range cases {

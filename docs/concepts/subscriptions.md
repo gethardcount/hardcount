@@ -5,9 +5,10 @@ after period. This page covers its statuses, what changes them, how
 billing periods are dated, and what happens when the plan changes, the
 subscription is canceled, or collection is paused.
 
-A subscription holds items. Each item is a plan and a quantity, such as
-3 seats of "Team". The quantity multiplies the plan's base fee. Usage is
-billed by the plan's prices, whatever the quantity.
+A subscription holds items, set when it is created. Each item is a plan
+and a quantity, such as 3 seats of "Team". The quantity multiplies the
+plan's base fee. Usage is billed by the plan's prices, whatever the
+quantity.
 
 ## Statuses
 
@@ -81,66 +82,26 @@ subscription that starts on January 31, on anniversary billing, bills:
 
 ## Plan changes
 
-Change an item's plan or quantity with
-`PATCH /v1/subscriptions/{id}/items/{itemID}`. Send one of:
+A subscription's items are set when it is created. To move an item to
+another plan, send
+`PATCH /v1/subscriptions/{id}/items/{itemID}` with
+`{"new_plan_id": "hc_pln_…"}`. The change applies at the end of the
+current period:
 
-- `{"quantity": 5}`: applies now.
-- `{"new_plan_id": "hc_pln_…"}`: applies at the end of the current period.
-  Hardcount sends `subscription.pending_change.scheduled`, and
-  `subscription.pending_change.applied` when it applies. Cancel it with
+- Hardcount sends `subscription.pending_change.scheduled`, and the item
+  shows the new plan in `pending_plan_id`.
+- When the period ends, Hardcount bills it on the item's current plan,
+  then moves the item and sends `subscription.pending_change.applied`.
+  The next period is billed on the new plan.
+- Cancel the change before then with
   `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`.
-- `{"new_plan_id": "hc_pln_…", "immediate": true}`: applies now.
 
-Add an item with `POST /v1/subscriptions/{id}/items` and remove one with
-`DELETE /v1/subscriptions/{id}/items/{itemID}`.
+Nothing is charged or credited when you schedule the change, so no money
+moves in the middle of a period.
 
-A change that applies now is prorated: the customer pays for each plan only
-for the days it was on. How depends on when the base fee is billed:
-
-- **Billed in arrears:** nothing happens now. The period's invoice bills
-  each part of the period at its own plan, for its own days.
-- **Billed in advance:** the period is already paid, so Hardcount settles
-  the difference now. An upgrade makes an invoice now. A downgrade or a
-  smaller quantity makes a credit note (a document that lowers what the
-  customer owes) for the unused part of the period. The share the customer
-  already paid goes to their credit balance. The share not paid yet lowers
-  what the open invoice asks for.
-
-On a plan billed in advance, a change that charges more now (an upgrade, a
-larger quantity or an added item) is refused with
-`409 unpaid_invoice_blocks_change` while the period's invoice is unpaid or
-written off. Settle or void that invoice first. A payment still in flight
-on it does not block the change, and neither does an invoice with nothing
-left to pay.
-
-Usage is always billed at the end of the period. Each part of the period
-is billed on the plan that was in force during it.
-
-### Worked example: an upgrade on June 11
-
-A customer is on "Starter", $30.00 a month, billed in advance on calendar
-billing. June's $30.00 invoice is paid. At 00:00 on June 11 you move them
-to "Pro", $60.00 a month, with `"immediate": true`.
-
-- June has 30 days, and 20 are left (June 11 to July 1).
-- The difference is (6,000 − 3,000) cents × 20 ÷ 30 = 2,000 cents.
-
-Hardcount makes an invoice now for $20.00, with two lines:
-
-| Line | Sum | Amount |
-|---|---|---|
-| Unused time on Starter (after Jun 11, 2026) | −3,000 × 20 ÷ 30 | −$20.00 |
-| Remaining time on Pro (after Jun 11, 2026) | the difference, plus the unused time | +$40.00 |
-
-The amounts are rounded once, half to the even cent. Days are whole days.
-A change at 14:00 on June 11 leaves 19 days and 10 hours, which rounds to
-19 days. The invoice is then (6,000 − 3,000) × 19 ÷ 30 = 1,900 cents,
-$19.00.
-
-The same change on plans billed in arrears makes no invoice now. July 1's
-invoice bills Starter for 10 days and Pro for 20:
-3,000 × 10 ÷ 30 = 1,000 cents, plus 6,000 × 20 ÷ 30 = 4,000 cents, so
-$50.00 of base fee.
+To move a customer to another plan now, cancel the subscription now (see
+[Cancel](#cancel)), which bills the usage so far, and create a new
+subscription on the other plan.
 
 ## Cancel
 

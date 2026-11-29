@@ -428,7 +428,7 @@ for (const width of [1440, 390]) {
     // Nothing in the dialog is wider than the dialog, and both actions are
     // fully inside it and on screen.
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    for (const name of ['Change plan', 'Cancel']) {
+    for (const name of ['Schedule change', 'Cancel']) {
       const button = dialog.getByRole('button', { name, exact: true })
       expect(await boxInside(button, dialog)).toBe(true)
       expect(await boxInside(button)).toBe(true)

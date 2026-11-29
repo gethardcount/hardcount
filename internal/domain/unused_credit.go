@@ -59,19 +59,13 @@ func creditShareFor(inv Invoice, gross int64) CreditShare {
 // share is the credit as it is, capped by the room on the invoice's total;
 // before tax it is grossed up by the invoice's total over its subtotal, and
 // capped by its room before tax. So two invoices billed under different
-// settings are each credited in their own terms. It is the one crediting rule
-// for every change that gives prepaid time back: a quantity decrease, a
-// downgrade, an item removal, a cancel and a cross-interval plan swap
-// (ADR-118).
+// settings are each credited in their own terms. It is the crediting rule of
+// a cancel, which gives the subscription's prepaid time back (ADR-118).
 //
 // The rule is "credit the invoice that charged it, newest first", which is
 // how Stripe credits a decrease ("based on the last price billed"):
 //
-//   - Candidates. With an itemID, only the invoices that charged that item:
-//     the cycle invoices (no source item) and the item's own proration
-//     invoices. A change to seat item A never credits the invoice that added
-//     item B. With no itemID (cancel, swap: the whole subscription) every
-//     funding invoice is a candidate.
+//   - Candidates. Every funding invoice of the period.
 //   - Order. Newest first by CreatedAt. On a tie the subscription_update
 //     invoice goes first, because it is the later price level (one action
 //     stamps every invoice it makes with its one instant). Then the
@@ -98,7 +92,7 @@ func creditShareFor(inv Invoice, gross int64) CreditShare {
 // all it asks for.
 // The caller records it on the change (uncredited_cents) instead of logging
 // it.
-func AllocateUnusedCredit(sources []Invoice, credited map[string]int64, itemID string, unusedCents int64) (shares []CreditShare, unplacedCents int64) {
+func AllocateUnusedCredit(sources []Invoice, credited map[string]int64, unusedCents int64) (shares []CreditShare, unplacedCents int64) {
 	if unusedCents <= 0 {
 		return nil, 0
 	}
@@ -110,9 +104,6 @@ func AllocateUnusedCredit(sources []Invoice, credited map[string]int64, itemID s
 	}
 	cands := make([]candidate, 0, len(sources))
 	for pos, inv := range sources {
-		if itemID != "" && inv.SourceSubscriptionItemID != "" && inv.SourceSubscriptionItemID != itemID {
-			continue // charged another item
-		}
 		var roomOnTotal int64
 		if inv.PaymentStatus == PaymentSucceeded || inv.PaymentInFlight() {
 			roomOnTotal = inv.TotalAmountCents - credited[inv.ID]

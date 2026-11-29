@@ -426,14 +426,8 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"subscription create [plan_id]", "POST", fixed("/v1/subscriptions"), func(o, f scopeRefs) any {
 			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cus, "items": []map[string]any{{"plan_id": f.plan2}}}
 		}, 422, "", 201},
-		{"subscription add item [plan_id]", "POST", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items" }, func(_, f scopeRefs) any {
-			return map[string]any{"plan_id": f.plan2}
-		}, 422, "", 201},
-		{"subscription item plan change now [new_plan_id]", "PATCH", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/items/" + o.activeItem }, func(_, f scopeRefs) any {
-			return map[string]any{"new_plan_id": f.plan3, "immediate": true}
-		}, 422, "", 200},
 		{"subscription item plan change scheduled [new_plan_id]", "PATCH", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/items/" + o.activeItem }, func(_, f scopeRefs) any {
-			return map[string]any{"new_plan_id": f.plan2, "immediate": false}
+			return map[string]any{"new_plan_id": f.plan2}
 		}, 422, "", 200},
 
 		// --- subscription and subscription item ids ---
@@ -443,13 +437,9 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"billing thresholds [subscription_item_id]", "PUT", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/billing-thresholds" }, func(_, f scopeRefs) any {
 			return map[string]any{"item_thresholds": []map[string]any{{"subscription_item_id": f.activeItem, "usage_gte": "100"}}}
 		}, 422, "", 200},
-		{"subscription add item [path subscription]", "POST", at("/v1/subscriptions/%s/items", sub), func(o, _ scopeRefs) any {
-			return map[string]any{"plan_id": o.plan3}
+		{"subscription item update [path item]", "PATCH", func(o, f scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items/" + f.item }, func(o, _ scopeRefs) any {
+			return map[string]any{"new_plan_id": o.plan2}
 		}, 404, "", 0},
-		{"subscription item update [path item]", "PATCH", func(o, f scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items/" + f.item }, func(_, _ scopeRefs) any {
-			return map[string]any{"quantity": 3}
-		}, 404, "", 0},
-		{"subscription item remove [path item]", "DELETE", func(o, f scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items/" + f.item }, none, 404, "", 0},
 		{"subscription item pending change cancel [path item]", "DELETE", func(o, f scopeRefs) string {
 			return "/v1/subscriptions/" + o.sub + "/items/" + f.item + "/pending-change"
 		}, none, 404, "", 0},

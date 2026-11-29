@@ -5,11 +5,11 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
-import { CANCEL_IMMEDIATELY_SENTENCE, changePlanNowHelper, changeQuantityText, PAUSE_DIALOG_SENTENCE, pauseCollectionToast, planChangeToast, removeItemText, scheduleCancelToast } from '@/lib/subscriptionCopy'
-import { api, formatCents, formatCentsBare, prorationText, formatDate, formatDateTime, type Subscription, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
+import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, PAUSE_DIALOG_SENTENCE, pauseCollectionToast, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
+import { api, formatCents, formatCentsBare, formatDate, formatDateTime, type Subscription, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
 import { civilDateFrom, formatCivilDate, formatCivilPeriod, startOfDayInTZ } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
-import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
+import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import { Combobox, type ComboboxOption } from '@/components/Combobox'
 import { Callout } from '@/components/Callout'
 import { NoticeRow } from '@/components/NoticeRow'
@@ -33,21 +33,20 @@ import { LoadError } from '@/components/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { DatePicker } from '@/components/ui/date-picker'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog'
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialog, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import { Loader2, Plus, HelpCircle, History } from 'lucide-react'
+import { Loader2, HelpCircle, History } from 'lucide-react'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailRow } from '@/components/DetailRow'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
@@ -64,12 +63,7 @@ function trimDecimal(s: string): string {
   return s.replace(/0+$/, '').replace(/\.$/, '')
 }
 
-type ItemDialogState =
-  | { kind: 'add' }
-  | { kind: 'change-plan'; item: SubscriptionItem }
-  | { kind: 'change-quantity'; item: SubscriptionItem }
-  | { kind: 'remove'; item: SubscriptionItem }
-  | null
+type ItemDialogState = { kind: 'change-plan'; item: SubscriptionItem } | null
 
 export default function SubscriptionDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -187,8 +181,8 @@ export default function SubscriptionDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['customer-overview', sub.customer_id] })
       queryClient.invalidateQueries({ queryKey: ['customer-subs-upcoming', sub.customer_id] })
     }
-    // Plan/quantity changes can credit the customer's balance via
-    // proration — refresh the balance-bearing families (2026-07-21 audit).
+    // A cancel's relief can credit the customer's balance — refresh the
+    // balance-bearing families (2026-07-21 audit).
     invalidateMoneySurfaces(queryClient, { customerId: sub?.customer_id })
   }
 
@@ -590,17 +584,12 @@ export default function SubscriptionDetailPage() {
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm">Items ({items.length})</CardTitle>
-            {sub.status === 'active' && plansData && (
-              <Button size="sm" variant="outline" onClick={() => setItemDialog({ kind: 'add' })}>
-                <Plus size={14} className="mr-1" /> Add item
-              </Button>
-            )}
           </div>
         </CardHeader>
         <CardContent className="p-0">
           {items.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-8">
-              No items on this subscription yet
+              This subscription has no items
             </p>
           ) : (
             <Table>
@@ -661,14 +650,8 @@ export default function SubscriptionDetailPage() {
                       <TableCell className="text-right">
                         {sub.status === 'active' && (
                           <div className="flex items-center gap-2 justify-end">
-                            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setItemDialog({ kind: 'change-quantity', item })}>
-                              Change quantity
-                            </Button>
                             <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setItemDialog({ kind: 'change-plan', item })}>
                               Change plan
-                            </Button>
-                            <Button size="sm" variant="outline" className="h-7 text-xs border-destructive text-destructive hover:bg-destructive/10" onClick={() => setItemDialog({ kind: 'remove', item })}>
-                              Remove
                             </Button>
                           </div>
                         )}
@@ -766,7 +749,7 @@ export default function SubscriptionDetailPage() {
                         {sub.billing_time === 'calendar'
                           ? 'For monthly plans, the first period runs from the day billing starts to the next 1st of the month, then bills on the 1st thereafter.'
                           : 'The period anchors on the day of the month billing started and rolls forward by the plan interval.'}
-                        {' '}Scheduled plan-interval changes (immediate=false) preserve the existing day-of-month anchor at the boundary. Immediate cross-interval swaps (e.g. yearly → monthly with immediate=true) re-anchor the cycle on the swap day.
+                        {' '}A plan change to another billing interval applies at the end of the period and keeps the day-of-month anchor.
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -1127,18 +1110,6 @@ export default function SubscriptionDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Add item */}
-      {itemDialog?.kind === 'add' && plansData && (
-        <AddItemDialog
-          subscription={sub}
-          plans={plansData}
-          existingPlanIDs={items.map(i => i.plan_id)}
-          onClose={() => setItemDialog(null)}
-          onAdded={() => { setItemDialog(null); invalidateAll(); toast.success('Item added') }}
-          onFailed={invalidateAll}
-        />
-      )}
-
       {/* Change Item Plan */}
       {itemDialog?.kind === 'change-plan' && plansData && (
         <ChangeItemPlanDialog
@@ -1146,55 +1117,15 @@ export default function SubscriptionDetailPage() {
           item={itemDialog.item}
           plans={plansData}
           existingPlanIDs={items.map(i => i.plan_id)}
+          periodEndLabel={sub.current_billing_period_end ? formatDate(sub.current_billing_period_end) : undefined}
           onClose={() => setItemDialog(null)}
           onFailed={invalidateAll}
           onChanged={(res) => {
             setItemDialog(null)
             invalidateAll()
-            if (res.proration) {
-              toast.success(prorationText(res.proration, planById(res.proration.new_plan_id)?.currency))
-            } else {
-              const np = res.new_period_invoice
-              const t = planChangeToast(
-                res.item,
-                res.item?.pending_plan_effective_at ? formatDate(res.item.pending_plan_effective_at) : undefined,
-                np ? { invoiceNumber: np.invoice_number, amountLabel: formatCents(np.total_amount_cents, np.currency), draft: np.status === 'draft' } : undefined,
-              )
-              toast.success(t.title, t.description ? { description: t.description } : undefined)
-            }
+            const t = planChangeToast(res.item.pending_plan_effective_at ? formatDate(res.item.pending_plan_effective_at) : undefined)
+            toast.success(t.title, { description: t.description })
           }}
-        />
-      )}
-
-      {/* Change Item Quantity */}
-      {itemDialog?.kind === 'change-quantity' && (
-        <ChangeItemQuantityDialog
-          subscriptionID={sub.id}
-          item={itemDialog.item}
-          plan={planById(itemDialog.item.plan_id)}
-          onClose={() => setItemDialog(null)}
-          onFailed={invalidateAll}
-          onChanged={(res) => {
-            setItemDialog(null)
-            invalidateAll()
-            if (res.proration) {
-              toast.success(prorationText(res.proration, planById(res.proration.new_plan_id)?.currency))
-            } else {
-              toast.success('Quantity updated')
-            }
-          }}
-        />
-      )}
-
-      {/* Remove item */}
-      {itemDialog?.kind === 'remove' && (
-        <RemoveItemConfirm
-          subscriptionID={sub.id}
-          item={itemDialog.item}
-          plan={planById(itemDialog.item.plan_id)}
-          onClose={() => setItemDialog(null)}
-          onRemoved={() => { setItemDialog(null); invalidateAll(); toast.success('Item removed') }}
-          onFailed={invalidateAll}
         />
       )}
 
@@ -1226,7 +1157,7 @@ export default function SubscriptionDetailPage() {
 // planOptionLabel is the single source of truth for how a plan reads in a
 // picker. The code disambiguates same-named plans (two "Pro Monthly"s are
 // indistinguishable without it) and the billing timing is the one fact that
-// predicts whether a swap is even allowed, so both earn a place in the row.
+// predicts whether a plan change is even allowed, so both earn a place in the row.
 function planOptionLabel(p: Plan): string {
   const timing = p.base_bill_timing === 'in_advance' ? 'billed in advance' : 'billed in arrears'
   return `${p.name} (${p.code}) — ${formatCents(p.base_amount_cents, p.currency)}/${p.billing_interval} · ${timing}`
@@ -1240,140 +1171,31 @@ function planComboboxOptions(plans: Plan[]): ComboboxOption[] {
     .map(p => ({ value: p.id, label: planOptionLabel(p), keywords: [p.code, p.name] }))
 }
 
-// AddItemDialog picks a plan + quantity and POSTs to /subscriptions/:id/items.
-// The backend rejects duplicates on (subscription, plan); we pre-filter to
-// keep the dropdown clean.
-function AddItemDialog({ subscription, plans, existingPlanIDs, onClose, onAdded, onFailed }: {
-  subscription: Subscription
-  plans: Plan[]
-  existingPlanIDs: string[]
-  onClose: () => void
-  onAdded: () => void
-  onFailed: () => void
-}) {
-  const [selectedPlan, setSelectedPlan] = useState('')
-  const [quantity, setQuantity] = useState('1')
-  const [quantityError, setQuantityError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  // One idempotency key per dialog open (same contract as the credit
-  // dialogs): item adds fire prorations, so a transient-failure retry must
-  // replay the original response, not add a second item's worth of charges.
-  const [idemKey] = useState(() => crypto.randomUUID())
-
-  // Same-interval only: the backend's mixed-interval guard rejects adding a
-  // yearly item to a monthly sub (and vice versa), so those options are
-  // noise that can only end in an error toast. Timing may mix (hybrid
-  // advance-base + arrears-usage subs are supported).
-  const currentInterval = plans.find(p => (subscription.items ?? []).some(i => i.plan_id === p.id))?.billing_interval
-  const candidatePlans = plans.filter(p => p.status === 'active' && !existingPlanIDs.includes(p.id))
-  const availablePlans = currentInterval
-    ? candidatePlans.filter(p => p.billing_interval === currentInterval)
-    : candidatePlans
-  const hiddenCount = candidatePlans.length - availablePlans.length
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!selectedPlan) return
-    // parseInt cut "2.7" to 2 and saved it; the box refuses it instead.
-    const qty = wholeUnits(quantity)
-    if (qty === null) {
-      setQuantityError('Enter a whole number, 1 or more.')
-      return
-    }
-    setSubmitting(true)
-    try {
-      await api.addSubscriptionItem(subscription.id, { plan_id: selectedPlan, quantity: qty }, idemKey)
-      onAdded()
-    } catch (err) {
-      onFailed()
-      showApiError(err, 'Failed to add item')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Add item</DialogTitle>
-          <DialogDescription>
-            Add a plan to this subscription. Added mid-period, it's billed only for the rest of the period.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div className="space-y-2">
-            <Label>Plan</Label>
-            <Combobox
-              value={selectedPlan}
-              onChange={setSelectedPlan}
-              options={planComboboxOptions(availablePlans)}
-              placeholder="Select a plan..."
-              emptyMessage="No plans available — all matching active plans are already on this subscription."
-              triggerClassName="w-full"
-            />
-            {hiddenCount > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {hiddenCount} plan{hiddenCount === 1 ? '' : 's'} on a different billing interval
-                {hiddenCount === 1 ? ' is' : ' are'} not shown — a subscription bills on one interval.
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="add-qty">Quantity</Label>
-            <Input
-              id="add-qty"
-              type="number"
-              min="1"
-              step="1"
-              value={quantity}
-              aria-invalid={quantityError ? true : undefined}
-              onChange={(e) => { setQuantity(e.target.value); setQuantityError('') }}
-            />
-            {quantityError && <p className="text-xs text-destructive">{quantityError}</p>}
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={submitting || !selectedPlan}>
-              {submitting ? (
-                <><Loader2 size={14} className="animate-spin mr-2" />Adding...</>
-              ) : 'Add item'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// ChangeItemPlanDialog swaps an item's plan. Immediate swaps prorate; deferred
-// swaps stamp pending_plan_id and apply at the next cycle boundary.
-function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, onClose, onChanged, onFailed }: {
+// ChangeItemPlanDialog schedules an item's plan change: the server stamps
+// pending_plan_id, and the change applies at the end of the current period.
+function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, periodEndLabel, onClose, onChanged, onFailed }: {
   subscriptionID: string
   item: SubscriptionItem
   plans: Plan[]
   existingPlanIDs: string[]
+  periodEndLabel: string | undefined
   onClose: () => void
   onChanged: (res: ItemChangeResult) => void
   onFailed: () => void
 }) {
   const [selectedPlan, setSelectedPlan] = useState('')
-  const [immediate, setImmediate] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  // One idempotency key per dialog open: a plan change fires prorations and
-  // (cross-interval) refund credit notes — a retry after a dropped response
-  // must replay, not re-credit. The retry would otherwise 400 on the
-  // same-plan guard while leaving the operator unsure what happened.
+  // One idempotency key per dialog open: a retry after a dropped response
+  // replays it, where it would otherwise 422 on the same-plan guard and leave
+  // the operator unsure what happened.
   const [idemKey] = useState(() => crypto.randomUUID())
 
   // Candidates: active plans that aren't the current item's plan and that
   // aren't already attached to another item on this subscription (the backend
   // rejects the duplicate with 409). Bill-timing must match the current plan
-  // — the backend 422s advance↔arrears swaps (Zuora-shape rejection; the
+  // — the backend 422s an advance↔arrears change (Zuora-shape rejection; the
   // operator path is cancel + recreate) — so cross-timing options are noise.
-  // Cross-INTERVAL swaps (monthly ↔ yearly) stay: those are supported.
+  // A change to another interval (monthly ↔ yearly) stays: it is supported.
   const currentPlan = plans.find(p => p.id === item.plan_id)
   const candidatePlans = plans.filter(
     p => p.status === 'active' && p.id !== item.plan_id && !existingPlanIDs.includes(p.id),
@@ -1388,10 +1210,7 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, on
     if (!selectedPlan) return
     setSubmitting(true)
     try {
-      const res = await api.updateSubscriptionItem(subscriptionID, item.id, {
-        new_plan_id: selectedPlan,
-        immediate,
-      }, idemKey)
+      const res = await api.updateSubscriptionItem(subscriptionID, item.id, { new_plan_id: selectedPlan }, idemKey)
       onChanged(res)
     } catch (err) {
       onFailed()
@@ -1406,6 +1225,7 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, on
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Change plan</DialogTitle>
+          <DialogDescription>{changePlanHelper(periodEndLabel)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
@@ -1434,178 +1254,17 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, on
             )}
           </div>
 
-          <label className="flex items-start gap-2 text-sm cursor-pointer">
-            <Checkbox
-              checked={immediate}
-              onCheckedChange={(checked) => setImmediate(checked === true)}
-              className="mt-0.5"
-            />
-            <div>
-              <span className="font-medium text-foreground">Change now</span>
-              {immediate ? (
-                <p className="text-xs text-muted-foreground mt-1">
-                  {changePlanNowHelper(
-                    (plans.find(p => p.id === selectedPlan) ?? currentPlan)?.base_bill_timing,
-                    newIntervalOf(currentPlan, plans.find(p => p.id === selectedPlan)),
-                  )}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground mt-1">
-                  Unchecked, the new plan starts at the next billing period and nothing is charged or credited now.
-                </p>
-              )}
-            </div>
-          </label>
-
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={submitting || !selectedPlan}>
               {submitting ? (
-                <><Loader2 size={14} className="animate-spin mr-2" />Changing...</>
-              ) : 'Change plan'}
+                <><Loader2 size={14} className="animate-spin mr-2" />Scheduling...</>
+              ) : 'Schedule change'}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-// newIntervalOf is the selected plan's billing interval when it differs from
-// the current plan's (a monthly ↔ yearly swap), else undefined.
-function newIntervalOf(current: Plan | undefined, selected: Plan | undefined): string | undefined {
-  if (!current || !selected || current.billing_interval === selected.billing_interval) return undefined
-  return selected.billing_interval
-}
-
-// ChangeItemQuantityDialog updates a single item's quantity. The backend
-// rejects no-ops (new qty == current qty) with a 422 — we pre-check to keep
-// the UX tight.
-function ChangeItemQuantityDialog({ subscriptionID, item, plan, onClose, onChanged, onFailed }: {
-  subscriptionID: string
-  item: SubscriptionItem
-  plan: Plan | undefined
-  onClose: () => void
-  onChanged: (res: ItemChangeResult) => void
-  onFailed: () => void
-}) {
-  const [quantity, setQuantity] = useState(String(item.quantity))
-  const [quantityError, setQuantityError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  // One idempotency key per dialog open — quantity changes fire prorations;
-  // a retry must replay, not re-prorate.
-  const [idemKey] = useState(() => crypto.randomUUID())
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    // parseInt cut "2.7" to 2 and saved it; the box refuses it instead.
-    const qty = wholeUnits(quantity)
-    if (qty === null) {
-      setQuantityError('Enter a whole number, 1 or more.')
-      return
-    }
-    if (qty === item.quantity) {
-      setQuantityError('That is already the quantity.')
-      return
-    }
-    setSubmitting(true)
-    try {
-      const res = await api.updateSubscriptionItem(subscriptionID, item.id, { quantity: qty }, idemKey)
-      onChanged(res)
-    } catch (err) {
-      onFailed()
-      showApiError(err, 'Failed to change quantity')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Change quantity</DialogTitle>
-          <DialogDescription>
-            {changeQuantityText(plan?.base_bill_timing)}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div>
-            <p className="text-sm text-muted-foreground">Plan</p>
-            <p className="text-sm font-semibold text-foreground mt-0.5">{plan?.name || item.plan_id}</p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="qty-input">Quantity</Label>
-            <Input
-              id="qty-input"
-              type="number"
-              min="1"
-              step="1"
-              value={quantity}
-              aria-invalid={quantityError ? true : undefined}
-              onChange={(e) => { setQuantity(e.target.value); setQuantityError('') }}
-            />
-            {quantityError && <p className="text-xs text-destructive">{quantityError}</p>}
-            <p className="text-xs text-muted-foreground">Current: {item.quantity}</p>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? (
-                <><Loader2 size={14} className="animate-spin mr-2" />Saving...</>
-              ) : 'Save'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// RemoveItemConfirm deletes an item. Removing mid-period generates a credit
-// for the unused portion of the just-paid period on the backend — surface
-// that explicitly so the operator isn't surprised.
-function RemoveItemConfirm({ subscriptionID, item, plan, onClose, onRemoved, onFailed }: {
-  subscriptionID: string
-  item: SubscriptionItem
-  plan: Plan | undefined
-  onClose: () => void
-  onRemoved: () => void
-  onFailed: () => void
-}) {
-  const [submitting, setSubmitting] = useState(false)
-
-  const handleConfirm = async () => {
-    setSubmitting(true)
-    try {
-      await api.removeSubscriptionItem(subscriptionID, item.id)
-      onRemoved()
-    } catch (err) {
-      onFailed()
-      showApiError(err, 'Failed to remove item')
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Remove item from subscription?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Removes <strong>{plan?.name || 'this item'}</strong> (quantity {item.quantity}).{removeItemText(plan?.base_bill_timing) ? ` ${removeItemText(plan?.base_bill_timing)}` : ''}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={handleConfirm} disabled={submitting}>
-            {submitting ? 'Removing...' : 'Remove item'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

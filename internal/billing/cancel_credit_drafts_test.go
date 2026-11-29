@@ -100,7 +100,7 @@ func TestWriteCancelReliefTx_MixedPaidUnpaid_AllInTx(t *testing.T) {
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		SubtotalCents: 3000, TotalAmountCents: 3000, AmountDueCents: 3000,
-		BillingReason: domain.BillingReasonSubscriptionUpdate, SourcePlanChangedAt: &changeAt,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
 		BillingPeriodStart: changeAt, BillingPeriodEnd: periodEnd, CreatedAt: changeAt,
 	}
 	sub, inv, pricing := canceledInAdvanceSub([]domain.Invoice{baseInv, upInv}, []domain.InvoiceLineItem{baseLine})
@@ -204,7 +204,7 @@ func TestWriteCancelReliefTx_MultiPaidSource_RespectsHeadroom(t *testing.T) {
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
 		SubtotalCents: 5000, TotalAmountCents: 5000,
-		BillingReason: domain.BillingReasonSubscriptionUpdate, SourcePlanChangedAt: &changeAt,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
 		BillingPeriodStart: changeAt, BillingPeriodEnd: periodEnd,
 	}
 	_ = periodStart
@@ -244,7 +244,7 @@ func TestReliefTx_FullyUnusedUnpaidWithAppliedCredits_NoDoubleRelief(t *testing.
 		ID: "inv_up", TenantID: "t1", SubscriptionID: "sub_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
 		SubtotalCents: 5067, TotalAmountCents: 5067, AmountDueCents: 3067,
-		BillingReason: domain.BillingReasonSubscriptionUpdate, SourcePlanChangedAt: &upgradeAt,
+		BillingReason:      domain.BillingReasonSubscriptionUpdate,
 		BillingPeriodStart: upgradeAt, BillingPeriodEnd: periodEnd,
 	}
 	// The upgrade invoice's lines as the proration writer leaves them: a

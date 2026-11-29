@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/doctor"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -54,7 +53,6 @@ type lagRig struct {
 	planA    string
 	planB    string // monthly, base 6000c, same meter, same timing
 	planC    string // monthly, base 1000c, no meter, same timing (an add-on)
-	planY    string // yearly, base 30000c, same meter, same timing
 	custExt  string
 	custID   string
 	subID    string
@@ -134,7 +132,6 @@ func newLagRigBare(t *testing.T, timing string, grantCents int64, opts ...Server
 	r.planA = plan("plan_a", "monthly", 3000, []string{r.meterID})
 	r.planB = plan("plan_b", "monthly", 6000, []string{r.meterID})
 	r.planC = plan("plan_c", "monthly", 1000, []string{})
-	r.planY = plan("plan_y", "yearly", 30000, []string{r.meterID})
 	cust := r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
 		"external_id": r.custExt, "display_name": "Lag Customer", "email": "lag@example.test",
 	}, http.StatusCreated)
@@ -270,6 +267,12 @@ func (r *lagRig) invoices() []lagInvoice {
 		_ = lr.Close()
 	}
 	return out
+}
+
+// invoice is the invoice as GET /v1/invoices/{id} returns it.
+func (r *lagRig) invoice(invID string) map[string]any {
+	r.t.Helper()
+	return flowObj(r.must(http.MethodGet, "/v1/invoices/"+invID, r.clk.Now(r.t.Context()), nil, http.StatusOK), "invoice")
 }
 
 func (r *lagRig) logInvoices(invs []lagInvoice) {
@@ -441,7 +444,7 @@ func TestCloseLag_ResumeCollection_InGap(t *testing.T) {
 	}
 }
 
-// --- D1: item writes ----------------------------------------------------------
+// --- D1: plan changes ---------------------------------------------------------
 
 // TestCloseLag_ScheduledPlanChange_InGap: two hours after B the operator
 // schedules a change to plan B "at period end". The period running is May,
@@ -449,7 +452,7 @@ func TestCloseLag_ResumeCollection_InGap(t *testing.T) {
 func TestCloseLag_ScheduledPlanChange_InGap(t *testing.T) {
 	r := newLagRig(t, "in_advance", false)
 	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(2*time.Hour),
-		map[string]any{"new_plan_id": r.planB, "immediate": false}, http.StatusOK)
+		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
 	r.run(lagB.Add(3 * time.Hour))
 
 	invs := r.invoices()
@@ -470,7 +473,7 @@ func TestCloseLag_ScheduledPlanChange_InGap(t *testing.T) {
 func TestCloseLag_CancelPendingPlanChange_InGap(t *testing.T) {
 	r := newLagRig(t, "in_advance", false)
 	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": r.planB, "immediate": false}, http.StatusOK)
+		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
 	code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA+"/pending-change", lagB.Add(2*time.Hour), nil)
 	wantAPIError(t, code, raw, http.StatusConflict, "invalid_state", "already took effect")
 	r.run(lagB.Add(3 * time.Hour))
@@ -483,311 +486,28 @@ func TestCloseLag_CancelPendingPlanChange_InGap(t *testing.T) {
 	}
 }
 
-// mayBase sums every base line billed for May (its prepaid base, prorations).
-func mayBase(invs []lagInvoice) int64 {
-	var n int64
-	for _, i := range invs {
-		for _, l := range i.lines {
-			if l.typ == "base_fee" && l.start != nil && !l.start.Before(lagB) && l.start.Before(lagP2) {
-				n += l.amount
-			}
-		}
-	}
-	return n
-}
-
-// TestCloseLag_ItemWrites_InGap: an in_advance item write 36 hours after B
-// (the run is late: downtime, or a failed attempt waiting to retry). P0's
-// close bills May's prepaid base for the items as they stood at B; the write
-// then prorates from its own instant inside May. Before the fix the write
-// saw the ended period (no proration: none of it was left) and the late close
-// billed the whole of May at the post-write items.
-func TestCloseLag_ItemWrites_InGap(t *testing.T) {
-	at := lagB.Add(36 * time.Hour)
-	cases := []struct {
-		name      string
-		withAddOn bool
-		write     func(r *lagRig) (string, string, any)
-		// wantCycleBase is May's prepaid base on P0's close: the items as
-		// they stood at B.
-		wantCycleBase int64
-		// wantProration is the base the write invoices for the rest of May
-		// (30 of May's 31 days, from B+36h); wantCredit the credit a
-		// removal grants for it.
-		wantProration, wantCredit int64
-	}{
-		{"quantity 1 to 3", false, func(r *lagRig) (string, string, any) {
-			return http.MethodPatch, "/v1/subscriptions/" + r.subID + "/items/" + r.itemA, map[string]any{"quantity": 3}
-		}, 3000, 5806, 0}, // 2 more units x 3000c x 30/31
-		{"immediate plan change A to B", false, func(r *lagRig) (string, string, any) {
-			return http.MethodPatch, "/v1/subscriptions/" + r.subID + "/items/" + r.itemA, map[string]any{"new_plan_id": r.planB, "immediate": true}
-		}, 3000, 2903, 0}, // (6000c - 3000c) x 30/31
-		{"add item C", false, func(r *lagRig) (string, string, any) {
-			return http.MethodPost, "/v1/subscriptions/" + r.subID + "/items", map[string]any{"plan_id": r.planC, "quantity": 1}
-		}, 3000, 968, 0}, // 1000c x 30/31
-		{"remove item C", true, func(r *lagRig) (string, string, any) {
-			s := r.sub()
-			var c string
-			for _, it := range s.Items {
-				if it.PlanID == r.planC {
-					c = it.ID
-				}
-			}
-			return http.MethodDelete, "/v1/subscriptions/" + r.subID + "/items/" + c, nil
-		}, 4000, 0, 968}, // 1000c x 30/31 back as credit
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r := newLagRig(t, "in_advance", c.withAddOn)
-			// A balance that pays May's invoice when P0 closes: an upgrade
-			// against an unpaid invoice for the running period is refused
-			// (ADR-050), which is not what these cases test.
-			r.must(http.MethodPost, "/v1/credits/grant", at.Add(-time.Hour), map[string]any{
-				"customer_id": r.custID, "currency": "USD", "amount_cents": 20000, "description": "close lag fixture",
-			}, http.StatusCreated)
-			method, path, body := c.write(r)
-			code, raw := r.do(method, path, at, body)
-			t.Logf("%s %s at B+36h: %d %s", method, path, code, raw)
-			if code >= 300 {
-				t.Fatalf("write refused: %d %s", code, raw)
-			}
-			r.run(at.Add(time.Hour))
-			invs := r.invoices()
-			r.logInvoices(invs)
-			t.Logf("May base billed in total: %dc; credit balance %dc", mayBase(invs), r.creditBalance())
-			may := r.cycleInvoice(invs, lagB)
-			if may.sum("base_fee") != c.wantCycleBase {
-				t.Errorf("May's prepaid base on P0's close = %dc, want %dc (the items as they stood at B; the change prorates from B+36h)", may.sum("base_fee"), c.wantCycleBase)
-			}
-			// The proration is the rest of May, from the write's instant.
-			var prorated int64
-			for _, i := range invs {
-				if i.reason == string(domain.BillingReasonSubscriptionUpdate) {
-					if !i.start.Equal(at) || !i.end.Equal(lagP2) {
-						t.Errorf("proration invoice headed [%v, %v), want [%v, %v)", i.start, i.end, at, lagP2)
-					}
-					prorated += i.sum("base_fee")
-				}
-			}
-			if prorated != c.wantProration {
-				t.Errorf("proration invoiced = %dc, want %dc for the rest of May", prorated, c.wantProration)
-			}
-			// May's cycle invoice is paid from the 20000c grant; a removal
-			// credits the rest of May back.
-			if bal, want := r.creditBalance(), 20000-c.wantCycleBase+c.wantCredit; bal != want {
-				t.Errorf("credit balance = %dc, want %dc (20000c - May's %dc + %dc removal credit)", bal, want, c.wantCycleBase, c.wantCredit)
-			}
-		})
-	}
-}
-
-// TestCloseLag_ItemWritesWhileBillingFails_Refused: P0 ended and its close
-// fails (the tenant's net terms are negative). An item add, a quantity
-// change and an item removal in the gap are each refused with 409
-// unbilled_period, and none of them is written: acting on the ended period
-// would decide what its close bills.
-func TestCloseLag_ItemWritesWhileBillingFails_Refused(t *testing.T) {
-	r := newLagRig(t, "in_advance", true)
-	// A second add-on with no meter, so the add is valid on its own merits.
-	planD := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-		"code": "plan_d", "name": "plan_d", "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 500, "base_bill_timing": "in_advance",
-	}, http.StatusCreated)["id"].(string)
+// TestCloseLag_PlanChangeWhileBillingFails_Refused: P0 ended and its close
+// fails (the tenant's net terms are negative). A plan change in the gap is
+// refused with 409 unbilled_period, and nothing is scheduled: acting on the
+// ended period would decide what its close bills.
+func TestCloseLag_PlanChangeWhileBillingFails_Refused(t *testing.T) {
+	r := newLagRig(t, "in_advance", false)
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = -1 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
-	var addOn string
-	for _, it := range r.sub().Items {
-		if it.PlanID == r.planC {
-			addOn = it.ID
-		}
-	}
-	at := lagB.Add(time.Hour)
-	writes := []struct {
-		method, path string
-		body         any
-	}{
-		{http.MethodPost, "/v1/subscriptions/" + r.subID + "/items", map[string]any{"plan_id": planD, "quantity": 1}},
-		{http.MethodPatch, "/v1/subscriptions/" + r.subID + "/items/" + r.itemA, map[string]any{"quantity": 3}},
-		{http.MethodDelete, "/v1/subscriptions/" + r.subID + "/items/" + addOn, nil},
-	}
-	for _, w := range writes {
-		code, raw := r.do(w.method, w.path, at, w.body)
-		wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
-	}
+	code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(time.Hour), map[string]any{"new_plan_id": r.planB})
+	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	s := r.sub()
-	if !s.CurrentBillingPeriodStart.Equal(lagP0) || len(s.Items) != 2 {
-		t.Fatalf("after the refusals: period start=%v items=%d, want [Apr 1, May 1) with its 2 items", s.CurrentBillingPeriodStart, len(s.Items))
+	if !s.CurrentBillingPeriodStart.Equal(lagP0) {
+		t.Fatalf("after the refusal: period start=%v, want Apr 1", s.CurrentBillingPeriodStart)
 	}
-	for _, it := range s.Items {
-		if it.Quantity != 1 {
-			t.Errorf("item %s quantity = %d, want 1: the refused write changed it", it.PlanID, it.Quantity)
-		}
+	if it := s.Items[0]; it.PlanID != r.planA || it.PendingPlanID != "" {
+		t.Errorf("item plan=%s pending=%q, want plan A and nothing scheduled", it.PlanID, it.PendingPlanID)
 	}
 	if s.BillingFailure == nil {
-		t.Errorf("billing failure not saved; want the first refused write's attempt recorded")
+		t.Errorf("billing failure not saved; want the refused write's attempt recorded")
 	}
 	for _, i := range r.invoices() {
 		if i.reason != string(domain.BillingReasonSubscriptionCreate) {
 			t.Errorf("invoice %s [%v, %v) written by a refused write", i.reason, i.start, i.end)
-		}
-	}
-}
-
-// TestCloseLag_NoItemsFailure_AddItemRecovers: the close of P0 fails because
-// the subscription has no items, and the saved failure tells the operator to
-// add an item, then retry billing. That way out must work in the gap: the
-// add is not refused (there is nothing on the ended period to protect), and
-// the retry then bills April.
-//
-// Mutation seam: drop the no-items exemption from CloseEndedPeriodFirst → the
-// add answers 409 unbilled_period and the subscription can never be billed.
-func TestCloseLag_NoItemsFailure_AddItemRecovers(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	r.exec(`UPDATE subscription_items SET deleted_at = $1 WHERE id = $2`, lagP0.AddDate(0, 0, 1), r.itemA)
-
-	if code, raw := r.do(http.MethodPost, "/v1/billing/run", lagB.Add(time.Hour), nil); code != http.StatusPartialContent {
-		t.Fatalf("billing run with no items: %d %s, want 206 with the failure", code, raw)
-	}
-	if f := r.sub().BillingFailure; f == nil || !strings.Contains(f.LastError, "Add an item") {
-		t.Fatalf("billing failure = %+v, want the no-items failure", f)
-	}
-
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/items", lagB.Add(2*time.Hour), map[string]any{"plan_id": r.planA, "quantity": 1}, http.StatusCreated)
-	out := r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/retry-billing", lagB.Add(3*time.Hour), nil, http.StatusOK)
-	if n, _ := out["invoices_generated"].(float64); n != 1 {
-		t.Fatalf("retry billing generated %v invoices, want 1: %v", out["invoices_generated"], out)
-	}
-	s := r.sub()
-	if s.BillingFailure != nil || !s.CurrentBillingPeriodStart.Equal(lagB) {
-		t.Errorf("after the retry: failure=%+v period start=%v, want no failure and the period [May 1, Jun 1)", s.BillingFailure, s.CurrentBillingPeriodStart)
-	}
-	apr := r.cycleInvoice(r.invoices(), lagP0)
-	if apr.sum("usage") != 100 {
-		t.Errorf("April usage billed = %dc, want 100c", apr.sum("usage"))
-	}
-}
-
-// --- D3: cross-interval plan swap -------------------------------------------
-
-// TestCloseLag_CrossIntervalSwap_InGap: two hours after B the operator swaps
-// the monthly plan for the yearly one, immediately. April's 100c of usage
-// must be billed: the swap must not re-anchor past an ended, unbilled period.
-func TestCloseLag_CrossIntervalSwap_InGap(t *testing.T) {
-	for _, timing := range []string{"in_advance", "in_arrears"} {
-		t.Run(timing, func(t *testing.T) {
-			r := newLagRig(t, timing, false)
-			r.ingest(lagP0.AddDate(0, 0, 19), 100)
-			code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(2*time.Hour),
-				map[string]any{"new_plan_id": r.planY, "immediate": true})
-			t.Logf("PATCH swap to yearly at B+2h: %d %s", code, raw)
-			r.run(lagB.Add(3 * time.Hour))
-			s := r.sub()
-			t.Logf("after the run: period=[%v, %v) next=%v", s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, s.NextBillingAt)
-			invs := r.invoices()
-			r.logInvoices(invs)
-			var aprUsage, aprBase int64
-			for _, i := range invs {
-				for _, l := range i.lines {
-					if l.start != nil && l.start.Equal(lagP0) {
-						if l.typ == "usage" {
-							aprUsage += l.amount
-						}
-						if l.typ == "base_fee" {
-							aprBase += l.amount
-						}
-					}
-				}
-			}
-			if aprUsage != 100 {
-				t.Errorf("April usage billed = %dc, want 100c", aprUsage)
-			}
-			if aprBase != 3000 {
-				t.Errorf("April base billed = %dc, want 3000c: April ran to its end on plan A", aprBase)
-			}
-		})
-	}
-}
-
-// TestCrossIntervalSwap_InAdvance_BillsOldPeriodUsageOnce: mid-April the
-// operator swaps the monthly in_advance plan for the yearly one, immediately.
-// The swap moves the period to [swap, swap + 1 year), so the usage of
-// [Apr 1, swap) has no other closer: the swap's invoice bills it, beside the
-// new year's base, stamped with the old window. The yearly close then bills
-// only what came after the swap.
-//
-// Mutation seams: drop the carried usage lines (the swap invoice bills 0c of
-// usage and April's 100c is never billed); end the old window at the new
-// period end (its line then overlaps the yearly close's [swap, new end) line,
-// and the doctor flags it); start it at the swap (April's 100c is never
-// billed).
-func TestCrossIntervalSwap_InAdvance_BillsOldPeriodUsageOnce(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
-	r.ingest(time.Date(2026, 4, 10, 9, 0, 0, 0, time.UTC), 100)
-	swapAt := time.Date(2026, 4, 16, 12, 0, 0, 0, time.UTC)
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, swapAt,
-		map[string]any{"new_plan_id": r.planY, "immediate": true}, http.StatusOK)
-	s := r.sub()
-	if s.CurrentBillingPeriodStart == nil || !s.CurrentBillingPeriodStart.Equal(swapAt) || s.CurrentBillingPeriodEnd == nil {
-		t.Fatalf("after the swap: period [%v, %v), want it to start at the swap %v", s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, swapAt)
-	}
-	newPE := *s.CurrentBillingPeriodEnd
-	r.ingest(time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC), 7)
-	r.run(newPE.Add(time.Hour))
-
-	invs := r.invoices()
-	r.logInvoices(invs)
-
-	var swapInv []lagInvoice
-	for _, i := range invs {
-		if i.reason == string(domain.BillingReasonSubscriptionCreate) && i.start.Equal(swapAt) {
-			swapInv = append(swapInv, i)
-		}
-	}
-	if len(swapInv) != 1 {
-		t.Fatalf("%d swap invoices headed at %v, want 1", len(swapInv), swapAt)
-	}
-	sw := swapInv[0]
-	if sw.sum("base_fee") != 30000 {
-		t.Errorf("swap invoice base = %dc, want the new year's 30000c", sw.sum("base_fee"))
-	}
-	if sw.sum("usage") != 100 {
-		t.Errorf("swap invoice usage = %dc, want 100c: the usage of [Apr 1, swap) under the old plan", sw.sum("usage"))
-	}
-	for _, l := range sw.lines {
-		if l.typ == "usage" && (l.start == nil || !l.start.Equal(lagP0)) {
-			t.Errorf("swap invoice usage line starts %v, want the old period start %v", l.start, lagP0)
-		}
-	}
-
-	yearly := r.cycleInvoice(invs, newPE)
-	if yearly.sum("usage") != 7 {
-		t.Errorf("yearly close usage = %dc, want 7c: only the usage after the swap", yearly.sum("usage"))
-	}
-	for _, l := range yearly.lines {
-		if l.start != nil && l.start.Equal(lagP0) {
-			t.Errorf("yearly close carries a %s line starting Apr 1 (%dc): the old window was billed again", l.typ, l.amount)
-		}
-	}
-
-	var oldWindowUsage int64
-	for _, i := range invs {
-		for _, l := range i.lines {
-			if l.typ == "usage" && l.start != nil && !l.start.Before(lagP0) && l.start.Before(swapAt) {
-				oldWindowUsage += l.amount
-			}
-		}
-	}
-	if oldWindowUsage != 100 {
-		t.Errorf("usage stamped in [Apr 1, swap) over all live invoices = %dc, want exactly 100c", oldWindowUsage)
-	}
-
-	res := doctor.Run(context.Background(), testutil.AdminPool(t), doctor.Checks)
-	for _, e := range res.Errors {
-		t.Errorf("doctor check failed to run: %v", e)
-	}
-	for _, v := range res.Violations {
-		if v.Check.Name == "usage_billed_once_per_customer_meter_window" && strings.Contains(v.Detail, r.subID) {
-			t.Errorf("doctor: usage billed twice: %s %s", v.RowID, v.Detail)
 		}
 	}
 }

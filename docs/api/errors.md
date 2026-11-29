@@ -106,7 +106,7 @@ decide.
 
 These routes answer `concurrent_change`:
 
-- Subscriptions: create, cancel, and add, change or remove an item.
+- Subscriptions: create, cancel, and schedule a plan change on an item.
 - Customers: update, and write the billing profile.
 - Invoices: create, record payment, and collect when it settles the invoice
   without a card charge.
@@ -119,8 +119,8 @@ a deadlock or an ended lock wait answers `500` `internal_error`, which an
 `Idempotency-Key` stores ([Idempotency](idempotency.md)).
 
 A cancel prices its final invoice before it writes anything. When the
-subscription changes in that time (a billing period closes, a spend-threshold
-invoice is issued or voided, an item changes), the cancel writes nothing and
+subscription changes in that time (a billing period closes, or a
+spend-threshold invoice is issued or voided), the cancel writes nothing and
 prices once more on its own. If the subscription changes again, the cancel
 answers `concurrent_change` and the subscription is not canceled.
 
@@ -128,7 +128,7 @@ After `concurrent_change`, a step that the request saved on its own before
 Postgres stopped it stays done. The routes not listed here save nothing
 first:
 
-- **Cancel, and adding, changing or removing an item:** the invoice for a
+- **Cancel, and scheduling a plan change:** the invoice for a
   billing period that had already ended. It may already be charged. The
   request sent again does not bill that period twice.
 - **Collect:** the customer's credit that the request applied to the invoice
@@ -158,10 +158,8 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `unpaid_invoice_blocks_change` | A change that charges more (an upgrade, an added item, more seats) while the current period's invoice is unpaid. A written-off invoice counts as unpaid. | Collect or void that invoice first; writing it off does not lift this |
-| `funding_invoice_tax_pending` | A change that credits unused time (a cancel, a downgrade, a removed item), while the invoice that billed that time is a draft whose tax is not worked out yet | Try again later |
+| `funding_invoice_tax_pending` | A cancel, which credits unused time, while the invoice that billed that time is a draft whose tax is not worked out yet | Try again later |
 | `item_changed` | The subscription's items changed while the request ran | Read it again, then retry |
-| `subscription_period_moved` | The subscription moved to a new billing period while the request ran, or (an immediate change to a plan with another billing interval) a spend-threshold invoice has billed this subscription past the current time, or, billed in arrears, up to it | Read it again, then retry, or schedule the change for the next period |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**
@@ -200,7 +198,7 @@ These guard against a record being written twice, mostly by Hardcount's own
 billing run. A request rarely gets one. Do not retry; read the invoice or
 the credit ledger, and report it if the state looks wrong:
 `invoice_number_taken`, `invoice_billing_period_taken`,
-`invoice_threshold_cycle_taken`, `invoice_proration_source_taken`,
+`invoice_threshold_cycle_taken`,
 `invoice_public_token_collision`, `invoice_unique_violation`,
 `credit_note_source_taken`,
 `credit_reversal_source_taken`, `credit_proration_source_taken`,
@@ -263,7 +261,6 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `idempotency_unavailable` | Hardcount could not record the `Idempotency-Key`, so it ran nothing | Retry with the same key after `Retry-After` (1 second) |
 | `ingest_unavailable` | The usage store did not answer. Nothing was recorded. | Send the same events again |
 | `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
-| `proration_unavailable` | Adding an item, or an immediate quantity or plan change that costs more, could not check whether the current period's invoice is paid. The change was not made. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
@@ -288,8 +285,8 @@ Each sends a `Retry-After` header with the seconds to wait.
   the same request with the same key. Nothing ran.
 - **`503` `ingest_unavailable`:** send the same events with the same keys.
   Nothing was recorded.
-- **`503` `currency_unavailable`, `proration_unavailable`,
-  `settings_unavailable` and `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
+- **`503` `currency_unavailable`, `settings_unavailable` and
+  `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.
 - **`500`, `502` and `504` on a usage route:** send the same events with
   the same keys. A key is never counted twice.

@@ -30,7 +30,6 @@ type memStore struct {
 	clearPauseOverride error
 	subs               map[string]domain.Subscription
 	items              map[string]domain.SubscriptionItem
-	itemChanges        []domain.SubscriptionItemChange
 	// events records each EnqueueEventTx call: the item events the service
 	// queues on the change's tx. The store's own writers queue the
 	// lifecycle events, which the real-Postgres tests check.
@@ -87,7 +86,6 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 		it.UpdatedAt = now
 		m.items[it.ID] = it
 		hydrated = append(hydrated, it)
-		m.recordChange(it, "add", "", it.PlanID, 0, it.Quantity, now)
 	}
 	s.Items = hydrated
 	m.subs[s.ID] = s
@@ -111,26 +109,6 @@ func (m *memStore) CreateWithBill(ctx context.Context, tenantID string, s domain
 		}
 	}
 	return created, nil
-}
-
-// recordChange mirrors the DB trigger that fills
-// subscription_item_changes (migration 0029). Each mutation through
-// the mem store appends a change row so tests that exercise
-// segment-aware billing see the same audit log shape as production.
-func (m *memStore) recordChange(it domain.SubscriptionItem, changeType, fromPlanID, toPlanID string, fromQty, toQty int64, at time.Time) {
-	m.itemChanges = append(m.itemChanges, domain.SubscriptionItemChange{
-		ID:                 fmt.Sprintf("hc_sic_%d", len(m.itemChanges)+1),
-		TenantID:           it.TenantID,
-		SubscriptionID:     it.SubscriptionID,
-		SubscriptionItemID: it.ID,
-		ChangeType:         changeType,
-		FromPlanID:         fromPlanID,
-		ToPlanID:           toPlanID,
-		FromQuantity:       fromQty,
-		ToQuantity:         toQty,
-		ChangedAt:          at,
-		CreatedAt:          at,
-	})
 }
 
 func (m *memStore) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
@@ -191,7 +169,7 @@ func (m *memStore) Update(ctx context.Context, tenantID string, s domain.Subscri
 
 // ClosePeriodTx mirrors the store's ADR-115 CAS exactly: the row must still
 // match `expected` (status, period start, watermark) or nothing changes.
-func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time, anchorDay int) error {
+func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	s, ok := m.subs[id]
 	if !ok || s.TenantID != tenantID {
 		return errs.ErrNotFound
@@ -202,7 +180,6 @@ func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, tenantID, id stri
 	s.CurrentBillingPeriodStart = &periodStart
 	s.CurrentBillingPeriodEnd = &periodEnd
 	s.NextBillingAt = &nextBillingAt
-	s.BillingAnchorDay = anchorDay
 	m.subs[id] = s
 	return nil
 }
@@ -474,17 +451,13 @@ func (m *memStore) LockForItemChangeTx(ctx context.Context, _ *sql.Tx, tenantID,
 	return m.Get(ctx, tenantID, subscriptionID)
 }
 
-// LockPlansTx: no locks in memory. The order is proven against real Postgres
-// in plan_lock_order_integration_test.go.
-func (m *memStore) LockPlansTx(context.Context, *sql.Tx, []string) error { return nil }
-
 // WithTenantTx: no transactions in memory; the *Tx methods ignore the tx.
 // When fn fails, the rows it wrote are restored, as the real store's
 // rollback does, so a test can see that a failed change left nothing behind.
 func (m *memStore) WithTenantTx(_ context.Context, _ string, fn func(tx *sql.Tx) error) error {
-	subs, items, changes := maps.Clone(m.subs), maps.Clone(m.items), len(m.itemChanges)
+	subs, items := maps.Clone(m.subs), maps.Clone(m.items)
 	if err := fn(nil); err != nil {
-		m.subs, m.items, m.itemChanges = subs, items, m.itemChanges[:changes]
+		m.subs, m.items = subs, items
 		return err
 	}
 	return nil
@@ -496,63 +469,6 @@ func (m *memStore) GetItem(ctx context.Context, tenantID, itemID string) (domain
 		return domain.SubscriptionItem{}, errs.ErrNotFound
 	}
 	return it, nil
-}
-
-// AddItemTx and the other item *Tx methods ignore the tx: the fake is in
-// memory, and WithTenantTx restores what a failed transaction wrote.
-func (m *memStore) AddItemTx(ctx context.Context, _ *sql.Tx, tenantID string, item domain.SubscriptionItem) (domain.SubscriptionItem, error) {
-	for _, existing := range m.items {
-		if existing.SubscriptionID == item.SubscriptionID && existing.PlanID == item.PlanID {
-			return domain.SubscriptionItem{}, errs.ErrAlreadyExists
-		}
-	}
-	item.ID = fmt.Sprintf("%s_item_%d", item.SubscriptionID, len(m.items)+1)
-	item.TenantID = tenantID
-	now := clock.Now(ctx)
-	item.CreatedAt = now
-	item.UpdatedAt = now
-	m.items[item.ID] = item
-	m.recordChange(item, "add", "", item.PlanID, 0, item.Quantity, now)
-	return item, nil
-}
-
-func (m *memStore) UpdateItemQuantityTx(ctx context.Context, _ *sql.Tx, tenantID, itemID string, quantity int64) (domain.SubscriptionItem, error) {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	prevQty := it.Quantity
-	it.Quantity = quantity
-	it.UpdatedAt = clock.Now(ctx)
-	m.items[itemID] = it
-	m.recordChange(it, "quantity", it.PlanID, it.PlanID, prevQty, quantity, it.UpdatedAt)
-	return it, nil
-}
-
-func (m *memStore) ApplyItemPlanImmediatelyTx(ctx context.Context, _ *sql.Tx, tenantID, itemID, newPlanID string, changedAt time.Time) (domain.SubscriptionItem, error) {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	oldPlan := it.PlanID
-	it.PlanID = newPlanID
-	it.PlanChangedAt = &changedAt
-	it.PendingPlanID = ""
-	it.PendingPlanEffectiveAt = nil
-	it.UpdatedAt = changedAt
-	m.items[itemID] = it
-	m.recordChange(it, "plan", oldPlan, newPlanID, it.Quantity, it.Quantity, changedAt)
-	return it, nil
-}
-
-func (m *memStore) RemoveItemTx(ctx context.Context, _ *sql.Tx, tenantID, itemID string) error {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return errs.ErrNotFound
-	}
-	delete(m.items, itemID)
-	m.recordChange(it, "remove", it.PlanID, "", it.Quantity, 0, clock.Now(ctx))
-	return nil
 }
 
 // FindMeterConflicts: the in-memory fake reports no conflicts — the
@@ -617,26 +533,6 @@ func (m *memStore) ClearBillingThresholds(ctx context.Context, tenantID, id stri
 	m.subs[id] = s
 	s.Items = m.hydrateItems(id)
 	return s, nil
-}
-
-func (m *memStore) ListItemChangesInPeriod(_ context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.SubscriptionItemChange, error) {
-	var out []domain.SubscriptionItemChange
-	for _, c := range m.itemChanges {
-		if c.TenantID != tenantID || c.SubscriptionID != subscriptionID {
-			continue
-		}
-		if !c.ChangedAt.After(periodStart) || c.ChangedAt.After(periodEnd) {
-			continue
-		}
-		out = append(out, c)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].ChangedAt.Equal(out[j].ChangedAt) {
-			return out[i].ChangedAt.Before(out[j].ChangedAt)
-		}
-		return out[i].ID < out[j].ID
-	})
-	return out, nil
 }
 
 // hydrateItems returns a subscription's items in the real store's order
@@ -895,27 +791,16 @@ func TestCreate(t *testing.T) {
 // ADR-031 / ADR-118 tests.
 type fakeBiller struct {
 	// finishErr is what FinishRelief returns: a relief note that was not issued.
-	finishErr error
-	// thresholdBilledThrough feeds ThresholdBilledThroughTx — the swap's
-	// fire-vs-swap guard (ADR-115). nil = no threshold fire this period.
-	thresholdBilledThrough    *time.Time
-	thresholdBilledThroughErr error
-	finalCalls                int
-	finalCancelErr            error
-	finalCancelInv            domain.Invoice
-	createTxCalls             int
-	finalizedAt               []time.Time // the instant each FinalizeOnCreateInvoice ran on
-	createTxOK                bool
-	createTxInv               domain.Invoice
-	createTxErr               error
-	// BillOnPlanSwapTx: what it was called with. It answers with the
-	// createTx* fields, the swap's in-tx bill as BillOnCreateTx was before.
-	swapBillCalls        int
-	swapBillBefore       domain.Subscription
-	swapBillAfter        domain.Subscription
-	swapBillAt           time.Time
-	swapAfterCommitCalls int
-	finalizeCalls        int
+	finishErr      error
+	finalCalls     int
+	finalCancelErr error
+	finalCancelInv domain.Invoice
+	createTxCalls  int
+	finalizedAt    []time.Time // the instant each FinalizeOnCreateInvoice ran on
+	createTxOK     bool
+	createTxInv    domain.Invoice
+	createTxErr    error
+	finalizeCalls  int
 	// Cancel relief (PlanCancelBill's writer): what it returns, and how often
 	// it ran in the cancel tx.
 	draftTxCalls int
@@ -931,13 +816,7 @@ type fakeBiller struct {
 	plannedFrom []domain.Subscription
 	writeMoved  int
 	onPlan      func()
-	// Plan-swap relief (BillOnPlanSwapDraftsTx).
-	swapDraftTxCalls int
-	swapDraftIDs     []string
-	swapDraftTxErr   error
-	planSwapAt       time.Time
-	// FinishRelief: post-commit runs and the draft ids they issued (cancel
-	// and swap share it).
+	// FinishRelief: post-commit runs and the draft ids they issued.
 	finishCalls    int
 	finishedDrafts []string
 	// afterCommitCalls counts runs of the cancel writer's
@@ -989,15 +868,6 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 	}, nil
 }
 
-func (f *fakeBiller) BillOnPlanSwapDraftsTx(_ context.Context, _ *sql.Tx, _ domain.Subscription, at time.Time) (domain.Relief, error) {
-	f.swapDraftTxCalls++
-	f.planSwapAt = at
-	if f.swapDraftTxErr != nil {
-		return domain.Relief{}, f.swapDraftTxErr
-	}
-	return domain.Relief{DraftIDs: f.swapDraftIDs}, nil
-}
-
 func (f *fakeBiller) FinishRelief(ctx context.Context, _ domain.Subscription, r domain.Relief) error {
 	f.finishCalls++
 	f.finishedDrafts = append(f.finishedDrafts, r.DraftIDs...)
@@ -1009,16 +879,6 @@ func (f *fakeBiller) FinishRelief(ctx context.Context, _ domain.Subscription, r 
 func (f *fakeBiller) BillOnCreateTx(_ context.Context, _ *sql.Tx, _ domain.Subscription, _ time.Time) (domain.Invoice, bool, error) {
 	f.createTxCalls++
 	return f.createTxInv, f.createTxOK, f.createTxErr
-}
-
-func (f *fakeBiller) BillOnPlanSwapTx(_ context.Context, _ *sql.Tx, before, after domain.Subscription, at time.Time) (domain.Invoice, bool, func(), error) {
-	f.swapBillCalls++
-	f.swapBillBefore, f.swapBillAfter, f.swapBillAt = before, after, at
-	return f.createTxInv, f.createTxOK, func() { f.swapAfterCommitCalls++ }, f.createTxErr
-}
-
-func (f *fakeBiller) ThresholdBilledThroughTx(_ context.Context, _ *sql.Tx, _ domain.Subscription) (*time.Time, error) {
-	return f.thresholdBilledThrough, f.thresholdBilledThroughErr
 }
 
 func (f *fakeBiller) FinalizeOnCreateInvoice(ctx context.Context, _ domain.Subscription, inv domain.Invoice) {
@@ -1160,74 +1020,11 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 	})
 }
 
-// TestUpdateItem_PlanChange exercises immediate and scheduled per-item plan
-// changes. Mirrors the invariants the old TestChangePlan covered, scoped to
-// a single item: immediate stamps plan_changed_at and overwrites plan_id;
-// scheduled leaves plan_id alone and records pending fields keyed to the
-// current billing period end.
-func TestUpdateItem_PlanChange(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
-	ctx := context.Background()
-
-	sub, _ := svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-change", DisplayName: "Test", CustomerID: "c",
-		Items: []CreateItemInput{{PlanID: "plan_old"}},
-	})
-
-	// Set billing period so scheduled-change effective_at lines up with it.
-	store := svc.store.(*memStore)
-	s := store.subs[sub.ID]
-	start := clock.Now(ctx).AddDate(0, 0, -15)
-	end := clock.Now(ctx).AddDate(0, 0, 15)
-	s.CurrentBillingPeriodStart = &start
-	s.CurrentBillingPeriodEnd = &end
-	store.subs[sub.ID] = s
-
-	itemID := sub.Items[0].ID
-
-	t.Run("immediate plan swap", func(t *testing.T) {
-		result, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{
-			NewPlanID: "plan_new",
-			Immediate: true,
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result.Item.PlanID != "plan_new" {
-			t.Errorf("plan_id: got %q, want plan_new", result.Item.PlanID)
-		}
-		if result.Item.PlanChangedAt == nil {
-			t.Error("plan_changed_at should be set")
-		}
-	})
-
-	t.Run("same plan rejected", func(t *testing.T) {
-		_, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{NewPlanID: "plan_new", Immediate: true})
-		if err == nil {
-			t.Fatal("expected error for same plan")
-		}
-	})
-
-	t.Run("missing new_plan_id and quantity", func(t *testing.T) {
-		_, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{})
-		if err == nil {
-			t.Fatal("expected error for missing fields")
-		}
-	})
-
-	t.Run("both quantity and new_plan_id rejected", func(t *testing.T) {
-		q := int64(2)
-		_, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{Quantity: &q, NewPlanID: "other"})
-		if err == nil {
-			t.Fatal("expected error when both fields set")
-		}
-	})
-}
-
-// TestUpdateItem_Scheduled locks in that a non-immediate plan change records
-// pending fields at the billing period boundary and leaves the active plan_id
-// untouched. Cancel-pending and immediate-supersede-pending are exercised too.
-func TestUpdateItem_Scheduled(t *testing.T) {
+// TestSchedulePlanChange locks in that a plan change records pending fields
+// at the billing period boundary and leaves the active plan_id untouched.
+// Cancel-pending, a later schedule replacing the pending one and a body with
+// no new plan are exercised too.
+func TestSchedulePlanChange(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	ctx := context.Background()
 
@@ -1247,10 +1044,7 @@ func TestUpdateItem_Scheduled(t *testing.T) {
 	itemID := sub.Items[0].ID
 
 	t.Run("records pending, leaves plan_id untouched", func(t *testing.T) {
-		result, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{
-			NewPlanID: "plan_new",
-			Immediate: false,
-		})
+		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_new"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1303,97 +1097,23 @@ func TestUpdateItem_Scheduled(t *testing.T) {
 		}
 	})
 
-	t.Run("immediate supersedes pending", func(t *testing.T) {
-		_, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{NewPlanID: "plan_scheduled", Immediate: false})
-		if err != nil {
+	t.Run("a later schedule replaces the pending one", func(t *testing.T) {
+		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_first"}); err != nil {
 			t.Fatalf("schedule: %v", err)
 		}
-		result, err := svc.UpdateItem(ctx, "t1", sub.ID, itemID, UpdateItemInput{NewPlanID: "plan_immediate", Immediate: true})
+		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_second"})
 		if err != nil {
-			t.Fatalf("immediate: %v", err)
+			t.Fatalf("schedule again: %v", err)
 		}
-		if result.Item.PlanID != "plan_immediate" {
-			t.Errorf("plan_id: got %q, want plan_immediate", result.Item.PlanID)
-		}
-		if result.Item.PendingPlanID != "" {
-			t.Errorf("pending_plan_id should be cleared: got %q", result.Item.PendingPlanID)
-		}
-	})
-}
-
-// TestAddRemoveItem covers item add/remove rules: duplicate plans rejected,
-// removing a subscription's last item is blocked (the caller should Cancel
-// instead), a canceled subscription's items do not change, removing a
-// non-last item succeeds.
-func TestAddRemoveItem(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
-	ctx := context.Background()
-
-	sub, _ := svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-items", DisplayName: "Test", CustomerID: "c",
-		Items: []CreateItemInput{{PlanID: "plan_base"}},
-	})
-
-	t.Run("add second item", func(t *testing.T) {
-		added, err := svc.AddItem(ctx, "t1", sub.ID, AddItemInput{PlanID: "plan_addon", Quantity: 5})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if added.PlanID != "plan_addon" || added.Quantity != 5 {
-			t.Errorf("added item: got %+v", added)
+		if result.Item.PlanID != "plan_old" || result.Item.PendingPlanID != "plan_second" {
+			t.Errorf("item = plan %q pending %q, want plan_old with plan_second pending", result.Item.PlanID, result.Item.PendingPlanID)
 		}
 	})
 
-	t.Run("duplicate plan rejected", func(t *testing.T) {
-		_, err := svc.AddItem(ctx, "t1", sub.ID, AddItemInput{PlanID: "plan_base"})
-		if err == nil {
-			t.Fatal("expected ErrAlreadyExists for duplicate plan on subscription")
-		}
-	})
-
-	t.Run("remove non-last item", func(t *testing.T) {
-		fresh, _ := svc.Get(ctx, "t1", sub.ID)
-		var addonID string
-		for _, it := range fresh.Items {
-			if it.PlanID == "plan_addon" {
-				addonID = it.ID
-			}
-		}
-		if addonID == "" {
-			t.Fatal("addon item not found")
-		}
-		if err := svc.RemoveItem(ctx, "t1", sub.ID, addonID); err != nil {
-			t.Fatalf("remove item: %v", err)
-		}
-	})
-
-	t.Run("cannot remove last item on active subscription", func(t *testing.T) {
-		fresh, _ := svc.Get(ctx, "t1", sub.ID)
-		if len(fresh.Items) != 1 {
-			t.Fatalf("expected 1 item remaining, got %d", len(fresh.Items))
-		}
-		if err := svc.RemoveItem(ctx, "t1", sub.ID, fresh.Items[0].ID); !errors.Is(err, errs.ErrInvalidState) {
-			t.Fatalf("removing the last item: got %v, want ErrInvalidState", err)
-		}
-		if after, _ := svc.Get(ctx, "t1", sub.ID); len(after.Items) != 1 {
-			t.Fatalf("the subscription has %d items after the refused removal, want 1", len(after.Items))
-		}
-	})
-
-	// As for adding an item: a canceled subscription's items do not change.
-	t.Run("cannot remove an item from a canceled subscription", func(t *testing.T) {
-		two, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "sub-canceled-items", DisplayName: "Canceled", CustomerID: "c3",
-			Items: []CreateItemInput{{PlanID: "plan_base"}, {PlanID: "plan_addon"}},
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if _, _, err := svc.Cancel(ctx, "t1", two.ID); err != nil {
-			t.Fatalf("cancel: %v", err)
-		}
-		if err := svc.RemoveItem(ctx, "t1", two.ID, two.Items[0].ID); !errors.Is(err, errs.ErrInvalidState) {
-			t.Fatalf("removing an item from a canceled subscription: got %v, want ErrInvalidState", err)
+	t.Run("no new plan is refused naming new_plan_id", func(t *testing.T) {
+		_, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{})
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "new_plan_id" {
+			t.Errorf("err = %v, want a validation error on new_plan_id", err)
 		}
 	})
 }
@@ -1749,11 +1469,11 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("UpdateItem rejects plan-change that would mix intervals on a multi-item sub", func(t *testing.T) {
-		// On a multi-item sub, swapping ONE item's plan to a different
-		// interval would create a mix. Reject. Single-item plan-change
-		// (e.g. only item swaps monthly → yearly) is NOT covered by
-		// this guard — that's a clean interval swap, not a mix, and
+	t.Run("SchedulePlanChange rejects a plan change that would mix intervals on a multi-item sub", func(t *testing.T) {
+		// On a multi-item sub, moving ONE item's plan to a different
+		// interval would create a mix. Reject. A single-item plan change
+		// (e.g. its only item moves monthly → yearly) is NOT covered by
+		// this guard — that's a clean interval change, not a mix, and
 		// other platforms permit it.
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
@@ -1768,42 +1488,12 @@ func TestPeriodAnchoring(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		// Immediate plan-change to yearly while the OTHER item stays monthly → mix.
-		_, err = svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_yearly",
-			Immediate: true,
-		})
-		if err == nil {
-			t.Error("expected error on immediate plan-change that would mix intervals")
-		}
-		// Scheduled plan-change should also be rejected at request time
-		// (Stripe parity — you can't queue a state that would be
-		// invalid when it lands).
-		_, err = svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_yearly",
-			Immediate: false,
-		})
+		// A plan change to yearly while the OTHER item stays monthly is
+		// rejected at request time (Stripe parity — you can't queue a
+		// state that would be invalid when it lands).
+		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_yearly"})
 		if err == nil {
 			t.Error("expected error on scheduled plan-change that would mix intervals")
-		}
-	})
-
-	t.Run("AddItem rejects mismatched interval against existing sub", func(t *testing.T) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_monthly": {ID: "p_monthly", BillingInterval: domain.BillingMonthly},
-			"p_yearly":  {ID: "p_yearly", BillingInterval: domain.BillingYearly},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p_monthly"}},
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		_, err = svc.AddItem(ctx, "t1", sub.ID, AddItemInput{PlanID: "p_yearly"})
-		if err == nil {
-			t.Fatal("expected error when adding yearly item to monthly sub")
 		}
 	})
 
@@ -1829,7 +1519,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("UpdateItem rejects plan-swap that changes bill_timing on single-item sub (immediate=false)", func(t *testing.T) {
+	t.Run("SchedulePlanChange rejects a plan change that changes bill_timing on a single-item sub", func(t *testing.T) {
 		// User's exact scenario: active sub on Plan A
 		// (in_arrears $29/mo). Schedule a swap to Plan B
 		// (in_advance $49/mo). The cross-bill-timing boundary swap
@@ -1847,168 +1537,13 @@ func TestPeriodAnchoring(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		_, err = svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_advance",
-			Immediate: false,
-		})
+		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_advance"})
 		if err == nil {
 			t.Error("expected error on scheduled plan-swap that changes bill_timing")
 		}
 	})
 
-	t.Run("UpdateItem rejects plan-swap that changes bill_timing on single-item sub (immediate=true)", func(t *testing.T) {
-		// Cross-cadence (in_advance ↔ in_arrears) plan-swaps are
-		// rejected — 2026-05-21 industry verification across Stripe /
-		// Lago / Orb / Chargebee / Recurly / Metronome found no
-		// documented support for swapping a customer between a prepaid
-		// plan and a postpaid plan as an in-place operation. Lago — the
-		// closest model to Hardcount — documents same-cadence transitions
-		// only. Operator path: cancel + recreate.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_arrears": {ID: "p_arrears", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-			"p_advance": {ID: "p_advance", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p_arrears"}},
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		_, err = svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_advance",
-			Immediate: true,
-		})
-		if err == nil {
-			t.Error("expected error on immediate plan-swap that changes bill_timing")
-		}
-	})
-
-	t.Run("UpdateItem immediate cross-interval in_arrears truncates period to now", func(t *testing.T) {
-		// Same-cadence cross-interval (monthly→yearly, both in_arrears)
-		// truncates the current period to `now`. Scheduler picks up
-		// next_billing_at=now, closes (oldPS, now) under OLD plan via
-		// segment-aware billing, then opens a new period under NEW
-		// plan's yearly interval. No synchronous bill.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_monthly": {ID: "p_monthly", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears, BaseAmountCents: 2900},
-			"p_yearly":  {ID: "p_yearly", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInArrears, BaseAmountCents: 28800},
-		}})
-		fb := &fakeBiller{}
-		svc.SetBiller(fb)
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p_monthly"}},
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		// Reset the day-1 bill counter: Create calls BillOnCreateTx even for
-		// in_arrears (the engine no-ops internally). The assertion below is
-		// about the swap path, not Create's call.
-		fb.createTxCalls = 0
-		oldPS := *sub.CurrentBillingPeriodStart
-		// The non-atomic UpdateItem refuses a cycle-restructuring swap
-		// (ADR-118); the handler runs it through UpdateItemTx.
-		if _, err := svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_yearly", Immediate: true,
-		}); errs.Code(err) != "swap_requires_atomic_path" {
-			t.Fatalf("non-atomic cross-interval swap: err = %v, want swap_requires_atomic_path", err)
-		}
-		res, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_yearly",
-			Immediate: true,
-		})
-		if err != nil {
-			t.Fatalf("immediate cross-interval in_arrears swap: %v", err)
-		}
-		if res.Item.PlanID != "p_yearly" {
-			t.Errorf("item plan after swap: got %q want p_yearly", res.Item.PlanID)
-		}
-		// in_arrears path: the refund is still written in the swap tx (the
-		// engine finds nothing prebilled and writes nothing) — uniform shape.
-		if fb.swapDraftTxCalls != 1 {
-			t.Errorf("expected 1 BillOnPlanSwapDraftsTx call, got %d", fb.swapDraftTxCalls)
-		}
-		// in_arrears NEW plan: no new-period bill.
-		if fb.createTxCalls != 0 || fb.swapBillCalls != 0 {
-			t.Errorf("expected no new-period bill (in_arrears NEW), got BillOnCreateTx=%d BillOnPlanSwapTx=%d", fb.createTxCalls, fb.swapBillCalls)
-		}
-		updated, err := svc.store.Get(ctx, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("get updated sub: %v", err)
-		}
-		if updated.CurrentBillingPeriodStart == nil || !updated.CurrentBillingPeriodStart.Equal(oldPS) {
-			t.Errorf("period_start should be preserved: got %v want %v", updated.CurrentBillingPeriodStart, oldPS)
-		}
-		if updated.CurrentBillingPeriodEnd == nil || !updated.CurrentBillingPeriodEnd.Equal(now) {
-			t.Errorf("period_end should be truncated to now: got %v want %v", updated.CurrentBillingPeriodEnd, now)
-		}
-		if updated.NextBillingAt == nil || !updated.NextBillingAt.Equal(now) {
-			t.Errorf("next_billing_at should be now: got %v want %v", updated.NextBillingAt, now)
-		}
-	})
-
-	t.Run("UpdateItem immediate cross-interval in_advance jumps period and bills synchronously", func(t *testing.T) {
-		// Same-cadence cross-interval (yearly→monthly, both in_advance):
-		// orchestrator refunds OLD unused, plan swaps, period jumps to
-		// (now, NextBillingPeriodEnd for NEW monthly interval), and
-		// BillOnCreate fires synchronously for the new in_advance bill.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_yearly_adv":  {ID: "p_yearly_adv", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 120000},
-			"p_monthly_adv": {ID: "p_monthly_adv", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
-		}})
-		fb := &fakeBiller{}
-		svc.SetBiller(fb)
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p_yearly_adv"}},
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		// Reset the bill counter — Create's day-1 invoice fires it once.
-		fb.createTxCalls = 0
-		fb.createTxOK = true
-		res, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_monthly_adv",
-			Immediate: true,
-		})
-		if err != nil {
-			t.Fatalf("immediate cross-interval in_advance swap: %v", err)
-		}
-		if res.Item.PlanID != "p_monthly_adv" {
-			t.Errorf("item plan after swap: got %q want p_monthly_adv", res.Item.PlanID)
-		}
-		if fb.swapDraftTxCalls != 1 {
-			t.Errorf("expected 1 BillOnPlanSwapDraftsTx call, got %d", fb.swapDraftTxCalls)
-		}
-		if !fb.planSwapAt.Equal(now) {
-			t.Errorf("refund at: got %v want %v", fb.planSwapAt, now)
-		}
-		if fb.swapBillCalls != 1 || fb.createTxCalls != 0 {
-			t.Errorf("expected 1 in-tx BillOnPlanSwapTx call for the new in_advance period (and no BillOnCreateTx), got %d and %d", fb.swapBillCalls, fb.createTxCalls)
-		}
-		updated, err := svc.store.Get(ctx, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("get updated sub: %v", err)
-		}
-		if updated.CurrentBillingPeriodStart == nil || !updated.CurrentBillingPeriodStart.Equal(now) {
-			t.Errorf("period_start should jump to now: got %v want %v", updated.CurrentBillingPeriodStart, now)
-		}
-		// NextBillingPeriodEnd for monthly anniversary is now+1 month.
-		expectedEnd := now.AddDate(0, 1, 0)
-		if updated.CurrentBillingPeriodEnd == nil || !updated.CurrentBillingPeriodEnd.Equal(expectedEnd) {
-			t.Errorf("period_end should be 1 month from now: got %v want %v", updated.CurrentBillingPeriodEnd, expectedEnd)
-		}
-	})
-
-	t.Run("UpdateItem allows plan-swap when bill_timing matches", func(t *testing.T) {
+	t.Run("SchedulePlanChange allows a plan change when bill_timing matches", func(t *testing.T) {
 		// Same-timing swap (in_arrears $29 → in_arrears $49) is the
 		// vanilla supported path. Must not regress.
 		svc := NewService(newMemStore(), clock.NewFake(now))
@@ -2023,10 +1558,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		_, err = svc.UpdateItem(ctx, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_arrears_b",
-			Immediate: false,
-		})
+		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_arrears_b"})
 		if err != nil {
 			t.Errorf("same-timing swap should succeed, got: %v", err)
 		}
@@ -2052,192 +1584,6 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 		if !sub.CurrentBillingPeriodEnd.Equal(wantPeriodEnd) {
 			t.Errorf("period_end: got %v, want %v (yearly forces anniversary, ignores calendar)", sub.CurrentBillingPeriodEnd, wantPeriodEnd)
-		}
-	})
-}
-
-// TestUpdateItemTx_CrossIntervalAtomic covers the atomic cross-interval swap
-// (ADR-056): UpdateItemTx restructures the cycle on the caller's tx (plan write
-// + watermark advance + swap invoice via BillOnPlanSwapTx), defers the
-// OLD-period refund + the new invoice's finalize to post-commit, and fails loud
-// (so the tx rolls back) when the in-tx bill fails — closing the silent
-// revenue-drop. Control flow is verified here with the in-memory store + fake
-// biller (which ignore the nil tx); true rollback against real tx semantics is
-// exercised by TestUpdateItemTx_CrossIntervalSwap_RealTxRollsBackOnBillFailure
-// (real-Postgres, -short=false).
-func TestUpdateItemTx_CrossIntervalAtomic(t *testing.T) {
-	now := time.Date(2026, 6, 19, 12, 0, 0, 0, time.UTC)
-	ctx := context.Background()
-
-	newSvc := func(fb *fakeBiller) (*Service, domain.Subscription) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_yearly_adv":  {ID: "p_yearly_adv", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 120000},
-			"p_monthly_adv": {ID: "p_monthly_adv", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
-			"p_monthly_arr": {ID: "p_monthly_arr", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears, BaseAmountCents: 2900},
-		}})
-		svc.SetBiller(fb)
-		// The seed Create now bills the day-1 invoice IN-tx via BillOnCreateTx
-		// (ADR-056). Temporarily neutralize any failure the subtest configured
-		// for the SWAP so the seed create itself succeeds, then restore it.
-		savedErr, savedOK := fb.createTxErr, fb.createTxOK
-		fb.createTxErr, fb.createTxOK = nil, true
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p_yearly_adv"}},
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		fb.createTxErr, fb.createTxOK = savedErr, savedOK
-		fb.createTxCalls, fb.finalizeCalls, fb.swapDraftTxCalls, fb.finishCalls, fb.swapBillCalls = 0, 0, 0, 0, 0
-		return svc, sub
-	}
-
-	t.Run("in_advance swap bills new period in-tx, defers refund + finalize", func(t *testing.T) {
-		fb := &fakeBiller{createTxOK: true, createTxInv: domain.Invoice{ID: "hc_inv_swap"}}
-		svc, sub := newSvc(fb)
-
-		res, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_monthly_adv", Immediate: true,
-		})
-		if err != nil {
-			t.Fatalf("UpdateItemTx cross-interval in_advance: %v", err)
-		}
-		if !res.OrchestratedCrossAxis {
-			t.Error("expected OrchestratedCrossAxis=true")
-		}
-		if res.Item.PlanID != "p_monthly_adv" {
-			t.Errorf("item plan: got %q want p_monthly_adv", res.Item.PlanID)
-		}
-		if fb.swapBillCalls != 1 || fb.createTxCalls != 0 {
-			t.Errorf("BillOnPlanSwapTx (swap invoice in-tx) calls: got %d want 1; BillOnCreateTx got %d want 0", fb.swapBillCalls, fb.createTxCalls)
-		}
-		// before is the pre-swap snapshot (old plan, old period start): the
-		// window [old start, now) the swap closes is priced from it. after is
-		// the prospective sub on the new plan and period.
-		if b := fb.swapBillBefore; len(b.Items) != 1 || b.Items[0].PlanID != "p_yearly_adv" || b.CurrentBillingPeriodStart == nil || !b.CurrentBillingPeriodStart.Equal(*sub.CurrentBillingPeriodStart) {
-			t.Errorf("BillOnPlanSwapTx before = items %+v period start %v, want the old plan p_yearly_adv from %v", b.Items, b.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodStart)
-		}
-		if a := fb.swapBillAfter; len(a.Items) != 1 || a.Items[0].PlanID != "p_monthly_adv" || a.CurrentBillingPeriodStart == nil || !a.CurrentBillingPeriodStart.Equal(now) {
-			t.Errorf("BillOnPlanSwapTx after = items %+v period start %v, want the new plan p_monthly_adv from %v", a.Items, a.CurrentBillingPeriodStart, now)
-		}
-		if !fb.swapBillAt.Equal(now) {
-			t.Errorf("BillOnPlanSwapTx at = %v, want %v", fb.swapBillAt, now)
-		}
-		if fb.swapAfterCommitCalls != 0 {
-			t.Errorf("the swap bill's afterCommit ran %d times before commit, want 0", fb.swapAfterCommitCalls)
-		}
-		if res.crossAxisNewInvoice == nil || res.crossAxisNewInvoice.ID != "hc_inv_swap" {
-			t.Errorf("crossAxisNewInvoice should carry the new invoice for post-commit finalize; got %+v", res.crossAxisNewInvoice)
-		}
-		// The refund is WRITTEN in the tx; its legs and the finalize run
-		// post-commit.
-		if fb.swapDraftTxCalls != 1 {
-			t.Errorf("refund must be written in the swap tx; BillOnPlanSwapDraftsTx ran %d times", fb.swapDraftTxCalls)
-		}
-		if fb.finishCalls != 0 {
-			t.Errorf("relief legs must be deferred to post-commit; FinishRelief ran %d times in-tx", fb.finishCalls)
-		}
-		if fb.finalizeCalls != 0 {
-			t.Errorf("finalize must be deferred to post-commit; FinalizeOnCreateInvoice ran %d times in-tx", fb.finalizeCalls)
-		}
-		updated, _ := svc.store.Get(ctx, "t1", sub.ID)
-		if updated.CurrentBillingPeriodStart == nil || !updated.CurrentBillingPeriodStart.Equal(now) {
-			t.Errorf("period_start should jump to now: got %v", updated.CurrentBillingPeriodStart)
-		}
-		if expEnd := now.AddDate(0, 1, 0); updated.CurrentBillingPeriodEnd == nil || !updated.CurrentBillingPeriodEnd.Equal(expEnd) {
-			t.Errorf("period_end: got %v want %v", updated.CurrentBillingPeriodEnd, expEnd)
-		}
-		// The handler finalizes after commit; only then does afterCommit run.
-		svc.FinalizeCrossIntervalSwap(ctx, "t1", sub, res)
-		if fb.swapAfterCommitCalls != 1 {
-			t.Errorf("FinalizeCrossIntervalSwap ran the swap bill's afterCommit %d times, want 1", fb.swapAfterCommitCalls)
-		}
-	})
-
-	t.Run("in-tx bill failure returns error (drives the handler tx rollback)", func(t *testing.T) {
-		fb := &fakeBiller{createTxErr: fmt.Errorf("tax provider down")}
-		svc, sub := newSvc(fb)
-
-		if _, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_monthly_adv", Immediate: true,
-		}); err == nil {
-			t.Fatal("expected error when the in-tx new-period bill fails (so the tx rolls back the whole swap)")
-		}
-		if fb.swapBillCalls != 1 {
-			t.Errorf("BillOnPlanSwapTx calls: got %d want 1", fb.swapBillCalls)
-		}
-		if fb.finishCalls != 0 || fb.finalizeCalls != 0 || fb.swapAfterCommitCalls != 0 {
-			t.Errorf("post-commit steps must not run on in-tx failure; finish=%d finalize=%d afterCommit=%d", fb.finishCalls, fb.finalizeCalls, fb.swapAfterCommitCalls)
-		}
-	})
-
-	t.Run("cross-cadence swap rejected", func(t *testing.T) {
-		fb := &fakeBiller{}
-		svc, sub := newSvc(fb) // current item is in_advance
-		if _, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_monthly_arr", Immediate: true, // in_arrears — cross-cadence
-		}); err == nil {
-			t.Fatal("expected cross-cadence (in_advance↔in_arrears) swap to be rejected")
-		}
-	})
-
-	t.Run("multi-item swap that would mix intervals is rejected before any restructure", func(t *testing.T) {
-		// Regression for the review's M1: the atomic path must keep the
-		// mixed-interval guard the non-atomic path enforces. A uniform 2-item
-		// monthly sub, swap one item monthly→yearly: the OTHER item stays
-		// monthly, so the post-swap set mixes intervals and must be rejected —
-		// otherwise the cross-interval re-anchor would bill the unchanged item a
-		// full base over a yearly period (overcharge).
-		fb := &fakeBiller{}
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_m1": {ID: "p_m1", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 1000},
-			"p_m2": {ID: "p_m2", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 2000},
-			"p_y":  {ID: "p_y", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 100000},
-		}})
-		svc.SetBiller(fb)
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p_m1"}, {PlanID: "p_m2"}},
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create multi-item: %v", err)
-		}
-		if len(sub.Items) != 2 {
-			t.Fatalf("expected 2 items, got %d", len(sub.Items))
-		}
-		fb.createTxCalls = 0 // ignore the seed create's in-tx day-1 bill; assert only the swap
-		if _, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-			NewPlanID: "p_y", Immediate: true,
-		}); err == nil {
-			t.Fatal("expected mixed-interval swap to be rejected")
-		}
-		if fb.createTxCalls != 0 || fb.swapBillCalls != 0 {
-			t.Errorf("rejected swap must not bill a new period; BillOnCreateTx called %d, BillOnPlanSwapTx %d", fb.createTxCalls, fb.swapBillCalls)
-		}
-		if it, _ := svc.store.GetItem(ctx, "t1", sub.Items[0].ID); it.PlanID != "p_m1" {
-			t.Errorf("item must be unchanged after rejection; got %q", it.PlanID)
-		}
-	})
-
-	t.Run("FinalizeCrossIntervalSwap runs refund + finalize post-commit", func(t *testing.T) {
-		fb := &fakeBiller{}
-		svc, sub := newSvc(fb)
-		subBefore, _ := svc.store.Get(ctx, "t1", sub.ID)
-		svc.FinalizeCrossIntervalSwap(ctx, "t1", subBefore, ItemChangeResult{
-			EffectiveAt:         now,
-			crossAxisNewInvoice: &domain.Invoice{ID: "hc_inv_swap"},
-			swapRelief:          domain.Relief{DraftIDs: []string{"cn_swap"}},
-		})
-		if fb.finishCalls != 1 || len(fb.finishedDrafts) != 1 || fb.finishedDrafts[0] != "cn_swap" {
-			t.Errorf("refund legs: FinishRelief calls %d drafts %v, want 1 with cn_swap", fb.finishCalls, fb.finishedDrafts)
-		}
-		if fb.finalizeCalls != 1 {
-			t.Errorf("FinalizeOnCreateInvoice calls got %d want 1", fb.finalizeCalls)
 		}
 	})
 }
@@ -2521,14 +1867,14 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 		}
 	})
 
-	t.Run("AddItem", func(t *testing.T) {
+	t.Run("SchedulePlanChange", func(t *testing.T) {
 		svc, sub := newPinned(t, domain.SubscriptionActive)
-		item, err := svc.AddItem(decided, "t1", sub.ID, AddItemInput{PlanID: "pln_2", Quantity: 1})
+		res, err := svc.SchedulePlanChange(decided, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "pln_2"})
 		if err != nil {
-			t.Fatalf("AddItem: %v", err)
+			t.Fatalf("SchedulePlanChange: %v", err)
 		}
-		if !item.CreatedAt.Equal(frozen) {
-			t.Errorf("created_at: got %v, want %v (frozen)", item.CreatedAt, frozen)
+		if !res.Item.UpdatedAt.Equal(frozen) {
+			t.Errorf("updated_at: got %v, want %v (frozen)", res.Item.UpdatedAt, frozen)
 		}
 	})
 

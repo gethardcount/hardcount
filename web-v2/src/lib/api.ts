@@ -454,18 +454,11 @@ export const api = {
     apiRequest<Subscription>('PUT', `/subscriptions/${id}/billing-thresholds`, body),
   clearSubscriptionBillingThresholds: (id: string) =>
     apiRequest<Subscription>('DELETE', `/subscriptions/${id}/billing-thresholds`),
-  // Item CRUD. PATCH body is either `{quantity}` or `{new_plan_id, immediate}`,
-  // never both — mirrors the backend's UpdateItemInput guard. Both mutations
-  // take an Idempotency-Key (same contract as the credits calls): item
-  // changes fire prorations and — for cross-interval swaps — refund credit
-  // notes, so a network-level retry must replay the original response, not
-  // re-run the money effects.
-  addSubscriptionItem: (id: string, data: { plan_id: string; quantity?: number }, idempotencyKey?: string) =>
-    apiRequest<SubscriptionItem>('POST', `/subscriptions/${id}/items`, data, { idempotencyKey }),
-  updateSubscriptionItem: (id: string, itemID: string, data: { quantity?: number; new_plan_id?: string; immediate?: boolean }, idempotencyKey?: string) =>
+  // Schedules an item's plan change for the end of the current period. It
+  // takes an Idempotency-Key (same contract as the credits calls), so a
+  // network-level retry replays the original response.
+  updateSubscriptionItem: (id: string, itemID: string, data: { new_plan_id: string }, idempotencyKey?: string) =>
     apiRequest<ItemChangeResult>('PATCH', `/subscriptions/${id}/items/${itemID}`, data, { idempotencyKey }),
-  removeSubscriptionItem: (id: string, itemID: string) =>
-    apiRequest<{ status: string }>('DELETE', `/subscriptions/${id}/items/${itemID}`),
   cancelPendingItemChange: (id: string, itemID: string) =>
     apiRequest<SubscriptionItem>('DELETE', `/subscriptions/${id}/items/${itemID}/pending-change`),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
@@ -680,48 +673,18 @@ export interface SubscriptionItem {
   quantity: number
   pending_plan_id?: string
   pending_plan_effective_at?: string
-  // plan_changed_at stamps the last immediate plan swap on this item. Feeds
-  // the per-item proration dedup key on the backend.
+  // plan_changed_at is when the item's plan last changed: the end of the
+  // period a scheduled change took effect at.
   plan_changed_at?: string
   created_at: string
   updated_at: string
 }
 
-export interface ProrationDetail {
-  old_plan_id: string
-  new_plan_id: string
-  proration_factor: number
-  amount_cents: number
-  // 'invoice' = a proration charge invoice; 'credit' = some of the credit
-  // went to the balance, or none could be placed (amount 0); 'adjustment' =
-  // none of it went to the balance (ADR-050: NOT a refundable credit).
-  type: 'invoice' | 'credit' | 'adjustment'
-  invoice_id?: string
-  // Where a credit for unused time went: to the customer's balance, off what
-  // open invoices ask for, or held on drafts until they are finalized. They
-  // add up to amount_cents for 'credit' and 'adjustment'; 0 for 'invoice'.
-  credited_to_balance_cents: number
-  reduced_open_invoices_cents: number
-  held_on_draft_invoices_cents: number
-}
-
-// The invoice a change to a plan with another billing interval created for
-// the new period it starts.
-export interface NewPeriodInvoice {
-  id: string
-  invoice_number: string
-  // 'draft' when not issued yet (collection paused, or tax not calculated):
-  // its total may still change.
-  status: 'draft' | 'finalized'
-  total_amount_cents: number
-  currency: string
-}
-
+// ItemChangeResult is a scheduled plan change: the item, which keeps its plan
+// and carries the pending one, and when the change takes effect.
 export interface ItemChangeResult {
   item: SubscriptionItem
   effective_at: string
-  proration?: ProrationDetail
-  new_period_invoice?: NewPeriodInvoice
 }
 
 // SubscriptionItemThreshold is one per-item usage cap on a subscription.
@@ -1727,7 +1690,7 @@ export async function downloadCreditNotePDF(creditNoteId: string, creditNoteNumb
 
 // Money formatting lives in lib/money (dependency-free, so the unit tests can
 // import it); re-exported here so every existing call site keeps working.
-export { getCurrencySymbol, formatCents, formatCentsBare, amountsByCurrencyText, prorationText } from './money'
+export { getCurrencySymbol, formatCents, formatCentsBare, amountsByCurrencyText } from './money'
 
 // formatTaxRate renders a tax-rate percent (without the % sign) at up to 4
 // decimal places, trailing zeros trimmed: 8.875 → "8.875", 18 → "18",

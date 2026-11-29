@@ -4,12 +4,10 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   CANCEL_IMMEDIATELY_SENTENCE,
-  changePlanNowHelper,
-  changeQuantityText,
+  changePlanHelper,
   PAUSE_DIALOG_SENTENCE,
   pauseCollectionToast,
   planChangeToast,
-  removeItemText,
   scheduleCancelToast,
 } from '../src/lib/subscriptionCopy.ts'
 import { cardLabel, removeCardSentence } from '../src/lib/paymentMethodCopy.ts'
@@ -48,23 +46,17 @@ test('pause dialog says retries already running continue', () => {
   assert.match(PAUSE_DIALOG_SENTENCE, /To stop them, void each invoice or mark it uncollectible\./)
 })
 
-// Mid-period item changes: only advance-billed plans settle the difference
-// at once; arrears-billed plans bill each part of the period at its end.
-test('item change words follow the plan bill timing', () => {
-  assert.match(changePlanNowHelper('in_advance'), /charged or credited now/)
-  assert.doesNotMatch(changePlanNowHelper('in_arrears'), /now\.$|credited/)
-  assert.match(changePlanNowHelper('in_arrears'), /billed at its end/)
-  assert.equal(changePlanNowHelper(undefined), 'The new price applies from now.')
-
-  assert.match(changeQuantityText('in_advance'), /a decrease is credited/)
-  assert.doesNotMatch(changeQuantityText('in_arrears'), /credited|charged for the rest/)
-  assert.match(changeQuantityText('in_arrears'), /billed at its end/)
-  assert.equal(changeQuantityText(undefined), 'Takes effect now.')
-
-  assert.match(removeItemText('in_advance'), /unused part of the period is credited/)
-  assert.doesNotMatch(removeItemText('in_arrears'), /credited/)
-  assert.match(removeItemText('in_arrears'), /billed at the period end/)
-  assert.equal(removeItemText(undefined), '')
+// A plan change applies at the end of the current period; nothing moves
+// money now, whatever the plan's bill timing.
+test('change plan words name the end of the current period', () => {
+  assert.equal(
+    changePlanHelper('Nov 30, 2026'),
+    'The new plan starts at the end of the current period, Nov 30, 2026. Until then the item stays on its current plan, and nothing is charged or credited now.',
+  )
+  assert.match(changePlanHelper(undefined), /^The new plan starts at the end of the current period\. /)
+  for (const t of [changePlanHelper('Nov 30, 2026'), changePlanHelper(undefined)]) {
+    assert.doesNotMatch(t, /prorat|immediately|starts now|invoiced now/i, t)
+  }
 })
 
 test('cancel immediately names the final invoice', () => {
@@ -72,39 +64,12 @@ test('cancel immediately names the final invoice', () => {
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /Stops billing right now/)
 })
 
-test('plan change toast: scheduled vs changed now', () => {
-  assert.deepEqual(planChangeToast({ pending_plan_id: 'p2' }, 'Nov 1, 2026'), {
+test('plan change toast names when the change takes effect', () => {
+  assert.deepEqual(planChangeToast('Nov 1, 2026'), {
     title: 'Plan change scheduled',
     description: 'The new plan starts Nov 1, 2026.',
   })
-  assert.equal(planChangeToast({ pending_plan_id: 'p2' }, undefined).description, 'The new plan starts at the next billing period.')
-  assert.deepEqual(planChangeToast({ pending_plan_id: null }, 'ignored'), { title: 'Plan changed' })
-  // #1280: a swap to another interval says which invoice it created and for how much.
-  assert.deepEqual(planChangeToast({ pending_plan_id: null }, undefined, { invoiceNumber: 'HC-000042', amountLabel: '$300.00' }), {
-    title: 'Plan changed',
-    description: 'A new billing period started. Invoice HC-000042 for $300.00 was created for it.',
-  })
-  // Written as a draft (collection paused, or tax not calculated yet): its
-  // total may still change, so the toast gives none.
-  assert.deepEqual(planChangeToast({ pending_plan_id: null }, undefined, { invoiceNumber: 'HC-000042', amountLabel: '$300.00', draft: true }), {
-    title: 'Plan changed',
-    description: 'A new billing period started. Invoice HC-000042 was created for it as a draft; its total may change before it is finalized.',
-  })
-})
-
-// #1280: a change now to another billing interval is not a price difference
-// for the rest of the period. A new period starts and is invoiced at once.
-test('a change to another billing interval says a new period starts', () => {
-  const advance = changePlanNowHelper('in_advance', 'yearly')
-  assert.doesNotMatch(advance, /price difference|charged or credited now/)
-  assert.match(advance, /A new yearly billing period starts now and is invoiced now/)
-  assert.match(advance, /unused part of the current period is credited/)
-  assert.match(changePlanNowHelper('in_advance', 'monthly'), /A new monthly billing period/)
-  const arrears = changePlanNowHelper('in_arrears', 'yearly')
-  assert.match(arrears, /current period ends now/)
-  assert.doesNotMatch(arrears, /invoiced now|credited/)
-  // Same interval: unchanged.
-  assert.match(changePlanNowHelper('in_advance', undefined), /charged or credited now/)
+  assert.equal(planChangeToast(undefined).description, 'The new plan starts at the next billing period.')
 })
 
 test('remove card: only card, default with others left, non-default', () => {

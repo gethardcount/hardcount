@@ -303,6 +303,100 @@ Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every subscription it reads: the migration drops
 `cancel_at`, which it reads.
 
+### Migration 00254: item changes in the middle of a period are removed
+
+The release with migrations `00253_idx_invoices_billing_period_slot` and
+`00254_remove_item_changes_at_once` removes every change to a subscription's
+items that takes effect at once: an immediate plan change, a quantity
+change, adding an item, removing an item, and the immediate switch between
+monthly and yearly. A subscription's items are set when it is created, and
+a plan change applies at the end of the period. No money moves in the middle
+of a period because the items changed.
+
+What an API client loses:
+
+- **Routes:** `POST /v1/subscriptions/{id}/items` (now `404`) and
+  `DELETE /v1/subscriptions/{id}/items/{itemID}` (now `405`: the path still
+  takes `PATCH`).
+- **Request fields:** `quantity` and `immediate` on
+  `PATCH /v1/subscriptions/{id}/items/{itemID}`, which are refused with
+  `422`, `param` naming the field. The route takes `new_plan_id` only, and
+  always schedules the change for the end of the current period.
+- **Response fields:** `proration` and `new_period_invoice` on that route's
+  answer, which is now `item` and `effective_at`.
+- **Webhook events:** `subscription.item.added`,
+  `subscription.item.removed` and `subscription.item.updated`. A scheduled
+  plan change still sends `subscription.pending_change.scheduled`,
+  `subscription.pending_change.applied` and
+  `subscription.pending_change.canceled`.
+- **Invoice fields:** `source_plan_changed_at`,
+  `source_subscription_item_id` and `source_change_type`. An invoice that an
+  earlier release made for a change keeps its `billing_reason`
+  `subscription_update`, its period, its lines and its amounts.
+- **Error codes** that no longer occur: `unpaid_invoice_blocks_change`,
+  `subscription_period_moved`, `swap_requires_atomic_path`,
+  `invoice_proration_source_taken` and `proration_unavailable`.
+
+The migrations do four things:
+
+- `00253` builds the index that allows one invoice per subscription and
+  period again, and keeps an invoice made for a change out of it by its
+  `billing_reason`. It builds the index without blocking writes. `00254`
+  gives it the old index's name.
+- `00254` drops the log of item changes (`subscription_item_changes`), the
+  trigger that wrote it and the trigger's function, and the three invoice
+  columns with their index and foreign key.
+- `00254` deletes a webhook endpoint that listened only to the three
+  removed events, and removes those events from every other endpoint's
+  event list.
+- `00254` cancels an active subscription that has no item left. Releases up
+  to v0.9.3 let a subscription in a trial lose its last item; it then turned
+  active with nothing to bill, and its billing failed at every period's end.
+  Adding an item was the way to mend one, and that route is gone. Nothing was
+  owed for it, so the cancel writes no invoice, sends no webhook and adds no
+  audit log entry. To see them before you upgrade:
+
+  ```sql
+  SET app.bypass_rls = 'on';
+  SELECT s.id, s.tenant_id, s.livemode, s.code
+  FROM subscriptions s
+  WHERE s.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM subscription_items i
+                    WHERE i.subscription_id = s.id AND i.deleted_at IS NULL);
+  ```
+
+  **You see:** one row for each, or `(0 rows)`. To keep billing one of these
+  customers, create a new subscription for them after the upgrade.
+
+Two things read differently afterwards. In a subscription's activity, an
+item change that an earlier release made (an item added or removed, a
+quantity change, a plan change at once) keeps its line and its date, without
+the plan, the quantity or the charge it made. An invoice that an earlier
+release made for a change is labelled "Subscription change", whichever kind
+of change it was.
+
+A change made before the upgrade, in a billing period that is still open,
+is billed at that period's close as it would have been: each part of the
+period at its own plan and quantity, for its own days. A cancel in that
+period still gives back the unused part of a fee billed in advance across
+every invoice that billed it, the change's invoice included.
+
+To move a customer to another plan in the middle of a period, do one of:
+
+- **Schedule the change for the period's end:** **Change plan** on the
+  subscription's page, or `PATCH /v1/subscriptions/{id}/items/{itemID}` with
+  `{"new_plan_id": "hc_pln_…"}`. The current period is billed on the old
+  plan.
+- **Cancel now and create a new subscription:** **Cancel**, then
+  **Immediately**, or `POST /v1/subscriptions/{id}/cancel`. The cancel bills
+  the usage so far and gives back the unused part of a fee billed in
+  advance. Then create a subscription on the other plan.
+
+Run one version at a time for this upgrade. A copy of the previous version
+that keeps running fails on every invoice it reads or makes, which name the
+three dropped columns, and on every upcoming-invoice preview, which reads the
+dropped log.
+
 ### Coming from Velox
 
 Hardcount was called Velox before v0.9.0. v0.9.0 installs fresh only: it

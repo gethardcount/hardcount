@@ -1,17 +1,12 @@
 package billing
 
-// Day-grade 'add' clamp tests (ADR-012 amendment 2026-07-26).
+// Day-grade first period tests (ADR-012).
 //
-// The DB trigger (migrations 0029/0129) stamps every subscription_items
-// INSERT with an 'add' change row at the RAW creation instant, while
 // ADR-012 snaps a sub's first period start BACKWARD to the signup day's
-// midnight in tenant TZ. Pre-fix, the segment walk read that row as a
-// mid-period add and re-prorated a full first period ("prorated 30/31
-// days" on a full month — the exact defect ADR-012 removed; found live
-// on FLOW I1, invoice NIM-000247, 2026-07-26). Every existing test
-// masked the collision by seeding no 'add' rows or backdating periods
-// past the creation instant; these tests stage the trigger row INSIDE
-// the window.
+// midnight in tenant TZ, and the create opens each item's billing interval
+// at that period start, not at the raw creation instant. The first period
+// then bills a full base, not "prorated 30/31 days" on a full month (found
+// live on FLOW I1, invoice NIM-000247, 2026-07-26).
 
 import (
 	"context"
@@ -43,18 +38,9 @@ func (s *tzSettings) Get(_ context.Context, _ string) (domain.TenantSettings, er
 var (
 	istPeriodStart = time.Date(2026, 7, 25, 18, 30, 0, 0, time.UTC) // Jul 26 00:00 IST
 	istPeriodEnd   = time.Date(2026, 8, 25, 18, 30, 0, 0, time.UTC) // Aug 26 00:00 IST
-	istCreatedAt   = time.Date(2026, 7, 26, 15, 35, 43, 0, time.UTC)
 )
 
-func creationAddRow(changedAt time.Time, planID string, qty int64) domain.SubscriptionItemChange {
-	return domain.SubscriptionItemChange{
-		ID: "hc_sic_add", TenantID: "t1", SubscriptionID: "sub_1",
-		SubscriptionItemID: "it_1", ChangeType: "add",
-		ToPlanID: planID, ToQuantity: qty, ChangedAt: changedAt,
-	}
-}
-
-func TestRunCycle_FirstPeriod_CreationAddRow_BillsFullBase(t *testing.T) {
+func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 	periodStart, periodEnd := istPeriodStart, istPeriodEnd
 
 	subs := &mockSubs{
@@ -71,11 +57,10 @@ func TestRunCycle_FirstPeriod_CreationAddRow_BillsFullBase(t *testing.T) {
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// The creation 'add' row exactly as trigger 0029/0129 stamps it:
-		// changed_at = the raw creation instant, 21:05 IST — strictly
-		// inside the (periodStart, periodEnd] window.
-		itemChanges: []domain.SubscriptionItemChange{
-			creationAddRow(istCreatedAt, "pln_i1", 1),
+		// The interval the create opens for an item made at 21:05 IST: from
+		// the period start, the signup day's midnight.
+		intervals: []domain.ItemInterval{
+			{SubscriptionItemID: "it_1", PlanID: "pln_i1", Quantity: 1, StartsAt: periodStart},
 		},
 	}
 

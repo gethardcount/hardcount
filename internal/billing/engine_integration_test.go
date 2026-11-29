@@ -53,8 +53,8 @@ func (a *subStoreAdapter) WithTenantTx(ctx context.Context, tenantID string, fn 
 	return a.store.WithTenantTx(ctx, tenantID, fn)
 }
 
-func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, start, end, next time.Time, anchorDay int) error {
-	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next, anchorDay)
+func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
 }
 
 func (a *subStoreAdapter) ApplyDuePendingItemPlansAtomic(ctx context.Context, tenantID, id string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error) {
@@ -75,10 +75,6 @@ func (a *subStoreAdapter) ClearPauseCollection(ctx context.Context, tenantID, id
 
 func (a *subStoreAdapter) ListWithThresholds(ctx context.Context, livemode bool, afterID string, limit int) ([]domain.Subscription, error) {
 	return a.store.ListWithThresholds(ctx, livemode, afterID, limit)
-}
-
-func (a *subStoreAdapter) ListItemChangesInPeriod(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) ([]domain.SubscriptionItemChange, error) {
-	return a.store.ListItemChangesInPeriod(ctx, tenantID, subscriptionID, periodStart, periodEnd)
 }
 
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader

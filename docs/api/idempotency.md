@@ -124,8 +124,9 @@ After one of these:
 
 **A `503` is never stored.** Hardcount answers `503` only when a second run
 is safe: something the request needed failed, and nothing it did would be
-done twice. For example, an item change that cannot read the current
-period's invoice is not made, and answers `503` `proration_unavailable`.
+done twice. For example, an invoice create that cannot read the
+customer's currency makes no invoice, and answers `503`
+`currency_unavailable`.
 Wait the seconds in `Retry-After` when the answer has it, then send the same
 request with the same key.
 

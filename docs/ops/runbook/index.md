@@ -102,7 +102,7 @@ tables without account data (`leader_leases`, `leader_status`,
   Hardcount has no answer for. It also clears a charge hold that a stopped
   charge left behind. It runs with every scheduled billing run.
 - **Clawback**: a credit note Hardcount issues when a paid, in-advance
-  period is cut short, for example by a downgrade.
+  period is cut short by a cancel.
 - **Parked**: set aside until something changes. A subscription parks after
   eight failed billing attempts ([Billing failing](billing-failing.md)).
 - **Wait ladder**: the growing waits between billing retries

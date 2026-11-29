@@ -3,279 +3,93 @@ package subscription
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // ADR-101: billing_intervals writers.
 //
-// Every item mutation records its policy-applied billable lifetime
-// [starts_at, ends_at) in the SAME transaction as the item write. The
-// subscription_item_changes fact log is untouched — facts stay raw; the
-// day-grade policy (ADR-012 + its 2026-07-26 'add'-clamp amendment) is
-// applied HERE, once, at write time, instead of re-derived at every read.
-// The billing reader reads only this table, and nothing reconstructs it:
-// every database starts from the goose baseline with these writers in
-// place, so the table is complete from an item's first billable instant
-// (TestIntervals_FreshDatabaseNeedsNoBackfill).
+// Every write that changes what an item bills records its billable
+// lifetime [starts_at, ends_at) in the SAME transaction as the item write:
+// a create opens one interval per item, the boundary apply of a scheduled
+// plan change ends the item's interval and opens its successor, and a cancel
+// seals them all. The billing reader reads only this table, and nothing
+// reconstructs it: every database starts from the goose baseline with these
+// writers in place, so the table is complete from an item's first billable
+// instant (TestIntervals_FreshDatabaseNeedsNoBackfill).
 //
 // Interval writers run on the caller's tx and are loud: a failed interval
-// write fails the whole item mutation. The table's exclusion constraints
-// (one open per item, no overlaps) turn writer bugs into transaction
-// errors instead of silent misbilling.
-
-// intervalSubCtx is the per-mutation policy context: everything the
-// interval writers need to decide open/close instants for one
-// subscription. Loaded in-tx so it can't drift from the row the mutation
-// just touched.
-type intervalSubCtx struct {
-	subID       string
-	tenantID    string
-	status      domain.SubscriptionStatus
-	periodStart *time.Time
-	periodEnd   *time.Time
-	loc         *time.Location
-}
-
-// intervalSubContext loads the policy context FOR SHARE. Every item writer
-// already holds the subscription row FOR NO KEY UPDATE from its first
-// statement (lockSubscriptionRow, #1270), so a concurrent cancel (which
-// takes the row via its status UPDATE) serializes against it: an item
-// mutation can't thread an open interval under a committing cancel's
-// close-all sweep. The share lock here is then the tx's own row and does
-// not wait. Lock order everywhere is subscription row → item rows →
-// interval rows. A writer that references more than one plan takes them
-// right after the subscription row (lockPlansTx).
-func intervalSubContext(ctx context.Context, tx *sql.Tx, subscriptionID string) (intervalSubCtx, error) {
-	ic := intervalSubCtx{subID: subscriptionID}
-	var status, tz string
-	err := tx.QueryRowContext(ctx, `
-		SELECT s.tenant_id, s.status, s.current_billing_period_start, s.current_billing_period_end,
-		       COALESCE(NULLIF(ts.timezone, ''), 'UTC')
-		FROM subscriptions s
-		LEFT JOIN tenant_settings ts ON ts.tenant_id = s.tenant_id
-		WHERE s.id = $1
-		FOR SHARE OF s`,
-		subscriptionID,
-	).Scan(&ic.tenantID, &status, &ic.periodStart, &ic.periodEnd, &tz)
-	if err == sql.ErrNoRows {
-		return ic, errs.ErrNotFound
-	}
-	if err != nil {
-		return ic, fmt.Errorf("interval sub context %s: %w", subscriptionID, err)
-	}
-	ic.status = domain.SubscriptionStatus(status)
-	// Same rule as the engine's tenantLocation (P24): an unloadable zone fails
-	// the mutation rather than clamping intervals in UTC. Settings saves
-	// validate the zone, so this needs a row written around that validation.
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return ic, fmt.Errorf("load tenant timezone %q: %w", tz, err)
-	}
-	ic.loc = loc
-	return ic, nil
-}
-
-// intervalOpen inserts one open interval. livemode is stamped by the
-// set_livemode trigger from the tx session, like every mode-aware table.
-func intervalOpen(ctx context.Context, tx *sql.Tx, ic intervalSubCtx, itemID, planID string, qty int64, startsAt time.Time, source string) error {
-	_, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		ic.tenantID, ic.subID, itemID, planID, qty, startsAt, source,
-	)
-	if err != nil {
-		return fmt.Errorf("open billing interval item %s (%s): %w", itemID, source, err)
-	}
-	return nil
-}
+// write fails the whole item write. The table's exclusion constraints (one
+// open per item, no overlaps) turn writer bugs into transaction errors
+// instead of silent misbilling. Lock order everywhere is subscription row →
+// item rows → interval rows.
 
 // intervalOpenForItems opens one interval per item at the subscription's
 // current_billing_period_start — the creation writer. The stored period
 // start is used as is: it is already day-snapped (firstPeriodFromStart), and
 // re-snapping here would re-introduce the derive-at-read bug class this
-// table exists to end.
+// table exists to end. livemode is stamped by the set_livemode trigger from
+// the tx session, like every mode-aware table.
 func intervalOpenForItems(ctx context.Context, tx *sql.Tx, sub domain.Subscription, source string) error {
 	if sub.CurrentBillingPeriodStart == nil {
 		return fmt.Errorf("interval open (%s): subscription %s is %s with no current_billing_period_start", source, sub.ID, sub.Status)
 	}
-	ic := intervalSubCtx{subID: sub.ID, tenantID: sub.TenantID}
 	for _, it := range sub.Items {
-		if err := intervalOpen(ctx, tx, ic, it.ID, it.PlanID, it.Quantity, *sub.CurrentBillingPeriodStart, source); err != nil {
-			return err
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			sub.TenantID, sub.ID, it.ID, it.PlanID, it.Quantity, *sub.CurrentBillingPeriodStart, source,
+		)
+		if err != nil {
+			return fmt.Errorf("open billing interval item %s (%s): %w", it.ID, source, err)
 		}
 	}
 	return nil
 }
 
-// intervalOpenForAdd is the AddItem writer. Day-grade 'add' clamp
-// (ADR-012 amendment 2026-07-26): an item added on the period-start
-// calendar day (tenant TZ) bills from periodStart itself — the same rule
-// the engine's itemBaseSegments applies to the item's first 'add'; any
-// other day opens at the raw instant.
-func intervalOpenForAdd(ctx context.Context, tx *sql.Tx, itemID, subscriptionID, planID string, qty int64, now time.Time) error {
-	ic, err := intervalSubContext(ctx, tx, subscriptionID)
-	if err != nil {
-		return err
-	}
-	switch ic.status {
-	case domain.SubscriptionActive:
-		openAt := now
-		if ic.periodStart != nil && domain.SameCalendarDayIn(now, *ic.periodStart, ic.loc) {
-			openAt = *ic.periodStart
-		}
-		return intervalOpen(ctx, tx, ic, itemID, planID, qty, openAt, "add")
-	default:
-		return errs.InvalidState(fmt.Sprintf("cannot add item to %s subscription %s", ic.status, subscriptionID))
-	}
-}
-
-// intervalTransition ends the item's billable state at `at` and starts
-// the next one — the plan/quantity writer. `newPlanID` empty keeps the
-// plan; `newQty` nil keeps the quantity.
-//
-// The instant is normally inside the OPEN interval (close it, open the
-// successor). It can also land inside a CLOSED one: the engine-down
-// catch-up applies a due pending plan at its period gate, which a
-// later-instant quantity change may already have sealed past. That is a
-// retroactive splice — split the containing interval at `at` and carry
-// the new plan onto every subsequent interval (their quantities are
-// their own facts and stay). An instant OLDER than the item's entire
-// history, or a transition on an item with no open interval on an
-// active sub, is a writer bug and fails the tx.
-func intervalTransition(ctx context.Context, tx *sql.Tx, itemID, subscriptionID string, at time.Time, newPlanID string, newQty *int64, source string) error {
-	ic, err := intervalSubContext(ctx, tx, subscriptionID)
-	if err != nil {
-		return err
-	}
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, plan_id, quantity, starts_at, ends_at
+// intervalChangePlan ends the item's open interval at `at` and opens its
+// successor on newPlanID, at the same quantity: the writer of a scheduled
+// plan change, applied at the period boundary it was due at. `at` must fall
+// inside the open interval. An item with no open interval, or an instant
+// before it starts, is a writer bug and fails the tx. An item already on
+// newPlanID writes nothing.
+func intervalChangePlan(ctx context.Context, tx *sql.Tx, itemID string, at time.Time, newPlanID string) error {
+	var id, tenantID, subID, planID string
+	var qty int64
+	var startsAt time.Time
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, tenant_id, subscription_id, plan_id, quantity, starts_at
 		FROM billing_intervals
-		WHERE subscription_item_id = $1
-		ORDER BY starts_at
+		WHERE subscription_item_id = $1 AND ends_at IS NULL
 		FOR UPDATE`,
 		itemID,
-	)
+	).Scan(&id, &tenantID, &subID, &planID, &qty, &startsAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("interval plan change: item %s has no open billing interval", itemID)
+	}
 	if err != nil {
-		return fmt.Errorf("interval transition item %s: %w", itemID, err)
+		return fmt.Errorf("interval plan change item %s: %w", itemID, err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	type ivRow struct {
-		id, planID string
-		qty        int64
-		startsAt   time.Time
-		endsAt     *time.Time
+	if startsAt.After(at) {
+		return fmt.Errorf("interval plan change: instant %s is before item %s's open interval (sub %s)", at.UTC().Format(time.RFC3339Nano), itemID, subID)
 	}
-	var ivs []ivRow
-	for rows.Next() {
-		var r ivRow
-		if err := rows.Scan(&r.id, &r.planID, &r.qty, &r.startsAt, &r.endsAt); err != nil {
-			return err
-		}
-		ivs = append(ivs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	if len(ivs) == 0 {
-		return fmt.Errorf("interval transition (%s): %s subscription %s item %s has no billing intervals", source, ic.status, subscriptionID, itemID)
-	}
-
-	// Locate the interval containing `at`: starts_at <= at < ends_at.
-	containing := -1
-	for i, r := range ivs {
-		if r.startsAt.After(at) {
-			break
-		}
-		if r.endsAt == nil || r.endsAt.After(at) {
-			containing = i
-			break
-		}
-	}
-	if containing < 0 {
-		return fmt.Errorf("interval transition (%s): instant %s is outside item %s's interval history (sub %s)", source, at.UTC().Format(time.RFC3339Nano), itemID, subscriptionID)
-	}
-	cur := ivs[containing]
-
-	nextPlan := cur.planID
-	if newPlanID != "" {
-		nextPlan = newPlanID
-	}
-	nextQty := cur.qty
-	if newQty != nil {
-		nextQty = *newQty
-	}
-	if nextPlan == cur.planID && nextQty == cur.qty {
-		// No billable change (mirrors the fact-log trigger's IS DISTINCT
-		// FROM guards) — don't mint zero-delta interval churn.
+	if planID == newPlanID {
 		return nil
 	}
-	if cur.endsAt != nil && newQty != nil && nextQty != cur.qty {
-		// No writer produces a retroactive quantity change (quantity always
-		// moves at clock-now, which is at or after the open interval's
-		// start). Reaching this is a new writer this splice wasn't designed
-		// for — refuse rather than guess how quantities compose backward.
-		return fmt.Errorf("interval transition (%s): retroactive quantity change at %s on item %s is not supported", source, at.UTC().Format(time.RFC3339Nano), itemID)
+	// Seal the open interval at `at` (shrink BEFORE insert so the no-overlap
+	// exclusion never sees both ranges wide).
+	if _, err := tx.ExecContext(ctx, `UPDATE billing_intervals SET ends_at = $1 WHERE id = $2`, at, id); err != nil {
+		return fmt.Errorf("interval plan change close %s: %w", id, err)
 	}
-
-	// Seal the containing interval at `at` (shrink BEFORE insert so the
-	// no-overlap exclusion never sees both ranges wide).
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE billing_intervals SET ends_at = $1 WHERE id = $2`,
-		at, cur.id,
-	); err != nil {
-		return fmt.Errorf("interval transition (%s) close %s: %w", source, cur.id, err)
-	}
-
-	// Successor carries the remainder of the containing range: open-ended
-	// when we split the open interval, [at, old end) when splicing a
-	// sealed one.
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, ends_at, source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		ic.tenantID, ic.subID, itemID, nextPlan, nextQty, at, cur.endsAt, source,
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
+		VALUES ($1,$2,$3,$4,$5,$6,'plan_scheduled')`,
+		tenantID, subID, itemID, newPlanID, qty, at,
 	); err != nil {
-		return fmt.Errorf("interval transition (%s) open item %s: %w", source, itemID, err)
-	}
-
-	// Retroactive plan splice: the plan decided at `at` holds until the
-	// next PLAN change, so every subsequent interval (they exist only for
-	// quantity changes recorded after `at`) re-plans in place.
-	if cur.endsAt != nil && newPlanID != "" {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE billing_intervals SET plan_id = $1
-			WHERE subscription_item_id = $2 AND starts_at > $3`,
-			newPlanID, itemID, at,
-		); err != nil {
-			return fmt.Errorf("interval transition (%s) re-plan successors of item %s: %w", source, itemID, err)
-		}
-	}
-	return nil
-}
-
-// intervalCloseForRemove seals the open interval at the soft-delete
-// instant. An item missing its open interval is a writer bug. The service
-// refuses a removal on a canceled subscription before it gets here.
-func intervalCloseForRemove(ctx context.Context, tx *sql.Tx, itemID, subscriptionID string, at time.Time) error {
-	ic, err := intervalSubContext(ctx, tx, subscriptionID)
-	if err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE billing_intervals SET ends_at = $1 WHERE subscription_item_id = $2 AND ends_at IS NULL`,
-		at, itemID,
-	)
-	if err != nil {
-		return fmt.Errorf("interval close (remove) item %s: %w", itemID, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("interval close (remove): %s subscription %s item %s has no open billing interval", ic.status, subscriptionID, itemID)
+		return fmt.Errorf("interval plan change open item %s: %w", itemID, err)
 	}
 	return nil
 }

@@ -40,7 +40,7 @@ func TestAllocateUnusedCredit_EachInvoiceInItsOwnTerms(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, unplaced := AllocateUnusedCredit([]Invoice{before, incl}, nil, "", tc.unused)
+			got, unplaced := AllocateUnusedCredit([]Invoice{before, incl}, nil, tc.unused)
 			if !reflect.DeepEqual(got, tc.want) || unplaced != tc.wantUnplaced {
 				t.Errorf("shares = %v, unplaced %d; want %v, %d", got, unplaced, tc.want, tc.wantUnplaced)
 			}
@@ -58,7 +58,7 @@ func TestAllocateUnusedCredit_EachInvoiceInItsOwnTerms_OtherOrder(t *testing.T) 
 		SubtotalCents: 10000, TotalAmountCents: 12000, CreatedAt: day(1), TaxInclusive: true}
 	before := Invoice{ID: "before", PaymentStatus: PaymentSucceeded, BillingReason: BillingReasonSubscriptionUpdate,
 		SubtotalCents: 10000, TotalAmountCents: 12000, CreatedAt: day(16)}
-	got, unplaced := AllocateUnusedCredit([]Invoice{incl, before}, nil, "", 15000)
+	got, unplaced := AllocateUnusedCredit([]Invoice{incl, before}, nil, 15000)
 	want := []CreditShare{{"before", 12000, true, 12000, 0, 0}, {"incl", 5000, true, 5000, 0, 0}}
 	if !reflect.DeepEqual(got, want) || unplaced != 0 {
 		t.Errorf("shares = %v, unplaced %d; want %v, 0", got, unplaced, want)
@@ -81,7 +81,7 @@ func TestAllocateUnusedCredit_TaxIncluded_PartlyCredited_CappedByTheRoomOnTheTot
 		{"past the room", 10000, []CreditShare{{"incl", 8000, true, 8000, 0, 0}}, 2000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, unplaced := AllocateUnusedCredit([]Invoice{incl}, map[string]int64{"incl": 4000}, "", tc.unused)
+			got, unplaced := AllocateUnusedCredit([]Invoice{incl}, map[string]int64{"incl": 4000}, tc.unused)
 			if !reflect.DeepEqual(got, tc.want) || unplaced != tc.wantUnplaced {
 				t.Errorf("shares = %v, unplaced %d; want %v, %d", got, unplaced, tc.want, tc.wantUnplaced)
 			}

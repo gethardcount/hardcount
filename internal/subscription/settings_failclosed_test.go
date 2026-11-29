@@ -36,26 +36,3 @@ func TestCreate_TimezoneUnreadableFailsWithNothingWritten(t *testing.T) {
 		t.Errorf("subscriptions written: got %d, want 0", n)
 	}
 }
-
-func TestCrossIntervalSwap_TimezoneUnreadableLeavesPlanUntouched(t *testing.T) {
-	ctx := context.Background()
-	fb := &fakeBiller{createTxOK: true}
-	svc, sub := newSwapWiringSvc(t, fb)
-	svc.SetSettingsReader(downSettings{})
-
-	if _, err := svc.UpdateItemTx(ctx, nil, "t1", sub.ID, sub.Items[0].ID, UpdateItemInput{
-		NewPlanID: "p_monthly_adv", Immediate: true,
-	}); err == nil {
-		t.Fatal("cross-interval swap succeeded with unreadable settings; want an error")
-	}
-	after, err := svc.store.Get(ctx, "t1", sub.ID)
-	if err != nil {
-		t.Fatalf("re-read sub: %v", err)
-	}
-	if after.Items[0].PlanID != "p_yearly_adv" {
-		t.Errorf("plan changed despite the failure: got %q", after.Items[0].PlanID)
-	}
-	if !after.CurrentBillingPeriodStart.Equal(*sub.CurrentBillingPeriodStart) || after.BillingAnchorDay != sub.BillingAnchorDay {
-		t.Errorf("period or anchor moved despite the failure")
-	}
-}

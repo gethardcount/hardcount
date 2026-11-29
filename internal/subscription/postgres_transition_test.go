@@ -109,220 +109,6 @@ func TestTransitionAtomic_NotFoundVsWrongState(t *testing.T) {
 	}
 }
 
-// TestApplyItemPlanImmediately_RaceConverges pins the store-level contract
-// for concurrent immediate plan swaps: N goroutines each swap the same item
-// to the same target plan, Postgres serializes the row-level UPDATEs, and
-// the final row must reflect exactly that target — never a half-applied
-// state, never a revert to the old plan, and never a bubbled serialization
-// error. This is the foundation proration dedup rests on: without a
-// deterministic swap under contention, the dedup key itself is a moving
-// target.
-//
-// The realistic trigger is a user double-clicking "Change plan" or two
-// browser tabs racing the same mutation. The assertion that every caller
-// returned without error matters here — any bubbled 500 would surface as a
-// phantom failure even though the change landed.
-func TestApplyItemPlanImmediately_RaceConverges(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Plan Change Race")
-
-	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_plan_race", DisplayName: "Plan Race",
-	})
-	if err != nil {
-		t.Fatalf("create customer: %v", err)
-	}
-
-	pricingStore := pricing.NewPostgresStore(db)
-	planA, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-a-race", Name: "Plan A", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("create plan A: %v", err)
-	}
-	planB, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-b-race", Name: "Plan B", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("create plan B: %v", err)
-	}
-
-	now := time.Now().UTC()
-	sub, err := store.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-plan-race", DisplayName: "Plan Race Sub",
-		CustomerID: cust.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-		StartedAt:                 &now,
-		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
-		Items: []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}},
-	})
-	if err != nil {
-		t.Fatalf("create subscription: %v", err)
-	}
-	if len(sub.Items) != 1 {
-		t.Fatalf("expected 1 item hydrated on create, got %d", len(sub.Items))
-	}
-	itemID := sub.Items[0].ID
-
-	const goroutines = 20
-	var (
-		wg       sync.WaitGroup
-		swapErrs = make(chan error, goroutines)
-	)
-
-	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := store.ApplyItemPlanImmediately(ctx, tenantID, itemID, planB.ID, time.Now().UTC())
-			if err != nil {
-				swapErrs <- err
-			}
-		}()
-	}
-	wg.Wait()
-	close(swapErrs)
-
-	for err := range swapErrs {
-		t.Errorf("unexpected error from ApplyItemPlanImmediately under contention: %v", err)
-	}
-
-	final, err := store.GetItem(ctx, tenantID, itemID)
-	if err != nil {
-		t.Fatalf("get final item: %v", err)
-	}
-	if final.PlanID != planB.ID {
-		t.Errorf("final plan_id = %q, want %q (race did not converge to target)", final.PlanID, planB.ID)
-	}
-	if final.PendingPlanID != "" {
-		t.Errorf("pending_plan_id not cleared after immediate swap: %q", final.PendingPlanID)
-	}
-	if final.PlanChangedAt == nil {
-		t.Errorf("plan_changed_at not stamped after swap")
-	}
-}
-
-// TestApplyItemPlanImmediately_SupersedesPendingUnderRace covers the
-// immediate-vs-scheduled interleave: one goroutine schedules a future plan
-// change (SetItemPendingPlan), another applies an immediate change. Since
-// the immediate path clears pending_plan_id as part of its UPDATE, the
-// outcome must be that the item is on the immediate's target with no
-// pending remnant — regardless of which commit lands first. If this ever
-// regressed, the billing engine's next-cycle ApplyDuePendingItemPlans run
-// would re-swap the plan back, effectively undoing the user's immediate
-// change.
-func TestApplyItemPlanImmediately_SupersedesPendingUnderRace(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Plan Change Supersede")
-
-	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_supersede", DisplayName: "Supersede",
-	})
-	if err != nil {
-		t.Fatalf("create customer: %v", err)
-	}
-	pricingStore := pricing.NewPostgresStore(db)
-	planA, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-sup-a", Name: "A", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("create plan A: %v", err)
-	}
-	planB, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-sup-b", Name: "B", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("create plan B: %v", err)
-	}
-	planC, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-sup-c", Name: "C", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-	})
-	if err != nil {
-		t.Fatalf("create plan C: %v", err)
-	}
-
-	now := time.Now().UTC()
-	sub, err := store.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-supersede", DisplayName: "Supersede Sub",
-		CustomerID: cust.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-		StartedAt:                 &now,
-		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
-		Items: []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}},
-	})
-	if err != nil {
-		t.Fatalf("create subscription: %v", err)
-	}
-	itemID := sub.Items[0].ID
-	future := now.Add(30 * 24 * time.Hour)
-
-	// Run scheduled + immediate concurrently. Each ordering is valid; only the
-	// end state is constrained.
-	const rounds = 10
-	for round := 0; round < rounds; round++ {
-		// Reset item to pristine state so each round exercises the race from
-		// a known baseline — otherwise a prior round could leave plan=C and
-		// the next round's "expect plan_id == C" assertion would pass
-		// vacuously.
-		if _, err := store.ApplyItemPlanImmediately(ctx, tenantID, itemID, planA.ID, now); err != nil {
-			t.Fatalf("round %d: reset item: %v", round, err)
-		}
-
-		var wg sync.WaitGroup
-		wg.Add(2)
-		var scheduleErr, immediateErr atomic.Value
-		go func() {
-			defer wg.Done()
-			if _, err := store.SetItemPendingPlan(ctx, tenantID, itemID, planB.ID, future); err != nil {
-				scheduleErr.Store(err)
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			if _, err := store.ApplyItemPlanImmediately(ctx, tenantID, itemID, planC.ID, time.Now().UTC()); err != nil {
-				immediateErr.Store(err)
-			}
-		}()
-		wg.Wait()
-
-		if v := scheduleErr.Load(); v != nil {
-			t.Errorf("round %d: schedule error: %v", round, v)
-		}
-		if v := immediateErr.Load(); v != nil {
-			t.Errorf("round %d: immediate error: %v", round, v)
-		}
-
-		got, err := store.GetItem(ctx, tenantID, itemID)
-		if err != nil {
-			t.Fatalf("round %d: get item: %v", round, err)
-		}
-		// Two valid end states depending on commit order:
-		//   - schedule committed first, immediate committed second → plan=C,
-		//     pending cleared (immediate supersedes).
-		//   - immediate committed first, schedule committed second → plan=C,
-		//     pending=B (the schedule simply layered on after the swap).
-		// Invalid state: plan=A (the swap got lost) — this is the regression
-		// we're guarding against.
-		if got.PlanID == planA.ID {
-			t.Errorf("round %d: immediate swap was lost; plan_id reverted to A", round)
-		}
-		if got.PlanID != planC.ID {
-			t.Errorf("round %d: final plan_id = %q, want %q", round, got.PlanID, planC.ID)
-		}
-	}
-}
-
 // seedActiveSubscription creates the FK chain (customer → plan → subscription)
 // and returns an active subscription's ID ready for state-transition testing.
 func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, planCode, subCode string) string {
@@ -685,15 +471,15 @@ func TestClearScheduledCancellation_CASOneWinner(t *testing.T) {
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
 // start, watermark) in the WHERE of the UPDATE that takes the row lock, so of
 // N closers planning from the same snapshot exactly one commits and the rest
-// write nothing. Two racing shapes: the TRUNCATION shape (an in_arrears swap
-// keeps the period start and pulls the watermark in — only next_billing_at
-// distinguishes the winner) and the CLOSE shape (start and watermark both
-// move). A backward re-stamp from a FRESH snapshot succeeds (a swap or reset
-// truncates a period legally — stale is what is refused), and a concurrent
-// immediate cancel defeats every closer through the status predicate.
+// write nothing. Two racing shapes: the TRUNCATION shape (the period start
+// kept and the watermark moved — only next_billing_at distinguishes the
+// winner) and the CLOSE shape (start and watermark both move). A backward
+// re-stamp from a FRESH snapshot succeeds (the guard refuses a stale
+// snapshot, not a direction), and a concurrent immediate cancel defeats every
+// closer through the status predicate.
 //
-// Mutation-verify: drop `next_billing_at IS NOT DISTINCT FROM $9` → the
-// truncation race has 20 winners; drop `status = $7` → the cancel subcase
+// Mutation-verify: drop `next_billing_at IS NOT DISTINCT FROM $8` → the
+// truncation race has 20 winners; drop `status = $6` → the cancel subcase
 // re-anchors a canceled sub.
 func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -728,7 +514,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 				<-begin
 				target := p1.AddDate(0, i+1, 0)
 				err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-					return store.ClosePeriodTx(ctx, tx, tenantID, subID, expected, start(i), target, target, 1)
+					return store.ClosePeriodTx(ctx, tx, tenantID, subID, expected, start(i), target, target)
 				})
 				results <- outcome{i: i, err: err}
 			})
@@ -782,17 +568,17 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		}
 		stale := subscription.PeriodSnapshot{Start: &p0, Next: &p1, Status: domain.SubscriptionActive}
 
-		// Backward is legal from a FRESH snapshot: a swap truncating the period.
+		// Backward is legal from a FRESH snapshot.
 		fresh := subscription.SnapshotOf(after)
 		truncated := p1.Add(24 * time.Hour)
 		if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, tenantID, subID, fresh, p1, truncated, truncated, 2)
+			return store.ClosePeriodTx(ctx, tx, tenantID, subID, fresh, p1, truncated, truncated)
 		}); err != nil {
 			t.Fatalf("backward re-stamp from a fresh snapshot must succeed: %v", err)
 		}
 		// ...and the snapshot the racers held is still refused.
 		err = store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, tenantID, subID, stale, p1, truncated, truncated, 2)
+			return store.ClosePeriodTx(ctx, tx, tenantID, subID, stale, p1, truncated, truncated)
 		})
 		if !errors.Is(err, subscription.ErrWatermarkMoved) {
 			t.Fatalf("stale snapshot after the race: got %v, want ErrWatermarkMoved", err)
@@ -812,7 +598,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		}
 		for i := range 3 {
 			err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-				return store.ClosePeriodTx(ctx, tx, tenantID, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0), 1)
+				return store.ClosePeriodTx(ctx, tx, tenantID, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0))
 			})
 			if !errors.Is(err, subscription.ErrWatermarkMoved) {
 				t.Fatalf("closer %d on a canceled sub: got %v, want ErrWatermarkMoved", i, err)

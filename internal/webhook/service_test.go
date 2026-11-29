@@ -1812,7 +1812,7 @@ func TestCreateEndpoint_RejectsUnknownEventNames(t *testing.T) {
 	}
 	// Real names, the bare wildcard, and prefix wildcards all pass.
 	if _, err := svc.CreateEndpoint(ctx, "t1", CreateEndpointInput{
-		URL: "http://localhost:9099/hook", Events: []string{"payment.failed", "subscription.item.updated", "invoice.*"},
+		URL: "http://localhost:9099/hook", Events: []string{"payment.failed", "subscription.pending_change.applied", "invoice.*"},
 	}); err != nil {
 		t.Fatalf("valid names must pass: %v", err)
 	}

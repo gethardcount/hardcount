@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -68,7 +69,7 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 			proPlan := mkPlan(t, f, pro, 9900, domain.BillingMonthly, timing, meter.ID)
 			basicPlan := mkPlan(t, f, basic, 2900, domain.BillingMonthly, timing)
 			sub := f.activeSub(t, "sub-"+pro, parityPS, domain.SubscriptionItem{PlanID: proPlan.ID, Quantity: 1})
-			if _, err := f.subs.SetItemPendingPlan(f.ctx, f.tenantID, sub.Items[0].ID, basicPlan.ID, parityPE); err != nil {
+			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, basicPlan.ID, parityPE); err != nil {
 				t.Fatalf("schedule change: %v", err)
 			}
 			return sub, parityPS.AddDate(0, 0, 25), parityPE.Add(time.Nanosecond)
@@ -122,7 +123,7 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 				if err != nil {
 					t.Fatalf("create sub: %v", err)
 				}
-				if _, err := f.subs.SetItemPendingPlan(f.ctx, f.tenantID, sub.Items[0].ID, monthly.ID, pe); err != nil {
+				if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, monthly.ID, pe); err != nil {
 					t.Fatalf("schedule change: %v", err)
 				}
 				return sub, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), pe.Add(time.Nanosecond)
@@ -194,7 +195,7 @@ func TestThresholdScan_IgnoresPlanChangeScheduledForPeriodEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create next plan: %v", err)
 	}
-	if _, err := f.subStore.SetItemPendingPlan(ctx, f.tenantID, f.itemID, next.ID, f.cycleEnd); err != nil {
+	if _, err := subscriptiontest.SchedulePlanChange(ctx, f.subStore, f.tenantID, f.itemID, next.ID, f.cycleEnd); err != nil {
 		t.Fatalf("schedule change: %v", err)
 	}
 	f.ingestUsage(t, ctx, 100, 10) // 1000c on the current plan's meter

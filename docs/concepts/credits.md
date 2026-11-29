@@ -14,7 +14,7 @@ Each customer's credit is a ledger: a list of entries, one for each change.
 
 | Entry | What it is | Who writes it |
 |---|---|---|
-| `grant` | Credit added: a block that invoices can spend. | You, or Hardcount for a prepaid commit, a plan change or a credit note (a document that lowers what a customer owes on an invoice) |
+| `grant` | Credit added: a block that invoices can spend. | You, or Hardcount for a prepaid commit or a credit note (a document that lowers what a customer owes on an invoice) |
 | `usage` | Credit an invoice spent. | Hardcount |
 | `expiry` | The unspent part of a block that passed its expiry date. | Hardcount |
 | `adjustment` | A correction, up or down. | You, or Hardcount when it takes back prepaid-commit credit |
@@ -48,7 +48,7 @@ There are three ways:
   refused with `422`.
 
 Hardcount also adds credit itself: for the unused part of a period paid in
-advance, after a downgrade or a cancel, and for a credit note that gives
+advance, after a cancel, and for a credit note that gives
 credit to the balance.
 
 ## The order credit is spent

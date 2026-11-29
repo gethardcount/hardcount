@@ -16,7 +16,7 @@ test('no lines and no warning: no invoice is expected', () => {
 })
 
 test('lines with warnings: every warning is shown under the table', () => {
-  const segments = 'Estimate shows each base fee for the whole window; the plan, quantity, or item set changed during it, so the actual invoice may prorate base fees per segment.'
-  assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [segments, '  '] }), { empty: false, notes: [segments] })
+  const outside = "Estimate at the current period's prices: usage outside the current billing period is priced as if it were billed now."
+  assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [outside, '  '] }), { empty: false, notes: [outside] })
   assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [] }), { empty: false, notes: [] })
 })

@@ -14,10 +14,8 @@ import (
 // TestMapInvoiceUniqueViolation_RoutesByConstraint locks in the
 // constraint-name routing that replaced the pre-2026-05-28 generic
 // AlreadyExists mapping. Every known invoice unique index must route
-// to its own DomainError code so the proration retry path can
-// distinguish proration-source collisions (idempotent replay) from
-// billing-period collisions (distinct bug). See ADR-030 cross-flow
-// audit + feedback_no_silent_fallbacks memory.
+// to its own DomainError code, so a caller can tell a billing-period
+// collision from the others.
 func TestMapInvoiceUniqueViolation_RoutesByConstraint(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -26,7 +24,6 @@ func TestMapInvoiceUniqueViolation_RoutesByConstraint(t *testing.T) {
 		wantCode       string
 	}{
 		{"billing period dedup → billing_period", idxInvoicesBillingPeriodDedup, "billing_period", "invoice_billing_period_taken"},
-		{"proration dedup → proration_source", idxInvoicesProrationDedup, "proration_source", "invoice_proration_source_taken"},
 		{"invoice number → invoice_number", idxInvoicesInvoiceNumberUnique, "invoice_number", "invoice_number_taken"},
 		{"public token → public_token", idxInvoicesPublicTokenUnique, "public_token", "invoice_public_token_collision"},
 		{"threshold cycle → threshold_cycle", idxInvoicesThresholdPerCycle, "threshold_cycle", "invoice_threshold_cycle_taken"},

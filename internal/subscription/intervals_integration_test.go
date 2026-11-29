@@ -3,23 +3,23 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// ADR-101 Phase 1 integration tests: every item-mutation writer must
-// dual-write its billing interval in the same tx, and the table's
-// constraints must turn writer bugs into loud tx failures. Real
-// Postgres — the exclusion constraints and the set_livemode/RLS
-// plumbing ARE the subject.
+// ADR-101 integration tests: every writer that changes what an item bills
+// writes its billing interval in the same tx, and the table's constraints
+// turn writer bugs into loud tx failures. Real Postgres — the exclusion
+// constraints and the set_livemode/RLS plumbing ARE the subject.
 
 var (
 	ivPS = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
@@ -101,9 +101,8 @@ func bivPE(t time.Time) *time.Time {
 
 func ivActiveSub(t *testing.T, store *PostgresStore, ctx context.Context, tenantID, custID, code string, items []domain.SubscriptionItem) domain.Subscription {
 	t.Helper()
-	// Pin the create to the period start so the items' created_at (and the
-	// trigger's 'add' fact rows) land at ivPS, matching the fixture period
-	// — a wall-clock create would strand the 'add' months after ivPE.
+	// Pin the create to the period start so the items' created_at lands at
+	// ivPS, matching the fixture period.
 	sub, err := store.Create(clock.WithEffectiveNow(ctx, ivPS), tenantID, domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: custID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
@@ -144,151 +143,44 @@ func TestIntervals_CreateActiveOpensPerItem(t *testing.T) {
 	}
 }
 
-func TestIntervals_AddItemDayGradeClamp(t *testing.T) {
+// TestIntervals_ScheduledPlanApply: the boundary apply of a scheduled plan
+// change ends the item's open interval at the gate and opens its successor on
+// the new plan at the same quantity. An apply at an instant before the open
+// interval starts is a writer bug: it fails, and nothing is written.
+func TestIntervals_ScheduledPlanApply(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV AddClamp")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_add")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-add-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-add-b", 2000)
-	planC := ivPlan(t, db, ctx, tenantID, "iv-add-c", 3000)
+	tenantID := testutil.CreateTestTenant(t, db, "IV Scheduled")
+	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_sch")
+	planA := ivPlan(t, db, ctx, tenantID, "iv-sch-a", 1000)
+	planB := ivPlan(t, db, ctx, tenantID, "iv-sch-b", 2000)
 	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-add", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
-
-	// Same calendar day as the period start (tenant TZ = UTC default):
-	// the open clamps to the period start itself (ADR-012 amendment).
-	sameDay := clock.WithEffectiveNow(ctx, ivPS.Add(14*time.Hour))
-	itB, err := store.AddItem(sameDay, tenantID, domain.SubscriptionItem{SubscriptionID: sub.ID, PlanID: planB.ID, Quantity: 2})
-	if err != nil {
-		t.Fatalf("add same-day item: %v", err)
-	}
-	ivs := readItemIntervals(t, db, ctx, tenantID, itB.ID)
-	if len(ivs) != 1 || !ivs[0].startsAt.Equal(ivPS) || ivs[0].source != "add" {
-		t.Fatalf("same-day add must clamp to period start %s: %+v", ivPS, ivs)
-	}
-
-	// Mid-period add keeps its raw instant.
-	day5 := ivPS.Add(5*24*time.Hour + 9*time.Hour)
-	itC, err := store.AddItem(clock.WithEffectiveNow(ctx, day5), tenantID, domain.SubscriptionItem{SubscriptionID: sub.ID, PlanID: planC.ID, Quantity: 1})
-	if err != nil {
-		t.Fatalf("add mid-period item: %v", err)
-	}
-	ivs = readItemIntervals(t, db, ctx, tenantID, itC.ID)
-	if len(ivs) != 1 || !ivs[0].startsAt.Equal(day5) {
-		t.Fatalf("mid-period add must open at its raw instant %s: %+v", day5, ivs)
-	}
-}
-
-func TestIntervals_QuantityAndPlanTransitions(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV Trans")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_trans")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-trans-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-trans-b", 2000)
-	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-trans", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-sch", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 3}})
 	itemID := sub.Items[0].ID
 
-	t1 := ivPS.Add(5 * 24 * time.Hour)
-	if _, err := store.UpdateItemQuantity(clock.WithEffectiveNow(ctx, t1), tenantID, itemID, 4); err != nil {
-		t.Fatalf("qty change: %v", err)
+	if _, err := schedulePending(ctx, store, tenantID, itemID, planB.ID, ivPE); err != nil {
+		t.Fatalf("schedule: %v", err)
 	}
-	t2 := ivPS.Add(10 * 24 * time.Hour)
-	if _, err := store.ApplyItemPlanImmediately(ctx, tenantID, itemID, planB.ID, t2); err != nil {
-		t.Fatalf("plan change: %v", err)
-	}
-
-	ivs := readItemIntervals(t, db, ctx, tenantID, itemID)
-	if len(ivs) != 3 {
-		t.Fatalf("want 3 intervals after qty+plan, got %d: %+v", len(ivs), ivs)
-	}
-	assertSeg := func(i int, plan string, qty int64, start time.Time, end *time.Time, source string) {
-		t.Helper()
-		iv := ivs[i]
-		if iv.planID != plan || iv.quantity != qty || !iv.startsAt.Equal(start) || iv.source != source ||
-			(end == nil) != (iv.endsAt == nil) || (end != nil && !iv.endsAt.Equal(*end)) {
-			t.Errorf("seg %d: got %+v, want plan=%s qty=%d [%s,%v) source=%s", i, iv, plan, qty, start, end, source)
-		}
-	}
-	assertSeg(0, planA.ID, 1, ivPS, &t1, "create")
-	assertSeg(1, planA.ID, 4, t1, &t2, "quantity")
-	assertSeg(2, planB.ID, 4, t2, nil, "plan")
-
-	// Same-value quantity write mints no interval churn.
-	if _, err := store.UpdateItemQuantity(clock.WithEffectiveNow(ctx, t2.Add(time.Hour)), tenantID, itemID, 4); err != nil {
-		t.Fatalf("no-op qty: %v", err)
-	}
-	if got := readItemIntervals(t, db, ctx, tenantID, itemID); len(got) != 3 {
-		t.Fatalf("no-op quantity must not add intervals: got %d", len(got))
-	}
-}
-
-func TestIntervals_ScheduledPlanApply_RetroactiveSplice(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV Splice")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_splice")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-splice-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-splice-b", 2000)
-	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-splice", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
-	itemID := sub.Items[0].ID
-
-	// Schedule planB effective t2, then a LATER quantity change lands at
-	// t3 before the apply fires (engine-down interleave): the apply at t2
-	// must splice the sealed [ps, t3) interval and re-plan the successor.
-	t2 := ivPS.Add(10 * 24 * time.Hour)
-	t3 := ivPS.Add(20 * 24 * time.Hour)
-	if _, err := store.SetItemPendingPlan(ctx, tenantID, itemID, planB.ID, t2); err != nil {
-		t.Fatalf("schedule plan: %v", err)
-	}
-	if _, err := store.UpdateItemQuantity(clock.WithEffectiveNow(ctx, t3), tenantID, itemID, 7); err != nil {
-		t.Fatalf("qty change: %v", err)
-	}
-	applied, err := store.ApplyDuePendingItemPlansAtomic(ctx, tenantID, sub.ID, t2, t2)
-	if err != nil {
-		t.Fatalf("apply due pendings: %v", err)
-	}
-	if len(applied.Swapped) != 1 || applied.Swapped[0].NewPlanID != planB.ID {
-		t.Fatalf("apply must swap to planB: %+v", applied.Swapped)
-	}
-
-	ivs := readItemIntervals(t, db, ctx, tenantID, itemID)
-	if len(ivs) != 3 {
-		t.Fatalf("want 3 intervals after splice, got %d: %+v", len(ivs), ivs)
-	}
-	if ivs[0].planID != planA.ID || ivs[0].quantity != 1 || !ivs[0].startsAt.Equal(ivPS) || !ivEndEq(ivs[0].endsAt, t2) {
-		t.Errorf("seg 0 must stay planA qty1 [ps,t2): %+v", ivs[0])
-	}
-	if ivs[1].planID != planB.ID || ivs[1].quantity != 1 || !ivs[1].startsAt.Equal(t2) || !ivEndEq(ivs[1].endsAt, t3) {
-		t.Errorf("seg 1 must be planB qty1 [t2,t3): %+v", ivs[1])
-	}
-	if ivs[2].planID != planB.ID || ivs[2].quantity != 7 || !ivs[2].startsAt.Equal(t3) || ivs[2].endsAt != nil {
-		t.Errorf("seg 2 must be re-planned planB qty7 [t3,∞): %+v", ivs[2])
-	}
-}
-
-func TestIntervals_RemoveSealsAtDeleteInstant(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV Remove")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_rm")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-rm-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-rm-b", 2000)
-	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-rm", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 1},
-	})
-	itemID := sub.Items[1].ID
-
-	at := ivPS.Add(12 * 24 * time.Hour)
-	if err := store.RemoveItem(clock.WithEffectiveNow(ctx, at), tenantID, itemID); err != nil {
-		t.Fatalf("remove: %v", err)
+	if _, err := store.ApplyDuePendingItemPlansAtomic(ctx, tenantID, sub.ID, ivPE, ivPE); err != nil {
+		t.Fatalf("apply: %v", err)
 	}
 	ivs := readItemIntervals(t, db, ctx, tenantID, itemID)
-	if len(ivs) != 1 || !ivEndEq(ivs[0].endsAt, at) {
-		t.Fatalf("remove must seal the interval at the delete instant: %+v", ivs)
+	if len(ivs) != 2 ||
+		ivs[0].planID != planA.ID || ivs[0].quantity != 3 || !ivs[0].startsAt.Equal(ivPS) || !ivEndEq(ivs[0].endsAt, ivPE) ||
+		ivs[1].planID != planB.ID || ivs[1].quantity != 3 || !ivs[1].startsAt.Equal(ivPE) || ivs[1].endsAt != nil || ivs[1].source != "plan_scheduled" {
+		t.Fatalf("intervals after the apply: %+v, want [A×3 ivPS..ivPE) then [B×3 ivPE..open, plan_scheduled]", ivs)
+	}
+
+	// A change due before the open interval starts: the apply refuses it.
+	early := ivPS.Add(10 * 24 * time.Hour)
+	if _, err := schedulePending(ctx, store, tenantID, itemID, planA.ID, early); err != nil {
+		t.Fatalf("schedule early: %v", err)
+	}
+	if _, err := store.ApplyDuePendingItemPlansAtomic(ctx, tenantID, sub.ID, early, early); err == nil {
+		t.Fatal("apply at an instant before the open interval: no error, want the writer to refuse it")
+	}
+	if got := readItemIntervals(t, db, ctx, tenantID, itemID); len(got) != 2 {
+		t.Fatalf("intervals after the refused apply: %+v, want the two above unchanged", got)
 	}
 }
 
@@ -386,72 +278,48 @@ func TestIntervals_ConstraintsRejectWriterBugs(t *testing.T) {
 	}
 }
 
-func TestIntervals_UndeleteRefusedLoudly(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV Undelete")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_und")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-und-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-und-b", 2000)
-	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-und", []domain.SubscriptionItem{
-		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 1},
+// schedulePending schedules itemID's move to planID at effectiveAt on a
+// transaction of its own, with the store write SchedulePlanChange makes
+// after its checks.
+func schedulePending(ctx context.Context, store *PostgresStore, tenantID, itemID, planID string, effectiveAt time.Time) (domain.SubscriptionItem, error) {
+	var item domain.SubscriptionItem
+	err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+		var err error
+		item, err = store.SetItemPendingPlanTx(ctx, tx, tenantID, itemID, planID, effectiveAt)
+		return err
 	})
-	itemID := sub.Items[1].ID
-	if err := store.RemoveItem(ctx, tenantID, itemID); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
-
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	_, err = tx.ExecContext(ctx, `UPDATE subscription_items SET deleted_at = NULL WHERE id = $1`, itemID)
-	if err == nil || !strings.Contains(err.Error(), "ADR-101") {
-		t.Fatalf("un-delete must be refused by the trigger, got: %v", err)
-	}
+	return item, err
 }
 
-func TestIntervals_HardDeleteRefusedLoudly(t *testing.T) {
+// An item an earlier release removed in the middle of a period stays on its
+// subscription with deleted_at set. Every live read leaves it out, and a plan
+// change cannot be scheduled on it.
+func TestIntervals_ItemAnEarlierReleaseRemoved_IsNotLive(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV HardDelete")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_hd")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-hd-a", 1000)
+	tenantID := testutil.CreateTestTenant(t, db, "IV Removed Earlier")
+	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_removed")
+	planA := ivPlan(t, db, ctx, tenantID, "iv-removed-a", 1000)
+	planB := ivPlan(t, db, ctx, tenantID, "iv-removed-b", 2000)
+	planC := ivPlan(t, db, ctx, tenantID, "iv-removed-c", 3000)
 	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-hd", []domain.SubscriptionItem{{PlanID: planA.ID, Quantity: 1}})
+	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-removed", []domain.SubscriptionItem{
+		{PlanID: planA.ID, Quantity: 1}, {PlanID: planB.ID, Quantity: 1},
+	})
+	removed := sub.Items[1].ID
+	testutil.EarlierReleaseItemRemoval(t, ctx, db, tenantID, removed, ivPS.Add(10*24*time.Hour))
 
-	// Direct hard delete is refused (0160): it would strand the item's
-	// interval rows with no owning row.
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	got, err := store.Get(ctx, tenantID, sub.ID)
 	if err != nil {
-		t.Fatalf("begin: %v", err)
+		t.Fatalf("get: %v", err)
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM subscription_items WHERE id = $1`, sub.Items[0].ID)
-	if err == nil || !strings.Contains(err.Error(), "ADR-101") {
-		t.Fatalf("direct hard delete must be refused by the trigger, got: %v", err)
+	if len(got.Items) != 1 || got.Items[0].ID != sub.Items[0].ID {
+		t.Errorf("live items = %+v, want only %s", got.Items, sub.Items[0].ID)
 	}
-	postgres.Rollback(tx)
-
-	// The cascade path (parent subscription deleted — the ADR-086
-	// teardown shape) must stay silent and sweep the intervals away.
-	tx2, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
+	if _, err := store.GetItem(ctx, tenantID, removed); !errors.Is(err, errs.ErrNotFound) {
+		t.Errorf("GetItem of the removed item = %v, want ErrNotFound", err)
 	}
-	defer postgres.Rollback(tx2)
-	if _, err := tx2.ExecContext(ctx, `DELETE FROM subscriptions WHERE id = $1`, sub.ID); err != nil {
-		t.Fatalf("cascade delete must stay allowed: %v", err)
-	}
-	var n int
-	if err := tx2.QueryRowContext(ctx, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, sub.ID).Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("cascade must sweep billing_intervals, %d rows remain", n)
-	}
-	if err := tx2.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
+	if _, err := schedulePending(ctx, store, tenantID, removed, planC.ID, ivPE); !errors.Is(err, errs.ErrNotFound) {
+		t.Errorf("plan change on the removed item = %v, want ErrNotFound", err)
 	}
 }

@@ -44,7 +44,7 @@ export interface SubscriptionItem {
      * scheduled.
      */
   pending_plan_effective_at?: string;
-  /** When the plan was last changed immediately. Absent until the first such change. */
+  /** When the item's plan last changed, at the end of the period a scheduled change took effect at. Absent until its first plan change. */
   plan_changed_at?: string;
   /** When the item was added. */
   created_at: string;

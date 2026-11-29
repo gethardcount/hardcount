@@ -1,6 +1,6 @@
 # ADR-048: Credit clawbacks reverse proportional tax via the credit-note primitive
 
-- Status: Accepted
+- Status: Accepted (amended 2026-11-29)
 - Date: 2026-06-06
 - Supersedes/relates: ADR-039 (credits = the discount primitive), ADR-042 (integer proration math), the cancel/prebill-relief work (#22)
 
@@ -83,3 +83,15 @@ The whole multi-invoice class above existed because one cardinality lived only a
 - **Enforcement:** `scripts/lint-funding-set.sh` (CI: `make lint-funding-set`) fails on any `FindBaseInvoiceForPeriod` / `GetByProrationSource` call in the proration decision packages without a same/preceding-line `// single-invoice-ok: <reason>`. The legitimate single-row uses today are the paid/unpaid **routing gate** (the per-invoice math still fans across the funding set) and the proration-**dedup replay** (an idempotency lookup).
 - **Funding set excludes usage:** threshold / usage / manual invoices are *not* funding — they bill consumed usage, never prepaid base, and so are never clawed back. The resolver excludes them via the `line_type='base_fee'` + period-start predicate.
 - **Related tax invariant (void/uncollectible):** **tax is reversed only by credit notes.** Payments and applied customer credit reduce `amount_due` without reversing tax, so `reverseInvoiceTax` computes the remaining un-reversed gross as `total − Σ(non-voided credit notes)` (`CreditNoteTotaler`), not from `amount_due`.
+
+## Amendment (2026-11-29): only a cancel claws back
+
+A subscription's items no longer change in the middle of a period, so the
+clawbacks of Phase B (downgrade, quantity decrease, removed item) and the
+two-line upgrade invoice of Phase C are removed, with the cross-interval
+swap's refund. A cancel's credit for unused time still goes through a credit
+note that reverses the proportional tax, fanned across every invoice that
+funded the period. The reasons of the removed changes
+(`subscription_downgrade`, `subscription_quantity_decrease`,
+`subscription_item_removed`, `subscription_plan_change`) stay on the notes
+already issued.

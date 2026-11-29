@@ -1,7 +1,7 @@
 # ADR-050: Unpaid-source proration — block charges, adjust credits
 
 **Date:** 2026-06-08
-**Status:** Accepted (amended 2026-10-12; amended 2026-10-22: the net-credit side uses the one crediting rule of ADR-118; amended 2026-10-23: a written-off invoice is unpaid; amended 2026-11-10: ADR-137)
+**Status:** Accepted (amended 2026-10-12; amended 2026-10-22: the net-credit side uses the one crediting rule of ADR-118; amended 2026-10-23: a written-off invoice is unpaid; amended 2026-11-10: ADR-137; amended 2026-11-29: item changes in the middle of a period are removed)
 
 ## Summary
 
@@ -320,3 +320,14 @@ Test: `TestListPendingClawbackDrafts_UnknownWrittenOffSourceWaitsThenIssues`
 replaces `TestListPendingClawbackDrafts_ParkedWrittenOffSourceWaitsThenIssues`.
 `TestParked_WrittenOff_StripeRefusedForGood_KeptUntilStripeAnswers` is deleted
 with the sweep's Stripe check.
+
+## Amendment 2026-11-29: item changes in the middle of a period are removed
+
+A subscription's items are set when it is created, and a plan changes only
+at the period's end, so no change charges or credits against the period's
+invoice. The block on a net charge (`unpaid_invoice_blocks_change`) and the
+item change's net credit are removed, with `FindBaseInvoiceForPeriod`. What
+stays is the cancel's side: `FindFundingInvoicesForPeriod` still returns a
+written-off invoice, and a cancel credits it as it credits an unpaid one
+(amendment 2026-10-23, net credit), its drafts released as the amendment of
+2026-11-10 says.

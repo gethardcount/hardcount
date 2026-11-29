@@ -36,7 +36,6 @@ import type {
   APIKeyRotation,
   AcceptInvitation200,
   AcceptInvitationBody,
-  AddSubscriptionItemBody,
   AdjustCreditsBody,
   AggregateUsageEventsParams,
   AnalyticsOverview,
@@ -6845,95 +6844,6 @@ export const useClearSubscriptionBillingThresholds = <TError = InvalidBodyRespon
       return useMutation(getClearSubscriptionBillingThresholdsMutationOptions(options), queryClient);
     }
 
-export const getAddSubscriptionItemUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/items`
-}
-
-/**
- * Adds a plan to the subscription as a new item. The plan must use
- * the same billing interval, base-fee timing and currency as the
- * other items. It must not bill a meter that another item of this
- * subscription, or another `active` subscription of the customer,
- * bills. A period that ended and is
- * not invoiced yet is billed first. The subscription must not be
- * `canceled`.
- *
- * On an active subscription, a plan whose base fee is billed in
- * advance is charged for the rest of the current period, on an
- * invoice saved in the same database transaction as the add, when the
- * period's base-fee invoice exists. An item added on the first day
- * of the period (in your account's billing time zone) pays for the
- * whole period. A plan billed in arrears is billed at the end of the
- * period for the days it was on the subscription.
- *
- * Sends the `subscription.item.added` webhook event.
- * @summary Add an item to a subscription
- */
-export const addSubscriptionItem = async (id: string,
-    addSubscriptionItemBody: AddSubscriptionItemBody, options?: RequestInit): Promise<SubscriptionItem> => {
-
-  return orvalClient<SubscriptionItem>(getAddSubscriptionItemUrl(id),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(addSubscriptionItemBody)
-  }
-);}
-
-
-
-
-
-export const getAddSubscriptionItemMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addSubscriptionItem>>, TError,{id: string;data: AddSubscriptionItemBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof addSubscriptionItem>>, TError,{id: string;data: AddSubscriptionItemBody}, TContext> => {
-
-const mutationKey = ['addSubscriptionItem'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addSubscriptionItem>>, {id: string;data: AddSubscriptionItemBody}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  addSubscriptionItem(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AddSubscriptionItemMutationResult = NonNullable<Awaited<ReturnType<typeof addSubscriptionItem>>>
-    export type AddSubscriptionItemMutationBody = AddSubscriptionItemBody
-    export type AddSubscriptionItemMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Add an item to a subscription
- */
-export const useAddSubscriptionItem = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addSubscriptionItem>>, TError,{id: string;data: AddSubscriptionItemBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof addSubscriptionItem>>,
-        TError,
-        {id: string;data: AddSubscriptionItemBody},
-        TContext
-      > => {
-      return useMutation(getAddSubscriptionItemMutationOptions(options), queryClient);
-    }
-
 export const getUpdateSubscriptionItemUrl = (id: string,
     itemID: string,) => {
 
@@ -6944,40 +6854,26 @@ export const getUpdateSubscriptionItemUrl = (id: string,
 }
 
 /**
- * Changes the quantity or the plan of one item. Send exactly one of
- * `quantity` or `new_plan_id`. The subscription must be `active`. A
- * period that ended and is not invoiced yet is billed first.
+ * Moves one item to another plan at the end of the current period.
+ * The subscription must be `active`. A period that ended and is not
+ * invoiced yet is billed first, so the change is scheduled for the end
+ * of the period that is running.
  *
- * - **Quantity.** Takes effect now.
- * - **Plan, `immediate: true`.** Takes effect now. If the new plan
- *   has a different billing interval, the current period ends now
- *   and a new period starts on the new plan.
- * - **Plan, `immediate: false` (default).** Scheduled for the end of
- *   the current period. The item shows it in `pending_plan_id` and
- *   `pending_plan_effective_at`. Cancel it with
- *   `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`.
+ * The item keeps its plan until then, and shows the change in
+ * `pending_plan_id` and `pending_plan_effective_at`. When the period
+ * ends, Hardcount bills it on the item's current plan, moves the item
+ * to the new plan and sends `subscription.pending_change.applied`.
+ * Cancel the change with
+ * `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`. A
+ * second change on the item replaces the first.
  *
- * For a change that takes effect now on a plan billed in advance,
- * Hardcount settles the rest of the period at once. An increase is
- * invoiced in the same database transaction as the change. A
- * decrease is credited with credit notes on the invoices that charged
- * the item. The notes are saved as drafts in the same database
- * transaction, and issued right after it is saved (a failed issue is
- * retried): on a paid invoice the
- * credit goes to the customer's balance, on an unpaid one it reduces
- * the amount due. `proration` in the response describes the result.
- * A plan billed in arrears is settled at the end of the period.
+ * A subscription's items do not change in the middle of a period. To
+ * move a customer to another plan now, cancel the subscription
+ * (`POST /v1/subscriptions/{id}/cancel`, which bills the usage so far)
+ * and create a new one.
  *
- * Changes to one subscription's items run one at a time. Hardcount
- * works out each change's charge or credit from the item as the
- * previous change left it. A request
- * that repeats a change that already finished finds nothing to change
- * and gets 422.
- *
- * Sends `subscription.item.updated`, or
- * `subscription.pending_change.scheduled` for a scheduled plan
- * change.
- * @summary Change a subscription item
+ * Sends `subscription.pending_change.scheduled`.
+ * @summary Schedule a plan change on a subscription item
  */
 export const updateSubscriptionItem = async (id: string,
     itemID: string,
@@ -7028,7 +6924,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateSubscriptionItemMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
- * @summary Change a subscription item
+ * @summary Schedule a plan change on a subscription item
  */
 export const useUpdateSubscriptionItem = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionItem>>, TError,{id: string;itemID: string;data: UpdateSubscriptionItemBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
@@ -7039,95 +6935,6 @@ export const useUpdateSubscriptionItem = <TError = Error | UnauthorizedResponse 
         TContext
       > => {
       return useMutation(getUpdateSubscriptionItemMutationOptions(options), queryClient);
-    }
-
-export const getRemoveSubscriptionItemUrl = (id: string,
-    itemID: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/items/${itemID}`
-}
-
-/**
- * Removes an item from an active subscription. A
- * subscription's last item cannot be removed; cancel the subscription
- * instead. A
- * period that ended and is not invoiced yet is billed first. Takes
- * no body.
- *
- * On an active subscription, the unused part of a base fee billed in
- * advance is credited with credit notes on the invoices that charged
- * the item. The notes are saved as drafts in the same database
- * transaction as the removal, and issued right after it is saved (a
- * failed issue is retried). On a paid
- * invoice the credit goes to the customer's balance, on an unpaid
- * one it reduces the amount due. A plan billed in arrears is billed
- * at the end of the period for the days it was on the subscription.
- *
- * Sends the `subscription.item.removed` webhook event.
- * @summary Remove a subscription item
- */
-export const removeSubscriptionItem = async (id: string,
-    itemID: string, options?: RequestInit): Promise<void> => {
-
-  return orvalClient<void>(getRemoveSubscriptionItemUrl(id,itemID),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getRemoveSubscriptionItemMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionItem>>, TError,{id: string;itemID: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionItem>>, TError,{id: string;itemID: string}, TContext> => {
-
-const mutationKey = ['removeSubscriptionItem'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSubscriptionItem>>, {id: string;itemID: string}> = (props) => {
-          const {id,itemID} = props ?? {};
-
-          return  removeSubscriptionItem(id,itemID,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RemoveSubscriptionItemMutationResult = NonNullable<Awaited<ReturnType<typeof removeSubscriptionItem>>>
-
-    export type RemoveSubscriptionItemMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Remove a subscription item
- */
-export const useRemoveSubscriptionItem = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionItem>>, TError,{id: string;itemID: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof removeSubscriptionItem>>,
-        TError,
-        {id: string;itemID: string},
-        TContext
-      > => {
-      return useMutation(getRemoveSubscriptionItemMutationOptions(options), queryClient);
     }
 
 export const getCancelSubscriptionItemPendingChangeUrl = (id: string,
@@ -8317,11 +8124,9 @@ export const getCreateInvoicePreviewUrl = () => {
  *
  * Without `period`, the preview mirrors the invoice the subscription's
  * current period will close with: base fees prorate for a short first
- * period and per segment after a mid-period item add, quantity change,
- * plan swap or removal, and each meter's usage counts only while a
- * plan carrying it was on the subscription. With an explicit `period`,
- * it is a flat estimate over that window, at today's prices, and warns
- * when a mid-period change makes the invoice differ.
+ * period, and each meter's usage counts only while a plan carrying it
+ * was on the subscription. With an explicit `period`, it is a flat
+ * estimate over that window, at today's prices.
  *
  * Without `subscription_id`, Hardcount uses the customer's active
  * subscription whose current period started last.
@@ -8972,17 +8777,12 @@ export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
  * payable until it expires, at most an hour after it opened.
  *
  * If the invoice billed its subscription's current period in advance,
- * it still counts as unpaid for that subscription. While it has an
- * amount due, a plan change, added item or seat increase that would
- * charge for the rest of the period is refused with
- * `unpaid_invoice_blocks_change`, unless a charge on the invoice is
- * still being confirmed with Stripe. A cancel, downgrade, removed item
- * or plan swap lowers what it asks for by the unused time; a cancel or
- * a change of billing interval on the period's first day voids it
- * instead, if nothing is paid on it, no charge on it is being
- * confirmed with Stripe and it bills nothing else. A written-off invoice from an earlier period, or one not
- * tied to a subscription's period, does not affect subscription
- * changes.
+ * it still counts as unpaid for that subscription. A cancel lowers
+ * what it asks for by the unused time; a cancel on the period's first
+ * day voids it instead, if nothing is paid on it, no charge on it is
+ * being confirmed with Stripe and it bills nothing else. A written-off
+ * invoice from an earlier period, or one not tied to a subscription's
+ * period, is not affected by a cancel.
  *
  * An invoice whose payment is `unknown` (a charge whose answer from
  * Stripe was unclear) can be written off once that charge is no longer
@@ -15043,8 +14843,8 @@ export const getCreatePriceOverrideUrl = () => {
  * keyed by the price, so it keeps applying when the price's rate
  * changes; removing the price ends it. If the customer already has an
  * active override for that price, it is closed and replaced by this one.
- * The override takes the plan's currency. A plan swap does not carry it:
- * the new plan's price is another price.
+ * The override takes the plan's currency. A plan change does not carry
+ * it: the new plan's price is another price.
  *
  * A new or replaced rate applies from the customer's next billing
  * period; the current period keeps the rate it started with. It applies from the
@@ -15236,8 +15036,8 @@ export const getDeletePriceOverrideUrl = (id: string,) => {
  * to the price's rate from its next billing period, in the customer's
  * time; the current period keeps the rate it started with. A
  * subscription of the customer that first joins the plan in a period
- * after the override ends (a new subscription, an immediate plan change,
- * an added item) pays the price's rate from the join. The end is written
+ * after the override ends (a new subscription, or a plan change onto
+ * the plan) pays the price's rate from the join. The end is written
  * to the audit log. Send no body.
  * @summary End a customer price override
  */

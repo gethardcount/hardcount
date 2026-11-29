@@ -23,14 +23,12 @@ import (
 // request with the same Idempotency-Key then runs once (ADR-136, amended
 // 2026-11-10).
 //
-// These routes, with the item change that already converted a deadlock, are
-// the request-path takers of the customer-rules lock: subscription create,
-// item add and item remove (both branches of each), and customer update and
-// billing profile. A second session holds
-// that lock. The cancel, a route that already converted a deadlock, waits for
-// the subscription row instead. Manual invoice create (a bare header, and
-// with lines) waits for the account's invoice-number row, which it takes in
-// its one transaction.
+// These routes are the request-path takers of the customer-rules lock:
+// subscription create, plan change, customer update and billing profile. A
+// second session holds that lock. The cancel, a route that already converted
+// a deadlock, waits for the subscription row instead. Manual invoice create
+// (a bare header, and with lines) waits for the account's invoice-number row,
+// which it takes in its one transaction.
 //
 // The server runs on a pool whose role has lock_timeout = 300ms, as an
 // operator's ALTER ROLE hardcount_app SET lock_timeout does today. So the
@@ -40,24 +38,16 @@ import (
 // or remove its call at one handler: that route's first answer is a 500,
 // and the same key replays it.
 func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
-	addAt := lagP0.AddDate(0, 0, 10) // mid-period: the add prorates
+	midAt := lagP0.AddDate(0, 0, 10)
 
-	// paidRig is a subscription on plan_a from lagP0, with the plan_c add-on
-	// as a second item when withAddOn is set, its first invoice paid: an add
-	// that prorates is refused against an unpaid one (ADR-050), and a removal
-	// credits only what was paid.
-	paidRig := func(withAddOn bool) func(t *testing.T) *lagRig {
-		return func(t *testing.T) *lagRig {
-			r := newLagRig(t, "in_advance", withAddOn)
-			r.must(http.MethodPost, "/v1/invoices/"+r.firstInvoiceID()+"/record-payment", lagP0.Add(time.Hour),
-				map[string]any{"note": "fixture"}, http.StatusOK)
-			return r
-		}
+	// activeRig is a subscription on plan_a from lagP0, its first invoice
+	// paid.
+	activeRig := func(t *testing.T) *lagRig {
+		r := newLagRig(t, "in_advance", false)
+		r.must(http.MethodPost, "/v1/invoices/"+r.firstInvoiceID()+"/record-payment", lagP0.Add(time.Hour),
+			map[string]any{"note": "fixture"}, http.StatusOK)
+		return r
 	}
-	activeRig := paidRig(false)
-	// lastHours is six hours before the period ends. Less than half a day is
-	// left, which rounds to no day to prorate (daysLeftInPeriod).
-	lastHours := lagB.Add(-6 * time.Hour)
 	holdCustomerRules := func(t *testing.T, tx *sql.Tx, r *lagRig) {
 		if _, err := tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			"customer_rules:"+r.tenantID+":"+r.custID); err != nil {
@@ -82,22 +72,11 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	manualInvoices := func(t *testing.T, r *lagRig) int {
 		return flowCount(t, r.db, `SELECT count(*) FROM invoices WHERE customer_id = $1 AND billing_reason = 'manual'`, r.custID)
 	}
-	items := func(t *testing.T, r *lagRig) int {
-		return flowCount(t, r.db, `SELECT count(*) FROM subscription_items WHERE subscription_id = $1 AND deleted_at IS NULL`, r.subID)
+	pending := func(r *lagRig) string {
+		return r.sub().Items[0].PendingPlanID
 	}
 	customer := func(r *lagRig) map[string]any {
-		return r.must(http.MethodGet, "/v1/customers/"+r.custID, addAt, nil, http.StatusOK)
-	}
-	// addOnPath is the route that removes the plan_c add-on. The last item of
-	// an active subscription cannot be removed, so the rig has two.
-	addOnPath := func(r *lagRig) string {
-		for _, it := range r.sub().Items {
-			if it.PlanID == r.planC {
-				return "/v1/subscriptions/" + r.subID + "/items/" + it.ID
-			}
-		}
-		r.t.Fatalf("no add-on item on the subscription")
-		return ""
+		return r.must(http.MethodGet, "/v1/customers/"+r.custID, midAt, nil, http.StatusOK)
 	}
 
 	for _, c := range []struct {
@@ -116,7 +95,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		{
 			name: "cancel", rig: activeRig, hold: holdSubscription,
 			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/cancel" },
-			at: addAt, want: http.StatusOK,
+			at: midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
 				if s := r.sub(); s.Status != domain.SubscriptionActive {
 					t.Fatalf("subscription %s, want active", s.Status)
@@ -151,90 +130,18 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "item_add_prorated", rig: activeRig, hold: holdCustomerRules,
-			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/items" },
-			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planC, "quantity": 1} },
-			at:   addAt, want: http.StatusCreated,
+			name: "plan_change", rig: activeRig, hold: holdCustomerRules,
+			method: http.MethodPatch, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/items/" + r.itemA },
+			body: func(r *lagRig) any { return map[string]any{"new_plan_id": r.planB} },
+			at:   midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 1 {
-					t.Fatalf("%d items, want 1", n)
-				}
-				if _, invs := r.customerCounts(); invs != 1 {
-					t.Fatalf("%d invoices, want only the first", invs)
+				if p := pending(r); p != "" {
+					t.Fatalf("plan %s scheduled, want none", p)
 				}
 			},
 			once: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 2 {
-					t.Fatalf("%d items, want 2", n)
-				}
-				if _, invs := r.customerCounts(); invs != 2 {
-					t.Fatalf("%d invoices, want the first and one proration invoice", invs)
-				}
-			},
-		},
-		{
-			// In the last hours of the period the add prorates nothing, so it
-			// runs in Service.AddItem's transaction of its own.
-			name: "item_add_unprorated", rig: activeRig, hold: holdCustomerRules,
-			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/items" },
-			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planC, "quantity": 1} },
-			at:   lastHours, want: http.StatusCreated,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 1 {
-					t.Fatalf("%d items, want 1", n)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 2 {
-					t.Fatalf("%d items, want 2", n)
-				}
-				if _, invs := r.customerCounts(); invs != 1 {
-					t.Fatalf("%d invoices, want only the first: the add prorates nothing", invs)
-				}
-			},
-		},
-		{
-			// Mid-period on a paid invoice, the removal credits the add-on's
-			// unused time: a credit note on the first invoice, drafted in the
-			// removal's transaction. The middleware keeps no key for a DELETE,
-			// so the resend runs as any request does.
-			name: "item_remove_prorated", rig: paidRig(true), hold: holdCustomerRules,
-			method: http.MethodDelete, path: addOnPath,
-			at: addAt, want: http.StatusNoContent,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 2 {
-					t.Fatalf("%d items, want 2", n)
-				}
-				if n := r.creditNotesOn(r.firstInvoiceID()); n != 0 {
-					t.Fatalf("%d credit notes on the first invoice, want none", n)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 1 {
-					t.Fatalf("%d items, want 1", n)
-				}
-				if n := r.creditNotesOn(r.firstInvoiceID()); n != 1 {
-					t.Fatalf("%d credit notes on the first invoice, want the one removal credit", n)
-				}
-			},
-		},
-		{
-			// In the last hours of the period the removal credits nothing, so
-			// it runs in Service.RemoveItem's transaction of its own.
-			name: "item_remove_unprorated", rig: paidRig(true), hold: holdCustomerRules,
-			method: http.MethodDelete, path: addOnPath,
-			at: lastHours, want: http.StatusNoContent,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 2 {
-					t.Fatalf("%d items, want 2", n)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if n := items(t, r); n != 1 {
-					t.Fatalf("%d items, want 1", n)
-				}
-				if n := r.creditNotesOn(r.firstInvoiceID()); n != 0 {
-					t.Fatalf("%d credit notes on the first invoice, want none: the removal credits nothing", n)
+				if p := pending(r); p != r.planB {
+					t.Fatalf("plan %q scheduled, want plan B", p)
 				}
 			},
 		},
@@ -242,7 +149,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			name: "customer_update", rig: activeRig, hold: holdCustomerRules,
 			method: http.MethodPatch, path: func(r *lagRig) string { return "/v1/customers/" + r.custID },
 			body: func(*lagRig) any { return map[string]any{"display_name": "Renamed Customer"} },
-			at:   addAt, want: http.StatusOK,
+			at:   midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
 				if got := customer(r)["display_name"]; got != "Lag Customer" {
 					t.Fatalf("display_name %v, want Lag Customer", got)
@@ -259,7 +166,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			hold:   holdNumberRow,
 			method: http.MethodPost, path: func(*lagRig) string { return "/v1/invoices" },
 			body: func(r *lagRig) any { return map[string]any{"customer_id": r.custID, "currency": "USD"} },
-			at:   addAt, want: http.StatusCreated,
+			at:   midAt, want: http.StatusCreated,
 			unchanged: func(t *testing.T, r *lagRig) {
 				if n := manualInvoices(t, r); n != 0 {
 					t.Fatalf("manual invoices %d, want 0", n)
@@ -281,7 +188,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 					"line_items": []map[string]any{{"description": "Setup", "quantity": 1, "unit_amount_cents": 5000}},
 				}
 			},
-			at: addAt, want: http.StatusCreated,
+			at: midAt, want: http.StatusCreated,
 			unchanged: func(t *testing.T, r *lagRig) {
 				if n := manualInvoices(t, r); n != 0 {
 					t.Fatalf("manual invoices %d, want 0", n)
@@ -305,14 +212,14 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 					"legal_name": "Lag Customer LLC", "address_line1": "1 Main St", "city": "Austin", "country": "US",
 				}
 			},
-			at: addAt, want: http.StatusOK,
+			at: midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
-				if code, raw := r.do(http.MethodGet, "/v1/customers/"+r.custID+"/billing-profile", addAt, nil); code != http.StatusNotFound {
+				if code, raw := r.do(http.MethodGet, "/v1/customers/"+r.custID+"/billing-profile", midAt, nil); code != http.StatusNotFound {
 					t.Fatalf("billing profile: %d %s, want 404 (none saved)", code, raw)
 				}
 			},
 			once: func(t *testing.T, r *lagRig) {
-				bp := r.must(http.MethodGet, "/v1/customers/"+r.custID+"/billing-profile", addAt, nil, http.StatusOK)
+				bp := r.must(http.MethodGet, "/v1/customers/"+r.custID+"/billing-profile", midAt, nil, http.StatusOK)
 				if bp["legal_name"] != "Lag Customer LLC" {
 					t.Fatalf("billing profile legal_name %v, want Lag Customer LLC", bp["legal_name"])
 				}

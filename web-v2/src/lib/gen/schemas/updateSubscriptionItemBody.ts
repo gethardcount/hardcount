@@ -13,13 +13,6 @@
  */
 
 export type UpdateSubscriptionItemBody = {
-  /**
-     * The new quantity. Must differ from the current one.
-     * @minimum 1
-     */
-  quantity?: number;
-  /** The plan to move the item to. Must differ from the current one and use the same base-fee billing timing (in advance or in arrears). */
-  new_plan_id?: string;
-  /** Apply a plan change now instead of at the end of the period. Ignored for quantity changes. */
-  immediate?: boolean;
+  /** The plan to move the item to at the end of the current period. Must differ from the current one and use the same base-fee billing timing (in advance or in arrears). */
+  new_plan_id: string;
 };

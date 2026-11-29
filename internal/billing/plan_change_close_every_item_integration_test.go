@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -102,7 +103,7 @@ func (f *everyItemFixture) sub(t *testing.T, code string, plans ...domain.Plan) 
 // schedule schedules the item's change to plan at the period end.
 func (f *everyItemFixture) schedule(t *testing.T, itemID string, plan domain.Plan) {
 	t.Helper()
-	if _, err := f.store.SetItemPendingPlan(f.ctx, f.tenantID, itemID, plan.ID, parityPE); err != nil {
+	if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.store, f.tenantID, itemID, plan.ID, parityPE); err != nil {
 		t.Fatalf("schedule the change to %s: %v", plan.Code, err)
 	}
 }

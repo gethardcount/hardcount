@@ -20,9 +20,7 @@
  * day to the next 1st. `anniversary`: each period starts on the
  * same day of the month as the first one (the last day of a
  * shorter month). A plan billed yearly always bills a year from
- * that first day, whatever this says. An immediate change to a
- * plan with another billing interval starts a new first period at
- * the change.
+ * that first day, whatever this says.
  */
 export type SubscriptionBillingTime = typeof SubscriptionBillingTime[keyof typeof SubscriptionBillingTime];
 

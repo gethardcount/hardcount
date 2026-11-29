@@ -150,41 +150,21 @@ no email and writes no audit row, and the times it stamps are the machine's.
    [A charge's result is unclear](unclear-charge.md). Do not mark an
    invoice paid with SQL: an SQL update skips all of this.
 
-## A subscription change is refused with `unpaid_invoice_blocks_change`
+## A cancel credits a written-off invoice you re-invoiced
 
-The invoice that billed the current period still has an amount due. A
-written-off invoice counts as unpaid.
-
-| Change | What happens |
-|---|---|
-| Plan change, added item or seat increase | Refused: it would charge for the rest of the period on top of the unpaid invoice. |
-| Cancel, downgrade or removed item | Never refused. It lowers what that invoice asks for by the unused time. |
-| Cancel on the period's first day | Voids the invoice instead, if nothing is paid on it, no charge on it is being confirmed with Stripe, and it bills nothing else. |
-
-For a refused change, do one of:
-
-- record the payment, if the customer paid outside Stripe
-  ([above](#mark-an-invoice-paid-offline-payment-received));
-- void the invoice, if it should not be owed. A void hands back the credits
-  applied to it and reverses its tax;
-- for a plan change, schedule it for the end of the period
-  (`immediate: false`). Nothing is charged for the rest of this one.
-
-After a payment or a void, make the change again.
-
-### If you re-invoiced a written-off invoice
+A cancel in the middle of a period gives back the unused part of a base fee
+billed in advance. When the invoice that billed the period still has an
+amount due, written off or not, the credit lowers what that invoice asks
+for, with a credit note on it, instead of crediting the customer. On the
+period's first day the cancel voids the invoice instead, if nothing is paid
+on it, no charge on it is being confirmed with Stripe, and it bills nothing
+else.
 
 Hardcount does not link a new invoice you made to recover a written-off
-one. The written-off invoice keeps its amount due, so the change is still
-refused. Do not record a payment on it: the money would be counted twice.
-
-- Schedule a plan change for the period's end.
-- A cancel or downgrade lowers what the written-off invoice asks for,
-  instead of crediting the customer. It does so with a credit note on that
-  invoice. Grant the customer that credit note's `total_cents` as credit
-  (`POST /v1/credits/grant`). List it with
-  `GET /v1/credit-notes?invoice_id=<written-off invoice id>`.
-- An added item or seat increase has no way round yet.
+one. If the customer paid that new invoice, grant them the credit note's
+`total_cents` as credit (`POST /v1/credits/grant`). List the note with
+`GET /v1/credit-notes?invoice_id=<written-off invoice id>`. Do not record a
+payment on the written-off invoice: the money would be counted twice.
 
 ## A customer has no usable payment method on file
 

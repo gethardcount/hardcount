@@ -322,7 +322,7 @@ charge sends a new idempotency key.
 ## Clawback drafts waiting
 
 A clawback is a credit note Hardcount issues when a paid, in-advance period is
-cut short, for example by a downgrade. Hardcount writes it as a draft first, and
+cut short by a cancel. Hardcount writes it as a draft first, and
 a draft whose source payment is still unclear waits for it.
 
 **Symptom:** `hardcount_creditnote_pending_issue_drafts` grows over days.

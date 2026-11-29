@@ -26,7 +26,7 @@ interface Sub extends Subscription {
 }
 interface ItemChange {
   item: Item
-  proration?: unknown
+  effective_at: string
 }
 
 function getSub(id: string) {
@@ -91,23 +91,26 @@ test('a change of plan at renewal charges nothing and shows as pending until can
   const customer = await createCustomer()
   const subscription = await createSubscription(customer.id, bigger.id)
   const zone = await workspaceZone()
+  const periodEnd = day((await getSub(subscription.id)).current_billing_period_end!, zone)
 
   await page.goto(`/subscriptions/${subscription.id}`)
   const items = itemsCard(page)
   const dialog = page.getByRole('dialog', { name: 'Change plan' })
 
-  // Change at renewal (Change now left unticked): nothing is charged; the
-  // item shows the pending plan and its date until the change is canceled.
+  // A plan change applies at the end of the current period, which the dialog
+  // names: nothing is charged; the item shows the pending plan and its date
+  // until the change is canceled.
   await items.getByRole('button', { name: 'Change plan', exact: true }).click()
+  await expect(dialog.getByText(`The new plan starts at the end of the current period, ${periodEnd}.`, { exact: false })).toBeVisible()
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Select a plan...' }).click()
   await page.getByRole('option', { name: new RegExp(small.code) }).click()
-  await expect(dialog.getByRole('checkbox', { name: /^Change now/ })).not.toBeChecked()
   const scheduling = apiCall(page, 'PATCH', /\/items\/[^/]+$/)
-  await dialog.getByRole('button', { name: 'Change plan', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Schedule change', exact: true }).click()
   const laterRes = await scheduling
   expect(laterRes.ok()).toBe(true)
   const later = (await laterRes.json()) as ItemChange
-  expect(later.proration).toBeUndefined()
+  expect(Object.keys(later).sort()).toEqual(['effective_at', 'item'])
   expect(later.item.pending_plan_id).toBe(small.id)
   const effectiveOn = day(later.item.pending_plan_effective_at!, zone)
   await expect(toasts(page).getByText(`The new plan starts ${effectiveOn}.`, { exact: true })).toBeVisible()

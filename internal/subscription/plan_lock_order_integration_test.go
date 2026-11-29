@@ -19,28 +19,24 @@ import (
 
 // C10 (D08 §4.21): every subscription writer that references more than one
 // plan takes them in ascending id, in one statement, right after its
-// subscription row. The cross-interval swap, which numbers a credit note in
-// between, is raced in internal/billing (swap_plan_lock_order_integration_test.go).
-// Quantity change and item removal, which take no explicit lock, are raced
-// over HTTP in internal/api (item_change_plan_lock_order_e2e_test.go).
+// subscription row.
 //
 // A writer of plan content that takes several plans takes them FOR UPDATE in
 // ascending id, in one statement (ADR-130 §8 step 2). D05's meter edit was
 // such a writer until ADR-130 deleted it; here a test transaction plays it
 // (planWriter), so the rule stays tested for the next one. A subscription
 // writer's foreign-key checks take FOR KEY SHARE on each plan it references,
-// in the order its statements reach them. An immediate swap A→B reaches B
-// first (the item's new plan_id), then A (the from_plan_id of the change row
-// the item trigger writes). With id(A) < id(B), the plan writer holds A and
-// waits for B while the swap holds B and waits for A, and Postgres aborts
-// one of them with a deadlock error (40P01) unless the swap took both plans
-// first, in ascending id.
+// in the order its statements reach them. Hardcount refuses one subscription
+// whose plans both bill one meter (rejectMeterOverlap), so a writer that
+// references two plans references plans that bill different meters, and can
+// deadlock only with two plan writers
+// (TestPlanLockOrder_NoDeadlockAcrossTwoPlanWriters).
 //
 // The race is made deterministic with a plan edit (UPDATE plans, FOR NO KEY
-// UPDATE) held open on B. It stops the plan writer after it has locked A and
-// before it locks B, the window a real swap lands in. It does not stop the
-// subscription writer's FOR KEY SHARE on B, which that lock mode does not
-// conflict with. When both wait, the plan edit rolls back.
+// UPDATE) held open on one plan. It stops a plan writer after it has locked
+// the plans before that one, the window a real write lands in. It does not
+// stop the subscription writer's FOR KEY SHARE on that plan, which that lock
+// mode does not conflict with. When all wait, the plan edit rolls back.
 
 // lockOrderPS and lockOrderPE bound every fixture subscription's period.
 var (
@@ -125,8 +121,8 @@ func (r *lockOrderRig) meterPlans(t *testing.T, key string) (meterID string, lo,
 }
 
 // sub creates a subscription in the given status over lockOrderPS to
-// lockOrderPE with one item per plan, created in the order given.
-func (r *lockOrderRig) sub(t *testing.T, code string, status domain.SubscriptionStatus, plans ...domain.Plan) domain.Subscription {
+// lockOrderPE with one item, on plan.
+func (r *lockOrderRig) sub(t *testing.T, code string, status domain.SubscriptionStatus, plan domain.Plan) domain.Subscription {
 	t.Helper()
 	in := domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: r.custID,
@@ -134,7 +130,7 @@ func (r *lockOrderRig) sub(t *testing.T, code string, status domain.Subscription
 		CurrentBillingPeriodStart: &lockOrderPS,
 		CurrentBillingPeriodEnd:   &lockOrderPE,
 		NextBillingAt:             &lockOrderPE,
-		Items:                     []domain.SubscriptionItem{{PlanID: plans[0].ID, Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
 	}
 	if status == domain.SubscriptionActive {
 		in.StartedAt = &lockOrderPS
@@ -142,18 +138,6 @@ func (r *lockOrderRig) sub(t *testing.T, code string, status domain.Subscription
 	created, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, in)
 	if err != nil {
 		t.Fatalf("create subscription %s: %v", code, err)
-	}
-	// Later items are added one hour apart, so the items' created_at order is
-	// plans' order.
-	for i, p := range plans[1:] {
-		at := lockOrderPS.Add(time.Duration(i+1) * time.Hour)
-		item, err := r.store.AddItem(clock.WithEffectiveNow(r.ctx, at), r.tenantID, domain.SubscriptionItem{
-			SubscriptionID: created.ID, PlanID: p.ID, Quantity: 1,
-		})
-		if err != nil {
-			t.Fatalf("add item on %s: %v", p.Code, err)
-		}
-		created.Items = append(created.Items, item)
 	}
 	return created
 }
@@ -209,65 +193,17 @@ func waitBlockedByN(t *testing.T, ctx context.Context, admin *sql.DB, blockerLik
 const planWriterStatement = "/* plan writer */"
 
 // lockOrderWriter is one subscription writer under test. setup builds its
-// fixture on a fresh meter and returns the write, which must reference both
-// plans. Most reach hi before lo when nothing orders their plan locks. The two
-// downgrades reach lo first; they fail when a writer locks only some of its
-// plans up front, such as the item's current one.
+// fixture and returns the write, which must reference both plans it is given.
 type lockOrderWriter struct {
 	name  string
 	setup func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(ctx context.Context) error
-}
-
-var lockOrderWriters = []lockOrderWriter{
-	{"immediate plan change", func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(context.Context) error {
-		sub := r.sub(t, "swap", domain.SubscriptionActive, lo)
-		return func(ctx context.Context) error {
-			_, err := r.store.ApplyItemPlanImmediately(ctx, r.tenantID, sub.Items[0].ID, hi.ID, lockOrderPS.Add(10*24*time.Hour))
-			return err
-		}
-	}},
-	// A downgrade reaches lo first. Its case fails if the swap locks only
-	// the item's current plan.
-	{"immediate plan change to the lower plan", func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(context.Context) error {
-		sub := r.sub(t, "swap-down", domain.SubscriptionActive, hi)
-		return func(ctx context.Context) error {
-			_, err := r.store.ApplyItemPlanImmediately(ctx, r.tenantID, sub.Items[0].ID, lo.ID, lockOrderPS.Add(10*24*time.Hour))
-			return err
-		}
-	}},
-	{"scheduled plan change to the lower plan applied at the period end", func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(context.Context) error {
-		sub := r.sub(t, "scheduled-down", domain.SubscriptionActive, hi)
-		if _, err := r.store.SetItemPendingPlan(r.ctx, r.tenantID, sub.Items[0].ID, lo.ID, lockOrderPE); err != nil {
-			t.Fatalf("schedule: %v", err)
-		}
-		return func(ctx context.Context) error {
-			applied, err := r.store.ApplyDuePendingItemPlansAtomic(ctx, r.tenantID, sub.ID, lockOrderPE, lockOrderPE)
-			if err == nil && len(applied.Swapped) != 1 {
-				t.Errorf("the scheduled change must apply to 1 item, applied %d", len(applied.Swapped))
-			}
-			return err
-		}
-	}},
-	{"scheduled plan change applied at the period end", func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(context.Context) error {
-		sub := r.sub(t, "scheduled", domain.SubscriptionActive, lo)
-		if _, err := r.store.SetItemPendingPlan(r.ctx, r.tenantID, sub.Items[0].ID, hi.ID, lockOrderPE); err != nil {
-			t.Fatalf("schedule: %v", err)
-		}
-		return func(ctx context.Context) error {
-			applied, err := r.store.ApplyDuePendingItemPlansAtomic(ctx, r.tenantID, sub.ID, lockOrderPE, lockOrderPE)
-			if err == nil && len(applied.Swapped) != 1 {
-				t.Errorf("the scheduled change must apply to 1 item, applied %d", len(applied.Swapped))
-			}
-			return err
-		}
-	}},
 }
 
 // twoMeterWriters reference two plans in a fixture the API accepts: their
 // plans bill different meters. Hardcount refuses one subscription whose plans
 // both bill one meter (rejectMeterOverlap), so these writers cannot deadlock
 // with one plan writer alone. They can with two:
-// TestPlanLockOrder_NoDeadlockAcrossTwoMeterEdits. lo and hi are the plans
+// TestPlanLockOrder_NoDeadlockAcrossTwoPlanWriters. lo and hi are the plans
 // the writer references; it reaches hi first when nothing orders its plan
 // locks.
 var twoMeterWriters = []lockOrderWriter{
@@ -285,55 +221,55 @@ var twoMeterWriters = []lockOrderWriter{
 			return err
 		}
 	}},
+	// The first item's change is due onto hi, the second's onto lo; the
+	// apply moves both in one statement, in the items' order.
+	{"scheduled plan changes on two items applied at the period end", func(t *testing.T, r *lockOrderRig, lo, hi domain.Plan) func(context.Context) error {
+		var items []domain.SubscriptionItem
+		for _, code := range []string{"apply2-first-" + hi.Code, "apply2-second-" + hi.Code} {
+			base := createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
+				Code: code, Name: code, Currency: "USD",
+				BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
+				BaseAmountCents: 1000, Status: domain.PlanActive,
+			})
+			items = append(items, domain.SubscriptionItem{PlanID: base.ID, Quantity: 1})
+		}
+		sub, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, domain.Subscription{
+			Code: "apply2-" + hi.Code, DisplayName: "apply2", CustomerID: r.custID,
+			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			StartedAt:                 &lockOrderPS,
+			CurrentBillingPeriodStart: &lockOrderPS,
+			CurrentBillingPeriodEnd:   &lockOrderPE,
+			NextBillingAt:             &lockOrderPE,
+			Items:                     items,
+		})
+		if err != nil {
+			t.Fatalf("create subscription: %v", err)
+		}
+		for i, to := range []domain.Plan{hi, lo} {
+			if _, err := schedulePending(r.ctx, r.store, r.tenantID, itemOnPlan(t, sub, items[i].PlanID), to.ID, lockOrderPE); err != nil {
+				t.Fatalf("schedule onto %s: %v", to.Code, err)
+			}
+		}
+		return func(ctx context.Context) error {
+			applied, err := r.store.ApplyDuePendingItemPlansAtomic(ctx, r.tenantID, sub.ID, lockOrderPE, lockOrderPE)
+			if err == nil && len(applied.Swapped) != 2 {
+				t.Errorf("the scheduled changes must apply to 2 items, applied %d", len(applied.Swapped))
+			}
+			return err
+		}
+	}},
 }
 
-// TestPlanLockOrder_NoDeadlockWithAPlanWriter is C10: each subscription
-// writer that references two plans, racing a plan writer on both plans,
-// finishes without a deadlock, and so does the plan writer.
-func TestPlanLockOrder_NoDeadlockWithAPlanWriter(t *testing.T) {
-	r := newLockOrderRig(t)
-	for i, w := range lockOrderWriters {
-		t.Run(w.name, func(t *testing.T) {
-			meterID, lo, hi := r.meterPlans(t, "lockord-"+string(rune('a'+i)))
-			write := w.setup(t, r, lo, hi)
-
-			hold := r.holdPlan(t, hi.ID)
-			defer postgres.Rollback(hold)
-
-			editDone := make(chan error, 1)
-			go func() { editDone <- r.planWriter(meterID) }()
-			// The plan writer has locked lo and waits for hi.
-			testutil.WaitForLockWaiter(t, r.ctx, r.admin, planWriterStatement)
-
-			writeDone := make(chan error, 1)
-			go func() { writeDone <- write(r.ctx) }()
-			// The subscription writer waits for lo, which the plan writer holds.
-			waitBlockedBy(t, r.ctx, r.admin, planWriterStatement)
-
-			if err := hold.Rollback(); err != nil {
-				t.Fatalf("release the plan edit: %v", err)
-			}
-
-			var editErr, writeErr error
-			for range 2 {
-				select {
-				case editErr = <-editDone:
-				case writeErr = <-writeDone:
-				case <-time.After(20 * time.Second):
-					t.Fatal("the plan writer or the subscription writer never finished")
-				}
-			}
-			if postgres.IsDeadlock(editErr) || postgres.IsDeadlock(writeErr) {
-				t.Fatalf("deadlock (40P01): plan writer err=%v, subscription writer err=%v", editErr, writeErr)
-			}
-			if writeErr != nil {
-				t.Fatalf("subscription writer: %v", writeErr)
-			}
-			if editErr != nil {
-				t.Fatalf("plan writer: %v", editErr)
-			}
-		})
+// itemOnPlan returns the id of sub's item on planID.
+func itemOnPlan(t *testing.T, sub domain.Subscription, planID string) string {
+	t.Helper()
+	for _, it := range sub.Items {
+		if it.PlanID == planID {
+			return it.ID
+		}
 	}
+	t.Fatalf("subscription %s has no item on plan %s", sub.ID, planID)
+	return ""
 }
 
 // twoMeterPlans creates meters m1 and m2 and three plans p < mid < q in the
@@ -394,9 +330,10 @@ func (r *lockOrderRig) twoMeterPlans(t *testing.T, key string) (m1, m2 string, p
 	return meters[0], meters[1], ordered[0], ordered[1], ordered[2]
 }
 
-// TestPlanLockOrder_NoDeadlockAcrossTwoPlanWriters is C10 for the writers
-// whose two plans the API lets onto one subscription only when they bill
-// different meters, such as a create with two items. Plans p < mid < q; p bills m1, mid bills m1 and m2, q bills m2.
+// TestPlanLockOrder_NoDeadlockAcrossTwoPlanWriters is C10: each subscription
+// writer that references two plans, racing two plan writers. The API lets two
+// plans onto one subscription only when they bill different meters. Plans
+// p < mid < q; p bills m1, mid bills m1 and m2, q bills m2.
 // The writer references p and q, and reaches q first when nothing orders its
 // plan locks. Three transactions can then wait on each other:
 //
@@ -404,8 +341,7 @@ func (r *lockOrderRig) twoMeterPlans(t *testing.T, key string) (m1, m2 string, p
 //   - the writer of m1's plans holds p and waits for mid;
 //   - the subscription writer holds q and waits for p.
 //
-// A plan edit held open on q stops the m2 writer after mid, as in
-// TestPlanLockOrder_NoDeadlockWithAPlanWriter.
+// A plan edit held open on q stops the m2 writer after mid.
 func TestPlanLockOrder_NoDeadlockAcrossTwoPlanWriters(t *testing.T) {
 	r := newLockOrderRig(t)
 	svc := NewService(r.store, nil)
@@ -536,35 +472,31 @@ func TestPlanLockOrder_LockStatementIsAscending(t *testing.T) {
 // write that references the plan.
 func TestPlanLockOrder_SinglePlanWritersLockFirst(t *testing.T) {
 	r := newLockOrderRig(t)
+	schedule := func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error {
+		_, err := schedulePending(ctx, r.store, r.tenantID, sub.Items[0].ID, plan.ID, lockOrderPE)
+		return err
+	}
 	cases := []struct {
-		name  string
-		write func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error
+		name string
+		// prepare runs before the plan is held.
+		prepare func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error
+		write   func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error
 	}{
-		{"item add", func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error {
-			_, err := r.store.AddItem(clock.WithEffectiveNow(ctx, lockOrderPS.Add(time.Hour)), r.tenantID, domain.SubscriptionItem{
-				SubscriptionID: sub.ID, PlanID: plan.ID, Quantity: 1,
-			})
-			return err
-		}},
-		{"scheduled plan change", func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error {
-			_, err := r.store.SetItemPendingPlan(ctx, r.tenantID, sub.Items[0].ID, plan.ID, lockOrderPE)
+		{"scheduled plan change", nil, schedule},
+		{"scheduled plan change applied at the period end", schedule, func(ctx context.Context, sub domain.Subscription, _ domain.Plan) error {
+			_, err := r.store.ApplyDuePendingItemPlansAtomic(ctx, r.tenantID, sub.ID, lockOrderPE, lockOrderPE)
 			return err
 		}},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, lo, hi := r.meterPlans(t, "lockone-"+string(rune('a'+i)))
-			on := lo
-			if c.name == "item add" {
-				// An added item on hi beside one on lo would bill the meter
-				// twice, which the store refuses.
-				on = createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
-					Code: "lockone-none", Name: "lockone-none", Currency: "USD",
-					BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-					BaseAmountCents: 1000, Status: domain.PlanActive,
-				})
+			sub := r.sub(t, "one-"+string(rune('a'+i)), domain.SubscriptionActive, lo)
+			if c.prepare != nil {
+				if err := c.prepare(r.ctx, sub, hi); err != nil {
+					t.Fatalf("prepare: %v", err)
+				}
 			}
-			sub := r.sub(t, "one-"+string(rune('a'+i)), domain.SubscriptionActive, on)
 
 			hold, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
 			if err != nil {

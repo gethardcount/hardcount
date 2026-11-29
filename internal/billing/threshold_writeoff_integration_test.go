@@ -83,49 +83,6 @@ func TestThresholdScan_FireOnceProbe_SeesWrittenOffAndVoided(t *testing.T) {
 	}
 }
 
-// TestThresholdBilledThroughTx_WriteOffKeepsVoidDrops: the plan swap's
-// re-anchor guard (ADR-115) reads the threshold watermark on the swap's tx
-// and refuses to re-anchor the period below it. A written-off threshold
-// invoice still billed its window, so the guard must still see it; a voided
-// one billed nothing, so it must not.
-//
-// Mutation check: put 'uncollectible' back in the watermark predicate → the
-// written-off arm reads nil.
-func TestThresholdBilledThroughTx_WriteOffKeepsVoidDrops(t *testing.T) {
-	f := newThresholdFixture(t, "Threshold Swap Guard Write-off")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
-	defer cancel()
-	invSvc, thr := firedAndWrittenOff(t, f, ctx)
-
-	billedThrough := func() *time.Time {
-		t.Helper()
-		sub, err := f.subStore.Get(ctx, f.tenantID, f.subID)
-		if err != nil {
-			t.Fatalf("get subscription: %v", err)
-		}
-		tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		bt, err := f.engine.ThresholdBilledThroughTx(ctx, tx, sub)
-		if err != nil {
-			t.Fatalf("threshold billed-through: %v", err)
-		}
-		return bt
-	}
-
-	if bt := billedThrough(); bt == nil || !bt.Equal(thr.BillingPeriodEnd) {
-		t.Errorf("billed-through after the write-off = %v, want the fire's end %v", bt, thr.BillingPeriodEnd)
-	}
-	if _, err := invSvc.Void(ctx, f.tenantID, thr.ID); err != nil {
-		t.Fatalf("void the written-off invoice: %v", err)
-	}
-	if bt := billedThrough(); bt != nil {
-		t.Errorf("billed-through after the void = %v, want nil: a voided invoice billed nothing", bt)
-	}
-}
-
 // TestThresholdWriteOff_vs_Close_WriteOffInFlight is the concurrent-resolver
 // schedule (playbook test 3) for a write-off: the close has built its lines
 // against the fire's watermark (residual [t1, P1) = 700c), and the operator
@@ -619,53 +576,4 @@ func TestThresholdVoid_vs_ImmediateCancel_VoidAfterRead(t *testing.T) {
 			assertUsageBilledOnce(t, r.base)
 		})
 	}
-}
-
-// TestThresholdVoid_vs_PlanSwap_VoidAfterRead: the cross-interval swap
-// closes [P0, swap) on its own invoice. Its tx reads the watermark twice
-// (the re-anchor guard, then BillOnPlanSwapTx), and the first read takes
-// the row FOR KEY SHARE, so a void after the second read waits for the swap and
-// is forgiven. Before, the void committed first and the swap invoice billed
-// only [t1, swap).
-func TestThresholdVoid_vs_PlanSwap_VoidAfterRead(t *testing.T) {
-	r := newS1Rig(t, "Void after the swap's read", 200)
-	sw, _ := newInAdvanceSwapRig(t, r)
-	if fired := r.runFire(t); fired != 1 {
-		t.Fatalf("fire reported %d, want 1", fired)
-	}
-	_, threshold, _ := r.liveInvoices(t)
-	if len(threshold) != 1 {
-		t.Fatalf("%d threshold invoices after the fire, want 1", len(threshold))
-	}
-	admin := testutil.AdminPool(t)
-	invSvc := invoice.NewService(r.f.invStore, clock.Real(), r.f.settings)
-	swapAt := r.f.cycleStart.Add(3 * time.Hour)
-	var v *racingVoid
-	reads := 0
-	r.closer.invs.afterWatermarkTx = func() {
-		reads++
-		if reads != 2 {
-			return
-		}
-		v = startVoid(r, invSvc, admin, threshold[0].ID, r.t1.Add(time.Hour))
-		v.settle(t, r.base, admin)
-	}
-	if err := sw.swap(t, r, swapAt); err != nil {
-		t.Fatalf("swap: %v", err)
-	}
-	if v == nil {
-		t.Fatalf("the swap read the watermark %d time(s) on its tx, want 2", reads)
-	}
-	_, _, other := r.liveInvoices(t)
-	var swapInv []domain.Invoice
-	for _, inv := range other {
-		if inv.BillingPeriodStart.Equal(swapAt) {
-			swapInv = append(swapInv, inv)
-		}
-	}
-	if len(swapInv) != 1 {
-		t.Fatalf("%d swap invoices headed at %v, want 1", len(swapInv), swapAt)
-	}
-	v.wantOrderHonored(t, r, swapInv[0], 1000, 700)
-	assertUsageBilledOnce(t, r.base)
 }

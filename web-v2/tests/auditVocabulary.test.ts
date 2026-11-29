@@ -148,6 +148,21 @@ test("a top-up's send reads as its link and its void as withdrawing it; an invoi
 // EUR invoice's total read "$". A row that records its currency is shown in
 // it (credit rows record theirs since ADR-129); a row that records none is
 // shown without a symbol rather than with a guessed one.
+// A plan change is scheduled for the period's end. Rows written by earlier
+// releases, which changed items at once, keep their words.
+test('a scheduled plan change reads as scheduled; earlier releases\' item rows keep their words', () => {
+  const item = (metadata: Record<string, unknown>) =>
+    describeAction(entry({ action: 'subscription.item_updated', resource_type: 'subscription', resource_label: 'acme-pro', metadata }))
+  assert.equal(item({ action: 'item_plan_changed', new_plan_id: 'hc_pln_2' }), 'Scheduled plan change for acme-pro')
+  assert.equal(item({ action: 'item_plan_changed', immediate: false }), 'Scheduled plan change for acme-pro')
+  assert.equal(item({ action: 'item_plan_changed', immediate: true, proration_amount_cents: 1200 }), 'Changed plan for acme-pro')
+  assert.equal(item({ action: 'item_quantity_changed', quantity: 3 }), 'Changed quantity for acme-pro')
+  const update = (action: string) =>
+    describeAction(entry({ action: 'update', resource_type: 'subscription', resource_label: 'acme-pro', metadata: { action } }))
+  assert.equal(update('item_added'), 'Added item to acme-pro')
+  assert.equal(update('item_removed'), 'Removed item from acme-pro')
+})
+
 test('audit amounts use the currency the row recorded, and no symbol when it recorded none', () => {
   assert.equal(auditAmount(2000, 'EUR'), '€20.00')
   assert.equal(auditAmount('0.0003', 'GBP'), '£0.000003')

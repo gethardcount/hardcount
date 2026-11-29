@@ -8,14 +8,18 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // A subscription billed on the 31st has a period that starts on a shortened
-// month end: Feb 28 to Mar 31 is 31 days, a full cycle. A change in that
-// period is prorated over its 31 days. The share used to be worked out from
-// the start's own day (28), so the cycle was 28 days, and a $100 base going
-// from 1 to 2 seats on Mar 16 billed 5714 + 10714 = 16428c, where 5161 +
-// 9677 = 14838c is right.
+// month end: Feb 28 to Mar 31 is 31 days, a full cycle. A period that holds
+// an item change in its middle is billed in segments, each a share of its 31
+// days. A share worked out from the start's own day (28) makes the cycle 28
+// days, and a $100 base going from 1 to 2 seats on Mar 16 bills 5714 + 10714
+// = 16428c, where 5161 + 9677 = 14838c is right.
+//
+// The item changes are the rows a release before migration 00254 left: it
+// changed an item's quantity, or removed an item, in the middle of a period.
 //
 // Real server over HTTP, real Postgres. The subscription starts Jan 31 2027
 // on a monthly plan billed in arrears with a 10000c base fee, and the Feb 28
@@ -163,7 +167,13 @@ func overBilledLines(t *testing.T, r *lagRig) int {
 
 func TestProration_ClampedStart_ChargesOverTheFullCycle(t *testing.T) {
 	change := func(r *lagRig, at time.Time) {
-		r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, at, map[string]any{"quantity": 2}, http.StatusOK)
+		var planID string
+		for _, it := range r.sub().Items {
+			if it.ID == r.itemA {
+				planID = it.PlanID
+			}
+		}
+		testutil.EarlierReleaseItemChange(t, uwCtx(at), r.db, r.tenantID, r.itemA, at, planID, 2, "quantity")
 	}
 
 	t.Run("close after a change on Mar 16, and the preview equals it", func(t *testing.T) {
@@ -211,7 +221,8 @@ func TestProration_ClampedStart_ChargesOverTheFullCycle(t *testing.T) {
 				addOn = it.ID
 			}
 		}
-		r.must(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+addOn, time.Date(2027, 3, 16, 0, 0, 0, 0, time.UTC), nil, http.StatusNoContent)
+		removeAt := time.Date(2027, 3, 16, 0, 0, 0, 0, time.UTC)
+		testutil.EarlierReleaseItemRemoval(t, uwCtx(removeAt), r.db, r.tenantID, addOn, removeAt)
 		r.cancelNow(time.Date(2027, 3, 20, 0, 0, 0, 0, time.UTC))
 		// The removed add-on: 5000 x 16/31; the kept item: 10000 x 20/31.
 		want := []clampedLine{{1, 2581}, {1, 6452}}

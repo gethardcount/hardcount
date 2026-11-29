@@ -329,11 +329,6 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		}
 		add("created/"+br, createdLine(i, actor, link))
 	}
-	for _, ct := range []domain.ItemChangeType{domain.ItemChangeTypePlan, domain.ItemChangeTypeQuantity, domain.ItemChangeTypeAdd, ""} {
-		i := inv
-		i.BillingReason, i.SourceChangeType = domain.BillingReasonSubscriptionUpdate, ct
-		add("created/subscription_update/"+string(ct), createdLine(i, person, &sub))
-	}
 	manual := inv
 	manual.BillingReason, manual.SubscriptionID = domain.BillingReasonManual, ""
 	add("created/manual by person", createdLine(manual, person, nil))

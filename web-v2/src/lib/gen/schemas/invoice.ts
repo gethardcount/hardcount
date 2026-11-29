@@ -20,13 +20,12 @@ import type { InvoicePaymentStatus } from './invoicePaymentStatus';
 import type { InvoiceStatus } from './invoiceStatus';
 import type { InvoiceTaxErrorCode } from './invoiceTaxErrorCode';
 import type { InvoiceTaxStatus } from './invoiceTaxStatus';
-import type { ItemChangeType } from './itemChangeType';
 import type { RecoveryWarning } from './recoveryWarning';
 
 /**
  * A bill for one customer, in one currency. The billing engine creates
  * one at the end of each subscription period (and for a subscription's
- * start when a fee is billed in advance, a change, a cancel or a spend
+ * start when a fee is billed in advance, a cancel or a spend
  * threshold); you can also create one-off invoices with
  * `POST /v1/invoices`. The engine creates its invoices already
  * `finalized`, or as a `draft` while their tax is pending or collection
@@ -373,14 +372,5 @@ export interface Invoice {
   created_at: string;
   /** When the invoice last changed. */
   updated_at: string;
-  /**
-     * On an invoice for a change in the middle of a period
-     * (`billing_reason` `subscription_update`), when the change took
-     * effect. Absent on other invoices.
-     */
-  source_plan_changed_at?: string;
-  /** On an invoice for a change in the middle of a period, the subscription item that changed. Absent on other invoices. */
-  source_subscription_item_id?: string;
-  source_change_type?: ItemChangeType;
   billing_reason?: InvoiceBillingReason;
 }

@@ -519,6 +519,11 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 // waited for the cancel's own row lock, which the cancel held across that
 // call: it timed out (raceTimeout) and the cancel committed what it had
 // priced.
+//
+// No writer changes an active subscription's items in the middle of a period
+// now. The item cases write the rows an earlier release's item change left
+// (testutil.EarlierRelease*), standing in for such a writer, so the checks
+// that catch one (sameItems, sameIntervals) stay proven.
 func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
@@ -546,9 +551,6 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 		return sub.Items[0]
 	}
-	quantity := func(n int64) subscription.UpdateItemInput {
-		return subscription.UpdateItemInput{Quantity: &n, Immediate: true}
-	}
 
 	// (a) A quantity change: the items read on the transaction are not the
 	// planned ones (sameItems). Mutation M4 drops that check → one plan.
@@ -558,8 +560,8 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		it := item(t, r)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "quantity change", func(ctx context.Context) error {
-			_, err := r.subSvc.UpdateItem(ctx, r.tenantID, r.subID, it.ID, quantity(2))
-			return err
+			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), it.PlanID, 2, "quantity")
+			return nil
 		})
 		// Planned again from two seats, the relief is two seats' unused half,
 		// 4900c, which is all the paid day-1 invoice can be credited.
@@ -588,13 +590,11 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create add-on plan: %v", err)
 		}
-		added, err := r.subSvc.AddItem(clock.WithEffectiveNow(r.ctx, reliefPeriodStart), r.tenantID, r.subID, subscription.AddItemInput{PlanID: addOn.ID, Quantity: 1})
-		if err != nil {
-			t.Fatalf("add the add-on: %v", err)
-		}
+		added := testutil.EarlierReleaseItemAddition(t, r.ctx, r.db, r.tenantID, r.subID, addOn.ID, 1, reliefPeriodStart)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "remove an item", func(ctx context.Context) error {
-			return r.subSvc.RemoveItem(ctx, r.tenantID, r.subID, added.ID)
+			testutil.EarlierReleaseItemRemoval(t, ctx, r.db, r.tenantID, added, clock.Now(ctx))
+			return nil
 		})
 		r.cancelImmediately(t)
 		pe.check(t)
@@ -690,11 +690,9 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "add then remove an item", func(ctx context.Context) error {
-			added, err := r.subSvc.AddItem(ctx, r.tenantID, r.subID, subscription.AddItemInput{PlanID: addOn.ID, Quantity: 1})
-			if err != nil {
-				return err
-			}
-			return r.subSvc.RemoveItem(ctx, r.tenantID, r.subID, added.ID)
+			added := testutil.EarlierReleaseItemAddition(t, ctx, r.db, r.tenantID, r.subID, addOn.ID, 1, clock.Now(ctx))
+			testutil.EarlierReleaseItemRemoval(t, ctx, r.db, r.tenantID, added, clock.Now(ctx))
+			return nil
 		})
 		r.cancelImmediately(t)
 		pe.check(t)
@@ -709,11 +707,9 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		it := item(t, r)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "quantity change and back", func(ctx context.Context) error {
-			if _, err := r.subSvc.UpdateItem(ctx, r.tenantID, r.subID, it.ID, quantity(2)); err != nil {
-				return err
-			}
-			_, err := r.subSvc.UpdateItem(ctx, r.tenantID, r.subID, it.ID, quantity(1))
-			return err
+			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), it.PlanID, 2, "quantity")
+			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), it.PlanID, 1, "quantity")
+			return nil
 		})
 		r.cancelImmediately(t)
 		pe.check(t)
@@ -878,9 +874,11 @@ func cancelAtTheEnd() domain.DunningPolicy {
 // Dunning's final cancel, whose subscription changes while dunning cancels
 // it. Dunning's context is bound to its instant, so both attempts of the
 // cancel cancel at that instant (ADR-139).
-//   - A quantity change while the cancel is priced: the cancel plans again
-//     within dunning's attempt, and the run ends as after any cancel, not
-//     action_failed. Mutation M6 (one attempt) → action_failed.
+//   - A quantity change while the cancel is priced (the rows an earlier
+//     release's change left, standing in for a writer that changes the
+//     items): the cancel plans again within dunning's attempt, and the run
+//     ends as after any cancel, not action_failed. Mutation M6 (one attempt)
+//     → action_failed.
 //   - The period re-anchored to start after dunning's instant, between
 //     dunning's instant and the cancel's read: the cancel does not plan from
 //     that row, on either attempt, and returns the error. The run is
@@ -889,9 +887,7 @@ func cancelAtTheEnd() domain.DunningPolicy {
 //     queued. The re-attempt, at an instant in the new period, cancels.
 //     Mutation M8 (drop the period-start rule) → the first attempt cancels
 //     at dunning's instant with the new period unbilled and unrelieved.
-//     The re-anchor is a write of the period columns in a store hook, the
-//     effect of a cross-interval swap on the row: a real swap voids the run's
-//     prebill, which resolves the run and leaves no re-attempt to watch.
+//     The re-anchor is a write of the period columns in a store hook.
 func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 	t.Run("quantity changed while priced", func(t *testing.T) {
 		r := newPrebillVoidRig(t, "P1-23 dunning cancel: quantity", cancelAtTheEnd())
@@ -901,12 +897,8 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 			if !hooked.CompareAndSwap(false, true) {
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.ctx, raceTimeout)
-			defer cancel()
-			q := int64(2)
-			if _, err := r.subSvc.UpdateItem(ctx, r.tenantID, r.sub.ID, r.sub.Items[0].ID, subscription.UpdateItemInput{Quantity: &q, Immediate: true}); err != nil {
-				pe.add("quantity change while dunning's cancel was priced: %v (it waited on the cancel's lock)", err)
-			}
+			it := r.sub.Items[0]
+			testutil.EarlierReleaseItemChange(t, r.ctx, r.db, r.tenantID, it.ID, time.Now().UTC(), it.PlanID, 2, "quantity")
 		}
 		if _, errs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(errs) != 0 {
 			t.Fatalf("dunning tick: %v", errs)

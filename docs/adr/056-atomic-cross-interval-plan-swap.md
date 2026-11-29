@@ -1,9 +1,11 @@
 # ADR-056: Cross-interval plan swap restructures the cycle atomically
 
 **Date:** 2026-06-19
-**Status:** Accepted (amended 2026-10-22: the swap invoice also bills the old period's usage)
+**Status:** Accepted, amended 2026-10-22 (the swap invoice also bills the old period's usage) and 2026-11-29 (the immediate switch between monthly and yearly is removed; the engine factoring it introduced stays for a create's first invoice; see the amendment at the end).
 
 ## Summary
+
+**Since 2026-11-29** the immediate switch between monthly and yearly is removed, and the swap below with it ([amendment](#amendment-2026-11-29)). What stays is the engine factoring it introduced: `buildOnCreateInvoice`, `BillOnCreateTx` and `FinalizeOnCreateInvoice`, which bill a create's first invoice on the create's transaction.
 
 An immediate plan swap across billing intervals (for example monthly to yearly) restructures the cycle in one transaction. The plan change, the period close, the relief for the unused old period ([ADR-118](118-cancel-and-swap-relief-in-the-change-transaction.md)) and the new period's first invoice commit together, or none do. Calls to Stripe, such as the new invoice's tax commit and charge, run after commit. This closed a silent revenue loss: a tax failure on the new invoice used to leave the cycle moved forward with nothing billed. Status: active; the refund double-credit deferred below was fixed on 2026-07-05.
 
@@ -78,3 +80,12 @@ both via `FinalizeCrossIntervalSwap` after `tx.Commit()`. (The tax *calculation*
 
 **Rejected:** shortening the in_advance period to [old start, swap) as the in_arrears branch does, and letting the cycle close bill it. It deletes code, but costs more: collection moves to the next billing run and the swap response loses its invoice. It also undoes the synchronous new-period invoice above, and re-enters the period-denominator bug class (FLOW B21).
 
+## Amendment 2026-11-29
+
+The immediate switch between monthly and yearly is removed, and this
+decision with it. A subscription's items change only at the period's end: a
+plan change to another billing interval is scheduled, and the period's close
+applies it at the boundary, like any scheduled change.
+`applyCrossIntervalPlanSwapTx`, `BillOnPlanSwapTx`, the swap's relief and
+its threshold refusals are gone. `buildOnCreateInvoice` and
+`BillOnCreateTx`, split out here, stay for the first invoice of a create.

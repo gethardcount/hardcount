@@ -130,7 +130,7 @@ func TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow(t *testing.T) {
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 
 	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(10*time.Minute),
-		map[string]any{"quantity": 3}, http.StatusOK)
+		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
 	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) {
 		t.Fatalf("period start = %v, want May: the write closed April first", s.CurrentBillingPeriodStart)
 	}
@@ -140,17 +140,17 @@ func TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow(t *testing.T) {
 }
 
 // TestInvoiceGrace_RetryBillingDoesNotWait: April's close fails inside the
-// grace (an item write tried it first and the tenant's net terms are
+// grace (a plan change tried it first and the tenant's net terms are
 // invalid), and the failure is saved. Once the cause is fixed,
 // retry-billing closes April at once, still inside the grace.
 func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	// in_advance: the close that fails on negative net terms is the one the
-	// close-lag suite already uses (TestCloseLag_ItemWritesWhileBillingFails_Refused).
+	// close-lag suite already uses (TestCloseLag_PlanChangeWhileBillingFails_Refused).
 	r := newLagRigWith(t, "in_advance", false, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = -1 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
 
-	code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(10*time.Minute), map[string]any{"quantity": 3})
+	code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(10*time.Minute), map[string]any{"new_plan_id": r.planB})
 	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	if s := r.sub(); s.BillingFailure == nil {
 		t.Fatalf("no billing failure saved: the write's pre-close did not attempt April inside the grace")

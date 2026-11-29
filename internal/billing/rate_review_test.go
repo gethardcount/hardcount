@@ -70,7 +70,7 @@ func TestCancelAfterFire_EachMeterContinuesItsOwnTiers(t *testing.T) {
 		mockIntervalKey("mtr_api", *wm.billedThrough, canceledAt):     600,
 		mockIntervalKey("mtr_storage", *wm.billedThrough, canceledAt): 100,
 	}
-	lines, _, err := engine.buildCancelLineItems(context.Background(), sub, wm, clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{}, cancelUsageSuffix)
+	lines, _, err := engine.buildCancelLineItems(context.Background(), sub, wm, clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{})
 	if err != nil {
 		t.Fatalf("cancel lines: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestCloserAfterFire_AdditiveMeterSkipsTheFullWindowRead(t *testing.T) {
 	sub := subs.subs["sub_1"]
 	ps := *sub.CurrentBillingPeriodStart
 	canceledAt := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
-	if _, _, err := engine.buildCancelLineItems(context.Background(), sub, fireAt10(), clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{}, cancelUsageSuffix); err != nil {
+	if _, _, err := engine.buildCancelLineItems(context.Background(), sub, fireAt10(), clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{}); err != nil {
 		t.Fatalf("cancel lines: %v", err)
 	}
 	for _, from := range reads.from {
