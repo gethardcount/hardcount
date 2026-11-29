@@ -7,6 +7,12 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// MaxIdempotencyKeyLen is the longest idempotency key Hardcount accepts, in
+// characters: an event's idempotency_key and the Idempotency-Key header. A
+// longer key could pass and then fail its unique index (Postgres caps a btree
+// row near 2.7 KB) on every retry; 255 characters is at most 1,020 bytes.
+const MaxIdempotencyKeyLen = 255
+
 // UsageEventOrigin is the ingest path that produced a usage_events row.
 // 'api' covers real-time POST /usage-events (and /batch). 'backfill' covers
 // the explicit historical-ingest endpoint. Extend it as new sources appear.

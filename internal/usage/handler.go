@@ -190,7 +190,7 @@ func (c *resolveCache) putMeter(key, id string) {
 // names the fix, since a client that answers the 422 with a fresh key on every
 // attempt still double-counts.
 // MaxIdempotencyKeyLen is the longest idempotency_key accepted, in characters.
-const MaxIdempotencyKeyLen = 255
+const MaxIdempotencyKeyLen = domain.MaxIdempotencyKeyLen
 
 const longKeyMessage = "idempotency_key is longer than 255 characters"
 

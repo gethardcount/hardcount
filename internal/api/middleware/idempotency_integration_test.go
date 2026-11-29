@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/version"
 )
@@ -508,5 +509,30 @@ func TestIdempotency_ExpiredKey_RetryWhileRunningNeverGetsTheOldAnswer(t *testin
 
 	if got := invokeWithKey(t, handler, tenantID, key, `{"amount":100}`); got.Code != http.StatusCreated || got.Header().Get("Idempotent-Replayed") != "true" || got.Body.String() != `{"id":"first"}` {
 		t.Fatalf("retry after the request ended: %d (replayed %q) %s, want the new 201 replayed", got.Code, got.Header().Get("Idempotent-Replayed"), got.Body.String())
+	}
+}
+
+// The route's time limit still ends a request sent with a key: its handler
+// runs free of the client's hang-up, not of the deadline. The 504 is stored,
+// and the retry with the key gets it replayed without running again.
+func TestIdempotency_RouteTimeoutStillEndsTheHandler(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Route Timeout")
+	var runs atomic.Int64
+	handler := requesttest.Root(Idempotency(db, nil)(Timeout(50 * time.Millisecond)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		runs.Add(1)
+		<-r.Context().Done()
+	}))))
+
+	first := invokeWithKey(t, handler, tenantID, "idem-timeout", `{"amount":100}`)
+	if first.Code != http.StatusGatewayTimeout {
+		t.Fatalf("first request: %d %s, want 504", first.Code, first.Body.String())
+	}
+	retry := invokeWithKey(t, handler, tenantID, "idem-timeout", `{"amount":100}`)
+	if retry.Code != http.StatusGatewayTimeout || retry.Header().Get("Idempotent-Replayed") != "true" || retry.Body.String() != first.Body.String() {
+		t.Errorf("retry: %d (replayed %q) %s, want the stored 504 replayed", retry.Code, retry.Header().Get("Idempotent-Replayed"), retry.Body.String())
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("the handler ran %d times, want 1", n)
 	}
 }

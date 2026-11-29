@@ -74,8 +74,10 @@ runs again and gets `409` too. Use an `external_id` you have not used yet.
 
 - **Use a random UUID.** Every API key and dashboard user of an account
   shares one set of keys in each mode, so make a key unpredictable, never a
-  counter or a name. Keep it to 255 characters or fewer: Hardcount does not
-  check the length, but a very long key can fail to be stored.
+  counter or a name.
+- **A key is at most 255 characters,** as an event's `idempotency_key` is.
+  A longer one is refused with `422` and `param: Idempotency-Key`, and the
+  request does not run.
 - **A key belongs to one account and one mode, and a retry must come from
   the same caller:** the API key, or the dashboard user, that made the
   request. A retry from another API key or another user of the account gets
@@ -85,6 +87,8 @@ runs again and gets `409` too. Use an `external_id` you have not used yet.
   change happened.
 - **Hardcount matches a retry on its caller, its method, its path, its
   query string and its body.** The body must be the same byte for byte.
+- **A request sent with a key runs to its end, even if your client
+  disconnects.** Retry with the same key for its answer.
 
 ### What a retry with the same key gets
 

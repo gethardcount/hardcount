@@ -114,6 +114,7 @@ The access log and the metrics name each request by its route's pattern when it 
 | `409 conflict_idempotency` | Idempotency | the first request with the key is still running or did not finish; answered at once, without waiting for it |
 | `409 conflict_idempotency_unresolved` | Idempotency | the first request's owner died before it stored an answer, so the outcome is unknown |
 | `422 idempotency_error` | Idempotency | the key reused for another request, or by another caller |
+| `422 validation_error` | Idempotency | an `Idempotency-Key` over 255 characters; `param` is `Idempotency-Key` |
 | `503 idempotency_unavailable` | Idempotency | the key could not be recorded; its other answers are a `400` (a body it cannot read), the `413` above, and a `500` when no caller is on the request (a mis-wired router) |
 | `504 timeout` | the time limit | the handler wrote nothing in time |
 | `500 internal_error` | the Recoverer | a panic before anything was written |
