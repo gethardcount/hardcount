@@ -13,14 +13,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // liveFixture is the metered fixture with the credit ledger wired into the
-// engine (so a fire or a close really draws credit) and the public cost
+// engine (so a close really draws credit) and the public cost
 // dashboard assembled over the same stores. Every test reads the live figure
 // through estimated(), which asserts the public dashboard and the engine's
 // own read return the same number.
@@ -248,144 +247,23 @@ func (lf *liveFixture) closeEveryPeriod(t *testing.T) int {
 	return generated
 }
 
-// fire sets a reset=false amount threshold and runs the threshold scan, which
-// must fire exactly once. Returns the instant the fire billed through.
-func (lf *liveFixture) fire(t *testing.T, amountGTE int64) time.Time {
-	t.Helper()
-	if _, err := lf.subSvc.SetBillingThresholds(lf.ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{
-		AmountGTE: amountGTE,
-	}); err != nil {
-		t.Fatalf("set thresholds: %v", err)
-	}
-	fired, errs := lf.engine.ScanThresholds(lf.ctx, 50)
-	if len(errs) > 0 || fired != 1 {
-		t.Fatalf("threshold scan: fired=%d errs=%v, want 1 fire", fired, errs)
-	}
-	invs := lf.listInvoices(t, lf.ctx)
-	if len(invs) != 1 {
-		t.Fatalf("fire invoices: got %d, want 1", len(invs))
-	}
-	return invs[0].BillingPeriodEnd.UTC()
-}
+// Usage is priced with the price version in force when the PERIOD opened, as
+// the close prices it, not a version saved after the period opened. A price
+// edited mid-period applies from the next period.
+func TestLiveBalance_PricesAtThePeriodOpen(t *testing.T) {
+	lf := newLiveFixture(t, "Live Balance Period Pin", 10000)
+	// Saved now: after the period opened.
+	editPrice(t, lf.db, lf.ctx, lf.tenantID, lf.planID, lf.priceID, perUnitShape("50"))
+	lf.ingestUsage(t, lf.ctx, 60, 100) // 6,000 calls at the period-open 1c = $60.00
 
-// (a) After a reset=false threshold invoice the usage it billed has already
-// been paid from credit. Subtracting it again made the figure read too low
-// (here: zero) for the rest of the cycle.
-func TestLiveBalance_ThresholdFireResetFalse_NotDoubleCounted(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Threshold Fire", 10000)
-
-	lf.ingestUsage(t, lf.ctx, 60, 100) // 6,000 calls at 1c = $60.00
-	billedThrough := lf.fire(t, 5000)
+	if got := lf.estimated(t); got != 4000 {
+		t.Errorf("estimated remaining = %d, want 4000; 0 prices the usage at the version saved mid-period (6,000 at 50c)", got)
+	}
+	if n := lf.closeEveryPeriod(t); n != 1 {
+		t.Fatalf("cycle close produced %d invoices, want 1", n)
+	}
 	if got := lf.balance(t); got != 4000 {
-		t.Fatalf("settled balance after the fire = %d, want 4000 ($100 less the $60 invoice)", got)
-	}
-	lf.insertUsage(t, lf.meterID, 1000, billedThrough.Add(time.Second)) // $10.00 after the fire
-
-	// $40.00 settled, $10.00 not yet billed.
-	if got := lf.estimated(t); got != 3000 {
-		t.Errorf("estimated remaining = %d, want 3000; 0 means the $60 the threshold invoice already drew was subtracted twice", got)
-	}
-
-	// The close bills only the $10.00, so the estimate was what really remained.
-	if n := lf.closeEveryPeriod(t); n != 1 {
-		t.Fatalf("cycle close produced %d invoices, want 1", n)
-	}
-	if got := lf.balance(t); got != 3000 {
-		t.Errorf("settled balance after the close = %d, want 3000 (what the estimate said)", got)
-	}
-}
-
-// A max bucket is exempt from the clamp: the fire left it off its invoice and
-// the close bills it over the whole period, so the estimate must count its
-// full-window amount (the peak predates the fire).
-func TestLiveBalance_NonAdditiveBucketDeferredByFire_CountedFullWindow(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Deferred Max", 10000)
-
-	maxMeter, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "gpu", Name: "GPU Concurrency", Unit: "gpus",
-		Aggregation: "max",
-	})
-	if err != nil {
-		t.Fatalf("create max meter: %v", err)
-	}
-	mixed, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_mixed", Name: "Mixed Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		Prices: []pricing.PriceInput{{MeterID: lf.meterID, PriceShape: perUnitShape("1")}, {MeterID: maxMeter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(100)}}},
-	})
-	if err != nil {
-		t.Fatalf("create mixed plan: %v", err)
-	}
-	lf.exec(t, `UPDATE subscription_items SET plan_id = $1 WHERE subscription_id = $2`, mixed.ID, lf.subID)
-	lf.exec(t, `UPDATE billing_intervals SET plan_id = $1 WHERE subscription_id = $2`, mixed.ID, lf.subID)
-
-	lf.insertUsage(t, maxMeter.ID, 5, lf.cycleStart.Add(30*time.Minute)) // peak of 5 at $1.00 = $5.00
-	lf.ingestUsage(t, lf.ctx, 60, 100)                                   // $60.00 of calls
-	lf.fire(t, 5000)
-	if got := lf.balance(t); got != 4000 {
-		t.Fatalf("settled balance after the fire = %d, want 4000 (the fire bills the calls and defers the max bucket)", got)
-	}
-
-	// $40.00 settled, less the $5.00 peak the close will still bill.
-	if got := lf.estimated(t); got != 3500 {
-		t.Errorf("estimated remaining = %d, want 3500; 4000 means the max bucket was clamped to the empty post-fire window", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 1 {
-		t.Fatalf("cycle close produced %d invoices, want 1", n)
-	}
-	if got := lf.balance(t); got != 3500 {
-		t.Errorf("settled balance after the close = %d, want 3500 (what the estimate said)", got)
-	}
-}
-
-// Usage after a fire is priced continuing the bucket's tiers, as the close
-// prices it (ADR-066 amendment), not restarting at the first tier.
-func TestLiveBalance_GraduatedTiersContinueAcrossFire(t *testing.T) {
-	var lf *liveFixture
-	// 700 units on a ladder of 1,000 at 10c then 2c: the fire bills $70.00.
-	p := p21FireAt700(t, "Live Balance Tier Continuity", func(p *p21Fire) {
-		lf = wireLive(t, p.f, p.ctx)
-		lf.grant(t, 20000)
-	})
-	if got := lf.balance(t); got != 13000 {
-		t.Fatalf("settled balance after the fire = %d, want 13000 ($200 less the $70 invoice)", got)
-	}
-	p.seedAfterFire(t, 600, nil) // 300 at 10c + 300 at 2c = $36.00
-
-	if got := lf.estimated(t); got != 9400 {
-		t.Errorf("estimated remaining = %d, want 9400; 7000 restarts the tiers (600 at 10c), 3000 also re-counts the fire", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 1 {
-		t.Fatalf("cycle close produced %d invoices, want 1", n)
-	}
-	if got := lf.balance(t); got != 9400 {
-		t.Errorf("settled balance after the close = %d, want 9400 (what the estimate said)", got)
-	}
-}
-
-// Usage after a fire is priced with the price version in force when the PERIOD
-// opened, as the close prices it, not the version in force when the post-fire
-// window opened. A price edited mid-period applies from the next period.
-func TestLiveBalance_PricesAtThePeriodOpenAfterAFire(t *testing.T) {
-	var lf *liveFixture
-	p := p21FireAt700(t, "Live Balance Period Pin", func(p *p21Fire) {
-		lf = wireLive(t, p.f, p.ctx)
-		lf.grant(t, 20000)
-		// Saved now: after the period opened, before the fire.
-		editPrice(t, p.f.db, p.ctx, p.f.tenantID, p.f.planID, p.f.priceID, perUnitShape("50"))
-	})
-	if got := lf.balance(t); got != 13000 {
-		t.Fatalf("settled balance after the fire = %d, want 13000 (the fire prices at the period-open version)", got)
-	}
-	p.seedAfterFire(t, 600, nil)
-
-	if got := lf.estimated(t); got != 9400 {
-		t.Errorf("estimated remaining = %d, want 9400; 0 prices the post-fire usage at the version saved mid-period (600 at 50c)", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 1 {
-		t.Fatalf("cycle close produced %d invoices, want 1", n)
-	}
-	if got := lf.balance(t); got != 9400 {
-		t.Errorf("settled balance after the close = %d, want 9400 (what the estimate said)", got)
+		t.Errorf("settled balance after the close = %d, want 4000 (what the estimate said)", got)
 	}
 }
 
@@ -600,22 +478,6 @@ func TestLiveBalance_DashboardAggregatesOncePerMeter(t *testing.T) {
 	}
 	if memo.Queries() != 1 || memo.Hits() != 1 {
 		t.Errorf("usage aggregations: %d reached the database and %d were reused; want 1 and 1 (one meter, two readers)", memo.Queries(), memo.Hits())
-	}
-
-	// After a threshold invoice the live figure reads only the window since
-	// the invoice, a different (and much shorter) scan than the page's: the
-	// page still shows the whole period's usage (ADR-130 §10).
-	lf.fire(t, 2000)
-	ctx, memo = usage.WithAggregationMemo(lf.ctx)
-	got, err = lf.dashboard.GetByToken(ctx, lf.token)
-	if err != nil {
-		t.Fatalf("dashboard after fire: %v", err)
-	}
-	if proj := got.(usage.CostDashboardProjection); proj.ProjectedTotalCents != 2500 {
-		t.Errorf("projected after a threshold invoice = %d, want 2500: the whole period", proj.ProjectedTotalCents)
-	}
-	if memo.Queries() != 2 || memo.Hits() != 0 {
-		t.Errorf("after a threshold invoice: %d aggregations reached the database and %d were reused; want 2 and 0", memo.Queries(), memo.Hits())
 	}
 }
 

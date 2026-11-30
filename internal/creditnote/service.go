@@ -1500,8 +1500,8 @@ func reliefNote(inv domain.Invoice, reason string, r, x, refund, oob int64) (dom
 // pendingDrawRefusal refuses a relief while invoice d is still to draw on the
 // credit, with the one way out its state leaves the operator: finalize or
 // void a draft, or wait for the collection pass that draws a queued invoice.
-// Period and threshold invoices are numbered when they are made, drafts
-// included; only a top-up's draft has no number.
+// A period's invoice is numbered when it is made, drafts included; only a
+// top-up's draft has no number.
 func pendingDrawRefusal(d domain.PendingCreditDraw) error {
 	if d.Status == domain.InvoiceDraft {
 		period := domain.FormatInclusivePeriod(d.PeriodStart, d.PeriodEnd, domain.LoadLocationOrUTC(d.Timezone))

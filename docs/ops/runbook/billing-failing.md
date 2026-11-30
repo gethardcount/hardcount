@@ -34,7 +34,6 @@ every period it missed, one invoice per period. Waiting still has a cost:
 - Credit that expires while a period waits still pays that period's
   invoice, and stays in the ledger balance until then
   ([Credits](../../concepts/credits.md#expiry)).
-- Spend thresholds do not fire for a period that has already ended.
 - The subscription cannot be canceled or changed until it is billed
   ([below](#changes-while-billing-is-failing)).
 

@@ -21,10 +21,8 @@ Back to the [runbook index](index.md).
   usage-events call in [Check](#check).
 - `mode` is `live` or `test`.
 - The metric has no meter label. The WARN names the meter: it carries
-  `meter_id`, `meter` (the meter's event name), `quantity` and
-  `subscription_id`. Its prefix is
-  `cycle`, `cancel` or `threshold`, and the `cycle` and `cancel` lines also
-  carry `plan_id`.
+  `meter_id`, `meter` (the meter's event name), `plan_id`, `quantity` and
+  `subscription_id`. Its prefix is `cycle` or `cancel`.
 
 Alert on `hardcount_usage_unpriced_quantity_total`: it counts usage that an
 invoice left off. The first row is what Hardcount found when the event
@@ -41,15 +39,13 @@ older models only.
 - Hardcount builds and sends the invoice without that usage. It does not
   bill it later on its own.
 - The counter adds the quantity once for each invoice built without it: the
-  invoice at the period's end, a cancel's final invoice, or a
-  [spend-threshold invoice](../../concepts/invoices.md#spend-thresholds-an-invoice-made-early).
+  invoice at the period's end, or a cancel's final invoice.
 - The counter resets when the process restarts.
 
 ## Check
 
-Take `meter_id`, `subscription_id` and, on a `cycle` or `cancel` line,
-`plan_id` from the WARN. The subscription names the customer and, in its
-items, the plan (for a `threshold` line, which carries no `plan_id`):
+Take `meter_id`, `subscription_id` and `plan_id` from the WARN. The
+subscription names the customer:
 `curl -sS "$API/v1/subscriptions/<subscription_id>" -H "Authorization: Bearer $KEY" | jq '{customer_id, plans: [.items[].plan_id]}'`.
 
 ```bash
@@ -90,10 +86,7 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
    quantity one invoice left out: `quantity`, with its `subscription_id`
    and `meter`. For the period that is open now, wait until its invoice is
    built and use its line.
-   - Bill every line of each invoice that is not voided, with one
-     exception. A `threshold` line whose spend-threshold invoice was voided
-     before the period's own invoice was built is counted again on that
-     invoice's line (`cycle` or `cancel`): skip it.
+   - Bill every line of each invoice that is not voided.
    - `CENTS` is that quantity at the price you added in step 1, or at the
      price you meant to charge.
    - If the log is gone, read the quantity from the `no_price` row of the

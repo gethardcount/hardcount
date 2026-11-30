@@ -39,8 +39,8 @@ import (
 // reads and the tax call, a network call for a Stripe Tax tenant) BEFORE
 // their transaction. The transaction's first statement is
 // a compare-and-set on the period the plan was priced from; then the items and
-// the billing-interval rows are compared with the ones planned, and the
-// threshold watermark is read again. Anything that moved answers
+// the billing-interval rows are compared with the ones planned. Anything that
+// moved answers
 // ErrPeriodMoved with nothing written, and the cancel plans once more.
 //
 // Before, the pricing ran after the cancel's UPDATE: a slow tax call held the
@@ -729,51 +729,6 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
-}
-
-// (b) of the same test, on the threshold rig: a spend-threshold invoice fires
-// while the cancel is priced. The cancel's transaction reads the watermark
-// again, sees the fire, and plans once more: the final invoice bills only the
-// usage after the fire. Mutation M5 (drop the watermark check in
-// writePlanned) → the final invoice bills the fire's window a second time.
-func TestCancel_SnapshotMoved_ReplansOnce_ThresholdFire(t *testing.T) {
-	r := newS1Rig(t, "P1-23 fire during the cancel's pricing", 200)
-	svc := subscription.NewService(r.f.subStore, nil)
-	svc.SetBiller(r.closer.engine)
-
-	var pe probeErrs
-	p := newCalcProbe(func(_ context.Context, call int) {
-		if call != 1 {
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.at(r.t1), raceTimeout)
-		defer cancel()
-		fired, errs := r.fire.engine.ScanThresholds(ctx, 50)
-		if len(errs) != 0 || fired != 1 {
-			pe.add("threshold fire while the cancel was priced: fired=%d errs=%v (it waited on the cancel's lock)", fired, errs)
-		}
-	})
-	r.closer.engine.SetTaxProviderResolver(p)
-
-	if _, err := svc.Cancel(r.at(r.tc), r.f.tenantID, r.f.subID); err != nil {
-		t.Fatalf("cancel: %v", err)
-	}
-	pe.check(t)
-	if n := p.count(); n != 2 {
-		t.Errorf("tax calculations = %d, want 2: the cancel must plan again after the fire", n)
-	}
-	_, threshold, other := r.liveInvoices(t)
-	if len(threshold) != 1 || len(other) != 1 {
-		t.Fatalf("invoices: threshold=%d other=%d, want the fire's and the final invoice", len(threshold), len(other))
-	}
-	var billed int64
-	for _, l := range r.usageLines(t, other[0].ID) {
-		billed += l.AmountCents
-	}
-	if billed != 100 {
-		t.Errorf("final invoice usage = %dc, want 100c: only [t1, tc), after the fire's window", billed)
-	}
-	assertUsageBilledOnce(t, r.base)
 }
 
 // An immediate cancel of an in-arrears subscription on a tenant with a 10%

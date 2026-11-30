@@ -20,17 +20,13 @@ var RunBillingHalf = (*Scheduler).runBillingHalf
 // real-Postgres tests. See stripeTaxFake.
 var NewStripeTaxFake = newStripeTaxFake
 
-// ThresholdCandidateKey is the key both threshold scans walk their lists by.
-var ThresholdCandidateKey = thresholdCandidateKey
-
 // StripeTaxFakeRequest is one calculation request the fake recorded.
 type StripeTaxFakeRequest = stripeTaxFakeRequest
 
 // BillFinalOnCancel bills the final invoice of a canceled subscription, for
 // the tests that check what that invoice bills. It prices with no transaction
-// open, then writes on one, the steps PlanCancelBill and its writer run, but
-// re-checks no watermark. After the commit it
-// counts the usage the invoice left unpriced, then runs
+// open, then writes on one, the steps PlanCancelBill and its writer run.
+// After the commit it counts the usage the invoice left unpriced, then runs
 // FinalizeOnCreateInvoice. The invoice is empty when there is nothing to bill.
 // Production code has no such method: a cancel bills through PlanCancelBill's
 // writer, on the transaction that cancels the subscription (ADR-056, ADR-139).

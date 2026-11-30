@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"time"
 
@@ -161,31 +160,12 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	if err != nil {
 		return CallResult{}, err
 	}
-	// The open periods are read BEFORE the write, the meter's aggregation on
-	// the write's transaction after the inserts: see open_period.go.
+	// The open periods are read BEFORE the write: see open_period.go.
 	periods, err := s.openPeriodsFor(ctx, tenantID, in.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return CallResult{}, err
 	}
-	var writtenClass map[int]Class
-	res, err := s.held.IngestCallResolvingHeld(ctx, tenantID, StoreCall{Events: events, Legacy: legacy, LegacyKey: in.LegacyKey}, func(tx *sql.Tx, res CallResult) error {
-		// Set afresh on every run: the store runs the call again after a
-		// deadlock.
-		writtenClass = make(map[int]Class, len(res.Written))
-		evs := events
-		if res.Legacy {
-			evs = legacy
-		}
-		meters := map[string]MeterBuckets{}
-		for _, i := range res.Written {
-			c, err := s.classifyWritten(ctx, tx, evs[i], periods, meters)
-			if err != nil {
-				return err
-			}
-			writtenClass[i] = c
-		}
-		return nil
-	})
+	res, err := s.held.IngestCallResolvingHeld(ctx, tenantID, StoreCall{Events: events, Legacy: legacy, LegacyKey: in.LegacyKey})
 	if err != nil {
 		return res, err
 	}
@@ -202,9 +182,10 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	// Only rows this call wrote: a row deduplicated against an earlier write
 	// was flagged, or not, when that write happened.
 	for _, i := range res.Written {
-		status := s.statusOf(writtenClass[i])
+		ev := written[i]
+		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, periods))
 		res.Unbilled.Add(status)
-		recordUnbilled(ctx, written[i], status)
+		recordUnbilled(ctx, ev, status)
 	}
 	return res, nil
 }

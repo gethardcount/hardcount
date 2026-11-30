@@ -228,11 +228,10 @@ func TestRLSIsolation_AllModeAwareTablesHaveLivemodePredicate(t *testing.T) {
 	// breaks: the key resolves across modes, so gates reading it act on the
 	// other mode's state.
 	modeNeutralByDesign := map[string]string{
-		"tenant_settings":              "account-level config, shared across modes by design (0020)",
-		"user_tenants":                 "account-level membership; no mode axis",
-		"member_invitations":           "account-level invites; unique key is a random token hash",
-		"subscription_item_thresholds": "FK-scoped to subscription items (mode-aware parent)",
-		"tax_calculations":             "FK-scoped to invoices (mode-aware parent)",
+		"tenant_settings":    "account-level config, shared across modes by design (0020)",
+		"user_tenants":       "account-level membership; no mode axis",
+		"member_invitations": "account-level invites; unique key is a random token hash",
+		"tax_calculations":   "FK-scoped to invoices (mode-aware parent)",
 	}
 
 	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")

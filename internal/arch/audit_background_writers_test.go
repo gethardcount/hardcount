@@ -41,23 +41,17 @@ import (
 // MIGRATED (no longer here): "finalize". As of 2026-07-15 every engine finalize
 // path emits its audit row IN the invoice-create transaction
 // (CreateInvoiceWithLineItemsAudited on the own-tx paths; LogInTx on the
-// coordinator tx for the cross-interval swap, the atomic cancel, and the threshold
-// reset) — shared fate, ADR-090. It was the highest-value row and the first domain
-// migrated off the post-commit Log; the six textual finalize sites (cycle close,
-// subscription create, both cancel paths, both swap paths, threshold) are covered
-// by the shared-fate tests. This is the shrinking set doing its
+// coordinator tx for the cross-interval swap and the atomic cancel) — shared
+// fate, ADR-090. It was the highest-value row and the first domain migrated off
+// the post-commit Log; the textual finalize sites (cycle close, subscription
+// create, both cancel paths, both swap paths) are covered by the shared-fate
+// tests. This is the shrinking set doing its
 // job: one entry removed, proven, gone.
 var residualOwnTxAuditWriters = map[string]int{
 	// Engine-driven subscription lifecycle: the scheduled cancel the billing run
 	// fires, and a scheduled plan change it applies.
 	"cancel":                              1,
 	"subscription.pending_change_applied": 1,
-
-	// Usage-threshold scanning. Neither mutates money directly — they record that a
-	// threshold was crossed or deliberately deferred — so these are the least urgent
-	// to migrate, and the safest to leave behind if the others move first.
-	"subscription.threshold_crossed":  1,
-	"subscription.threshold_deferred": 1,
 }
 
 // Own-tx audit writes that are REQUEST-scoped (chi handlers living inside the
@@ -129,9 +123,7 @@ func TestBackgroundAuditWriters_AreAnExplicitShrinkingSet(t *testing.T) {
 				action := m[1]
 				if action == "" {
 					// A domain constant counts as the action it holds:
-					// domain.AuditActionFinalize -> "finalize",
-					// domain.AuditActionSubscriptionThresholdCrossed ->
-					// "subscription.threshold_crossed".
+					// domain.AuditActionFinalize -> "finalize".
 					v, ok := domainConsts[m[2]]
 					if !ok {
 						t.Fatalf("%s: audit action domain.%s is not a string constant in internal/domain", name, m[2])

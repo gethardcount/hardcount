@@ -15,15 +15,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // Amounts this large (near 9.2 × 10^18 cents, about $92 quadrillion) are not
 // realistic. They are tested because every invoice amount is int64 cents:
 // an amount past that must be an error, never a wrapped number. On an
 // invoice path the invoice is refused (nothing is written, and the close is
-// retried); on a read path (preview, live balance, the spend-threshold
-// check) the read fails. Inside int64 every amount is what it was.
+// retried); on a read path (preview, live balance) the read fails. Inside int64 every amount is what it was.
 
 // prorated is fee × num / den rounded half to even, worked exactly.
 func prorated(fee int64, num, den int) int64 {
@@ -245,24 +243,6 @@ func TestCheckedMath_UsageSumPastInt64(t *testing.T) {
 	}
 }
 
-// The spend-threshold check adds the usage lines to compare them with the
-// cap. A sum past int64 is an error for the subscription (the scan retries
-// it next tick), never a wrapped figure below the cap that skips the fire.
-func TestCheckedMath_ThresholdRunningTotalPastInt64(t *testing.T) {
-	lf := newLiveFixture(t, "Checked Threshold Sum", 0)
-	twoHugeBuckets(t, lf)
-	if _, err := lf.subSvc.SetBillingThresholds(lf.ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{AmountGTE: 1}); err != nil {
-		t.Fatalf("set thresholds: %v", err)
-	}
-	fired, errs := lf.engine.ScanThresholds(lf.ctx, 50)
-	if fired != 0 || len(errs) != 1 || !errors.Is(errs[0], domain.ErrAmountOverflow) {
-		t.Errorf("threshold scan: fired=%d errs=%v, want no fire and one ErrAmountOverflow", fired, errs)
-	}
-	if invs := lf.listInvoices(t, lf.ctx); len(invs) != 0 {
-		t.Errorf("%d invoices, want none", len(invs))
-	}
-}
-
 // The day-1 in_advance invoice adds its base lines before it checks for a
 // zero subtotal. Here 35 in_advance items each bill a base that fits int64
 // cents, and their sum does not: the invoice is refused, not skipped as if
@@ -314,69 +294,6 @@ func TestCheckedMath_CancelUsageSumPastInt64(t *testing.T) {
 	inv, err := lf.engine.BillFinalOnCancel(lf.ctx, sub)
 	if !errors.Is(err, domain.ErrAmountOverflow) {
 		t.Errorf("cancel err = %v (invoice %q), want ErrAmountOverflow", err, inv.ID)
-	}
-	if invs := lf.listInvoices(t, lf.ctx); len(invs) != 0 {
-		t.Errorf("%d invoices, want none", len(invs))
-	}
-}
-
-// A threshold counts and bills usage only, so its fire does not depend on
-// the base fee fitting beside the usage: here a 5e18 base and 5e18 of usage
-// each fit int64 cents, and their sum does not. The fire bills the usage
-// alone, which fits.
-func TestCheckedMath_ThresholdFiresWhenBasePlusUsagePastInt64(t *testing.T) {
-	const hugeUsage = 4_999_999_999_999_999_995 // 5 units at 999999999999999999
-	lf := newLiveFixture(t, "Checked Threshold base plus usage", 0)
-	setBase(t, lf, 5_000_000_000_000_000_000)
-	createRule(t, lf, map[string]string{"model": "huge"}, flatRule("model_huge", "999999999999999999"))
-	insertUsageAt(t, lf, lf.cycleStart.Add(time.Minute), "5", map[string]any{"model": "huge"})
-	if _, err := lf.subSvc.SetBillingThresholds(lf.ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{AmountGTE: 1}); err != nil {
-		t.Fatalf("set thresholds: %v", err)
-	}
-	fired, errs := lf.engine.ScanThresholds(lf.ctx, 50)
-	if fired != 1 || len(errs) != 0 {
-		t.Fatalf("threshold scan: fired=%d errs=%v, want one fire and no error", fired, errs)
-	}
-	invs := lf.listInvoices(t, lf.ctx)
-	if len(invs) != 1 {
-		t.Fatalf("%d invoices, want the threshold invoice", len(invs))
-	}
-	inv := invs[0]
-	if inv.BillingReason != domain.BillingReasonThreshold || inv.Status != domain.InvoiceFinalized ||
-		inv.SubtotalCents != hugeUsage || inv.TotalAmountCents != hugeUsage {
-		t.Errorf("invoice reason/status/subtotal/total = %s/%s/%d/%d, want threshold/finalized/%d/%d",
-			inv.BillingReason, inv.Status, inv.SubtotalCents, inv.TotalAmountCents, int64(hugeUsage), int64(hugeUsage))
-	}
-}
-
-// A max meter's bucket counts toward amount_gte but is left off the fire
-// invoice (ADR-066 §4). Here the max bucket and a sum bucket each fit int64
-// cents, and so does the invoice (the sum bucket alone), but the running
-// total does not: an error for the subscription, never a wrapped running
-// total below the cap that skips the fire.
-func TestCheckedMath_ThresholdCapRunningPastInt64(t *testing.T) {
-	lf := newLiveFixture(t, "Checked Threshold Cap Running", 0)
-	createRule(t, lf, map[string]string{"model": "huge"}, flatRule("model_huge", "999999999999999999"))
-	insertUsageAt(t, lf, lf.cycleStart.Add(time.Minute), "5", map[string]any{"model": "huge"})
-
-	maxMeter, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "gpu", Name: "GPU Concurrency", Unit: "gpus", Aggregation: "max",
-	})
-	if err != nil {
-		t.Fatalf("create max meter: %v", err)
-	}
-	// The plan is used, so the price is backdated to before the period
-	// opened, as createRule does.
-	gpu := addPrice(t, lf.db, lf.ctx, lf.tenantID, lf.planID, priceOn{meterID: maxMeter.ID, shape: perUnitShape("999999999999999999")})
-	backdatePriceVersions(t, lf.db, lf.ctx, gpu.ID, lf.cycleStart.Add(-2*time.Hour))
-	lf.insertUsage(t, maxMeter.ID, 5, lf.cycleStart.Add(time.Minute))
-
-	if _, err := lf.subSvc.SetBillingThresholds(lf.ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{AmountGTE: 1}); err != nil {
-		t.Fatalf("set thresholds: %v", err)
-	}
-	fired, errs := lf.engine.ScanThresholds(lf.ctx, 50)
-	if fired != 0 || len(errs) != 1 || !errors.Is(errs[0], domain.ErrAmountOverflow) {
-		t.Errorf("threshold scan: fired=%d errs=%v, want no fire and one ErrAmountOverflow", fired, errs)
 	}
 	if invs := lf.listInvoices(t, lf.ctx); len(invs) != 0 {
 		t.Errorf("%d invoices, want none", len(invs))

@@ -1,9 +1,11 @@
 # ADR-065: Threshold-scan kernel — boundary-skip, fire-once probe, full drain
 
 **Date:** 2026-07-02
-**Status:** Accepted (amended 2026-08-30 and 2026-10-23)
+**Status:** Superseded 2026-11-30: billing thresholds are removed (migration 00259), see the [amendment](#amendment-2026-11-30-superseded). Accepted 2026-07-02 (amended 2026-08-30 and 2026-10-23)
 
 ## Summary
+
+**Superseded 2026-11-30:** billing thresholds are removed (migration 00259), and with them the threshold scan this record decides. Nothing below is in the code. It is kept as the record of what was decided.
 
 The threshold scan checks each subscription's spend cap on every scheduler tick. Once the billing period has ended, it skips the subscription and leaves the whole period to the cycle close, so usage is never billed twice across the boundary. It checks for a threshold invoice already issued this cycle before doing any costly work, and it pages through every subscription with thresholds by id, so none is missed. A partial unique index stays the guarantee of one threshold invoice per cycle, and since [ADR-115](115-one-closer-for-the-billing-period.md) every fire and cycle close also locks the subscription and rechecks its period. Status: active, amended 2026-08-30.
 
@@ -185,3 +187,14 @@ watermark. Locked by `TestThresholdScan_FireOnceProbe_SeesWrittenOffAndVoided`.
 `reset_billing_cycle` is removed, so every fire is the `reset=false` case
 "Why this is the bug" describes: the period stays put and the probe is what
 stops a re-fire on the next tick. The follow-up's reset proration is moot.
+
+## Amendment 2026-11-30: superseded
+
+Billing thresholds are removed (migration 00259): the spend and usage
+thresholds, the threshold scan, its fire-once probe, its drain and the
+partial unique index that held one threshold invoice per period. A period
+bills its usage once: at its close, or at an immediate cancel. Invoices
+with `billing_reason` `threshold` that are already stored stay ordinary
+invoices. A period still open at the upgrade that holds one is billed in
+whole at its close
+([upgrade note](../upgrades.md#migration-00259-billing-thresholds-are-removed)).

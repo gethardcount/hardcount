@@ -1,7 +1,7 @@
 # ADR-128: Activity line standard
 
 **Date:** 2026-10-19
-**Status:** Accepted (amended 2026-11-17: one date column for emails and charge attempts)
+**Status:** Accepted (amended 2026-11-17: one date column for emails and charge attempts; amended 2026-11-30: the Check basis has no live example, see the [amendment](#amendment-2026-11-30-no-spend-threshold-crossing))
 **Amends:** [ADR-104](104-one-activity-lane-entity-calendar.md) for the Sent
 emails card, and [ADR-102](102-invoice-charge-attempts.md) for hosted-page
 payment attempts.
@@ -329,3 +329,11 @@ next request's event when the database's clock led the server's. Migration
 - [ADR-112](112-dunning-exhaustion-settles-two-questions.md): the dunning
   escalation outcome tokens.
 - Writing rules: [Activity lines](../dev/activity-lines.md).
+
+## Amendment 2026-11-30: no spend-threshold crossing
+
+Billing thresholds are removed (migration 00259), so Hardcount writes no
+new "spend threshold crossed" line. That was the only example of the Check
+basis in the Time table, and the subject of the risk about check-basis rows
+on a test clock. The rule stays for any later line Hardcount finds by
+checking. Rows already stored keep their wording and their time.

@@ -198,7 +198,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 	{
 		Name:   "usage_billed_once_per_customer_meter_window",
 		Domain: "invoices",
-		Why:    "the same usage instant of one (customer, meter, price bucket) must sit on at most one live subscription invoice; a second is a double charge the header-exact check cannot see (threshold + cycle, a rewound period re-billed, or a subscription recreated the same day re-billing its predecessor's usage)",
+		Why:    "the same usage instant of one (customer, meter, price bucket) must sit on at most one live subscription invoice; a second is a double charge the header-exact check cannot see (an earlier release's spend-threshold invoice and its period's close, a rewound period re-billed, or a subscription recreated the same day re-billing its predecessor's usage)",
 		// The read-side twin of ADR-115's period compare-and-swap and of the
 		// usage window's floors (ADR-012, amendment of 2026-10-22). It looks
 		// for the money shape both exist to prevent: two live invoices whose
@@ -207,14 +207,15 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		//     customer and meter with no subscription key, so two
 		//     subscriptions of one customer billing one window bill the same
 		//     events.
-		//   - Half-open compare. A threshold window [P0,t1) beside its
-		//     residual [t1,P1), or a predecessor's [P0,t1) beside its
-		//     successor's [t1,P1), is clean.
+		//   - Half-open compare. A predecessor's [P0,t1) beside its
+		//     successor's [t1,P1), or an earlier release's spend-threshold
+		//     window [P0,t1) beside its period close's [t1,P1), is clean.
 		//   - Paired per price within one subscription, not per meter. Each
-		//     of a meter's prices is its own bucket. Under the ADR-066 §4
-		//     deferred-bucket protocol, a deferred bucket's full window may
-		//     overlap a fire's line (a threshold invoice's) for another
-		//     bucket. That exemption holds only inside one subscription.
+		//     of a meter's prices is its own bucket. An earlier release's
+		//     spend-threshold invoice could leave a max or last bucket to the
+		//     period's close, which billed it over the whole period beside
+		//     that invoice's line for another bucket (ADR-066 §4). That
+		//     exemption holds only inside one subscription.
 		//     Across two, any overlap on the meter is the same events billed
 		//     twice, whatever the bucket, since each plan has its own prices.
 		//   - Lines on one invoice are excluded (i.id < j.id).

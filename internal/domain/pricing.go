@@ -211,14 +211,6 @@ func ValidAggregation(agg string) bool {
 	return false
 }
 
-// AdditiveAggregation reports whether usage under agg can be split into
-// windows whose quantities add up to the whole: sum and count can, max and
-// last cannot (max[0,t) + max[t,end) is not max[0,end)). A spend-threshold
-// invoice defers a non-additive bucket to the period close (ADR-066 §4).
-func AdditiveAggregation(agg string) bool {
-	return agg == AggregationSum || agg == AggregationCount
-}
-
 // MeterUnitDisplayScale is the display-scale convention for a meter unit.
 // Token rates are quoted per 1M tokens, which is how every AI provider and
 // rate card lists them (Anthropic, OpenAI, Metronome). Everything else is
@@ -505,7 +497,7 @@ func checkTiers(tiers []RatingTier) error {
 			continue
 		}
 		if i == last {
-			return &tierShapeError{Index: i, Reason: fmt.Sprintf("tier %d: the last tier must be open (up_to: null), so usage above %d still has a price; to invoice early when usage runs high, set a spend threshold on the subscription", i+1, *t.UpTo)}
+			return &tierShapeError{Index: i, Reason: fmt.Sprintf("tier %d: the last tier must be open (up_to: null), so usage above %d still has a price", i+1, *t.UpTo)}
 		}
 		if *t.UpTo <= lastUpper {
 			return &tierShapeError{Index: i, Reason: fmt.Sprintf("tier %d: up_to (%d) must be greater than %d", i+1, *t.UpTo, lastUpper)}

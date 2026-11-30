@@ -176,7 +176,6 @@ const (
 	EventSubscriptionPendingChangeCanceled  = "subscription.pending_change.canceled"
 	EventSubscriptionCancelScheduled        = "subscription.cancel_scheduled"
 	EventSubscriptionCancelCleared          = "subscription.cancel_cleared"
-	EventSubscriptionThresholdCrossed       = "subscription.threshold_crossed"
 	EventCustomerEmailBounced               = "customer.email_bounced"
 	// EventCustomerEmailComplained fires when the email provider's
 	// SpamComplaint webhook reports that the recipient marked a message as
@@ -260,7 +259,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventSubscriptionPendingChangeCanceled:  true,
 	EventSubscriptionCancelScheduled:        true,
 	EventSubscriptionCancelCleared:          true,
-	EventSubscriptionThresholdCrossed:       true,
 	EventCustomerEmailBounced:               true,
 	EventCustomerEmailComplained:            true,
 	EventDunningStarted:                     true,

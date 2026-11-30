@@ -320,28 +320,12 @@ An event counts toward the billing period its `timestamp` falls in.
 - To bill it, make a one-off invoice: `POST /v1/invoices`, then
   `POST /v1/invoices/{id}/line-items`, then
   `POST /v1/invoices/{id}/finalize`.
-- The same applies after a spend-threshold invoice (an invoice made early
-  because spend crossed a limit):
-  - Usage of a sum or count meter (one that adds up quantities or counts
-    events) whose `timestamp` is before that invoice, but that arrives
-    after it, is not on the period-end invoice either.
-  - If the spend-threshold invoice is voided before the period-end invoice
-    is built, the period-end invoice bills all the period's usage, late
-    events included.
-  - Writing the spend-threshold invoice off does not do that: it keeps its
-    usage billed.
-  - A paid invoice cannot be voided. So the answer flags such an event only
-    when the spend-threshold invoice is already paid. Bill a flagged event
-    the same way.
 - These actions build the invoice of an ended period at once, with no grace
   period, whether they come through the API or the dashboard:
   - an immediate cancel;
   - a plan change scheduled, or a scheduled plan change canceled;
   - a scheduled cancel, or its removal;
-  - `retry-billing`;
-  - a spend-threshold invoice.
-
-  Setting or clearing spend thresholds does not.
+  - `retry-billing`.
 - Dunning's final cancel waits for the grace period. When retries run out
   inside the grace period, the run waits until it ends, then cancels.
 

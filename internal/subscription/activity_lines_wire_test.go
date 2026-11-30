@@ -11,7 +11,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // TestActivityLines_SubscriptionWire asserts the subscription timeline's rows
@@ -83,9 +82,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 
 	h := NewHandler(NewService(store, nil))
 	h.SetAuditLogger(&auditRecorderMock{entries: entries, total: len(entries)})
-	// The threshold's invoice still exists; the proration invoice does not,
-	// so only the first is linked (rule 8).
-	h.SetInvoiceLabeler(invoiceLabelsFake{"hc_inv_1": "HC-000123"})
 	rr := httptest.NewRecorder()
 	h.activityTimeline(rr, timelineRequest(auth.WithTenantID(context.Background(), tenantID), subID))
 	if rr.Code != http.StatusOK {
@@ -175,10 +171,12 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	if got := mustJSONString(t, scheduled["detail"]); got != `[[{"text":"At the end of the current period ("},{"time":"`+periodEnd.Format(time.RFC3339)+`"},{"text":")"}]]` {
 		t.Errorf("cancellation scheduled at period end, detail parts: %s", got)
 	}
-	// The spend threshold crossing links its invoice.
+	// A spend threshold crossing an earlier release logged names its invoice
+	// by the number on its own row, as text: nothing checks that the invoice
+	// still exists, so it is not linked (rule 8).
 	crossed := byID["aud_crossed"]["line"].(map[string]any)
-	if got := mustJSONString(t, crossed["detail"]); !strings.Contains(got, `{"link":{"id":"hc_inv_1","kind":"invoice","label":"HC-000123"}}`) {
-		t.Errorf("threshold crossing does not link its invoice: %s", got)
+	if got := mustJSONString(t, crossed["detail"]); got != `[[{"text":"Invoice HC-000123 issued early"}],[{"money":{"cents":5000,"currency":"USD"}}]]` {
+		t.Errorf("threshold crossing detail parts: %s", got)
 	}
 
 	// B10: the raw Go error stays in the audit entry, never on the timeline.
@@ -201,16 +199,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 			t.Errorf("row %v has tone %q", l["id"], tone)
 		}
 	}
-}
-
-// invoiceLabelsFake knows the numbers of the invoices that exist.
-type invoiceLabelsFake map[string]string
-
-func (f invoiceLabelsFake) InvoiceNumber(_ context.Context, _, id string) (string, error) {
-	if n, ok := f[id]; ok {
-		return n, nil
-	}
-	return "", errs.ErrNotFound
 }
 
 func str(v any) string {

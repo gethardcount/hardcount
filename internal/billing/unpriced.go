@@ -11,7 +11,7 @@ import (
 // that builds an invoice without it logs a WARN and adds the quantity to
 // hardcount_usage_unpriced_quantity_total. The invoice builders are
 // the period close and the cancel final invoice (buildLineItems,
-// buildCancelLineItems) and the spend-threshold invoice (fireThreshold).
+// buildCancelLineItems).
 
 // unpricedUsage is the quantity per meter id that one invoice decision left
 // unpriced. A builder fills it; the caller records it once the decision is
@@ -30,18 +30,4 @@ func (u unpricedUsage) record(live bool) {
 	for _, qty := range u {
 		recordUsageUnpriced(live, qty.InexactFloat64())
 	}
-}
-
-// leftOutBucket is one meter's bucket that a preview's rating priced at
-// nothing: unpriced, or with BelowZero set, below zero after corrections
-// (net_negative.go). Aggregation is the bucket's meter's aggregation: the
-// threshold fire needs it to decide whether the bucket is its to report or
-// the period close's (see evaluateThresholds).
-type leftOutBucket struct {
-	MeterID     string
-	EventName   string
-	MeterName   string
-	Aggregation string
-	Quantity    decimal.Decimal
-	BelowZero   bool
 }

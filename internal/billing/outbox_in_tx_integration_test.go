@@ -111,27 +111,6 @@ func TestCycleClose_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T
 	f.checkOneFinalizedEvent(t, domain.BillingReasonSubscriptionCycle)
 }
 
-// TestThresholdFire_ContextEndsAfterCommit_InvoiceFinalizedIsQueued: a spend
-// threshold fires, and the scan's context ends right after the fire commits.
-// The threshold invoice's invoice.finalized is saved.
-func TestThresholdFire_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) {
-	f := newMeteredFixture(t, "Outbox Threshold Ends")
-	f.wireEvents()
-	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
-	defer stop()
-	f.ingestUsage(t, base, 100, 10)
-	if _, err := f.subSvc.SetBillingThresholds(base, f.tenantID, f.subID, subscription.BillingThresholdsInput{AmountGTE: 500}); err != nil {
-		t.Fatalf("set threshold: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
-	f.subAdapter.afterTx = cancel
-	f.engine.ScanThresholds(ctx, 50)
-
-	f.checkOneFinalizedEvent(t, domain.BillingReasonThreshold)
-}
-
 // checkSubscriptionData checks that data carries the subscription as GET
 // /v1/subscriptions/{id} returns it now: the change committed with its event,
 // and nothing wrote the subscription after it.
@@ -155,40 +134,6 @@ func (f *meteredFixture) checkSubscriptionData(t *testing.T, eventType string, d
 	if got := data[domain.WebhookResourceSubscription]; !reflect.DeepEqual(got, want[domain.WebhookResourceSubscription]) {
 		t.Errorf("%s data.subscription differs from the subscription the change committed:\n got %v\nwant %v",
 			eventType, got, want[domain.WebhookResourceSubscription])
-	}
-}
-
-// TestThresholdFire_ContextEndsAfterCommit_ThresholdCrossedIsQueued: a spend
-// threshold fires, and the scan's context ends right after the fire commits.
-// subscription.threshold_crossed is saved, once, with the crossing's facts.
-func TestThresholdFire_ContextEndsAfterCommit_ThresholdCrossedIsQueued(t *testing.T) {
-	f := newMeteredFixture(t, "Outbox Threshold Crossed Ends")
-	f.wireEvents()
-	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
-	defer stop()
-	f.ingestUsage(t, base, 100, 10)
-	if _, err := f.subSvc.SetBillingThresholds(base, f.tenantID, f.subID, subscription.BillingThresholdsInput{AmountGTE: 500}); err != nil {
-		t.Fatalf("set threshold: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
-	f.subAdapter.afterTx = cancel
-	f.engine.ScanThresholds(ctx, 50)
-
-	invs := f.listInvoices(t, base)
-	if len(invs) != 1 || invs[0].BillingReason != domain.BillingReasonThreshold {
-		t.Fatalf("invoices %+v, want one threshold invoice", invs)
-	}
-	got := queuedEvents(t, f.db, f.tenantID, domain.EventSubscriptionThresholdCrossed)
-	if len(got) != 1 {
-		t.Fatalf("%d subscription.threshold_crossed rows, want 1: the fire committed, so its event must be saved with it", len(got))
-	}
-	f.checkSubscriptionData(t, domain.EventSubscriptionThresholdCrossed, got[0])
-	if got[0]["invoice_id"] != invs[0].ID || got[0]["running_subtotal"] != float64(1000) ||
-		got[0]["crossed_amount"] != true || got[0]["crossed_item_id"] != "" {
-		t.Errorf("threshold facts = invoice_id %v running_subtotal %v crossed_amount %v crossed_item_id %q, want %s 1000 true \"\"",
-			got[0]["invoice_id"], got[0]["running_subtotal"], got[0]["crossed_amount"], got[0]["crossed_item_id"], invs[0].ID)
 	}
 }
 

@@ -30,10 +30,8 @@ type HeldStore interface {
 	// IngestCallResolvingHeld is the live LiteLLM ingest. It writes every
 	// event of one LiteLLM call in one transaction: a key held and then
 	// discarded is not written, a key still held is written and its held
-	// row marked released, and the pre-split replay guard applies. after, when not nil, runs on the transaction
-	// after the inserts, with what the call wrote; an error from it rolls
-	// the call back.
-	IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall, after func(tx *sql.Tx, res CallResult) error) (CallResult, error)
+	// row marked released, and the pre-split replay guard applies.
+	IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error)
 	// HoldCall holds every event of one LiteLLM call in one transaction,
 	// with the same replay guard.
 	HoldCall(ctx context.Context, tenantID string, call HeldCall) (CallResult, error)
@@ -485,22 +483,18 @@ func callKeys(groups ...[]string) []string {
 // released with no event: its tokens are already billed inside :input. Any
 // other quantity, or none, means the split mapping.
 //
-// after, when not nil, runs on the transaction after the inserts, with what
-// the call wrote (the service reads the meter's aggregation there); an error
-// from it rolls the call back.
-//
 // A deadlock (another transaction locking the call's held rows in another
 // order, such as ReleaseHeld's claim) aborts the transaction; it is run
-// once more, after included, before the error reaches the caller.
-func (s *PostgresStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall, after func(tx *sql.Tx, res CallResult) error) (CallResult, error) {
-	res, err := s.ingestCallTx(ctx, tenantID, call, after)
+// once more before the error reaches the caller.
+func (s *PostgresStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
+	res, err := s.ingestCallTx(ctx, tenantID, call)
 	if postgres.IsDeadlock(err) {
-		res, err = s.ingestCallTx(ctx, tenantID, call, after)
+		res, err = s.ingestCallTx(ctx, tenantID, call)
 	}
 	return res, err
 }
 
-func (s *PostgresStore) ingestCallTx(ctx context.Context, tenantID string, call StoreCall, after func(tx *sql.Tx, res CallResult) error) (CallResult, error) {
+func (s *PostgresStore) ingestCallTx(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
 	eventKey := func(e domain.UsageEvent) string { return e.IdempotencyKey }
 	keysOf := func(evs []domain.UsageEvent) []string {
 		out := make([]string, 0, len(evs))
@@ -614,11 +608,6 @@ func (s *PostgresStore) ingestCallTx(ctx context.Context, tenantID string, call 
 			if err := markHeldReleased(ctx, tx, h.id, ev.CustomerID, eventID); err != nil {
 				return CallResult{}, err
 			}
-		}
-	}
-	if after != nil {
-		if err := after(tx, res); err != nil {
-			return CallResult{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

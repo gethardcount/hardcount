@@ -57,16 +57,8 @@ func (a *subStoreAdapter) ApplyDuePendingItemPlansAtomic(ctx context.Context, te
 	return a.store.ApplyDuePendingItemPlansAtomic(ctx, tenantID, id, now, appliedAt)
 }
 
-func (a *subStoreAdapter) EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, id, eventType string, extra map[string]any) error {
-	return a.store.EnqueueEventTx(ctx, tx, tenantID, id, eventType, extra)
-}
-
 func (a *subStoreAdapter) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	return a.store.FireScheduledCancellationTx(ctx, tx, tenantID, id, expected, at)
-}
-
-func (a *subStoreAdapter) ListWithThresholds(ctx context.Context, livemode bool, afterID string, limit int) ([]domain.Subscription, error) {
-	return a.store.ListWithThresholds(ctx, livemode, afterID, limit)
 }
 
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader
@@ -168,18 +160,6 @@ func (a *invoiceStoreAdapter) UpdateTaxAtomic(ctx context.Context, tenantID, inv
 
 func (a *invoiceStoreAdapter) RecordTaxRetryAttempt(ctx context.Context, tenantID, invoiceID string, nextRetryAt *time.Time) error {
 	return a.store.RecordTaxRetryAttempt(ctx, tenantID, invoiceID, nextRetryAt)
-}
-
-func (a *invoiceStoreAdapter) GetLatestThresholdInvoiceForCycle(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return a.store.GetLatestThresholdInvoiceForCycle(ctx, tenantID, subscriptionID, periodStart, periodEnd)
-}
-
-func (a *invoiceStoreAdapter) GetLatestThresholdInvoiceForCycleTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return a.store.GetLatestThresholdInvoiceForCycleTx(ctx, tx, tenantID, subscriptionID, periodStart, periodEnd)
-}
-
-func (a *invoiceStoreAdapter) GetThresholdInvoiceForCycleAnyStatus(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return a.store.GetThresholdInvoiceForCycleAnyStatus(ctx, tenantID, subscriptionID, periodStart, periodEnd)
 }
 
 // TestFullBillingCycle_E2E tests the complete flow against real Postgres:

@@ -13,9 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -166,52 +164,6 @@ func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 				t.Errorf("usage billed %d cents, want %d", usageCents, tc.wantCents)
 			}
 		})
-	}
-}
-
-// usage_gte is stored exactly as sent at the edges of its limits, and a value
-// outside them is refused with nothing written (the column is NUMERIC(38,12)
-// with CHECK usage_gte > 0: before, a 13th decimal place was rounded away, and
-// 0 or a value of 10^26 or more failed in Postgres).
-func TestRequestUsageGTE_StoredExactlyInPostgres(t *testing.T) {
-	lf := newLiveFixture(t, "Request Usage GTE", 0)
-	ctx := lf.ctx
-	sub, err := lf.subStore.Get(ctx, lf.tenantID, lf.subID)
-	if err != nil {
-		t.Fatalf("get sub: %v", err)
-	}
-	itemID := sub.Items[0].ID
-	set := func(raw string) error {
-		_, err := lf.subSvc.SetBillingThresholds(ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{
-			ItemThresholds: []subscription.ItemThresholdInput{{SubscriptionItemID: itemID, UsageGTE: raw}},
-		})
-		return err
-	}
-	read := func() string {
-		got, err := lf.subStore.Get(ctx, lf.tenantID, lf.subID)
-		if err != nil {
-			t.Fatalf("get sub: %v", err)
-		}
-		if got.BillingThresholds == nil || len(got.BillingThresholds.ItemThresholds) != 1 {
-			t.Fatalf("thresholds = %+v, want one item threshold", got.BillingThresholds)
-		}
-		return got.BillingThresholds.ItemThresholds[0].UsageGTE.String()
-	}
-	for _, v := range []string{"0.000000000001", "99999999999999999999999999.999999999999", "1000.5"} {
-		if err := set(v); err != nil {
-			t.Fatalf("%s refused: %v", v, err)
-		}
-		if got := read(); got != v {
-			t.Errorf("stored %s, want %s", got, v)
-		}
-	}
-	for _, v := range []string{"0", "0.0000000000001", "1.0000000000001", "100000000000000000000000000"} {
-		if err := set(v); !errors.Is(err, errs.ErrValidation) {
-			t.Errorf("%s: err = %v, want a validation error", v, err)
-		}
-		if got := read(); got != "1000.5" {
-			t.Errorf("after refusing %s the stored threshold is %s, want 1000.5", v, got)
-		}
 	}
 }
 

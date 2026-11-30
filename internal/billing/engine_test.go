@@ -282,22 +282,6 @@ type mockSubs struct {
 	// applyCalls records each ApplyDuePendingItemPlansAtomic call's gate and
 	// appliedAt.
 	applyCalls []struct{ gate, appliedAt time.Time }
-	// events records each EnqueueEventTx call. The mock does not roll it back
-	// with a failed WithTenantTx; tests of that run on Postgres.
-	events []mockSubEvent
-}
-
-// mockSubEvent is one EnqueueEventTx call.
-type mockSubEvent struct {
-	subscriptionID string
-	eventType      string
-	extra          map[string]any
-}
-
-// EnqueueEventTx records the event the engine queues on the closer's tx.
-func (m *mockSubs) EnqueueEventTx(_ context.Context, _ *sql.Tx, _, subscriptionID, eventType string, extra map[string]any) error {
-	m.events = append(m.events, mockSubEvent{subscriptionID: subscriptionID, eventType: eventType, extra: extra})
-	return nil
 }
 
 // WithTenantTx models the closer tx: fn runs against the in-memory row, and
@@ -328,6 +312,25 @@ func (m *mockSubs) WithTenantTx(ctx context.Context, tenantID string, fn func(tx
 // mockSnapshotMatches is the mock's copy of the store's ADR-115 CAS predicate.
 func mockSnapshotMatches(s domain.Subscription, expected subscription.PeriodSnapshot) bool {
 	return s.Status == expected.Status && sameInstant(s.CurrentBillingPeriodStart, expected.Start) && sameInstant(s.NextBillingAt, expected.Next)
+}
+
+// sameInstant compares two optional instants (nil == nil; otherwise Equal).
+func sameInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// fakeNoPMNotifier records NotifyNoPaymentMethod calls, so a test can assert
+// that the no-payment-method arm notifies (and that a draft does not).
+type fakeNoPMNotifier struct {
+	got []domain.Invoice
+}
+
+func (f *fakeNoPMNotifier) NotifyNoPaymentMethod(_ context.Context, _ string, inv domain.Invoice, _ string) (domain.NotifyOutcome, error) {
+	f.got = append(f.got, inv)
+	return domain.NotifySent, nil
 }
 
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
@@ -471,14 +474,6 @@ func (m *mockSubs) ApplyDuePendingItemPlansAtomic(_ context.Context, _, id strin
 	}
 	m.subs[id] = s
 	return subscription.AppliedPlanChanges{Items: slices.Clone(s.Items), Swapped: swapped}, nil
-}
-
-func (m *mockSubs) ListWithThresholds(_ context.Context, _ bool, _ string, _ int) ([]domain.Subscription, error) {
-	// Engine unit tests focus on the natural cycle; the threshold scan path
-	// is exercised via threshold_scan_test.go (which uses its own mock that
-	// returns the configured candidate set). Returning empty here keeps
-	// existing tests compatible without exercising the threshold path.
-	return nil, nil
 }
 
 // ListCustomerMeterCoverageEnds: the unit fixtures bill one subscription, so no
@@ -894,49 +889,6 @@ func keysetPage(rows []domain.Invoice, after walk.Key, limit int) []domain.Invoi
 		}
 	}
 	return out
-}
-
-// GetLatestThresholdInvoiceForCycle mirrors the postgres semantics: the
-// newest (by billing_period_end) threshold invoice that still bills its
-// window — any status but voided; a written-off one counts (ADR-066
-// amendment 2026-10-23) — whose billing_period_start is inside
-// [periodStart, periodEnd).
-func (m *mockInvoices) GetLatestThresholdInvoiceForCycleTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return m.GetLatestThresholdInvoiceForCycle(ctx, tenantID, subscriptionID, periodStart, periodEnd)
-}
-
-func (m *mockInvoices) GetLatestThresholdInvoiceForCycle(_ context.Context, _, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return m.latestThresholdInvoice(subscriptionID, periodStart, periodEnd, false)
-}
-
-// GetThresholdInvoiceForCycleAnyStatus mirrors the fire-once probe's read:
-// the same window, every status.
-func (m *mockInvoices) GetThresholdInvoiceForCycleAnyStatus(_ context.Context, _, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	return m.latestThresholdInvoice(subscriptionID, periodStart, periodEnd, true)
-}
-
-func (m *mockInvoices) latestThresholdInvoice(subscriptionID string, periodStart, periodEnd time.Time, anyStatus bool) (domain.Invoice, error) {
-	var latest domain.Invoice
-	found := false
-	for _, inv := range m.invoices {
-		if inv.SubscriptionID != subscriptionID || inv.BillingReason != domain.BillingReasonThreshold {
-			continue
-		}
-		if !anyStatus && inv.Status == domain.InvoiceVoided {
-			continue
-		}
-		if inv.BillingPeriodStart.Before(periodStart) || !inv.BillingPeriodStart.Before(periodEnd) {
-			continue
-		}
-		if !found || inv.BillingPeriodEnd.After(latest.BillingPeriodEnd) {
-			latest = inv
-			found = true
-		}
-	}
-	if !found {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	return latest, nil
 }
 
 func (m *mockInvoices) ListAutoChargePending(_ context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
@@ -1782,14 +1734,9 @@ func TestRunCycle_OverrideLookupTransientError_Aborts(t *testing.T) {
 	}
 }
 
-// TestPreview_OverrideLookupTransientError_Aborts locks the fix for the
-// verifier-caught under-bill: previewWithWindow used to degrade a
-// previewMeter ERROR into a warning and drop that meter's lines — and
-// the threshold scan PERSISTS preview lines as a fire invoice, after
-// which the cycle close clamps every meter to the fire watermark and
-// the dropped meter's pre-fire usage is billed by nobody. The preview
-// must ABORT on infrastructure failure; the threshold eval propagates
-// the error and retries next tick.
+// TestPreview_OverrideLookupTransientError_Aborts: a preview whose price
+// read fails aborts. Degraded to a warning, the meter's lines were dropped,
+// and the estimate showed less than the invoice would bill.
 //
 // Mutation-verify: restore the warning-degradation loop in
 // previewWithWindow — this test fails (preview succeeds with the meter
@@ -1799,7 +1746,7 @@ func TestPreview_OverrideLookupTransientError_Aborts(t *testing.T) {
 	pricing.overrideErr = fmt.Errorf("connection reset by peer")
 
 	if _, err := engine.previewCycle(context.Background(), subs.subs["sub_1"]); err == nil {
-		t.Fatal("preview succeeded despite override-lookup failure; want abort (a partial preview persisted by a threshold fire under-bills permanently)")
+		t.Fatal("preview succeeded despite override-lookup failure; want abort (a preview with a meter dropped shows less than the invoice)")
 	}
 
 	pricing.overrideErr = nil

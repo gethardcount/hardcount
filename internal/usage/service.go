@@ -280,24 +280,12 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
-	// The open periods are read BEFORE the write, the meter's aggregation on
-	// the write's transaction after the insert: see open_period.go.
+	// The open periods are read BEFORE the write: see open_period.go.
 	periods, err := s.openPeriodsFor(ctx, tenantID, prepared.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
-	var class Class
-	event, err := s.store.IngestAudited(ctx, tenantID, prepared, func(tx *sql.Tx, out domain.UsageEvent) error {
-		c, err := s.classifyWritten(ctx, tx, prepared, periods, map[string]MeterBuckets{})
-		if err != nil {
-			return err
-		}
-		class = c
-		if emit == nil {
-			return nil
-		}
-		return emit(tx, out)
-	})
+	event, err := s.store.IngestAudited(ctx, tenantID, prepared, emit)
 	if err == nil {
 		// Count only rows that actually landed. An idempotency-replay errors
 		// out of store.Ingest (no new row), so it isn't counted — the metric
@@ -305,7 +293,7 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 		// count here; batch and the LiteLLM doors count their own written
 		// rows.
 		recordUsageIngested(1)
-		s.markWritten(ctx, &event, class)
+		s.markWritten(ctx, &event, classify(prepared.Timestamp, prepared.MeterID, prepared.Dimensions, periods))
 	}
 	return event, storeFailure(err)
 }
@@ -492,26 +480,14 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		return BatchResult{}, batchErrs
 	}
 
-	// The open periods are read BEFORE the write, each meter's aggregation on
-	// the write's transaction after the inserts: see open_period.go.
+	// The open periods are read BEFORE the write: see open_period.go.
 	cache := periodCacheFrom(ctx)
 	for _, ev := range prepared {
 		if _, err := s.openPeriodsFor(ctx, tenantID, ev.CustomerID, cache); err != nil {
 			return BatchResult{}, []error{err}
 		}
 	}
-	classes := make([]Class, len(prepared))
-	inserted, deduped, err := s.store.IngestBatch(ctx, tenantID, prepared, func(tx *sql.Tx, inserted []int) error {
-		meters := map[string]MeterBuckets{}
-		for _, i := range inserted {
-			c, err := s.classifyWritten(ctx, tx, prepared[i], cache.periods[prepared[i].CustomerID], meters)
-			if err != nil {
-				return err
-			}
-			classes[i] = c
-		}
-		return nil
-	})
+	inserted, deduped, err := s.store.IngestBatch(ctx, tenantID, prepared)
 	if err != nil {
 		return BatchResult{}, []error{storeFailure(err)}
 	}
@@ -525,10 +501,11 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 	// Only rows this batch inserted: a row deduplicated against an earlier
 	// write was flagged, or not, when that write happened.
 	for _, i := range inserted {
-		status := s.statusOf(classes[i])
+		ev := prepared[i]
+		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, cache.periods[ev.CustomerID]))
 		res.Results[i] = BatchEventResult{Status: BatchIngested, BillingStatus: status}
 		res.Unbilled.Add(status)
-		recordUnbilled(ctx, prepared[i], status)
+		recordUnbilled(ctx, ev, status)
 	}
 	return res, nil
 }

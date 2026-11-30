@@ -1,11 +1,13 @@
 # ADR-120: A period's invoice is built after a grace period, and late usage after it is not billed automatically
 
 **Date:** 2026-10-14
-**Status:** Accepted (amended 2026-10-19: credit expiry no longer uses the grace; amended 2026-10-22: dunning's final pause and cancel wait for the grace; amended 2026-10-22: late usage after the invoice is flagged; amended 2026-11-10: a spend-threshold invoice bills usage up to one grace before it is built; amended 2026-11-29: pausing collection is removed); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (after_close reads the meter's aggregation, built in PR-2; an event's answer says what Hardcount found when it arrived, and one unbilled counter, built in PR-6 #1390)
+**Status:** Accepted (amended 2026-10-19: credit expiry no longer uses the grace; amended 2026-10-22: dunning's final pause and cancel wait for the grace; amended 2026-10-22: late usage after the invoice is flagged; amended 2026-11-10: a spend-threshold invoice bills usage up to one grace before it is built; amended 2026-11-29: pausing collection is removed; amended 2026-11-30: billing thresholds are removed, see the [amendment](#amendment-2026-11-30-no-spend-threshold-invoice)); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (after_close reads the meter's aggregation, built in PR-2; an event's answer says what Hardcount found when it arrived, and one unbilled counter, built in PR-6 #1390)
 
 **Amended by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Until each part is built, this ADR describes the code. In the after_close rule, "every bucket of the meter is sum or count" becomes "the meter's aggregation is sum or count", and the `last_ever` case goes (PR-2, built in #1376: no meter has a `last_ever` rule any more, so the bullet on it below no longer applies). "Prices its meter" is read from each current plan at its pin of the period: the period's start, or where the subscription first joined the plan in it (PR-4, amended in #1388). Since PR-6 review round 2 the before-the-period-start case no longer asks whether a plan prices the meter (see the amendment of 2026-10-27). Built in PR-6 (#1390), with D07 folded in: the answer that writes an event carries a `billing_status` (`after_close`, `no_price`, `not_on_plan`, `outside_subscription`) when Hardcount finds a reason it is not billed, as a snapshot of what Hardcount found then, not a promise; and `hardcount_usage_after_close_total{origin}` became `hardcount_usage_unbilled_total{reason, origin}` (see the amendment of 2026-10-27 below). Two stated exceptions to "a flag is never false" stay (see "Where a present status can be wrong" in that amendment): a price write whose transaction spans a period start and commits after the ingest read, and a subscription change that commits between the read and the write. The grace and the after_close flag stay.
 
 ## Summary
+
+**Amended 2026-11-30:** billing thresholds are removed (migration 00259), so no spend-threshold invoice exists to bill part of a period. Usage stamped inside a period that arrives within the grace is on the period's invoice, with no exception. Ingest classifies an event in an open period by the period's windows only. The rest is kept as the record of what was decided.
 
 Hardcount builds a billing period's invoice once `INVOICE_GRACE_PERIOD` has
 passed after the period ends. The default is 1 hour, the range is 0 to 72
@@ -596,3 +598,28 @@ period's close.
 Pausing collection is removed, so dunning has no final pause, and no
 scheduled resume waits for a close. Dunning's final cancel still waits for
 the grace, as the amendment of 2026-10-22 decided.
+
+## Amendment 2026-11-30: no spend-threshold invoice
+
+Billing thresholds are removed (migration 00259). A period bills its usage
+once: at its close, or at an immediate cancel. These statements above are no
+longer true:
+
+- A spend-threshold invoice closes the ended period at once, and usage
+  stamped before one and arriving after it is billed on no invoice (Summary,
+  Risks).
+- The amendment of 2026-11-10: the fire's usage read one grace late, and
+  its readers of the watermark. No closer, preview or live balance reads a
+  watermark, and the dashboard's "billed through" line is gone.
+- A threshold invoice tests grant expiry at its `issued_at`. Only a period
+  close's invoice (`subscription_cycle`) does (ADR-071 §2).
+- In the amendment of 2026-10-22: the paid-threshold-invoice case of
+  "already invoiced", the unflagged event before an unpaid threshold
+  invoice's end (ingest's Unsettled class), and the held release's
+  `pending_threshold_invoice` count. Ingest reads no threshold invoices.
+- The read of the meter's aggregation on the write's transaction, by
+  ingest and by the held release. An event's class no longer depends on the
+  aggregation ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)).
+
+The grace, the after_close flag, the other unbilled statuses and the late
+usage rule stay as decided.

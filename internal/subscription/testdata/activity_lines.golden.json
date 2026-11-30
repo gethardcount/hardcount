@@ -156,25 +156,15 @@
     ]
   },
   {
-    "case": "subscription.threshold_crossed/linked",
+    "case": "subscription.threshold_crossed/with number",
     "line": {
-      "id": "subscription.threshold_crossed/linked",
+      "id": "subscription.threshold_crossed/with number",
       "kind": "subscription.spend_threshold_crossed",
       "title": "Spend threshold crossed",
       "detail": [
         [
           {
-            "text": "Invoice "
-          },
-          {
-            "link": {
-              "kind": "invoice",
-              "id": "hc_inv_1",
-              "label": "HC-000123"
-            }
-          },
-          {
-            "text": " issued early"
+            "text": "Invoice HC-000123 issued early"
           }
         ],
         [
@@ -192,36 +182,6 @@
     "text": [
       "Spend threshold crossed",
       "meta: Invoice HC-000123 issued early · $50.00",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "subscription.threshold_crossed/invoice gone",
-    "line": {
-      "id": "subscription.threshold_crossed/invoice gone",
-      "kind": "subscription.spend_threshold_crossed",
-      "title": "Spend threshold crossed",
-      "detail": [
-        [
-          {
-            "text": "Invoice HC-000099 issued early"
-          }
-        ],
-        [
-          {
-            "money": {
-              "cents": 5000,
-              "currency": "USD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend threshold crossed",
-      "meta: Invoice HC-000099 issued early · $50.00",
       "tone: neutral"
     ]
   },

@@ -288,42 +288,17 @@ func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tena
 
 // failableInvoiceAdapter wraps invoiceStoreAdapter with an injectable
 // CreateInvoiceWithLineItemsTx failure — the INSERT side of the closer tx,
-// after the period CAS has already run (the crash window ADR-066 closed and
-// ADR-115 keeps closed: the re-anchor must not survive a failed insert).
+// after the period CAS has already run (ADR-115: the re-anchor must not
+// survive a failed insert).
 type failableInvoiceAdapter struct {
 	*invoiceStoreAdapter
 	createTxErr error
-	// alreadyExists counts inserts that hit an invoice unique index (a sibling
-	// threshold fire's slot; no racing closer reaches it: it misses its CAS).
+	// alreadyExists counts inserts that hit an invoice unique index (no
+	// racing closer reaches one: it misses its CAS).
 	alreadyExists atomic.Int32
-	// createTxCalls counts every insert attempt, failed or not.
-	createTxCalls atomic.Int32
-	// afterWatermark and afterWatermarkTx run after each threshold
-	// watermark read (its own connection, or the caller's tx) returns: the
-	// seam where a competing void commits between a closer's read and its
-	// commit.
-	afterWatermark   func()
-	afterWatermarkTx func()
-}
-
-func (a *failableInvoiceAdapter) GetLatestThresholdInvoiceForCycle(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	inv, err := a.invoiceStoreAdapter.GetLatestThresholdInvoiceForCycle(ctx, tenantID, subscriptionID, periodStart, periodEnd)
-	if a.afterWatermark != nil {
-		a.afterWatermark()
-	}
-	return inv, err
-}
-
-func (a *failableInvoiceAdapter) GetLatestThresholdInvoiceForCycleTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	inv, err := a.invoiceStoreAdapter.GetLatestThresholdInvoiceForCycleTx(ctx, tx, tenantID, subscriptionID, periodStart, periodEnd)
-	if a.afterWatermarkTx != nil {
-		a.afterWatermarkTx()
-	}
-	return inv, err
 }
 
 func (a *failableInvoiceAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	a.createTxCalls.Add(1)
 	if a.createTxErr != nil {
 		return domain.Invoice{}, a.createTxErr
 	}

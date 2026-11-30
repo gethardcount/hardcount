@@ -322,11 +322,11 @@ func TestClearScheduledCancellation_CASOneWinner(t *testing.T) {
 
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
-// start, watermark) in the WHERE of the UPDATE that takes the row lock, so of
-// N closers planning from the same snapshot exactly one commits and the rest
-// write nothing. Two racing shapes: the TRUNCATION shape (the period start
-// kept and the watermark moved — only next_billing_at distinguishes the
-// winner) and the CLOSE shape (start and watermark both move). A backward
+// start, next_billing_at) in the WHERE of the UPDATE that takes the row lock,
+// so of N closers planning from the same snapshot exactly one commits and the
+// rest write nothing. Two racing shapes: the TRUNCATION shape (the period
+// start kept and next_billing_at moved — only next_billing_at distinguishes
+// the winner) and the CLOSE shape (start and next_billing_at both move). A backward
 // re-stamp from a FRESH snapshot succeeds (the guard refuses a stale
 // snapshot, not a direction), and a concurrent immediate cancel defeats every
 // closer through the status predicate.
@@ -404,13 +404,13 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		return winner
 	}
 
-	t.Run("truncation shape: start kept, watermark decides", func(t *testing.T) {
+	t.Run("truncation shape: start kept, next_billing_at decides", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_tr", "plan_cas_tr", "sub-cas-tr")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1, 1)
 		race(t, subID, func(int) time.Time { return p0 })
 	})
 
-	t.Run("close shape: start and watermark move", func(t *testing.T) {
+	t.Run("close shape: start and next_billing_at move", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_cl", "plan_cas_cl", "sub-cas-cl")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1, 1)
 		race(t, subID, func(int) time.Time { return p1 })

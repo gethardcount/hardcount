@@ -9,7 +9,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // TestEngineIssuedInvoices_CarryTheIssuedDocumentCopy (ADR-109, #964) runs
@@ -36,22 +35,6 @@ func TestEngineIssuedInvoices_CarryTheIssuedDocumentCopy(t *testing.T) {
 		}
 	}
 
-	t.Run("usage threshold", func(t *testing.T) {
-		f := newSnapshotEngineFixture(t, ctx, "Engine Snapshot Threshold")
-		f.ingestUsage(t, ctx, 100, 10)
-		if _, err := f.subSvc.SetBillingThresholds(ctx, f.tenantID, f.subID, subscription.BillingThresholdsInput{AmountGTE: 500}); err != nil {
-			t.Fatalf("set threshold: %v", err)
-		}
-		if fired, errs := f.engine.ScanThresholds(ctx, 50); len(errs) > 0 || fired != 1 {
-			t.Fatalf("threshold scan: fired=%d errs=%v, want 1 and none", fired, errs)
-		}
-		invs := f.listInvoices(t, ctx)
-		if len(invs) != 1 {
-			t.Fatalf("invoices after threshold = %d, want 1", len(invs))
-		}
-		checkCopy(t, "threshold invoice", invs[0])
-	})
-
 	t.Run("cycle close", func(t *testing.T) {
 		f := newSnapshotEngineFixture(t, ctx, "Engine Snapshot Cycle")
 		f.ingestUsage(t, ctx, 10, 10)
@@ -74,7 +57,7 @@ func TestEngineIssuedInvoices_CarryTheIssuedDocumentCopy(t *testing.T) {
 	})
 }
 
-// newSnapshotEngineFixture is the threshold fixture with a billing profile
+// newSnapshotEngineFixture is the metered fixture with a billing profile
 // and a company name in force.
 func newSnapshotEngineFixture(t *testing.T, ctx context.Context, name string) *meteredFixture {
 	t.Helper()

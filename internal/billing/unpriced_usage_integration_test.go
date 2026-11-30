@@ -85,9 +85,8 @@ func modelA(meterID string) pricing.PriceInput {
 }
 
 // seedUnpricedSub creates a customer and an active subscription on planID
-// over [f.cycleStart, f.cycleEnd). amountGTE > 0 sets a spend threshold
-// (reset_billing_cycle=false).
-func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, planID string, amountGTE int64) (custID, subID string) {
+// over [f.cycleStart, f.cycleEnd).
+func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, planID string) (custID, subID string) {
 	t.Helper()
 	cust, err := customer.NewService(customer.NewPostgresStore(f.db)).Create(ctx, f.tenantID, customer.CreateInput{
 		ExternalID: ext, DisplayName: ext, Email: ext + "@example.test",
@@ -97,10 +96,6 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 	}
 	subID = postgres.NewID("hc_sub")
 	itemID := postgres.NewID("hc_si")
-	var gte any
-	if amountGTE > 0 {
-		gte = amountGTE
-	}
 	now := time.Now().UTC()
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
 	if err != nil {
@@ -111,10 +106,9 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 		INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
-			billing_threshold_amount_gte,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $3, $4, 'active', 'anniversary', $5, $6, $6, $7, $8, $8)
-	`, subID, f.tenantID, "code-"+ext, cust.ID, f.cycleStart, f.cycleEnd, gte, now); err != nil {
+		) VALUES ($1, $2, $3, $3, $4, 'active', 'anniversary', $5, $6, $6, $7, $7)
+	`, subID, f.tenantID, "code-"+ext, cust.ID, f.cycleStart, f.cycleEnd, now); err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -165,73 +159,6 @@ func endPeriodNow(t *testing.T, ctx context.Context, f *meteredFixture, subID st
 	}
 }
 
-// TestUnpricedUsage_ThresholdThenCycle_CountedOnce: a spend-threshold
-// invoice that leaves usage unpriced logs the cycle path's warning and
-// counts the pre-fire quantity; the period close then counts only the
-// post-fire quantity. The close's full-window pass (it exists after a fire,
-// for deferred max/last buckets) reads the whole period again and must not
-// count it a second time.
-func TestUnpricedUsage_ThresholdThenCycle_CountedOnce(t *testing.T) {
-	f := newMeteredFixture(t, "Unpriced Threshold")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
-	defer cancel()
-	unpriced := unpricedGrowth(t)
-	logs := captureLogs(t)
-
-	tok := tokensMeter(t, ctx, f, "tok_thr")
-	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_unpriced_thr", Name: "Unpriced Thr", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_thr", plan.ID, 500)
-
-	// Pre-fire: 1000c of priced calls crosses the 500c cap; 70 tokens of
-	// model=b match no price; 10 tokens of model=a are priced.
-	for j := 0; j < 10; j++ {
-		ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
-	}
-	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 70, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "b"})
-	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 10, f.cycleStart.Add(21*time.Minute), map[string]any{"model": "a"})
-
-	fired, errs := f.engine.ScanThresholds(ctx, 50)
-	if len(errs) > 0 {
-		t.Fatalf("scan errors: %v", errs)
-	}
-	if fired != 1 {
-		t.Fatalf("fired = %d, want 1", fired)
-	}
-	if got := unpriced(); got != 70 {
-		t.Fatalf("after the threshold invoice: counter = %v, want 70 (the pre-fire unpriced quantity)", got)
-	}
-	if !strings.Contains(logs.String(), "threshold: usage matched no price of its plan") ||
-		!strings.Contains(logs.String(), "quantity=70") {
-		t.Errorf("threshold invoice must log the unpriced quantity like the cycle path does; logs:\n%s", logs.String())
-	}
-
-	// Post-fire: 30 more unpriced tokens, then the period ends.
-	time.Sleep(10 * time.Millisecond)
-	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 30, time.Now().UTC(), map[string]any{"model": "b"})
-	time.Sleep(10 * time.Millisecond)
-	endPeriodNow(t, ctx, f, subID)
-
-	if _, failures := f.engine.RunCycleForTenant(ctx, f.tenantID, 50); len(failures) > 0 {
-		t.Fatalf("cycle failures: %v", failures)
-	}
-	sub, err := f.subStore.Get(ctx, f.tenantID, subID)
-	if err != nil {
-		t.Fatalf("get sub: %v", err)
-	}
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodStart.Equal(f.cycleStart) {
-		t.Fatalf("the period must have closed, start is still %v", sub.CurrentBillingPeriodStart)
-	}
-	if got := unpriced(); got != 100 {
-		t.Fatalf("after the period close: counter = %v, want 100 (70 on the threshold invoice + 30 after it; 200 means the full-window pass counted the period again)", got)
-	}
-}
-
 // TestUnpricedUsage_CycleClose_CountsEachMeter: one invoice built with a
 // priced line and the unpriced usage of two meters: a model=b event, and an
 // event with no labels on a meter its plan prices only for region=eu. The
@@ -258,7 +185,7 @@ func TestUnpricedUsage_CycleClose_CountsEachMeter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cyc", plan.ID, 0)
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cyc", plan.ID)
 
 	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 10, f.cycleStart.Add(time.Minute), map[string]any{"model": "a"})
 	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 25, f.cycleStart.Add(2*time.Minute), map[string]any{"model": "b"})
@@ -309,7 +236,7 @@ func TestUnpricedUsage_ImmediateCancel_NoInvoice_Counted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cxl", plan.ID, 0)
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cxl", plan.ID)
 	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 40, f.cycleStart.Add(time.Minute), map[string]any{"model": "b"})
 
 	canceledAt := time.Now().UTC().Truncate(time.Microsecond)
@@ -339,54 +266,6 @@ func TestUnpricedUsage_ImmediateCancel_NoInvoice_Counted(t *testing.T) {
 	}
 }
 
-// TestUnpricedUsage_MaxMeter_ThresholdLeavesItToClose: an unpriced max
-// bucket under reset_billing_cycle=false belongs to the period close, whose
-// full-window pass reads the whole period (a peak cannot be split across
-// two invoices). The threshold invoice must not report it, or the close
-// reports the same peak again.
-func TestUnpricedUsage_MaxMeter_ThresholdLeavesItToClose(t *testing.T) {
-	f := newMeteredFixture(t, "Unpriced Max")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
-	defer cancel()
-	unpriced := unpricedGrowth(t)
-
-	gpu, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "gpu_max", Name: "GPU", Unit: "gpus", Aggregation: "max",
-	})
-	if err != nil {
-		t.Fatalf("create meter: %v", err)
-	}
-	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_unpriced_max", Name: "Unpriced Max", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(gpu.ID)},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_max", plan.ID, 500)
-	for j := 0; j < 10; j++ {
-		ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
-	}
-	ingestUnpricedAt(t, ctx, f, custID, gpu.ID, 50, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "b"})
-
-	fired, errs := f.engine.ScanThresholds(ctx, 50)
-	if len(errs) > 0 || fired != 1 {
-		t.Fatalf("fired = %d, errs = %v; want one fire", fired, errs)
-	}
-	if got := unpriced(); got != 0 {
-		t.Fatalf("after the threshold invoice: counter = %v, want 0 (the close reports a max bucket)", got)
-	}
-
-	time.Sleep(10 * time.Millisecond)
-	endPeriodNow(t, ctx, f, subID)
-	if _, failures := f.engine.RunCycleForTenant(ctx, f.tenantID, 50); len(failures) > 0 {
-		t.Fatalf("cycle failures: %v", failures)
-	}
-	if got := unpriced(); got != 50 {
-		t.Fatalf("after the period close: counter = %v, want 50 (the peak, once)", got)
-	}
-}
-
 // TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted runs the cancel's
 // production path (the caller's transaction): the final invoice carries the
 // priced usage and the unpriced quantity is counted, once, after the commit.
@@ -406,7 +285,7 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cxltx", plan.ID, 0)
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_unpriced_cxltx", plan.ID)
 	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 12, f.cycleStart.Add(time.Minute), map[string]any{"model": "a"})
 	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 33, f.cycleStart.Add(2*time.Minute), map[string]any{"model": "b"})
 
@@ -456,13 +335,12 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 // TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod: a price added to a
 // used plan takes part from each subscriber's next period (ADR-130 §5).
 // There is no exception for a price that only prices unpriced usage: the
-// period open at the add leaves model=b unbilled, on the threshold invoice
-// and on the close, for a sum meter and a max meter alike, and the next
-// period bills it.
+// period open at the add leaves model=b unbilled on its close, for a sum
+// meter and a max meter alike, and the next period bills it.
 func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 	for _, mode := range []string{domain.AggregationSum, domain.AggregationMax} {
 		t.Run(mode, func(t *testing.T) {
-			f := newMeteredFixture(t, "Priced After Fire "+mode)
+			f := newMeteredFixture(t, "Priced Mid-Period "+mode)
 			ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 			defer cancel()
 
@@ -472,24 +350,19 @@ func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 				t.Fatalf("set the tokens meter's aggregation: %v", err)
 			}
 			plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-				Code: "pln_paf_" + mode, Name: "Priced After Fire", Currency: "USD",
+				Code: "pln_paf_" + mode, Name: "Priced Mid-Period", Currency: "USD",
 				BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
 			})
 			if err != nil {
 				t.Fatalf("create plan: %v", err)
 			}
-			custID, subID := seedUnpricedSub(t, ctx, f, "cus_paf_"+mode, plan.ID, 500)
+			custID, subID := seedUnpricedSub(t, ctx, f, "cus_paf_"+mode, plan.ID)
 
-			// Pre-fire: 1000c of priced calls crosses the 500c cap; 70 tokens
-			// of model=b match no price.
+			// 1000c of priced calls; 70 tokens of model=b match no price.
 			for j := 0; j < 10; j++ {
 				ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
 			}
 			ingestUnpricedAt(t, ctx, f, custID, tok.ID, 70, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "b"})
-			fired, scanErrs := f.engine.ScanThresholds(ctx, 50)
-			if len(scanErrs) > 0 || fired != 1 {
-				t.Fatalf("fired = %d, errs %v; want 1", fired, scanErrs)
-			}
 
 			pw, err := f.pricingSvc.AddPrice(ctx, f.tenantID, plan.ID, pricing.PriceInput{
 				MeterID: tok.ID, DimensionMatch: map[string]string{"model": "b"}, PriceShape: perUnitShape("2"),
@@ -510,14 +383,12 @@ func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 			}
 
 			var billedB int64
-			var cycles int
+			var cycles []domain.Invoice
 			for _, inv := range f.listInvoices(t, ctx) {
 				if inv.SubscriptionID != subID {
 					continue
 				}
-				if inv.BillingReason != domain.BillingReasonThreshold {
-					cycles++
-				}
+				cycles = append(cycles, inv)
 				lines, err := f.invStore.ListLineItems(ctx, f.tenantID, inv.ID)
 				if err != nil {
 					t.Fatalf("lines: %v", err)
@@ -528,11 +399,9 @@ func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 					}
 				}
 			}
-			// The close has nothing left to bill (the calls were on the
-			// threshold invoice and model b has no price this period), so it
-			// issues no invoice; it still closes the period.
-			if cycles != 0 {
-				t.Fatalf("cycle invoices = %d, want 0", cycles)
+			// The close bills the calls; model b has no price this period.
+			if len(cycles) != 1 || cycles[0].SubtotalCents != 1000 {
+				t.Fatalf("cycle invoices = %+v, want one of 1000c (the calls only)", cycles)
 			}
 			if sub, err := f.subStore.Get(ctx, f.tenantID, subID); err != nil || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodStart.Equal(f.cycleStart) {
 				t.Fatalf("the period must have closed: %+v, %v", sub.CurrentBillingPeriodStart, err)

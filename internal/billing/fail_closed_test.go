@@ -121,22 +121,6 @@ func TestRunCycle_MeterReadBlipFailsTheClose(t *testing.T) {
 	}
 }
 
-// A threshold fire's lines come from the rater. A meter whose price could
-// not be read used to be skipped with a warning, so the fire invoice
-// under-billed while the cycle close failed loudly on the same read. Now the
-// evaluation fails like the close does.
-func TestEvaluateThresholds_PriceReadFails(t *testing.T) {
-	thresholds := &domain.BillingThresholds{AmountGTE: 100}
-	engine, _, _ := setupMeteredEngine(thresholds, 1500)
-	mp := engine.pricing.(*mockPricing)
-	mp.pricesErr = errors.New("db down")
-	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
-	periodStart := *sub.CurrentBillingPeriodStart
-	if _, err := engine.evaluateThresholds(context.Background(), sub, periodStart, periodStart.AddDate(0, 0, 5), periodStart.AddDate(0, 0, 5)); err == nil {
-		t.Fatal("evaluateThresholds with a failed price read must fail, not drop the line")
-	}
-}
-
 // The tax-calculation row is required when there is a provider calculation to
 // commit (the expiry guard reads it); a manual/none result has no calculation
 // id and nothing reads its row, so a failed write stays a warning there.
@@ -168,19 +152,6 @@ func TestCheckTaxCalculationUsable_ResolveErrorFails(t *testing.T) {
 	}
 	if err := e.CheckTaxCalculationUsable(context.Background(), "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
 		t.Fatalf("err = %v, want the resolve error", err)
-	}
-}
-
-// Ingest accepts negative corrections, so a meter's running total can be
-// negative mid-period. That must not abort the threshold evaluation (which
-// would stop every threshold on the subscription from firing): it counts as 0.
-func TestEvaluateThresholds_NegativeRunningUsageCountsAsZero(t *testing.T) {
-	thresholds := &domain.BillingThresholds{AmountGTE: 100}
-	engine, _, _ := setupMeteredEngine(thresholds, -500)
-	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
-	periodStart := *sub.CurrentBillingPeriodStart
-	if _, err := engine.evaluateThresholds(context.Background(), sub, periodStart, periodStart.AddDate(0, 0, 5), periodStart.AddDate(0, 0, 5)); err != nil {
-		t.Fatalf("a net-negative running total must not fail the evaluation: %v", err)
 	}
 }
 

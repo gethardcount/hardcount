@@ -54,22 +54,6 @@ func noteQuantities(t *testing.T, e domain.AuditEntry) map[string]string {
 	return out
 }
 
-// noteFrom returns the start of the window one meter's usage below zero was
-// priced over, from one row's metadata.
-func noteFrom(t *testing.T, e domain.AuditEntry, meterKey string) string {
-	t.Helper()
-	ms, _ := e.Metadata["meters"].([]any)
-	for _, m := range ms {
-		mm, _ := m.(map[string]any)
-		if mm["event_name"] == meterKey {
-			from, _ := mm["from"].(string)
-			return from
-		}
-	}
-	t.Fatalf("row has no entry for %s: %v", meterKey, e.Metadata["meters"])
-	return ""
-}
-
 // seatsMeter creates a sum meter; its plans price it at 5c a seat.
 func seatsMeter(t *testing.T, ctx context.Context, f *meteredFixture, key string) domain.Meter {
 	t.Helper()
@@ -113,7 +97,7 @@ func TestNetNegativeUsage_CycleClose_BillsZeroAndRecordsIt(t *testing.T) {
 	f.engine.SetAuditLogger(logger)
 
 	tokens, seats, planID := netNegativePlan(t, ctx, f, "cyc")
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_neg_cyc", planID, 0)
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_neg_cyc", planID)
 	ingestUnpricedAt(t, ctx, f, custID, f.meterID, 300, f.cycleStart.Add(time.Minute), nil)
 	ingestUnpricedAt(t, ctx, f, custID, tokens.ID, 20, f.cycleStart.Add(2*time.Minute), map[string]any{"model": "a"})
 	ingestUnpricedAt(t, ctx, f, custID, tokens.ID, -70, f.cycleStart.Add(3*time.Minute), map[string]any{"model": "a"})
@@ -174,7 +158,7 @@ func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) 
 	f.engine.SetAuditLogger(logger)
 
 	tokens, seats, planID := netNegativePlan(t, ctx, f, "cxl")
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_neg_cxl", planID, 0)
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_neg_cxl", planID)
 	ingestUnpricedAt(t, ctx, f, custID, f.meterID, 40, f.cycleStart.Add(time.Minute), nil)
 	ingestUnpricedAt(t, ctx, f, custID, tokens.ID, -25, f.cycleStart.Add(2*time.Minute), map[string]any{"model": "a"})
 	ingestUnpricedAt(t, ctx, f, custID, seats.ID, -2, f.cycleStart.Add(3*time.Minute), nil)
@@ -225,62 +209,5 @@ func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) 
 	}
 	if notes[0].Metadata["invoice_id"] != inv.ID || notes[0].Metadata["billing_reason"] != string(domain.BillingReasonSubscriptionCancel) {
 		t.Errorf("row metadata = %v, want invoice_id %s and billing_reason subscription_cancel", notes[0].Metadata, inv.ID)
-	}
-}
-
-// TestNetNegativeUsage_ThresholdFire_RecordedOnce: a spend-threshold invoice
-// already left a bucket below zero off (preview rule), but said so nowhere.
-// The fire now records it on its own transaction, and the period close, which
-// bills only after the fire, does not record it again.
-func TestNetNegativeUsage_ThresholdFire_RecordedOnce(t *testing.T) {
-	f := newMeteredFixture(t, "Net Negative Threshold")
-	// A secret key's caller: the usage sent below includes corrections.
-	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
-		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
-	defer cancel()
-	logger := audit.NewLogger(f.db)
-	f.engine.SetAuditLogger(logger)
-
-	tokens, _, planID := netNegativePlan(t, ctx, f, "thr")
-	custID, subID := seedUnpricedSub(t, ctx, f, "cus_neg_thr", planID, 500)
-	for j := 0; j < 10; j++ {
-		ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
-	}
-	ingestUnpricedAt(t, ctx, f, custID, tokens.ID, 10, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "a"})
-	ingestUnpricedAt(t, ctx, f, custID, tokens.ID, -40, f.cycleStart.Add(21*time.Minute), map[string]any{"model": "a"})
-
-	fired, errs := f.engine.ScanThresholds(ctx, 50)
-	if len(errs) > 0 || fired != 1 {
-		t.Fatalf("fired = %d, errs = %v; want one fire", fired, errs)
-	}
-	invs, _, err := f.invStore.List(ctx, invoice.ListFilter{TenantID: f.tenantID, SubscriptionID: subID})
-	if err != nil || len(invs) != 1 {
-		t.Fatalf("invoices = %d (err %v), want the threshold invoice", len(invs), err)
-	}
-	fire := invs[0]
-	if fire.SubtotalCents != 1000 {
-		t.Errorf("threshold invoice subtotal = %d, want 1000 (calls only)", fire.SubtotalCents)
-	}
-	notes := netNegativeNotes(t, ctx, logger, f.tenantID, subID)
-	if len(notes) != 1 {
-		t.Fatalf("after the fire: rows = %d, want 1", len(notes))
-	}
-	if got := noteQuantities(t, notes[0]); got["tok_thr"] != "-30" {
-		t.Errorf("meters = %v, want tok_thr: -30", got)
-	}
-	if notes[0].Metadata["invoice_id"] != fire.ID || notes[0].Metadata["billing_reason"] != string(domain.BillingReasonThreshold) {
-		t.Errorf("row metadata = %v, want invoice_id %s and billing_reason threshold", notes[0].Metadata, fire.ID)
-	}
-	if from, want := noteFrom(t, notes[0], "tok_thr"), f.cycleStart.UTC().Format(time.RFC3339Nano); from != want {
-		t.Errorf("tok_thr from = %q, want the period start %s (the fire priced the period so far)", from, want)
-	}
-
-	time.Sleep(10 * time.Millisecond)
-	endPeriodNow(t, ctx, f, subID)
-	if _, failures := f.engine.RunCycleForTenant(ctx, f.tenantID, 50); len(failures) > 0 {
-		t.Fatalf("cycle failures: %v", failures)
-	}
-	if n := len(netNegativeNotes(t, ctx, logger, f.tenantID, subID)); n != 1 {
-		t.Fatalf("after the close: rows = %d, want 1 (the close bills only after the fire)", n)
 	}
 }

@@ -669,10 +669,6 @@ way as the counts above:
 - `outside_open_period`: before the day the subscription started, after it
   ended, or in a period whose invoice is already built. For a customer created after the calls, this is the usual case.
   Bill it with a one-off invoice if it should be charged.
-- `pending_threshold_invoice`: inside the current period, but before the
-  end of a spend-threshold invoice of that period that is not paid yet.
-  The period's invoice includes it only if that invoice is voided first.
-  Once that invoice is paid, such an event counts as `outside_open_period`.
 
 The invoice is the final answer. Events whose meter still does not exist
 stay held, counted in `still_held`.

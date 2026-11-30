@@ -140,10 +140,10 @@ func oneEventOfTheRow(t *testing.T, db *postgres.DB, store *invoice.PostgresStor
 }
 
 // TestCreateWithLineItemsTx_FinalizedInvoiceQueuesItsEventInTheSameTx: an
-// invoice born finalized (cycle close, first invoice, threshold, cancel,
-// plan swap, proration) queues invoice.finalized on the transaction that
-// inserts it. Rolling that transaction back removes the event with the
-// invoice, and a draft queues nothing until it is finalized.
+// invoice born finalized (cycle close, first invoice, cancel, plan swap,
+// proration) queues invoice.finalized on the transaction that inserts it.
+// Rolling that transaction back removes the event with the invoice, and a
+// draft queues nothing until it is finalized.
 func TestCreateWithLineItemsTx_FinalizedInvoiceQueuesItsEventInTheSameTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

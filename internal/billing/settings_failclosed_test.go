@@ -234,47 +234,6 @@ func TestRunCycle_UnloadableTimezoneFailsClosed(t *testing.T) {
 	}
 }
 
-// thresholdFixture crosses a $500 spend threshold mid-period: 1000 calls at
-// $1 plus the $49 base.
-func thresholdFixture(t *testing.T, settings SettingsReader, taxCalcs *recordingTaxCalcs) (*Engine, *mockInvoices) {
-	t.Helper()
-	engine, _, invoices := setupMeteredEngine(&domain.BillingThresholds{AmountGTE: 50000}, 1000)
-	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
-	engine.settings = settings
-	if taxCalcs != nil {
-		engine.SetTaxCalculationStore(taxCalcs)
-	}
-	return engine, invoices
-}
-
-func TestScanThresholds_EverySettingsReadFailsClosed(t *testing.T) {
-	failEachSettingsRead(t, func(s *flakySettings, taxCalcs *recordingTaxCalcs) (int, error) {
-		engine, invoices := thresholdFixture(t, s, taxCalcs)
-		_, errs := engine.ScanThresholds(postgres.WithLivemode(context.Background(), true), 50)
-		if len(errs) > 0 {
-			return len(invoices.invoices), errs[0]
-		}
-		return len(invoices.invoices), nil
-	})
-}
-
-func TestScanThresholds_HonorsDueOnReceipt(t *testing.T) {
-	ts := defaultTermsSettings()
-	ts.NetPaymentTerms = 0
-	engine, invoices := thresholdFixture(t, &flakySettings{ts: ts}, nil)
-
-	if fired, errs := engine.ScanThresholds(postgres.WithLivemode(context.Background(), true), 50); fired != 1 || len(errs) > 0 {
-		t.Fatalf("ScanThresholds: fired=%d errs=%v, want one fire", fired, errs)
-	}
-	inv := invoices.invoices[0]
-	if inv.NetPaymentTermDays != 0 {
-		t.Errorf("NetPaymentTermDays: got %d, want 0 (Due on receipt; was coerced to 30)", inv.NetPaymentTermDays)
-	}
-	if inv.DueAt == nil || inv.IssuedAt == nil || !inv.DueAt.Equal(*inv.IssuedAt) {
-		t.Errorf("DueAt = %v, want IssuedAt %v", inv.DueAt, inv.IssuedAt)
-	}
-}
-
 // A period with nothing to bill closes with no invoice, and its advance is
 // computed in the tenant zone, so a failed settings read must not advance the
 // period in UTC. The clean run proves the fixture reaches that advance.

@@ -792,8 +792,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// invoice that funds a grant ("credits buy credits": revenue booked on
 	// zero cash).
 	//
-	// The same read takes billing_reason and issued_at: a period or threshold
-	// invoice tests grant expiry at its issued_at (see liveAt below).
+	// The same read takes billing_reason and issued_at: a period's invoice
+	// tests grant expiry at its issued_at (see liveAt below).
 	var (
 		invStatus       string
 		invAmountDue    int64
@@ -886,9 +886,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		now = clock.Now(ctx)
 	}
 	// liveAt is the instant a grant must not yet have expired at to pay this
-	// invoice (ADR-071 §2). A period or threshold invoice uses its issued_at
-	// (a period's end; a threshold fire's instant, one invoice grace after the
-	// end of the window it bills), however late it is collected: a close
+	// invoice (ADR-071 §2). A period's invoice uses its issued_at (the
+	// period's end), however late it is collected: a close
 	// that failed and waited on the retry ladder, a draft finalized after its
 	// tax was computed, a crash before the inline collection. The expiry sweep
 	// holds such a grant until then (domain.CreditDrawOwedSQL). Only the

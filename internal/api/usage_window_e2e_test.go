@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/doctor"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -16,11 +15,11 @@ import (
 // One usage window for every closer (ADR-012 amendment 2026-10-22). Usage is
 // aggregated per customer and meter, with no subscription key, and a
 // subscription's period starts at midnight of the day it started. So the
-// window a subscription bills for a meter starts at the latest of its period
-// start, its threshold watermark, and the instant another subscription of the
-// customer stopped covering that meter that day. The tests below fail when
-// one of those terms is missing from a closer: the cycle close, the immediate
-// cancel, the threshold fire, or the preview.
+// window a subscription bills for a meter starts at the later of its period
+// start and the instant another subscription of the customer stopped
+// covering that meter that day. The tests below fail when one of those terms
+// is missing from a closer: the cycle close, the immediate cancel, or the
+// preview.
 //
 // Day D is 2026-04-10 (the tenant zone is UTC). The meter prices 1c per call.
 
@@ -94,18 +93,6 @@ func wantUsageStarts(t *testing.T, what string, inv lagInvoice, want time.Time) 
 // a live key).
 func uwCtx(at time.Time) context.Context {
 	return postgres.WithLivemode(clock.WithEffectiveNow(context.Background(), at), true)
-}
-
-// scanThresholds runs the spend-threshold scan at `at` and returns how many
-// invoices it fired.
-func (r *lagRig) scanThresholds(at time.Time) int {
-	r.t.Helper()
-	r.clk.Set(at)
-	n, errs := r.srv.BillingEngine.ScanThresholds(uwCtx(at), 50)
-	if len(errs) != 0 {
-		r.t.Fatalf("threshold scan at %v: %v", at, errs)
-	}
-	return n
 }
 
 // previewUsage is the usage total of the subscription's preview at `at`.
@@ -204,24 +191,22 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 	wantUsageBilledOnce(t)
 }
 
-// TestUsageWindow_ThresholdFireAfterSameDayCancel_BillsUsageFromCoverageEndOnce:
+// TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndOnce:
 // A (in arrears) runs from 08:00 on day D and is canceled at 10:00; its final
 // invoice bills the 40 calls of 09:00. B starts on the same meter at 11:00,
-// so its period starts at midnight. A spend threshold fires at 21:00: it
-// bills B's usage from 10:00, where A's ended, and says so on its line; the
-// preview before it agrees. The close bills what came after the fire. B's
-// plan is priced at B's start (ADR-130 §4 step 3, amended 2026-10-26), so a
-// price edit at 18:30 applies from the next period on both invoices: the
-// fire's watermark does not move the plan's pin.
+// so its period starts at midnight. B's preview bills its usage from 10:00,
+// where A's ended, and so does its close. B's plan is priced at B's start
+// (ADR-130 §4 step 3, amended 2026-10-26), so a price edit at 18:30 applies
+// from the next period.
 //
-// Mutation: build the fire's or the preview's windows without the coverage
-// ends, and it bills 47c; pin the plan at the fire, and the fire bills 14c.
-func TestUsageWindow_ThresholdFireAfterSameDayCancel_BillsUsageFromCoverageEndOnce(t *testing.T) {
+// Mutation: build the preview's windows without the coverage ends, and it
+// bills 47c; pin the plan at the edit, and the close bills 20c.
+func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndOnce(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0)
 	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 40)
 	r.cancelNow(dayAt(10, 0))
-	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
+	r.newSub("sub-b", r.planB, dayAt(11, 0))
 	plan := r.must(http.MethodGet, "/v1/plans/"+r.planB, dayAt(18, 30), nil, http.StatusOK)
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	edit := r.must(http.MethodPatch, "/v1/plans/"+r.planB+"/prices/"+priceID, dayAt(18, 30), map[string]any{
@@ -238,68 +223,17 @@ func TestUsageWindow_ThresholdFireAfterSameDayCancel_BillsUsageFromCoverageEndOn
 	if got := r.previewUsage(dayAt(19, 30)); got != 7 {
 		t.Errorf("B's preview usage = %dc, want 7c: the 40c before A's cancel is on A's final invoice", got)
 	}
-	r.must(http.MethodPut, "/v1/subscriptions/"+subB+"/billing-thresholds", dayAt(20, 0),
-		map[string]any{"amount_gte": 5}, http.StatusOK)
-	if n := r.scanThresholds(dayAt(21, 0)); n != 1 {
-		t.Fatalf("threshold scan fired %d invoices, want 1", n)
-	}
 	r.ingest(uwDay.AddDate(0, 0, 1).Add(9*time.Hour), 3)
 
-	invs := r.invoices()
-	var fire []lagInvoice
-	for _, i := range invs {
-		if i.reason == string(domain.BillingReasonThreshold) {
-			fire = append(fire, i)
-		}
-	}
-	if len(fire) != 1 {
-		r.logInvoices(invs)
-		t.Fatalf("%d threshold invoices, want 1", len(fire))
-	}
-	if got := fire[0].sum("usage"); got != 7 {
-		t.Errorf("threshold invoice usage = %dc, want 7c (7 calls after A's cancel, at the price of B's start)", got)
-	}
-	wantUsageStarts(t, "threshold invoice", fire[0], dayAt(10, 0))
-
 	cyc := r.closePeriod(uwDay)
-	if got := cyc.sum("usage"); got != 3 {
-		t.Errorf("cycle close usage = %dc, want 3c: only the usage after the fire", got)
+	if got := cyc.sum("usage"); got != 10 {
+		t.Errorf("cycle close usage = %dc, want 10c (10 calls after A's cancel, at the price of B's start)", got)
 	}
+	wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(10, 0))
 	if got := usageOf(r.invoicesOf(subA)) + usageOf(r.invoices()); got != 50 {
 		t.Errorf("usage over the customer's live invoices = %dc, want the 50c sent", got)
 	}
 	wantUsageBilledOnce(t)
-}
-
-// TestUsageWindow_ItemThresholdAfterSameDayCancel_CountsUsageFromCoverageEnd:
-// A is canceled at 10:00 on day D, after 40 calls at 09:00, and B starts on
-// the same meter at 11:00. B's item threshold counts the item's usage from
-// 10:00, the window B's invoice bills, not the calls A's final invoice
-// billed.
-//
-// Mutation: count the item's usage from the period start, and the threshold
-// of 45 calls fires on 47.
-func TestUsageWindow_ItemThresholdAfterSameDayCancel_CountsUsageFromCoverageEnd(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
-	r.newSub("sub-a", r.planA, dayAt(8, 0))
-	r.ingest(dayAt(9, 0), 40)
-	r.cancelNow(dayAt(10, 0))
-	r.newSub("sub-b", r.planB, dayAt(11, 0))
-	r.ingest(dayAt(19, 0), 7)
-	item := r.sub().Items[0].ID
-	setItemThreshold := func(at time.Time, gte string) {
-		r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", at, map[string]any{
-			"item_thresholds": []map[string]any{{"subscription_item_id": item, "usage_gte": gte}},
-		}, http.StatusOK)
-	}
-	setItemThreshold(dayAt(20, 0), "45")
-	if n := r.scanThresholds(dayAt(21, 0)); n != 0 {
-		t.Errorf("an item threshold of 45 calls fired with 7 calls after A's cancel (it counted A's 40 calls)")
-	}
-	setItemThreshold(dayAt(21, 30), "7")
-	if n := r.scanThresholds(dayAt(22, 0)); n != 1 {
-		t.Errorf("an item threshold of 7 calls fired %d invoices with 7 calls after A's cancel, want 1", n)
-	}
 }
 
 // TestUsageWindow_NoPredecessor_StartDayUsageBilled is a control: with no

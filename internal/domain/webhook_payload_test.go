@@ -78,12 +78,8 @@ func goldenSubscription() Subscription {
 		CurrentBillingPeriodEnd:     at(31 * 24 * time.Hour),
 		CurrentBillingPeriodDisplay: "read-time only",
 		NextBillingAt:               at(31 * 24 * time.Hour),
-		BillingThresholds: &BillingThresholds{
-			AmountGTE:      50000,
-			ItemThresholds: []SubscriptionItemThreshold{},
-		},
-		CreatedAt: goldenAt.Add(-30 * 24 * time.Hour),
-		UpdatedAt: goldenAt,
+		CreatedAt:                   goldenAt.Add(-30 * 24 * time.Hour),
+		UpdatedAt:                   goldenAt,
 		Items: []SubscriptionItem{{
 			ID:                     "hc_si_golden",
 			TenantID:               "hc_ten_golden",
@@ -202,10 +198,6 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	case EventSubscriptionPendingChangeApplied:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{
 			"item_id": "hc_si_golden", "old_plan_id": "hc_pln_basic", "applied_at": goldenAt,
-		})
-	case EventSubscriptionThresholdCrossed:
-		return SubscriptionWebhookData(goldenSubscription(), map[string]any{
-			"invoice_id": "hc_inv_golden", "running_subtotal": int64(50100), "crossed_amount": true, "crossed_item_id": "",
 		})
 	case EventCustomerEmailBounced, EventCustomerEmailComplained:
 		return CustomerWebhookData(goldenCustomer(), map[string]any{"reason": "mailbox does not exist"})

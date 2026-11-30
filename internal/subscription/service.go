@@ -1252,8 +1252,8 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 // billed, and kept.
 //
 // The final invoice is priced before the cancel's transaction (ADR-139).
-// When the subscription changes in between twice in a row (its period, a
-// threshold invoice, its items), the cancel writes nothing and returns
+// When the subscription changes in between twice in a row (its period or its
+// items), the cancel writes nothing and returns
 // ErrPeriodMoved; the handler answers 409 concurrent_change. An ended
 // period that an attempt closed first stays billed.
 func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
@@ -1273,8 +1273,8 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 
 // cancelAttempts is how many times a cancel plans its bill. The bill is
 // priced before the cancel's transaction (ADR-139), and something it read can
-// change before that transaction locks the row: a period close or a threshold
-// invoice. The cancel then wrote nothing, so it plans again
+// change before that transaction locks the row: a period close. The cancel
+// then wrote nothing, so it plans again
 // from the new row. A second change answers ErrPeriodMoved: a subscription
 // two writers keep changing is not this call's to win by looping.
 const cancelAttempts = 2
@@ -1601,112 +1601,4 @@ func (s *Service) ClearScheduledCancel(ctx context.Context, tenantID, id string)
 		return domain.Subscription{}, false, err
 	}
 	return sub, true, nil
-}
-
-// ItemThresholdInput is one configured per-item usage cap on a subscription.
-// UsageGTE arrives as a JSON string from the wire so meter quantities that
-// can be fractional (cached-token ratios, GPU-hours) round-trip without
-// float drift. The service parses it into shopspring/decimal before handing
-// off to the store.
-type ItemThresholdInput struct {
-	SubscriptionItemID string `json:"subscription_item_id"`
-	UsageGTE           string `json:"usage_gte"`
-}
-
-// BillingThresholdsInput is the PATCH body shape for /v1/subscriptions/{id}
-// when setting thresholds. AmountGTE is integer cents; ItemThresholds is the
-// always-array of per-item caps. Either AmountGTE or ItemThresholds (or both)
-// must be set — a body with neither is rejected as no-op.
-//
-// A threshold fire always keeps the billing period (Stripe's default,
-// reset_billing_cycle_anchor=false). reset_billing_cycle was removed on
-// 2026-10-23: the handler decodes strictly, so a body that still sends it,
-// true or false, is refused with a 422 naming the field.
-type BillingThresholdsInput struct {
-	AmountGTE      int64                `json:"amount_gte,omitempty"`
-	ItemThresholds []ItemThresholdInput `json:"item_thresholds,omitempty"`
-}
-
-// SetBillingThresholds writes (amount_gte, item_thresholds) onto
-// a subscription. Validates: at least one of amount_gte or item_thresholds is
-// supplied (a body with neither is a no-op masquerade); amount_gte > 0 if
-// supplied; usage_gte is a decimal string above 0 inside
-// domain.QuantityLimits; every
-// subscription_item_id in item_thresholds belongs to this subscription;
-// duplicate item ids are rejected so the underlying PK doesn't surface as a
-// mid-tx integrity error. Multi-currency rejection happens upstream at the
-// handler (the only layer with a PlanReader).
-//
-// Replaces the full set on every call: per-item rows for any item not in the
-// new slice are deleted by the store. Idempotent — calling with the same
-// input replaces the row's columns and aux rows with the same values.
-func (s *Service) SetBillingThresholds(ctx context.Context, tenantID, id string, input BillingThresholdsInput) (domain.Subscription, error) {
-	if input.AmountGTE == 0 && len(input.ItemThresholds) == 0 {
-		return domain.Subscription{}, errs.Invalid("billing_thresholds",
-			"at least one of amount_gte or item_thresholds must be set; to clear use DELETE")
-	}
-	if input.AmountGTE < 0 {
-		return domain.Subscription{}, errs.Invalid("amount_gte", "must be > 0")
-	}
-
-	sub, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if sub.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, errs.InvalidState(
-			fmt.Sprintf("Spend thresholds can't be set on a %s subscription.", sub.Status))
-	}
-
-	itemIDs := make(map[string]struct{}, len(sub.Items))
-	for _, it := range sub.Items {
-		itemIDs[it.ID] = struct{}{}
-	}
-
-	parsed := make([]domain.SubscriptionItemThreshold, 0, len(input.ItemThresholds))
-	seen := make(map[string]struct{}, len(input.ItemThresholds))
-	for i, t := range input.ItemThresholds {
-		if t.SubscriptionItemID == "" {
-			return domain.Subscription{}, errs.Required(fmt.Sprintf("item_thresholds[%d].subscription_item_id", i))
-		}
-		if _, dup := seen[t.SubscriptionItemID]; dup {
-			return domain.Subscription{}, errs.Invalid("item_thresholds",
-				fmt.Sprintf("duplicate subscription_item_id %q", t.SubscriptionItemID))
-		}
-		seen[t.SubscriptionItemID] = struct{}{}
-		if _, ok := itemIDs[t.SubscriptionItemID]; !ok {
-			return domain.Subscription{}, errs.Invalid(
-				fmt.Sprintf("item_thresholds[%d].subscription_item_id", i),
-				fmt.Sprintf("item %q does not belong to this subscription", t.SubscriptionItemID))
-		}
-		// The column is NUMERIC(38,12) with CHECK usage_gte > 0: a 13th
-		// decimal place was rounded away, and 0 or 10^26 failed the write.
-		field := fmt.Sprintf("item_thresholds[%d].usage_gte", i)
-		usage, err := domain.ParseDecimalString(field, t.UsageGTE)
-		if err != nil {
-			return domain.Subscription{}, err
-		}
-		if usage, err = domain.CheckDecimal(field, usage, domain.QuantityLimits); err != nil {
-			return domain.Subscription{}, err
-		}
-		if !usage.IsPositive() {
-			return domain.Subscription{}, errs.Invalid(field, field+" must be greater than 0")
-		}
-		parsed = append(parsed, domain.SubscriptionItemThreshold{
-			SubscriptionItemID: t.SubscriptionItemID,
-			UsageGTE:           usage,
-		})
-	}
-
-	return s.store.SetBillingThresholds(ctx, tenantID, id, domain.BillingThresholds{
-		AmountGTE:      input.AmountGTE,
-		ItemThresholds: parsed,
-	})
-}
-
-// ClearBillingThresholds removes any threshold configuration on a
-// subscription. Idempotent — clearing on a sub that has no threshold returns
-// the unchanged subscription.
-func (s *Service) ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	return s.store.ClearBillingThresholds(ctx, tenantID, id)
 }

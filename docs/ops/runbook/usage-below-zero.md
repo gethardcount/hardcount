@@ -10,7 +10,7 @@ for the period is below zero. Back to the [runbook index](index.md).
   zero**, with each meter and its amount, for example `api_calls -50`.
 - Or the server logs a WARN `cycle: usage below zero after corrections —
   billed as 0` with `meter`, `quantity` and `subscription_id`. The prefix is
-  `cycle`, `cancel` or `threshold`.
+  `cycle` or `cancel`.
 - The invoice preview and the customer usage view warn that the meter's
   usage is below zero and counted as 0.
 - Or [the late-usage steps](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice)
@@ -27,8 +27,7 @@ period and builds the rest of the invoice: base fees and every other meter.
 It does not carry the negative amount into a later period.
 
 - Hardcount writes one activity row for each invoice built this way: the
-  invoice at the period's end, a cancel's final invoice, or a
-  [spend-threshold invoice](../../concepts/invoices.md#spend-thresholds-an-invoice-made-early).
+  invoice at the period's end, or a cancel's final invoice.
   A period end with nothing else to bill makes no invoice and still writes
   the row.
 - The rule applies to each price on its own. A meter with several prices,
@@ -56,9 +55,8 @@ It does not carry the negative amount into a later period.
    have `event_name`.
 
 2. **List the meter's events in its window.** Use the meter's `from` and
-   `to`, not the period. They differ when a spend-threshold invoice already
-   billed the start of the period, or when the meter was on the
-   subscription for only part of it:
+   `to`, not the period. They differ when the meter was on the subscription
+   for only part of it:
 
    ```bash
    CUSTOMER=<customer id>; METER=<meter_id>; FROM=<from>; TO=<to>

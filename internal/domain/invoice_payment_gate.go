@@ -199,8 +199,5 @@ func RecoveryWarnsOnOfflinePayment(inv Invoice) *PaymentBlock {
 			Message: "This invoice's tax was reversed with the tax provider when it was written off. Recording this payment does not re-report it, so the tax collected here will not appear in your provider's records — correct it with your provider.",
 		}
 	}
-	// No threshold case. A written-off threshold invoice keeps its window
-	// billed (ADR-066 amendment 2026-10-23). No later invoice bills that
-	// usage again, so a payment on it settles the window once.
 	return nil
 }

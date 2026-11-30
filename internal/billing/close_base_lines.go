@@ -25,11 +25,8 @@ type closeBaseLine struct {
 //
 // segsByItem is windowSegments over the period; plans must already hold
 // every plan a segment references. terminalCycleClose skips the upcoming
-// in_advance base when a scheduled cancel fires at this boundary;
-// thresholdBilled skips the in_arrears base when this cycle's threshold
-// invoice carries one (thresholdWatermark.billedBase): only a fire made before
-// fires stopped billing the base.
-func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegment, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose, thresholdBilled bool) ([]closeBaseLine, error) {
+// in_advance base when a scheduled cancel fires at this boundary.
+func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegment, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose bool) ([]closeBaseLine, error) {
 	var out []closeBaseLine
 
 	emitSeg := func(seg baseSegment, plan domain.Plan) error {
@@ -121,14 +118,7 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 			continue
 		}
 
-		// in_arrears: emit per-segment lines, prorated as with no fire — a
-		// threshold fire bills usage only. The one exception is a fire made
-		// before that change: it billed the FULL in_arrears base for every
-		// item on the sub at fire time, so re-emitting any segment here would
-		// double-bill it.
-		if thresholdBilled {
-			continue
-		}
+		// in_arrears: emit per-segment lines.
 		segments := segsByItem[it.ID]
 		for _, seg := range segments {
 			segPlan, ok := plans[seg.planID]
@@ -156,13 +146,7 @@ func closeBaseFeeLines(sub domain.Subscription, segsByItem map[string][]baseSegm
 	// sub.Items now). Bill the pre-remove segments at their own rates.
 	// in_arrears only — an in_advance item removed mid-period already
 	// paid upfront for the period.
-	// Skipped when this cycle's threshold invoice carries a base — same
-	// double-bill guard as Pass 1 (an item removed after such a fire had
-	// its full base on the threshold invoice).
 	for itemID, segments := range segsByItem {
-		if thresholdBilled {
-			break
-		}
 		if _, stillPresent := itemsByID[itemID]; stillPresent {
 			continue
 		}

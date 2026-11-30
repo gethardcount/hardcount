@@ -8,13 +8,9 @@ import (
 
 // creditDrawAsOfIssueReasons are the billing reasons of the invoices that test
 // credit grant expiry at their issued_at: the close of a period
-// (subscription_cycle), whose issued_at is the period end, and a
-// spend-threshold fire (threshold), whose issued_at is the fire's instant.
-// A threshold invoice's window ends one invoice grace before that instant
-// (its billing_period_end), so a grant that expires inside that grace does
-// not pay it (ADR-120 amendment 2026-11-10). Both keep issued_at through a
-// later finalize.
-var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle, BillingReasonThreshold}
+// (subscription_cycle), whose issued_at is the period end and stays through
+// a later finalize.
+var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle}
 
 // DrawsCreditAsOfIssue reports whether an invoice with this billing reason
 // tests credit grant expiry at its issued_at, however late it is collected
@@ -39,8 +35,8 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //
 //   - (i) An active subscription of the grant's customer is due
 //     at or before the grant expires. Its close draws on the grant.
-//   - (ii) A period or threshold invoice of the customer, issued at or before
-//     the grant expires, is a draft or is queued for collection. Its
+//   - (ii) A period invoice of the customer, issued at or before the grant
+//     expires, is a draft or is queued for collection. Its
 //     collection draws on the grant (DrawsCreditAsOfIssue).
 //
 // Both cases compare with `<=`, because a block is live at t when

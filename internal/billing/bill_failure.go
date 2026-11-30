@@ -272,8 +272,8 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 // attemptSub is the one caller of billSubscription, the bill of a
 // subscription's due work: the scheduler run, the operator's billing run
 // and the operator retry all come through it. (Invoices
-// written by other paths, such as the day-1 bill on create, a cancel's final
-// invoice or a threshold fire, do not, and save no failure.) It bills sub and,
+// written by other paths, such as the day-1 bill on create or a cancel's
+// final invoice, do not, and save no failure.) It bills sub and,
 // when the attempt fails, saves the failure against the row the failing step
 // planned from.
 //

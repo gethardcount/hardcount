@@ -233,14 +233,18 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 	return w
 }
 
-// retiredAuditActions are listed audit actions that no code writes any more.
-// The timeline still renders the rows earlier versions wrote with them.
-// subscription.proration_failed is one: items no longer change in the middle
-// of a period. activate is the other: a subscription starts when it is
-// created.
+// retiredAuditActions are listed audit actions and metadata actions that no
+// code writes any more. The timeline still renders the rows earlier versions
+// wrote with them. subscription.proration_failed: items no longer change in
+// the middle of a period. activate: a subscription starts when it is
+// created. The spend threshold rows: subscriptions have no spend thresholds.
 var retiredAuditActions = map[string]bool{
-	domain.AuditActionSubscriptionProrationFailed: true,
-	domain.AuditActionActivate:                    true,
+	domain.AuditActionSubscriptionProrationFailed:   true,
+	domain.AuditActionActivate:                      true,
+	domain.AuditActionSubscriptionThresholdCrossed:  true,
+	domain.AuditActionSubscriptionThresholdDeferred: true,
+	domain.SubAuditThresholdsSet:                    true,
+	domain.SubAuditThresholdsCleared:                true,
 }
 
 func TestSubscriptionAuditWriters_UseTheVocabulary(t *testing.T) {
@@ -302,8 +306,7 @@ func lineText(l activity.Line) []string {
 var (
 	goldenAt     = time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	goldenLabels = lineLabels{
-		plans:    map[string]string{"pln_starter": "Starter", "pln_pro": "Pro", "pln_basic": "Basic", "pln_seat": "Seat"},
-		invoices: map[string]string{"hc_inv_1": "HC-000123", "hc_inv_src": "HC-000120"},
+		plans: map[string]string{"pln_starter": "Starter", "pln_pro": "Pro", "pln_basic": "Basic", "pln_seat": "Seat"},
 	}
 )
 
@@ -360,8 +363,7 @@ func goldenActionCases(t *testing.T) []actionCase {
 		case domain.AuditActionSubscriptionPendingChangeApplied:
 			add(action, action, map[string]any{"item_id": "si_1", "old_plan_id": "pln_pro", "new_plan_id": "pln_basic"})
 		case domain.AuditActionSubscriptionThresholdCrossed:
-			add(action+"/linked", action, map[string]any{"invoice_id": "hc_inv_1", "invoice_number": "HC-000123", "amount_cents": float64(5000), "currency": "USD"})
-			add(action+"/invoice gone", action, map[string]any{"invoice_id": "hc_inv_gone", "invoice_number": "HC-000099", "amount_cents": float64(5000), "currency": "USD"})
+			add(action+"/with number", action, map[string]any{"invoice_id": "hc_inv_1", "invoice_number": "HC-000123", "amount_cents": float64(5000), "currency": "USD"})
 			add(action+"/no number", action, map[string]any{})
 		case domain.AuditActionSubscriptionThresholdDeferred:
 			add(action, action, map[string]any{"amount_gte": float64(50000), "running_subtotal": float64(51000), "reason": "max_last_meters_bill_at_cycle_close"})
@@ -627,7 +629,7 @@ func TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead(t *testing.T) {
 		}
 		return meta
 	}
-	labels := lineLabels{invoices: map[string]string{"hc_inv_1": "HC-000123"}}
+	labels := lineLabels{}
 	for _, c := range []struct {
 		action  string
 		meta    map[string]any

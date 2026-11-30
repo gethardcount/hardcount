@@ -23,9 +23,6 @@ type lineLabels struct {
 	// plans maps a plan id to its name. A plan that could not be read shows
 	// its id.
 	plans map[string]string
-	// invoices maps an invoice id to its number, for the invoices that still
-	// exist. A row's invoice is linked only when it is here (rule 8).
-	invoices map[string]string
 }
 
 func (lb lineLabels) plan(id string) string {
@@ -86,23 +83,22 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 			l.Detail = append(l.Detail, activity.Text(p))
 		}
 	case domain.AuditActionSubscriptionThresholdCrossed:
+		// Written only by earlier releases, which invoiced early when spend
+		// crossed a threshold. Kept so those rows still read; the invoice
+		// number is the row's own, as text.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
-		id, num := metaString(meta, "invoice_id"), metaString(meta, "invoice_number")
-		switch {
-		case lb.invoices[id] != "":
-			l.Detail = append(l.Detail, activity.Segment{activity.T("Invoice "), activity.L(activity.LinkInvoice, id, lb.invoices[id]), activity.T(" issued early")})
-		case num != "":
+		if num := metaString(meta, "invoice_number"); num != "" {
 			l.Detail = append(l.Detail, activity.Text("Invoice "+num+" issued early"))
-		default:
+		} else {
 			l.Detail = append(l.Detail, activity.Text("Invoice issued early"))
 		}
 		if amt, ok := metaInt(meta, "amount_cents"); ok {
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency"))})
 		}
 	case domain.AuditActionSubscriptionThresholdDeferred:
-		// ADR-066 §4b: peak/last-style charges can't be split across an early
-		// invoice and the cycle close, so the crossing bills at cycle close.
-		// One event, one title: the meta says which outcome.
+		// Written only by earlier releases: a crossing whose price billed on
+		// peak usage was billed at the period's close. One event, one title:
+		// the meta says which outcome.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		l.Detail = append(l.Detail, activity.Text("Billed at the end of the cycle, because this price bills on peak usage"))
 	case domain.AuditActionSubscriptionProrationFailed:
@@ -154,7 +150,9 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 			l.Detail = append(l.Detail, activity.Text(failedTriesText(n)))
 		}
 	case domain.SubAuditThresholdsSet:
-		// B9: the amount as money in the subscription's currency, never cents.
+		// Written only by earlier releases, which had spend thresholds. Kept
+		// so those rows still read. B9: the amount as money in the
+		// subscription's currency, never cents.
 		l.Kind, l.Title = kindThresholdsSet, "Spend thresholds set"
 		if amt, ok := metaInt(meta, "amount_gte"); ok && amt > 0 {
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency")), activity.T(" usage total")})
@@ -163,6 +161,7 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 			l.Detail = append(l.Detail, activity.Text(fmt.Sprintf("%d item threshold%s", n, plural(int(n)))))
 		}
 	case domain.SubAuditThresholdsCleared:
+		// Written only by earlier releases, which had spend thresholds.
 		l.Kind, l.Title = kindThresholdsRemoved, "Spend thresholds removed"
 	case domain.SubAuditPendingPlanChangeCanceled:
 		l.Kind, l.Title = kindPlanChangeCanceled, "Scheduled plan change canceled"
