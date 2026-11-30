@@ -106,14 +106,14 @@ func TestMissingAppGrants_NamesTheMissingGrant(t *testing.T) {
 // only for what it grants: asking the audit log for UPDATE would refuse
 // every correctly set-up database.
 func TestAppTableNeeds_MatchTheBaselineGrants(t *testing.T) {
-	baseline, err := os.ReadFile("../../internal/platform/migrate/baseline/00180_baseline.sql")
+	baseline, err := os.ReadFile("../../internal/platform/migrate/baseline/00259_baseline.sql")
 	if err != nil {
 		t.Fatalf("read baseline: %v", err)
 	}
 	sqls := string(baseline)
 	migrations, err := filepath.Glob("../../internal/platform/migrate/sql/*.sql")
-	if err != nil || len(migrations) == 0 {
-		t.Fatalf("list migrations: %v (%d files)", err, len(migrations))
+	if err != nil {
+		t.Fatalf("list migrations: %v", err)
 	}
 	sort.Strings(migrations)
 	for _, f := range migrations {

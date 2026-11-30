@@ -9,29 +9,29 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// baselineVersion is migration 180, the starting schema. Files in sql/
-// start at 00181.
-const baselineVersion int64 = 180
+// baselineVersion is migration 259, the starting schema: the schema of
+// release v0.11.0. Files in sql/ start at 00260.
+const baselineVersion int64 = 259
 
-// baselineName labels migration 180 in logs and errors. It has no file in
+// baselineName labels the baseline in logs and errors. It has no file in
 // sql/: it is a Go migration.
-const baselineName = "00180 baseline"
+const baselineName = "00259 baseline"
 
 // baselineSQL is the starting schema. It lives outside sql/, so goose
 // never collects it as a migration of its own.
 //
-//go:embed baseline/00180_baseline.sql
+//go:embed baseline/00259_baseline.sql
 var baselineSQL string
 
-// errBaselineDown is migration 180's Down. The database never goes below
-// 180.
-var errBaselineDown = errors.New("the baseline (migration 180) cannot be rolled back: restore the backup taken before the upgrade")
+// errBaselineDown is the baseline's Down. The database never goes below
+// the baseline.
+var errBaselineDown = errors.New("the baseline (migration 259) cannot be rolled back: restore the backup taken before the upgrade")
 
-// newMigration180 builds migration 180 for one provider. goose runs it
-// inside its session lock and its transaction, and writes row 180 in that
-// same transaction, so a failure leaves nothing behind and two copies
-// cannot both run it.
-func newMigration180() *goose.Migration {
+// newBaselineMigration builds the baseline migration for one provider.
+// goose runs it inside its session lock and its transaction, and writes
+// its version row in that same transaction, so a failure leaves nothing
+// behind and two copies cannot both run it.
+func newBaselineMigration() *goose.Migration {
 	return goose.NewGoMigration(baselineVersion,
 		&goose.GoFunc{RunTx: runBaseline},
 		&goose.GoFunc{RunTx: func(context.Context, *sql.Tx) error { return errBaselineDown }},

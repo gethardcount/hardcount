@@ -3,10 +3,8 @@ package migrate
 import (
 	"context"
 	"database/sql"
-	"io/fs"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -18,29 +16,6 @@ import (
 // Helpers for the real-Postgres tests in this package. Each test gets a
 // scratch database of its own, so the shared hardcount_test database the
 // other packages use is never touched.
-
-// filesBefore is the embedded migration set without version v and later.
-func filesBefore(t *testing.T, v int64) fstest.MapFS {
-	t.Helper()
-	all := migrationFiles()
-	out := fstest.MapFS{}
-	entries, err := fs.ReadDir(all, ".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		n, err := strconv.ParseInt(e.Name()[:min(5, len(e.Name()))], 10, 64)
-		if err != nil || n >= v {
-			continue
-		}
-		data, err := fs.ReadFile(all, e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[e.Name()] = &fstest.MapFile{Data: data}
-	}
-	return out
-}
 
 func adminTestURL() string {
 	if u := strings.TrimSpace(os.Getenv("TEST_ADMIN_DATABASE_URL")); u != "" {
@@ -100,7 +75,8 @@ func quoteIdent(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-// files builds the migrations after 180 for one test, as goose reads them.
+// files builds the migrations after the baseline for one test, as goose
+// reads them.
 func files(named map[string]string) fstest.MapFS {
 	fsys := fstest.MapFS{}
 	for name, body := range named {
@@ -109,7 +85,7 @@ func files(named map[string]string) fstest.MapFS {
 	return fsys
 }
 
-// noFiles is the set with only migration 180, which is always registered.
+// noFiles is the set with only the baseline, which is always registered.
 var noFiles = fstest.MapFS{}
 
 // fastLockWait makes a waiting command poll every second, `polls` times.
@@ -160,8 +136,8 @@ func gooseRows(t *testing.T, db *sql.DB, version int64) int {
 
 // buildV08 turns a database that Up has migrated into what Velox v0.8.x
 // leaves: the tables, no goose record, and golang-migrate's two-column
-// record at (180, false). The baseline was generated from v0.8.1's schema
-// (ADR-125).
+// record at (180, false). The refusal reads only the records and whether a
+// tenants table exists, so this release's tables stand in for Velox's.
 func buildV08(t *testing.T, db *sql.DB) {
 	t.Helper()
 	mustExec(t, db, `DROP TABLE public.goose_db_version`)
@@ -197,6 +173,16 @@ func recordGoose(t *testing.T, db *sql.DB, versions ...int64) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// replaceGooseRecord replaces goose's rows, all but row 0, with versions,
+// in the order given, as goose would have applied them. It writes a record
+// no shipped file can write any more, such as one a release before v0.11.0
+// left.
+func replaceGooseRecord(t *testing.T, db *sql.DB, versions ...int64) {
+	t.Helper()
+	mustExec(t, db, `DELETE FROM public.goose_db_version WHERE version_id <> 0`)
+	recordGoose(t, db, versions...)
 }
 
 // fingerprint summarises everything a failed or no-op command must not

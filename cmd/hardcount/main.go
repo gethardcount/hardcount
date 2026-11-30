@@ -417,7 +417,7 @@ Rolling back in staging or production loses data the newer release wrote. To go 
 
 // runMigrateRollback undoes the latest migration, one step, on a local
 // database. It is for the edit-and-retry loop while writing a new migration.
-// Migration 180, the baseline, never rolls back.
+// Migration 259, the baseline, never rolls back.
 func runMigrateRollback() {
 	if config.AppEnv() != "local" {
 		fmt.Fprintln(os.Stderr, rollbackRefused)
@@ -454,7 +454,7 @@ Commands:
   migrate status       Show the upgrade plan: the database's version, the
                        migrations still to apply, and whether one is running
   migrate rollback     Undo the latest migration (APP_ENV=local only; never
-                       below 180, the baseline)
+                       below 259, the baseline)
   restore begin        Mark a database restored from a snapshot or to a point
                        in time, and pause billing and dunning.
                        scripts/restore.sh does this for a dump. serve

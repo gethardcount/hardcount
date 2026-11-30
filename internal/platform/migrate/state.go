@@ -31,9 +31,10 @@ type state struct {
 	// own, which the default search_path ("$user", public) lists first.
 	tenantsTable bool
 	// veloxSchema is true when public.tenants gives new rows a vlx_ id,
-	// which means a build of Velox, Hardcount's old name, ran the baseline.
-	// Hardcount's baseline gives hc_ ids. The two schemas share version
-	// numbers, so goose's record cannot tell them apart.
+	// which means a build of Velox, Hardcount's old name, ran its own
+	// baseline, migration 180. Hardcount gives hc_ ids. Velox's record and
+	// that of a Hardcount release before v0.11.0 share version numbers, so
+	// goose's record cannot tell them apart.
 	veloxSchema bool
 	gooseTable  bool
 	// applied lists the versions in goose_db_version, ascending, without
@@ -73,8 +74,9 @@ func versionStore() (database.StoreExtender, error) {
 
 // readState reads in one read-only REPEATABLE READ transaction, so all
 // three reads see the same snapshot. Read one by one, a check could miss
-// row 180, then see the tenants table that another copy's baseline
-// committed in between. It would then refuse a database that is fine.
+// the baseline's row, then see the tenants table that another copy's
+// baseline committed in between. It would then refuse a database that is
+// fine.
 func readState(ctx context.Context, db *sql.DB) (state, error) {
 	var st state
 	store, err := versionStore()
@@ -132,29 +134,29 @@ func readState(ctx context.Context, db *sql.DB) (state, error) {
 type action int
 
 const (
-	actNormal      action = iota + 1 // goose has 180: run goose as usual
-	actBaseline                      // no tables: migration 180 runs the baseline
-	actRefuse                        // tables, no 180: no command migrates it
-	actRefuseVelox                   // Velox ran the baseline: no command migrates it
+	actNormal      action = iota + 1 // goose has the baseline: run goose as usual
+	actBaseline                      // no tables: the baseline migration runs
+	actRefuse                        // tables, no baseline row: no command migrates it
+	actRefuseVelox                   // Velox ran its baseline: no command migrates it
 )
 
 // decide turns a state into an action. It has no side effects:
 //
-//	goose has 180, Velox schema  ->  refuse (ErrVeloxDatabase)
-//	goose has 180                ->  run goose
-//	tables, no 180               ->  refuse (ErrNoMigrationRecord)
-//	otherwise                    ->  migration 180 runs the baseline
+//	goose has rows, Velox schema  ->  refuse (ErrVeloxDatabase)
+//	goose has 259, the baseline   ->  run goose
+//	tables, no 259                ->  refuse (ErrNoMigrationRecord)
+//	otherwise                     ->  migration 259 runs the baseline
 //
-// The first row covers a database that a build of Velox's main branch made
-// after the switch to goose (#1198). v0.9.0 is the first Hardcount
-// release, and it installs fresh only. The third row covers a Velox 0.8.x
-// database, one from an older build of main, and a backup restored without
-// its migration table. In each of these cases, Hardcount cannot tell which
-// version the tables are at. "Otherwise" covers no goose table, and one
-// that holds only row 0, which a rolled-back migration 180 leaves behind.
+// The first row is a database a build of Velox made after the switch to
+// goose (#1198): its record starts at Velox's own baseline, 180. The third
+// row is a database from a Hardcount release before v0.11.0, which
+// upgrades to v0.11.0 first. It is also a Velox 0.8.x database, one from
+// an older build of main, or a backup restored without its migration
+// table, whose version Hardcount cannot tell. "Otherwise" is no goose
+// table, or one with only row 0, which a rolled-back baseline leaves.
 func decide(s state) action {
 	switch {
-	case s.has(baselineVersion) && s.veloxSchema:
+	case s.veloxSchema && len(s.applied) > 0:
 		return actRefuseVelox
 	case s.has(baselineVersion):
 		return actNormal

@@ -1,9 +1,9 @@
--- The starting schema: migration 180. goose migration 180
--- (internal/platform/migrate/baseline.go) runs this file on an empty
--- database, in one transaction (ADR-125).
+-- The starting schema: migration 259. It is the schema of release v0.11.0.
+-- goose migration 259 (internal/platform/migrate/baseline.go) runs this
+-- file on an empty database, in one transaction (ADR-125).
 --
 -- Schema changes go in new files in internal/platform/migrate/sql/, from
--- 00181: a database that ran this file never runs it again.
+-- 00260: a database that ran this file never runs it again.
 
 --
 -- PostgreSQL database dump
@@ -76,6 +76,30 @@ $$;
 
 
 --
+-- Name: keep_subscription_item_rows(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_subscription_item_rows() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.deleted_at IS NULL AND OLD.deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'un-deleting subscription_items is not supported: no flow maintains billing_intervals for resurrection (ADR-101)';
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- A delete that cascades from the subscription's own delete passes: the
+    -- subscription's billing_intervals rows go with it.
+    IF NOT EXISTS (SELECT 1 FROM subscriptions WHERE id = OLD.subscription_id) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'hard-deleting subscription_items is not supported: no flow maintains billing_intervals for a vanished row (ADR-101)';
+END;
+$$;
+
+
+--
 -- Name: leader_fence(text, bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -118,78 +142,19 @@ $$;
 
 
 --
--- Name: record_subscription_item_change(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: plan_price_match_ok(jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.record_subscription_item_change() RETURNS trigger
-    LANGUAGE plpgsql
+CREATE FUNCTION public.plan_price_match_ok(m jsonb) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
     AS $$
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        INSERT INTO subscription_item_changes
-            (tenant_id, livemode, subscription_id, subscription_item_id,
-             change_type, to_plan_id, to_quantity, changed_at)
-        VALUES
-            (NEW.tenant_id, NEW.livemode, NEW.subscription_id, NEW.id,
-             'add', NEW.plan_id, NEW.quantity, NEW.created_at);
-        RETURN NEW;
-
-    ELSIF TG_OP = 'UPDATE' THEN
-        -- Soft delete IS the remove event post-0102.
-        IF NEW.deleted_at IS NOT NULL AND OLD.deleted_at IS NULL THEN
-            INSERT INTO subscription_item_changes
-                (tenant_id, livemode, subscription_id, subscription_item_id,
-                 change_type, from_plan_id, from_quantity, changed_at)
-            VALUES
-                (OLD.tenant_id, OLD.livemode, OLD.subscription_id, OLD.id,
-                 'remove', OLD.plan_id, OLD.quantity, NEW.deleted_at);
-            RETURN NEW;
-        END IF;
-        -- Un-delete: REFUSED (0159, ADR-101).
-        IF NEW.deleted_at IS NULL AND OLD.deleted_at IS NOT NULL THEN
-            RAISE EXCEPTION 'un-deleting subscription_items is not supported: no flow maintains billing_intervals for resurrection (ADR-101)';
-        END IF;
-        -- Updates to rows that are (and stay) soft-deleted don't move MRR.
-        IF NEW.deleted_at IS NOT NULL THEN
-            RETURN NEW;
-        END IF;
-        -- Plan change dominates: if plan_id changed (with or without a quantity
-        -- change), emit 'plan' and capture both before/after for a full delta.
-        -- A pure quantity change (plan_id unchanged) emits 'quantity'.
-        IF NEW.plan_id IS DISTINCT FROM OLD.plan_id THEN
-            INSERT INTO subscription_item_changes
-                (tenant_id, livemode, subscription_id, subscription_item_id,
-                 change_type, from_plan_id, to_plan_id,
-                 from_quantity, to_quantity, changed_at)
-            VALUES
-                (NEW.tenant_id, NEW.livemode, NEW.subscription_id, NEW.id,
-                 'plan', OLD.plan_id, NEW.plan_id,
-                 OLD.quantity, NEW.quantity,
-                 COALESCE(NEW.plan_changed_at, NEW.updated_at));
-        ELSIF NEW.quantity IS DISTINCT FROM OLD.quantity THEN
-            INSERT INTO subscription_item_changes
-                (tenant_id, livemode, subscription_id, subscription_item_id,
-                 change_type, from_plan_id, to_plan_id,
-                 from_quantity, to_quantity, changed_at)
-            VALUES
-                (NEW.tenant_id, NEW.livemode, NEW.subscription_id, NEW.id,
-                 'quantity', NEW.plan_id, NEW.plan_id,
-                 OLD.quantity, NEW.quantity, NEW.updated_at);
-        END IF;
-        -- Pending-plan scheduling, metadata-only updates: no audit row.
-        RETURN NEW;
-
-    ELSIF TG_OP = 'DELETE' THEN
-        -- Cascade from DELETE FROM subscriptions: parent is already gone
-        -- in this statement; billing_intervals cascades away too. Silent.
-        IF NOT EXISTS (SELECT 1 FROM subscriptions WHERE id = OLD.subscription_id) THEN
-            RETURN OLD;
-        END IF;
-        RAISE EXCEPTION 'hard-deleting subscription_items is not supported: use soft delete (RemoveItem) — no flow maintains billing_intervals for a vanished row (ADR-101)';
-    END IF;
-
-    RETURN NULL;
-END;
+    SELECT CASE WHEN jsonb_typeof(m) IS DISTINCT FROM 'object' THEN false
+        ELSE (SELECT count(*) <= 16
+                 AND bool_and(jsonb_typeof(e.value) = 'string'
+                     AND length(e.key) BETWEEN 1 AND 100
+                     AND length(e.value #>> '{}') BETWEEN 1 AND 100) IS NOT FALSE
+                FROM jsonb_each(m) AS e)
+    END
 $$;
 
 
@@ -200,8 +165,18 @@ $$;
 CREATE FUNCTION public.set_livemode_from_session() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    mode text := current_setting('app.livemode', true);
 BEGIN
-    NEW.livemode := (current_setting('app.livemode', true) IS DISTINCT FROM 'off');
+    IF mode = 'on' THEN
+        NEW.livemode := true;
+    ELSIF mode = 'off' THEN
+        NEW.livemode := false;
+    ELSE
+        RAISE EXCEPTION 'insert into % needs app.livemode set to on or off, got %',
+            TG_TABLE_NAME, coalesce(quote_literal(mode), 'no value')
+            USING HINT = 'Run the insert in a transaction that calls set_config(''app.livemode'', ''on'' or ''off'', true).';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -217,7 +192,7 @@ CREATE TABLE public.api_keys (
     id text DEFAULT ('hc_key_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
     key_prefix text NOT NULL,
     key_hash text NOT NULL,
-    key_type text DEFAULT 'secret'::text NOT NULL,
+    key_type text NOT NULL,
     name text NOT NULL,
     tenant_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -225,8 +200,12 @@ CREATE TABLE public.api_keys (
     revoked_at timestamp with time zone,
     last_used_at timestamp with time zone,
     key_salt text DEFAULT ''::text NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    CONSTRAINT api_keys_key_type_check CHECK ((key_type = ANY (ARRAY['platform'::text, 'secret'::text, 'publishable'::text])))
+    livemode boolean NOT NULL,
+    CONSTRAINT api_keys_hash_shape_check CHECK ((key_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT api_keys_key_type_check CHECK ((key_type = ANY (ARRAY['secret'::text, 'ingest'::text]))),
+    CONSTRAINT api_keys_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT api_keys_prefix_shape_check CHECK (((key_prefix ~ '^hc_(secret|ingest)_(live|test)_[0-9a-f]{12}$'::text) AND (split_part(key_prefix, '_'::text, 2) = key_type) AND ((split_part(key_prefix, '_'::text, 3) = 'live'::text) = livemode))),
+    CONSTRAINT api_keys_salt_shape_check CHECK ((key_salt ~ '^([0-9a-f]{32})?$'::text))
 );
 
 ALTER TABLE ONLY public.api_keys FORCE ROW LEVEL SECURITY;
@@ -250,32 +229,10 @@ CREATE TABLE public.audit_log (
     resource_label text DEFAULT ''::text,
     livemode boolean DEFAULT true NOT NULL,
     request_id text,
-    sim_effective_at timestamp with time zone,
-    test_clock_id text,
     CONSTRAINT audit_log_actor_type_check CHECK ((actor_type = ANY (ARRAY['api_key'::text, 'user'::text, 'system'::text, 'customer'::text])))
 );
 
 ALTER TABLE ONLY public.audit_log FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: billed_entries; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.billed_entries (
-    id text DEFAULT ('hc_ble_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    customer_id text NOT NULL,
-    meter_id text NOT NULL,
-    amount_cents bigint NOT NULL,
-    idempotency_key text,
-    source text DEFAULT 'api'::text NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    CONSTRAINT billed_entries_source_check CHECK ((source = ANY (ARRAY['api'::text, 'replay_adjustment'::text])))
-);
-
-ALTER TABLE ONLY public.billed_entries FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -289,7 +246,6 @@ CREATE TABLE public.billing_intervals (
     subscription_id text NOT NULL,
     subscription_item_id text NOT NULL,
     plan_id text NOT NULL,
-    quantity bigint NOT NULL,
     starts_at timestamp with time zone NOT NULL,
     ends_at timestamp with time zone,
     source text NOT NULL,
@@ -349,64 +305,6 @@ ALTER TABLE ONLY public.checkout_sessions FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: coupon_redemptions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.coupon_redemptions (
-    id text NOT NULL,
-    tenant_id text NOT NULL,
-    coupon_id text NOT NULL,
-    customer_id text NOT NULL,
-    subscription_id text,
-    invoice_id text,
-    discount_cents bigint DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    periods_applied integer DEFAULT 0 NOT NULL,
-    idempotency_key text,
-    voided_at timestamp with time zone,
-    CONSTRAINT coupon_redemptions_periods_applied_check CHECK ((periods_applied >= 0))
-);
-
-ALTER TABLE ONLY public.coupon_redemptions FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: coupons; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.coupons (
-    id text NOT NULL,
-    tenant_id text NOT NULL,
-    code text NOT NULL,
-    name text DEFAULT ''::text NOT NULL,
-    type text DEFAULT 'percentage'::text NOT NULL,
-    amount_off bigint DEFAULT 0 NOT NULL,
-    currency text DEFAULT ''::text NOT NULL,
-    max_redemptions integer,
-    times_redeemed integer DEFAULT 0 NOT NULL,
-    expires_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    plan_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    percent_off_bp integer DEFAULT 0 NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    duration text DEFAULT 'forever'::text NOT NULL,
-    duration_periods integer,
-    stackable boolean DEFAULT false NOT NULL,
-    customer_id text,
-    archived_at timestamp with time zone,
-    restrictions jsonb DEFAULT '{}'::jsonb NOT NULL,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    version integer DEFAULT 1 NOT NULL,
-    CONSTRAINT coupons_duration_check CHECK ((duration = ANY (ARRAY['once'::text, 'repeating'::text, 'forever'::text]))),
-    CONSTRAINT coupons_duration_periods_check CHECK ((((duration = 'repeating'::text) AND (duration_periods IS NOT NULL) AND (duration_periods >= 1)) OR ((duration = ANY (ARRAY['once'::text, 'forever'::text])) AND (duration_periods IS NULL))))
-);
-
-ALTER TABLE ONLY public.coupons FORCE ROW LEVEL SECURITY;
-
-
---
 -- Name: credit_note_line_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -454,15 +352,16 @@ CREATE TABLE public.credit_notes (
     livemode boolean DEFAULT true NOT NULL,
     tax_transaction_id text,
     out_of_band_amount_cents bigint DEFAULT 0 NOT NULL,
-    is_simulated boolean DEFAULT false NOT NULL,
-    issue_pending boolean DEFAULT false NOT NULL,
     tax_reversal_pending boolean DEFAULT false NOT NULL,
     commit_retired_cents bigint DEFAULT 0 NOT NULL,
     recorded_at timestamp with time zone,
     bill_to_snapshot jsonb,
     supplier_snapshot jsonb,
+    refund_unknown_key text,
+    recorded_from_stripe boolean DEFAULT false NOT NULL,
+    returned_another_way_at timestamp with time zone,
     CONSTRAINT credit_notes_out_of_band_amount_cents_check CHECK ((out_of_band_amount_cents >= 0)),
-    CONSTRAINT credit_notes_refund_status_check CHECK ((refund_status = ANY (ARRAY['none'::text, 'pending'::text, 'succeeded'::text, 'failed'::text]))),
+    CONSTRAINT credit_notes_refund_status_check CHECK ((refund_status = ANY (ARRAY['none'::text, 'pending'::text, 'succeeded'::text, 'failed'::text, 'unknown'::text]))),
     CONSTRAINT credit_notes_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'issued'::text, 'voided'::text])))
 );
 
@@ -530,45 +429,21 @@ CREATE TABLE public.customer_credit_ledger (
     expires_at timestamp with time zone,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    source_subscription_id text,
-    source_plan_changed_at timestamp with time zone,
     livemode boolean DEFAULT true NOT NULL,
-    source_subscription_item_id text,
-    source_change_type text,
     consumed_cents bigint DEFAULT 0 NOT NULL,
     source_credit_note_id text,
     source_invoice_reversal_id text,
     grant_kind text,
     source_invoice_id text,
     cn_retired_cents bigint DEFAULT 0 NOT NULL,
+    currency text NOT NULL,
     CONSTRAINT credit_ledger_grant_kind_check CHECK ((grant_kind = ANY (ARRAY['commit'::text, 'promotional'::text]))),
-    CONSTRAINT credit_ledger_source_change_type_check CHECK (((source_change_type IS NULL) OR (source_change_type = ANY (ARRAY['plan'::text, 'quantity'::text, 'add'::text, 'remove'::text])))),
     CONSTRAINT customer_credit_ledger_consumed_cents_check CHECK (((consumed_cents >= 0) AND ((entry_type <> 'grant'::text) OR (consumed_cents <= amount_cents)))),
+    CONSTRAINT customer_credit_ledger_currency_check CHECK (((currency IS NOT NULL) AND (currency ~ '^[A-Z]{3}$'::text))),
     CONSTRAINT customer_credit_ledger_entry_type_check CHECK ((entry_type = ANY (ARRAY['grant'::text, 'usage'::text, 'expiry'::text, 'adjustment'::text])))
 );
 
 ALTER TABLE ONLY public.customer_credit_ledger FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: customer_discounts; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.customer_discounts (
-    id text DEFAULT ('hc_cud_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    customer_id text NOT NULL,
-    coupon_id text NOT NULL,
-    periods_applied integer DEFAULT 0 NOT NULL,
-    idempotency_key text,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    revoked_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT customer_discounts_periods_applied_check CHECK ((periods_applied >= 0))
-);
-
-ALTER TABLE ONLY public.customer_discounts FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -614,22 +489,20 @@ ALTER TABLE ONLY public.customer_portal_sessions FORCE ROW LEVEL SECURITY;
 CREATE TABLE public.customer_price_overrides (
     id text DEFAULT ('hc_cpo_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
     tenant_id text NOT NULL,
+    livemode boolean DEFAULT true NOT NULL,
     customer_id text NOT NULL,
-    rating_rule_version_id text NOT NULL,
+    price_id text NOT NULL,
     mode text NOT NULL,
-    flat_amount_cents numeric DEFAULT 0 NOT NULL,
-    graduated_tiers jsonb DEFAULT '[]'::jsonb NOT NULL,
+    unit_amount_cents numeric DEFAULT 0 NOT NULL,
+    tiers jsonb DEFAULT '[]'::jsonb NOT NULL,
     package_size bigint DEFAULT 0 NOT NULL,
-    package_amount_cents bigint DEFAULT 0 NOT NULL,
-    overage_unit_amount_cents numeric DEFAULT 0 NOT NULL,
+    package_amount_cents numeric DEFAULT 0 NOT NULL,
     reason text,
     active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    rule_key text NOT NULL,
     deactivated_at timestamp with time zone,
-    CONSTRAINT customer_price_overrides_mode_check CHECK ((mode = ANY (ARRAY['flat'::text, 'graduated'::text, 'package'::text])))
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT customer_price_overrides_mode_check CHECK ((mode = ANY (ARRAY['per_unit'::text, 'graduated'::text, 'package'::text])))
 );
 
 ALTER TABLE ONLY public.customer_price_overrides FORCE ROW LEVEL SECURITY;
@@ -653,8 +526,6 @@ CREATE TABLE public.customers (
     email_status text DEFAULT 'unknown'::text NOT NULL,
     email_last_bounced_at timestamp with time zone,
     email_bounce_reason text,
-    test_clock_id text,
-    dunning_policy_id text,
     stripe_customer_id text,
     additional_emails text DEFAULT ''::text NOT NULL,
     cost_dashboard_token_hash text,
@@ -699,30 +570,19 @@ ALTER TABLE ONLY public.dashboard_sessions FORCE ROW LEVEL SECURITY;
 CREATE TABLE public.dunning_policies (
     id text DEFAULT ('hc_dpol_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
     tenant_id text NOT NULL,
-    name text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
-    retry_schedule jsonb DEFAULT '[]'::jsonb NOT NULL,
-    max_retry_attempts integer DEFAULT 3 NOT NULL,
-    grace_period_days integer DEFAULT 3 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     livemode boolean DEFAULT true NOT NULL,
-    is_default boolean DEFAULT false NOT NULL,
-    final_subscription_action text DEFAULT 'pause'::text NOT NULL,
+    final_subscription_action text DEFAULT 'none'::text NOT NULL,
     final_invoice_action text DEFAULT 'none'::text NOT NULL,
-    seeded boolean DEFAULT false NOT NULL,
+    retry_days jsonb NOT NULL,
     CONSTRAINT dunning_policies_final_invoice_action_check CHECK ((final_invoice_action = ANY (ARRAY['none'::text, 'mark_uncollectible'::text]))),
-    CONSTRAINT dunning_policies_final_subscription_action_check CHECK ((final_subscription_action = ANY (ARRAY['none'::text, 'pause'::text, 'cancel'::text])))
+    CONSTRAINT dunning_policies_final_subscription_action_check CHECK ((final_subscription_action = ANY (ARRAY['none'::text, 'cancel'::text]))),
+    CONSTRAINT dunning_policies_retry_days_check CHECK (((jsonb_typeof(retry_days) = 'array'::text) AND ((jsonb_array_length(retry_days) >= 1) AND (jsonb_array_length(retry_days) <= 15)) AND ((retry_days)::text ~ '^\[[0-9]+(, [0-9]+)*\]$'::text) AND (NOT jsonb_path_exists(retry_days, '$[*]?(@ < 1 || @ > 30)'::jsonpath))))
 );
 
 ALTER TABLE ONLY public.dunning_policies FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: COLUMN dunning_policies.seeded; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.dunning_policies.seeded IS 'True for the policy created with the account that nobody has edited or chosen as default yet. While true, the next policy created takes over the default (ADR-123).';
 
 
 --
@@ -742,10 +602,14 @@ CREATE TABLE public.email_outbox (
     dispatched_at timestamp with time zone,
     livemode boolean DEFAULT true NOT NULL,
     delivery_state text DEFAULT 'unknown'::text NOT NULL,
-    sim_effective_at timestamp with time zone,
-    test_clock_id text,
+    skip_reason text,
+    actor_type text,
+    actor_id text,
+    effective_at timestamp with time zone NOT NULL,
+    CONSTRAINT email_outbox_actor_pair_check CHECK (((actor_type IS NULL) = (actor_id IS NULL))),
+    CONSTRAINT email_outbox_actor_type_check CHECK ((actor_type = ANY (ARRAY['user'::text, 'api_key'::text, 'customer'::text, 'system'::text]))),
     CONSTRAINT email_outbox_delivery_state_check CHECK ((delivery_state = ANY (ARRAY['unknown'::text, 'delivered'::text, 'bounced'::text, 'complained'::text]))),
-    CONSTRAINT email_outbox_sim_anchor_pair_check CHECK (((sim_effective_at IS NULL) = (test_clock_id IS NULL))),
+    CONSTRAINT email_outbox_skip_reason_check CHECK ((skip_reason = ANY (ARRAY['paid'::text, 'voided'::text, 'uncollectible'::text, 'gone'::text]))),
     CONSTRAINT email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatched'::text, 'failed'::text, 'skipped'::text])))
 );
 
@@ -787,14 +651,56 @@ CREATE TABLE public.invoice_charge_attempts (
     provider_reason text DEFAULT ''::text NOT NULL,
     amount_cents bigint DEFAULT 0 NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
-    sim_effective_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT invoice_charge_attempts_outcome_check CHECK ((outcome = ANY (ARRAY['pending'::text, 'unknown'::text, 'failed'::text, 'succeeded'::text]))),
-    CONSTRAINT invoice_charge_attempts_trigger_source_check CHECK ((trigger_source = ANY (ARRAY['auto_charge'::text, 'dunning_retry'::text, 'external'::text])))
+    decline_code text DEFAULT ''::text NOT NULL,
+    stripe_payment_method_id text DEFAULT ''::text NOT NULL,
+    actor_type text,
+    actor_id text,
+    effective_at timestamp with time zone NOT NULL,
+    CONSTRAINT invoice_charge_attempts_actor_pair_check CHECK (((actor_type IS NULL) = (actor_id IS NULL))),
+    CONSTRAINT invoice_charge_attempts_actor_type_check CHECK ((actor_type = ANY (ARRAY['user'::text, 'api_key'::text, 'customer'::text, 'system'::text]))),
+    CONSTRAINT invoice_charge_attempts_outcome_check CHECK ((outcome = ANY (ARRAY['pending'::text, 'unknown'::text, 'failed'::text, 'succeeded'::text, 'below_minimum'::text]))),
+    CONSTRAINT invoice_charge_attempts_stripe_payment_intent_id_check CHECK ((NOT starts_with(stripe_payment_intent_id, 'out_of_band:'::text))),
+    CONSTRAINT invoice_charge_attempts_trigger_source_check CHECK ((trigger_source = ANY (ARRAY['auto_charge'::text, 'charge_now'::text, 'dunning_retry'::text, 'external'::text])))
 );
 
 ALTER TABLE ONLY public.invoice_charge_attempts FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: invoice_disputes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invoice_disputes (
+    id text DEFAULT ('hc_dsp_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
+    tenant_id text NOT NULL,
+    livemode boolean DEFAULT true NOT NULL,
+    invoice_id text NOT NULL,
+    stripe_dispute_id text NOT NULL,
+    stripe_charge_id text DEFAULT ''::text NOT NULL,
+    stripe_payment_intent_id text NOT NULL,
+    status text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    amount_cents bigint NOT NULL,
+    currency text NOT NULL,
+    evidence_due_by timestamp with time zone,
+    opened_at timestamp with time zone NOT NULL,
+    closed_at timestamp with time zone,
+    last_event_at timestamp with time zone NOT NULL,
+    last_stripe_event_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    credit_note_id text,
+    CONSTRAINT invoice_disputes_amount_cents_check CHECK ((amount_cents >= 0)),
+    CONSTRAINT invoice_disputes_closed_at_matches_status CHECK (((closed_at IS NOT NULL) = (status = ANY (ARRAY['warning_closed'::text, 'won'::text, 'lost'::text, 'prevented'::text])))),
+    CONSTRAINT invoice_disputes_currency_check CHECK (((currency <> ''::text) AND (currency = upper(currency)))),
+    CONSTRAINT invoice_disputes_status_check CHECK ((status = ANY (ARRAY['warning_needs_response'::text, 'warning_under_review'::text, 'warning_closed'::text, 'needs_response'::text, 'under_review'::text, 'appeal_needs_response'::text, 'appeal_under_review'::text, 'won'::text, 'lost'::text, 'prevented'::text]))),
+    CONSTRAINT invoice_disputes_stripe_dispute_id_check CHECK ((stripe_dispute_id <> ''::text)),
+    CONSTRAINT invoice_disputes_stripe_payment_intent_id_check CHECK ((stripe_payment_intent_id <> ''::text))
+);
+
+ALTER TABLE ONLY public.invoice_disputes FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -813,7 +719,9 @@ CREATE TABLE public.invoice_dunning_events (
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     livemode boolean DEFAULT true NOT NULL,
-    recorded_at timestamp with time zone
+    recorded_at timestamp with time zone,
+    CONSTRAINT invoice_dunning_events_event_type_check CHECK ((event_type = ANY (ARRAY['dunning_started'::text, 'retry_attempted'::text, 'escalated'::text, 'resolved'::text]))),
+    CONSTRAINT invoice_dunning_events_state_check CHECK ((state = ANY (ARRAY['active'::text, 'escalated'::text, 'resolved'::text])))
 );
 
 ALTER TABLE ONLY public.invoice_dunning_events FORCE ROW LEVEL SECURITY;
@@ -828,8 +736,7 @@ CREATE TABLE public.invoice_dunning_runs (
     tenant_id text NOT NULL,
     invoice_id text NOT NULL,
     customer_id text,
-    policy_id text NOT NULL,
-    state text DEFAULT 'scheduled'::text NOT NULL,
+    state text NOT NULL,
     reason text,
     attempt_count integer DEFAULT 0 NOT NULL,
     last_attempt_at timestamp with time zone,
@@ -840,7 +747,9 @@ CREATE TABLE public.invoice_dunning_runs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     livemode boolean DEFAULT true NOT NULL,
-    CONSTRAINT invoice_dunning_runs_resolution_check CHECK (((resolution IS NULL) OR (resolution = ANY (ARRAY['payment_recovered'::text, 'invoice_voided'::text, 'invoice_not_collectible'::text, 'retries_exhausted'::text, 'action_failed'::text, 'manually_resolved'::text]))))
+    awaiting_payment_intent_id text,
+    CONSTRAINT invoice_dunning_runs_resolution_check CHECK (((resolution IS NULL) OR (resolution = ANY (ARRAY['payment_recovered'::text, 'invoice_voided'::text, 'invoice_not_collectible'::text, 'retries_exhausted'::text, 'action_failed'::text, 'amount_below_minimum'::text])))),
+    CONSTRAINT invoice_dunning_runs_state_check CHECK ((state = ANY (ARRAY['active'::text, 'escalated'::text, 'resolved'::text])))
 );
 
 ALTER TABLE ONLY public.invoice_dunning_runs FORCE ROW LEVEL SECURITY;
@@ -864,7 +773,6 @@ CREATE TABLE public.invoice_line_items (
     total_amount_cents bigint DEFAULT 0 NOT NULL,
     currency text DEFAULT 'USD'::text NOT NULL,
     pricing_mode text,
-    rating_rule_version_id text,
     billing_period_start timestamp with time zone,
     billing_period_end timestamp with time zone,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -877,14 +785,59 @@ CREATE TABLE public.invoice_line_items (
     tax_rate numeric(7,4) DEFAULT 0 NOT NULL,
     quantity_decimal numeric(38,12) DEFAULT 0 NOT NULL,
     commit_granted_cents bigint,
-    commit_expires_at timestamp with time zone,
     nominal_unit_amount_decimal numeric,
     meter_unit text,
-    CONSTRAINT invoice_line_items_commit_check CHECK ((((commit_granted_cents IS NULL) AND (commit_expires_at IS NULL)) OR ((line_type = 'add_on'::text) AND (commit_granted_cents > 0)))),
-    CONSTRAINT invoice_line_items_line_type_check CHECK ((line_type = ANY (ARRAY['base_fee'::text, 'usage'::text, 'add_on'::text, 'discount'::text, 'tax'::text])))
+    price_id text,
+    dimension_match jsonb,
+    credit_valid_days integer,
+    CONSTRAINT invoice_line_items_commit_check CHECK (((commit_granted_cents IS NULL) OR ((line_type = 'add_on'::text) AND (commit_granted_cents > 0)))),
+    CONSTRAINT invoice_line_items_line_type_check CHECK ((line_type = ANY (ARRAY['base_fee'::text, 'usage'::text, 'add_on'::text])))
 );
 
 ALTER TABLE ONLY public.invoice_line_items FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: invoice_stripe_refunds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invoice_stripe_refunds (
+    id text DEFAULT ('hc_srf_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
+    tenant_id text NOT NULL,
+    livemode boolean DEFAULT true NOT NULL,
+    invoice_id text NOT NULL,
+    stripe_refund_id text NOT NULL,
+    stripe_payment_intent_id text NOT NULL,
+    stripe_charge_id text DEFAULT ''::text NOT NULL,
+    amount_cents bigint NOT NULL,
+    currency text NOT NULL,
+    status text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    failure_reason text DEFAULT ''::text NOT NULL,
+    outcome text NOT NULL,
+    review_reason text DEFAULT ''::text NOT NULL,
+    credit_note_id text,
+    dismissed_note text DEFAULT ''::text NOT NULL,
+    dismissed_at timestamp with time zone,
+    refund_created_at timestamp with time zone NOT NULL,
+    first_event_at timestamp with time zone NOT NULL,
+    last_event_at timestamp with time zone NOT NULL,
+    last_stripe_event_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT invoice_stripe_refunds_amount_cents_check CHECK ((amount_cents > 0)),
+    CONSTRAINT invoice_stripe_refunds_credit_note_matches_outcome CHECK (((credit_note_id IS NOT NULL) = (outcome = 'credit_note'::text))),
+    CONSTRAINT invoice_stripe_refunds_currency_check CHECK (((currency <> ''::text) AND (currency = upper(currency)))),
+    CONSTRAINT invoice_stripe_refunds_dismissed_at_matches_outcome CHECK (((dismissed_at IS NOT NULL) = (outcome = 'dismissed'::text))),
+    CONSTRAINT invoice_stripe_refunds_outcome_check CHECK ((outcome = ANY (ARRAY['awaiting'::text, 'credit_note'::text, 'other_payment'::text, 'needs_review'::text, 'not_refunded'::text, 'dismissed'::text]))),
+    CONSTRAINT invoice_stripe_refunds_review_reason_check CHECK ((review_reason = ANY (ARRAY[''::text, 'invoice_not_paid'::text, 'currency_mismatch'::text, 'seen_late'::text, 'credit_note_refund_failed'::text, 'exceeds_card_refundable'::text, 'exceeds_creditable'::text, 'credit_note_not_written'::text]))),
+    CONSTRAINT invoice_stripe_refunds_review_reason_matches_outcome CHECK ((((review_reason <> ''::text) = (outcome = ANY (ARRAY['needs_review'::text, 'dismissed'::text]))) OR (outcome = 'credit_note'::text))),
+    CONSTRAINT invoice_stripe_refunds_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'requires_action'::text, 'succeeded'::text, 'failed'::text, 'canceled'::text]))),
+    CONSTRAINT invoice_stripe_refunds_stripe_payment_intent_id_check CHECK ((stripe_payment_intent_id <> ''::text)),
+    CONSTRAINT invoice_stripe_refunds_stripe_refund_id_check CHECK ((stripe_refund_id <> ''::text))
+);
+
+ALTER TABLE ONLY public.invoice_stripe_refunds FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -896,7 +849,7 @@ CREATE TABLE public.invoices (
     tenant_id text NOT NULL,
     customer_id text NOT NULL,
     subscription_id text,
-    invoice_number text NOT NULL,
+    invoice_number text,
     status text DEFAULT 'draft'::text NOT NULL,
     payment_status text DEFAULT 'pending'::text NOT NULL,
     currency text DEFAULT 'USD'::text NOT NULL,
@@ -926,10 +879,7 @@ CREATE TABLE public.invoices (
     tax_country text DEFAULT ''::text NOT NULL,
     tax_id text DEFAULT ''::text NOT NULL,
     auto_charge_pending boolean DEFAULT false NOT NULL,
-    source_plan_changed_at timestamp with time zone,
     livemode boolean DEFAULT true NOT NULL,
-    source_subscription_item_id text,
-    source_change_type text,
     tax_provider text DEFAULT ''::text NOT NULL,
     tax_calculation_id text DEFAULT ''::text NOT NULL,
     tax_reverse_charge boolean DEFAULT false NOT NULL,
@@ -940,7 +890,6 @@ CREATE TABLE public.invoices (
     tax_pending_reason text DEFAULT ''::text NOT NULL,
     tax_transaction_id text,
     billing_reason text,
-    stripe_invoice_id text,
     tax_error_code text,
     tax_next_retry_at timestamp with time zone,
     payment_card_brand text,
@@ -948,7 +897,6 @@ CREATE TABLE public.invoices (
     tax_rate numeric(7,4) DEFAULT 0 NOT NULL,
     public_token_encrypted text,
     public_token_hash text,
-    is_simulated boolean DEFAULT false NOT NULL,
     uncollectible_at timestamp with time zone,
     failure_notified_pi text,
     tax_reversed_at timestamp with time zone,
@@ -963,12 +911,18 @@ CREATE TABLE public.invoices (
     provider_synced_at timestamp with time zone,
     bill_to_snapshot jsonb,
     supplier_snapshot jsonb,
-    CONSTRAINT invoices_billing_reason_check CHECK (((billing_reason IS NULL) OR (billing_reason = ANY (ARRAY['subscription_cycle'::text, 'subscription_create'::text, 'subscription_cancel'::text, 'subscription_update'::text, 'manual'::text, 'threshold'::text])))),
+    below_minimum_at timestamp with time zone,
+    paid_out_of_band boolean DEFAULT false NOT NULL,
+    invoice_emailed_at timestamp with time zone,
+    tax_inclusive boolean DEFAULT false NOT NULL,
+    CONSTRAINT invoices_billing_reason_check CHECK (((billing_reason IS NULL) OR (billing_reason = ANY (ARRAY['subscription_cycle'::text, 'subscription_create'::text, 'subscription_cancel'::text, 'subscription_update'::text, 'manual'::text, 'threshold'::text, 'topup'::text])))),
+    CONSTRAINT invoices_invoice_number_check CHECK (((invoice_number IS NOT NULL) OR ((billing_reason = 'topup'::text) AND (status = ANY (ARRAY['draft'::text, 'voided'::text]))))),
+    CONSTRAINT invoices_paid_out_of_band_check CHECK (((NOT paid_out_of_band) OR (stripe_payment_intent_id IS NULL))),
     CONSTRAINT invoices_payment_status_check CHECK ((payment_status = ANY (ARRAY['pending'::text, 'processing'::text, 'succeeded'::text, 'failed'::text, 'unknown'::text]))),
-    CONSTRAINT invoices_source_change_type_check CHECK (((source_change_type IS NULL) OR (source_change_type = ANY (ARRAY['plan'::text, 'quantity'::text, 'add'::text, 'remove'::text])))),
     CONSTRAINT invoices_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'finalized'::text, 'paid'::text, 'voided'::text, 'uncollectible'::text]))),
+    CONSTRAINT invoices_stripe_payment_intent_id_check CHECK ((NOT starts_with(stripe_payment_intent_id, 'out_of_band:'::text))),
     CONSTRAINT invoices_tax_error_code_check CHECK (((tax_error_code IS NULL) OR (tax_error_code = ANY (ARRAY['customer_data_invalid'::text, 'jurisdiction_unsupported'::text, 'provider_outage'::text, 'provider_auth'::text, 'provider_not_configured'::text, 'unknown'::text])))),
-    CONSTRAINT invoices_tax_status_check CHECK ((tax_status = ANY (ARRAY['ok'::text, 'pending'::text, 'failed'::text])))
+    CONSTRAINT invoices_tax_status_check CHECK ((tax_status = ANY (ARRAY['ok'::text, 'pending'::text])))
 );
 
 ALTER TABLE ONLY public.invoices FORCE ROW LEVEL SECURITY;
@@ -1068,6 +1022,21 @@ CREATE VIEW public.leader_status AS
 
 
 --
+-- Name: login_throttle; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.login_throttle (
+    subject text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    blocked_until timestamp with time zone,
+    signed_in_at timestamp with time zone,
+    CONSTRAINT login_throttle_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT login_throttle_subject_check CHECK ((subject ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: member_invitations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1089,40 +1058,20 @@ ALTER TABLE ONLY public.member_invitations FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: meter_pricing_rules; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.meter_pricing_rules (
-    id text DEFAULT ('hc_mpr_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    meter_id text NOT NULL,
-    rating_rule_version_id text NOT NULL,
-    dimension_match jsonb DEFAULT '{}'::jsonb NOT NULL,
-    aggregation_mode text DEFAULT 'sum'::text NOT NULL,
-    priority integer DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT meter_pricing_rules_aggregation_mode_check CHECK ((aggregation_mode = ANY (ARRAY['sum'::text, 'count'::text, 'last_during_period'::text, 'last_ever'::text, 'max'::text])))
-);
-
-ALTER TABLE ONLY public.meter_pricing_rules FORCE ROW LEVEL SECURITY;
-
-
---
 -- Name: meters; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.meters (
     id text DEFAULT ('hc_mtr_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
     tenant_id text NOT NULL,
-    key text NOT NULL,
+    event_name text NOT NULL,
     name text NOT NULL,
     unit text DEFAULT 'unit'::text NOT NULL,
     aggregation text DEFAULT 'sum'::text NOT NULL,
-    rating_rule_version_id text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    livemode boolean DEFAULT true NOT NULL
+    livemode boolean DEFAULT true NOT NULL,
+    CONSTRAINT meters_aggregation_check CHECK ((aggregation = ANY (ARRAY['sum'::text, 'count'::text, 'max'::text, 'last'::text])))
 );
 
 ALTER TABLE ONLY public.meters FORCE ROW LEVEL SECURITY;
@@ -1187,6 +1136,51 @@ ALTER TABLE ONLY public.payment_update_tokens FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: plan_price_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.plan_price_versions (
+    id text DEFAULT ('hc_ppv_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
+    tenant_id text NOT NULL,
+    livemode boolean DEFAULT true NOT NULL,
+    price_id text NOT NULL,
+    valid_from timestamp with time zone NOT NULL,
+    removed boolean DEFAULT false NOT NULL,
+    mode text,
+    unit_amount_cents numeric,
+    tiers jsonb,
+    package_size bigint,
+    package_amount_cents numeric,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT plan_price_versions_mode_check CHECK ((mode = ANY (ARRAY['per_unit'::text, 'graduated'::text, 'package'::text]))),
+    CONSTRAINT plan_price_versions_package_amount_cents_check CHECK ((package_amount_cents >= (0)::numeric)),
+    CONSTRAINT plan_price_versions_package_size_check CHECK ((package_size > 0)),
+    CONSTRAINT plan_price_versions_shape CHECK (((removed AND (mode IS NULL) AND (unit_amount_cents IS NULL) AND (tiers IS NULL) AND (package_size IS NULL) AND (package_amount_cents IS NULL)) OR ((NOT removed) AND (mode = 'per_unit'::text) AND (unit_amount_cents IS NOT NULL) AND (tiers IS NULL) AND (package_size IS NULL) AND (package_amount_cents IS NULL)) OR ((NOT removed) AND (mode = 'graduated'::text) AND (unit_amount_cents IS NULL) AND (jsonb_typeof(tiers) = 'array'::text) AND (package_size IS NULL) AND (package_amount_cents IS NULL)) OR ((NOT removed) AND (mode = 'package'::text) AND (unit_amount_cents IS NULL) AND (tiers IS NULL) AND (package_size IS NOT NULL) AND (package_amount_cents IS NOT NULL)))),
+    CONSTRAINT plan_price_versions_unit_amount_cents_check CHECK ((unit_amount_cents >= (0)::numeric))
+);
+
+ALTER TABLE ONLY public.plan_price_versions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: plan_prices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.plan_prices (
+    id text DEFAULT ('hc_prc_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
+    tenant_id text NOT NULL,
+    livemode boolean DEFAULT true NOT NULL,
+    plan_id text NOT NULL,
+    meter_id text NOT NULL,
+    dimension_match jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT plan_prices_dimension_match_check CHECK (public.plan_price_match_ok(dimension_match))
+);
+
+ALTER TABLE ONLY public.plan_prices FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: plans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1198,9 +1192,8 @@ CREATE TABLE public.plans (
     description text,
     currency text DEFAULT 'USD'::text NOT NULL,
     billing_interval text DEFAULT 'monthly'::text NOT NULL,
-    status text DEFAULT 'draft'::text NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
     base_amount_cents bigint DEFAULT 0 NOT NULL,
-    meter_ids jsonb DEFAULT '[]'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     livemode boolean DEFAULT true NOT NULL,
@@ -1208,7 +1201,7 @@ CREATE TABLE public.plans (
     base_bill_timing text DEFAULT 'in_arrears'::text NOT NULL,
     CONSTRAINT plans_base_bill_timing_check CHECK ((base_bill_timing = ANY (ARRAY['in_advance'::text, 'in_arrears'::text]))),
     CONSTRAINT plans_billing_interval_check CHECK ((billing_interval = ANY (ARRAY['monthly'::text, 'yearly'::text]))),
-    CONSTRAINT plans_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'archived'::text])))
+    CONSTRAINT plans_status_check CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))
 );
 
 ALTER TABLE ONLY public.plans FORCE ROW LEVEL SECURITY;
@@ -1225,41 +1218,14 @@ CREATE TABLE public.provider_cost_rates (
     provider text NOT NULL,
     model text NOT NULL,
     token_type text NOT NULL,
-    cost_per_token numeric(20,12) NOT NULL,
+    unit_cost_cents numeric(22,12) NOT NULL,
     currency text DEFAULT 'USD'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT provider_cost_rates_cost_per_token_check CHECK ((cost_per_token >= (0)::numeric))
+    CONSTRAINT provider_cost_rates_unit_cost_cents_check CHECK ((unit_cost_cents >= (0)::numeric))
 );
 
 ALTER TABLE ONLY public.provider_cost_rates FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: rating_rule_versions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.rating_rule_versions (
-    id text DEFAULT ('hc_rrv_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    rule_key text NOT NULL,
-    name text NOT NULL,
-    version integer DEFAULT 1 NOT NULL,
-    lifecycle_state text DEFAULT 'draft'::text NOT NULL,
-    mode text NOT NULL,
-    currency text DEFAULT 'USD'::text NOT NULL,
-    flat_amount_cents numeric DEFAULT 0 NOT NULL,
-    graduated_tiers jsonb DEFAULT '[]'::jsonb NOT NULL,
-    package_size bigint DEFAULT 0 NOT NULL,
-    package_amount_cents bigint DEFAULT 0 NOT NULL,
-    overage_unit_amount_cents numeric DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    CONSTRAINT rating_rule_versions_lifecycle_state_check CHECK ((lifecycle_state = ANY (ARRAY['draft'::text, 'active'::text, 'archived'::text]))),
-    CONSTRAINT rating_rule_versions_mode_check CHECK ((mode = ANY (ARRAY['flat'::text, 'graduated'::text, 'package'::text])))
-);
-
-ALTER TABLE ONLY public.rating_rule_versions FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1279,6 +1245,19 @@ CREATE TABLE public.recipe_instances (
 );
 
 ALTER TABLE ONLY public.recipe_instances FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: restore_catchup; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.restore_catchup (
+    id boolean DEFAULT true NOT NULL,
+    set_at timestamp with time zone DEFAULT now() NOT NULL,
+    set_by text NOT NULL,
+    anchor timestamp with time zone,
+    CONSTRAINT restore_catchup_id_check CHECK (id)
+);
 
 
 --
@@ -1342,46 +1321,6 @@ ALTER TABLE ONLY public.stripe_webhook_events FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: subscription_item_changes; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.subscription_item_changes (
-    id text DEFAULT ('hc_sic_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    livemode boolean DEFAULT true NOT NULL,
-    subscription_id text NOT NULL,
-    subscription_item_id text,
-    change_type text NOT NULL,
-    from_plan_id text,
-    to_plan_id text,
-    from_quantity bigint,
-    to_quantity bigint,
-    changed_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT subscription_item_changes_change_type_check CHECK ((change_type = ANY (ARRAY['add'::text, 'remove'::text, 'plan'::text, 'quantity'::text])))
-);
-
-ALTER TABLE ONLY public.subscription_item_changes FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: subscription_item_thresholds; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.subscription_item_thresholds (
-    subscription_id text NOT NULL,
-    subscription_item_id text NOT NULL,
-    tenant_id text NOT NULL,
-    usage_gte numeric(38,12) NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT subscription_item_thresholds_usage_gte_check CHECK ((usage_gte > (0)::numeric))
-);
-
-ALTER TABLE ONLY public.subscription_item_thresholds FORCE ROW LEVEL SECURITY;
-
-
---
 -- Name: subscription_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1391,7 +1330,6 @@ CREATE TABLE public.subscription_items (
     livemode boolean DEFAULT true NOT NULL,
     subscription_id text NOT NULL,
     plan_id text NOT NULL,
-    quantity bigint DEFAULT 1 NOT NULL,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     pending_plan_id text,
     pending_plan_effective_at timestamp with time zone,
@@ -1399,8 +1337,7 @@ CREATE TABLE public.subscription_items (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT subscription_items_pending_both_or_neither CHECK ((((pending_plan_id IS NULL) AND (pending_plan_effective_at IS NULL)) OR ((pending_plan_id IS NOT NULL) AND (pending_plan_effective_at IS NOT NULL)))),
-    CONSTRAINT subscription_items_quantity_check CHECK ((quantity >= 1))
+    CONSTRAINT subscription_items_pending_both_or_neither CHECK ((((pending_plan_id IS NULL) AND (pending_plan_effective_at IS NULL)) OR ((pending_plan_id IS NOT NULL) AND (pending_plan_effective_at IS NOT NULL))))
 );
 
 ALTER TABLE ONLY public.subscription_items FORCE ROW LEVEL SECURITY;
@@ -1416,39 +1353,25 @@ CREATE TABLE public.subscriptions (
     code text NOT NULL,
     display_name text NOT NULL,
     customer_id text NOT NULL,
-    status text DEFAULT 'draft'::text NOT NULL,
+    status text NOT NULL,
     billing_time text DEFAULT 'calendar'::text NOT NULL,
-    trial_start_at timestamp with time zone,
-    trial_end_at timestamp with time zone,
     started_at timestamp with time zone,
-    activated_at timestamp with time zone,
     canceled_at timestamp with time zone,
     current_billing_period_start timestamp with time zone,
     current_billing_period_end timestamp with time zone,
     next_billing_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    usage_cap_units bigint,
-    overage_action text DEFAULT 'charge'::text NOT NULL,
     livemode boolean DEFAULT true NOT NULL,
-    test_clock_id text,
     cancel_at_period_end boolean DEFAULT false NOT NULL,
-    cancel_at timestamp with time zone,
-    pause_collection_behavior text,
-    pause_collection_resumes_at timestamp with time zone,
-    billing_threshold_amount_gte bigint,
-    billing_threshold_reset_cycle boolean DEFAULT true NOT NULL,
     billing_anchor_day smallint DEFAULT 0 NOT NULL,
     billing_failed_for timestamp with time zone,
     billing_failure_count integer DEFAULT 0 NOT NULL,
     billing_failed_at timestamp with time zone,
     billing_next_attempt_at timestamp with time zone,
     billing_last_error text,
-    CONSTRAINT subscriptions_billing_threshold_amount_gte_check CHECK (((billing_threshold_amount_gte IS NULL) OR (billing_threshold_amount_gte > 0))),
     CONSTRAINT subscriptions_billing_time_check CHECK ((billing_time = ANY (ARRAY['calendar'::text, 'anniversary'::text]))),
-    CONSTRAINT subscriptions_pause_collection_behavior_check CHECK (((pause_collection_behavior IS NULL) OR (pause_collection_behavior = 'keep_as_draft'::text))),
-    CONSTRAINT subscriptions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'trialing'::text, 'active'::text, 'canceled'::text, 'archived'::text]))),
-    CONSTRAINT subscriptions_test_clock_requires_testmode CHECK (((test_clock_id IS NULL) OR (livemode = false)))
+    CONSTRAINT subscriptions_status_check CHECK ((status = ANY (ARRAY['active'::text, 'canceled'::text])))
 );
 
 ALTER TABLE ONLY public.subscriptions FORCE ROW LEVEL SECURITY;
@@ -1458,7 +1381,7 @@ ALTER TABLE ONLY public.subscriptions FORCE ROW LEVEL SECURITY;
 -- Name: COLUMN subscriptions.billing_failed_for; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.subscriptions.billing_failed_for IS 'The due instant the billing_* failure record is about. The record is live ONLY while this equals LEAST(next_billing_at, CASE WHEN status = ''active'' THEN cancel_at END) on a wall-clock (test_clock_id IS NULL) active or trialing row; otherwise the five billing_* columns are stale leftovers. Read them through domain.SubscriptionBillingFailingSQL, never bare.';
+COMMENT ON COLUMN public.subscriptions.billing_failed_for IS 'The due instant the billing_* failure record is about. The record is live ONLY while this equals next_billing_at on an active row; otherwise the five billing_* columns are stale leftovers. Read them through domain.SubscriptionBillingFailingSQL, never bare.';
 
 
 --
@@ -1525,6 +1448,7 @@ CREATE TABLE public.tenant_settings (
     credit_note_next_seq_live integer DEFAULT 1 NOT NULL,
     tax_rate numeric(7,4) DEFAULT 0 NOT NULL,
     credit_balance_low_threshold_cents bigint,
+    topup_credit_valid_days integer,
     CONSTRAINT tenant_settings_tax_on_failure_check CHECK ((tax_on_failure = 'block'::text)),
     CONSTRAINT tenant_settings_tax_provider_check CHECK ((tax_provider = ANY (ARRAY['none'::text, 'manual'::text, 'stripe_tax'::text])))
 );
@@ -1544,28 +1468,6 @@ CREATE TABLE public.tenants (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['active'::text, 'suspended'::text, 'deleted'::text])))
 );
-
-
---
--- Name: test_clocks; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.test_clocks (
-    id text DEFAULT ('hc_tclk_'::text || encode(public.gen_random_bytes(12), 'hex'::text)) NOT NULL,
-    tenant_id text NOT NULL,
-    livemode boolean DEFAULT false NOT NULL,
-    name text DEFAULT ''::text NOT NULL,
-    frozen_time timestamp with time zone NOT NULL,
-    status text DEFAULT 'ready'::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    last_failure_reason text,
-    last_advance_summary jsonb,
-    CONSTRAINT test_clocks_livemode_check CHECK ((livemode = false)),
-    CONSTRAINT test_clocks_status_check CHECK ((status = ANY (ARRAY['ready'::text, 'advancing'::text, 'internal_failure'::text])))
-);
-
-ALTER TABLE ONLY public.test_clocks FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1602,7 +1504,7 @@ CREATE TABLE public.usage_held_events (
     livemode boolean DEFAULT true NOT NULL,
     source text NOT NULL,
     external_customer_id text NOT NULL,
-    meter_key text NOT NULL,
+    event_name text NOT NULL,
     quantity numeric(38,12) NOT NULL,
     properties jsonb DEFAULT '{}'::jsonb NOT NULL,
     idempotency_key text NOT NULL,
@@ -1755,22 +1657,6 @@ ALTER TABLE ONLY public.audit_log
 
 
 --
--- Name: billed_entries billed_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billed_entries
-    ADD CONSTRAINT billed_entries_pkey PRIMARY KEY (id);
-
-
---
--- Name: billed_entries billed_entries_tenant_id_livemode_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billed_entries
-    ADD CONSTRAINT billed_entries_tenant_id_livemode_idempotency_key_key UNIQUE (tenant_id, livemode, idempotency_key);
-
-
---
 -- Name: billing_intervals billing_intervals_no_overlap; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1811,30 +1697,6 @@ ALTER TABLE ONLY public.checkout_sessions
 
 
 --
--- Name: coupon_redemptions coupon_redemptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupon_redemptions
-    ADD CONSTRAINT coupon_redemptions_pkey PRIMARY KEY (id);
-
-
---
--- Name: coupons coupons_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupons
-    ADD CONSTRAINT coupons_pkey PRIMARY KEY (id);
-
-
---
--- Name: coupons coupons_tenant_id_livemode_code_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupons
-    ADD CONSTRAINT coupons_tenant_id_livemode_code_key UNIQUE (tenant_id, livemode, code);
-
-
---
 -- Name: credit_note_line_items credit_note_line_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1872,14 +1734,6 @@ ALTER TABLE ONLY public.customer_billing_profiles
 
 ALTER TABLE ONLY public.customer_credit_ledger
     ADD CONSTRAINT customer_credit_ledger_pkey PRIMARY KEY (id);
-
-
---
--- Name: customer_discounts customer_discounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customer_discounts
-    ADD CONSTRAINT customer_discounts_pkey PRIMARY KEY (id);
 
 
 --
@@ -1979,6 +1833,14 @@ ALTER TABLE ONLY public.invoice_charge_attempts
 
 
 --
+-- Name: invoice_disputes invoice_disputes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_disputes
+    ADD CONSTRAINT invoice_disputes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: invoice_dunning_events invoice_dunning_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2000,6 +1862,14 @@ ALTER TABLE ONLY public.invoice_dunning_runs
 
 ALTER TABLE ONLY public.invoice_line_items
     ADD CONSTRAINT invoice_line_items_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: invoice_stripe_refunds invoice_stripe_refunds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_stripe_refunds
+    ADD CONSTRAINT invoice_stripe_refunds_pkey PRIMARY KEY (id);
 
 
 --
@@ -2027,6 +1897,14 @@ ALTER TABLE ONLY public.leader_leases
 
 
 --
+-- Name: login_throttle login_throttle_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.login_throttle
+    ADD CONSTRAINT login_throttle_pkey PRIMARY KEY (subject);
+
+
+--
 -- Name: member_invitations member_invitations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2043,22 +1921,6 @@ ALTER TABLE ONLY public.member_invitations
 
 
 --
--- Name: meter_pricing_rules meter_pricing_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meter_pricing_rules
-    ADD CONSTRAINT meter_pricing_rules_pkey PRIMARY KEY (id);
-
-
---
--- Name: meter_pricing_rules meter_pricing_rules_tenant_id_meter_id_rating_rule_version__key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meter_pricing_rules
-    ADD CONSTRAINT meter_pricing_rules_tenant_id_meter_id_rating_rule_version__key UNIQUE (tenant_id, meter_id, rating_rule_version_id);
-
-
---
 -- Name: meters meters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2067,11 +1929,11 @@ ALTER TABLE ONLY public.meters
 
 
 --
--- Name: meters meters_tenant_id_livemode_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: meters meters_tenant_id_livemode_event_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.meters
-    ADD CONSTRAINT meters_tenant_id_livemode_key_key UNIQUE (tenant_id, livemode, key);
+    ADD CONSTRAINT meters_tenant_id_livemode_event_name_key UNIQUE (tenant_id, livemode, event_name);
 
 
 --
@@ -2115,6 +1977,38 @@ ALTER TABLE ONLY public.payment_update_tokens
 
 
 --
+-- Name: plan_price_versions plan_price_versions_at; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_price_versions
+    ADD CONSTRAINT plan_price_versions_at UNIQUE (price_id, valid_from);
+
+
+--
+-- Name: plan_price_versions plan_price_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_price_versions
+    ADD CONSTRAINT plan_price_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: plan_prices plan_prices_identity; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_prices
+    ADD CONSTRAINT plan_prices_identity UNIQUE (tenant_id, plan_id, meter_id, dimension_match);
+
+
+--
+-- Name: plan_prices plan_prices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_prices
+    ADD CONSTRAINT plan_prices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: plans plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2139,22 +2033,6 @@ ALTER TABLE ONLY public.provider_cost_rates
 
 
 --
--- Name: rating_rule_versions rating_rule_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.rating_rule_versions
-    ADD CONSTRAINT rating_rule_versions_pkey PRIMARY KEY (id);
-
-
---
--- Name: rating_rule_versions rating_rule_versions_tenant_id_livemode_rule_key_version_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.rating_rule_versions
-    ADD CONSTRAINT rating_rule_versions_tenant_id_livemode_rule_key_version_key UNIQUE (tenant_id, livemode, rule_key, version);
-
-
---
 -- Name: recipe_instances recipe_instances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2168,6 +2046,14 @@ ALTER TABLE ONLY public.recipe_instances
 
 ALTER TABLE ONLY public.recipe_instances
     ADD CONSTRAINT recipe_instances_tenant_livemode_key_key UNIQUE (tenant_id, livemode, recipe_key);
+
+
+--
+-- Name: restore_catchup restore_catchup_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.restore_catchup
+    ADD CONSTRAINT restore_catchup_pkey PRIMARY KEY (id);
 
 
 --
@@ -2200,22 +2086,6 @@ ALTER TABLE ONLY public.stripe_webhook_events
 
 ALTER TABLE ONLY public.stripe_webhook_events
     ADD CONSTRAINT stripe_webhook_events_tenant_id_livemode_stripe_event_id_key UNIQUE (tenant_id, livemode, stripe_event_id);
-
-
---
--- Name: subscription_item_changes subscription_item_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_changes
-    ADD CONSTRAINT subscription_item_changes_pkey PRIMARY KEY (id);
-
-
---
--- Name: subscription_item_thresholds subscription_item_thresholds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_thresholds
-    ADD CONSTRAINT subscription_item_thresholds_pkey PRIMARY KEY (subscription_item_id);
 
 
 --
@@ -2264,14 +2134,6 @@ ALTER TABLE ONLY public.tenant_settings
 
 ALTER TABLE ONLY public.tenants
     ADD CONSTRAINT tenants_pkey PRIMARY KEY (id);
-
-
---
--- Name: test_clocks test_clocks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.test_clocks
-    ADD CONSTRAINT test_clocks_pkey PRIMARY KEY (id);
 
 
 --
@@ -2363,10 +2225,24 @@ ALTER TABLE ONLY public.webhook_outbox
 
 
 --
--- Name: idx_api_keys_prefix; Type: INDEX; Schema: public; Owner: -
+-- Name: api_keys_key_prefix_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_api_keys_prefix ON public.api_keys USING btree (key_prefix) WHERE (revoked_at IS NULL);
+CREATE UNIQUE INDEX api_keys_key_prefix_key ON public.api_keys USING btree (key_prefix);
+
+
+--
+-- Name: customer_price_overrides_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX customer_price_overrides_active ON public.customer_price_overrides USING btree (tenant_id, customer_id, price_id) WHERE active;
+
+
+--
+-- Name: customer_price_overrides_price; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_price_overrides_price ON public.customer_price_overrides USING btree (tenant_id, price_id);
 
 
 --
@@ -2381,13 +2257,6 @@ CREATE INDEX idx_audit_log_action ON public.audit_log USING btree (tenant_id, li
 --
 
 CREATE INDEX idx_audit_log_actor ON public.audit_log USING btree (tenant_id, livemode, actor_id, created_at DESC, id DESC);
-
-
---
--- Name: idx_audit_log_clock; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_audit_log_clock ON public.audit_log USING btree (tenant_id, livemode, test_clock_id, created_at DESC, id DESC) WHERE (test_clock_id IS NOT NULL);
 
 
 --
@@ -2440,62 +2309,6 @@ CREATE INDEX idx_checkout_sessions_stripe_id ON public.checkout_sessions USING b
 
 
 --
--- Name: idx_coupon_redemptions_coupon; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_coupon_redemptions_coupon ON public.coupon_redemptions USING btree (tenant_id, coupon_id, created_at);
-
-
---
--- Name: idx_coupon_redemptions_customer; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_coupon_redemptions_customer ON public.coupon_redemptions USING btree (tenant_id, customer_id);
-
-
---
--- Name: idx_coupon_redemptions_idempotency; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_coupon_redemptions_idempotency ON public.coupon_redemptions USING btree (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
-
-
---
--- Name: idx_coupon_redemptions_invoice_unique; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_coupon_redemptions_invoice_unique ON public.coupon_redemptions USING btree (tenant_id, coupon_id, invoice_id) WHERE ((invoice_id IS NOT NULL) AND (subscription_id IS NULL));
-
-
---
--- Name: idx_coupon_redemptions_subscription_active; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_coupon_redemptions_subscription_active ON public.coupon_redemptions USING btree (tenant_id, subscription_id) WHERE ((subscription_id IS NOT NULL) AND (voided_at IS NULL));
-
-
---
--- Name: idx_coupon_redemptions_subscription_unique; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_coupon_redemptions_subscription_unique ON public.coupon_redemptions USING btree (tenant_id, coupon_id, subscription_id) WHERE (subscription_id IS NOT NULL);
-
-
---
--- Name: idx_coupons_tenant_archived; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_coupons_tenant_archived ON public.coupons USING btree (tenant_id, archived_at) WHERE (archived_at IS NULL);
-
-
---
--- Name: idx_coupons_tenant_customer; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_coupons_tenant_customer ON public.coupons USING btree (tenant_id, customer_id) WHERE (customer_id IS NOT NULL);
-
-
---
 -- Name: idx_credit_ledger_active_grants; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2524,13 +2337,6 @@ CREATE INDEX idx_credit_ledger_customer ON public.customer_credit_ledger USING b
 
 
 --
--- Name: idx_credit_ledger_proration_dedup; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_credit_ledger_proration_dedup ON public.customer_credit_ledger USING btree (tenant_id, source_subscription_id, source_subscription_item_id, source_change_type, source_plan_changed_at) WHERE ((source_subscription_id IS NOT NULL) AND (source_plan_changed_at IS NOT NULL));
-
-
---
 -- Name: idx_credit_ledger_reversal_dedup; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2545,13 +2351,6 @@ CREATE INDEX idx_credit_notes_invoice_id ON public.credit_notes USING btree (inv
 
 
 --
--- Name: idx_credit_notes_issue_pending; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_credit_notes_issue_pending ON public.credit_notes USING btree (tenant_id, livemode) WHERE (issue_pending AND (status = 'draft'::text));
-
-
---
 -- Name: idx_credit_notes_stripe_refund_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2563,27 +2362,6 @@ CREATE INDEX idx_credit_notes_stripe_refund_id ON public.credit_notes USING btre
 --
 
 CREATE INDEX idx_credit_notes_tax_reversal_pending ON public.credit_notes USING btree (updated_at) WHERE tax_reversal_pending;
-
-
---
--- Name: idx_customer_discounts_active; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_customer_discounts_active ON public.customer_discounts USING btree (tenant_id, customer_id) WHERE (revoked_at IS NULL);
-
-
---
--- Name: idx_customer_discounts_coupon; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_customer_discounts_coupon ON public.customer_discounts USING btree (tenant_id, coupon_id);
-
-
---
--- Name: idx_customer_discounts_idempotency; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_customer_discounts_idempotency ON public.customer_discounts USING btree (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
 
 --
@@ -2622,13 +2400,6 @@ CREATE UNIQUE INDEX idx_customers_cost_dashboard_token_hash ON public.customers 
 
 
 --
--- Name: idx_customers_dunning_policy_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_customers_dunning_policy_id ON public.customers USING btree (tenant_id, dunning_policy_id) WHERE (dunning_policy_id IS NOT NULL);
-
-
---
 -- Name: idx_customers_email_bidx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2640,13 +2411,6 @@ CREATE INDEX idx_customers_email_bidx ON public.customers USING btree (email_bid
 --
 
 CREATE UNIQUE INDEX idx_customers_stripe_customer_id_unique ON public.customers USING btree (tenant_id, livemode, stripe_customer_id) WHERE ((stripe_customer_id IS NOT NULL) AND (stripe_customer_id <> ''::text));
-
-
---
--- Name: idx_customers_test_clock; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_customers_test_clock ON public.customers USING btree (tenant_id, test_clock_id) WHERE (test_clock_id IS NOT NULL);
 
 
 --
@@ -2664,10 +2428,10 @@ CREATE INDEX idx_dashboard_sessions_user ON public.dashboard_sessions USING btre
 
 
 --
--- Name: idx_dunning_policies_one_default_per_tenant; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_dunning_policies_one_per_mode; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_dunning_policies_one_default_per_tenant ON public.dunning_policies USING btree (tenant_id, livemode) WHERE is_default;
+CREATE UNIQUE INDEX idx_dunning_policies_one_per_mode ON public.dunning_policies USING btree (tenant_id, livemode);
 
 
 --
@@ -2706,17 +2470,17 @@ CREATE INDEX idx_email_outbox_tenant_status ON public.email_outbox USING btree (
 
 
 --
--- Name: idx_email_outbox_test_clock; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_email_outbox_test_clock ON public.email_outbox USING btree (test_clock_id) WHERE (test_clock_id IS NOT NULL);
-
-
---
 -- Name: idx_idempotency_expires; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_idempotency_expires ON public.idempotency_keys USING btree (expires_at);
+
+
+--
+-- Name: idx_invoice_disputes_credit_note; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_invoice_disputes_credit_note ON public.invoice_disputes USING btree (credit_note_id) WHERE (credit_note_id IS NOT NULL);
 
 
 --
@@ -2727,17 +2491,10 @@ CREATE INDEX idx_invoices_auto_charge ON public.invoices USING btree (auto_charg
 
 
 --
--- Name: idx_invoices_billing_idempotency; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_invoices_billing_period_dedup; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_invoices_billing_idempotency ON public.invoices USING btree (tenant_id, subscription_id, billing_period_start, billing_period_end) WHERE ((status <> 'voided'::text) AND (source_plan_changed_at IS NULL));
-
-
---
--- Name: idx_invoices_proration_dedup; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_invoices_proration_dedup ON public.invoices USING btree (tenant_id, subscription_id, source_subscription_item_id, source_change_type, source_plan_changed_at) WHERE (source_plan_changed_at IS NOT NULL);
+CREATE UNIQUE INDEX idx_invoices_billing_period_dedup ON public.invoices USING btree (tenant_id, subscription_id, billing_period_start, billing_period_end) WHERE ((status <> 'voided'::text) AND (billing_reason IS DISTINCT FROM 'subscription_update'::text) AND (billing_reason IS DISTINCT FROM 'manual'::text));
 
 
 --
@@ -2752,13 +2509,6 @@ CREATE INDEX idx_invoices_provider_sync_inflight ON public.invoices USING btree 
 --
 
 CREATE UNIQUE INDEX idx_invoices_public_token_hash ON public.invoices USING btree (public_token_hash) WHERE (public_token_hash IS NOT NULL);
-
-
---
--- Name: idx_invoices_stripe_invoice_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_invoices_stripe_invoice_id ON public.invoices USING btree (stripe_invoice_id) WHERE (stripe_invoice_id IS NOT NULL);
 
 
 --
@@ -2825,17 +2575,17 @@ CREATE INDEX idx_invoices_tenant_subscription ON public.invoices USING btree (te
 
 
 --
--- Name: idx_invoices_threshold_unique_per_cycle; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_invoices_threshold_unique_per_cycle ON public.invoices USING btree (tenant_id, subscription_id, billing_period_start) WHERE (billing_reason = 'threshold'::text);
-
-
---
 -- Name: idx_line_items_invoice; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_line_items_invoice ON public.invoice_line_items USING btree (invoice_id);
+
+
+--
+-- Name: idx_login_throttle_last_attempt; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_login_throttle_last_attempt ON public.login_throttle USING btree (last_attempt_at);
 
 
 --
@@ -2850,13 +2600,6 @@ CREATE UNIQUE INDEX idx_member_invitations_pending ON public.member_invitations 
 --
 
 CREATE INDEX idx_member_invitations_tenant ON public.member_invitations USING btree (tenant_id);
-
-
---
--- Name: idx_meter_pricing_rules_lookup; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_meter_pricing_rules_lookup ON public.meter_pricing_rules USING btree (tenant_id, meter_id, priority DESC);
 
 
 --
@@ -2895,13 +2638,6 @@ CREATE INDEX idx_payment_tokens_hash ON public.payment_update_tokens USING btree
 
 
 --
--- Name: idx_price_overrides_active_rule_key; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_price_overrides_active_rule_key ON public.customer_price_overrides USING btree (tenant_id, customer_id, rule_key) WHERE active;
-
-
---
 -- Name: idx_provider_cost_rates_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2916,45 +2652,10 @@ CREATE INDEX idx_recipe_instances_tenant ON public.recipe_instances USING btree 
 
 
 --
--- Name: idx_sic_item; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_sic_item ON public.subscription_item_changes USING btree (subscription_item_id, changed_at);
-
-
---
--- Name: idx_sic_subscription; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_sic_subscription ON public.subscription_item_changes USING btree (subscription_id, changed_at);
-
-
---
--- Name: idx_sic_tenant_changed; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_sic_tenant_changed ON public.subscription_item_changes USING btree (tenant_id, livemode, changed_at);
-
-
---
 -- Name: idx_stripe_provider_credentials_tenant; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_stripe_provider_credentials_tenant ON public.stripe_provider_credentials USING btree (tenant_id);
-
-
---
--- Name: idx_subscription_item_thresholds_subscription; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscription_item_thresholds_subscription ON public.subscription_item_thresholds USING btree (subscription_id);
-
-
---
--- Name: idx_subscription_item_thresholds_tenant; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscription_item_thresholds_tenant ON public.subscription_item_thresholds USING btree (tenant_id);
 
 
 --
@@ -2986,38 +2687,10 @@ CREATE INDEX idx_subscription_items_subscription ON public.subscription_items US
 
 
 --
--- Name: idx_subscriptions_billing_thresholds_amount; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscriptions_billing_thresholds_amount ON public.subscriptions USING btree (id) WHERE (billing_threshold_amount_gte IS NOT NULL);
-
-
---
--- Name: idx_subscriptions_cancel_at; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscriptions_cancel_at ON public.subscriptions USING btree (cancel_at) WHERE (cancel_at IS NOT NULL);
-
-
---
 -- Name: idx_subscriptions_next_billing; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_subscriptions_next_billing ON public.subscriptions USING btree (next_billing_at, status) WHERE (status = 'active'::text);
-
-
---
--- Name: idx_subscriptions_pause_collection_resumes_at; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscriptions_pause_collection_resumes_at ON public.subscriptions USING btree (pause_collection_resumes_at) WHERE (pause_collection_resumes_at IS NOT NULL);
-
-
---
--- Name: idx_subscriptions_test_clock; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_subscriptions_test_clock ON public.subscriptions USING btree (test_clock_id) WHERE (test_clock_id IS NOT NULL);
 
 
 --
@@ -3032,13 +2705,6 @@ CREATE INDEX idx_tax_calculations_invoice ON public.tax_calculations USING btree
 --
 
 CREATE INDEX idx_tax_calculations_tenant ON public.tax_calculations USING btree (tenant_id, created_at DESC);
-
-
---
--- Name: idx_test_clocks_tenant; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_test_clocks_tenant ON public.test_clocks USING btree (tenant_id, created_at DESC);
 
 
 --
@@ -3119,6 +2785,41 @@ CREATE UNIQUE INDEX invoice_charge_attempts_pi ON public.invoice_charge_attempts
 
 
 --
+-- Name: invoice_disputes_invoice; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invoice_disputes_invoice ON public.invoice_disputes USING btree (tenant_id, invoice_id);
+
+
+--
+-- Name: invoice_disputes_stripe_dispute; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX invoice_disputes_stripe_dispute ON public.invoice_disputes USING btree (tenant_id, stripe_dispute_id);
+
+
+--
+-- Name: invoice_stripe_refunds_invoice; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invoice_stripe_refunds_invoice ON public.invoice_stripe_refunds USING btree (tenant_id, invoice_id);
+
+
+--
+-- Name: invoice_stripe_refunds_stripe_refund; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX invoice_stripe_refunds_stripe_refund ON public.invoice_stripe_refunds USING btree (tenant_id, stripe_refund_id);
+
+
+--
+-- Name: plan_prices_meter; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX plan_prices_meter ON public.plan_prices USING btree (tenant_id, meter_id);
+
+
+--
 -- Name: subscription_items_subscription_id_plan_id_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3154,10 +2855,10 @@ CREATE TRIGGER audit_log_immutable_truncate_trg BEFORE TRUNCATE ON public.audit_
 
 
 --
--- Name: subscription_items record_subscription_item_changes; Type: TRIGGER; Schema: public; Owner: -
+-- Name: subscription_items keep_subscription_item_rows; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER record_subscription_item_changes AFTER INSERT OR DELETE OR UPDATE ON public.subscription_items FOR EACH ROW EXECUTE FUNCTION public.record_subscription_item_change();
+CREATE TRIGGER keep_subscription_item_rows AFTER DELETE OR UPDATE OF deleted_at ON public.subscription_items FOR EACH ROW EXECUTE FUNCTION public.keep_subscription_item_rows();
 
 
 --
@@ -3175,13 +2876,6 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.audit_log FOR EACH ROW EXECU
 
 
 --
--- Name: billed_entries set_livemode; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER set_livemode BEFORE INSERT ON public.billed_entries FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
-
-
---
 -- Name: billing_intervals set_livemode; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3193,20 +2887,6 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.billing_intervals FOR EACH R
 --
 
 CREATE TRIGGER set_livemode BEFORE INSERT ON public.billing_provider_connections FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
-
-
---
--- Name: coupon_redemptions set_livemode; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER set_livemode BEFORE INSERT ON public.coupon_redemptions FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
-
-
---
--- Name: coupons set_livemode; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER set_livemode BEFORE INSERT ON public.coupons FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
 
 
 --
@@ -3294,6 +2974,13 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.invoice_charge_attempts FOR 
 
 
 --
+-- Name: invoice_disputes set_livemode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER set_livemode BEFORE INSERT ON public.invoice_disputes FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
+
+
+--
 -- Name: invoice_dunning_events set_livemode; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3312,6 +2999,13 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.invoice_dunning_runs FOR EAC
 --
 
 CREATE TRIGGER set_livemode BEFORE INSERT ON public.invoice_line_items FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
+
+
+--
+-- Name: invoice_stripe_refunds set_livemode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER set_livemode BEFORE INSERT ON public.invoice_stripe_refunds FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
 
 
 --
@@ -3343,6 +3037,20 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.payment_update_tokens FOR EA
 
 
 --
+-- Name: plan_price_versions set_livemode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER set_livemode BEFORE INSERT ON public.plan_price_versions FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
+
+
+--
+-- Name: plan_prices set_livemode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER set_livemode BEFORE INSERT ON public.plan_prices FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
+
+
+--
 -- Name: plans set_livemode; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3354,13 +3062,6 @@ CREATE TRIGGER set_livemode BEFORE INSERT ON public.plans FOR EACH ROW EXECUTE F
 --
 
 CREATE TRIGGER set_livemode BEFORE INSERT ON public.provider_cost_rates FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
-
-
---
--- Name: rating_rule_versions set_livemode; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER set_livemode BEFORE INSERT ON public.rating_rule_versions FOR EACH ROW EXECUTE FUNCTION public.set_livemode_from_session();
 
 
 --
@@ -3450,30 +3151,6 @@ ALTER TABLE ONLY public.audit_log
 
 
 --
--- Name: billed_entries billed_entries_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billed_entries
-    ADD CONSTRAINT billed_entries_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE RESTRICT;
-
-
---
--- Name: billed_entries billed_entries_meter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billed_entries
-    ADD CONSTRAINT billed_entries_meter_id_fkey FOREIGN KEY (meter_id) REFERENCES public.meters(id) ON DELETE RESTRICT;
-
-
---
--- Name: billed_entries billed_entries_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billed_entries
-    ADD CONSTRAINT billed_entries_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
 -- Name: billing_intervals billing_intervals_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3519,30 +3196,6 @@ ALTER TABLE ONLY public.checkout_sessions
 
 ALTER TABLE ONLY public.checkout_sessions
     ADD CONSTRAINT checkout_sessions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
-
-
---
--- Name: coupon_redemptions coupon_redemptions_coupon_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupon_redemptions
-    ADD CONSTRAINT coupon_redemptions_coupon_id_fkey FOREIGN KEY (coupon_id) REFERENCES public.coupons(id) ON DELETE RESTRICT;
-
-
---
--- Name: coupon_redemptions coupon_redemptions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupon_redemptions
-    ADD CONSTRAINT coupon_redemptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: coupons coupons_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.coupons
-    ADD CONSTRAINT coupons_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
 
 
 --
@@ -3610,43 +3263,11 @@ ALTER TABLE ONLY public.customer_credit_ledger
 
 
 --
--- Name: customer_credit_ledger customer_credit_ledger_source_subscription_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customer_credit_ledger
-    ADD CONSTRAINT customer_credit_ledger_source_subscription_item_id_fkey FOREIGN KEY (source_subscription_item_id) REFERENCES public.subscription_items(id) ON DELETE RESTRICT;
-
-
---
 -- Name: customer_credit_ledger customer_credit_ledger_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.customer_credit_ledger
     ADD CONSTRAINT customer_credit_ledger_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: customer_discounts customer_discounts_coupon_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customer_discounts
-    ADD CONSTRAINT customer_discounts_coupon_id_fkey FOREIGN KEY (coupon_id) REFERENCES public.coupons(id) ON DELETE RESTRICT;
-
-
---
--- Name: customer_discounts customer_discounts_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customer_discounts
-    ADD CONSTRAINT customer_discounts_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE CASCADE;
-
-
---
--- Name: customer_discounts customer_discounts_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customer_discounts
-    ADD CONSTRAINT customer_discounts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
 
 
 --
@@ -3690,11 +3311,11 @@ ALTER TABLE ONLY public.customer_price_overrides
 
 
 --
--- Name: customer_price_overrides customer_price_overrides_rating_rule_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: customer_price_overrides customer_price_overrides_price_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.customer_price_overrides
-    ADD CONSTRAINT customer_price_overrides_rating_rule_version_id_fkey FOREIGN KEY (rating_rule_version_id) REFERENCES public.rating_rule_versions(id) ON DELETE RESTRICT;
+    ADD CONSTRAINT customer_price_overrides_price_id_fkey FOREIGN KEY (price_id) REFERENCES public.plan_prices(id) ON DELETE RESTRICT;
 
 
 --
@@ -3706,27 +3327,11 @@ ALTER TABLE ONLY public.customer_price_overrides
 
 
 --
--- Name: customers customers_dunning_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_dunning_policy_id_fkey FOREIGN KEY (dunning_policy_id) REFERENCES public.dunning_policies(id) ON DELETE SET NULL;
-
-
---
 -- Name: customers customers_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.customers
     ADD CONSTRAINT customers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: customers customers_test_clock_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_test_clock_id_fkey FOREIGN KEY (test_clock_id) REFERENCES public.test_clocks(id) ON DELETE SET NULL;
 
 
 --
@@ -3778,6 +3383,30 @@ ALTER TABLE ONLY public.invoice_charge_attempts
 
 
 --
+-- Name: invoice_disputes invoice_disputes_credit_note_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_disputes
+    ADD CONSTRAINT invoice_disputes_credit_note_id_fkey FOREIGN KEY (credit_note_id) REFERENCES public.credit_notes(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: invoice_disputes invoice_disputes_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_disputes
+    ADD CONSTRAINT invoice_disputes_invoice_id_fkey FOREIGN KEY (invoice_id) REFERENCES public.invoices(id) ON DELETE CASCADE;
+
+
+--
+-- Name: invoice_disputes invoice_disputes_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_disputes
+    ADD CONSTRAINT invoice_disputes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: invoice_dunning_events invoice_dunning_events_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3810,14 +3439,6 @@ ALTER TABLE ONLY public.invoice_dunning_runs
 
 
 --
--- Name: invoice_dunning_runs invoice_dunning_runs_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.invoice_dunning_runs
-    ADD CONSTRAINT invoice_dunning_runs_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.dunning_policies(id) ON DELETE RESTRICT;
-
-
---
 -- Name: invoice_dunning_runs invoice_dunning_runs_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3842,19 +3463,35 @@ ALTER TABLE ONLY public.invoice_line_items
 
 
 --
+-- Name: invoice_stripe_refunds invoice_stripe_refunds_credit_note_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_stripe_refunds
+    ADD CONSTRAINT invoice_stripe_refunds_credit_note_id_fkey FOREIGN KEY (credit_note_id) REFERENCES public.credit_notes(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: invoice_stripe_refunds invoice_stripe_refunds_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_stripe_refunds
+    ADD CONSTRAINT invoice_stripe_refunds_invoice_id_fkey FOREIGN KEY (invoice_id) REFERENCES public.invoices(id) ON DELETE CASCADE;
+
+
+--
+-- Name: invoice_stripe_refunds invoice_stripe_refunds_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invoice_stripe_refunds
+    ADD CONSTRAINT invoice_stripe_refunds_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: invoices invoices_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.invoices
     ADD CONSTRAINT invoices_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE RESTRICT;
-
-
---
--- Name: invoices invoices_source_subscription_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.invoices
-    ADD CONSTRAINT invoices_source_subscription_item_id_fkey FOREIGN KEY (source_subscription_item_id) REFERENCES public.subscription_items(id) ON DELETE RESTRICT;
 
 
 --
@@ -3887,38 +3524,6 @@ ALTER TABLE ONLY public.member_invitations
 
 ALTER TABLE ONLY public.member_invitations
     ADD CONSTRAINT member_invitations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
-
-
---
--- Name: meter_pricing_rules meter_pricing_rules_meter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meter_pricing_rules
-    ADD CONSTRAINT meter_pricing_rules_meter_id_fkey FOREIGN KEY (meter_id) REFERENCES public.meters(id) ON DELETE CASCADE;
-
-
---
--- Name: meter_pricing_rules meter_pricing_rules_rating_rule_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meter_pricing_rules
-    ADD CONSTRAINT meter_pricing_rules_rating_rule_version_id_fkey FOREIGN KEY (rating_rule_version_id) REFERENCES public.rating_rule_versions(id) ON DELETE RESTRICT;
-
-
---
--- Name: meter_pricing_rules meter_pricing_rules_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meter_pricing_rules
-    ADD CONSTRAINT meter_pricing_rules_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: meters meters_rating_rule_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.meters
-    ADD CONSTRAINT meters_rating_rule_version_id_fkey FOREIGN KEY (rating_rule_version_id) REFERENCES public.rating_rule_versions(id) ON DELETE RESTRICT;
 
 
 --
@@ -3978,6 +3583,46 @@ ALTER TABLE ONLY public.payment_update_tokens
 
 
 --
+-- Name: plan_price_versions plan_price_versions_price_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_price_versions
+    ADD CONSTRAINT plan_price_versions_price_id_fkey FOREIGN KEY (price_id) REFERENCES public.plan_prices(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: plan_price_versions plan_price_versions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_price_versions
+    ADD CONSTRAINT plan_price_versions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: plan_prices plan_prices_meter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_prices
+    ADD CONSTRAINT plan_prices_meter_id_fkey FOREIGN KEY (meter_id) REFERENCES public.meters(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: plan_prices plan_prices_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_prices
+    ADD CONSTRAINT plan_prices_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.plans(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: plan_prices plan_prices_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.plan_prices
+    ADD CONSTRAINT plan_prices_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: plans plans_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3991,14 +3636,6 @@ ALTER TABLE ONLY public.plans
 
 ALTER TABLE ONLY public.provider_cost_rates
     ADD CONSTRAINT provider_cost_rates_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
-
-
---
--- Name: rating_rule_versions rating_rule_versions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.rating_rule_versions
-    ADD CONSTRAINT rating_rule_versions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
 
 
 --
@@ -4023,54 +3660,6 @@ ALTER TABLE ONLY public.stripe_provider_credentials
 
 ALTER TABLE ONLY public.stripe_webhook_events
     ADD CONSTRAINT stripe_webhook_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: subscription_item_changes subscription_item_changes_from_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_changes
-    ADD CONSTRAINT subscription_item_changes_from_plan_id_fkey FOREIGN KEY (from_plan_id) REFERENCES public.plans(id) ON DELETE RESTRICT;
-
-
---
--- Name: subscription_item_changes subscription_item_changes_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_changes
-    ADD CONSTRAINT subscription_item_changes_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.subscriptions(id) ON DELETE CASCADE;
-
-
---
--- Name: subscription_item_changes subscription_item_changes_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_changes
-    ADD CONSTRAINT subscription_item_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: subscription_item_changes subscription_item_changes_to_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_changes
-    ADD CONSTRAINT subscription_item_changes_to_plan_id_fkey FOREIGN KEY (to_plan_id) REFERENCES public.plans(id) ON DELETE RESTRICT;
-
-
---
--- Name: subscription_item_thresholds subscription_item_thresholds_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_thresholds
-    ADD CONSTRAINT subscription_item_thresholds_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.subscriptions(id) ON DELETE CASCADE;
-
-
---
--- Name: subscription_item_thresholds subscription_item_thresholds_subscription_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscription_item_thresholds
-    ADD CONSTRAINT subscription_item_thresholds_subscription_item_id_fkey FOREIGN KEY (subscription_item_id) REFERENCES public.subscription_items(id) ON DELETE CASCADE;
 
 
 --
@@ -4122,14 +3711,6 @@ ALTER TABLE ONLY public.subscriptions
 
 
 --
--- Name: subscriptions subscriptions_test_clock_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscriptions
-    ADD CONSTRAINT subscriptions_test_clock_id_fkey FOREIGN KEY (test_clock_id) REFERENCES public.test_clocks(id) ON DELETE SET NULL;
-
-
---
 -- Name: tax_calculations tax_calculations_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4151,14 +3732,6 @@ ALTER TABLE ONLY public.tax_calculations
 
 ALTER TABLE ONLY public.tenant_settings
     ADD CONSTRAINT tenant_settings_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
-
-
---
--- Name: test_clocks test_clocks_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.test_clocks
-    ADD CONSTRAINT test_clocks_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
 
 
 --
@@ -4278,12 +3851,6 @@ ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: billed_entries; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.billed_entries ENABLE ROW LEVEL SECURITY;
-
---
 -- Name: billing_intervals; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4300,18 +3867,6 @@ ALTER TABLE public.billing_provider_connections ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.checkout_sessions ENABLE ROW LEVEL SECURITY;
-
---
--- Name: coupon_redemptions; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.coupon_redemptions ENABLE ROW LEVEL SECURITY;
-
---
--- Name: coupons; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: credit_note_line_items; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4336,12 +3891,6 @@ ALTER TABLE public.customer_billing_profiles ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.customer_credit_ledger ENABLE ROW LEVEL SECURITY;
-
---
--- Name: customer_discounts; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.customer_discounts ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: customer_portal_magic_links; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4398,6 +3947,12 @@ ALTER TABLE public.idempotency_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.invoice_charge_attempts ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: invoice_disputes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.invoice_disputes ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: invoice_dunning_events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4416,6 +3971,12 @@ ALTER TABLE public.invoice_dunning_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.invoice_line_items ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: invoice_stripe_refunds; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.invoice_stripe_refunds ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: invoices; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4426,12 +3987,6 @@ ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.member_invitations ENABLE ROW LEVEL SECURITY;
-
---
--- Name: meter_pricing_rules; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.meter_pricing_rules ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: meters; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4452,6 +4007,18 @@ ALTER TABLE public.payment_methods ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_update_tokens ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: plan_price_versions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.plan_price_versions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: plan_prices; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.plan_prices ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: plans; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4462,12 +4029,6 @@ ALTER TABLE public.plans ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.provider_cost_rates ENABLE ROW LEVEL SECURITY;
-
---
--- Name: rating_rule_versions; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.rating_rule_versions ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: recipe_instances; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4486,18 +4047,6 @@ ALTER TABLE public.stripe_provider_credentials ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.stripe_webhook_events ENABLE ROW LEVEL SECURITY;
-
---
--- Name: subscription_item_changes; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.subscription_item_changes ENABLE ROW LEVEL SECURITY;
-
---
--- Name: subscription_item_thresholds; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.subscription_item_thresholds ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: subscription_items; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4521,182 +4070,288 @@ ALTER TABLE public.tax_calculations ENABLE ROW LEVEL SECURITY;
 -- Name: api_keys tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.api_keys USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.api_keys USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: audit_log tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.audit_log USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: billed_entries tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.billed_entries USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.audit_log USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: billing_intervals tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.billing_intervals USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.billing_intervals USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: billing_provider_connections tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.billing_provider_connections USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.billing_provider_connections USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: checkout_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.checkout_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: coupon_redemptions tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.coupon_redemptions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: coupons tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.coupons USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.checkout_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: credit_note_line_items tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.credit_note_line_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.credit_note_line_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: credit_notes tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.credit_notes USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.credit_notes USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customer_billing_profiles tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customer_billing_profiles USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.customer_billing_profiles USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customer_credit_ledger tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customer_credit_ledger USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: customer_discounts tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.customer_discounts USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR (tenant_id = current_setting('app.tenant_id'::text, true))));
+CREATE POLICY tenant_isolation ON public.customer_credit_ledger USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customer_portal_magic_links tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customer_portal_magic_links USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.customer_portal_magic_links USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customer_portal_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customer_portal_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.customer_portal_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customer_price_overrides tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customer_price_overrides USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.customer_price_overrides USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: customers tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.customers USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.customers USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: dashboard_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.dashboard_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.dashboard_sessions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: dunning_policies tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.dunning_policies USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.dunning_policies USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: email_outbox tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.email_outbox USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.email_outbox USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: idempotency_keys tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.idempotency_keys USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.idempotency_keys USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: invoice_charge_attempts tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoice_charge_attempts USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.invoice_charge_attempts USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
+
+
+--
+-- Name: invoice_disputes tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.invoice_disputes USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: invoice_dunning_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoice_dunning_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.invoice_dunning_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: invoice_dunning_runs tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoice_dunning_runs USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.invoice_dunning_runs USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: invoice_line_items tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoice_line_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.invoice_line_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
+
+
+--
+-- Name: invoice_stripe_refunds tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.invoice_stripe_refunds USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: invoices tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoices USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.invoices USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
@@ -4707,101 +4362,147 @@ CREATE POLICY tenant_isolation ON public.member_invitations USING (((current_set
 
 
 --
--- Name: meter_pricing_rules tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.meter_pricing_rules USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR (tenant_id = current_setting('app.tenant_id'::text, true))));
-
-
---
 -- Name: meters tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.meters USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.meters USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: payment_methods tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.payment_methods USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.payment_methods USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: payment_update_tokens tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.payment_update_tokens USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.payment_update_tokens USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
+
+
+--
+-- Name: plan_price_versions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.plan_price_versions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
+
+
+--
+-- Name: plan_prices tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.plan_prices USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: plans tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.plans USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.plans USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: provider_cost_rates tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.provider_cost_rates USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: rating_rule_versions tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.rating_rule_versions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.provider_cost_rates USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: recipe_instances tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.recipe_instances USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.recipe_instances USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: stripe_provider_credentials tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.stripe_provider_credentials USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.stripe_provider_credentials USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: stripe_webhook_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.stripe_webhook_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: subscription_item_changes tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.subscription_item_changes USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
--- Name: subscription_item_thresholds tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.subscription_item_thresholds USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR (tenant_id = current_setting('app.tenant_id'::text, true))));
+CREATE POLICY tenant_isolation ON public.stripe_webhook_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: subscription_items tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.subscription_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.subscription_items USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: subscriptions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.subscriptions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.subscriptions USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
@@ -4819,24 +4520,27 @@ CREATE POLICY tenant_isolation ON public.tenant_settings USING (((current_settin
 
 
 --
--- Name: test_clocks tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.test_clocks USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
-
-
---
 -- Name: usage_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.usage_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.usage_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: usage_held_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.usage_held_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.usage_held_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
@@ -4850,28 +4554,48 @@ CREATE POLICY tenant_isolation ON public.user_tenants USING (((current_setting('
 -- Name: webhook_deliveries tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.webhook_deliveries USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.webhook_deliveries USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: webhook_endpoints tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.webhook_endpoints USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.webhook_endpoints USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: webhook_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.webhook_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.webhook_events USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
 -- Name: webhook_outbox tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.webhook_outbox USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode = (current_setting('app.livemode'::text, true) IS DISTINCT FROM 'off'::text)))));
+CREATE POLICY tenant_isolation ON public.webhook_outbox USING (((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ((tenant_id = current_setting('app.tenant_id'::text, true)) AND (livemode =
+CASE current_setting('app.livemode'::text, true)
+    WHEN 'on'::text THEN true
+    WHEN 'off'::text THEN false
+    ELSE NULL::boolean
+END))));
 
 
 --
@@ -4879,12 +4603,6 @@ CREATE POLICY tenant_isolation ON public.webhook_outbox USING (((current_setting
 --
 
 ALTER TABLE public.tenant_settings ENABLE ROW LEVEL SECURITY;
-
---
--- Name: test_clocks; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.test_clocks ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: usage_events; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4964,13 +4682,6 @@ GRANT SELECT,INSERT,REFERENCES,TRIGGER ON TABLE public.audit_log TO hardcount_ap
 
 
 --
--- Name: TABLE billed_entries; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.billed_entries TO hardcount_app;
-
-
---
 -- Name: TABLE billing_intervals; Type: ACL; Schema: public; Owner: -
 --
 
@@ -4982,20 +4693,6 @@ GRANT ALL ON TABLE public.billing_intervals TO hardcount_app;
 --
 
 GRANT ALL ON TABLE public.billing_provider_connections TO hardcount_app;
-
-
---
--- Name: TABLE coupon_redemptions; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.coupon_redemptions TO hardcount_app;
-
-
---
--- Name: TABLE coupons; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.coupons TO hardcount_app;
 
 
 --
@@ -5044,7 +4741,7 @@ GRANT ALL ON TABLE public.customer_portal_sessions TO hardcount_app;
 -- Name: TABLE customer_price_overrides; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT ALL ON TABLE public.customer_price_overrides TO hardcount_app;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.customer_price_overrides TO hardcount_app;
 
 
 --
@@ -5076,6 +4773,13 @@ GRANT ALL ON TABLE public.invoice_charge_attempts TO hardcount_app;
 
 
 --
+-- Name: TABLE invoice_disputes; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.invoice_disputes TO hardcount_app;
+
+
+--
 -- Name: TABLE invoice_dunning_events; Type: ACL; Schema: public; Owner: -
 --
 
@@ -5094,6 +4798,13 @@ GRANT ALL ON TABLE public.invoice_dunning_runs TO hardcount_app;
 --
 
 GRANT ALL ON TABLE public.invoice_line_items TO hardcount_app;
+
+
+--
+-- Name: TABLE invoice_stripe_refunds; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.invoice_stripe_refunds TO hardcount_app;
 
 
 --
@@ -5118,10 +4829,10 @@ GRANT SELECT ON TABLE public.leader_status TO hardcount_app;
 
 
 --
--- Name: TABLE meter_pricing_rules; Type: ACL; Schema: public; Owner: -
+-- Name: TABLE login_throttle; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT ALL ON TABLE public.meter_pricing_rules TO hardcount_app;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.login_throttle TO hardcount_app;
 
 
 --
@@ -5146,6 +4857,20 @@ GRANT ALL ON TABLE public.payment_update_tokens TO hardcount_app;
 
 
 --
+-- Name: TABLE plan_price_versions; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.plan_price_versions TO hardcount_app;
+
+
+--
+-- Name: TABLE plan_prices; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.plan_prices TO hardcount_app;
+
+
+--
 -- Name: TABLE plans; Type: ACL; Schema: public; Owner: -
 --
 
@@ -5153,17 +4878,17 @@ GRANT ALL ON TABLE public.plans TO hardcount_app;
 
 
 --
--- Name: TABLE rating_rule_versions; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.rating_rule_versions TO hardcount_app;
-
-
---
 -- Name: TABLE recipe_instances; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT ALL ON TABLE public.recipe_instances TO hardcount_app;
+
+
+--
+-- Name: TABLE restore_catchup; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.restore_catchup TO hardcount_app;
 
 
 --
@@ -5178,20 +4903,6 @@ GRANT ALL ON TABLE public.stripe_provider_credentials TO hardcount_app;
 --
 
 GRANT ALL ON TABLE public.stripe_webhook_events TO hardcount_app;
-
-
---
--- Name: TABLE subscription_item_changes; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.subscription_item_changes TO hardcount_app;
-
-
---
--- Name: TABLE subscription_item_thresholds; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.subscription_item_thresholds TO hardcount_app;
 
 
 --
@@ -5220,13 +4931,6 @@ GRANT ALL ON TABLE public.tenant_settings TO hardcount_app;
 --
 
 GRANT ALL ON TABLE public.tenants TO hardcount_app;
-
-
---
--- Name: TABLE test_clocks; Type: ACL; Schema: public; Owner: -
---
-
-GRANT ALL ON TABLE public.test_clocks TO hardcount_app;
 
 
 --
@@ -5283,3 +4987,10 @@ FROM unnest(ARRAY['billing','dunning','webhook_outbox','email_outbox','webhook_d
 --
 
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_log FROM hardcount_app;
+
+--
+-- Migration 00223's revoke and grant, as written, for the same reason.
+--
+
+REVOKE ALL ON TABLE public.restore_catchup FROM hardcount_app;
+GRANT SELECT ON TABLE public.restore_catchup TO hardcount_app;
