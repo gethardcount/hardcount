@@ -814,7 +814,7 @@ func (e *Engine) fireThreshold(ctx context.Context, sub domain.Subscription, eva
 			)
 			return false, nil
 		}
-		if errors.Is(err, subscription.ErrWatermarkMoved) {
+		if errors.Is(err, subscription.ErrPeriodMoved) {
 			slog.InfoContext(ctx, "threshold fire skipped — period moved under the fire; re-evaluated next tick against the new period",
 				"subscription_id", sub.ID, "tenant_id", sub.TenantID,
 				"period_start", periodStart)

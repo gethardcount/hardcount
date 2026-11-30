@@ -36,7 +36,7 @@ type CustomerReader interface {
 // BillWriter writes, on the caller's transaction, a bill planned before that
 // transaction opened (ADR-139). locked is the row the transaction's
 // compare-and-set returned. inv is empty when there is nothing to bill.
-// ErrWatermarkMoved means something the plan read changed before the
+// ErrPeriodMoved means something the plan read changed before the
 // transaction, and nothing was written: the caller rolls back and plans
 // again. Any other error rolls the change back. After commit the caller runs
 // afterCommit (never nil on success: it counts usage the invoice left
@@ -1254,7 +1254,7 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 // The final invoice is priced before the cancel's transaction (ADR-139).
 // When the subscription changes in between twice in a row (its period, a
 // threshold invoice, its items), the cancel writes nothing and returns
-// ErrWatermarkMoved; the handler answers 409 concurrent_change. An ended
+// ErrPeriodMoved; the handler answers 409 concurrent_change. An ended
 // period that an attempt closed first stays billed.
 func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.cancel(ctx, tenantID, id, 0)
@@ -1265,7 +1265,7 @@ func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subsc
 // *InsideInvoiceGraceError and changes nothing, and dunning runs it again
 // when the grace ends (ADR-120 amendment 2026-10-22). Dunning's context is
 // bound to its instant, so both attempts cancel at that instant; a period
-// moved past it answers ErrWatermarkMoved, and dunning runs the action again
+// moved past it answers ErrPeriodMoved, and dunning runs the action again
 // later with a new instant.
 func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.cancel(ctx, tenantID, id, s.invoiceGrace)
@@ -1275,7 +1275,7 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 // priced before the cancel's transaction (ADR-139), and something it read can
 // change before that transaction locks the row: a period close or a threshold
 // invoice. The cancel then wrote nothing, so it plans again
-// from the new row. A second change answers ErrWatermarkMoved: a subscription
+// from the new row. A second change answers ErrPeriodMoved: a subscription
 // two writers keep changing is not this call's to win by looping.
 const cancelAttempts = 2
 
@@ -1287,7 +1287,7 @@ func (s *Service) cancel(ctx context.Context, tenantID, id string, grace time.Du
 	for attempt := 1; attempt <= cancelAttempts; attempt++ {
 		var canceled domain.Subscription
 		canceled, err = s.cancelOnce(ctx, tenantID, id, grace)
-		if !errors.Is(err, ErrWatermarkMoved) {
+		if !errors.Is(err, ErrPeriodMoved) {
 			return canceled, err
 		}
 		slog.InfoContext(ctx, "cancel: the subscription changed while the cancel was priced; nothing was written",
@@ -1336,27 +1336,27 @@ func (s *Service) planCancel(ctx context.Context, tenantID string, sub domain.Su
 // so with the row held it proves the items: the live items read on tx
 // (locked.Items) must be the ones planned (sameItems), and the
 // billing-interval rows read on tx must be the ones read before the plan
-// (sameIntervals). Either change answers ErrWatermarkMoved, and nothing is
+// (sameIntervals). Either change answers ErrPeriodMoved, and nothing is
 // written. Then the writer writes the plan.
 func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
 		return domain.Invoice{}, func() {}, nil
 	}
 	if !sameItems(locked.Items, pc.sub.Items) {
-		return domain.Invoice{}, nil, ErrWatermarkMoved
+		return domain.Invoice{}, nil, ErrPeriodMoved
 	}
 	onTx, err := store.ListItemIntervalsTx(ctx, tx, locked.ID)
 	if err != nil {
 		return domain.Invoice{}, nil, fmt.Errorf("read billing intervals on the cancel's transaction: %w", err)
 	}
 	if !sameIntervals(onTx, pc.intervals) {
-		return domain.Invoice{}, nil, ErrWatermarkMoved
+		return domain.Invoice{}, nil, ErrPeriodMoved
 	}
 	return pc.write(ctx, tx, locked)
 }
 
 // cancelOnce is one attempt of a cancel: read, plan, then write in one
-// transaction. ErrWatermarkMoved means nothing was written and the cancel can
+// transaction. ErrPeriodMoved means nothing was written and the cancel can
 // plan again.
 func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, error) {
 	// A cancel can arrive after the period ended and before the billing run
@@ -1388,10 +1388,10 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace tim
 	// nothing for a period the subscription is already in, while the
 	// compare-and-set passes on that row. So that row is not planned. The
 	// next attempt, on the same instant, refuses it again, and the cancel
-	// answers ErrWatermarkMoved (a 409); a new request takes a new instant.
+	// answers ErrPeriodMoved (a 409); a new request takes a new instant.
 	at := clock.Now(ctx)
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(at) {
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 
 	// The final partial-period invoice (in_arrears prorated base and usage

@@ -63,12 +63,12 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, Next: sub.NextBillingAt, Status: sub.Status}
 }
 
-// ErrWatermarkMoved: the row's period or status no longer matches the
+// ErrPeriodMoved: the row's period or status no longer matches the
 // caller's PeriodSnapshot — another closer (a cycle close, a threshold fire,
 // a cancel) committed first. Everything derived from that snapshot is stale;
 // the caller wrote nothing, rolls back and re-reads. The snapshot, not
 // monotonicity, is the guard (ADR-115).
-var ErrWatermarkMoved = errors.New("subscription: billing period moved under the caller's snapshot")
+var ErrPeriodMoved = errors.New("subscription: billing period moved under the caller's snapshot")
 
 // BillingFailureWrite is one counted billing failure for
 // PostgresStore.RecordBillingFailure (ADR-119).
@@ -123,7 +123,7 @@ type Store interface {
 	// next_billing_at. Every closer — cycle close, threshold fire
 	// (verify-only) — runs it as the FIRST statement of its tx, so nothing
 	// derived from a stale snapshot can commit.
-	// 0 rows → ErrWatermarkMoved (ErrNotFound if the row is gone).
+	// 0 rows → ErrPeriodMoved (ErrNotFound if the row is gone).
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
 	// CancelAtomicWithBill cancels the subscription at `at` AND runs billFn
@@ -136,7 +136,7 @@ type Store interface {
 	// matches only an active row that still holds
 	// `expected` (status, period start, next_billing_at), the row the caller
 	// planned the bill from. 0 rows → ErrNotFound (row gone), InvalidState
-	// "already terminated" (canceled), or ErrWatermarkMoved (the period or
+	// "already terminated" (canceled), or ErrPeriodMoved (the period or
 	// status moved; nothing was written and the caller plans again). It then
 	// seals every open billing interval at `at` before billFn runs.
 	//

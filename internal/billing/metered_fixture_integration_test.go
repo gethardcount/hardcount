@@ -280,7 +280,7 @@ func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tena
 		return a.closePeriodTxErr
 	}
 	err := a.subStoreAdapter.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
-	if errors.Is(err, subscription.ErrWatermarkMoved) {
+	if errors.Is(err, subscription.ErrPeriodMoved) {
 		a.moved.Add(1)
 	}
 	return err

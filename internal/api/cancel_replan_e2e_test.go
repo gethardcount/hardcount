@@ -63,7 +63,7 @@ func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 // not store the 409, and the same request with the same Idempotency-Key then
 // cancels.
 //
-// Mutation: drop the ErrWatermarkMoved mapping in the cancel handler → a 500,
+// Mutation: drop the ErrPeriodMoved mapping in the cancel handler → a 500,
 // which the idempotency layer stores and replays.
 func TestCancel_SnapshotMovedTwice_Answers409(t *testing.T) {
 	r := newLagRig(t, "in_arrears", false)

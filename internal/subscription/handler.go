@@ -272,7 +272,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		// may be sent again, as may a cancel that lost a deadlock or a lock
 		// wait: the only thing either commits first is an ended period's
 		// invoice, which the period CAS never bills twice (ADR-136).
-		if errors.Is(err, ErrWatermarkMoved) {
+		if errors.Is(err, ErrPeriodMoved) {
 			err = respond.ConcurrentChange()
 		}
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")

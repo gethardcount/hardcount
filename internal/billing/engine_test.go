@@ -332,7 +332,7 @@ func mockSnapshotMatches(s domain.Subscription, expected subscription.PeriodSnap
 
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
 // CAS: the row must still match `expected` or nothing changes and
-// ErrWatermarkMoved is returned.
+// ErrPeriodMoved is returned.
 func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
 	m.closePeriodCalls++
 	if m.closePeriodErr != nil {
@@ -343,7 +343,7 @@ func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, exp
 		return errs.ErrNotFound
 	}
 	if !mockSnapshotMatches(s, expected) {
-		return subscription.ErrWatermarkMoved
+		return subscription.ErrPeriodMoved
 	}
 	s.CurrentBillingPeriodStart = &start
 	s.CurrentBillingPeriodEnd = &end
@@ -399,7 +399,7 @@ func (m *mockSubs) RecordBillingFailure(context.Context, string, string, subscri
 }
 
 // FireScheduledCancellationTx mirrors the store's terminal close: CAS on
-// status=active AND the period snapshot; a loser sees ErrWatermarkMoved.
+// status=active AND the period snapshot; a loser sees ErrPeriodMoved.
 func (m *mockSubs) FireScheduledCancellationTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	m.closePeriodCalls++
 	s, ok := m.subs[id]
@@ -407,7 +407,7 @@ func (m *mockSubs) FireScheduledCancellationTx(_ context.Context, _ *sql.Tx, _, 
 		return domain.Subscription{}, errs.ErrNotFound
 	}
 	if s.Status != domain.SubscriptionActive || !mockSnapshotMatches(s, expected) {
-		return domain.Subscription{}, subscription.ErrWatermarkMoved
+		return domain.Subscription{}, subscription.ErrPeriodMoved
 	}
 	s.Status = domain.SubscriptionCanceled
 	atCopy := at

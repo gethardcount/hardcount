@@ -329,7 +329,7 @@ type SubscriptionReader interface {
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 	// ClosePeriodTx is THE period writer: one UPDATE that row-locks the
 	// subscription and proves `expected` (status, period start, watermark),
-	// then re-stamps the period. subscription.ErrWatermarkMoved when the
+	// then re-stamps the period. subscription.ErrPeriodMoved when the
 	// snapshot is stale — the caller wrote nothing. The threshold fire calls
 	// it verify-only (same values) to take the lock and prove the
 	// snapshot before inserting.
@@ -356,7 +356,7 @@ type SubscriptionReader interface {
 	// canceled, CAS-ing on `expected` as well as status='active',
 	// seals its intervals and enqueues subscription.canceled; the final
 	// invoice is inserted on the same tx. The `at` argument is the close's
-	// instant, written as canceled_at. subscription.ErrWatermarkMoved covers
+	// instant, written as canceled_at. subscription.ErrPeriodMoved covers
 	// both "period moved" and "already terminated" — the closer's snapshot is
 	// stale either way.
 	FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error)
@@ -1147,7 +1147,7 @@ type periodCloseOutcome struct {
 // Steps 3-4 run only when lines != nil (an empty close advances without an
 // invoice). No network I/O inside: tax ran before, CommitTax / credits /
 // charge run after. The invoice store queues the invoice's invoice.finalized
-// on this tx. Error contract: subscription.ErrWatermarkMoved
+// on this tx. Error contract: subscription.ErrPeriodMoved
 // → errPeriodMoved (nothing written); anything else, a unique violation
 // included, is an error and nothing is written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
@@ -1179,7 +1179,7 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 			return fmt.Errorf("re-read threshold watermark: %w", err)
 		}
 		if !sameInstant(current, builtAgainst) {
-			return subscription.ErrWatermarkMoved
+			return subscription.ErrPeriodMoved
 		}
 
 		if lines == nil {
@@ -1205,7 +1205,7 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		out.inv = created
 		return nil
 	})
-	if errors.Is(err, subscription.ErrWatermarkMoved) {
+	if errors.Is(err, subscription.ErrPeriodMoved) {
 		slog.InfoContext(ctx, "billing period moved under this close — nothing written; re-reading",
 			"subscription_id", sub.ID, "tenant_id", sub.TenantID,
 			"period_start", periodStart, "period_end", periodEnd)
@@ -2964,7 +2964,7 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 // statement returned. In this order:
 //  1. The threshold watermark, read again on tx and held FOR KEY SHARE. A
 //     fire or a void that committed since the plan read it answers
-//     subscription.ErrWatermarkMoved, and nothing is written. A void that
+//     subscription.ErrPeriodMoved, and nothing is written. A void that
 //     comes after this read waits for the commit, and the window it covered
 //     is forgiven (ADR-066 amendment 2026-10-23).
 //  2. The final invoice: the tenant's invoice number row, the insert, the
@@ -2986,7 +2986,7 @@ func (e *Engine) writePlanned(ctx context.Context, tx *sql.Tx, locked domain.Sub
 			return domain.Invoice{}, fmt.Errorf("final-on-cancel invoice: re-read threshold watermark: %w", err)
 		}
 		if !sameInstant(current, final.builtAgainst) {
-			return domain.Invoice{}, subscription.ErrWatermarkMoved
+			return domain.Invoice{}, subscription.ErrPeriodMoved
 		}
 	}
 	inv, err := e.writeFinalOnCancel(ctx, tx, locked, final)

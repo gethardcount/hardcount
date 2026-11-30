@@ -41,7 +41,7 @@ import (
 // a compare-and-set on the period the plan was priced from; then the items and
 // the billing-interval rows are compared with the ones planned, and the
 // threshold watermark is read again. Anything that moved answers
-// ErrWatermarkMoved with nothing written, and the cancel plans once more.
+// ErrPeriodMoved with nothing written, and the cancel plans once more.
 //
 // Before, the pricing ran after the cancel's UPDATE: a slow tax call held the
 // subscription row and a pool connection for its whole length, and about 20
@@ -614,7 +614,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	// The billing run closes the period while the cancel is priced: the
 	// period moves and no item does. The cancel's instant is bound before the
 	// boundary, as dunning's is, so the next attempt finds a period that
-	// starts after it and does not plan: the cancel returns ErrWatermarkMoved
+	// starts after it and does not plan: the cancel returns ErrPeriodMoved
 	// with nothing written, and June's usage is billed once, on the period's
 	// own invoice. Mutation M3 (drop the period predicates from the cancel's
 	// compare-and-set) → the cancel commits a final invoice for the closed
@@ -633,8 +633,8 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 			return nil
 		})
 		beforeBoundary := clock.WithEffectiveNow(r.ctx, prepaidPeriodEnd.Add(-time.Hour))
-		if _, err := r.subSvc.Cancel(beforeBoundary, r.tenantID, r.subID); !errors.Is(err, subscription.ErrWatermarkMoved) {
-			t.Errorf("cancel: %v, want ErrWatermarkMoved: its instant is before the period the close opened", err)
+		if _, err := r.subSvc.Cancel(beforeBoundary, r.tenantID, r.subID); !errors.Is(err, subscription.ErrPeriodMoved) {
+			t.Errorf("cancel: %v, want ErrPeriodMoved: its instant is before the period the close opened", err)
 		}
 		pe.check(t)
 		sub, err := subscription.NewPostgresStore(r.db).Get(r.ctx, r.tenantID, r.subID)

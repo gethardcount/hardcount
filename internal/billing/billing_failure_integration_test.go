@@ -895,7 +895,7 @@ func TestBillingFailure_GateDeclinedSubIsNotCountedAsNoProgress(t *testing.T) {
 func TestBillingFailure_StillDueAfterACleanAttemptIsCounted(t *testing.T) {
 	env := newBillFailureEnv(t, "Billing Failure No Progress")
 	a := env.dueSub(t, "sub-a", env.planOK, env.periodEnd)
-	stuck := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{env.subs}, closePeriodTxErr: subscription.ErrWatermarkMoved}
+	stuck := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{env.subs}, closePeriodTxErr: subscription.ErrPeriodMoved}
 	_, errs := env.newEngine(stuck, env.pricing).RunCycle(env.ctx, 50, nil)
 	onlyFailure(t, errs, a.ID)
 	bf := env.get(t, a.ID).BillingFailure

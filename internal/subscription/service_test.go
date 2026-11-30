@@ -170,7 +170,7 @@ func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, tenantID, id stri
 		return errs.ErrNotFound
 	}
 	if !snapshotMatches(s, expected) {
-		return ErrWatermarkMoved
+		return ErrPeriodMoved
 	}
 	s.CurrentBillingPeriodStart = &periodStart
 	s.CurrentBillingPeriodEnd = &periodEnd
@@ -200,7 +200,7 @@ func (m *memStore) cancelAtomic(tenantID, id string, expected PeriodSnapshot, at
 		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", s.Status))
 	}
 	if !snapshotMatches(s, expected) {
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 	s.Status = domain.SubscriptionCanceled
 	s.CanceledAt = &at
@@ -652,7 +652,7 @@ type fakeBiller struct {
 	writeErr   error
 	// planAts is the instant of each PlanCancelBill call and plannedFrom the
 	// row it priced; writeMoved is how many writer calls answer
-	// ErrWatermarkMoved first. onPlan, when set, runs inside each
+	// ErrPeriodMoved first. onPlan, when set, runs inside each
 	// PlanCancelBill call, as a change that commits while the cancel is
 	// priced.
 	planAts     []time.Time
@@ -677,7 +677,7 @@ type fakeBiller struct {
 // planAts and its row in plannedFrom, and runs onPlan; it fails with
 // finalCancelErr. Its writer counts its writes in writeCalls and fails with
 // writeErr. While writeMoved is above zero, the writer answers
-// ErrWatermarkMoved instead, once per call, as a change that committed while
+// ErrPeriodMoved instead, once per call, as a change that committed while
 // the cancel was priced would.
 func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, at time.Time) (BillWriter, error) {
 	f.finalCalls++
@@ -692,7 +692,7 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 	return func(context.Context, *sql.Tx, domain.Subscription) (domain.Invoice, func(), error) {
 		if f.writeMoved > 0 {
 			f.writeMoved--
-			return domain.Invoice{}, nil, ErrWatermarkMoved
+			return domain.Invoice{}, nil, ErrPeriodMoved
 		}
 		f.writeCalls++
 		if f.writeErr != nil {

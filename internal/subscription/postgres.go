@@ -414,7 +414,7 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 // status, period start and next_billing_at the caller priced the bill from.
 // Zero rows resolve to ErrNotFound (row gone), InvalidState "already
 // terminated" (canceled, today's answer to a second cancel), or
-// ErrWatermarkMoved (anything else moved; nothing was written, and the
+// ErrPeriodMoved (anything else moved; nothing was written, and the
 // caller plans again from the new row).
 func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -447,7 +447,7 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 		if current == string(domain.SubscriptionCanceled) {
 			return domain.Subscription{}, errAlreadyTerminated(domain.SubscriptionStatus(current))
 		}
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 	if err != nil {
 		return domain.Subscription{}, err
@@ -637,7 +637,7 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 // status='active': a closer that planned this terminal close from a period
 // another writer has since moved (a sibling close, a cancel) writes
 // nothing. Zero rows disambiguate to ErrNotFound (row gone) or
-// ErrWatermarkMoved — ONE sentinel for "already canceled" and "period
+// ErrPeriodMoved — ONE sentinel for "already canceled" and "period
 // moved", because in both cases the closer's snapshot is stale and it must
 // roll back and re-read; the engine's bounded retry then finds the sub
 // terminated (or re-plans against the new period).
@@ -663,7 +663,7 @@ func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql
 		if !exists {
 			return domain.Subscription{}, errs.ErrNotFound
 		}
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 	if err != nil {
 		return domain.Subscription{}, err
@@ -883,7 +883,7 @@ func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID,
 		if !exists {
 			return errs.ErrNotFound
 		}
-		return ErrWatermarkMoved
+		return ErrPeriodMoved
 	}
 	return nil
 }
