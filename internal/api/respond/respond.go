@@ -22,8 +22,9 @@ func JSON(w http.ResponseWriter, r *http.Request, status int, data any) {
 	w.Header().Set("Hardcount-Version", version.Version)
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
-	// The body is never embedded in HTML, and \u003c in place of < makes a
-	// message such as "must be <= 604800" hard to read.
+	// Leave <, > and & unescaped. The body is never embedded in HTML, and
+	// \u003c in place of < makes a message such as "must be <= 604800" hard
+	// to read.
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(data)
 }
