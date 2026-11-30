@@ -24,46 +24,52 @@ import (
 	"github.com/gethardcount/hardcount/internal/version"
 )
 
-// statusPending is the status_code of a reserved key whose request has not
-// stored its answer yet. A stored answer's status is always above it.
+// statusPending is the status_code of an Idempotency-Key's row in
+// idempotency_keys until its request stores an answer. A stored answer has
+// its HTTP status there, never 0.
 const statusPending = 0
 
 const (
-	// idempotencyOrphanAfter is the age past which a retry is told the first
-	// request's outcome is unknown: the server stopped, or the store failed,
-	// before the request stored its answer. Its change may have committed, so
-	// the key is never freed for a second run. domain.IdempotencyOrphanAfter
-	// says which requests can outlast it.
+	// idempotencyOrphanAfter is how long a key's row in idempotency_keys may
+	// stay at statusPending before a retry is told the outcome is unknown (409
+	// conflict_idempotency_unresolved). A request that old almost always died
+	// (the server stopped) or could not store its answer (finalizeKey or
+	// releaseKey failed). Its change may have committed, so the key stays
+	// held until it expires and no second run starts.
+	// domain.IdempotencyOrphanAfter says how the value was chosen and which
+	// requests can outlast it.
 	idempotencyOrphanAfter = domain.IdempotencyOrphanAfter
 
 	// keyQueryTimeout bounds each transaction on idempotency_keys.
 	keyQueryTimeout = 2 * time.Second
 )
 
-// Idempotency returns the middleware that makes a retried write safe.
+// Idempotency returns the middleware that makes a retried write safe: the
+// first request with an Idempotency-Key runs, and a retry of it gets the
+// first request's answer instead of running again.
 //
 // It guards a POST, PUT or PATCH that a tenant sends with an Idempotency-Key.
-// Every other request passes through, and so does a request that ignore
-// returns true for: it runs as if no key was sent. A nil ignore matches
-// nothing. The server passes keepsNoKey (internal/api) as ignore.
+// Every other request passes through, as if it sent no key. So does a
+// request the ignore function returns true for; a nil ignore skips none. The
+// server passes keepsNoKey (internal/api) as ignore.
 //
-// ignore is asked before the handler runs. After it, freesKey says whether
-// the answer is kept.
+// A key is remembered for 24 hours (the expires_at default on
+// idempotency_keys), per tenant and per mode (test or live). A request is the
+// same request as the first one with the key when its caller (the API key, or
+// the dashboard user), method, path, query string and body match.
 //
-// A key is kept per tenant and mode for 24 hours, the expires_at default on
-// idempotency_keys. A request is the same request as the one that first used
-// the key when its caller (the API key, or the dashboard user), method, path,
-// query string and body match:
+// What a request with the key gets:
 //
-//   - The first request runs, to its end even if its client hangs up, and
-//     its handler's answer is stored, unless freesKey says the answer frees
-//     the key: then the next request with the key runs.
-//   - The same request again gets the stored answer replayed, with
+//   - The first request runs to its end, even if its client hangs up. Its
+//     answer is stored. The exception is an answer freesKey returns true
+//     for: the key's row is deleted, and the next request with the key runs.
+//   - The same request again gets the stored answer, with
 //     Idempotent-Replayed: true. While the first still runs, it gets 409
 //     conflict_idempotency at once, and the client retries with the key.
-//   - Any other request with the key gets 422 idempotency_error at once,
-//     finished or not. So a stored answer goes only to its own caller, never
-//     to another key or user of the account.
+//   - A different request with the key gets 422 idempotency_error at once,
+//     whether the first has finished or not. A stored answer is therefore
+//     replayed only to the caller that made the first request, never to
+//     another API key or user of the same tenant.
 //
 // Its other answers are in docs/architecture.md, "Where a refusal comes from".
 func Idempotency(db *postgres.DB, ignore func(*http.Request) bool) func(http.Handler) http.Handler {
@@ -72,8 +78,8 @@ func Idempotency(db *postgres.DB, ignore func(*http.Request) bool) func(http.Han
 	}
 }
 
-// IdempotencyGuard makes a retried write safe. Idempotency makes it; its doc
-// has the rules.
+// IdempotencyGuard is the handler Idempotency wraps a route in. Idempotency's
+// doc has the rules it keeps.
 type IdempotencyGuard struct {
 	db     *postgres.DB
 	ignore func(*http.Request) bool
@@ -102,9 +108,9 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Authentication runs first and leaves a caller and its tenant. Anything
-	// else means the router is wired wrong; the answer would be kept for no
-	// caller.
+	// Answer 500 when the request has no caller or no tenant. Authentication
+	// runs before this middleware and sets both, so this is a wiring bug, and
+	// an answer stored under the key would belong to no caller.
 	caller, ok := requestCaller(r.Context())
 	if !ok || tenantID == "" {
 		slog.ErrorContext(r.Context(), "idempotency: no caller on the request context; authentication must run before this middleware",
@@ -113,16 +119,17 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Refuse a request with no mode (test or live) on its context. Without
-	// one, reserveKey's transaction fails and the client gets a 503 "retry"
+	// Refuse a request with no mode (test or live) on its context. reserveKey's
+	// transaction needs the mode; without it the client gets a 503 "retry"
 	// that fails the same way every time.
 	if _, err := postgres.Livemode(r.Context()); err != nil {
 		respond.FromError(w, r, err, "idempotency")
 		return
 	}
 
-	// The body is read before the key is reserved, so a body that cannot be
-	// read, such as one over the router's cap (413), stores nothing.
+	// Read the whole body before reserving the key. A body that cannot be
+	// read, such as one over the router's size cap (413), is refused here and
+	// leaves no row under the key.
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		if !respond.BodyTooLarge(w, r, err) {
@@ -138,8 +145,10 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	claimed, err := reserveKey(r.Context(), g.db, tenantID, key,
 		r.Method, r.URL.Path, fingerprint)
 	if err != nil {
-		// Running the handler unreserved would let the client's retry run
-		// the action a second time. A refused request is safe to retry.
+		// Answer 503 without running the handler when the key's row could not
+		// be written. If the handler ran now, with no row under the key, the
+		// client's retry would run the change a second time. A request
+		// refused here changed nothing and is safe to send again.
 		idempotencyKeyErrors.WithLabelValues("reserve").Inc()
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "idempotency reserve failed; refusing the request (503) rather than running it unprotected",
 			"path", request.Of(r.Context()).Route().Pattern, "error", err)
@@ -158,16 +167,17 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body:           &bytes.Buffer{},
 	}
 	// Run the handler on a context the client cannot cancel, so the request
-	// finishes even if the client hangs up. With the client's context, the
-	// hang-up would fail the handler's writes, and the 500 would be stored
-	// under the key for 24 hours and replayed to every retry.
-	// The route's time limit, mounted inside this middleware, still ends a
-	// slow request, and its context ends when the handler returns.
+	// finishes even if the client hangs up. On the client's context, a hang-up
+	// would fail the handler's writes, and that 500 would be stored under the
+	// key and replayed to every retry for 24 hours.
+	// A slow request still ends: the Timeout middleware runs inside this one
+	// and gives the handler a child context with the route's time limit.
+	// That child context is cancelled when the handler returns.
 	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
-	// A handler that panics never returns here. The deferred call stores a
-	// 500 under the key (storeAfterPanic), and the panic goes on up to the
-	// Recoverer, which logs it.
 	req := r.WithContext(ctx)
+	// Store a 500 under the key if the handler panics (storeAfterPanic). A
+	// panic skips the lines after ServeHTTP, so a deferred call does it. The
+	// panic then goes on up to the Recoverer middleware, which logs it.
 	returned := false
 	defer func() {
 		if !returned {
@@ -177,11 +187,11 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.next.ServeHTTP(recorder, req)
 	returned = true
 
-	// Store or free the key on the handler's context. The client cannot
-	// cancel it, so the answer is kept for the retry even if the client hung
-	// up after the change committed. It has no deadline of its own: the
-	// route's time limit sits on a child context, and each key statement
-	// sets its own (keyQueryTimeout).
+	// Store the answer, or delete the key's row so the key is free again
+	// (freesKey decides), on ctx, which the client cannot cancel: the answer
+	// is kept for a retry even if the client hung up after the change
+	// committed. ctx has no deadline of its own. Each key statement runs
+	// under keyQueryTimeout.
 	if freesKey(recorder.statusCode, bodyRefused()) {
 		releaseKey(ctx, g.db, tenantID, key, recorder.statusCode)
 		return
@@ -194,16 +204,18 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // panicked, whatever the handler had already written. A retry gets the 500 at
 // once and runs nothing.
 //
-// A panic means the handler's own answer cannot be trusted:
+// What the handler wrote before it panicked is not used:
 //   - part of a 2xx is not the answer, so it is not replayed;
-//   - a 401, 403, 409, 422 or 503 does not free the key (freesKey): the
-//     handler may have changed something after it.
+//   - a 401, 403, 409, 422 or 503 would free the key (freesKey), but the
+//     handler may have changed something after it wrote that status.
 //
-// The client's answer is the Recoverer's to write. It writes this same body,
-// request id included, when the handler had written nothing. After
-// http.ErrAbortHandler the client gets no answer, and the 500 is stored too.
+// The client is answered by the Recoverer middleware, not here. It writes
+// this same body, with the same request id, when the handler had written
+// nothing. After a panic with http.ErrAbortHandler the client gets no answer;
+// the 500 is stored all the same.
 //
-// If the store fails, the key stays pending, and finalizeKey logs it.
+// If the store fails, the key's row stays at statusPending, and finalizeKey
+// logs it.
 func (g IdempotencyGuard) storeAfterPanic(r *http.Request, tenantID, key string) {
 	answer := &responseRecorder{ResponseWriter: noClient{}, body: &bytes.Buffer{}}
 	respond.InternalError(answer, r)
@@ -218,32 +230,35 @@ func (noClient) Header() http.Header         { return http.Header{} }
 func (noClient) Write(b []byte) (int, error) { return len(b), nil }
 func (noClient) WriteHeader(int)             {}
 
-// freesKey reports whether the handler's answer frees its key instead of
-// being stored, so the next request with the key runs. bodyRefused is true
-// when the handler refused the body (respond.WriteBodyError).
+// freesKey reports whether the key's row is deleted after this answer,
+// instead of the answer being stored. The next request with the key then
+// runs. bodyRefused is true when the handler refused the request's body
+// (respond.WriteBodyError).
 func freesKey(status int, bodyRefused bool) bool {
 	switch {
 	case bodyRefused:
-		// Answered before anything changed.
+		// Free the key: a refused body is answered before anything changes.
 		return true
 	case status == http.StatusUnauthorized, status == http.StatusForbidden:
-		// A refusal of the caller comes before any change (errs.Forbidden),
-		// so another caller's request with the key may run.
+		// Free the key: the caller is refused before anything changes
+		// (errs.Forbidden), so another caller's request with the key may run.
 		return true
 	case status == http.StatusConflict, status == http.StatusUnprocessableEntity:
-		// Nothing changed, so free the key:
+		// Free the key: nothing changed.
 		//   - 409: the same request may succeed on a retry;
 		//   - 422: the client corrects the body and sends it under the same
 		//     key. A stored answer would refuse that as a different request.
 		return true
 	case status == http.StatusServiceUnavailable:
-		// A handler answers 503 only when a second run is safe
-		// (errs.Unavailable).
+		// Free the key: a handler answers 503 only when running the request
+		// again is safe (errs.Unavailable).
 		return true
 	}
-	// Every other answer is stored. A 500 keeps a retry from running again a
-	// change that may have committed. A 400 that is not a refused body is
-	// stored too: the handler may have written before it answered.
+	// Store every other answer:
+	//   - a 500, because the change may have committed, and a retry must not
+	//     run it again;
+	//   - a 400 that is not a refused body, because the handler may have
+	//     changed something before it answered.
 	return false
 }
 
@@ -264,10 +279,10 @@ func fingerprintRequest(method, uri, caller string, body []byte) []byte {
 	return h.Sum(nil)
 }
 
-// requestCaller names who is calling, as Caller.Actor names it: the API key's
-// id, or the dashboard user's id for a session. It is the user and not the
-// session, so a person who signs in again and retries is the same caller. ok
-// is false when there is no caller.
+// requestCaller names who is calling: "key:" and the API key's id, or "user:"
+// and the dashboard user's id. A dashboard request is named by its user, not
+// its session, so a person who signs in again and retries is the same caller.
+// ok is false when the request has no caller.
 func requestCaller(ctx context.Context) (caller string, ok bool) {
 	switch actorType, id := auth.CallerOf(ctx).Actor(); actorType {
 	case "api_key":
@@ -278,10 +293,7 @@ func requestCaller(ctx context.Context) (caller string, ok bool) {
 	return "", false
 }
 
-// Every statement on idempotency_keys runs on a tenant transaction, whose
-// row-level security confines it to the request's tenant and mode, so the
-// statements below name only the tenant and the key.
-
+// keyRow is one key's row in idempotency_keys.
 type keyRow struct {
 	StatusCode  int
 	Body        []byte
@@ -289,19 +301,20 @@ type keyRow struct {
 	ReservedAt  time.Time
 }
 
-// reserveKey claims key and reports whether this request won.
+// reserveKey claims key for this request and reports whether it got it.
 //
-// Its one statement inserts a pending row, or takes over the row of an
-// expired key, which the IdempotencyCleaner has not deleted yet. The row's
-// created_at and expires_at come from the column defaults (now, and 24 hours
-// on), and a BEFORE INSERT trigger (set_livemode) sets its livemode from the
-// transaction's mode, so the conflict on (tenant_id, livemode, key) is in the
-// request's mode.
+// Its one statement inserts a row at statusPending, or takes over the row of
+// a key that expired and that the IdempotencyCleaner job has not deleted yet.
+// The column defaults set created_at (now) and expires_at (24 hours on). A
+// BEFORE INSERT trigger (set_livemode) sets livemode from the transaction's
+// mode. So a test request's key conflicts only with a test row, and a live
+// request's only with a live row.
 //
-// The race: of the requests that send the key at once, exactly one inserts
-// and runs, and the others go to replayExistingKey. Of two requests on one
-// expired row, the second waits on the first's row lock, then finds the row
-// unexpired.
+// Of the requests that send one key at the same time, exactly one inserts
+// and runs. The others get claimed false and go to replayExistingKey.
+// Two requests can find the same expired row. The second waits for the
+// first one's row lock. When it gets the lock, the row is no longer expired,
+// so its update matches nothing and it gets claimed false.
 func reserveKey(ctx context.Context, db *postgres.DB, tenantID, key, method, path string, fingerprint []byte) (claimed bool, err error) {
 	_, err = inKeyTx(ctx, db, tenantID, "insert", func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
@@ -328,10 +341,11 @@ func reserveKey(ctx context.Context, db *postgres.DB, tenantID, key, method, pat
 	return claimed && err == nil, err
 }
 
-// finalizeKey stores the answer on this request's pending row, which no other
-// request can take while it runs. A failure leaves the key pending, so every
-// retry with it gets 409 for the rest of its 24 hours and never this answer:
-// each one is counted and logged.
+// finalizeKey stores the answer on this request's row. No other request can
+// take the row while this one runs, so the UPDATE matches on the tenant and
+// the key alone. If the store fails, the row stays at statusPending: every
+// retry with the key gets 409 for the rest of its 24 hours and never this
+// answer. The failure is counted and logged.
 func finalizeKey(ctx context.Context, db *postgres.DB, tenantID, key string, statusCode int, body []byte) {
 	stage, err := inKeyTx(ctx, db, tenantID, "update", func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
@@ -347,8 +361,9 @@ func finalizeKey(ctx context.Context, db *postgres.DB, tenantID, key string, sta
 	}
 }
 
-// releaseKey deletes this request's pending row, freeing the key. A failure
-// leaves the key pending, as in finalizeKey, and is counted and logged with
+// releaseKey deletes this request's row, which frees the key for the next
+// request. If the delete fails, the row stays at statusPending and every
+// retry with the key gets 409. The failure is counted and logged with
 // answerStatus, the status the request answered.
 func releaseKey(ctx context.Context, db *postgres.DB, tenantID, key string, answerStatus int) {
 	stage, err := inKeyTx(ctx, db, tenantID, "delete", func(ctx context.Context, tx *sql.Tx) error {
@@ -364,9 +379,9 @@ func releaseKey(ctx context.Context, db *postgres.DB, tenantID, key string, answ
 	}
 }
 
-// readKey loads key's row. found is false when its owner released it. It
-// runs only after reserveKey found the row unexpired, so it applies no expiry
-// rule of its own.
+// readKey loads key's row. found is false when the row is gone: the first
+// request with the key freed it (releaseKey). readKey checks no expiry,
+// because it runs only after reserveKey found the row unexpired.
 func readKey(ctx context.Context, db *postgres.DB, tenantID, key string) (row keyRow, found bool, err error) {
 	_, err = inKeyTx(ctx, db, tenantID, "select", func(ctx context.Context, tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
@@ -386,9 +401,12 @@ func readKey(ctx context.Context, db *postgres.DB, tenantID, key string) (row ke
 	return row, found, nil
 }
 
-// inKeyTx runs statement on a tenant transaction bounded by keyQueryTimeout,
-// and commits it. On a failure it names the stage that failed: "begin",
-// stage (the statement's) or "commit".
+// inKeyTx runs statement on a tenant transaction (postgres.TxTenant) bounded
+// by keyQueryTimeout, and commits it. Every statement in this file runs
+// through it: row-level security limits the transaction to the request's
+// tenant and mode (test or live), which is why the statements name only the
+// tenant and the key. On a failure it returns which step failed: "begin",
+// the caller's stage name for the statement, or "commit".
 func inKeyTx(ctx context.Context, db *postgres.DB, tenantID, stage string, statement func(context.Context, *sql.Tx) error) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, keyQueryTimeout)
 	defer cancel()
@@ -408,15 +426,17 @@ func inKeyTx(ctx context.Context, db *postgres.DB, tenantID, stage string, state
 	return "", nil
 }
 
-// replayExistingKey answers a request whose key another request holds. It
-// reads the key's row once and answers, checked in this order:
+// replayExistingKey answers a request whose key an earlier request already
+// holds (the first request). It reads the key's row once and gives the answer
+// of the first line that is true:
 //
 //   - the row cannot be read: 409 conflict_idempotency;
 //   - the row's fingerprint is not this request's: 422 idempotency_error;
 //   - the row holds an answer: that answer, replayed;
-//   - the owner freed the key: 409 conflict_idempotency;
-//   - the reservation is older than idempotencyOrphanAfter: 409
-//     conflict_idempotency_unresolved;
+//   - the row is gone, because the first request freed the key: 409
+//     conflict_idempotency;
+//   - the row has been at statusPending longer than idempotencyOrphanAfter:
+//     409 conflict_idempotency_unresolved;
 //   - otherwise the first request is still running: 409
 //     conflict_idempotency.
 //
@@ -425,23 +445,26 @@ func replayExistingKey(w http.ResponseWriter, r *http.Request, db *postgres.DB, 
 	ctx := r.Context()
 	row, found, err := readKey(ctx, db, tenantID, key)
 	if err != nil {
-		// Not running the request: the first one may be running it now.
+		// Answer 409 and do not run this request: the first request may be
+		// running the same change now.
 		respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
 			"Another request holds this Idempotency-Key, and its state could not be read. Retry in a moment with the same key.")
 		return
 	}
-	// Checked before the row's state, so another caller learns nothing of
-	// the first request: not whether it has ended, nor how.
+	// Refuse a different request before looking at whether the row holds an
+	// answer, so another caller never gets the first request's answer or its
+	// status.
 	if found && !bytes.Equal(row.Fingerprint, fingerprint) {
 		respond.Error(w, r, http.StatusUnprocessableEntity, "idempotency_error",
 			"This Idempotency-Key was first used by another caller or with a different request. Use a new key for a new request.")
 		return
 	}
 	if found && row.StatusCode != statusPending {
-		// A replay changes nothing, and the first request wrote the audit
-		// row. Without the mark, the audit detector, which wraps this
-		// middleware, would report every replayed 2xx; a second row would
-		// record a change that never happened.
+		// Mark the request as needing no audit row (audit.MarkSkip), then
+		// replay the stored answer. A replay changes nothing, and the first
+		// request wrote the audit row. Without the mark, the middleware in
+		// audit_detector.go would count every replayed 2xx as a change that
+		// wrote no audit row.
 		audit.MarkSkip(ctx)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -451,15 +474,18 @@ func replayExistingKey(w http.ResponseWriter, r *http.Request, db *postgres.DB, 
 		_, _ = w.Write(row.Body)
 		return
 	}
-	// The owner freed the key. This request still lost the race, so it
-	// retries rather than run beside whatever took the key next.
+	// The row is gone: the first request freed the key. Answer 409 so the
+	// client retries. Do not run this request now: a third request may have
+	// taken the key since, and the two would run at once.
 	if !found {
 		respond.Error(w, r, http.StatusConflict, "conflict_idempotency",
 			"The request that held this Idempotency-Key ended without a stored answer. Retry with the same key.")
 		return
 	}
-	// An orphaned reservation never gets an answer, so a retry with the key
-	// would never learn what its owner did.
+	// Tell the client the outcome is unknown when the row has been pending
+	// past idempotencyOrphanAfter: the first request, which holds the key,
+	// died or could not store its answer. The client checks whether the
+	// change happened, and retries with a new key only if it did not.
 	if age := time.Since(row.ReservedAt); age > idempotencyOrphanAfter {
 		respond.Error(w, r, http.StatusConflict, "conflict_idempotency_unresolved",
 			fmt.Sprintf("A request with this Idempotency-Key started %s ago and never recorded an outcome — the replica handling it may have died mid-request. Whether its side effect committed is unknown: fetch the resource to check, then retry with a NEW idempotency key only if it does not exist.", age.Round(time.Minute)))
