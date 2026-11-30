@@ -17,8 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// onePlanRig is the subscription service on real Postgres, with one customer
-// and plans that have no meters.
+// onePlanRig is the subscription service on real Postgres, with one customer.
 type onePlanRig struct {
 	t        *testing.T
 	db       *postgres.DB
@@ -83,7 +82,7 @@ func (r *onePlanRig) schedule(sub domain.Subscription, planID string) error {
 // subscription's code.
 func wantAlreadyOnPlan(t *testing.T, what string, err error, otherCode string) {
 	t.Helper()
-	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "already_on_plan" || errs.Field(err) != "plan_id" || !strings.Contains(fmt.Sprint(err), otherCode) {
+	if !errors.Is(err, errs.ErrAlreadyExists) || errs.Code(err) != "already_on_plan" || errs.Field(err) != "plan_id" || !strings.Contains(fmt.Sprint(err), otherCode) {
 		t.Errorf("%s: %v, want already_on_plan naming %s", what, err, otherCode)
 	}
 }
@@ -99,6 +98,10 @@ func TestOneSubscriptionPerPlan(t *testing.T) {
 	first := r.mustCreate(r.custID, "sub-first", fee)
 	_, err := r.create(r.custID, "sub-second", fee)
 	wantAlreadyOnPlan(t, "a second create on the plan", err, "sub-first")
+
+	// The plan answers before a code another subscription has.
+	_, err = r.create(r.custID, "sub-first", fee)
+	wantAlreadyOnPlan(t, "a second create on the plan, with the same code", err, "sub-first")
 
 	onOther := r.mustCreate(r.custID, "sub-other", other)
 	wantAlreadyOnPlan(t, "a change onto the plan another subscription is on", r.schedule(onOther, fee), "sub-first")
@@ -124,7 +127,7 @@ func TestOneSubscriptionPerPlan(t *testing.T) {
 	}
 	// Another customer may be on the plan.
 	r.mustCreate(r.customer("cus_one_plan_other"), "sub-other-customer", fee)
-	// A canceled subscription frees the plan, whatever its code ends in.
+	// A canceled subscription frees the plan.
 	if _, err := r.svc.Cancel(r.ctx, r.tenantID, first.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -153,6 +156,7 @@ func TestOneSubscriptionPerPlan_TwoAtOnce(t *testing.T) {
 			plan := r.plan("fee")
 			onOther := r.mustCreate(r.custID, "sub-other", r.plan("other"))
 			done := make(chan error, 1)
+			answered := make(chan struct{})
 			now := time.Now().UTC()
 			end := now.AddDate(0, 1, 0)
 			_, err := r.store.CreateWithBill(r.ctx, r.tenantID, domain.Subscription{
@@ -161,8 +165,12 @@ func TestOneSubscriptionPerPlan_TwoAtOnce(t *testing.T) {
 				CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: &end, NextBillingAt: &end, BillingAnchorDay: now.Day(),
 			}, func(*sql.Tx, domain.Subscription) error {
 				// The first create holds the customer's lock here.
-				go func() { done <- tc.second(r, onOther, plan) }()
-				return r.waitForAdvisoryLock()
+				go func() {
+					done <- tc.second(r, onOther, plan)
+					close(answered)
+				}()
+				testutil.WaitForLockWaitersOrDone(t, r.ctx, testutil.AdminPool(t), "pg_advisory_xact_lock", 1, answered)
+				return nil
 			})
 			if err != nil {
 				t.Fatalf("the first create: %v", err)
@@ -170,20 +178,4 @@ func TestOneSubscriptionPerPlan_TwoAtOnce(t *testing.T) {
 			wantAlreadyOnPlan(t, "the second writer", <-done, "sub-early")
 		})
 	}
-}
-
-// waitForAdvisoryLock returns once a statement waits for the customer-rules
-// lock, and fails after 10 seconds.
-func (r *onePlanRig) waitForAdvisoryLock() error {
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		var n int
-		if err := r.db.Pool.QueryRow(`SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%pg_advisory_xact_lock%'`).Scan(&n); err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-	}
-	return errors.New("no statement waited for the customer-rules lock")
 }

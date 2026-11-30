@@ -184,6 +184,12 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive the customer before creating a subscription")
 	}
 
+	// Before the insert, so a customer already on the plan gets
+	// already_on_plan and not a taken code.
+	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, "", sub.PlanID); err != nil {
+		return domain.Subscription{}, err
+	}
+
 	// The plan's foreign-key check takes the plan FOR KEY SHARE, so a price
 	// write on it (which holds it FOR UPDATE) commits before or after this
 	// create, never during (ADR-130 §4).
@@ -209,9 +215,6 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 			return domain.Subscription{}, errs.AlreadyExists("code",
 				fmt.Sprintf("subscription code %q already exists", sub.Code))
 		}
-		return domain.Subscription{}, err
-	}
-	if err := refuseSecondOnPlanTx(ctx, tx, sub.ID, sub.PlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 	if err := refuseMeterOverlapTx(ctx, tx, sub.ID, sub.PlanID); err != nil {
@@ -908,33 +911,31 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 	return status, nil
 }
 
-// refuseSecondOnPlanTx refuses the write that just put subscription subID on
-// planID, as its plan or pending plan, when another active subscription of the
-// customer has planID as its plan or pending plan. Two would bill the plan's
-// base fee twice.
+// refuseSecondOnPlanTx refuses to put a customer on planID when another active
+// subscription of the customer, not exceptSubID, has planID as its plan or
+// pending plan. Two would bill the plan's base fee twice.
 //
-// A create and a schedule are the only writes that put a subscription on a
-// plan. Both hold the customer-rules lock (lockCustomerRulesTx) from before
-// this check until they commit, so each reads what the other committed.
-func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, subID, planID string) error {
+// A create and a schedule call it, holding the customer-rules lock
+// (lockCustomerRulesTx) until they commit, so each reads what the other
+// committed. ApplyDuePlanChange needs no check: it makes a pending plan the
+// plan, and the pending plan was counted when it was scheduled.
+func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSubID, planID string) error {
 	var code string
 	err := tx.QueryRowContext(ctx, `
-		SELECT s2.code
-		FROM subscriptions own
-		JOIN subscriptions s2 ON s2.customer_id = own.customer_id AND s2.status = 'active' AND s2.id <> own.id
-		WHERE own.id = $1 AND (s2.plan_id = $2 OR s2.pending_plan_id = $2)
-		ORDER BY s2.code
-		LIMIT 1`, subID, planID).Scan(&code)
+		SELECT code FROM subscriptions
+		WHERE customer_id = $1 AND status = 'active' AND id <> $2
+		  AND (plan_id = $3 OR pending_plan_id = $3)
+		ORDER BY code
+		LIMIT 1`, customerID, exceptSubID, planID).Scan(&code)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("check for another subscription on the plan: %w", err)
 	}
-	return &errs.DomainError{
-		Kind: errs.ErrInvalidState, Field: "plan_id", Code: "already_on_plan",
-		Message: fmt.Sprintf("subscription %q of this customer already has this plan, now or from its next period; cancel that subscription first, or choose another plan", code),
-	}
+	return errs.AlreadyExists("plan_id", fmt.Sprintf(
+		"subscription %q of this customer already has this plan, now or from its next period; cancel that subscription, or its scheduled plan change, or choose another plan",
+		code)).WithCode("already_on_plan")
 }
 
 // refuseMeterOverlapTx runs the double-billing guard
@@ -1022,7 +1023,7 @@ func (s *PostgresStore) SetPendingPlanTx(ctx context.Context, tx *sql.Tx, _ stri
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	if err := refuseSecondOnPlanTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {
+	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, subscriptionID, pendingPlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 	if err := refuseMeterOverlapTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {

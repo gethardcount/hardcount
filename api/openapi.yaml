@@ -1105,8 +1105,9 @@ components:
         returns a subscription returns this object.
 
         A subscription bills in one currency, the currency of its plan. A
-        customer who needs two plans has two subscriptions, which may not
-        bill the same meter. Usage, and a base fee billed in arrears, are
+        customer who needs two plans has two subscriptions. A customer has
+        at most one `active` subscription on a plan, and two may not bill
+        the same meter. Usage, and a base fee billed in arrears, are
         invoiced when a period
         ends. A base fee billed in advance is invoiced when its period
         starts: the first one in the same transaction that creates the

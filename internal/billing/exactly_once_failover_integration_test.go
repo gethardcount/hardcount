@@ -77,8 +77,8 @@ type exactlyOnceSeed struct {
 	runAt time.Time
 }
 
-// seedDueSubscriptions creates one tenant, one in-arrears plan, one customer,
-// and n subscriptions whose period has already closed — so a billing run has
+// seedDueSubscriptions creates one tenant, one customer, and n subscriptions,
+// each on its own in-arrears plan, whose period has already closed — so a billing run has
 // exactly n invoices to generate and the expected end state is unambiguous.
 func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed {
 	t.Helper()

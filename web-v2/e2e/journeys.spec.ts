@@ -189,7 +189,7 @@ test('a customer already on the plan is not put on it again', async ({ page }) =
   await api('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id, billing_time: 'calendar' })
   const [first] = (await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)).data
   await page.goto(`/customers/${customer.id}`)
-  await page.getByRole('button', { name: /^(Put on a plan|Create subscription)$/ }).click()
+  await page.getByRole('button', { name: 'Put on a plan' }).click()
   const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
   await dialog.getByRole('button', { name: 'Put on a plan' }).click()

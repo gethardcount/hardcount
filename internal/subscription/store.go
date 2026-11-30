@@ -102,8 +102,9 @@ type Store interface {
 	// lost day-1 invoice is a permanent revenue leak). billFn may be nil.
 	//
 	// The transaction takes the customer-rules lock before the insert and
-	// refuses an archived customer (InvalidState) or one RLS does not show
-	// (NotFound). billFn runs under that lock, so Service.Create runs its
+	// refuses an archived customer (InvalidState), one RLS does not show
+	// (NotFound), or one with another active subscription on the plan
+	// (already_on_plan). billFn runs under that lock, so Service.Create runs its
 	// currency check there too.
 	CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
@@ -172,8 +173,9 @@ type Store interface {
 
 	// SetPendingPlanTx schedules a plan change on the subscription, on the
 	// caller's tx, which already holds the row (LockForPlanChangeTx), and
-	// returns the row as written. It checks the meter overlap again on the
-	// write (refuseMeterOverlapTx).
+	// returns the row as written. On the write it refuses another active
+	// subscription of the customer on the plan (already_on_plan) and checks the
+	// meter overlap again (refuseMeterOverlapTx).
 	SetPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error)
 
 	// ClearPendingPlan cancels the subscription's scheduled plan change and

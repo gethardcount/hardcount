@@ -150,7 +150,7 @@ first:
 |---|---|---|
 | `price_exists` | The plan already prices this meter with the same `dimension_match` | Change that price instead |
 | `price_conflict` | Another price on the plan and meter would take the same events with the same number of labels | Make one price more specific |
-| `meter_overlap` | A subscriber of the plan already has this meter on another subscription | Price the meter on a new plan |
+| `meter_overlap` | A subscriber of the plan has another subscription with this meter, or has the plan twice | Price the meter on a new plan |
 | `meter_has_usage` | You tried to change the aggregation of a meter that has events | Make a new meter |
 
 **Subscriptions**

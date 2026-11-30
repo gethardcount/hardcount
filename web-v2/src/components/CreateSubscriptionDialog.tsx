@@ -84,9 +84,9 @@ export function CreateSubscriptionDialog({
     else if (lockedCustomer) form.setValue('customer_id', lockedCustomer.id)
   }, [open, lockedCustomer, form])
 
-  // One code and one Idempotency-Key per opening (lib/subscriptionCode). An
-  // answer that could not be read keeps the attempt, so the next press
-  // replays it; closing the dialog drops it.
+  // The create as sent, its code and Idempotency-Key with it. An answer that
+  // could not be read keeps it, so the next press replays it; an answer that
+  // was read drops it, and so does closing the dialog (lib/subscriptionCode).
   const [attempt, setAttempt] = useState<CreateAttempt | null>(null)
   const close = (next: boolean) => {
     if (!next) setAttempt(null)
@@ -243,9 +243,6 @@ export function CreateSubscriptionDialog({
 
             </fieldset>
             {held && <p role="status" className="text-sm text-muted-foreground">{HELD_ATTEMPT_LINE}</p>}
-            {form.formState.errors.root?.message && (
-              <p role="alert" className="text-sm text-destructive">{form.formState.errors.root.message}</p>
-            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => close(false)}>
                 Cancel
