@@ -214,13 +214,15 @@ export default function CustomerDetailPage() {
   // The card shows active subscriptions, with canceled ones under a toggle.
   // The server sends each newest first, at most 100; `total` is the real
   // count.
-  const { data: activePage } = useCustomerSubscriptions(id, 'active')
-  const { data: canceledPage } = useCustomerSubscriptions(id, 'canceled')
-  const activeSubs = activePage?.data ?? []
-  const canceledSubs = canceledPage?.data ?? []
-  const subsLoaded = !!activePage && !!canceledPage
+  const activeRead = useCustomerSubscriptions(id, 'active')
+  const canceledRead = useCustomerSubscriptions(id, 'canceled')
+  const activeSubs = activeRead.data?.data ?? []
+  const canceledSubs = canceledRead.data?.data ?? []
+  const canceledTotal = canceledRead.data?.total ?? canceledSubs.length
+  const subsLoaded = !!activeRead.data && !!canceledRead.data
+  const subsFailed = [activeRead, canceledRead].filter(read => read.isError && !read.data)
   const subsShown = activeSubs.length + canceledSubs.length
-  const subsTotal = (activePage?.total ?? activeSubs.length) + (canceledPage?.total ?? canceledSubs.length)
+  const subsTotal = (activeRead.data?.total ?? activeSubs.length) + canceledTotal
   const [showAllActiveSubs, setShowAllActiveSubs] = useState(false)
   const [showTerminalSubs, setShowTerminalSubs] = useState(false)
   const SUB_VISIBLE_CAP = 5
@@ -638,7 +640,7 @@ export default function CustomerDetailPage() {
                         className="flex items-center gap-1 w-full px-6 py-2 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
                       >
                         {showTerminalSubs ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        {canceledSubs.length} past {canceledSubs.length === 1 ? 'subscription' : 'subscriptions'}
+                        {canceledTotal} past {canceledTotal === 1 ? 'subscription' : 'subscriptions'}
                       </button>
                       {showTerminalSubs && canceledSubs.map(sub => (
                         <Link key={sub.id} to={`/subscriptions/${sub.id}`} className="flex items-center justify-between gap-3 px-6 py-2.5 hover:bg-accent/50 transition-colors">
@@ -651,7 +653,9 @@ export default function CustomerDetailPage() {
                       ))}
                     </>
                   )}
-                  {!subsLoaded && (
+                  {subsFailed.length > 0 ? (
+                    <LoadError what="this customer's subscriptions" error={subsFailed[0].error} onRetry={() => { for (const read of subsFailed) void read.refetch() }} className="py-6" />
+                  ) : !subsLoaded && (
                     <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
                   )}
                   {subsLoaded && subsTotal === 0 && (isArchived ? (

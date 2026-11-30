@@ -34,14 +34,9 @@ func (s *stubCustomers) Get(_ context.Context, _, id string) (domain.Customer, e
 type stubSubscriptions struct {
 	byID         map[string]domain.Subscription
 	byCustomerID map[string][]domain.Subscription
-	listErr      error
-	getErr       error
 }
 
 func (s *stubSubscriptions) Get(_ context.Context, _, id string) (domain.Subscription, error) {
-	if s.getErr != nil {
-		return domain.Subscription{}, s.getErr
-	}
 	if sub, ok := s.byID[id]; ok {
 		return sub, nil
 	}
@@ -49,7 +44,7 @@ func (s *stubSubscriptions) Get(_ context.Context, _, id string) (domain.Subscri
 }
 
 func (s *stubSubscriptions) ListLiveByCustomer(_ context.Context, _, customerID string) ([]domain.Subscription, error) {
-	return s.byCustomerID[customerID], s.listErr
+	return s.byCustomerID[customerID], nil
 }
 
 // timePtr returns a pointer to its argument — handy for setting

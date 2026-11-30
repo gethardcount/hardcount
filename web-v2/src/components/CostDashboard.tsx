@@ -70,7 +70,7 @@ export function CostDashboard({ customer, currency }: { customer: Customer; curr
 // ============================================================================
 
 function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
-  const { data: subsRes, isLoading } = useCustomerSubscriptions(customerId, 'active')
+  const { data: subsRes, isLoading, isError, error, refetch } = useCustomerSubscriptions(customerId, 'active')
 
   // Each subscription's now, for its cycle bar and last-invoice "X ago": the
   // period bounds and the invoice's created_at are on the subscription's
@@ -93,7 +93,8 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
 
   const [expanded, setExpanded] = useState(false)
   const visibleSubs = expanded ? activeSubs : activeSubs.slice(0, 1)
-  const hidden = activeSubs.length - visibleSubs.length
+  const total = subsRes?.total ?? activeSubs.length
+  const hidden = total - visibleSubs.length
 
   return (
     <section>
@@ -103,6 +104,12 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
         <Card>
           <CardContent className="p-8 flex justify-center">
             <Loader2 size={20} className="animate-spin text-muted-foreground" />
+          </CardContent>
+        </Card>
+      ) : isError && !subsRes ? (
+        <Card>
+          <CardContent className="p-0">
+            <LoadError what="this customer's subscriptions" error={error} onRetry={() => { void refetch() }} />
           </CardContent>
         </Card>
       ) : activeSubs.length === 0 ? (
@@ -124,7 +131,7 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
               effectiveNow={resolveNow(sub)}
             />
           ))}
-          {hidden > 0 && (
+          {!expanded && hidden > 0 && (
             <button
               type="button"
               onClick={() => setExpanded(true)}
@@ -132,6 +139,9 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
             >
               + {hidden} more subscription{hidden === 1 ? '' : 's'}
             </button>
+          )}
+          {expanded && hidden > 0 && (
+            <p className="text-xs text-muted-foreground">Showing the first {activeSubs.length} of {total}.</p>
           )}
           {expanded && activeSubs.length > 1 && (
             <button

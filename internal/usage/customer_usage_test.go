@@ -35,7 +35,7 @@ type fakeSubLister struct {
 func (f *fakeSubLister) ListLiveByCustomer(_ context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
 	out := []domain.Subscription{}
 	for _, s := range f.subs {
-		if s.TenantID == tenantID && s.CustomerID == customerID && s.Status == domain.SubscriptionActive {
+		if s.TenantID == tenantID && s.CustomerID == customerID {
 			out = append(out, s)
 		}
 	}

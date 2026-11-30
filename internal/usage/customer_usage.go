@@ -220,7 +220,9 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 	if err != nil {
 		return CustomerUsageResult{}, fmt.Errorf("list subscriptions: %w", err)
 	}
-	slices.Reverse(activeSubs) // the response lists the newest first
+	// Newest first: the response's order, and resolvePeriod's pick of two
+	// periods that started together.
+	slices.Reverse(activeSubs)
 
 	from, to, source, err := resolvePeriod(period, activeSubs)
 	if err != nil {

@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// A customer's active subscriptions are found behind 51 newer canceled ones,
-// one more than a page of the subscription list: by the invoice preview, the
+// A customer's active subscriptions are found behind 50 newer canceled ones,
+// a page of the subscription list: by the invoice preview, the
 // usage summary and the public cost dashboard. Both periods start together, so
 // the preview picks the newest subscription, and the lists start with it.
 func TestE2E_CustomerReads_FindTheActiveSubscriptionsBehindNewerCanceledOnes(t *testing.T) {
@@ -21,18 +21,16 @@ func TestE2E_CustomerReads_FindTheActiveSubscriptionsBehindNewerCanceledOnes(t *
 	oldest, p0, _ := r.subscribe(time.Time{}, cust, plan)
 	newest, _, _ := r.subscribe(time.Time{}, cust, other)
 	r.ingest(time.Time{}, "cr-cus", "calls", 10, recent(p0), nil)
-	r.exec(`WITH mode AS (SELECT set_config('app.livemode', 'off', true) AS m)
-		INSERT INTO subscriptions (id, tenant_id, livemode, code, display_name, customer_id, plan_id, status, billing_time,
-			started_at, canceled_at, current_billing_period_start, current_billing_period_end, created_at, updated_at)
-		SELECT 'hc_sub_old' || g, tenant_id, livemode, 'old-' || g, display_name, customer_id, plan_id, 'canceled', billing_time,
-			started_at, now(), current_billing_period_start, current_billing_period_end,
-			created_at + g * interval '1 second', updated_at
-		FROM subscriptions, mode, generate_series(1, 51) g WHERE id = $1 AND m = 'off'`, newest)
+	left, _ := r.plan("left")
+	for range 50 {
+		sub, _, _ := r.subscribe(time.Time{}, cust, left)
+		r.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+sub+"/cancel", map[string]any{}, http.StatusOK)
+	}
 
 	t.Run("invoice preview", func(t *testing.T) {
 		code, out, raw := r.do(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust})
 		if code != http.StatusOK || flowStr(out, "subscription_id") != newest {
-			t.Errorf("preview: %d %s, want one of subscription %s", code, raw, newest)
+			t.Errorf("preview: %d %s, want a preview of subscription %s", code, raw, newest)
 		}
 	})
 	wantBoth := func(t *testing.T, code int, out map[string]any, raw []byte) {
