@@ -25,9 +25,12 @@ type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
 
-// PlanMeterReader reads a plan's meters: every meter the plan has ever had a
-// price for, the conservative set the overlap guard compares (ADR-130).
-// Implemented by *pricing.PostgresStore, wired in wire.go.
+// PlanMeterReader returns every meter a plan has ever had a price for.
+// Service.rejectMeterOverlap compares them with the meters of the customer's
+// other active subscriptions, so that two subscriptions never bill one meter
+// (ADR-130). It takes every meter ever priced, not only today's prices, so
+// the check errs toward refusing. *pricing.PostgresStore implements it,
+// wired in wire.go.
 type PlanMeterReader interface {
 	PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error)
 }
@@ -131,14 +134,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// All of the create's writes run on the request's instant.
+	// Create reads the time from ctx. The router binds one time to each
+	// request (bindRequestTime), so all of the create's writes share it.
 	ctx := r.Context()
 	sub, err := h.svc.Create(ctx, tenantID, input)
 	if err != nil {
-		// A create that lost a deadlock or a lock wait (such as on the
-		// customer-rules lock) may be sent again: nothing commits before its
-		// one transaction, and once that commits it returns no error
-		// (ADR-136).
+		// Answer 409 concurrent_change when the create lost a deadlock or a
+		// lock wait, such as on the customer-rules lock
+		// (postgres.LockCustomerRulesTx). The client may send it again (ADR-136):
+		//   - nothing commits before the create's one transaction;
+		//   - once that transaction commits, Create returns no error.
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
 		return
 	}
@@ -152,8 +157,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// subscription.created is enqueued IN the create tx (store-level
-	// DispatchTx subset, 2026-07-05) — do not also fire it here.
+	// The store queued subscription.created in the create's transaction
+	// (PostgresStore.CreateWithBill); the handler sends no event.
 
 	h.respondSub(w, r, http.StatusCreated, sub)
 }
@@ -174,8 +179,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		respond.ValidationField(w, r, "billing", `billing must be "failing" when set`)
 		return
 	}
-	// ?status= is a closed set too: an unknown value would match no row and
-	// read as "none of those".
+	// Refuse an unknown ?status= with a 422, as for ?billing=. It would match
+	// no row and read as "there are none of those".
 	status := r.URL.Query().Get("status")
 	switch domain.SubscriptionStatus(status) {
 	case "", domain.SubscriptionActive, domain.SubscriptionCanceled:
@@ -184,8 +189,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ?sort and ?dir are a closed set (subscriptionSort): anything else is a 422
-	// naming the allowed values, not the default order without a word.
+	// Refuse a ?sort or ?dir that subscriptionSort does not allow, with a 422
+	// that names the allowed values, so the client knows its order was not
+	// applied.
 	if err := subscriptionSort.Validate(r.URL.Query().Get("sort"), r.URL.Query().Get("dir")); err != nil {
 		respond.FromError(w, r, err, "subscription")
 		return
@@ -245,12 +251,18 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := h.svc.Cancel(r.Context(), tenantID, id)
 	if err != nil {
-		// A cancel whose subscription changed twice while it was priced wrote
-		// nothing (ADR-139), and answers 409 concurrent_change here only:
-		// dunning, which cancels through the service, still sees the error. It
-		// may be sent again, as may a cancel that lost a deadlock or a lock
-		// wait: the only thing either commits first is an ended period's
-		// invoice, which the period CAS never bills twice (ADR-136).
+		// Answer 409 concurrent_change when the cancel returned ErrPeriodMoved
+		// or lost a deadlock or a lock wait. The client may send it again.
+		//
+		// ErrPeriodMoved means nothing was written: the subscription changed
+		// on both attempts while the final bill was priced, or its period now
+		// starts after the request's instant (ADR-139). Only this handler
+		// turns it into a 409: dunning, which cancels through the service,
+		// still gets ErrPeriodMoved.
+		//
+		// Sending again is safe because the only thing either case commits
+		// first is an ended period's invoice. The period close bills a period
+		// at most once, by a compare-and-set on the period (ADR-136).
 		if errors.Is(err, ErrPeriodMoved) {
 			err = respond.ConcurrentChange()
 		}
@@ -258,9 +270,9 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The cancel audit row and subscription.canceled ride the cancel
-	// transaction itself (ADR-090, Service.Cancel), so dunning's cancels
-	// record identically. Do not write either here.
+	// Service.Cancel wrote the audit row and queued subscription.canceled in
+	// the cancel's transaction (ADR-090), so a cancel by dunning is recorded
+	// the same way; the handler writes neither.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
@@ -291,29 +303,35 @@ func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
 			"customer_id":          sub.CustomerID,
 			"cancel_at_period_end": sub.CancelAtPeriodEnd,
 		}
-		// When it lands; the activity line shows it.
+		// Record when the cancel takes effect, for the activity line to show.
 		if sub.CancelEffectiveAt != nil {
 			meta["cancel_effective_at"] = sub.CancelEffectiveAt.UTC()
 		}
 		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, meta)
 	}
 
-	// subscription.cancel_scheduled is queued in the schedule's transaction
-	// (PostgresStore.ScheduleCancellation).
+	// The store queued subscription.cancel_scheduled in the schedule's
+	// transaction (PostgresStore.ScheduleCancellation); the handler sends no
+	// event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// retryBilling is the operator's retry for a subscription whose billing is
-// failing or parked (ADR-119). It clears the saved failure (with its audit row,
-// in one transaction) and bills the subscription now.
+// retryBilling bills now a subscription whose billing is failing or parked
+// (parked: the billing run has stopped retrying it) (ADR-119). The service
+// clears the saved failure and writes its audit row in one transaction, then
+// bills. The handler writes no audit row.
 //
-// 200 carries the subscription, invoices_generated and still_due, and has
-// three outcomes: billed (no billing_failure, still_due false); failed again
-// and saved (billing_failure set); or the attempt did not complete and nothing
-// was saved (no billing_failure, still_due true: unbilled, the next billing
-// run attempts it). 409 billing_not_failing when there is nothing to retry.
-// The audit row is the service's; the handler emits none.
+// A 200 carries the subscription, invoices_generated and still_due. The
+// outcome is one of:
+//   - billed, or nothing was left to bill: no billing_failure, still_due is
+//     false;
+//   - failed again, and the failure was saved: billing_failure is set;
+//   - the attempt did not complete and nothing was saved: no
+//     billing_failure, still_due is true, and the next billing run attempts
+//     it.
+//
+// A 409 billing_not_failing means there is nothing to retry.
 func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -364,8 +382,8 @@ func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// subscription.cancel_cleared is queued in the clear's transaction
-	// (PostgresStore.ClearScheduledCancellation).
+	// The store queued subscription.cancel_cleared in the clear's transaction
+	// (PostgresStore.ClearScheduledCancellation); the handler sends no event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
@@ -395,10 +413,12 @@ func (h *Handler) schedulePlanChange(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := h.svc.SchedulePlanChange(ctx, tenantID, subID, input)
 	if err != nil {
-		// A change that lost a deadlock or a lock wait may be sent again: the
-		// only thing it commits first is CloseEndedPeriodFirst's invoice,
-		// which the period CAS never bills twice, and the change returns no
-		// error once its transaction has committed (ADR-136).
+		// Answer 409 concurrent_change when the change lost a deadlock or a
+		// lock wait. The client may send it again (ADR-136):
+		//   - the only thing committed before it is CloseEndedPeriodFirst's
+		//     invoice, and the period close bills a period at most once, by a
+		//     compare-and-set on the period;
+		//   - once the change's transaction commits, it returns no error.
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
 		return
 	}
@@ -417,17 +437,17 @@ func (h *Handler) schedulePlanChange(w http.ResponseWriter, r *http.Request) {
 		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionPlanChange, "subscription", sub.ID, sub.Code, payload)
 	}
 
-	// subscription.pending_change.scheduled is queued in the change's
-	// transaction (Service.SchedulePlanChange).
+	// Service.SchedulePlanChange queued subscription.pending_change.scheduled
+	// in the change's transaction; the handler sends no event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
 // cancelScheduledPlanChange cancels the scheduled plan change. The store
 // queues subscription.pending_change.canceled in the clear's transaction.
-// Idempotent: with no change scheduled, or one another cancel cleared first,
-// it answers 200 with the unchanged subscription and records nothing. A
-// change that already took effect answers 409.
+// It is idempotent. When no change is scheduled, or another request already
+// canceled it, it answers 200 with the unchanged subscription and records
+// nothing. A change that already took effect answers 409.
 func (h *Handler) cancelScheduledPlanChange(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -457,17 +477,14 @@ func (h *Handler) cancelScheduledPlanChange(w http.ResponseWriter, r *http.Reque
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// --- Activity timeline (T0-18) ---
+// --- Activity timeline ---
 //
-// Industry-standard subscription detail view (Stripe, Lago, Orb) shows
-// a chronological feed of everything that happened to a subscription so
-// a CS rep responding to "why was my sub cancelled?" lands on the right
-// page with the right story already written. We source it from the
-// audit_log — every lifecycle mutation (create, cancel, plan changes) is
-// already captured there with the
-// actor, timestamp, and a metadata blob. No new instrumentation needed,
-// and no RLS gap since audit.Logger.Query already runs under the
-// tenant-scoped tx.
+// GET /{id}/timeline lists everything that happened to one subscription,
+// earliest first, so a support person can answer "why was this canceled?".
+// It reads the subscription's audit_log rows: every lifecycle change
+// (create, cancel, plan changes) is already recorded there, with its actor,
+// time and metadata. audit.Logger.Query reads them in a tenant-scoped
+// transaction, so row-level security applies.
 
 // TimelineEvent is the wire shape the SPA's timeline component consumes.
 // Kept structurally compatible with the invoice payment-timeline event
@@ -499,21 +516,25 @@ type TimelineEvent struct {
 	ActorType       string `json:"actor_type,omitempty"`
 	ActorName       string `json:"actor_name,omitempty"`
 	ActorID         string `json:"actor_id,omitempty"`
-	// Error is the line's problem: what went wrong on a failure row, what it
-	// means on a warning row.
+	// Error is the activity line's Problem: what went wrong on a failure
+	// row, what it means on a warning row.
 	Error string `json:"error,omitempty"`
-	// Line is the row as the activity line standard words it (ADR-128):
-	// keyed by its audit row, with the actor from that row. Description,
-	// Detail, DetailTimestamp, Error and Status above are filled from it
-	// (fillFromLine), so a client that reads only the older fields shows the
-	// same words.
+	// Line is the row's activity line: the title, problem, meta line and
+	// tone the backend words for it (ADR-128). Its id is the audit row's, and
+	// its actor comes from that row. fillFromLine fills Description, Detail,
+	// DetailTimestamp, Error and Status from it, so a client that reads only
+	// those older fields shows the same words.
 	Line activity.Line `json:"line"`
 }
 
-// fillFromLine stamps the line's id, actor and time and copies its words
-// into the older fields: the title is the description, the meta line
-// without the actor is the detail (the card shows the actor from
-// actor_name), the problem is the error and the tone is the status.
+// fillFromLine sets the line's id, actor and time, then copies its words
+// into the older fields:
+//   - Title into Description;
+//   - Detail, the meta line before the actor, into Detail and
+//     DetailTimestamp (legacyDetail). The dashboard shows the actor from
+//     actor_name;
+//   - Problem into Error;
+//   - Tone into Status (legacyStatus).
 func (e *TimelineEvent) fillFromLine(id string, actor *activity.Actor) {
 	e.Line.ID = id
 	e.Line.Actor = actor
@@ -524,13 +545,10 @@ func (e *TimelineEvent) fillFromLine(id string, actor *activity.Actor) {
 	e.Status = legacyStatus(e.Line.Tone)
 }
 
-// planLabel renders an operator-facing plan reference: prefer the
-// human-readable plan name from planNames, fall back to "Plan {id}"
-// only when the lookup is empty (deleted plan, lookup failure, or
-// the description is generated outside the timeline handler where
-// the map isn't populated). Industry standard — Stripe / Lago /
-// Chargebee / Orb all show plan names in activity feeds, never raw
-// "plan_xxx" tokens.
+// planLabel returns the plan's name from planNames, so a timeline row shows
+// "Pro Monthly" rather than a plan id. It returns planID itself when the map
+// has no name for it: a deleted plan, a failed read, or a caller that built
+// no map.
 func planLabel(planID string, planNames map[string]string) string {
 	if name, ok := planNames[planID]; ok && name != "" {
 		return name
@@ -566,21 +584,18 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 	truncated := false
 
 	if h.auditLogger != nil {
-		// Pull a generous slice of audit entries for this sub — the UI
-		// shows the most recent first anyway, and subs rarely have more
-		// than a few dozen mutations over their lifetime. 100 is the
-		// store's hard clamp (audit.Logger.Query). The offset path's total
-		// count tells us whether the sub outgrew it; the response carries
-		// an explicit `truncated` flag so >100-row histories can't
-		// silently start mid-life (the DESC query keeps the NEWEST rows,
-		// so it's the earliest events, the create first, that drop).
+		// Read the newest 100 audit rows of this subscription. A subscription
+		// rarely has more than a few dozen. Query also returns the total
+		// count, so truncated is set when there are more. The query is newest
+		// first, so a longer history loses its earliest rows, the create
+		// first, and the response says so.
 		//
-		// The filter is deliberately pinned to this one subscription
-		// (ResourceType+ResourceID): the timeline is an object-scoped
-		// activity view under PermSubscriptionRead, NOT a general audit
-		// reader — cross-resource querying stays behind the audit-log
-		// route's stricter permission. TestActivityTimeline_* pin both
-		// this scope and the error/truncation contracts.
+		// The filter is pinned to this one subscription (ResourceType and
+		// ResourceID). The timeline is a view of one subscription under
+		// PermSubscriptionRead, not a general audit reader. Reading across
+		// resources stays behind the audit-log route's stricter permission.
+		// The TestActivityTimeline_ tests pin this scope and the error and
+		// truncation behavior.
 		entries, total, err := h.auditLogger.Query(r.Context(), tenantID, audit.QueryFilter{
 			ResourceType: "subscription",
 			ResourceID:   id,
@@ -636,10 +651,9 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 				events = append(events, ev)
 			}
 		} else {
-			// Audit rows are this endpoint's ONLY event source — an empty
-			// 200 on query failure was indistinguishable from "no history",
-			// on a surface whose purpose is forensic reconstruction. Fail
-			// loud instead.
+			// Answer 500 when the audit query fails. Audit rows are the
+			// timeline's only source, so an empty 200 would look like a
+			// subscription with no history.
 			slog.ErrorContext(r.Context(), "subscription timeline: audit query",
 				"subscription_id", id, "error", err)
 			respond.InternalError(w, r)
