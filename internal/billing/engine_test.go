@@ -92,7 +92,7 @@ type fakeChargerDecline struct{ store *mockInvoices }
 
 func (c *fakeChargerDecline) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
 	c.store.stampPaymentStatus(inv.ID, domain.PaymentFailed)
-	return inv, &payment.PaymentError{Message: "Card was declined.", DeclineCode: "card_declined"}
+	return inv, &payment.PaymentError{Message: "Card was declined.", Card: true, DeclineCode: "card_declined"}
 }
 
 // stampPaymentStatus records a charge outcome on the fake row, as the real

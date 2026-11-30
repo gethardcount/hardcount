@@ -40,8 +40,8 @@ import (
 // (record_payment), from collectPayment's credit-covered branch
 // (collect_zero_due) or from its settle of an invoice open with nothing due
 // (collect_open_at_zero): the first answer is a 500, and the same key replays
-// it. Send collectPayment's nothing-due branch back to the 422: the resend in
-// collect_zero_due answers 422 and the invoice stays open.
+// it. Send collectPayment's nothing-due branch back to a refusal: the resend in
+// collect_zero_due is refused and the invoice stays open.
 
 // errPaidFlipDeadlock is the error Postgres gives the paid flip it stops to
 // break a deadlock, wrapped as the store wraps it.

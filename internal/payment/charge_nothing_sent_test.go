@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,10 +49,39 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Fatalf("err = %v, want ErrPaymentTransient", err)
 		}
+		if !errors.Is(err, domain.ErrChargeNotSent) {
+			t.Errorf("err = %v, want domain.ErrChargeNotSent: the breaker stopped it", err)
+		}
+		if !strings.Contains(err.Error(), "circuit breaker") {
+			t.Errorf("err = %v, want it to name the circuit breaker", err)
+		}
 		if client.createCalls != creates {
 			t.Fatalf("Stripe received %d creates while the breaker was open", client.createCalls-creates)
 		}
 		if got := len(invoices.leaseReleases) - releases; got != 1 {
+			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+		}
+	})
+
+	t.Run("the hold's re-check refuses", func(t *testing.T) {
+		client := &mockStripeClient{}
+		invoices := newMockInvoiceUpdater()
+		invoices.confirmRefused = true
+		inv := pendingSnapshot()
+		invoices.invoices[inv.ID] = inv
+		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
+
+		_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test")
+		if !errors.Is(err, ErrPaymentTransient) || !errors.Is(err, domain.ErrChargeNotSent) {
+			t.Fatalf("err = %v, want ErrPaymentTransient and domain.ErrChargeNotSent", err)
+		}
+		if !strings.Contains(err.Error(), "hold") {
+			t.Errorf("err = %v, want it to name the hold's re-check", err)
+		}
+		if client.createCalls != 0 {
+			t.Fatalf("Stripe received %d creates", client.createCalls)
+		}
+		if got := len(invoices.leaseReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
 		}
 	})
@@ -71,6 +101,12 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if n := len(stub.requests); n != 0 {
 			t.Fatalf("Stripe received %d requests without credentials", n)
 		}
+		if !errors.Is(err, domain.ErrChargeNotSent) {
+			t.Errorf("err = %v, want domain.ErrChargeNotSent: no request left", err)
+		}
+		if !strings.Contains(err.Error(), "credentials") || !strings.Contains(err.Error(), "connection reset by peer") {
+			t.Errorf("err = %v, want it to name the credentials and the failed read", err)
+		}
 		if got := len(invoices.leaseReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
 		}
@@ -88,6 +124,9 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", inv, testHold, "cus_stripe", "pm_test")
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Fatalf("err = %v, want ErrPaymentTransient", err)
+		}
+		if errors.Is(err, domain.ErrChargeNotSent) {
+			t.Error("a 429 from Stripe reads as a charge that was not sent")
 		}
 		if got := len(invoices.leaseReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: no money can have moved before the confirm", got)

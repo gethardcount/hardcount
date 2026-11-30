@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -105,6 +106,12 @@ func (e *safeCause) Error() string               { return "stripe: " + e.cause.E
 func (e *safeCause) Unwrap() error               { return e.cause }
 func (e *safeCause) OperatorSafeMessage() string { return "the payment provider did not answer" }
 
+// leveledCause is a SafeMessageError that names its level, as a declined card
+// does.
+type leveledCause struct{ safeCause }
+
+func (*leveledCause) LogLevel() slog.Level { return slog.LevelInfo }
+
 // TestFromError_ClientGoneLogsAtWarn: a handler error from a request whose
 // client went away, such as a closed browser tab, is logged at WARN with the
 // same fields. The same error on a live request, and the 30s route timeout,
@@ -130,6 +137,7 @@ func TestFromError_ClientGoneLogsAtWarn(t *testing.T) {
 		{"route timeout", timedOut, fmt.Errorf("list invoices: %w", context.DeadlineExceeded), "unhandled error", "ERROR"},
 		{"provider call, client went away", gone, &safeCause{context.Canceled}, "safe-message error returned", "WARN"},
 		{"provider call, request still live", context.Background(), &safeCause{context.Canceled}, "safe-message error returned", "ERROR"},
+		{"an error that names its own level", context.Background(), &leveledCause{safeCause{errors.New("declined")}}, "safe-message error returned", "INFO"},
 		{"unavailable refusal, client went away", gone, errs.Unavailable("settings_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "WARN"},
 		{"unavailable refusal, request still live", context.Background(), errs.Unavailable("settings_unavailable", "retry", canceled), "request refused as unavailable; the client may send it again", "ERROR"},
 	}

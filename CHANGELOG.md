@@ -23,8 +23,14 @@ original text.
 
 - **An install older than v0.11.0 upgrades to v0.11.0 first, then to this release.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
 
+### Changed
+
+- **Breaking: Collect (`POST /v1/invoices/{id}/collect`) refuses an invoice's state with `409`, not `422` `validation_error`.** The codes are `invoice_already_paid`, `not_payable`, `payment_in_progress`, `no_payment_method` and `no_amount_due`. Code that reads the `422` must read these. [Errors](docs/api/errors.md#409-conflict)
+
 ### Fixed
 
+- **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
+- **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
 - **A request sent with an `Idempotency-Key` that crashes inside Hardcount keeps a `500` under its key.** A retry gets the `500` at once, not `409` `conflict_idempotency`. A key with no recorded answer is now called `conflict_idempotency_unresolved` after 15 minutes, not 5. [Idempotency](docs/api/idempotency.md#what-a-retry-with-the-same-key-gets)
 
 ## [0.11.0] - 2026-11-30

@@ -18892,8 +18892,18 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            An earlier charge must be resolved first. Code
-            `payment_in_flight`: a charge on the invoice is running, or its
+            The invoice, or the customer's card, cannot be charged now.
+            Code `invoice_already_paid`: the invoice is paid. Code
+            `not_payable`: it is a draft (not a top-up), voided or written
+            off. Code `no_payment_method`: the customer has no card set up.
+            Code `payment_in_progress`: another payment is under way, on the
+            hosted page for example. Code `no_amount_due`: the invoice has
+            nothing due and was not marked paid: credit covered it while the
+            request ran, its tax is not worked out, or a payment is
+            processing. Send Collect again; if it answers the same, read the
+            invoice. Code `invalid_state`: credit covered the invoice,
+            but it cannot be marked paid while its tax is not worked out.
+            Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
             Stripe (within about an hour). Code `amount_below_minimum`: the amount is below Stripe's minimum
             charge, so nothing was charged; the invoice stays open with
@@ -18926,12 +18936,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`. The invoice is not finalized or is
-            already paid; it has nothing due but cannot be marked paid yet;
-            the customer is paying on the hosted page; payments are not
-            configured; the customer has no payment method set up; or the
-            request has a body with a field (this route takes no body, and
-            `param` names the field).
+            Code `validation_error`: the request has a body with a field
+            (this route takes no body, and `param` names the field).
           content:
             application/json:
               schema:
@@ -18940,8 +18946,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: customer has no payment method set up
+                  message: unknown field "amount_cents"
                   request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: amount_cents
         "429":
           $ref: "#/components/responses/RateLimited"
         "502":
@@ -18967,6 +18974,31 @@ paths:
                   type: api_error
                   code: provider_error
                   message: "Card was declined: Insufficient funds."
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "503":
+          description: |
+            Code `collect_unavailable`: a database fault, unreadable Stripe
+            credentials or too many recent Stripe failures stopped the
+            request before its first request to Stripe, so no card was
+            charged. Credit the request applied stays applied, and is not
+            applied twice.
+            This answer is not stored under the `Idempotency-Key`: send the
+            same request with the same key after `Retry-After`. If that
+            answers `409` `payment_in_flight`, wait as that code says.
+          headers:
+            Retry-After:
+              description: Seconds to wait before you send the request again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: collect_unavailable
+                  message: the payment could not be started, and no card was charged — retry the request
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/invoices/{id}/refund:
