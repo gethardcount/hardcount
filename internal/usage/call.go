@@ -160,7 +160,9 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	if err != nil {
 		return CallResult{}, err
 	}
-	// The open periods are read BEFORE the write: see open_period.go.
+	// Read the open periods before the write. A period the read shows as
+	// already invoiced was invoiced before this event existed, so no invoice
+	// counted it: that is what makes after_close true (open_period.go).
 	periods, err := s.openPeriodsFor(ctx, tenantID, in.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return CallResult{}, err

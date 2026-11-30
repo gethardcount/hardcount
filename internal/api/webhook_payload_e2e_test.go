@@ -488,9 +488,8 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 	base := "/v1/subscriptions/" + subID
 	created, createdSub := events.next("create", domain.EventSubscriptionCreated)[domain.EventSubscriptionCreated], getSub(subID)
 	checkEventResource(t, "subscription.created", created, createdSub)
-	// Migration 00259 removed spend thresholds: neither the subscription nor
-	// its event carries billing_thresholds, and their two routes answer 404
-	// and queue nothing.
+	// A subscription and its event carry no billing_thresholds, and the two
+	// threshold routes answer 404 and queue nothing.
 	if v, ok := createdSub["billing_thresholds"]; ok {
 		t.Errorf("GET subscription carries billing_thresholds: %v", v)
 	}

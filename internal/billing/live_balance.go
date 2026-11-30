@@ -57,8 +57,9 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 //
 // The reads are separate transactions (balance, subscriptions, then per
 // subscription the intervals, and per meter the aggregation). A period
-// close that commits between them can make one response wrong: reading the balance before the invoice draws it and the
-// usage after the period moves reads high. Nothing is stored here, so the
+// close that commits between them can make one response wrong: reading the
+// balance before the invoice draws it and the usage after the period moves
+// reads high. Nothing is stored here, so the
 // next read is right again. A caller that stores the figure or acts on a
 // crossing must close that gap first.
 //

@@ -691,8 +691,8 @@ func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, sr
 	return lines, subtotal, nil
 }
 
-// ratePreviewUsage prices a preview's windows, every bucket, each at its
-// plan's pin (pins). Each line takes its plan's currency. A failure names
+// ratePreviewUsage prices a preview's windows, each at its plan's pin
+// (pins). Each line takes its plan's currency. A failure names
 // the window's meter.
 func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows map[planMeter][]usageInterval, pins periodPins, plans map[string]domain.Plan) ([]PreviewLine, []string, error) {
 	site := rateSite{preview: func(w rateWindow, err error) error {

@@ -1253,9 +1253,9 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 //
 // The final invoice is priced before the cancel's transaction (ADR-139).
 // When the subscription changes in between twice in a row (its period or its
-// items), the cancel writes nothing and returns
-// ErrPeriodMoved; the handler answers 409 concurrent_change. An ended
-// period that an attempt closed first stays billed.
+// items), the cancel writes nothing and returns ErrPeriodMoved; the handler
+// answers 409 concurrent_change. An ended period that an attempt closed
+// first stays billed.
 func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.cancel(ctx, tenantID, id, 0)
 }
@@ -1272,11 +1272,11 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 }
 
 // cancelAttempts is how many times a cancel plans its bill. The bill is
-// priced before the cancel's transaction (ADR-139), and something it read can
-// change before that transaction locks the row: a period close. The cancel
-// then wrote nothing, so it plans again
-// from the new row. A second change answers ErrPeriodMoved: a subscription
-// two writers keep changing is not this call's to win by looping.
+// priced before the cancel's transaction (ADR-139), and what it read can
+// change before that transaction locks the row: a period close, or a change
+// to the items. The cancel then wrote nothing, so it plans again from the new
+// row. A second change answers ErrPeriodMoved: a subscription two writers
+// keep changing is not this call's to win by looping.
 const cancelAttempts = 2
 
 // cancel runs cancelOnce up to cancelAttempts times, each on the caller's

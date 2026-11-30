@@ -899,8 +899,9 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 // (buildCancelLineItems), the previews, the live credit read and customer
 // usage (rateCurrentPeriod), and usage ingest (PeriodPlan.UsageWindows).
 //
-// floors moves each window's start first (usageFloors.start): another
-// subscription's usage is nobody's here.
+// floors moves each window's start first (usageFloors.start): usage before
+// another subscription's coverage end of the meter is that subscription's to
+// bill, so no window here starts before it.
 //
 // A meter's usage at one instant is in one window (oneWindowPerInstant).
 // Intervals are not merged; callers run mergeUsageIntervals.
@@ -2805,14 +2806,20 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 //
 // The writer it returns writes the plan on the caller's transaction, after
 // the caller's compare-and-set has proved the period and its own checks have
-// proved the items: the tenant's invoice number row, the insert, the finalize
-// audit row and the usage-below-zero row (writeFinalOnCancel). Nothing it
-// does calls a provider or reads off tx. The cancel takes no credit-note
-// lock, so it never waits for one while holding the number row. inv is empty
-// when there is nothing to bill. The write applies no credits: after commit the caller runs
-// afterCommit, then FinalizeOnCreateInvoice, which collects the invoice.
-// afterCommit counts the usage the invoice left unpriced (#981), which a
-// cancel that rolls back and runs again must not count twice (ADR-119).
+// proved the items. It writes, in this order (writeFinalOnCancel):
+//   - the tenant's invoice number row;
+//   - the invoice and its lines;
+//   - the finalize audit row;
+//   - the usage-below-zero row.
+//
+// Nothing it does calls a provider or reads outside tx. It takes no
+// credit-note lock, so it never waits for a credit note while it holds the
+// number row. inv is empty when there is nothing to bill.
+//
+// The write applies no credits. After commit the caller runs afterCommit,
+// then FinalizeOnCreateInvoice, which collects the invoice. afterCommit
+// counts the usage the invoice left unpriced (#981), which a cancel that
+// rolls back and runs again must not count twice (ADR-119).
 func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {

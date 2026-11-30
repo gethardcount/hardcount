@@ -49,9 +49,9 @@ type AppliedPlanChange struct {
 
 // PeriodSnapshot is the period state a writer derived its inputs from — the
 // status, period start and next_billing_at it read before building an
-// invoice or computing a new period. Every period-closing write proves it in the WHERE
-// of its FIRST statement (ADR-115), so two writers planning from the same
-// period can never both commit.
+// invoice or computing a new period. Every period-closing write proves it in
+// the WHERE of its FIRST statement (ADR-115), so two writers planning from
+// the same period can never both commit.
 type PeriodSnapshot struct {
 	Start  *time.Time // current_billing_period_start
 	Next   *time.Time // next_billing_at
@@ -63,11 +63,17 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, Next: sub.NextBillingAt, Status: sub.Status}
 }
 
-// ErrPeriodMoved: the row's period or status no longer matches the
-// caller's PeriodSnapshot — another closer (a cycle close, a cancel)
-// committed first. Everything derived from that snapshot is stale;
-// the caller wrote nothing, rolls back and re-reads. The snapshot, not
-// monotonicity, is the guard (ADR-115).
+// ErrPeriodMoved says the subscription changed after the caller read it, so
+// what the caller planned is stale. The caller wrote nothing: it rolls back
+// and reads again. It is returned when:
+//   - the row's period or status no longer matches the caller's
+//     PeriodSnapshot: another closer (a cycle close, a cancel) committed
+//     first;
+//   - a cancel finds the items or billing intervals changed since it priced
+//     its final invoice;
+//   - a cancel finds the period now starts after the cancel's instant.
+//
+// The snapshot, not monotonicity, is the guard (ADR-115).
 var ErrPeriodMoved = errors.New("subscription: billing period moved under the caller's snapshot")
 
 // BillingFailureWrite is one counted billing failure for

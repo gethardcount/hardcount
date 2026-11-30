@@ -78,8 +78,9 @@ type PreviewResult struct {
 // previewCycle estimates the invoice the cycle close will issue for the
 // subscription's CURRENT period. It is what the operator surfaces show (the
 // subscription page and create_preview's default window), so it mirrors the
-// close: base fees come from the close's own closeBaseFeeLines (a calendar stub, or a part of the period an earlier
-// release's item change left, prorates exactly as the invoice will), and
+// close: base fees come from the close's own closeBaseFeeLines (a calendar
+// stub, or a part of the period an earlier release's item change left,
+// prorates exactly as the invoice will), and
 // usage is rated over
 // the same per-meter windows the close bills (meterUsageIntervals). Before
 // 2026-10-16 the preview showed the full base fee for a 19-day calendar stub

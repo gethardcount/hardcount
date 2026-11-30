@@ -96,9 +96,9 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency"))})
 		}
 	case domain.AuditActionSubscriptionThresholdDeferred:
-		// Written only by earlier releases: a crossing whose price billed on
-		// peak usage was billed at the period's close. One event, one title:
-		// the meta says which outcome.
+		// Written only by earlier releases: a threshold was crossed on a price
+		// that bills on peak usage, so nothing was invoiced early and the
+		// period's close billed it. It takes the crossed line's kind and title.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		l.Detail = append(l.Detail, activity.Text("Billed at the end of the cycle, because this price bills on peak usage"))
 	case domain.AuditActionSubscriptionProrationFailed:
