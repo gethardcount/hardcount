@@ -94,11 +94,12 @@ runs again and gets `409` too. Use an `external_id` you have not used yet.
 
 | The first request | A retry with the same key gets |
 |---|---|
-| Finished with any status except `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body`, including other `4xx` and `5xx` answers | The first status and body, plus `Idempotent-Replayed: true`. The request does not run again. |
-| Finished with `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body` | A new run. These answers are not stored, so the key is free again. |
+| Answered any status except `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body`, including other `4xx` and `5xx` answers | The first status and body, plus `Idempotent-Replayed: true`. The request does not run again. |
+| Answered `401`, `403`, `409`, `422`, `503` or `400` `invalid JSON body`, and did not crash | A new run. These answers are not stored, so the key is free again. |
+| Crashed inside Hardcount | `500` `internal_error`, plus `Idempotent-Replayed: true`, whatever it had begun to answer. The key keeps it for its 24 hours. Read the resource before you send the request again with a new key. |
 | Is still running, and the retry is the same request from the same caller | `409` `conflict_idempotency` at once. Hardcount does not wait for the first request: retry in a moment with the same key. |
 | Is still running or has finished, and the retry's caller, method, path, query string or body differs | `422` `idempotency_error` at once. The key was first used by another caller or for a different request: use a new key for a new request. |
-| Started more than 11 minutes ago and never recorded an answer | `409` `conflict_idempotency_unresolved`. See [A key Hardcount could not finish](#a-key-hardcount-could-not-finish). |
+| Started more than 15 minutes ago and never recorded an answer | `409` `conflict_idempotency_unresolved`. See [A key Hardcount could not finish](#a-key-hardcount-could-not-finish). |
 
 A replay sends the first response's status and body only. The body's
 `request_id` is the first request's. The `Hardcount-Request-Id` header is the
@@ -162,10 +163,11 @@ retry with the same key runs normally after them:
 
 If the server stops, or its database fails, between running the request and
 storing the answer, the key stays reserved. A retry then gets `409`
-`conflict_idempotency`. Once 11 minutes have passed since the first request,
-it gets `409` `conflict_idempotency_unresolved`. The wait is that long
-because a request may run for up to 10 minutes, such as a credit note
-created and issued at once. The request never runs twice. Whether the first
+`conflict_idempotency`. Once 15 minutes have passed since the first request,
+it gets `409` `conflict_idempotency_unresolved`. That is longer
+than any request that has a time limit. Some work after a saved change, such
+as stopping a payment at Stripe after a void, has none, so the first request
+may still be running. A retry with the key never runs it twice. Whether the first
 one made its change is unknown:
 
 1. Read the resource to see whether the change happened.

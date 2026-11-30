@@ -540,15 +540,11 @@ func TestIdempotency_RouteTimeoutStillEndsTheHandler(t *testing.T) {
 	}
 }
 
-// A handler that panics under a key has its answer stored, so a retry with
-// the key gets that answer at once and runs nothing. The panic still goes up
-// to the Recoverer, which logs it. What the client and a retry get:
-//
-//   - a panic before anything was written: the 500 internal_error, replayed;
-//   - a panic after part of an answer: that status and those bytes, replayed;
-//   - a panic whose store fails: the client still gets the 500, and the key
-//     stays pending, so a retry gets 409 conflict_idempotency.
-func TestIdempotency_HandlerPanic_TheAnswerIsStored(t *testing.T) {
+// After a panic the key keeps a 500 internal_error, whatever the handler had
+// written, so a retry gets the 500 at once and runs nothing. The panic still
+// goes up to the Recoverer, which logs it. When the store fails, the key stays
+// pending, and a retry gets 409 conflict_idempotency.
+func TestIdempotency_HandlerPanic_KeyKeepsA500(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Panic")
 	logs := &recordingHandler{}
@@ -556,67 +552,56 @@ func TestIdempotency_HandlerPanic_TheAnswerIsStored(t *testing.T) {
 	slog.SetDefault(slog.New(logs))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	// guarded is the order the router mounts: the Recoverer outside,
-	// Idempotency on store inside it, then the handler.
-	guarded := func(store *postgres.DB, h http.HandlerFunc) http.Handler {
-		return requesttest.Root(Recoverer(rawPath)(Idempotency(store, nil)(h)))
+	doomed := testutil.OpenTracedDB(t, nil)
+	write := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
 	}
-	send := func(h http.Handler, key string) *httptest.ResponseRecorder {
-		return invokeWithKey(t, h, tenantID, key, `{"amount":100}`)
+	cases := []struct {
+		name        string
+		store       *postgres.DB
+		beforePanic http.HandlerFunc
+		firstCode   int
+		retryCode   int
+		retryError  string
+	}{
+		{"nothing written", db, func(http.ResponseWriter, *http.Request) {}, 500, 500, "internal_error"},
+		{"part of a 201 written", db, write(201, `{"id":"pa`), 201, 500, "internal_error"},
+		{"a 422, which frees the key when the handler returns", db, write(422, `{}`), 422, 500, "internal_error"},
+		{"the store fails", doomed, func(http.ResponseWriter, *http.Request) { _ = doomed.Pool.Close() }, 500, 409, "conflict_idempotency"},
 	}
-	var runs atomic.Int64
-
-	t.Run("before an answer", func(t *testing.T) {
-		h := guarded(db, func(http.ResponseWriter, *http.Request) {
-			runs.Add(1)
-			panic("boom")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var runs atomic.Int64
+			// The router's order: the Recoverer outside, then Idempotency.
+			chain := func(store *postgres.DB) http.Handler {
+				return requesttest.Root(Recoverer(rawPath)(Idempotency(store, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					runs.Add(1)
+					tc.beforePanic(w, r)
+					panic("boom")
+				}))))
+			}
+			key := "idem-panic " + tc.name
+			first := invokeWithKey(t, chain(tc.store), tenantID, key, `{"amount":100}`)
+			if first.Code != tc.firstCode {
+				t.Fatalf("first request: %d %s, want %d", first.Code, first.Body.String(), tc.firstCode)
+			}
+			retry := invokeWithKey(t, chain(db), tenantID, key, `{"amount":100}`)
+			if retry.Code != tc.retryCode || !strings.Contains(retry.Body.String(), `"code":"`+tc.retryError+`"`) {
+				t.Errorf("retry: %d %s, want %d %s", retry.Code, retry.Body.String(), tc.retryCode, tc.retryError)
+			}
+			if replayed := retry.Header().Get("Idempotent-Replayed") == "true"; replayed != (tc.retryCode == 500) {
+				t.Errorf("retry: Idempotent-Replayed is %v", replayed)
+			}
+			if first.Code == 500 && retry.Code == 500 && first.Body.String() != retry.Body.String() {
+				t.Errorf("the first client read %s and the retry %s, want the same body", first.Body.String(), retry.Body.String())
+			}
+			if n := runs.Load(); n != 1 {
+				t.Errorf("the handler ran %d times, want 1", n)
+			}
 		})
-		first := send(h, "idem-panic-early")
-		if first.Code != http.StatusInternalServerError || !strings.Contains(first.Body.String(), `"code":"internal_error"`) {
-			t.Fatalf("first request: %d %s, want 500 internal_error", first.Code, first.Body.String())
-		}
-		retry := send(h, "idem-panic-early")
-		if retry.Code != http.StatusInternalServerError || retry.Header().Get("Idempotent-Replayed") != "true" || retry.Body.String() != first.Body.String() {
-			t.Errorf("retry: %d (replayed %q) %s, want the first 500 replayed", retry.Code, retry.Header().Get("Idempotent-Replayed"), retry.Body.String())
-		}
-	})
-
-	t.Run("after part of an answer", func(t *testing.T) {
-		h := guarded(db, func(w http.ResponseWriter, _ *http.Request) {
-			runs.Add(1)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"pa`))
-			panic("boom")
-		})
-		first := send(h, "idem-panic-late")
-		if first.Code != http.StatusCreated || first.Body.String() != `{"id":"pa` {
-			t.Fatalf("first request: %d %s, want the 201 and the bytes written before the panic", first.Code, first.Body.String())
-		}
-		retry := send(h, "idem-panic-late")
-		if retry.Code != http.StatusCreated || retry.Header().Get("Idempotent-Replayed") != "true" || retry.Body.String() != first.Body.String() {
-			t.Errorf("retry: %d (replayed %q) %s, want the first answer replayed", retry.Code, retry.Header().Get("Idempotent-Replayed"), retry.Body.String())
-		}
-	})
-
-	t.Run("the store fails", func(t *testing.T) {
-		doomed := testutil.OpenTracedDB(t, nil)
-		h := guarded(doomed, func(http.ResponseWriter, *http.Request) {
-			runs.Add(1)
-			_ = doomed.Pool.Close() // the key is reserved; storing the answer will fail
-			panic("boom")
-		})
-		first := send(h, "idem-panic-unstored")
-		if first.Code != http.StatusInternalServerError || !strings.Contains(first.Body.String(), `"code":"internal_error"`) {
-			t.Fatalf("first request: %d %s, want 500 internal_error", first.Code, first.Body.String())
-		}
-		retry := send(guarded(db, func(http.ResponseWriter, *http.Request) { runs.Add(1) }), "idem-panic-unstored")
-		if retry.Code != http.StatusConflict || !strings.Contains(retry.Body.String(), `"code":"conflict_idempotency"`) {
-			t.Errorf("retry: %d %s, want 409 conflict_idempotency", retry.Code, retry.Body.String())
-		}
-	})
-
-	if n := runs.Load(); n != 3 {
-		t.Errorf("the handlers ran %d times, want 3: one per first request, none for a retry", n)
 	}
 	logged := 0
 	for _, rec := range logs.records {
@@ -624,7 +609,7 @@ func TestIdempotency_HandlerPanic_TheAnswerIsStored(t *testing.T) {
 			logged++
 		}
 	}
-	if logged != 3 {
-		t.Errorf("the Recoverer logged %d panics, want 3: each panic goes on up", logged)
+	if logged != len(cases) {
+		t.Errorf("the Recoverer logged %d panics, want %d: each panic goes on up", logged, len(cases))
 	}
 }

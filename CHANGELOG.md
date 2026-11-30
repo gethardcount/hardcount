@@ -21,7 +21,7 @@ original text.
 
 ### Fixed
 
-- **A request sent with an `Idempotency-Key` that crashes inside Hardcount now stores its `500`.** A retry with the key gets the `500` at once. Before, every retry got `409` `conflict_idempotency` for 5 minutes, then `conflict_idempotency_unresolved`. That answer now comes after 11 minutes, above the longest a request can run. [Idempotency](docs/api/idempotency.md#a-key-hardcount-could-not-finish)
+- **A request sent with an `Idempotency-Key` that crashes inside Hardcount keeps a `500` under its key.** A retry gets the `500` at once, not `409` `conflict_idempotency`. A key with no recorded answer is now called `conflict_idempotency_unresolved` after 15 minutes, not 5. [Idempotency](docs/api/idempotency.md#what-a-retry-with-the-same-key-gets)
 
 ## [0.11.0] - 2026-11-30
 

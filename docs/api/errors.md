@@ -142,7 +142,7 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `conflict_idempotency` | A request with this `Idempotency-Key` is still running or did not finish. Hardcount answers at once, without waiting for it. | Wait a moment, then retry with the same key. Wait longer before each later try. |
-| `conflict_idempotency_unresolved` | A request with this key started more than 11 minutes ago and never recorded an answer | Check whether the change happened; retry with a new key only if not |
+| `conflict_idempotency_unresolved` | A request with this key started more than 15 minutes ago and never recorded an answer | Check whether the change happened; retry with a new key only if not |
 
 **Pricing**
 

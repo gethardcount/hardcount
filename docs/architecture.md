@@ -117,7 +117,7 @@ The access log and the metrics name each request by its route's pattern when it 
 | `422 validation_error` | Idempotency | an `Idempotency-Key` over 255 characters; `param` is `Idempotency-Key` |
 | `503 idempotency_unavailable` | Idempotency | the key could not be recorded; its other answers are a `400` (a body it cannot read), the `413` above, and a `500` when no caller is on the request (a mis-wired router) |
 | `504 timeout` | the time limit | the handler wrote nothing in time |
-| `500 internal_error` | the Recoverer; on a request it guards, Idempotency, which stores it | a panic before anything was written |
+| `500 internal_error` | the Recoverer | a panic before anything was written |
 
 ### The answer
 
