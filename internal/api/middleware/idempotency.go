@@ -42,12 +42,15 @@ const (
 	keyQueryTimeout = 2 * time.Second
 )
 
-// Idempotency returns the middleware that makes a retried write safe. It
-// guards a POST, PUT or PATCH with an Idempotency-Key from a tenant, unless
-// ignore matches it (nil matches nothing); a request ignore matches runs as
-// if no key was sent, and the server's ignore (keepsNoKey, internal/api) says
-// which. Every other request passes through. ignore is asked before the
-// handler runs; freesKey, after it, says whether the answer is kept.
+// Idempotency returns the middleware that makes a retried write safe.
+//
+// It guards a POST, PUT or PATCH that a tenant sends with an Idempotency-Key.
+// Every other request passes through, and so does a request that ignore
+// returns true for: it runs as if no key was sent. A nil ignore matches
+// nothing. The server passes keepsNoKey (internal/api) as ignore.
+//
+// ignore is asked before the handler runs. After it, freesKey says whether
+// the answer is kept.
 //
 // A key is kept per tenant and mode for 24 hours, the expires_at default on
 // idempotency_keys. A request is the same request as the one that first used
@@ -87,10 +90,10 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.next.ServeHTTP(w, r)
 		return
 	}
-	// A key the reserve cannot store would get the 503 on every retry: one
-	// longer than an event's idempotency_key may be, counted the same way, or
-	// one that isn't UTF-8 (net/http accepts any byte from 0x80 up in a
-	// header), which Postgres text refuses.
+	// Refuse a key Postgres can't store; otherwise reserveKey fails and the
+	// client gets a 503 "retry" that fails the same way every time:
+	//   - over 255 characters (the cap on a usage event's idempotency_key);
+	//   - not valid UTF-8 (Go accepts raw bytes in a header; Postgres text doesn't).
 	if utf8.RuneCountInString(key) > domain.MaxIdempotencyKeyLen {
 		respond.ValidationField(w, r, "Idempotency-Key",
 			fmt.Sprintf("Idempotency-Key is longer than %d characters", domain.MaxIdempotencyKeyLen))
@@ -154,18 +157,21 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		statusCode:     http.StatusOK,
 		body:           &bytes.Buffer{},
 	}
-	// The request runs to its end even if its client hangs up, as the retry
-	// with the key expects: net/http's cancel would fail its writes, and the
-	// 500 would be stored under the key for its 24 hours. The route's time
-	// limit, mounted inside, still ends it, and ends its context when the
-	// handler returns.
+	// Run the handler on a context the client cannot cancel, so the request
+	// finishes even if the client hangs up. With the client's context, the
+	// hang-up would fail the handler's writes, and the 500 would be stored
+	// under the key for 24 hours and replayed to every retry.
+	// The route's time limit, mounted inside this middleware, still ends a
+	// slow request, and its context ends when the handler returns.
 	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
 	g.next.ServeHTTP(recorder, r.WithContext(ctx))
 
-	// The answer is stored on a background context, so a client that hangs
-	// up after the change committed still leaves it for the retry. A tenant
-	// transaction needs the request's mode, and the log lines the request's
-	// id, which mw.RequestID stored under chi's key.
+	// Store the answer on a background context, so it is kept for the retry
+	// even if the client hung up after the change committed. The context
+	// carries the two things the store needs from the request:
+	//   - its mode (test or live), for the tenant transaction;
+	//   - its request id, for the log lines (mw.RequestID keeps it under
+	//     chi's key).
 	bgCtx := context.WithValue(postgres.WithLivemode(context.Background(), livemode), chimw.RequestIDKey, chimw.GetReqID(r.Context()))
 
 	if freesKey(recorder.statusCode, bodyRefused()) {
@@ -189,9 +195,10 @@ func freesKey(status int, bodyRefused bool) bool {
 		// so another caller's request with the key may run.
 		return true
 	case status == http.StatusConflict, status == http.StatusUnprocessableEntity:
-		// The request did not happen. A retry may get past a conflict; and a
-		// corrected body must be able to run under the same key, where a
-		// stored 422 would answer it as another request.
+		// Nothing changed, so free the key:
+		//   - 409: the same request may succeed on a retry;
+		//   - 422: the client corrects the body and sends it under the same
+		//     key. A stored answer would refuse that as a different request.
 		return true
 	case status == http.StatusServiceUnavailable:
 		// A handler answers 503 only when a second run is safe

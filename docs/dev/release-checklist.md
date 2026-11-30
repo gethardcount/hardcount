@@ -117,7 +117,7 @@ These prove that the images the quick start pulls work, and that an existing ins
 
 - [ ] Clone the release tag, then run `./quickstart.sh` in `deploy/compose`. The output names the new release ("Starting Hardcount v0.X.Y from the published images.") and ends with a login and a test key.
 - [ ] `docker compose exec hardcount-api /usr/local/bin/hardcount version` prints the new release.
-- [ ] `./quickstart.sh demo` ends with links to a finalized invoice and its customer, and both open in the dashboard.
+- [ ] `./quickstart.sh demo` ends with links to an invoice paid from the customer's prepaid credit and to its customer, and both open in the dashboard.
 
 ### Upgrade drill
 
@@ -138,7 +138,7 @@ The `upgrade` CI job runs steps 1 to 5 and 7 on every pull request ([What CI run
 6. Open **Payment retries → Policy**.
    **You see:** the account's retry policy, with the settings it had before the upgrade. An upgrade never adds a retry policy to an account that has none.
 7. Run `./quickstart.sh demo` again.
-   **You see:** a second finalized invoice for a new demo customer.
+   **You see:** a new demo customer with a paid top-up and an invoice paid from its credit.
 8. Run `./quickstart.sh destroy --yes` when you are done.
 
 ## First invoice tutorial
