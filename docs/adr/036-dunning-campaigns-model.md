@@ -415,7 +415,8 @@ run on the invoice that exhausted is closed, but runs open on the
 subscription's other unpaid invoices keep retrying.
 
 There is no control that pauses one run. The `paused` column on
-`invoice_dunning_runs` is read by `processRun`, but nothing sets it.
+`invoice_dunning_runs` is read by `processRun`, but no Hardcount code sets
+it; an operator does, by hand (amendment 2026-11-30).
 
 ## Amendment 2026-10-22 — a dunning pause lifts when its invoice is paid
 
@@ -582,3 +583,13 @@ Pausing collection is removed, so the `pause` row of the 2026-05-16
 amendment and both amendments of 2026-10-22 no longer apply. A policy's
 final subscription action is `none` or `cancel` (ADR-112), and migration
 00257 turns a stored `pause` into `none`.
+
+## Amendment 2026-11-30 — a run's paused flag has one setter
+
+An operator sets `invoice_dunning_runs.paused` by hand, to stop one run
+whose step panics ([A background job is stuck](../ops/runbook/background-job-stuck.md)).
+A panic is not counted as an attempt, so such a run never runs out of
+attempts, and its card would be charged and declined every hour or two
+until the fix ships. While the flag is true, the due-run list leaves the
+run out and `processRun` skips it. No API route sets it, and no Hardcount
+code does. The flag stays until a panicking run is handled in the code.

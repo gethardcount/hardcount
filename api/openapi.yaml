@@ -6535,7 +6535,10 @@ components:
             the retries are used. Absent when the run has ended.
         paused:
           type: boolean
-          description: True while the run is paused, so its retries are skipped. No API route pauses a run.
+          description: |
+            True while an operator has paused the run by hand, so its
+            retries are skipped. The runbook for a run that keeps panicking
+            does this. No API route pauses or resumes a run.
         resolved_at:
           type: string
           format: date-time

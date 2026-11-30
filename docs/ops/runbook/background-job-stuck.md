@@ -151,10 +151,11 @@ The next tick starts one interval after it ends.
      UPDATE invoice_dunning_runs SET paused = true WHERE id = '<run_id>';
      ```
 
-     Set `paused = false` once the fix is out. Pause the whole role
-     (`SELECT leader_pause('dunning', 'your-name', 'reason');`) only if
-     runs in several accounts keep panicking: it stops dunning for every
-     account.
+     Meanwhile `GET /v1/dunning/runs/{run_id}` shows the run with
+     `paused: true`. Set `paused = false` once the fix is out. Pause the
+     whole role (`SELECT leader_pause('dunning', 'your-name', 'reason');`)
+     only if runs in several accounts keep panicking: it stops dunning for
+     every account.
    - A panic while billing one subscription is also logged as
      `bill subscription panicked` with the subscription id. It repeats only
      when that subscription's wait ends (see
