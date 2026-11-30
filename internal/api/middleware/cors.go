@@ -1,7 +1,8 @@
 // Package middleware holds the HTTP middleware of the API server. "The path
 // of a request" in docs/architecture.md says where each one runs and why.
-// The steps the router's chain test in internal/api checks have exported
-// handler types, such as CrossSiteCheck: the test tells them apart by type.
+// A middleware's handler type is exported, as CrossSiteCheck is, where the
+// test of the router's middleware order (internal/api) recognises that
+// middleware by its type.
 package middleware
 
 import (

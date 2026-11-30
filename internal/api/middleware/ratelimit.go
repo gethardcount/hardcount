@@ -27,10 +27,11 @@ type RateLimiter struct {
 	limiter *redis_rate.Limiter
 	limit   redis_rate.Limit
 	outage  OutageMode
-	// name namespaces this limiter's Redis keys. Limiters key on the same
-	// identifiers, such as "ip:1.2.3.4": sharing a bucket, a request to one
-	// surface would spend another's allowance, and their rates would corrupt
-	// each other's state.
+	// name is the prefix of this limiter's Redis keys. Two limiters use the
+	// same identifiers, such as "ip:1.2.3.4". Without the prefix they would
+	// share one bucket: a request counted by one limiter would use up the
+	// other's allowance, and their different rates would corrupt the
+	// bucket's state.
 	name string
 	// local counts requests in this process. It is set only for
 	// CountLocally.
@@ -42,8 +43,9 @@ type RateLimiter struct {
 type OutageMode int
 
 const (
-	// FailOpen allows every request. It suits local development, and a
-	// bucket whose refusals would cost more than an outage's extra traffic.
+	// FailOpen allows every request while Redis is unavailable. It suits
+	// local development. It also suits a limiter where refusing real
+	// requests would cost more than letting the extra traffic through.
 	FailOpen OutageMode = iota
 	// FailClosed answers every request 429. Use it in production, where
 	// serving without a limit is a DDoS vector.
@@ -93,9 +95,12 @@ func NewRateLimiter(rdb *goredis.Client, name string, rate int, window time.Dura
 }
 
 // Middleware answers 429 to a request over the limiter's rate, or to every
-// request while a FailClosed limiter cannot reach Redis. The bucket is the API
-// key, the tenant and mode for a dashboard session, or the client IP before
-// sign-in (rateLimitKey).
+// request while a FailClosed limiter cannot reach Redis. The bucket
+// (rateLimitKey) is the first of these that the request has:
+//
+//   - its API key;
+//   - its tenant and mode (test or live), for a dashboard session;
+//   - its client IP, before sign-in.
 func (rl *RateLimiter) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return RateLimited{limiter: rl, next: next}
@@ -190,14 +195,16 @@ func (rl *RateLimiter) bucketKey(key string) string {
 // rateLimitKey picks the most specific bucket for the request:
 //
 //  1. The API key, so a runaway integration cannot starve the tenant's
-//     dashboard. A key has one mode, so its bucket is per mode too.
+//     dashboard. A key belongs to one mode (test or live), so its bucket is
+//     per mode too.
 //  2. The tenant in its mode, for a dashboard session, so a heavy test-mode
 //     load cannot throttle a live action.
-//  3. The trusted client IP (the record's) on the routes with no sign-in, so
-//     a flood cannot skip the limiter by not signing in.
+//  3. The client IP on the routes with no sign-in, so a flood cannot skip
+//     the limiter by not signing in. It is the trusted IP on the request's
+//     record (request.Of), not an X-Forwarded-For value the client wrote.
 //
-// A tenant request with no mode on ctx is an error, never guessed into the
-// live bucket.
+// A tenant request with no mode on ctx is an error. It is never counted in
+// the live bucket as a default.
 func rateLimitKey(r *http.Request) (string, error) {
 	if keyID := auth.CallerOf(r.Context()).KeyID; keyID != "" {
 		return "key:" + keyID, nil
