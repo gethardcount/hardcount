@@ -12,10 +12,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 )
 
-// The subscription timeline's activity lines (ADR-128). describeSubscription
-// Action turns one audit row into an activity.Line: title, problem, meta and
-// tone. It takes no clock input; activityTimeline stamps the row's times and
-// its actor after describing.
+// This file words the rows of the subscription timeline as activity lines
+// (ADR-128). describeSubscriptionAction turns one audit row into an
+// activity.Line: title, problem, meta line and tone. It reads no clock.
+// activityTimeline sets the row's time and actor afterwards.
 
 // lineLabels are the names a line shows for the objects its row names by id,
 // looked up once per timeline.
@@ -45,8 +45,10 @@ const (
 	kindThresholdCrossed    = "subscription.spend_threshold_crossed"
 	kindProrationNotApplied = "subscription.proration_not_applied"
 	kindUsageBelowZero      = "subscription.usage_below_zero"
-	// kindChanged is the one fallback, for a row no describe case knows. A
-	// golden test fails if a token a writer emits reaches it.
+	// kindChanged is the kind of the one fallback line, for an audit action
+	// that no case of describeSubscriptionAction, describeUpdate or
+	// describePlanChange words. TestActivityLines_NoFallback fails if an
+	// action that a writer emits reaches it.
 	kindChanged = "subscription.changed"
 )
 
@@ -59,17 +61,18 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 	case domain.AuditActionCreate:
 		l.Kind, l.Title = kindCreated, "Subscription created"
 	case domain.AuditActionActivate:
-		// Written only by earlier releases, when a draft subscription was
-		// activated. Kept so those rows still read.
+		// Words the activate rows that earlier releases wrote when a draft
+		// subscription was activated. Nothing writes them now.
 		l.Kind, l.Title = kindActivated, "Subscription activated"
 	case domain.AuditActionCancel:
 		l.Kind, l.Title = kindCanceled, "Subscription canceled"
 		if why := cancelWhy(meta); why != "" {
 			l.Detail = append(l.Detail, activity.Text(why))
 		}
-		// Only earlier releases wrote prorated_credit_cents, when a cancel
-		// gave back the unused part of a fee billed in advance. Kept so those
-		// rows still say a credit was given; the figure is on the credit note.
+		// Show "Prorated credit" on a cancel row with prorated_credit_cents.
+		// Only earlier releases wrote that field, when a cancel gave back the
+		// unused part of a fee billed in advance. The amount is on the credit
+		// note, so the line names the credit only.
 		if c, ok := metaInt(meta, "prorated_credit_cents"); ok && c > 0 {
 			l.Detail = append(l.Detail, activity.Text("Prorated credit"))
 		}
@@ -83,9 +86,9 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 			l.Detail = append(l.Detail, activity.Text(p))
 		}
 	case domain.AuditActionSubscriptionThresholdCrossed:
-		// Written only by earlier releases, which invoiced early when spend
-		// crossed a threshold. Kept so those rows still read; the invoice
-		// number is the row's own, as text.
+		// Words the threshold-crossed rows of earlier releases, which invoiced
+		// early when spend crossed a threshold. Nothing writes them now. The
+		// invoice number is the one the row stored, shown as plain text.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		if num := metaString(meta, "invoice_number"); num != "" {
 			l.Detail = append(l.Detail, activity.Text("Invoice "+num+" issued early"))
@@ -96,15 +99,17 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency"))})
 		}
 	case domain.AuditActionSubscriptionThresholdDeferred:
-		// Written only by earlier releases: a threshold was crossed on a price
-		// that bills on peak usage, so nothing was invoiced early and the
-		// period's close billed it. It takes the crossed line's kind and title.
+		// Words the threshold-deferred rows of earlier releases with the
+		// crossed line's kind and title. Such a row means a threshold was
+		// crossed on a price that bills on peak usage, so nothing was invoiced
+		// early and the period close billed it. Nothing writes them now.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		l.Detail = append(l.Detail, activity.Text("Billed at the end of the cycle, because this price bills on peak usage"))
 	case domain.AuditActionSubscriptionProrationFailed:
-		// B10: what did not happen, per change type. The raw error stays in
-		// the audit entry. Only earlier releases, which changed items at
-		// once, wrote these rows.
+		// Words a proration-failed row as a warning. The detail names the
+		// plan, and the problem says what did not happen for the row's change
+		// type. The raw error stays in the audit entry. Only earlier releases,
+		// which changed items at once, wrote these rows.
 		l.Kind, l.Title, l.Tone = kindProrationNotApplied, "Proration not applied", activity.ToneWarning
 		ct := domain.ItemChangeType(metaString(meta, "change_type"))
 		switch ct {
@@ -119,8 +124,10 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		}
 		l.Problem = prorationNotAppliedProblem(ct)
 	case domain.AuditActionSubscriptionNetNegativeUsage:
-		// #1193: an invoice decision counted usage below zero after
-		// corrections as 0, and built the rest of the invoice.
+		// Words a net-negative usage row as a warning that lists each meter.
+		// Billing writes one when a meter's usage, after corrections, is below
+		// zero: it counts that usage as 0 and builds the rest of the invoice
+		// (billing.Engine.noteNetNegativeTx).
 		l.Kind, l.Title, l.Tone = kindUsageBelowZero, "Usage below zero billed as zero", activity.ToneWarning
 		for _, m := range belowZeroMeters(meta) {
 			l.Detail = append(l.Detail, activity.Text(m))
@@ -150,9 +157,9 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 			l.Detail = append(l.Detail, activity.Text(failedTriesText(n)))
 		}
 	case domain.SubAuditThresholdsSet:
-		// Written only by earlier releases, which had spend thresholds. Kept
-		// so those rows still read. B9: the amount as money in the
-		// subscription's currency, never cents.
+		// Words the thresholds-set rows of earlier releases, which had spend
+		// thresholds. Nothing writes them now. The amount shows as money in
+		// the currency the row stored, never as cents.
 		l.Kind, l.Title = kindThresholdsSet, "Spend thresholds set"
 		if amt, ok := metaInt(meta, "amount_gte"); ok && amt > 0 {
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency")), activity.T(" usage total")})
@@ -161,26 +168,28 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 			l.Detail = append(l.Detail, activity.Text(fmt.Sprintf("%d item threshold%s", n, plural(int(n)))))
 		}
 	case domain.SubAuditThresholdsCleared:
-		// Written only by earlier releases, which had spend thresholds.
+		// Words the thresholds-cleared rows of earlier releases, which had
+		// spend thresholds. Nothing writes them now.
 		l.Kind, l.Title = kindThresholdsRemoved, "Spend thresholds removed"
 	case domain.SubAuditPendingPlanChangeCanceled:
 		l.Kind, l.Title = kindPlanChangeCanceled, "Scheduled plan change canceled"
 	case "trial_ended":
-		// Written only by earlier releases, which had trials. Kept, with
-		// the next case, so those rows still read.
+		// This case and the next word the trial rows of earlier releases,
+		// which had trials. Nothing writes them now.
 		l.Kind, l.Title = kindChanged, "Trial ended"
 	case "trial_extended":
 		l.Kind, l.Title = kindChanged, "Trial extended"
 	case "collection_paused":
-		// Written only by earlier releases, which could pause collection.
-		// Kept, with the next case, so those rows still read.
+		// This case and the next word the collection rows of earlier
+		// releases, which could pause collection. Nothing writes them now.
 		l.Kind, l.Title = kindChanged, "Collection paused"
 	case "collection_resumed":
 		l.Kind, l.Title = kindChanged, "Collection resumed"
 	case "item_added":
-		// Written only by earlier releases, which changed a subscription's
-		// items at once. Kept, with the next case and the at-once plan and
-		// quantity changes in describePlanChange, so those rows still read.
+		// This case and the next word the item rows of earlier releases,
+		// which changed a subscription's items at once. Nothing writes them
+		// now. describePlanChange words those releases' at-once plan and
+		// quantity changes.
 		l.Kind, l.Title = kindChanged, "Item added"
 	case "item_removed":
 		l.Kind, l.Title = kindChanged, "Item removed"
@@ -196,12 +205,14 @@ func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 	switch a := metaString(meta, "action"); a {
 	case domain.SubAuditPlanChangeScheduled:
 		if immediate, _ := meta["immediate"].(bool); immediate {
-			// Written only by earlier releases (see "item_added" in
-			// describeUpdate).
+			// Words an at-once plan change. Only earlier releases, which
+			// changed plans at once, wrote these rows.
 			l.Kind, l.Title = kindChanged, "Plan changed"
 			break
 		}
-		// A change that has not happened yet is not "changed".
+		// Words a scheduled change as "Plan change scheduled", with its own
+		// kind: the plan has not changed yet. The detail says when, such as
+		// "Starter → Pro at renewal on <time>".
 		arrow := planArrow(meta, lb)
 		l.Kind, l.Title = kindPlanChangeScheduled, "Plan change scheduled"
 		when := "At renewal"
@@ -209,8 +220,8 @@ func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 		case arrow != "":
 			when = arrow + " at renewal"
 		case newPlan != "":
-			// Rows written before the old plan was recorded on a scheduled
-			// change name only the new one.
+			// Name only the new plan when the row has no old_plan_id. Rows
+			// written before the old plan was recorded have none.
 			when = "To " + lb.plan(newPlan) + " at renewal"
 		}
 		if t, ok := metaTime(meta, "effective_at"); ok {
@@ -219,8 +230,8 @@ func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 			l.Detail = append(l.Detail, activity.Text(when))
 		}
 	case "item_quantity_changed":
-		// Written only by earlier releases (see "item_added" in
-		// describeUpdate).
+		// Words an at-once quantity change. Only earlier releases, which
+		// changed items at once, wrote these rows.
 		l.Kind, l.Title = kindChanged, "Quantity changed"
 	default:
 		return changedFallback("plan change action", a)
@@ -248,10 +259,13 @@ func cancelWhy(meta map[string]any) string {
 	return ""
 }
 
-// cancelScheduledWhen is S-4's meta: when the scheduled cancellation lands.
-// A schedule is at the end of the current period. cancel_at is a date an
-// earlier release could schedule a cancel on; only rows written by those
-// releases carry it, and they still read with their date.
+// cancelScheduledWhen returns the meta line of a "Cancellation scheduled"
+// row: when the cancellation takes effect.
+//   - A row with cancel_at shows "On <date>". Earlier releases could
+//     schedule a cancel on a date; only their rows carry cancel_at.
+//   - A row with cancel_at_period_end shows "At the end of the current
+//     period", with cancel_effective_at in brackets when the row has it.
+//   - Any other row gets no meta line (nil).
 func cancelScheduledWhen(meta map[string]any) activity.Segment {
 	if t, ok := metaTime(meta, "cancel_at"); ok {
 		return activity.Segment{activity.T("On "), activity.At(t)}
@@ -293,11 +307,11 @@ func planArrow(meta map[string]any, lb lineLabels) string {
 	return lb.plan(oldPlan) + " → " + lb.plan(newPlan)
 }
 
-// belowZeroMeters names each meter of a net-negative usage row with its
-// amount below zero: by the meter's name, or by its event_name when the row
-// has no name. Rows written before 2026-10-19 have no meter_name, and rows
-// written before 2026-10-27 carry the event name as meter_key, so an
-// install upgraded from a build of main keeps naming them.
+// belowZeroMeters lists each meter of a net-negative usage row as its name
+// and its amount below zero. The name is meter_name, else event_name, else
+// meter_key. Rows written by earlier builds of main may have no meter_name,
+// or carry the event name as meter_key. The fallbacks keep naming the
+// meters on an install upgraded from such a build.
 func belowZeroMeters(meta map[string]any) []string {
 	var out []string
 	ms, _ := meta["meters"].([]any)
@@ -363,8 +377,9 @@ func metaTime(meta map[string]any, key string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// legacyStatus is the line's tone in the words the timeline's `status` field
-// carries, which the Activity card's dot reads.
+// legacyStatus returns the line's tone as the word the timeline's older
+// `status` field carries: succeeded, failed, warning or neutral. The
+// dashboard's subscription page colors each row's dot from it.
 func legacyStatus(t activity.Tone) string {
 	switch t {
 	case activity.ToneSuccess:
@@ -377,12 +392,16 @@ func legacyStatus(t activity.Tone) string {
 	return "neutral"
 }
 
-// legacyDetail is the meta line in the older `detail` and `detail_timestamp`
-// fields, without the actor, which the card shows from actor_name. The card
-// prints detail_timestamp after detail, in the account's timezone, so a time
-// part in the last segment becomes detail_timestamp with the words before it
-// as the end of detail ("On " + the instant). A time part's
-// closing ")" has no place there and is left out.
+// legacyDetail returns the line's Detail, the meta line before the actor, as
+// the older `detail` and `detail_timestamp` fields. The dashboard shows the
+// actor from actor_name, and prints detail_timestamp after detail in the
+// account's timezone. So when the last segment holds a time part:
+//   - the time becomes detail_timestamp;
+//   - the words before it, less a trailing " (", end detail ("On" before
+//     the date);
+//   - the parts after it, such as a closing ")", are left out.
+//
+// Segments are joined with " · ".
 func legacyDetail(l activity.Line) (string, string) {
 	var segs []string
 	ts := ""

@@ -10,22 +10,24 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// ADR-101: billing_intervals writers.
+// The functions below write billing_intervals (ADR-101): which plan covers a
+// subscription over [starts_at, ends_at). Every write that changes the plan a
+// subscription bills writes its row in the same transaction:
+//   - a create opens the subscription's first row (intervalOpen);
+//   - ApplyDuePlanChange ends the open row at the period boundary and opens
+//     the next (intervalChangePlan);
+//   - a cancel closes the open row (intervalCloseForCancel).
 //
-// Every write that changes the plan a subscription bills records, in the
-// same transaction, which plan covers [starts_at, ends_at): a create opens
-// the subscription's first row, ApplyDuePlanChange ends the open row at the
-// period boundary and opens the next, and a cancel closes the open row. The
-// billing reader reads only this table, and nothing reconstructs it: every
-// database starts from the goose baseline with these writers in place, so
-// the table is complete from a subscription's first billable instant
+// The billing reader reads only this table, and nothing rebuilds it. Every
+// database starts from the baseline migration with these writers in place,
+// so the table is complete from a subscription's first billable instant
 // (TestIntervals_FreshDatabaseNeedsNoBackfill).
 //
-// Interval writers run on the caller's tx and are loud: a failed interval
-// write fails the whole write. The table's exclusion constraints (one open
-// row per subscription, no two rows of a subscription overlapping) turn
-// writer bugs into transaction errors instead of silent misbilling. Lock
-// order everywhere is subscription row, then interval rows.
+// The writers run on the caller's transaction, and a failed interval write
+// fails the whole write. The table's exclusion constraints (one open row per
+// subscription, no two rows of a subscription overlapping) turn a writer bug
+// into a transaction error instead of a wrong bill. Lock order everywhere is
+// subscription row, then interval rows.
 
 // intervalOpen opens the subscription's first interval, on its plan, at its
 // current_billing_period_start, for a create. The period start is used as

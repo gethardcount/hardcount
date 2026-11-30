@@ -27,12 +27,11 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
-// OutboxEnqueuer enqueues an outbound webhook event inside the caller's tx,
-// so the event is persisted atomically with the state change (ADR-040
-// transactional outbox). Satisfied by *webhook.OutboxStore; declared
-// consumer-side so this store needs no webhook import. Same seam as the
-// invoice (invoice.paid / payment.succeeded) and credit (balance crossings)
-// stores.
+// OutboxEnqueuer queues an outbound webhook event on the caller's tx, so the
+// event commits or rolls back with the state change (ADR-040 transactional
+// outbox). *webhook.OutboxStore satisfies it. It is declared here so this
+// package does not import webhook; the invoice and credit stores declare the
+// same interface for their events.
 type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
@@ -85,10 +84,10 @@ func readSubTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription,
 	return sub, err
 }
 
-// finishCancelTx is the last write of every cancel writer: it retires the
-// row's live-only state (retireLiveOnlyStateTx), then queues
-// subscription.canceled with the row as the transaction leaves it, so the
-// event shows what the API shows after the commit.
+// finishCancelTx is the last write of every cancel writer: it clears the
+// row's cancel schedule and pending plan change (retireLiveOnlyStateTx), then
+// queues subscription.canceled with the row as the transaction leaves it, so
+// the event shows what the API shows after the commit.
 func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id string, extra map[string]any) (domain.Subscription, error) {
 	sub, err := retireLiveOnlyStateTx(ctx, tx, id)
 	if err != nil {
@@ -125,15 +124,16 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.
 	return s.CreateWithBill(ctx, tenantID, sub, nil)
 }
 
-// CreateWithBill inserts the subscription AND runs billFn — the
-// day-1 in_advance invoice insert — in the SAME transaction, so a billing
-// failure rolls the whole create back instead of silently leaving an active
-// subscription with no first-period invoice. That matters because the cycle
-// scheduler bills the UPCOMING period and SKIPS the just-elapsed in_advance
-// segment, so a dropped day-1 invoice is a permanent revenue leak, not a
-// "deferred to next cycle close" one. ADR-056 coordinator pattern; the
-// external steps (tax commit + auto-charge) run post-commit via the caller's
-// FinalizeOnCreateInvoice. billFn may be nil (a plain create).
+// CreateWithBill inserts the subscription and runs billFn in the same
+// transaction. billFn inserts the day-1 in_advance invoice; nil means a plain
+// create. A billing failure rolls the whole create back, so no active
+// subscription is left without its first invoice. No later run bills that
+// first period: the cycle scheduler bills the upcoming period and skips the
+// in_advance period that just elapsed, so a lost day-1 invoice is revenue
+// lost for good.
+//
+// The external steps (tax commit, auto-charge) run after the commit, in the
+// caller's FinalizeOnCreateInvoice (ADR-056).
 func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	if sub.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
@@ -215,14 +215,14 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		return domain.Subscription{}, err
 	}
 
-	// ADR-101: a create opens the subscription's billable interval at the
-	// (already day-snapped) period start, same tx.
+	// Open the subscription's first billing interval at its period start, on
+	// the same tx (ADR-101). The period start is already snapped to the day.
 	if err := intervalOpen(ctx, tx, sub, "create"); err != nil {
 		return domain.Subscription{}, err
 	}
 
-	// subscription.created rides the create tx (DispatchTx subscription
-	// subset, 2026-07-05) — durable iff the create commits.
+	// Queue subscription.created on the create's tx, so the event is saved
+	// only if the create commits.
 	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCreated, sub, nil); err != nil {
 		return domain.Subscription{}, err
 	}
@@ -251,7 +251,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 	}
 	defer postgres.Rollback(tx)
 
-	// Default 50, clamp to 100 — no-silent-fallbacks principle.
+	// A limit of 0 or less gets 50 rows; a limit over 100 gets 100.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -328,23 +328,26 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 	return subs, rows.Err()
 }
 
-// CancelAtomicWithBill cancels the subscription at `at` AND runs billFn — the
-// final-on-cancel invoice the caller planned — in the SAME transaction, so a
-// billing failure rolls the cancel back rather than leaving a canceled sub
-// with an uninvoiced partial period (a revenue leak: there is no
-// final-on-cancel reconciler). ADR-056 coordinator pattern. The external
-// finalize (tax commit + auto-charge) runs post-commit via the caller
-// (FinalizeOnCreateInvoice). billFn
-// may be nil. billFn gets the row as the flip left it; the row returned, and
-// the one subscription.canceled carries, is the retired one (finishCancelTx).
+// CancelAtomicWithBill cancels the subscription at `at` and runs billFn in
+// the same transaction. billFn inserts the final invoice the caller planned;
+// it may be nil. A billing failure rolls the cancel back. Otherwise a
+// canceled subscription would keep a partial period that is never invoiced:
+// nothing else bills it later. The external finalize (tax commit,
+// auto-charge) runs after the commit, in the caller's
+// FinalizeOnCreateInvoice (ADR-056).
 //
-// The first statement is a compare-and-set (ADR-115, ADR-139). It matches an
-// active row only, and requires the row to still hold `expected`, the
-// status, period start and next_billing_at the caller priced the bill from.
-// Zero rows resolve to ErrNotFound (row gone), InvalidState "already
-// terminated" (canceled, today's answer to a second cancel), or
-// ErrPeriodMoved (anything else moved; nothing was written, and the
-// caller plans again from the new row).
+// billFn gets the row as the cancel UPDATE left it. The row returned, and
+// the one subscription.canceled carries, is the row after finishCancelTx
+// cleared its cancel schedule and pending plan change.
+//
+// The first statement is an UPDATE that matches only an active row that
+// still holds `expected`: the status, period start and next_billing_at the
+// caller priced the bill from (ADR-115, ADR-139). When it matches no row:
+//   - the row is gone: ErrNotFound;
+//   - the row is canceled: InvalidState "already terminated", the answer to
+//     a second cancel;
+//   - anything else moved: ErrPeriodMoved. Nothing was written, and the
+//     caller plans again from the new row.
 func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -467,8 +470,9 @@ func (s *PostgresStore) ScheduleCancellation(ctx context.Context, tenantID, id s
 		return domain.Subscription{}, err
 	}
 
-	// The row carries cancel_at_period_end and the derived
-	// cancel_effective_at (when the cancel lands).
+	// Queue subscription.cancel_scheduled with the updated row. It carries
+	// cancel_at_period_end and cancel_effective_at (when the cancel lands),
+	// which scanSubRow derives.
 	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCancelScheduled, sub, nil); err != nil {
 		return domain.Subscription{}, err
 	}
@@ -479,15 +483,15 @@ func (s *PostgresStore) ScheduleCancellation(ctx context.Context, tenantID, id s
 	return sub, nil
 }
 
-// ClearScheduledCancellation undoes a prior schedule and queues
+// ClearScheduledCancellation clears a scheduled cancel and queues
 // subscription.cancel_cleared in the same transaction. A row with no
-// schedule is not written and returns ErrNoScheduledCancel, so only a clear
-// that changed the row announces it (two racing clears: the second sees the
-// cleared row). Returns errs.ErrNotFound if the subscription doesn't exist.
-// Status is not checked: every cancel
-// writer clears the schedule in its own transaction (retireLiveOnlyStateTx),
-// and migration 192 cleared the rows earlier cancels left, so on a canceled
-// subscription this changes nothing.
+// schedule is not written and returns ErrNoScheduledCancel. So only a clear
+// that changed the row sends the event: of two concurrent clears, the second
+// sees the cleared row. errs.ErrNotFound when the subscription doesn't exist.
+//
+// Status is not checked: every cancel writer clears the schedule in its own
+// transaction (retireLiveOnlyStateTx), and migration 192 cleared the rows
+// earlier cancels left, so on a canceled subscription this changes nothing.
 func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -529,23 +533,26 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 	return sub, nil
 }
 
-// FireScheduledCancellationTx is the terminal cycle close (ADR-115): it runs
-// on the engine's closer tx, as its FIRST statement, so the final invoice the
-// engine inserts afterwards shares fate with the flip. Differs from
-// CancelAtomicWithBill in that (a) it accepts the engine's close instant as
-// the canceled_at timestamp, so canceled_at is the instant the close bills
-// to, not when its tick ran, (b) it clears the schedule flag so a
-// subsequent cycle tick is a no-op rather than a confusing re-fire attempt,
-// and (c) it runs on the caller's transaction.
+// FireScheduledCancellationTx cancels a subscription flagged
+// cancel_at_period_end, on the caller's transaction. The period close
+// (billing.Engine) runs it as the first statement of its transaction, so the
+// final invoice it inserts afterwards commits or rolls back with the cancel
+// (ADR-115). It differs from CancelAtomicWithBill in three ways:
+//   - canceled_at is `at`, the instant the period close bills to, not the
+//     time its run started;
+//   - it clears cancel_at_period_end, so a later run does not try to cancel
+//     the subscription again;
+//   - it runs on the caller's transaction.
 //
-// The CAS proves `expected` (period start + next_billing_at) as well as
-// status='active': a closer that planned this terminal close from a period
-// another writer has since moved (a sibling close, a cancel) writes
-// nothing. Zero rows disambiguate to ErrNotFound (row gone) or
-// ErrPeriodMoved — ONE sentinel for "already canceled" and "period
-// moved", because in both cases the closer's snapshot is stale and it must
-// roll back and re-read; the engine's bounded retry then finds the sub
-// terminated (or re-plans against the new period).
+// The UPDATE matches only an active row whose period start and
+// next_billing_at still equal `expected`. So a period close planned from a
+// period another writer has since moved (another period close, a cancel)
+// writes nothing. When it matches no row:
+//   - the row is gone: ErrNotFound;
+//   - otherwise ErrPeriodMoved, for "already canceled" and "period moved"
+//     alike. In both cases the period close's snapshot is stale, so it rolls
+//     back and reads again. Its one retry then finds the subscription
+//     canceled, or plans against the new period.
 func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	var sub domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `
@@ -574,43 +581,51 @@ func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql
 		return domain.Subscription{}, err
 	}
 
-	// ADR-101: a scheduled cancel closes the open interval at the close's
-	// instant, no later than the end of the period it fires against.
+	// Close the open billing interval at `at`, the period close's instant,
+	// and no later than the end of the period the cancel fires against
+	// (ADR-101).
 	if err := intervalCloseForCancel(ctx, tx, sub, at); err != nil {
 		return domain.Subscription{}, err
 	}
 
-	// The engine built this close's invoice from its snapshot before the tx,
-	// so the retire can run before that insert. Schedule-driven cancel:
-	// subscription.canceled is queued in-tx with the schedule provenance.
+	// Clear the cancel schedule and pending plan change, and queue
+	// subscription.canceled with canceled_by "schedule". This may run before
+	// the final invoice insert: the period close built that invoice from its
+	// snapshot before this transaction began.
 	return s.finishCancelTx(ctx, tx, id, map[string]any{"canceled_by": "schedule"})
 }
 
 // WithTenantTx runs fn inside one tenant-scoped transaction: commit when fn
-// returns nil, rollback otherwise. The store that owns the period state
-// machine owns the coordinator tx (the same ownership rule as
-// CancelAtomicWithBill): the billing engine's period closers open their tx
-// here, run ClosePeriodTx / FireScheduledCancellationTx as the first
-// statement, then hand the same *sql.Tx to the invoice and settings stores.
+// returns nil, rollback otherwise. The period close (billing.Engine) opens
+// its transaction here. It runs ClosePeriodTx or FireScheduledCancellationTx
+// as the first statement, then passes the same *sql.Tx to the invoice and
+// settings stores. This store opens it because it owns the subscription's
+// period columns, as CancelAtomicWithBill opens its own.
 func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {
 	return s.db.WithTenantTx(ctx, tenantID, fn)
 }
 
-// GetDueBilling takes two instants. now is the run's anchored wall-clock
-// instant, and the billing-failure gate compares against it, so a failing
-// sub's wait (ADR-119) is not stretched. dueBy is now less the invoice grace
-// (ADR-120): the due instant (domain.SubscriptionDueInstantSQL, the period
-// end) is admitted once it is at or before dueBy, the same instant
-// billSubscription's own check uses: a scan that admitted a row the engine
-// then declined would be saved as errStillDue on a healthy sub.
+// GetDueBilling returns up to limit active subscriptions, across every
+// tenant in ctx's livemode, that are due by dueBy and not in exclude, oldest
+// next_billing_at first. Only the billing leader may call it. It takes two
+// instants:
+//   - now is the run's anchored wall-clock instant. The billing-failure check
+//     (ADR-119) compares a failing subscription's next attempt against it, so
+//     its wait is not stretched by the invoice grace.
+//   - dueBy is now less the invoice grace (ADR-120). A row is due once its
+//     due instant (domain.SubscriptionDueInstantSQL, the period end) is at or
+//     before dueBy. billSubscription checks the same instant: if this scan
+//     admitted a row that billSubscription then declined, the run would save
+//     errStillDue as a failure on a healthy subscription.
 func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Leader-only funnel (ADR-114): the claim proves the caller's lease token
-	// in its own snapshot. Outside a led tick this fails loud — never an
-	// unfenced fallback.
+	// Take the billing leader's token (ADR-114). The query below proves it
+	// with leader_fence in its own snapshot, so a caller whose lease expired
+	// or passed to another holder reads no rows. Outside a leader's tick Fence
+	// returns an error; there is no unfenced fallback.
 	token, err := leader.Fence(ctx, leader.RoleBilling)
 	if err != nil {
 		return nil, err
@@ -625,22 +640,20 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 		limit = 50
 	}
 
-	// TxBypass is used to cross tenants (scheduler-wide sweep), but the
-	// caller's ctx livemode must still scope us to a single partition —
-	// otherwise the per-sub TxTenant calls downstream (plan / settings
-	// lookups) default to live and silently fail for test-mode
-	// subs. The scheduler fans out ctx per livemode; we honour that here
-	// with an explicit WHERE clause since TxBypass doesn't set app.livemode.
-	//
-	// exclude: subs the billing drain already attempted this run (P27). The
-	// COALESCE is load-bearing: pgx sends a nil slice as NULL, and
-	// NOT (id = ANY(NULL)) is NULL, which would
-	// drop every row. The drain's first page always passes nil.
-	//
-	// Billing-failure gate (ADR-119): a sub whose saved failure is parked, or
-	// whose next attempt is after this run's instant, is skipped. The filter
-	// runs before the LIMIT, so failing subs no longer fill the head of every
-	// oldest-first page. The same clause is in GetDueBillingForTenant.
+	// Select the due subscriptions of every tenant, under TxBypass:
+	//   - livemode: TxBypass does not set app.livemode, so the WHERE filters
+	//     on ctx's livemode. The scheduler runs once per livemode. Without the
+	//     filter, a test-mode subscription would reach the per-subscription
+	//     TxTenant reads (plan, settings), which default to live and fail
+	//     without a word.
+	//   - exclude: subscriptions the billing run (drainDue) already tried this
+	//     run. pgx sends a nil slice as NULL, and NOT (id = ANY(NULL)) is
+	//     NULL, which would drop every row; the COALESCE prevents that. The
+	//     run's first page always passes nil.
+	//   - billing-failure check (ADR-119): skip a subscription whose saved
+	//     failure is parked, or whose next attempt is after now. It runs
+	//     before the LIMIT, so failing subscriptions do not fill every
+	//     oldest-first page. GetDueBillingForTenant uses the same clause.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
@@ -668,22 +681,22 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 	return subs, rows.Err()
 }
 
-// GetDueBillingForTenant is the operator-triggered (POST /v1/billing/run)
-// counterpart to GetDueBilling, scoped to ONE tenant under RLS. Where
-// GetDueBilling runs TxBypass to sweep every tenant for the wall-clock cron,
-// this runs TxTenant so the subscriptions RLS policy (0020, mode-aware)
-// restricts the result to the caller's own subscriptions AND livemode — the
-// manual trigger can never observe or bill another tenant's subs (the pre-fix
-// cross-tenant leak). FOR UPDATE SKIP LOCKED keeps a
-// manual run and the concurrent wall-clock scheduler from contending on the same
-// row DURING the fetch; it does NOT by itself prevent double-billing — these
-// locks release when this fetch tx rolls back, before billSubscription runs.
-// Exactly-once is guaranteed downstream by idx_invoices_billing_period_dedup (a
-// loser's 23505 → graceful ErrAlreadyExists skip), a mechanism this path reuses
-// unchanged.
+// GetDueBillingForTenant is GetDueBilling for one tenant, for the
+// operator-triggered run (POST /v1/billing/run). GetDueBilling crosses every
+// tenant with TxBypass for the scheduled run. This runs TxTenant, so the
+// subscriptions RLS policy (migration 0020) limits the result to the
+// tenant's own subscriptions in its livemode. A manual run can never read or
+// bill another tenant's subscriptions.
 //
-// now and dueBy: see GetDueBilling. The manual run waits for the invoice
-// grace too, or one call would close every period inside its grace.
+// FOR UPDATE SKIP LOCKED keeps a manual run and the scheduled run from
+// waiting on the same row during this read. It does not prevent double
+// billing: the locks are released when this read's transaction rolls back,
+// before billSubscription runs. idx_invoices_billing_period_dedup prevents
+// it: the run that loses the invoice insert gets 23505 and skips with
+// ErrAlreadyExists.
+//
+// now and dueBy: see GetDueBilling. A manual run waits out the invoice grace
+// too; otherwise one call would close every period still inside its grace.
 func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -695,12 +708,12 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 		limit = 50
 	}
 
-	// No explicit tenant_id/livemode predicate: TxTenant sets app.tenant_id +
-	// app.livemode and the mode-aware RLS policy scopes both. Adding them to the
-	// WHERE would be redundant with — and weaker than — the policy fence.
-	// exclude: see GetDueBilling (the COALESCE is load-bearing). The
-	// billing-failure gate is the same clause too: a manual run honours wait
-	// and park exactly as the scheduler does (ADR-119).
+	// No tenant_id or livemode filter: TxTenant sets app.tenant_id and
+	// app.livemode, and the RLS policy scopes the query to both. A WHERE
+	// filter would only repeat what the policy already enforces. exclude and
+	// its COALESCE work as in GetDueBilling. So does the billing-failure
+	// check: a manual run skips a waiting or parked subscription exactly as
+	// the scheduled run does (ADR-119).
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
@@ -726,18 +739,23 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 	return subs, rows.Err()
 }
 
-// ClosePeriodTx is THE period writer (ADR-115). It X-locks the row — an
-// UPDATE of non-key columns takes FOR NO KEY UPDATE, and no period column is
-// in a unique index (0020's key is (tenant_id, livemode, code)) — and proves
-// the caller's PeriodSnapshot in the same statement: status, period start and
-// next_billing_at must still equal what the caller read. Under READ COMMITTED
-// a closer that blocks on another closer's lock re-evaluates this WHERE
-// against the row that other closer committed, so the loser sees 0 rows and
-// writes nothing; the engine rolls its tx back before any invoice exists.
+// ClosePeriodTx moves the subscription to its next period. It sets the
+// period start, period end and next_billing_at only while status, period
+// start and next_billing_at still equal expected, the PeriodSnapshot the
+// caller read. It is the one statement that moves a subscription's period
+// (ADR-115). No row matched: ErrPeriodMoved, or ErrNotFound when the row is
+// gone.
 //
-// The billing anchor day is left as it is.
-// tenantID is accepted for symmetry with the store's other *Tx methods; RLS
-// scoping rides the tx's tenant binding.
+// The UPDATE locks the row FOR NO KEY UPDATE, as an UPDATE does when no
+// column it sets is in a unique index (the key from migration 0020 is
+// (tenant_id, livemode, code)). Under READ COMMITTED, a second period close
+// that waits on this lock re-checks the WHERE against the row the first one
+// committed. It matches no row and writes nothing, and the engine rolls back
+// its transaction before any invoice exists.
+//
+// The billing anchor day is left as it is. tenantID is unused; it keeps the
+// signature of the store's other *Tx methods, and the tx carries the RLS
+// scope.
 func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions
@@ -886,10 +904,13 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // The read comes after the lock, so it sees an archive or unarchive that
 // committed before the lock. ErrNotFound when RLS shows no such customer.
 //
-// Every writer of a customer-scoped rule takes this lock: a create after its
-// clock read, and a plan change (LockForPlanChangeTx) right after its
-// subscription row. Each takes it before its plan and before any invoice,
-// credit note or number.
+// Every subscription writer of a customer-scoped rule takes this lock:
+//   - a create, after it reads the clock;
+//   - a plan change (LockForPlanChangeTx), right after it locks its
+//     subscription row.
+//
+// Each takes it before it locks its plan and before any invoice, credit note
+// or invoice number.
 func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) (domain.CustomerStatus, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, customerID); err != nil {
 		return "", err
@@ -922,9 +943,9 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 // the plan FOR KEY SHARE before this check. So a price that committed first
 // is read here, and a later one waits, then sees the subscription and
 // refuses the meter (pricing's 409 meter_overlap). A price write takes no
-// customer lock, so a price added to a plan the customer already uses is
-// not ordered with a create for that customer on another plan (ADR-130
-// Risks).
+// customer lock. So a price added to plan A, which the customer already has,
+// is not ordered with a create of that customer's subscription on plan B
+// (ADR-130 Risks).
 func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, subID, planID string) error {
 	var meterID, code string
 	err := tx.QueryRowContext(ctx, `
@@ -953,8 +974,10 @@ func errMeterOverlap(code, meterID string) error {
 		code, meterID))
 }
 
-// LockForPlanChangeTx: see the Store interface. tenantID keys the
-// customer-rules lock; the tx carries the RLS scope.
+// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on tx,
+// then takes the customer-rules lock (lockCustomerRulesTx), and returns the
+// row as read under the row lock. The Store interface says why. tenantID
+// keys the customer-rules lock; the tx carries the RLS scope.
 func (s *PostgresStore) LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID string, subscriptionID string) (domain.Subscription, error) {
 	var sub domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `SELECT `+subCols+` FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, subscriptionID), &sub)
@@ -970,9 +993,11 @@ func (s *PostgresStore) LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, ten
 	return sub, nil
 }
 
-// SetPendingPlanTx: see the Store interface. The caller holds the row lock
-// from LockForPlanChangeTx, so the change rests on the state it checked
-// (#1270); the UPDATE takes the lock itself if the caller does not.
+// SetPendingPlanTx schedules pendingPlanID to take effect at effectiveAt, on
+// tx, then checks the meter overlap again (refuseMeterOverlapTx). The caller
+// holds the row lock from LockForPlanChangeTx, so the change rests on the
+// state the caller checked. The UPDATE takes the lock itself if the caller
+// did not.
 func (s *PostgresStore) SetPendingPlanTx(ctx context.Context, tx *sql.Tx, _ string, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error) {
 	var sub domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `
@@ -1085,8 +1110,9 @@ func (s *PostgresStore) ApplyDuePlanChange(ctx context.Context, tenantID, subscr
 	}
 	applied := err == nil
 	if applied {
-		// ADR-101: the change moves at the gate it was due at (the period
-		// boundary, during a catch-up too), not re-snapped.
+		// Move the billing interval to the new plan at gate, the period
+		// boundary the change was due at, also during a catch-up. gate is
+		// used as given, not snapped again (ADR-101).
 		if err := intervalChangePlan(ctx, tx, subscriptionID, gate, newPlan); err != nil {
 			return AppliedPlanChange{}, err
 		}
@@ -1333,9 +1359,10 @@ func buildSubWhere(f ListFilter) (string, []any) {
 		clauses = append(clauses, domain.SubscriptionBillingFailingSQL("s"))
 	}
 	if f.Search != "" {
-		// One placeholder reused across both columns — Postgres
-		// allows repeating $N, and it keeps the pattern arg single-
-		// source. Metacharacters escaped so "100%" matches literally.
+		// Match the search text in display_name or code. Both columns
+		// share one placeholder, since Postgres allows repeating $N, so
+		// the pattern is passed once. EscapeLike makes % and _ match
+		// literally, so "100%" matches only "100%".
 		clauses = append(clauses, fmt.Sprintf("(s.display_name ILIKE $%d OR s.code ILIKE $%d)", idx, idx))
 		args = append(args, "%"+postgres.EscapeLike(f.Search)+"%")
 	}
@@ -1389,7 +1416,8 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	}
 	defer postgres.Rollback(tx)
 
-	// Tenant + livemode isolation is RLS's (TxTenant), as in List.
+	// Filter created_at to [from, to], each bound only when set. RLS
+	// (TxTenant) scopes tenant and livemode, as in List.
 	where := ""
 	var args []any
 	if !from.IsZero() {
