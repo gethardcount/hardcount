@@ -19,13 +19,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// liveFixture is the threshold fixture with the credit ledger wired into the
+// liveFixture is the metered fixture with the credit ledger wired into the
 // engine (so a fire or a close really draws credit) and the public cost
 // dashboard assembled over the same stores. Every test reads the live figure
 // through estimated(), which asserts the public dashboard and the engine's
 // own read return the same number.
 type liveFixture struct {
-	*thresholdFixture
+	*meteredFixture
 	ctx       context.Context
 	creditSvc *credit.Service
 	dashboard *usage.CostDashboardAssembler
@@ -50,7 +50,7 @@ func (a liveTestCredits) CreditSummary(ctx context.Context, tenantID, customerID
 
 func newLiveFixture(t *testing.T, name string, grantCents int64) *liveFixture {
 	t.Helper()
-	f := newThresholdFixture(t, name)
+	f := newMeteredFixture(t, name)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	lf := wireLive(t, f, ctx)
 	if grantCents > 0 {
@@ -60,7 +60,7 @@ func newLiveFixture(t *testing.T, name string, grantCents int64) *liveFixture {
 }
 
 // wireLive replaces the fixture's engine with one that applies credit.
-func wireLive(t *testing.T, f *thresholdFixture, ctx context.Context) *liveFixture {
+func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture {
 	t.Helper()
 	customerStore := customer.NewPostgresStore(f.db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(f.db))
@@ -94,7 +94,7 @@ func wireLive(t *testing.T, f *thresholdFixture, ctx context.Context) *liveFixtu
 	dashboard := usage.NewCostDashboardAssembler(customerStore, usageView, f.subStore, liveTestCredits{creditSvc})
 	dashboard.SetLiveBalanceReader(engine)
 
-	return &liveFixture{thresholdFixture: f, ctx: ctx, creditSvc: creditSvc, dashboard: dashboard, token: token}
+	return &liveFixture{meteredFixture: f, ctx: ctx, creditSvc: creditSvc, dashboard: dashboard, token: token}
 }
 
 func (lf *liveFixture) grant(t *testing.T, cents int64) {

@@ -76,9 +76,9 @@ func TestEngineIssuedInvoices_CarryTheIssuedDocumentCopy(t *testing.T) {
 
 // newSnapshotEngineFixture is the threshold fixture with a billing profile
 // and a company name in force.
-func newSnapshotEngineFixture(t *testing.T, ctx context.Context, name string) *thresholdFixture {
+func newSnapshotEngineFixture(t *testing.T, ctx context.Context, name string) *meteredFixture {
 	t.Helper()
-	f := newThresholdFixture(t, name)
+	f := newMeteredFixture(t, name)
 
 	if _, err := customer.NewPostgresStore(f.db).UpsertBillingProfile(ctx, f.tenantID, domain.CustomerBillingProfile{
 		CustomerID: f.customerID, LegalName: "Engine Buyer GmbH", AddressLine1: "Engine Strasse 1",

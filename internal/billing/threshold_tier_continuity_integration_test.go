@@ -26,7 +26,7 @@ import (
 // ladder's seed is looked up by the price's id (ADR-130 §9), which the edit
 // keeps.
 type p21Fire struct {
-	f         *thresholdFixture
+	f         *meteredFixture
 	ctx       context.Context
 	fireID    string
 	fireTotal int64
@@ -35,7 +35,7 @@ type p21Fire struct {
 
 func p21FireAt700(t *testing.T, name string, beforeFire func(p *p21Fire)) *p21Fire {
 	t.Helper()
-	f := newThresholdFixture(t, name)
+	f := newMeteredFixture(t, name)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	p := &p21Fire{f: f, ctx: ctx}
 

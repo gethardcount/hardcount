@@ -15,9 +15,9 @@ import (
 // setupZeroCycleEngine: a due sub on a free-rated plan ($0 base + $0/call
 // with usage) so cycle close emits a $0 invoice with zero-priced usage lines
 // (the engine's zero-amount line convention).
-func setupZeroCycleEngine(t *testing.T) (*Engine, *thresholdMockSubs, *mockInvoices) {
+func setupZeroCycleEngine(t *testing.T) (*Engine, *meteredMockSubs, *mockInvoices) {
 	t.Helper()
-	engine, subs, invoices := setupThresholdEngine(nil, 1000)
+	engine, subs, invoices := setupMeteredEngine(nil, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) // == next_billing_at
 	engine.SetDunningResolver(&recordingDunningResolver{})                    // $0 auto-paid settle resolves dunning (required post-#442)
 	mp := engine.pricing.(*mockPricing)

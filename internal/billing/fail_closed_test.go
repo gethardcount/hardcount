@@ -127,7 +127,7 @@ func TestRunCycle_MeterReadBlipFailsTheClose(t *testing.T) {
 // evaluation fails like the close does.
 func TestEvaluateThresholds_PriceReadFails(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 100}
-	engine, _, _ := setupThresholdEngine(thresholds, 1500)
+	engine, _, _ := setupMeteredEngine(thresholds, 1500)
 	mp := engine.pricing.(*mockPricing)
 	mp.pricesErr = errors.New("db down")
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
@@ -176,7 +176,7 @@ func TestCheckTaxCalculationUsable_ResolveErrorFails(t *testing.T) {
 // would stop every threshold on the subscription from firing): it counts as 0.
 func TestEvaluateThresholds_NegativeRunningUsageCountsAsZero(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 100}
-	engine, _, _ := setupThresholdEngine(thresholds, -500)
+	engine, _, _ := setupMeteredEngine(thresholds, -500)
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
 	periodStart := *sub.CurrentBillingPeriodStart
 	if _, err := engine.evaluateThresholds(context.Background(), sub, periodStart, periodStart.AddDate(0, 0, 5), periodStart.AddDate(0, 0, 5)); err != nil {

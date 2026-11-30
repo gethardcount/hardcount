@@ -185,11 +185,11 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 // the other side of A5 — the scheduled plan applies only in the estimate of
 // the close (previewCycle), never in the flat window the fire persists.
 func TestThresholdScan_IgnoresPlanChangeScheduledForPeriodEnd(t *testing.T) {
-	f := newThresholdFixture(t, "Threshold Pending Plan")
+	f := newMeteredFixture(t, "Threshold Pending Plan")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	next, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_thresh_next", Name: "Next Plan", Currency: "USD",
+		Code: "pln_metered_next", Name: "Next Plan", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, BaseAmountCents: 5000, BaseBillTiming: domain.BillInArrears,
 	})
 	if err != nil {

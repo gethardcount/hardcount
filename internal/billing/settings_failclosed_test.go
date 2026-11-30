@@ -238,7 +238,7 @@ func TestRunCycle_UnloadableTimezoneFailsClosed(t *testing.T) {
 // $1 plus the $49 base.
 func thresholdFixture(t *testing.T, settings SettingsReader, taxCalcs *recordingTaxCalcs) (*Engine, *mockInvoices) {
 	t.Helper()
-	engine, _, invoices := setupThresholdEngine(&domain.BillingThresholds{AmountGTE: 50000}, 1000)
+	engine, _, invoices := setupMeteredEngine(&domain.BillingThresholds{AmountGTE: 50000}, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	engine.settings = settings
 	if taxCalcs != nil {

@@ -32,7 +32,7 @@ func TestThresholdFire_DrawsCreditLiveAtTheFire(t *testing.T) {
 		{"a grant that expired inside the grace before the fire does not", -30 * time.Minute, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newThresholdFixture(t, "Threshold Credit "+tc.name)
+			f := newMeteredFixture(t, "Threshold Credit "+tc.name)
 			ctx := postgres.WithLivemode(context.Background(), false)
 			credits := credit.NewService(credit.NewPostgresStore(f.db))
 			charger := &perInvoiceCharger{}

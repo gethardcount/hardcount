@@ -18,7 +18,7 @@ import (
 // firedAndWrittenOff fires one reset=false threshold invoice on the fixture
 // (1000 calls at 1c against a 500c cap) and writes it off through the
 // invoice service, as the operator's mark-uncollectible does.
-func firedAndWrittenOff(t *testing.T, f *thresholdFixture, ctx context.Context) (*invoice.Service, domain.Invoice) {
+func firedAndWrittenOff(t *testing.T, f *meteredFixture, ctx context.Context) (*invoice.Service, domain.Invoice) {
 	t.Helper()
 	f.ingestUsage(t, ctx, 100, 10)
 	if _, err := f.subSvc.SetBillingThresholds(ctx, f.tenantID, f.subID, subscription.BillingThresholdsInput{
@@ -55,7 +55,7 @@ func firedAndWrittenOff(t *testing.T, f *thresholdFixture, ctx context.Context) 
 // voided arm attempts an insert; probe with the pre-fix predicate (neither
 // written-off nor voided) → both arms do.
 func TestThresholdScan_FireOnceProbe_SeesWrittenOffAndVoided(t *testing.T) {
-	f := newThresholdFixture(t, "Threshold Probe Write-off")
+	f := newMeteredFixture(t, "Threshold Probe Write-off")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
 	defer cancel()
 	invSvc, thr := firedAndWrittenOff(t, f, ctx)

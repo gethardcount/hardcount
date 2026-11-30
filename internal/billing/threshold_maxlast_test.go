@@ -40,8 +40,8 @@ func (r *recordingAudit) LogInTx(_ context.Context, _ *sql.Tx, e audit.Entry) er
 // max meter mtr_gpu (rrv_max, peak 50 @ $1 = 5000c), plus the plan's 4900c
 // in_arrears base, which a threshold neither counts nor bills. A meter has
 // one aggregation (ADR-130 §2), so a max bucket is a max meter's.
-func setupMaxLastEngine(thresholds *domain.BillingThresholds) (*Engine, *thresholdMockSubs, *mockInvoices) {
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
+func setupMaxLastEngine(thresholds *domain.BillingThresholds) (*Engine, *meteredMockSubs, *mockInvoices) {
+	engine, subs, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	mp := engine.pricing.(*mockPricing)
 	mp.meters["mtr_gpu"] = domain.Meter{ID: "mtr_gpu", Name: "GPU Peak", Unit: "gpus", Aggregation: domain.AggregationMax}

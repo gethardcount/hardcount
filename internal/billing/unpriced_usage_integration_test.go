@@ -68,7 +68,7 @@ func hasUnpricedWarn(logs string, meter domain.Meter, qty string) bool {
 
 // tokensMeter creates a sum meter. Its plans price it with modelA alone, so
 // model=b usage matches no price.
-func tokensMeter(t *testing.T, ctx context.Context, f *thresholdFixture, key string) domain.Meter {
+func tokensMeter(t *testing.T, ctx context.Context, f *meteredFixture, key string) domain.Meter {
 	t.Helper()
 	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
 		EventName: key, Name: key, Unit: "tokens", Aggregation: "sum",
@@ -87,7 +87,7 @@ func modelA(meterID string) pricing.PriceInput {
 // seedUnpricedSub creates a customer and an active subscription on planID
 // over [f.cycleStart, f.cycleEnd). amountGTE > 0 sets a spend threshold
 // (reset_billing_cycle=false).
-func seedUnpricedSub(t *testing.T, ctx context.Context, f *thresholdFixture, ext, planID string, amountGTE int64) (custID, subID string) {
+func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, planID string, amountGTE int64) (custID, subID string) {
 	t.Helper()
 	cust, err := customer.NewService(customer.NewPostgresStore(f.db)).Create(ctx, f.tenantID, customer.CreateInput{
 		ExternalID: ext, DisplayName: ext, Email: ext + "@example.test",
@@ -135,7 +135,7 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *thresholdFixture, ext
 	return cust.ID, subID
 }
 
-func ingestUnpricedAt(t *testing.T, ctx context.Context, f *thresholdFixture, custID, meterID string, qty int64, ts time.Time, dims map[string]any) {
+func ingestUnpricedAt(t *testing.T, ctx context.Context, f *meteredFixture, custID, meterID string, qty int64, ts time.Time, dims map[string]any) {
 	t.Helper()
 	if _, err := f.usageSvc.Ingest(ctx, f.tenantID, usage.IngestInput{
 		CustomerID: custID, MeterID: meterID, Quantity: decimal.NewFromInt(qty),
@@ -147,7 +147,7 @@ func ingestUnpricedAt(t *testing.T, ctx context.Context, f *thresholdFixture, cu
 
 // endPeriodNow moves the subscription's period end to the current instant so
 // the next billing run closes it (the test engine has no invoice grace).
-func endPeriodNow(t *testing.T, ctx context.Context, f *thresholdFixture, subID string) {
+func endPeriodNow(t *testing.T, ctx context.Context, f *meteredFixture, subID string) {
 	t.Helper()
 	end := time.Now().UTC().Truncate(time.Microsecond)
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
@@ -172,7 +172,7 @@ func endPeriodNow(t *testing.T, ctx context.Context, f *thresholdFixture, subID 
 // for deferred max/last buckets) reads the whole period again and must not
 // count it a second time.
 func TestUnpricedUsage_ThresholdThenCycle_CountedOnce(t *testing.T) {
-	f := newThresholdFixture(t, "Unpriced Threshold")
+	f := newMeteredFixture(t, "Unpriced Threshold")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	defer cancel()
 	unpriced := unpricedGrowth(t)
@@ -237,7 +237,7 @@ func TestUnpricedUsage_ThresholdThenCycle_CountedOnce(t *testing.T) {
 // event with no labels on a meter its plan prices only for region=eu. The
 // preview warning carries each quantity; the close counts each one once.
 func TestUnpricedUsage_CycleClose_CountsEachMeter(t *testing.T) {
-	f := newThresholdFixture(t, "Unpriced Cycle")
+	f := newMeteredFixture(t, "Unpriced Cycle")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	defer cancel()
 	logs := captureLogs(t)
@@ -296,7 +296,7 @@ func TestUnpricedUsage_CycleClose_CountsEachMeter(t *testing.T) {
 // usage has no price builds no invoice (nothing to bill), and the unpriced
 // quantity is still counted.
 func TestUnpricedUsage_ImmediateCancel_NoInvoice_Counted(t *testing.T) {
-	f := newThresholdFixture(t, "Unpriced Cancel")
+	f := newMeteredFixture(t, "Unpriced Cancel")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	defer cancel()
 	unpriced := unpricedGrowth(t)
@@ -345,7 +345,7 @@ func TestUnpricedUsage_ImmediateCancel_NoInvoice_Counted(t *testing.T) {
 // two invoices). The threshold invoice must not report it, or the close
 // reports the same peak again.
 func TestUnpricedUsage_MaxMeter_ThresholdLeavesItToClose(t *testing.T) {
-	f := newThresholdFixture(t, "Unpriced Max")
+	f := newMeteredFixture(t, "Unpriced Max")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	defer cancel()
 	unpriced := unpricedGrowth(t)
@@ -393,7 +393,7 @@ func TestUnpricedUsage_MaxMeter_ThresholdLeavesItToClose(t *testing.T) {
 // A first attempt whose transaction rolls back (a later step of the caller
 // fails, and the cancel is tried again) counts nothing.
 func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
-	f := newThresholdFixture(t, "Unpriced Cancel Tx")
+	f := newMeteredFixture(t, "Unpriced Cancel Tx")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	defer cancel()
 	unpriced := unpricedGrowth(t)
@@ -462,7 +462,7 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 	for _, mode := range []string{domain.AggregationSum, domain.AggregationMax} {
 		t.Run(mode, func(t *testing.T) {
-			f := newThresholdFixture(t, "Priced After Fire "+mode)
+			f := newMeteredFixture(t, "Priced After Fire "+mode)
 			ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 			defer cancel()
 

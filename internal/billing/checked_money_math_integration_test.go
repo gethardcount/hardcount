@@ -68,7 +68,7 @@ func baseLine(t *testing.T, lf *liveFixture, inv domain.Invoice) (domain.Invoice
 			continue
 		}
 		var num, den int
-		if _, err := fmt.Sscanf(l.Description, "Threshold Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
+		if _, err := fmt.Sscanf(l.Description, "Metered Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
 			t.Fatalf("base line %q is not prorated: %v", l.Description, err)
 		}
 		if l.Quantity != 1 || l.UnitAmountCents != l.AmountCents {
@@ -166,7 +166,7 @@ func TestCheckedMath_PreviewBaseFee(t *testing.T) {
 				t.Fatalf("preview has no base line: %+v", got.Lines)
 			}
 			var num, den int
-			if _, err := fmt.Sscanf(base.Description, "Threshold Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
+			if _, err := fmt.Sscanf(base.Description, "Metered Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
 				t.Fatalf("preview base line %q is not prorated: %v", base.Description, err)
 			}
 			if num != previewDays {
@@ -191,7 +191,7 @@ func TestCheckedMath_PreviewBaseFee(t *testing.T) {
 			if len(win.Totals) != 1 || win.Totals[0].AmountCents != tc.base {
 				t.Errorf("window preview totals %+v, want %d", win.Totals, tc.base)
 			}
-			want := billing.PreviewLine{LineType: "base_fee", Description: "Threshold Plan - base fee", Quantity: decimal.NewFromInt(1), UnitAmountCents: tc.base, AmountCents: tc.base}
+			want := billing.PreviewLine{LineType: "base_fee", Description: "Metered Plan - base fee", Quantity: decimal.NewFromInt(1), UnitAmountCents: tc.base, AmountCents: tc.base}
 			if len(win.Lines) == 0 || win.Lines[0].LineType != want.LineType || win.Lines[0].Description != want.Description ||
 				!win.Lines[0].Quantity.Equal(want.Quantity) || win.Lines[0].UnitAmountCents != want.UnitAmountCents || win.Lines[0].AmountCents != want.AmountCents {
 				t.Errorf("window preview lines %+v, want the base-fee line first: %+v", win.Lines, want)

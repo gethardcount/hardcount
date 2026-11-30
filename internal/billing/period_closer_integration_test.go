@@ -33,7 +33,7 @@ import (
 // engine's Real clock and every store's clock.Now read it): the fire runs
 // at t1 inside the period, the operator close at P1+1ns.
 //
-// Fixture geometry (newThresholdFixture): period [P0, P1) = [now-72h, +30d),
+// Fixture geometry (newMeteredFixture): period [P0, P1) = [now-72h, +30d),
 // 1c/call, no base fee, 100 usage events at P0+i minutes (i < 100) × qty 10
 // = 1000c. t1 = P0+30min splits them: 300c before the fire, 700c after.
 
@@ -46,7 +46,7 @@ type periodWriter struct {
 	invs   *failableInvoiceAdapter
 }
 
-func newPeriodWriter(f *thresholdFixture) *periodWriter {
+func newPeriodWriter(f *meteredFixture) *periodWriter {
 	subs := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{f.subStore}}
 	invs := &failableInvoiceAdapter{invoiceStoreAdapter: &invoiceStoreAdapter{f.invStore}}
 	engine := billing.NewEngine(
@@ -67,7 +67,7 @@ func newPeriodWriter(f *thresholdFixture) *periodWriter {
 
 // s1Rig is a fixture plus the instants and writers every ADR-115 test uses.
 type s1Rig struct {
-	f      *thresholdFixture
+	f      *meteredFixture
 	base   context.Context // livemode-bound, 120 s timeout
 	t1     time.Time       // the fire's instant: P0+30min (300c of usage before it)
 	tc     time.Time       // a mid-period cancel instant: P0+40min (400c before it)
@@ -78,7 +78,7 @@ type s1Rig struct {
 
 func newS1Rig(t *testing.T, name string, amountGTE int64) *s1Rig {
 	t.Helper()
-	f := newThresholdFixture(t, name)
+	f := newMeteredFixture(t, name)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	t.Cleanup(cancel)
 	f.ingestUsage(t, ctx, 100, 10)

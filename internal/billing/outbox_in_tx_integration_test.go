@@ -24,7 +24,7 @@ import (
 // run does, and checks that the event was saved anyway.
 
 // wireEvents wires the fixture's webhook events as the router wires them.
-func (f *thresholdFixture) wireEvents() {
+func (f *meteredFixture) wireEvents() {
 	outbox := webhook.NewOutboxStore(f.db)
 	f.invStore.SetOutboxEnqueuer(outbox)
 	f.subStore.SetOutboxEnqueuer(outbox)
@@ -72,7 +72,7 @@ func queuedEvents(t *testing.T, db *postgres.DB, tenantID, eventType string) []m
 
 // checkOneFinalizedEvent checks that the tenant has exactly one invoice and
 // one invoice.finalized row, and that the row is about that invoice.
-func (f *thresholdFixture) checkOneFinalizedEvent(t *testing.T, reason domain.InvoiceBillingReason) {
+func (f *meteredFixture) checkOneFinalizedEvent(t *testing.T, reason domain.InvoiceBillingReason) {
 	t.Helper()
 	invs := f.listInvoices(t, postgres.WithLivemode(context.Background(), false))
 	if len(invs) != 1 || invs[0].BillingReason != reason || invs[0].Status != domain.InvoiceFinalized {
@@ -98,7 +98,7 @@ func (f *thresholdFixture) checkOneFinalizedEvent(t *testing.T, reason domain.In
 // billing run closes a period, and its context ends right after the close
 // commits. The cycle invoice's invoice.finalized is saved.
 func TestCycleClose_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) {
-	f := newThresholdFixture(t, "Outbox Cycle Close Ends")
+	f := newMeteredFixture(t, "Outbox Cycle Close Ends")
 	f.wireEvents()
 	base := postgres.WithLivemode(context.Background(), false)
 	f.ingestUsage(t, base, 10, 10)
@@ -115,7 +115,7 @@ func TestCycleClose_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T
 // threshold fires, and the scan's context ends right after the fire commits.
 // The threshold invoice's invoice.finalized is saved.
 func TestThresholdFire_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) {
-	f := newThresholdFixture(t, "Outbox Threshold Ends")
+	f := newMeteredFixture(t, "Outbox Threshold Ends")
 	f.wireEvents()
 	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
 	defer stop()
@@ -135,7 +135,7 @@ func TestThresholdFire_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testin
 // checkSubscriptionData checks that data carries the subscription as GET
 // /v1/subscriptions/{id} returns it now: the change committed with its event,
 // and nothing wrote the subscription after it.
-func (f *thresholdFixture) checkSubscriptionData(t *testing.T, eventType string, data map[string]any) {
+func (f *meteredFixture) checkSubscriptionData(t *testing.T, eventType string, data map[string]any) {
 	t.Helper()
 	if err := domain.CheckWebhookData(eventType, data); err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func (f *thresholdFixture) checkSubscriptionData(t *testing.T, eventType string,
 // threshold fires, and the scan's context ends right after the fire commits.
 // subscription.threshold_crossed is saved, once, with the crossing's facts.
 func TestThresholdFire_ContextEndsAfterCommit_ThresholdCrossedIsQueued(t *testing.T) {
-	f := newThresholdFixture(t, "Outbox Threshold Crossed Ends")
+	f := newMeteredFixture(t, "Outbox Threshold Crossed Ends")
 	f.wireEvents()
 	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
 	defer stop()
@@ -198,12 +198,12 @@ func TestThresholdFire_ContextEndsAfterCommit_ThresholdCrossedIsQueued(t *testin
 // commits. subscription.pending_change.applied is saved, once, naming the
 // plan the item left.
 func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueued(t *testing.T) {
-	f := newThresholdFixture(t, "Outbox Pending Applied Ends")
+	f := newMeteredFixture(t, "Outbox Pending Applied Ends")
 	f.wireEvents()
 	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
 	defer stop()
 	next, _, err := f.pricingSvc.CreatePlan(base, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_thresh_next", Name: "Next Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pln_metered_next", Name: "Next Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
 		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}}},
 	})
 	if err != nil {

@@ -26,7 +26,7 @@ import (
 // customer on a price, effective BEFORE the period opened (an override
 // created mid-period prices from the next period by design — these tests
 // model a deal already in place).
-func createBackdatedOverride(t *testing.T, f *thresholdFixture, ctx context.Context, priceID string, cents int64) domain.CustomerPriceOverride {
+func createBackdatedOverride(t *testing.T, f *meteredFixture, ctx context.Context, priceID string, cents int64) domain.CustomerPriceOverride {
 	t.Helper()
 	o, err := f.pricingSvc.CreateOverride(ctx, f.tenantID, pricing.CreateOverrideInput{
 		CustomerID: f.customerID,
@@ -54,7 +54,7 @@ func createBackdatedOverride(t *testing.T, f *thresholdFixture, ctx context.Cont
 
 // closeCycle rewinds the sub's period end to the past and runs the
 // cycle scan (the standard close-drive pattern in this suite).
-func closeCycle(t *testing.T, f *thresholdFixture, ctx context.Context) {
+func closeCycle(t *testing.T, f *meteredFixture, ctx context.Context) {
 	t.Helper()
 	pastEnd := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Microsecond)
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
@@ -81,7 +81,7 @@ func closeCycle(t *testing.T, f *thresholdFixture, ctx context.Context) {
 
 // editFixturePrice saves a new per_unit rate for the fixture's price now,
 // mid-period on a used plan: it applies from the next period.
-func editFixturePrice(t *testing.T, f *thresholdFixture, ctx context.Context, cents int64) {
+func editFixturePrice(t *testing.T, f *meteredFixture, ctx context.Context, cents int64) {
 	t.Helper()
 	pw, err := f.pricingSvc.EditPrice(ctx, f.tenantID, f.planID, f.priceID, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(cents)})
 	if err != nil {
@@ -92,7 +92,7 @@ func editFixturePrice(t *testing.T, f *thresholdFixture, ctx context.Context, ce
 	}
 }
 
-func usageLineTotal(t *testing.T, f *thresholdFixture, ctx context.Context, invoiceID string) (int64, []domain.InvoiceLineItem) {
+func usageLineTotal(t *testing.T, f *meteredFixture, ctx context.Context, invoiceID string) (int64, []domain.InvoiceLineItem) {
 	t.Helper()
 	lines, err := f.invStore.ListLineItems(ctx, f.tenantID, invoiceID)
 	if err != nil {
@@ -130,7 +130,7 @@ func usageLineTotal(t *testing.T, f *thresholdFixture, ctx context.Context, invo
 // Mutation-verify: look the override up by anything that changes on an edit
 // (rate.go planPrices.Price) — this test fails.
 func TestPriceChange_OverrideFollowsAnEdit(t *testing.T) {
-	f := newThresholdFixture(t, "P4 Detach")
+	f := newMeteredFixture(t, "P4 Detach")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	createBackdatedOverride(t, f, ctx, f.priceID, 5) // negotiated 5c/call (list 1c)
@@ -173,7 +173,7 @@ func TestPriceChange_OverrideFollowsAnEdit(t *testing.T) {
 // per price (AggregateClaims), which a meter with more than one price is. A
 // second price for model=x is in place before the period opened.
 func TestPriceChange_OverrideFollowsAnEdit_ClaimedRead(t *testing.T) {
-	f := newThresholdFixture(t, "P4 Detach Claimed")
+	f := newMeteredFixture(t, "P4 Detach Claimed")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	other := addPrice(t, f.db, ctx, f.tenantID, f.planID, priceOn{meterID: f.meterID, match: map[string]string{"model": "x"}, shape: perUnitShape("9")})
@@ -204,7 +204,7 @@ func TestPriceChange_OverrideFollowsAnEdit_ClaimedRead(t *testing.T) {
 // Mutation-verify: resolve the close's prices at now instead of the period
 // start — the close prices at the edit and this test fails.
 func TestPriceChange_FireThenEditThenClose(t *testing.T) {
-	f := newThresholdFixture(t, "P4 FireEditClose")
+	f := newMeteredFixture(t, "P4 FireEditClose")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	// Threshold: fire once the running subtotal crosses $5, keep the
@@ -302,7 +302,7 @@ func TestPriceChange_FireThenEditThenClose(t *testing.T) {
 // prices a period the way its close will after a mid-period edit: both read
 // the version and override in force at the period start, through one rater.
 func TestPriceChange_PreviewMatchesCloseAcrossAnEdit(t *testing.T) {
-	f := newThresholdFixture(t, "P4 PreviewParity")
+	f := newMeteredFixture(t, "P4 PreviewParity")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	createBackdatedOverride(t, f, ctx, f.priceID, 3)
@@ -338,7 +338,7 @@ func TestPriceChange_PreviewMatchesCloseAcrossAnEdit(t *testing.T) {
 // (An earlier override shape fabricated a rule with an empty currency and the
 // fire hard-failed "no invoice currency resolved".)
 func TestThresholdFire_ZeroBaseAllOverride_ResolvesCurrency(t *testing.T) {
-	f := newThresholdFixture(t, "P4 ZeroBaseOverrideFire")
+	f := newMeteredFixture(t, "P4 ZeroBaseOverrideFire")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	createBackdatedOverride(t, f, ctx, f.priceID, 5)

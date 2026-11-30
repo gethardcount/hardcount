@@ -52,7 +52,7 @@ func TestTwoGraduatedMeters_EachContinuesItsOwnTiersAcrossFire_RealStore(t *test
 	lf.insertUsage(t, tokens.ID, 200, lf.cycleStart.Add(2*time.Minute))
 	fireEnd := lf.fire(t, 5000)
 	invs := lf.listInvoices(t, ctx)
-	if fire, _ := usageLineTotal(t, lf.thresholdFixture, ctx, invs[0].ID); fire != 7800 {
+	if fire, _ := usageLineTotal(t, lf.meteredFixture, ctx, invs[0].ID); fire != 7800 {
 		t.Fatalf("threshold invoice usage = %d, want 7800 ($70.00 calls + $8.00 tokens)", fire)
 	}
 	lf.insertUsage(t, calls, 600, fireEnd.Add(100*time.Millisecond))
@@ -83,7 +83,7 @@ func TestTwoGraduatedMeters_EachContinuesItsOwnTiersAcrossFire_RealStore(t *test
 		if inv.ID == invs[0].ID {
 			continue
 		}
-		_, lines := usageLineTotal(t, lf.thresholdFixture, ctx, inv.ID)
+		_, lines := usageLineTotal(t, lf.meteredFixture, ctx, inv.ID)
 		for _, l := range lines {
 			got[l.MeterID] += l.AmountCents
 		}

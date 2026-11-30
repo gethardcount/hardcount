@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"fmt"
-	"sort"
 	"testing"
 	"time"
 
@@ -13,96 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
-
-// thresholdMockSubs extends mockSubs with a candidate filter so the
-// scan-tick test can exercise the candidate-fetch path without coupling to
-// mockSubs's status-based GetDueBilling filter.
-type thresholdMockSubs struct {
-	*mockSubs
-	candidates []domain.Subscription
-}
-
-func (m *thresholdMockSubs) ListWithThresholds(_ context.Context, _ bool, afterID string, limit int) ([]domain.Subscription, error) {
-	return pageByID(m.candidates, afterID, limit), nil
-}
-
-// pageByID pages candidates by the id cursor, mirroring the store's drain
-// contract (ORDER BY id ASC, id > afterID, LIMIT) so the scans' drain loops
-// are exercised with real paging.
-func pageByID(candidates []domain.Subscription, afterID string, limit int) []domain.Subscription {
-	sorted := append([]domain.Subscription(nil), candidates...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	var out []domain.Subscription
-	for _, c := range sorted {
-		if c.ID <= afterID {
-			continue
-		}
-		out = append(out, c)
-		if limit > 0 && len(out) >= limit {
-			break
-		}
-	}
-	return out
-}
-
-// setupThresholdEngine builds a minimal engine wired with mocks that mirror the
-// natural-cycle setupEngine but with a single-meter, single-rule plan so the
-// running subtotal under test is unambiguous. Returns the engine, the wrapping
-// mockSubs (for cycle-advance assertion), and the mock invoice store.
-func setupThresholdEngine(thresholds *domain.BillingThresholds, usageQty int64) (*Engine, *thresholdMockSubs, *mockInvoices) {
-	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
-
-	sub := domain.Subscription{
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-		Items: []domain.SubscriptionItem{
-			{ID: "subitem_1", PlanID: "pln_1"},
-		},
-		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeCalendar,
-		CurrentBillingPeriodStart: &periodStart,
-		CurrentBillingPeriodEnd:   &periodEnd,
-		NextBillingAt:             &nextBilling,
-		BillingThresholds:         thresholds,
-	}
-
-	base := &mockSubs{
-		subs:         map[string]domain.Subscription{"sub_1": sub},
-		cycleUpdated: make(map[string]bool),
-	}
-	subs := &thresholdMockSubs{
-		mockSubs:   base,
-		candidates: []domain.Subscription{sub},
-	}
-
-	usage := &mockUsage{
-		totals: map[string]int64{
-			"mtr_api": usageQty,
-		},
-	}
-
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {
-				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
-			},
-		},
-		meters: map[string]domain.Meter{
-			"mtr_api": {ID: "mtr_api", Name: "API Calls", Unit: "calls"},
-		},
-		prices: map[string][]domain.PlanPrice{
-			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(100)})},
-		},
-	}
-
-	invoices := &mockInvoices{}
-
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, nil))
-	return engine, subs, invoices
-}
 
 // TestEvaluateThresholds_AmountCross verifies the running-subtotal check —
 // usage * unit_amount crossing AmountGTE flips CrossedAny and CrossedAmount.
@@ -114,7 +23,7 @@ func TestEvaluateThresholds_AmountCross(t *testing.T) {
 	thresholds := &domain.BillingThresholds{
 		AmountGTE: 100000,
 	}
-	engine, _, _ := setupThresholdEngine(thresholds, 1000)
+	engine, _, _ := setupMeteredEngine(thresholds, 1000)
 
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -155,7 +64,7 @@ func TestEvaluateThresholds_BelowAmount(t *testing.T) {
 	thresholds := &domain.BillingThresholds{
 		AmountGTE: 100000,
 	}
-	engine, _, _ := setupThresholdEngine(thresholds, 100)
+	engine, _, _ := setupMeteredEngine(thresholds, 100)
 
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -183,7 +92,7 @@ func TestEvaluateThresholds_ItemCross(t *testing.T) {
 			{SubscriptionItemID: "subitem_1", UsageGTE: decimal.NewFromInt(1000)},
 		},
 	}
-	engine, _, _ := setupThresholdEngine(thresholds, 1500) // qty 1500 > cap 1000
+	engine, _, _ := setupMeteredEngine(thresholds, 1500) // qty 1500 > cap 1000
 
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -216,7 +125,7 @@ func TestEvaluateThresholds_BelowItemQuantity(t *testing.T) {
 			{SubscriptionItemID: "subitem_1", UsageGTE: decimal.NewFromInt(1000)},
 		},
 	}
-	engine, _, _ := setupThresholdEngine(thresholds, 500)
+	engine, _, _ := setupMeteredEngine(thresholds, 500)
 
 	sub, _ := engine.subs.Get(context.Background(), "t1", "sub_1")
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -238,7 +147,7 @@ func TestEvaluateThresholds_BelowItemQuantity(t *testing.T) {
 // retries), with no invoice written.
 func TestScanThresholds_PeriodCASFailure_IsLoud(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, subs, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	subs.closePeriodErr = fmt.Errorf("injected advance failure")
 
@@ -259,7 +168,7 @@ func TestScanThresholds_PeriodCASFailure_IsLoud(t *testing.T) {
 // nothing — never a silent success, never a degraded two-write shape.
 func TestScanThresholds_CommitFailure_IsLoud(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, subs, _ := setupThresholdEngine(thresholds, 1000)
+	engine, subs, _ := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	subs.txErr = fmt.Errorf("injected commit failure")
 
@@ -278,7 +187,7 @@ func TestScanThresholds_CommitFailure_IsLoud(t *testing.T) {
 // the next tick re-evaluates against the new period.
 func TestScanThresholds_PeriodMoved_SkipsQuietly(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, subs, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	// Concurrent closer: the row's period moves right before the fire's tx.
 	subs.beforeCloserTx = func(m *mockSubs) {
@@ -298,11 +207,11 @@ func TestScanThresholds_PeriodMoved_SkipsQuietly(t *testing.T) {
 	}
 }
 
-// setupThresholdEngineWithTiming mirrors setupThresholdEngine but lets the
+// setupThresholdEngineWithTiming mirrors setupMeteredEngine but lets the
 // caller set the plan's BaseBillTiming so the in_advance double-bill guard
 // can be exercised directly.
-func setupThresholdEngineWithTiming(thresholds *domain.BillingThresholds, usageQty int64, baseTiming domain.BillTiming) (*Engine, *thresholdMockSubs, *mockInvoices) {
-	engine, subs, invoices := setupThresholdEngine(thresholds, usageQty)
+func setupThresholdEngineWithTiming(thresholds *domain.BillingThresholds, usageQty int64, baseTiming domain.BillTiming) (*Engine, *meteredMockSubs, *mockInvoices) {
+	engine, subs, invoices := setupMeteredEngine(thresholds, usageQty)
 	mp, ok := engine.pricing.(*mockPricing)
 	if !ok {
 		panic("expected *mockPricing")
@@ -411,7 +320,7 @@ func TestEvaluateThresholds_InArrearsBaseAloneDoesNotCross(t *testing.T) {
 // TestScanThresholds_NoCandidates handles the fast-path when no rows
 // have thresholds configured. Returns (0, nil) without entering the loop.
 func TestScanThresholds_NoCandidates(t *testing.T) {
-	engine, subs, _ := setupThresholdEngine(&domain.BillingThresholds{AmountGTE: 100}, 100)
+	engine, subs, _ := setupMeteredEngine(&domain.BillingThresholds{AmountGTE: 100}, 100)
 	subs.candidates = nil
 
 	fired, errs := engine.ScanThresholds(postgres.WithLivemode(context.Background(), true), 50)
@@ -427,7 +336,7 @@ func TestScanThresholds_NoCandidates(t *testing.T) {
 // usage lines carry the exact decimal quantity (cycle-writer parity).
 func TestThresholdFire_UsageLinesCarryTheDecimalQuantity(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 100000}
-	engine, _, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, _, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 6, 0, 0, 0, 0, time.UTC))
 
 	fired, errs := engine.ScanThresholds(postgres.WithLivemode(context.Background(), true), 50)
@@ -467,8 +376,8 @@ func TestThresholdFire_UsageLinesCarryTheDecimalQuantity(t *testing.T) {
 // scanOneThreshold and the final assertion flips to 2 invoices.
 func TestScanThresholds_FireOnceProbe_NoReEvaluate(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, _, invoices := setupThresholdEngine(thresholds, 1000)
-	// Anchor now mid-cycle. setupThresholdEngine's period is [2026-04, 2026-05],
+	engine, _, invoices := setupMeteredEngine(thresholds, 1000)
+	// Anchor now mid-cycle. setupMeteredEngine's period is [2026-04, 2026-05],
 	// which is in the past under the real wall clock — the boundary-skip guard
 	// would fire and mask the probe. A fake clock inside the window isolates the
 	// probe as the sole thing under test.
@@ -508,7 +417,7 @@ func TestScanThresholds_FireOnceProbe_NoReEvaluate(t *testing.T) {
 // ScanThresholds to a single ListWithThresholds fetch and `fired` drops to 50.
 func TestScanThresholds_DrainsPastBatchSize(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, subs, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -556,7 +465,7 @@ func TestScanThresholds_DrainsPastBatchSize(t *testing.T) {
 // `!now.Before(periodEnd)` guard and this crossed sub fires.
 func TestScanOneThreshold_BoundarySkip(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, subs, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, subs, invoices := setupMeteredEngine(thresholds, 1000)
 	// now == periodEnd: the window is closed.
 	engine.clock = clock.NewFake(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC))
 
@@ -585,7 +494,7 @@ func TestFireThreshold_ZeroTotal_AutoPaid(t *testing.T) {
 			{SubscriptionItemID: "subitem_1", UsageGTE: decimal.NewFromInt(1000)},
 		},
 	}
-	engine, _, invoices := setupThresholdEngine(thresholds, 1500)
+	engine, _, invoices := setupMeteredEngine(thresholds, 1500)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 	// The $0 auto-paid settle resolves dunning (required post-#442).
 	resolver := &recordingDunningResolver{}
@@ -627,7 +536,7 @@ func TestFireThreshold_ZeroTotal_AutoPaid(t *testing.T) {
 // call from the probe hit and this fails.
 func TestScanThresholds_ProbeHealsStrandedZeroDue(t *testing.T) {
 	thresholds := &domain.BillingThresholds{AmountGTE: 50000}
-	engine, _, invoices := setupThresholdEngine(thresholds, 1000)
+	engine, _, invoices := setupMeteredEngine(thresholds, 1000)
 	engine.clock = clock.NewFake(time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 
 	// Seed the stranded state: threshold invoice committed finalized with

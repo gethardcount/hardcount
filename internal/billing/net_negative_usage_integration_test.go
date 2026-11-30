@@ -71,7 +71,7 @@ func noteFrom(t *testing.T, e domain.AuditEntry, meterKey string) string {
 }
 
 // seatsMeter creates a sum meter; its plans price it at 5c a seat.
-func seatsMeter(t *testing.T, ctx context.Context, f *thresholdFixture, key string) domain.Meter {
+func seatsMeter(t *testing.T, ctx context.Context, f *meteredFixture, key string) domain.Meter {
 	t.Helper()
 	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
 		EventName: key, Name: "Seats", Unit: "seats", Aggregation: "sum",
@@ -85,7 +85,7 @@ func seatsMeter(t *testing.T, ctx context.Context, f *thresholdFixture, key stri
 // netNegativePlan is one plan with three meters: the fixture's calls meter
 // (one catch-all price, 1c a call), a tokens meter priced only for model=a
 // (1c a token) and a seats meter (one catch-all price, 5c a seat).
-func netNegativePlan(t *testing.T, ctx context.Context, f *thresholdFixture, suffix string) (tokens, seats domain.Meter, planID string) {
+func netNegativePlan(t *testing.T, ctx context.Context, f *meteredFixture, suffix string) (tokens, seats domain.Meter, planID string) {
 	t.Helper()
 	tokens = tokensMeter(t, ctx, f, "tok_"+suffix)
 	seats = seatsMeter(t, ctx, f, "seats_"+suffix)
@@ -104,7 +104,7 @@ func netNegativePlan(t *testing.T, ctx context.Context, f *thresholdFixture, suf
 // price) net -7. The invoice is made with the calls line only, and one row records
 // both meters below zero.
 func TestNetNegativeUsage_CycleClose_BillsZeroAndRecordsIt(t *testing.T) {
-	f := newThresholdFixture(t, "Net Negative Cycle")
+	f := newMeteredFixture(t, "Net Negative Cycle")
 	// A secret key's caller: the usage sent below includes corrections.
 	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
 		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
@@ -165,7 +165,7 @@ func TestNetNegativeUsage_CycleClose_BillsZeroAndRecordsIt(t *testing.T) {
 // carries the calls line, and the row rides the same transaction: an attempt
 // that rolls back leaves no row, and the retry that commits leaves one.
 func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) {
-	f := newThresholdFixture(t, "Net Negative Cancel")
+	f := newMeteredFixture(t, "Net Negative Cancel")
 	// A secret key's caller: the usage sent below includes corrections.
 	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
 		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
@@ -233,7 +233,7 @@ func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) 
 // The fire now records it on its own transaction, and the period close, which
 // bills only after the fire, does not record it again.
 func TestNetNegativeUsage_ThresholdFire_RecordedOnce(t *testing.T) {
-	f := newThresholdFixture(t, "Net Negative Threshold")
+	f := newMeteredFixture(t, "Net Negative Threshold")
 	// A secret key's caller: the usage sent below includes corrections.
 	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
 		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)

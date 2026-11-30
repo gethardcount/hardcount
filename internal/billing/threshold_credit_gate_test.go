@@ -34,7 +34,7 @@ func TestThresholdScan_CreditApplyFailure_FlagsAndSkipsCharge(t *testing.T) {
 		BillingThresholds:         &domain.BillingThresholds{AmountGTE: 100000},
 	}
 	base := &mockSubs{subs: map[string]domain.Subscription{"sub_1": sub}, cycleUpdated: make(map[string]bool)}
-	subs := &thresholdMockSubs{mockSubs: base, candidates: []domain.Subscription{sub}}
+	subs := &meteredMockSubs{mockSubs: base, candidates: []domain.Subscription{sub}}
 	usage := &mockUsage{totals: map[string]int64{"mtr_api": 1000}} // crosses the cap
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{"pln_1": {
@@ -99,7 +99,7 @@ func TestThresholdScan_CreditsApplied_ChargesRemainder(t *testing.T) {
 		BillingThresholds:         &domain.BillingThresholds{AmountGTE: 100000},
 	}
 	base := &mockSubs{subs: map[string]domain.Subscription{"sub_1": sub}, cycleUpdated: make(map[string]bool)}
-	subs := &thresholdMockSubs{mockSubs: base, candidates: []domain.Subscription{sub}}
+	subs := &meteredMockSubs{mockSubs: base, candidates: []domain.Subscription{sub}}
 	usage := &mockUsage{totals: map[string]int64{"mtr_api": 1000}}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{"pln_1": {

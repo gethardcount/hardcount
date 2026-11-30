@@ -15,7 +15,7 @@ import (
 
 // seedUsageAt stores one usage event of qty stamped at ts, as an event that
 // reaches Hardcount whenever the test calls this.
-func seedUsageAt(t *testing.T, f *thresholdFixture, ctx context.Context, qty int64, ts time.Time) {
+func seedUsageAt(t *testing.T, f *meteredFixture, ctx context.Context, qty int64, ts time.Time) {
 	t.Helper()
 	tx, err := f.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -47,7 +47,7 @@ func seedUsageAt(t *testing.T, f *thresholdFixture, ctx context.Context, qty int
 // event stamped inside that grace is after the watermark, and the close bills
 // it, whether it was stored before the fire or after.
 func TestThresholdFire_UsageInFlightIsBilledAtTheClose(t *testing.T) {
-	f := newThresholdFixture(t, "Threshold Fire Grace")
+	f := newMeteredFixture(t, "Threshold Fire Grace")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	const grace = time.Hour
 	f.engine.SetInvoiceGrace(grace)
@@ -109,23 +109,23 @@ func TestThresholdFire_UsageInFlightIsBilledAtTheClose(t *testing.T) {
 // that last case before reading anything; the evaluation would cross nothing
 // there anyway, so the case does not pin the skip.)
 func TestThresholdFire_ACrossingInsideTheGraceWaits(t *testing.T) {
-	amount := func(*thresholdFixture) subscription.BillingThresholdsInput {
+	amount := func(*meteredFixture) subscription.BillingThresholdsInput {
 		return subscription.BillingThresholdsInput{AmountGTE: 5000}
 	}
-	item := func(f *thresholdFixture) subscription.BillingThresholdsInput {
+	item := func(f *meteredFixture) subscription.BillingThresholdsInput {
 		return subscription.BillingThresholdsInput{ItemThresholds: []subscription.ItemThresholdInput{{SubscriptionItemID: f.itemID, UsageGTE: "5000"}}}
 	}
 	for _, tc := range []struct {
 		name        string
 		periodBegan time.Duration // before now; 0 keeps the fixture's (days ago)
-		thresholds  func(*thresholdFixture) subscription.BillingThresholdsInput
+		thresholds  func(*meteredFixture) subscription.BillingThresholdsInput
 	}{
 		{"amount cap, the period began days ago", 0, amount},
 		{"item cap, the period began days ago", 0, item},
 		{"amount cap, the period began inside the grace", 10 * time.Minute, amount},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newThresholdFixture(t, "Threshold Grace Wait "+tc.name)
+			f := newMeteredFixture(t, "Threshold Grace Wait "+tc.name)
 			ctx := postgres.WithLivemode(context.Background(), false)
 			f.engine.SetInvoiceGrace(time.Hour)
 
@@ -172,7 +172,7 @@ func TestThresholdFire_ACrossingInsideTheGraceWaits(t *testing.T) {
 // of the meter up to endedAt. The fixture's subscription is the one that has
 // the meter now; its period began before endedAt (ADR-012 backdates a period
 // to the day's start).
-func otherSubscriptionLeftTheMeter(t *testing.T, f *thresholdFixture, ctx context.Context, endedAt time.Time) {
+func otherSubscriptionLeftTheMeter(t *testing.T, f *meteredFixture, ctx context.Context, endedAt time.Time) {
 	t.Helper()
 	endedAt = endedAt.UTC().Truncate(time.Microsecond)
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
@@ -252,17 +252,17 @@ func (a *thresholdAuditActions) count(action string) int {
 func TestThresholdFire_AMeterAnotherSubscriptionBilledIsNotBilledAgain(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		set  func(f *thresholdFixture) subscription.BillingThresholdsInput
+		set  func(f *meteredFixture) subscription.BillingThresholdsInput
 	}{
-		{"amount cap", func(*thresholdFixture) subscription.BillingThresholdsInput {
+		{"amount cap", func(*meteredFixture) subscription.BillingThresholdsInput {
 			return subscription.BillingThresholdsInput{AmountGTE: 5000}
 		}},
-		{"item cap", func(f *thresholdFixture) subscription.BillingThresholdsInput {
+		{"item cap", func(f *meteredFixture) subscription.BillingThresholdsInput {
 			return subscription.BillingThresholdsInput{ItemThresholds: []subscription.ItemThresholdInput{{SubscriptionItemID: f.itemID, UsageGTE: "5000"}}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newThresholdFixture(t, "Threshold Meter Moved "+tc.name)
+			f := newMeteredFixture(t, "Threshold Meter Moved "+tc.name)
 			ctx := postgres.WithLivemode(context.Background(), false)
 			f.engine.SetInvoiceGrace(time.Hour)
 			audits := &thresholdAuditActions{}
