@@ -12,9 +12,9 @@ import (
 // operatorCodeError is an error that names its own code in place of
 // provider_error, such as payment_outcome_unknown when the provider never
 // answered and the charge may have gone through. "" keeps provider_error.
-// "Operator" in these names is the business that runs Hardcount
-// (docs/glossary.md), which reads this answer in the dashboard or through
-// the API.
+// In these names, "operator" means the business that runs Hardcount
+// (docs/glossary.md). It reads this answer in the dashboard or through the
+// API.
 type operatorCodeError interface {
 	OperatorErrorCode() string
 }
@@ -54,8 +54,9 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 
 	switch {
 	case errors.Is(err, errs.ErrUnavailable):
-		// Answer Unavailable before any other kind. Its cause may be a
-		// not-found, and the client must get a 503 it can retry, not a 404.
+		// Answer an errs.ErrUnavailable error with its 503 before testing
+		// any other kind. Its cause may be a not-found, and the client must
+		// get a 503 it can retry, not a 404.
 		unavailable(w, r, err, code, resource)
 
 	case errors.Is(err, errs.ErrNotFound):

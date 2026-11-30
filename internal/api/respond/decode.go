@@ -236,9 +236,10 @@ func decodeValue(raw json.RawMessage, v any, rule decodeRule) error {
 	// Refuse a key that matches its field only in another case, such as
 	// {"Email": ...} for email. encoding/json accepts it, but the API
 	// reference (api/openapi.yaml) lists one spelling. inexactKey finds it
-	// with sigs.k8s.io/json, which matches case exactly. v keeps the
-	// encoding/json decode: sigs.k8s.io/json reads a whole number in an
-	// `any` as int64, not float64.
+	// with sigs.k8s.io/json, which matches case exactly. That second decode
+	// only finds the key. v keeps the values encoding/json gave it, because
+	// sigs.k8s.io/json reads a whole number in an `any` as int64, where
+	// encoding/json gives float64.
 	if key := inexactKey(raw, v); key != "" {
 		return &BodyError{Field: key}
 	}
@@ -258,8 +259,9 @@ func inexactKey(raw json.RawMessage, v any) string {
 	if !errors.As(strictErrs[0], &fe) {
 		return ""
 	}
-	// Return the last key of the field path: Name from items[0].Name. Param
-	// names the key alone, as it does for an unknown key.
+	// Return the last key of the field path: Name from items[0].Name. The
+	// answer's `param` then names the key alone, as it does for an unknown
+	// key (unknownField).
 	path := fe.FieldPath()
 	return path[strings.LastIndexAny(path, ".]")+1:]
 }
