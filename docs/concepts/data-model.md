@@ -79,7 +79,9 @@ You create the setup and send the usage:
    tokens.
 2. A customer, with your `external_id`.
 3. A subscription that puts the customer on a plan.
-4. Usage events, as your customers use your product.
+4. A top-up, when you sell the customer credit. Its payment adds the
+   credit ([Sell prepaid credit](../guides/sell-prepaid-credit.md)).
+5. Usage events, as your customers use your product.
 
 Hardcount does the rest on its own:
 
