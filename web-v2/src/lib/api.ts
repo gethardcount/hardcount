@@ -249,7 +249,7 @@ export const api = {
     return apiRequest<CustomerUsage>('GET', `/customers/${customerId}/usage${q ? '?' + q : ''}`)
   },
   listPlans: () => listAll<Plan>('/plans'),
-  // used and live_subscription_count are only on this endpoint, not the list.
+  // used is only on this endpoint, not the list.
   getPlan: (id: string) =>
     apiRequest<PlanDetail>('GET', `/plans/${id}`),
   createPlan: (data: { code: string; name: string; currency: string; billing_interval: string; base_amount_cents: number; base_bill_timing?: BillTiming; prices?: PriceInput[] }) =>
@@ -1041,11 +1041,10 @@ export interface Plan {
 
 // Get, create and update plan answer these too.
 export interface PlanDetail extends Plan {
-  // Whether a subscription ever used the plan: a price change then applies
-  // from each subscriber's next period instead of at once.
+  // Whether the plan is used: its base fee and billing timing
+  // are then fixed, and a price change applies from each subscriber's next
+  // period instead of at once.
   used: boolean
-  // Subscriptions that are not canceled. While above 0 the base fee is fixed.
-  live_subscription_count: number
 }
 
 // How a price bills a quantity. Rates are decimal cents as strings.

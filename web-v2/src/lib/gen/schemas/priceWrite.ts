@@ -18,7 +18,7 @@ import type { PriceWriteEndedOverridesItem } from './priceWriteEndedOverridesIte
 /**
  * The answer to a price write (add, change or remove): the price, and
  * when the write applies.
- * `now`: no subscription has used the plan, so it applies at once.
+ * `now`: the plan is not used, so it applies at once.
  * `next_period`: each subscriber pays the new content from their next
  * billing period; the current period keeps the prices it started with.
  * A subscriber who first joins the plan in a period after the write

@@ -3,19 +3,10 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
-  planLockedSentence, planPricesNotice, priceRemoveSentence, priceWriteToast,
+  planPricesNotice, priceRemoveSentence, priceWriteToast,
 } from '../src/lib/pricingCopy.ts'
 import { formatQuantity, quantityWithUnit, unitFor } from '../src/lib/usageQuantity.ts'
 import { setupChecklistState, usageNoneYet } from '../src/lib/homeNotices.ts'
-
-test('plan lock names the server count, singular and plural, same words as the refusal', () => {
-  assert.equal(
-    planLockedSentence(1),
-    '1 subscription uses this plan, so its base fee is fixed. Create a new plan with the new fee instead.',
-  )
-  assert.match(planLockedSentence(2), /^2 subscriptions use this plan,/)
-  assert.match(planLockedSentence(1200), /^1,200 subscriptions use/)
-})
 
 test('price changes say when they apply, before saving', () => {
   assert.match(planPricesNotice(true), /^Price changes apply from each subscriber's next billing period\./)

@@ -8,7 +8,7 @@
 
 ## Summary
 
-A plan's base price (`base_amount_cents`), `base_bill_timing` and meter set can change only while no live subscription (any status except `canceled` or `archived`) uses the plan. After that, such an edit is refused with a message to create a new plan, because subscriptions read the plan at billing time and would be billed differently mid-cycle. Name, description, `tax_code` and status stay editable. Hardcount does not version plans or copy them onto each subscription. Status: active.
+A plan's base price (`base_amount_cents`) and `base_bill_timing` can change only while the plan is not used: no subscription is on it, was on it (canceled ones included) or is scheduled to move to it ([ADR-130](130-usage-prices-belong-to-the-plan.md) section 5). Otherwise such an edit is refused with a message to create a new plan, because subscriptions read the plan at billing time and an ended period may not be billed yet. Name, description, `tax_code` and status stay editable. Hardcount does not version plans or copy them onto each subscription. Status: active.
 
 ## Context
 
@@ -94,3 +94,7 @@ Future evolution (not in this ADR's scope):
 ## Migration
 
 No schema change. No data migration. The guard runs at UpdatePlan call time against `subscription_items.plan_id` count. No backfill required because the rule is "going forward, billing fields can't change once subs attach" — past plan edits aren't re-litigated.
+
+## Amendment 2026-11-30: the base-fee lock is ADR-130's "used"
+
+The base-fee lock uses ADR-130's definition of a used plan (section 5), as the `base_bill_timing` lock does, read under the plan's row lock. Canceled subscriptions, scheduled plan changes and plans a subscription left count too. A count of live subscriptions, read without a lock, missed them: an edit could change the bill of an ended period.

@@ -74,10 +74,11 @@ follows.
   subscription's first period is priced as the plan was when it started.
   [More](concepts/meters-and-prices.md#prices), and
   [the decision](adr/130-usage-prices-belong-to-the-plan.md)
-- **used plan**: A plan that a subscription has used, canceled ones
-  included. A price change on a used plan applies from each subscriber's next
+- **used plan**: A plan that a subscription is on, was on (canceled ones
+  included) or is scheduled to move to. Its base fee and billing timing are
+  fixed. A price change on a used plan applies from each subscriber's next
   billing period. A subscriber who first joins the plan in a period after
-  the change pays it from the join. On a plan no one has used, a price
+  the change pays it from the join. On a plan that is not used, a price
   change applies at once.
   [More](concepts/meters-and-prices.md#prices-belong-to-the-plan)
 - **no_price**: Usage of a meter that the customer's plan prices, but that

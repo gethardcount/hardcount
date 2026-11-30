@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -29,7 +28,6 @@ func newMeterEditFixture(t *testing.T) meterEditFixture {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	svc := pricing.NewService(pricing.NewPostgresStore(db))
-	svc.SetSubscriptionPlanUsageReader(subscription.NewPostgresStore(db))
 	return meterEditFixture{
 		db:       db,
 		svc:      svc,

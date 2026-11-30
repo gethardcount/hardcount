@@ -51,7 +51,6 @@ func newLockOrderRig(t *testing.T) *lockOrderRig {
 	}
 	store := NewPostgresStore(db)
 	svc := pricing.NewService(pricing.NewPostgresStore(db))
-	svc.SetSubscriptionPlanUsageReader(store)
 	return &lockOrderRig{
 		ctx: ctx, db: db, admin: testutil.AdminPool(t), tenantID: tenantID,
 		custID: cust.ID, store: store, pricing: svc,
