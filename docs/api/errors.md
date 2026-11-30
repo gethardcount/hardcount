@@ -258,7 +258,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 |---|---|---|
 | `authentication_unavailable` | Hardcount could not check the key or session | Retry the same request |
 | `idempotency_unavailable` | Hardcount could not record the `Idempotency-Key`, so it ran nothing | Retry with the same key after `Retry-After` (1 second) |
-| `ingest_unavailable` | The usage store did not answer. Nothing was recorded. | Send the same events again |
+| `ingest_unavailable` | The usage store did not answer, or could not write the events. | Send the same events, with the same keys, after `Retry-After` (1 second): each is recorded once |
 | `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
@@ -283,7 +283,8 @@ Each sends a `Retry-After` header with the seconds to wait.
 - **`503` `authentication_unavailable` and `idempotency_unavailable`:** send
   the same request with the same key. Nothing ran.
 - **`503` `ingest_unavailable`:** send the same events with the same keys.
-  Nothing was recorded.
+  Each is recorded once, even if the store wrote them before its answer was
+  lost.
 - **`503` `currency_unavailable`, `settings_unavailable` and
   `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.

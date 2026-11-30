@@ -7,6 +7,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -27,7 +28,8 @@ import (
 // door below fails with a database error.
 func TestIngest_ProviderCostTooLargeIsStoredWithNoCost(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
+	// A secret key, the caller that may send the negative quantity below.
+	ctx := auth.WithCaller(postgres.WithLivemode(context.Background(), false), auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret})
 	tenantID := testutil.CreateTestTenant(t, db, "Provider Cost Overflow")
 	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_big", DisplayName: "Big"})
 	if err != nil {

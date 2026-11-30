@@ -246,8 +246,13 @@ and what a repeated key answers:
 **Send `quantity` on every event.** It is a JSON number (`5`), or a string
 that holds one (`"5.5"`, for exact decimals). It has at most 12 decimal
 places, is under 10^26, and is at most 100 characters long. A negative value
-is a correction. An event with no `quantity`, or with a value that breaks
-these rules, is refused with `422` and `param: quantity`.
+is a correction, which a usage-only key cannot send. An event with no
+`quantity`, or with a value that breaks these rules, is refused with `422`
+and `param: quantity`.
+
+**No text in an event can hold a NUL character** (`\u0000`). An event with
+one in its `idempotency_key`, `external_customer_id`, `event_name` or
+`dimensions` is refused with `422` on that field.
 
 The event's `dimensions` pick its price. `properties` is the old name for
 `dimensions`: an event whose `properties` has a key is refused, and `null`
