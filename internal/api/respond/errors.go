@@ -12,9 +12,9 @@ import (
 // operatorCodeError is an error that names its own code in place of
 // provider_error, such as payment_outcome_unknown when the provider never
 // answered and the charge may have gone through. "" keeps provider_error.
-// "Operator" in these names is the business that runs Hardcount
-// (docs/glossary.md): whoever reads this answer, in the dashboard or from
-// its own code.
+// In these names, "operator" means the business that runs Hardcount
+// (docs/glossary.md). It reads this answer in the dashboard or through the
+// API.
 type operatorCodeError interface {
 	OperatorErrorCode() string
 }
@@ -54,8 +54,9 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 
 	switch {
 	case errors.Is(err, errs.ErrUnavailable):
-		// First, so a not-found in its cause cannot turn a refusal the client
-		// should retry into a 404.
+		// Answer an errs.ErrUnavailable error with its 503 before testing
+		// any other kind. Its cause may be a not-found, and the client must
+		// get a 503 it can retry, not a 404.
 		unavailable(w, r, err, code, resource)
 
 	case errors.Is(err, errs.ErrNotFound):
@@ -126,9 +127,10 @@ func unavailable(w http.ResponseWriter, r *http.Request, err error, code, resour
 	Error(w, r, http.StatusServiceUnavailable, code, domainMessage(err, "the request could not be completed — please retry"))
 }
 
-// domainMessage is the Message of the DomainError in err's chain, without
-// the prefixes its callers added, which name internal steps and ids. It is
-// otherwise when the chain has no DomainError with a message.
+// domainMessage returns the Message of the first DomainError in err's chain,
+// without the prefixes its callers added, which name internal steps and ids.
+// It returns otherwise when the chain has no DomainError or that Message is
+// empty.
 func domainMessage(err error, otherwise string) string {
 	var de *errs.DomainError
 	if errors.As(err, &de) && de.Message != "" {

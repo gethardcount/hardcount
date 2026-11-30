@@ -6,7 +6,8 @@ import (
 	"strconv"
 )
 
-// Every list route pages the same way: `limit` and `offset` in, and
+// DefaultLimit and MaxLimit bound the page size ParsePage reads from
+// `limit`. Every list route pages the same way: `limit` and `offset` in,
 // `{data, total}` out (List). docs/api/pagination.md describes it for
 // callers.
 const (

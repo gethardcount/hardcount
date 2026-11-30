@@ -16,37 +16,19 @@ import (
 	kjson "sigs.k8s.io/json"
 )
 
-// One rule covers every request body that Hardcount defines. The exceptions
-// are the Stripe and Postmark webhooks and the LiteLLM callback, whose
-// senders add fields when they like. The rule:
-//
-//   - The body is one JSON value. Anything else is a 400 "invalid JSON body".
-//   - A body over the router's cap is a 413 payload_too_large.
-//   - A key the request type does not declare, at any depth, is a 422 with
-//     param set to the key. A key matches its field exactly, in its case.
-//   - A key the server sets (ReadOnly) is a 422 with param set to the key.
-//   - A route that takes no body refuses a body with any key (NoBody).
-//
-// encoding/json drops unknown keys without a word. Without this rule, a
-// misspelled `billing_time` would create a subscription billed on the
-// default with a 201, and a PATCH with a misspelled field would answer 200
-// and change nothing.
-//
-// A handler decodes its body before it changes anything. A refused body
-// then frees the request's Idempotency-Key (TrackBodyRefusal), so the
-// corrected request with the same key runs.
-
-// DecodeOption changes what DecodeStrict and DecodeBody accept.
+// DecodeOption changes what DecodeStrict, DecodeBody and DecodeValue accept:
+// EmptyBodyOK or ReadOnly.
 type DecodeOption func(*decodeRule)
 
+// decodeRule holds the DecodeOptions one decode runs with.
 type decodeRule struct {
 	emptyOK  bool
 	readOnly []string
 }
 
-// EmptyBodyOK lets a route whose body is optional take no body at all, only
-// whitespace, or `null`. v then keeps the values it had. A body that is
-// present follows the rule.
+// EmptyBodyOK accepts no body, only whitespace, or `null`, for a route whose
+// body is optional. v then keeps the values it had. A body that is present
+// gets every check DecodeStrict lists.
 func EmptyBodyOK(r *decodeRule) { r.emptyOK = true }
 
 // ReadOnly refuses top-level keys that the request type declares but the
@@ -78,9 +60,30 @@ func (e *BodyError) Error() string {
 
 func (e *BodyError) Unwrap() error { return e.Err }
 
-// DecodeStrict decodes the request body into v under the rule above. On a
-// refusal it writes the response and returns false. The handler must
-// return on false.
+// DecodeStrict decodes the request body into v and refuses a body that does
+// not fit v exactly. On a refusal it writes the response and returns false;
+// the handler must then return. It refuses:
+//
+//   - anything but one JSON value: 400 "invalid JSON body";
+//   - a body over the size cap the router sets with http.MaxBytesReader:
+//     413 payload_too_large;
+//   - a key, at any depth, that matches no field of v's type exactly, case
+//     included: 422 with param set to the key;
+//   - a top-level key named in ReadOnly: 422 with param set to the key;
+//   - on a route that takes no body (NoBody), a body with any key: 422.
+//
+// encoding/json drops unknown keys without a word. Without these checks, a
+// misspelled `billing_time` would create a subscription billed on the
+// default with a 201, and a PATCH with a misspelled field would answer 200
+// and change nothing.
+//
+// Every request body Hardcount defines is decoded this way. The exceptions
+// are the Stripe and Postmark webhooks and the LiteLLM callback, whose
+// senders add fields when they like.
+//
+// Decode the body before changing anything. A refused body then frees the
+// request's Idempotency-Key (TrackBodyRefusal), so the corrected request
+// with the same key runs.
 func DecodeStrict(w http.ResponseWriter, r *http.Request, v any, opts ...DecodeOption) bool {
 	if err := DecodeBody(r, v, opts...); err != nil {
 		WriteBodyError(w, r, err)
@@ -144,8 +147,8 @@ func BodyTooLarge(w http.ResponseWriter, r *http.Request, err error) bool {
 	return true
 }
 
-// bodyRefusalKey holds the flag that WriteBodyError sets on a request that
-// TrackBodyRefusal watches.
+// bodyRefusalKey is the context key of the *atomic.Bool that
+// TrackBodyRefusal adds and WriteBodyError sets to true.
 type bodyRefusalKey struct{}
 
 // TrackBodyRefusal returns ctx with a flag that WriteBodyError sets when it
@@ -186,9 +189,10 @@ func decodeBody(r *http.Request, v any, rule decodeRule) error {
 	return decodeValue(raw, v, rule)
 }
 
-// DecodeValue applies the rule to one JSON value already read from a body,
-// such as one event of the usage batch. A key that v does not declare with
-// exactly that spelling and case is a *BodyError naming it.
+// DecodeValue decodes one JSON value, already read from a body, into v, such
+// as one event of the usage batch. It checks the keys as DecodeStrict does:
+// a key that v does not declare with exactly that spelling and case is a
+// *BodyError naming it.
 func DecodeValue(raw json.RawMessage, v any, opts ...DecodeOption) error {
 	return decodeValue(raw, v, ruleOf(opts))
 }
@@ -207,11 +211,13 @@ func decodeValue(raw json.RawMessage, v any, rule decodeRule) error {
 	}
 	if len(rule.readOnly) > 0 {
 		var top map[string]json.RawMessage
-		// A body that is not an object fails the decode below.
+		// Refuse a top-level key named in ReadOnly. A body that is not an
+		// object skips this check and fails the decode below.
 		if json.Unmarshal(raw, &top) == nil {
 			for _, ro := range rule.readOnly {
 				for k := range top {
-					// encoding/json matches keys without regard to case.
+					// Ignore case: encoding/json sets the field from "ID" as
+					// well as from "id".
 					if strings.EqualFold(k, ro) {
 						return &BodyError{Field: k, ReadOnly: true}
 					}
@@ -227,11 +233,13 @@ func decodeValue(raw json.RawMessage, v any, rule decodeRule) error {
 		}
 		return &BodyError{Err: err}
 	}
-	// encoding/json matches a key to a field without regard to case, so
-	// {"Email": ...} sets email, but the reference lists one spelling.
-	// sigs.k8s.io/json, Kubernetes' strict decoder, matches exactly. Here it
-	// only checks the keys. It reads whole numbers in an `any` as int64, so
-	// v keeps the encoding/json decode above.
+	// Refuse a key that matches its field only in another case, such as
+	// {"Email": ...} for email. encoding/json accepts it, but the API
+	// reference (api/openapi.yaml) lists one spelling. inexactKey finds it
+	// with sigs.k8s.io/json, which matches case exactly. That second decode
+	// only finds the key. v keeps the values encoding/json gave it, because
+	// sigs.k8s.io/json reads a whole number in an `any` as int64, where
+	// encoding/json gives float64.
 	if key := inexactKey(raw, v); key != "" {
 		return &BodyError{Field: key}
 	}
@@ -251,8 +259,9 @@ func inexactKey(raw json.RawMessage, v any) string {
 	if !errors.As(strictErrs[0], &fe) {
 		return ""
 	}
-	// FieldPath looks like items[0].Name. Param is the key itself (Name), as
-	// for an unknown key.
+	// Return the last key of the field path: Name from items[0].Name. The
+	// answer's `param` then names the key alone, as it does for an unknown
+	// key (unknownField).
 	path := fe.FieldPath()
 	return path[strings.LastIndexAny(path, ".]")+1:]
 }
