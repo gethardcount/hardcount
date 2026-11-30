@@ -7,45 +7,50 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Tax-retry policy for the background reconciler (ADR-017).
+// The constants and functions below are the tax retry policy of the
+// background reconciler (ADR-017): which tax error codes it retries
+// (taxRetryableCodes), how often (maxTaxRetryAttempts) and how long it waits
+// between tries (taxRetryBackoff).
 //
-// Industry references walked before settling on these values:
+// What other billing systems do:
 //
-//   Stripe:    payment retries cap at 8 attempts over ~3 weeks
-//              (Smart Retries). Tax internally retried by their
-//              backend; surface contract is "draft until resolved".
-//   Recurly:   tax cron retries on transient errors with 5min →
-//              30min → 1h → 6h → 24h backoff, max ~10 attempts.
+//   Stripe:    payment retries cap at 8 attempts over ~3 weeks (its
+//              Smart Retries feature). Stripe retries tax inside its own
+//              backend; the invoice stays a draft until tax is resolved.
+//   Recurly:   retries transient tax errors after 5min → 30min → 1h →
+//              6h → 24h, at most ~10 attempts.
 //   Chargebee: retries provider_outage / timeout codes only.
-//   Lago:      no automatic retry; manual operator action only.
+//   Lago:      no automatic retry; an operator retries by hand.
 //
-// Hardcount lands on Recurly's curve (which is itself the Stripe-Smart-
-// Retries shape adapted to tax). 8 attempts cover transient outages
-// over ~10 days; longer than that and an operator should know.
+// Hardcount follows the shape of Recurly's schedule (itself Stripe's
+// payment retry shape applied to tax). The 8 retries are spaced by the first
+// seven waits of taxRetryBackoff: 5m + 15m + 1h + 4h + 12h + 24h + 48h =
+// 3d 17h 20m (±10% jitter, and each retry runs at the first billing tick
+// after its wait). So the last retry comes about 3.7 days after the first.
+// An operator should know about an outage longer than that.
 
-// maxTaxRetryAttempts is the hard cap on automatic retries before
-// the reconciler stops re-scheduling. After the cap, the invoice
-// stays at tax_status=pending with its last tax_error_code
-// — the attention banner ESCALATES to Critical on exhaustion (the
-// classifier reads the same policy), and the worker stops burning
-// provider quota. Sourced from domain so the banner's asserted
-// policy and the reconciler's SQL predicate cannot drift apart.
+// maxTaxRetryAttempts is the cap on automatic tax retries; after it the
+// reconciler schedules no more. The invoice then stays at
+// tax_status=pending with its last tax_error_code, the invoice's
+// needs-attention banner in the dashboard turns Critical, and the
+// reconciler stops using provider quota. It is domain.MaxTaxRetryAttempts,
+// the number the banner (invoice/attention.go) and the reconciler's query
+// (ListPendingTaxRetry) also read, so they cannot disagree.
 const maxTaxRetryAttempts = domain.MaxTaxRetryAttempts
 
-// taxRetryBackoff returns the wait duration for the Nth attempt.
-// `attempts` is the number of attempts already made (so 0 → first
-// retry, 1 → second, etc.).
+// taxRetryBackoff returns the wait before the next tax retry. attempts is
+// tax_retry_count before the try that just failed:
 //
-// Schedule:
+//	0 → 5 min
+//	1 → 15 min
+//	2 → 1 hour
+//	3 → 4 hours
+//	4 → 12 hours
+//	5 → 1 day
+//	6 → 2 days
 //
-//	1st retry → +5  min
-//	2nd       → +15 min
-//	3rd       → +1  hour
-//	4th       → +4  hours
-//	5th       → +12 hours
-//	6th       → +1  day
-//	7th       → +2  days
-//	8th       → +4  days
+// nextTaxRetry schedules nothing at 7 (maxTaxRetryAttempts-1), so the
+// table's last entry (4 days) is never used.
 //
 // ±10% jitter is added to each interval so a Stripe Tax outage
 // recovering at T+5min doesn't produce a thundering herd of every
@@ -75,19 +80,17 @@ func taxRetryBackoff(attempts int) time.Duration {
 	return base + jitter
 }
 
-// taxRetryableCodes lists the tax_error_code values the reconciler
-// will retry — sourced from domain.TaxRetryableErrorCodes, the same
-// list the attention banner asserts to operators (a banner promising
-// scheduler retries the predicate never made was the 2026-07-19
-// truth-audit finding). provider_not_configured joined the list then:
-// it fails PRE-FLIGHT (no provider call, no quota burn) and retrying
-// self-heals an invoice that raced a Stripe connect. Remaining
-// non-retryable codes (auth, bad customer data, unregistered
-// jurisdiction) stay operator-action-required — retrying those burns
-// provider quota with no chance of success.
+// taxRetryableCodes returns the tax_error_code values the reconciler
+// retries: domain.TaxRetryableErrorCodes, the list the reconciler's query
+// and the invoice's needs-attention banner also read.
+// provider_not_configured is on it: it fails before any call to the
+// provider (so it uses no quota), and a retry fixes an invoice that was taxed
+// while the Stripe account was being connected. The other codes (auth, bad
+// customer data, unregistered jurisdiction) need an operator: retrying them
+// uses provider quota and cannot succeed.
 //
-// Kept as a function so callers always pass a fresh slice into the
-// SQL query — share-by-reference would let a caller mutate a global.
+// It is a function, and returns a new slice on each call, so a caller that
+// changes the slice cannot change the list for other callers.
 func taxRetryableCodes() []string {
 	return domain.TaxRetryableErrorCodes()
 }

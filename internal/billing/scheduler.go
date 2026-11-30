@@ -35,24 +35,32 @@ type CreditExpirer interface {
 // batch.
 type TaxRetrier interface {
 	RetryPendingTax(ctx context.Context, batch int) (int, []error)
-	// RetryPendingTaxCommit re-commits finalized stripe_tax invoices whose
-	// tax commit failed, or whose Stripe tax_transaction was created but whose
-	// id never persisted locally (so a later void couldn't reverse it), for
-	// as long as the calculation is usable. Idempotent — Stripe returns the
-	// original transaction, never a duplicate.
+	// RetryPendingTaxCommit commits the Stripe Tax calculation (turns it into
+	// a Stripe tax transaction) of each issued stripe_tax invoice (finalized,
+	// paid, voided or uncollectible) that has a calculation and no saved
+	// transaction id, until the calculation expires (ListPendingTaxCommit):
+	//   - the commit failed, or never reached Stripe;
+	//   - Stripe made the transaction but its id was not saved, so a later
+	//     void could not reverse it.
+	// It never makes a second transaction: Stripe returns the original while
+	// it keeps the idempotency key (24 hours), and after that the provider
+	// adopts the transaction Stripe names as existing.
 	RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error)
-	// RetryPendingTaxReversal re-reverses voided/uncollectible stripe_tax
-	// invoices whose upstream reversal failed at status-change time (tenant
-	// over-remits until recovered). Symmetric sibling of RetryPendingTaxCommit;
-	// idempotent at Stripe via the invoice-stable reversal reference.
+	// RetryPendingTaxReversal reverses the Stripe tax transaction of each
+	// voided stripe_tax invoice whose reversal failed when it was voided.
+	// Until then Stripe reports the tax as collected on an invoice that was
+	// cancelled. A written-off (uncollectible) invoice has no tax reversal
+	// (ADR-111): its tax stays reported, so this sweep never lists it. A
+	// repeat makes no second reversal: Stripe dedups on the reference
+	// inv_taxrev_<invoice id>.
 	RetryPendingTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
 // CreditNoteTaxReversalRetrier makes the upstream tax reversal for issued
 // credit notes that still owe one (tax_reversal_pending, set when the note is
 // issued). It is the credit-note counterpart to RetryPendingTaxReversal, which
-// only scans voided/uncollectible invoices and so can't see a reversal owed by
-// an issued credit note on a finalized/paid invoice. Implemented by
+// only scans voided invoices and so can't see a reversal owed by an issued
+// credit note on a finalized or paid invoice. Implemented by
 // *creditnote.Service.
 type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
@@ -95,7 +103,7 @@ type Scheduler struct {
 	gate              leader.Gate
 	interval          time.Duration
 	batch             int
-	onRun             func() // liveness stamp: every poll, and every page of a billing drain (see SetOnRun)
+	onRun             func() // liveness stamp: every poll, and every page the billing run or auto-charge sweep reads (see SetOnRun)
 	clock             clock.Clock
 }
 
@@ -138,7 +146,8 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 
 // SetTaxRetrier wires the background tax-retry reconciler. Each
 // tick scans invoices stuck at tax_status pending with a
-// retryable code (provider_outage, unknown) past their backoff
+// retryable code (domain.TaxRetryableErrorCodes: provider_outage,
+// unknown, provider_not_configured) past their backoff
 // timestamp, recomputes tax, and (on success + non-manual
 // invoices) auto-finalizes. Without this hook, tax-pending
 // invoices wait on an operator click forever. ADR-017.
@@ -147,16 +156,17 @@ func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
 }
 
 // SetCreditNoteTaxReversalRetrier wires the background reconciler that makes
-// the tax reversal an issued credit note still owes. Without it, a reversal
-// whose inline attempt failed is never made and the tenant over-remits.
+// the Stripe tax reversal an issued credit note still owes. Without it, a
+// reversal not made when the note was issued (it failed, or the process
+// stopped) is never made, and the tenant pays tax on the credited amount.
 func (s *Scheduler) SetCreditNoteTaxReversalRetrier(r CreditNoteTaxReversalRetrier) {
 	s.cnTaxReversals = r
 }
 
-// SetPaymentReconciler wires a resolver for PaymentUnknown invoices. Runs
-// each tick after auto-charge retries, before the billing cycle generates
-// new invoices, so a charge stuck in the unknown state can clear before
-// we risk issuing a duplicate.
+// SetPaymentReconciler wires a resolver for PaymentUnknown invoices. It runs
+// first in each mode's tick, before the auto-charge retry and the billing
+// cycle (s.reconcilers). So a charge whose result was lost is resolved before
+// anything charges the invoice again or bills new work.
 func (s *Scheduler) SetPaymentReconciler(r PaymentReconciler) {
 	s.paymentReconciler = r
 }
@@ -168,20 +178,23 @@ func (s *Scheduler) SetGate(gate leader.Gate) {
 }
 
 // SetOnRun registers this replica's liveness stamp (the API health check and
-// hardcount_scheduler_last_run_timestamp_seconds). It fires on every poll of the
-// billing loop, and after every page of the billing drain, since one tick can
-// run for hours (P27).
+// hardcount_scheduler_last_run_timestamp_seconds). It fires on every poll of
+// the billing loop, after each page of due subscriptions the billing run
+// bills, and each time the auto-charge sweep reads a page of invoices, since
+// one tick can run for hours.
 func (s *Scheduler) SetOnRun(fn func()) {
 	s.onRun = fn
 }
 
-// Start runs the two singleton roles this scheduler owns — billing and
-// dunning — as independent leader-gated loops (ADR-114), so one replica can
-// run dunning while another finishes a long billing half, and a Postgres
-// failover or a frozen process can never leave either role running twice.
-// The two halves may now also overlap on ONE replica; that is safe by the
-// same argument that made them safe across replicas (they share nothing
-// but the row-level claims). Blocks until ctx is cancelled.
+// Start runs the scheduler's two roles, billing and dunning, as separate
+// leader-gated loops (ADR-114), and blocks until ctx is cancelled.
+//   - One replica can run dunning while another finishes a long billing tick.
+//   - A Postgres failover or a frozen process never leaves either role
+//     running twice.
+//
+// The two loops can also run at once on one replica. That is safe for the
+// reason it is safe across replicas: they share nothing but the claims each
+// takes on single rows.
 func (s *Scheduler) Start(ctx context.Context) {
 	if s.gate == nil {
 		slog.Error("billing scheduler: no leader gate wired — refusing to start ungated")
@@ -195,9 +208,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		// onRun fires on EVERY poll (followers too): /health/ready and
+		// onRun fires on every poll, also on a replica that does not lead
+		// billing: /health/ready and
 		// hardcount_scheduler_last_run_timestamp_seconds mean "this replica's
-		// loop is alive"; the cluster fact "billing last ran" is the
+		// loop is alive". When billing last ran in the cluster is in the
 		// leader_leases row.
 		scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingHalf, s.onRun)
 	}()
@@ -208,24 +222,25 @@ func (s *Scheduler) Start(ctx context.Context) {
 	wg.Wait()
 }
 
-// runBillingHalf runs the leader-gated half that generates money — recovery
-// reconcilers, auto-charge retries, invoice issuance and credit expiry.
-// Splitting from
-// dunning lets two replicas divvy up roles instead of one replica monopolising
-// every periodic job.
+// runBillingHalf runs one tick of the billing role, the leader-gated loop
+// that moves money: recovery reconcilers, auto-charge retries, billing due
+// subscriptions and credit expiry. Dunning is a separate role, so two
+// replicas can share the roles instead of one replica running every job.
 //
 // Mode fan-out: every mode-scoped step runs once per livemode (live, then
-// test) under its own ctx so downstream TxTenant transactions route to the
-// correct RLS partition. Without this the scheduler inherits the default
-// live-mode fallback from an unset ctx and silently hides test-mode rows
-// (reads) or misroutes writes into the live partition. Cross-mode cleanup
-// steps (token + idempotency purge) run once, outside the fan-out.
+// test) under a ctx set to that mode, so its TxTenant transactions see that
+// mode's rows under row-level security. A ctx with no mode gets no fallback:
+// TxTenant refuses it (postgres.ErrLivemodeUnset). The cross-mode cleanup
+// steps (the payment-update token, idempotency-key and sign-in throttle
+// purges) run once, outside the fan-out.
 //
 // Each step runs under one Panics guard. A step that panics (a nil
 // dereference on one unusual row) stops, every other step still runs in both
-// modes, and the first panic is raised again at the end. So the tick still
-// ends as panicked (the gate releases it as not completed, and the lease-lost
-// counter pages), but one bad row no longer stops billing for every tenant.
+// modes, and the first panic is raised again at the end. One bad row does
+// not stop billing for every tenant, and the tick still ends as panicked:
+//   - the gate releases the lease as not completed;
+//   - hardcount_leader_lease_lost_total{reason="panicked"} counts it, and its
+//     alert pages.
 func (s *Scheduler) runBillingHalf(ctx context.Context) {
 	start := time.Now() //nolint:forbidigo // wall-clock: measures how long the tick took
 	var panics scheduler.Panics
@@ -241,8 +256,9 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 	recordBillingCycleDuration(duration.Seconds())
 
 	// Cross-mode cleanup: TxBypass DELETEs that are mode-agnostic by design
-	// (tokens / idempotency keys expire regardless of mode). Running these
-	// once saves two DB round-trips per tick.
+	// (payment-update tokens, idempotency keys and sign-in throttle rows
+	// expire regardless of mode). Running these once saves DB round-trips
+	// per tick.
 	s.runCrossModeCleanup(ctx, &panics)
 	panics.Repanic()
 }
@@ -268,16 +284,15 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 		mode = "test"
 	}
 
-	// Recovery reconcilers — each scans for stuck/failed post-commit effects
-	// (eligibility derived from durable state) and re-drives them idempotently,
-	// every tick, in a DELIBERATE order (see s.reconcilers): payment_unknown and
-	// the tax reconcilers run BEFORE auto-charge below, so a stuck-unknown charge
-	// that actually succeeded is marked paid, and a freshly-finalized invoice's
-	// finalize-time auto-charge doesn't slip a tick. One uniform driver owns the
-	// logging + the per-reconciler sweep metric (previously only auto-charge was
-	// metered). The per-effect re-drive bodies and their eligibility SQL are
-	// unchanged in their own services. The future obligation-queue drainer
-	// (ADR-062) slots in here as one more Reconciler.
+	// Run the recovery reconcilers in their fixed order (s.reconcilers). Each
+	// finds, from what the database holds, rows whose work after a commit is
+	// missing or failed, and does that work again; doing it twice is safe.
+	// payment_unknown and the tax reconcilers run before auto-charge below:
+	//   - a charge whose result was unknown and that in fact succeeded is
+	//     marked paid before anything charges the invoice again;
+	//   - an invoice the tax reconcilers just finalized is charged in this
+	//     tick, not the next.
+	// runReconcilers logs each and records its sweep metric.
 	runReconcilers(ctx, mode, s.reconcilers(), s.batch, panics)
 
 	// 0. Collect queued invoices: charge, settle $0, or (no card) email the
@@ -297,16 +312,16 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 		}
 	}()
 
-	// 1. Billing cycle — bill every due sub before moving on (P27). The drain
-	// can outlast the interval (thousands of subs due on the 1st, each charged
-	// inline), so it stamps this replica's liveness after every page: the
+	// 1. Billing cycle: bill every due sub before moving on. The run can
+	// outlast the interval (thousands of subs due on the 1st, each charged
+	// inline), so it stamps this replica's liveness after every page. The
 	// stamp normally fires between ticks, and the scheduler-stalled alert
 	// (hardcount_scheduler_last_run_timestamp_seconds) and the /health/ready
 	// body report it stale once it is 2x the interval old.
 	//
-	// A subscription whose bill panics is saved as failed, the drain bills
-	// the rest, and RunCycle then raises the panic again (drainDue). Its
-	// metrics are not recorded for that pass.
+	// A subscription whose bill panics is saved as failed, the run bills the
+	// rest, and RunCycle then raises the panic again (drainDue). This step's
+	// metrics below are then not recorded for that mode.
 	func() {
 		defer panics.Guard("step", "billing_cycle", "mode", mode)
 		generated, errs := s.engine.RunCycle(ctx, s.batch, s.onRun)
@@ -382,8 +397,9 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 		}()
 	}
 
-	// 5. Sign-in throttle rows: no attempt for a day, no wait running, and
-	// no sign-in from that browser for 180 days.
+	// 5. Delete sign-in throttle rows nothing reads any more: no attempt for
+	// a day, no sign-in block still in force, and no sign-in from that
+	// browser for 180 days.
 	if s.loginThrottle != nil {
 		func() {
 			defer panics.Guard("step", "login_throttle_cleanup")

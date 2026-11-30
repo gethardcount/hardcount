@@ -70,16 +70,14 @@ type createPreviewWirePeriod struct {
 //   - Customer not found / subscription not found → 404.
 //   - customer_has_no_subscription → 422 with code (no active sub).
 func (h *CreatePreviewHandler) create(w http.ResponseWriter, r *http.Request) {
-	// Read-only: this POST computes a dry-run preview and writes nothing. MarkSkip
-	// DECLARES that — "this 2xx mutated nothing" — so the coverage detector does
-	// not report it as an uncovered mutation. (It used to opt out of a catch-all
-	// middleware that would have invented a "Created invoice" row with
-	// resource_id="create_preview"; that middleware is gone (ADR-090), but the
-	// route is exempt(non_mutating_preview) in the registry, so the detector
-	// already skips it. MarkSkip is kept as the LOCAL declaration the registry
-	// note cites — the two agree, and if the exemption is ever lifted this call is
-	// what keeps the route from reporting as an uncovered mutation.) Fired automatically by the dashboard's
-	// upcoming-invoice cards on every customer and subscription page-open.
+	// Declare that this request changed nothing (audit.MarkSkip): the POST
+	// computes an estimate and writes nothing. The AuditCoverage detector
+	// then does not count it as a mutation with no audit row. The route table
+	// (internal/api/route_table.go) also exempts the route
+	// (non_mutating_preview), and its note cites this call. The call stays so
+	// the route is still covered if that exemption is lifted. The dashboard's
+	// upcoming-invoice cards call this route on every customer and
+	// subscription page open.
 	audit.MarkSkip(r.Context())
 
 	tenantID := auth.TenantID(r.Context())
@@ -99,11 +97,10 @@ func (h *CreatePreviewHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.svc.CreatePreview(r.Context(), tenantID, req)
 	if err != nil {
-		// errs.ErrNotFound from the customer / subscription store routes
-		// to 404 by FromError. The "subscription" resource label is the
-		// less common case; "customer" is the more common 404 here, and
-		// FromError uses the resource label for the 404 message body
-		// rather than for routing.
+		// Answer a missing customer or subscription with one 404 that
+		// names both: the error does not say which read missed.
+		// respond.FromError would name its resource label instead
+		// ("create_preview not found").
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "customer or subscription")
 			return

@@ -64,7 +64,9 @@ type Engine struct {
 	paymentSetups PaymentReadiness
 	charger       InvoiceCharger
 	profiles      BillingProfileReader
-	// Issue #1019: the two reads LiveCreditBalance composes (live_balance.go).
+	// creditBalances and customerSubs are the two reads LiveCreditBalance
+	// composes (live_balance.go): the customer's spendable credit per
+	// currency, and the customer's subscriptions.
 	creditBalances  CreditBalanceReader
 	customerSubs    CustomerSubscriptionLister
 	taxProviders    TaxProviderResolver
@@ -80,17 +82,19 @@ type Engine struct {
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
 
-	// ADR-101 segment-source seam (intervals_reader.go): the snapshot
-	// reader, the boot-frozen mode (off|shadow|on), and the parity
-	// counters the corpus CI gate asserts on.
+	// intervalSnap reads billing_intervals (ADR-101, intervals_reader.go): a
+	// subscription's plan history, which every period's plan stretches (the
+	// times in the period it was on one plan) are built from, and where the
+	// customer's other subscriptions stopped billing a meter.
 	intervalSnap IntervalSnapshotter
 }
 
 // AuditWriter is the narrow audit surface the engine needs. Defined
 // here (not imported from internal/audit) so billing doesn't gain a
 // reverse import of the audit package — production wires
-// *audit.Logger via SetAuditLogger in wire.go. Optional: nil = engine
-// skips the audit write but still mutates state + dispatches webhooks.
+// *audit.Logger via SetAuditLogger in wire.go. Required: MustValidate and
+// audit.MustWired refuse to boot without it; only a test's partial engine
+// has none.
 type AuditWriter interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx writes the row on the caller's transaction (ADR-090 shared fate):
@@ -104,40 +108,38 @@ type AuditWriter interface {
 
 // SetAuditLogger wires the audit logger used by the engine to record
 // background-fired lifecycle events (scheduled cancellation, engine-
-// finalized invoices). Without this, those auto-fires
-// only show in outbound webhooks and slog — the operator Activity feed
-// and the audit log miss them.
+// finalized invoices), so the operator Activity feed and the audit log show
+// them, not only outbound webhooks and slog. Required (see AuditWriter).
 func (e *Engine) SetAuditLogger(a AuditWriter) {
 	e.auditLogger = a
 }
 
-// auditWriter exposes the engine's wired audit seam to the billing HTTP
-// handler (same package). POST /v1/billing/run emits its operator-trigger row
-// through the SAME logger the run's finalize rows use, so there is exactly ONE
-// wiring point for the domain — engine.SetAuditLogger, already fail-closed at
-// boot via audit.MustWired(engine) — and no second Set* line for the composition
-// root to forget (the silent-un-audit failure mode ADR-090 exists to kill).
+// auditWriter returns the engine's audit logger to the billing HTTP handler
+// (same package). POST /v1/billing/run writes its "run triggered" audit row
+// through the same logger as the run's finalize rows. So billing's audit
+// logger is wired in one place, engine.SetAuditLogger, which
+// audit.MustWired(engine) checks at boot, and there is no second setter for
+// wire.go to forget.
 func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 
 // finalizeAuditEntry builds the finalize audit row for an invoice the engine
-// created already-finalized (cycle close, subscription create, cancel-final),
-// or returns ok=false for a draft.
+// created already finalized (a period close, a new subscription's invoice, a
+// cancel's final invoice), or returns ok=false for a draft.
 //
-// Drafts (tax pending) are skipped: they finalize later,
-// and invoice.Service.finalizeHook writes the row on that finalize's
-// transaction (the operator's Finalize, or the tax retry's in-transaction
-// finalize) — auditing here too would double-count. LogInTx derives tenant_id
-// and actor from ctx + the tx GUC, and created_at is the machine's time,
-// so the Entry carries only the row's own facts.
+// Engine invoices are born finalized and never pass through
+// invoice.Service.finalizeHook, so without this row they leave no audit
+// trace. A draft (tax pending) is skipped: finalizeHook writes its row on the
+// transaction that finalizes it (the operator's Finalize, or the tax retry's
+// finalize), and a row here too would count it twice.
 //
-// The finalize of a draft gets its row from invoice.Service.finalizeHook;
-// engine invoices never pass through it — they are born finalized — so
-// without this they leave no audit trace at all.
+// LogInTx takes tenant_id and actor from ctx and the transaction's GUC, and
+// created_at is the machine's time, so the Entry carries only the row's own
+// facts.
 //
-// born_finalized marks the row as one of those: the invoice was finalized in
+// born_finalized marks the row as one of these: the invoice was finalized in
 // the statement that created it, never a draft someone finalized. The
-// activity line reads it to say why the invoice exists (P-1, ADR-128); the
-// rows invoice.Service.Finalize writes never carry it.
+// activity line reads it to say why the invoice exists (ADR-128); the rows
+// invoice.Service.Finalize writes never carry it.
 func finalizeAuditEntry(inv domain.Invoice) (audit.Entry, bool) {
 	if inv.Status != domain.InvoiceFinalized {
 		return audit.Entry{}, false
@@ -158,12 +160,12 @@ func finalizeAuditEntry(inv domain.Invoice) (audit.Entry, bool) {
 	}, true
 }
 
-// emitFinalizeAuditTx writes the finalize audit row on tx (ADR-090 shared fate):
-// it commits with the invoice or not at all. Returns nil for drafts and when no
-// audit logger is wired (the logger is optional — nil = engine runs unaudited,
-// same contract as the old post-commit path). This is THE fix for the residual
-// own-tx post-commit Log, which left a finalized invoice visible with no record
-// of what created it whenever that second write failed.
+// emitFinalizeAuditTx writes the finalize audit row on tx (ADR-090 shared
+// fate), so the row commits with the invoice or not at all. A separate write
+// after the commit could fail and leave a finalized invoice with no record of
+// what created it. Returns nil for a draft, and when no audit logger is
+// wired: boot refuses a nil logger (MustValidate, audit.MustWired), so only a
+// test's partial engine has none.
 func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice) error {
 	if e.auditLogger == nil {
 		return nil
@@ -175,17 +177,16 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 	return e.auditLogger.LogInTx(ctx, tx, entry)
 }
 
-// NoPaymentMethodNotifier dispatches a customer-facing email when an
-// invoice finalizes for a customer with no PaymentSetup ready. Without
-// this, the customer would never know to add a card and the invoice
-// would silently sit unpaid until it goes overdue and dunning fires
-// — too late for happy-path collection. Stripe sends an equivalent
-// "Action required: payment method needed" email at finalize for
-// failed charges; we extend the same pattern to the no-PM case so the
-// customer experience is symmetric.
+// NoPaymentMethodNotifier emails the customer a card-setup link for an owed
+// invoice when the customer has no default card to charge and Stripe is
+// connected. The collection (processAutoCharge) sends it once per invoice, at
+// the collect right after finalize or on a later auto-charge sweep, and
+// stamps no_pm_notified_at once it is sent. Without it the customer is never
+// told to add a card. Stripe sends a similar "payment method needed" email
+// for a failed charge; this gives the no-card case the same email.
 //
-// Optional — when nil, engine skips the notification (local dev,
-// integration tests). Wire in wire.go via SetNoPaymentMethodNotifier.
+// REQUIRED: MustValidate refuses to boot without it, and the collection calls
+// it with no nil check. Wire via SetNoPaymentMethodNotifier.
 type NoPaymentMethodNotifier interface {
 	NotifyNoPaymentMethod(ctx context.Context, tenantID string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error)
 }
@@ -195,12 +196,17 @@ type NoPaymentMethodNotifier interface {
 // Implemented by *payment.StripeClients (HasFor). A read error is an error,
 // never "not connected" (no silent fallbacks).
 //
-// The collector reads it for an invoice that is owed with no card on file
-// (ADR-060 amendment 2026-10-30). Connected: the customer is emailed a
-// card-setup link. Not connected: no card can be added online, so the
-// customer is emailed the invoice itself instead (InvoiceEmailer). Either
-// way the no-payment dunning run starts. REQUIRED; wire via
-// SetStripeReadiness.
+// The collection (processAutoCharge) reads it for every owed invoice whose
+// payment method could be read, card or no card (ADR-060 amendment
+// 2026-10-30):
+//   - not connected: nothing is charged, not even a saved card; the customer
+//     is emailed the invoice itself (InvoiceEmailer) and no-payment dunning
+//     starts;
+//   - connected, no card: the customer is emailed a card-setup link and
+//     no-payment dunning starts;
+//   - connected, with a card: the card is charged.
+//
+// REQUIRED; wire via SetStripeReadiness.
 type StripeReadiness interface {
 	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
 }
@@ -208,11 +214,16 @@ type StripeReadiness interface {
 // InvoiceEmailer emails the customer the invoice itself: the PDF and the
 // hosted invoice page link, the same email as the operator's "Email
 // invoice", to the customer's email address and stored CC list. The
-// collector sends it once when Stripe is not connected for the invoice's
-// mode, and stamps invoice_emailed_at on NotifySent. NotifySkippedNoEmail:
-// the customer has no email address, nothing was sent. An error (no SMTP on
-// this server, an invoice that cannot be emailed, a failed read) sent
-// nothing; the next visit tries again. REQUIRED; wire via SetInvoiceEmailer.
+// collection (processAutoCharge) sends it once for an owed invoice when
+// Stripe is not connected for the invoice's mode, whether or not a card is
+// saved. The outcomes:
+//   - NotifySent: sent; the collection stamps invoice_emailed_at.
+//   - NotifySkippedNoEmail: the customer has no email address; nothing sent.
+//   - an error (no SMTP on this server, an invoice that cannot be emailed, a
+//     failed read): nothing sent; the auto-charge sweep's next visit to the
+//     invoice tries again.
+//
+// REQUIRED; wire via SetInvoiceEmailer.
 type InvoiceEmailer interface {
 	EmailInvoice(ctx context.Context, tenantID, invoiceID string) (domain.NotifyOutcome, error)
 }
@@ -243,25 +254,28 @@ type DunningStarter interface {
 	StartDunning(ctx context.Context, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) error
 }
 
-// DunningResolver resolves an active dunning run when an invoice settles via a
-// BACKGROUND path — a credit-cover sweep or a period close that MarkPaids the
-// invoice WITHOUT going through the invoice handler (which is the only place that
-// resolved dunning before this). Without it, a paid invoice keeps an active
-// dunning run: a stale red badge, and — worse — on the run's next due tick
-// dunning.processRun could fire a dunning email or a TERMINAL action
-// (subscription-cancel) on a fully-paid invoice. The resolve
-// is idempotent (no active run → no-op via GetActiveRunByInvoice) so it's safe to
-// call on every settle, and it is best-effort post-commit — a failure logs and
-// never fails the settle; the dunning.processRun paid-pre-check is the durable
-// backstop. REQUIRED — boot fails closed if unwired (#442). Wire via
+// DunningResolver resolves an invoice's active dunning run when the engine
+// settles the invoice itself. The collection (processAutoCharge, run by the
+// auto-charge sweep and by the collect right after a period close or other
+// finalize) marks an invoice paid with no charge when nothing is owed: born
+// at zero, covered by credits, or reduced to zero by a credit note. That
+// settle does not go through invoice.Service, which resolves dunning on its
+// own paths. Without the resolve, a paid invoice keeps an active run: a stale
+// badge, and on the run's next due tick dunning.processRun could send a
+// dunning email or take the final action (cancel the subscription).
+//
+// The resolve is idempotent (no active run: no-op), so it runs on every such
+// settle. It runs after the commit and is best-effort: a failure is logged
+// and never fails the settle. dunning.processRun's check for a paid invoice
+// is the durable backstop. REQUIRED (MustValidate); wire via
 // SetDunningResolver.
 type DunningResolver interface {
 	ResolveByInvoice(ctx context.Context, tenantID, invoiceID string, resolution domain.DunningResolution) error
 }
 
-// CreditApplier applies customer credits to an invoice before charging.
-// ApplyToInvoiceAt stamps the ledger usage entry and the invoice's
-// updated_at with at, the collection's instant the engine passes.
+// CreditApplier applies customer credits to an invoice before it is charged.
+// ApplyToInvoiceAt stamps the ledger's usage entry and the invoice's
+// updated_at with at. The engine passes the collection's instant.
 type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
@@ -284,13 +298,12 @@ type PaymentReadiness interface {
 	ResolveForCharge(ctx context.Context, tenantID, customerID string) (stripeCustomerID string, stripePaymentMethodID string, err error)
 }
 
-// InvoiceCharger creates a Stripe PaymentIntent for a finalized invoice.
-// Narrow interface — default-mode charge only. Callers that need to
-// tag the PI for special routing (the dunning retrier marks PIs with
-// hardcount_purpose=dunning_retry so the webhook suppresses the duplicate
-// payment-failed email) access *payment.Stripe directly and use the
-// dedicated typed method (ChargeInvoiceForDunningRetry). Keeps engine
-// package free of payment-options surface.
+// InvoiceCharger creates a Stripe PaymentIntent for a finalized invoice, with
+// no tag on it. A caller that must tag the PaymentIntent calls
+// *payment.Stripe's own method: the dunning retrier calls
+// ChargeInvoiceForDunningRetry, which sets hardcount_purpose=dunning_retry so
+// the webhook does not send a second payment-failed email. So the engine
+// package needs no charge options.
 //
 // hold is the charge hold the caller's claim returned (ADR-127): the charge
 // re-checks it right before sending and sends nothing without it.
@@ -300,15 +313,23 @@ type InvoiceCharger interface {
 
 // SubscriptionReader reads subscription and plan data for billing.
 type SubscriptionReader interface {
-	// GetDueBilling: cron path. The scheduler tick fans this out per
-	// livemode. Every due scan takes
-	// exclude: ids the caller already attempted this run (drainDue).
-	// now gates billing failures (ADR-119); dueBy = now less the invoice
-	// grace admits due instants (ADR-120).
+	// GetDueBilling returns up to limit due active subscriptions of every
+	// tenant in ctx's livemode, for the scheduled run (the scheduler calls it
+	// once per livemode). Only the billing leader's tick can call it: it
+	// needs the billing leader's lease (leader.Fence). exclude is the ids the
+	// run (drainDue) already tried. It takes two instants:
+	//   - now: a subscription with a saved billing failure is skipped while
+	//     it is parked (out of attempts) or its next attempt is after now
+	//     (ADR-119);
+	//   - dueBy: now less the invoice grace (INVOICE_GRACE_PERIOD, ADR-120);
+	//     a subscription is due once its next_billing_at (its period end) is
+	//     at or before dueBy, the same instant billSubscription checks.
 	GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
-	// GetDueBillingForTenant: operator-triggered (POST /v1/billing/run)
-	// path, scoped to ONE tenant under RLS. Due subs for the caller's
-	// tenant only — never cross-tenant. now and dueBy as for GetDueBilling.
+	// GetDueBillingForTenant is GetDueBilling for one tenant, for the
+	// operator's run (POST /v1/billing/run). It runs under the tenant's RLS
+	// scope, so it never returns another tenant's subscriptions. now and
+	// dueBy are as for GetDueBilling: now is what a saved billing failure's
+	// next attempt is compared with, and dueBy is now less the invoice grace.
 	GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	// RecordBillingFailure saves one counted billing failure on a
@@ -316,11 +337,13 @@ type SubscriptionReader interface {
 	// is normal: the due instant moved, or another run counted this attempt.
 	// It writes only the five billing_* columns.
 	RecordBillingFailure(ctx context.Context, tenantID, id string, f subscription.BillingFailureWrite) (bool, error)
-	// WithTenantTx opens a period closer's transaction (ADR-115). The store
-	// that owns the period state machine owns the coordinator tx: the engine
-	// runs ClosePeriodTx / FireScheduledCancellationTx as the FIRST statement,
-	// then the invoice-number allocation and the invoice insert on the same
-	// tx, so a CAS miss rolls back before any invoice exists.
+	// WithTenantTx runs fn in one tenant-scoped transaction, committed when
+	// fn returns nil: the period close's transaction (ADR-115). The
+	// subscription store opens it because it owns the period columns. The
+	// engine runs ClosePeriodTx or FireScheduledCancellationTx as its first
+	// statement, then the invoice-number allocation and the invoice insert.
+	// So a period close whose PeriodSnapshot is stale (ErrPeriodMoved) rolls
+	// back before any invoice exists.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 	// ClosePeriodTx is THE period writer: one UPDATE that row-locks the
 	// subscription and proves `expected` (status, period start,
@@ -336,28 +359,37 @@ type SubscriptionReader interface {
 	// in the same transaction.
 	ApplyDuePlanChange(ctx context.Context, tenantID, subscriptionID string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error)
 
-	// FireScheduledCancellationTx is the terminal cycle close (ADR-115): on
-	// the closer's tx it flips a sub flagged cancel_at_period_end to
-	// canceled, CAS-ing on `expected` as well as status='active',
-	// seals its intervals and enqueues subscription.canceled; the final
-	// invoice is inserted on the same tx. The `at` argument is the close's
-	// instant, written as canceled_at. subscription.ErrPeriodMoved covers
-	// both "period moved" and "already terminated" — the closer's snapshot is
-	// stale either way.
+	// FireScheduledCancellationTx cancels a subscription flagged
+	// cancel_at_period_end, on the period close's transaction (ADR-115). One
+	// UPDATE sets status canceled and canceled_at = at (the period close's
+	// instant), only if the row is active and still matches `expected`'s
+	// period start and next_billing_at. It then closes the open billing
+	// interval and queues subscription.canceled; the caller inserts the
+	// final invoice on the same transaction. A row that no longer matches
+	// returns subscription.ErrPeriodMoved, for "period moved" and "already
+	// canceled" alike: the period close's snapshot is stale either way. A
+	// row that is gone returns errs.ErrNotFound.
 	FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error)
 }
 
-// UsageAggregator reads a customer's usage of a meter over a window, as
-// decimal.Decimal so fractional AI-usage primitives (GPU-hours, cached-token
-// ratios) round-trip without precision loss; the engine converts to cents
-// at the multiplication step.
-// AggregateClaims buckets the events by the price that claims each one (the
-// most labels first, ADR-130 §4), each bucket aggregated under the meter's
-// one aggregation (ADR-130 §2). Every reader of a period calls it, so
-// preview math == invoice math by construction. AggregateForBillingPeriodByAgg
-// is the closers' read for meters priced by one catch-all price: one query
-// for every meter of an invoice's window, with the same aggregates, the
-// `last` tie-break included.
+// UsageAggregator reads a customer's usage over [from, to): a window of a
+// period close or a cancel, or the span a preview or customer usage
+// estimates. Quantities are decimal.Decimal so fractional usage (GPU-hours,
+// cached-token ratios) keeps its precision; the engine converts to cents
+// when it multiplies by the price.
+//   - AggregateClaims splits one meter's events into one bucket per price.
+//     Each price is a claim (domain.UsageClaim): an event goes to the first
+//     price whose labels (Match) it carries, the prices with the most labels
+//     first (ADR-130 §4); an event no price takes is the unclaimed bucket.
+//     Each bucket is aggregated under the meter's one aggregation (ADR-130
+//     §2). The previews, the live balance and customer usage read every
+//     meter this way; the period close and the cancel read every meter not
+//     priced by one catch-all price this way.
+//   - AggregateForBillingPeriodByAgg is the period close's and the cancel's
+//     read for meters priced by one catch-all price (one that takes every
+//     event): one query covers all of them for the window, with the same
+//     aggregates as AggregateClaims, the `last` tie-break included. So a
+//     preview and the invoice agree.
 type UsageAggregator interface {
 	AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error)
 	AggregateClaims(ctx context.Context, tenantID, customerID, meterID, aggregation string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
@@ -367,27 +399,29 @@ type UsageAggregator interface {
 type PricingReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
-	// PlanPricesAt is the ONE price resolution every rating path shares
-	// (ADR-130 §4): the plan's prices that take part at `at`, the plan's pin
-	// of the period being priced, each with its version in force then, in
-	// claim order. Close, cancel, preview and live balance agree by
-	// construction, and an edit saved mid-close cannot mix versions
-	// inside one invoice.
+	// PlanPricesAt returns the plan's prices that take part at `at`, each with
+	// its version in force then, in claim order (the order an event finds its
+	// price: most labels first, domain.ClaimOrder). `at` is the plan's pin:
+	// the instant a plan's prices are read at for a period. Every rating path
+	// reads prices here (ADR-130 §4). So the period close, the cancel, the
+	// previews and the live balance agree, and a price edit saved during a
+	// period close cannot mix versions inside one invoice.
 	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
-	// GetOverrideAt resolves the customer's negotiated price in force at
-	// the plan's pin. errs.ErrNotFound = no override (list price); ANY
-	// other error aborts the rating path — a transient DB failure must
-	// never silently bill list price.
+	// GetOverrideAt returns the customer's negotiated price for priceID in
+	// force at `at`, the plan's pin (the instant the plan's prices are read at
+	// for the period). errs.ErrNotFound means no override: bill the list
+	// price. Any other error fails the rating, so a transient database failure
+	// never bills the list price.
 	GetOverrideAt(ctx context.Context, tenantID, customerID, priceID string, at time.Time) (domain.CustomerPriceOverride, error)
 }
 
 // InvoiceWriter creates invoices and line items.
 type InvoiceWriter interface {
-	// CreateInvoiceWithLineItemsTx is the in-tx variant — used by
-	// BillOnCreateTx, the period close and the cancel, each on its
-	// coordinator's tx. The finalize audit row rides this same tx too
-	// (emitted by the caller right after the insert), so it commits
-	// atomically with the change.
+	// CreateInvoiceWithLineItemsTx inserts an invoice and its line items on
+	// the caller's transaction, the one that also changes the subscription
+	// (BillOnCreateTx, the period close, the cancel). The caller writes the
+	// finalize audit row on the same transaction right after the insert
+	// (emitFinalizeAuditTx), so the invoice and its row commit together.
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
@@ -401,25 +435,29 @@ type InvoiceWriter interface {
 	// the collector sends when Stripe is not connected for the invoice's mode
 	// (ADR-060 amendment 2026-10-30).
 	SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error
-	// ClaimAutoCharge takes the per-invoice charge hold (HA hazard #1,
-	// ADR-127): a claim re-asserting the full eligibility predicate and
-	// refusing any set hold. The zero ChargeHold = another owner holds the
-	// invoice, a lost charge waits for the stale-hold sweep, or its state
-	// moved on — skip, never charge.
+	// ClaimAutoCharge takes the invoice's charge hold (ADR-127), which lets
+	// one collector at a time charge it. Its UPDATE re-checks every condition
+	// for an auto-charge and refuses while any hold is set. A zero ChargeHold
+	// means skip, never charge: another owner holds the invoice, a hold whose
+	// charge was lost waits for the stale-hold sweep (payment.Reconciler), or
+	// the invoice's state moved on.
 	ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
-	// ReleaseChargeHold clears this owner's hold (compared by token) on
-	// paths that sent no charge, so the next tick retries
-	// immediately instead of waiting for the stale-hold sweep.
+	// ReleaseChargeHold clears this owner's hold, matched by its token, on
+	// paths that sent no charge. The next tick can then claim the invoice at
+	// once, without waiting for the stale-hold sweep (payment.Reconciler).
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// ChargeClaimStateOf says whether ClaimAutoCharge would take the invoice
-	// now, and if not, why not, from the claim's own SQL. Only to say what is
-	// left of a charge a run did not make; never a gate.
+	// now, and if not, why not, from the claim's own SQL. When a run sent no
+	// charge, chargeNotMadeFor uses it to say whether the charge is still
+	// owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
-	// ListFailedWithoutDunningRun powers the dunning_backfill reconciler:
-	// finalized, still-owed invoices in payment_status='failed' with NO
-	// dunning run — the SettleFailed post-commit crash / exhausted-retry
-	// window. olderThan is the cool-off.
+	// ListFailedWithoutDunningRun lists finalized, still-owed invoices in
+	// payment_status 'failed' that have no dunning run, for the
+	// dunning_backfill reconciler. SettleFailed starts dunning after its
+	// commit, so a crash there, or a StartDunning that failed every retry,
+	// leaves such an invoice. olderThan is the cool-off that lets the normal
+	// start come first.
 	ListFailedWithoutDunningRun(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error)
 	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
 	// SetTaxTransaction persists the upstream provider's tax_transaction
@@ -454,8 +492,8 @@ type InvoiceWriter interface {
 // minimal complete mechanism: same guarantee, no restructuring. Tests that
 // construct partial engines deliberately do not call this.
 //
-// Reflection walks the struct's interface fields so a future 27th
-// collaborator cannot be forgotten here (drift-guarded by
+// Reflection walks the struct's interface fields so a new collaborator
+// cannot be forgotten here (drift-guarded by
 // TestMustValidate_CoversEveryCollaborator).
 func (e *Engine) MustValidate() {
 	v := reflect.ValueOf(e).Elem()
@@ -464,7 +502,7 @@ func (e *Engine) MustValidate() {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if f.Type.Kind() != reflect.Interface {
-			continue // sync.Map bookkeeping etc. — collaborators are interfaces
+			continue // collaborators are interfaces; other fields are settings
 		}
 		if v.Field(i).IsNil() {
 			missing = append(missing, f.Name)
@@ -503,10 +541,9 @@ type TaxProviderResolver interface {
 // longer than that fails at commit time and leaves the invoice with
 // tax_calculation_id but no tax_transaction_id (i.e. Stripe Tax reporting
 // silently broken). Returning the calc's expiry lets CommitTax fail loud
-// before calling Stripe so the operator knows to retry tax first. Returns errs.ErrNotFound when no row matches —
-// caller treats as "skip the guard" (manual / none provider produces
-// no row; defensive against tests that wire a fake store without the
-// row pre-loaded).
+// before calling Stripe so the operator knows to retry tax first. Returns
+// errs.ErrNotFound when no row matches; the caller skips the check. Manual
+// and none results have no calculation id, so they are never looked up.
 type TaxCalculationWriter interface {
 	Record(ctx context.Context, tenantID, invoiceID string, req tax.Request, res *tax.Result) (string, error)
 	LookupCalculationUsableUntil(ctx context.Context, tenantID, invoiceID, providerRef string) (time.Time, error)
@@ -524,24 +561,26 @@ type TaxCalculationWriter interface {
 // Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
-// commitBudget bounds one transaction of local statements that runs on a ctx
-// its caller cannot cancel: a tax retry's write and the finalize that rides
-// on it, and the count of a failed try (computeAndPersistInvoiceTax). Each
-// transaction takes its own, just before it, and nothing else runs on it.
-// 30s is the limit the same transaction has on an API request.
-// docs/dev/code-standard.md names it. A var so a test can shorten it.
+// commitBudget is the deadline of one transaction of local statements that
+// runs on a ctx its caller cannot cancel (computeAndPersistInvoiceTax):
+//   - a tax retry's write, with the finalize that runs inside it;
+//   - the write that counts a failed try.
+//
+// Each transaction takes its own budget just before it starts, and nothing
+// else runs on it. 30s is the limit the same transaction has on an API
+// request; docs/dev/code-standard.md names it. A var so a test can shorten it.
 var commitBudget = 30 * time.Second
 
-// SetTaxProviderResolver wires the per-tenant tax provider resolver. When
-// nil, the engine skips tax calculation entirely and invoices carry zero
-// tax (same behaviour as tax_provider='none').
+// SetTaxProviderResolver wires the per-tenant tax provider resolver. It is
+// required: MustValidate refuses to boot without it. Without it a new
+// invoice's tax fails (loadTaxSettings) rather than bill zero tax.
 func (e *Engine) SetTaxProviderResolver(r TaxProviderResolver) {
 	e.taxProviders = r
 }
 
-// SetTaxCalculationStore wires the audit-trail writer for tax calculations.
-// Optional — engine still works without it, but nothing is persisted to
-// tax_calculations and post-hoc audit is limited to whatever Stripe keeps.
+// SetTaxCalculationStore wires the writer of tax_calculations rows. It is
+// required: MustValidate refuses to boot without it, and the expiry check
+// (CheckTaxCalculationUsable) reads its rows.
 func (e *Engine) SetTaxCalculationStore(s TaxCalculationWriter) {
 	e.taxCalcStore = s
 }
@@ -563,7 +602,8 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 	if e.taxProviders == nil || e.settings == nil {
 		return nil
 	}
-	// Pin tenant on ctx — see ApplyTaxToLineItems for the rationale.
+	// Put the tenant on ctx: the Stripe Tax provider finds the tenant's Stripe
+	// keys by auth.TenantID(ctx), which a background worker's ctx lacks.
 	ctx = auth.WithTenantID(ctx, tenantID)
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -595,42 +635,40 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 	return nil
 }
 
-// CheckTaxCalculationUsable is the Stripe-Tax calc expiry guard, callable
-// on its own. A Stripe Tax calculation is valid until its expires_at, 90
-// days after creation; a draft held longer fails at Stripe's
-// CreateFromCalculation with "calculation expired". Non-nil means: this
-// calculation can NEVER be committed — only a fresh calculation (retry tax)
-// fixes it.
+// CheckTaxCalculationUsable returns an error when the invoice's Stripe Tax
+// calculation can no longer be committed. A calculation is valid until its
+// expires_at, 90 days after it was made; the check stops
+// taxCalculationExpiryMargin before that. Stripe refuses to commit an
+// expired calculation ("calculation expired"), and only a fresh one (retry
+// tax) fixes it. That error has code tax_calculation_expired.
 //
-// Two callers, deliberately: CommitTax (so an expired calc is refused at
-// the commit) and invoice.Service.Finalize's PRE-transition check. The
-// finalize check is the load-bearing one — the post-finalize commit
-// failure is swallowed BY DECISION (transient provider errors defer to
-// the orphan reconciler, which re-commits idempotently until the
-// calculation expires), and that decision is only sound when deferral can
-// succeed. An expired calc is the one failure the reconciler can never
-// heal: the same expiry blocks its re-commit and drops the orphan from the
-// scan — an invoice collected with tax printed on the PDF but never
-// reported to Stripe. So expiry must refuse the finalize
-// UP FRONT, while the invoice is still a draft and "retry tax" is still
-// available. That is also what this guard's message has promised the
-// operator all along.
+// Callers:
+//   - CommitTax, so an expired calculation is never sent to Stripe;
+//   - invoice.Service.Finalize, before the invoice leaves draft;
+//   - RetryTaxForInvoice, which refreshes only a calculation proven expired.
 //
-// Returns nil when there is nothing to guard: store unwired, no
-// calculation, or no audit row for the calculation. A read ERROR fails closed (2026-10-11): it
-// used to return nil — "never block an invoice on a DB blip" — but a
-// finalize let through on an unreadable guard could finalize an expired
-// calculation, which is the one failure nothing heals. A refused finalize
-// is retried; callers that only need "proven expired" check the
+// The finalize check matters most. A commit that fails after finalize does
+// not undo the finalize: invoice.Service.RetryPendingTaxCommit commits it
+// again later, which works until the calculation expires. Expiry is the one
+// failure that retry can never fix: the invoice would be collected with tax
+// on its PDF that Stripe never reports. So finalize is refused while the
+// invoice is still a draft and "retry tax" still works.
+//
+// Returns nil when there is nothing to check: the store, resolver or settings
+// reader is not wired, there is no calculation, or no tax_calculations row
+// matches it. A failed read is an error: a finalize let through on an
+// unreadable check could finalize an expired calculation. A refused finalize
+// can be retried; a caller that needs "proven expired" checks for the
 // tax_calculation_expired code.
 func (e *Engine) CheckTaxCalculationUsable(ctx context.Context, tenantID, invoiceID, calculationID string) error {
 	if e.taxCalcStore == nil || calculationID == "" || e.taxProviders == nil || e.settings == nil {
 		return nil
 	}
 	ctx = auth.WithTenantID(ctx, tenantID)
-	// The age rule applies whatever provider the tenant has selected: the
-	// calculation is Stripe Tax's. The resolver never returns a nil provider,
-	// so the nil check below only serves a stub resolver in tests.
+	// Resolve the tenant's selected provider. The expiry check applies
+	// whatever provider is selected, because the calculation is Stripe Tax's.
+	// The resolver never returns a nil provider, so the nil check below only
+	// serves a stub resolver in tests.
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("tax expiry guard: read settings: %w", err)
@@ -680,7 +718,8 @@ func (e *Engine) ReverseTax(ctx context.Context, tenantID string, req tax.Revers
 	if e.taxProviders == nil || e.settings == nil {
 		return &tax.ReversalResult{}, nil
 	}
-	// Pin tenant on ctx — see ApplyTaxToLineItems for the rationale.
+	// Put the tenant on ctx: the Stripe Tax provider finds the tenant's Stripe
+	// keys by auth.TenantID(ctx), which a background worker's ctx lacks.
 	ctx = auth.WithTenantID(ctx, tenantID)
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -716,57 +755,66 @@ func (e *Engine) SetNoPaymentMethodNotifier(n NoPaymentMethodNotifier) {
 	e.noPMNotifier = n
 }
 
-// SetStripeReadiness wires the Stripe-connected check the collector makes
-// for an owed invoice with no card. See the StripeReadiness doc-comment.
+// SetStripeReadiness wires the Stripe-connected check. The collection
+// (processAutoCharge) reads it for every owed invoice whose payment method
+// could be read. Not connected, it charges nothing, not even a saved card:
+// it emails the invoice and starts no-payment dunning. Connected with no
+// card, it sends the card-setup email. See StripeReadiness.
 func (e *Engine) SetStripeReadiness(r StripeReadiness) {
 	e.stripeReady = r
 }
 
-// SetInvoiceEmailer wires the invoice email the collector sends when Stripe
-// is not connected. See the InvoiceEmailer doc-comment.
+// SetInvoiceEmailer wires the invoice email the collection
+// (processAutoCharge) sends for an owed invoice when Stripe is not
+// connected, whether or not a card is saved. See InvoiceEmailer.
 func (e *Engine) SetInvoiceEmailer(m InvoiceEmailer) {
 	e.invoiceEmailer = m
 }
 
-// SetDunningStarter wires the no-payment-method dunning enroller — the
-// sweep that routes card-less auto_charge_pending invoices into dunning
-// so they escalate to a terminal instead of only being re-visited by
-// RetryPendingCharges. See the DunningStarter doc-comment for the full rationale.
+// SetDunningStarter wires the dunning enroller. The collection
+// (processAutoCharge) uses it to start no-payment dunning for an owed
+// invoice with no card, or with Stripe not connected. The invoice then
+// reaches the dunning policy's final action (cancel the subscription, write
+// off the invoice, or leave both to the operator) instead of only being
+// revisited by RetryPendingCharges. EnrollFailedWithoutDunning uses it too.
+// See DunningStarter.
 func (e *Engine) SetDunningStarter(d DunningStarter) {
 	e.dunningStarter = d
 }
 
-// SetDunningResolver wires the resolver that closes an active dunning run when an
-// invoice settles via a background path (credit-cover sweep / period close).
-// See the DunningResolver doc-comment.
+// SetDunningResolver wires the resolver that closes an invoice's active
+// dunning run when the engine's collection marks the invoice paid with no
+// charge. See DunningResolver.
 func (e *Engine) SetDunningResolver(d DunningResolver) {
 	e.dunningResolver = d
 }
 
 // SetInvoiceGrace sets INVOICE_GRACE_PERIOD (ADR-120). Usage reaches Hardcount
-// some time after it happens, so the two billing runs (the
-// scheduler's RunCycle and the operator's POST /v1/billing/run) close a
-// period only once the grace has passed after its end. Usage stamped inside
-// the period that arrives within the grace is then on the invoice.
+// some time after it happens, so the two billing runs (the scheduler's
+// RunCycle and the operator's POST /v1/billing/run) close a period only once
+// the grace has passed after its end. Usage stamped inside the period that
+// arrives within the grace is then on the invoice. Unset (0) closes a period
+// as soon as it is due.
 //
-// The other closers do not wait. An operator acting on one subscription
-// (immediate cancel, retry-billing, the pre-close of every other
-// subscription write) closes the ended period now. Dunning's final cancel
-// does wait: it closes through BillDue with the same grace
-// (subscription.Service.SetInvoiceGrace, ADR-120 amendment 2026-10-22). Unset (0) closes as soon as the period is due.
+// Other period closes do not wait. An operator acting on one subscription
+// closes the ended period now: an immediate cancel, retry-billing, and the
+// close of ended periods before any other subscription write
+// (subscription.Service.CloseEndedPeriodFirst). Dunning's final cancel does
+// wait: it closes through BillDue with the same grace
+// (subscription.Service.SetInvoiceGrace).
 func (e *Engine) SetInvoiceGrace(d time.Duration) {
 	e.invoiceGrace = d
 }
 
-// resolveDunningRecovered best-effort resolves an active dunning run for an
-// invoice that just settled via a BACKGROUND path that bypasses the invoice
-// handler's dunning resolve. Idempotent state-correctness (no active run →
-// no-op), NOT money-exactly-once: post-commit, a failure logs and never fails the
-// settle (the dunning.processRun paid-pre-check is the durable backstop).
+// resolveDunningRecovered resolves an invoice's active dunning run as payment
+// recovered, after the engine settled the invoice itself (not through
+// invoice.Service, which resolves dunning on its own paths). It moves no
+// money, and no active run is a no-op. It runs after the settle committed,
+// so a failure is logged and never fails the settle; dunning.processRun's
+// check for a paid invoice is the durable backstop.
 func (e *Engine) resolveDunningRecovered(ctx context.Context, tenantID, invoiceID string) {
-	// dunningResolver is REQUIRED (boot fails closed, #442) — the old nil
-	// no-op left a recovered invoice's dunning run active until the
-	// processRun paid-pre-check caught it.
+	// Resolve the run, with no nil check: dunningResolver is required
+	// (MustValidate refuses to boot without it).
 	if err := e.dunningResolver.ResolveByInvoice(ctx, tenantID, invoiceID, domain.ResolutionPaymentRecovered); err != nil {
 		slog.WarnContext(ctx, "failed to resolve dunning after background credit settle",
 			"invoice_id", invoiceID, "error", err)
@@ -782,9 +830,10 @@ func shouldFireScheduledCancel(sub domain.Subscription, periodEnd, now time.Time
 	return sub.CancelAtPeriodEnd && !periodEnd.After(now)
 }
 
-// usageInterval is one [start, end) range during which a meter was active
-// for the subscription, built per stretch from the same periodStretches as
-// the base fee.
+// usageInterval is one [start, end) range in which a meter was on the
+// subscription. meterUsageIntervals builds them from the period's plan
+// stretches (planStretch: the time in a period the subscription was on one
+// plan), the same stretches (periodStretches) the base fee is billed from.
 type usageInterval struct {
 	start, end time.Time
 }
@@ -814,16 +863,18 @@ func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 	return out
 }
 
-// usageFloors are the instants before which a subscription's usage window for
-// a meter may not start, beyond the window's own bounds (ADR-012 amendment
-// 2026-10-22). Periods start at midnight of the day they started (ADR-012),
-// and usage is aggregated per customer and meter with no subscription key, so
-// a window that opens at the period start can reach usage that is not this
-// subscription's. coverageEnds holds, per meter, where another subscription
-// of the customer stopped covering it (domain.MeterCoverageEnd). The guard
-// against two live subscriptions on one meter (rejectMeterOverlap) means an
-// end inside this window came before this subscription took the meter, and
-// the usage up to it was that subscription's to bill.
+// usageFloors holds, in coverageEnds, the instants at which another
+// subscription of the customer stopped billing each meter
+// (domain.MeterCoverageEnd). This subscription's usage window for a meter
+// does not start before such an instant inside it (ADR-012).
+//
+// A period starts at midnight of the day it started (ADR-012), and usage is
+// summed per customer and meter, with no subscription key. So a window that
+// opens at the period start can reach usage that is not this subscription's.
+// rejectMeterOverlap keeps two live subscriptions off one meter. So when
+// another subscription stopped billing the meter inside this window, it held
+// the meter before this one did, and the usage before that instant is its
+// to bill.
 type usageFloors struct {
 	coverageEnds map[string][]time.Time
 }
@@ -867,17 +918,22 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 	return f
 }
 
-// meterUsageIntervals builds, per (plan, meter), the windows a closer bills
-// usage over: each stretch (planStretches) gives [start, end] to every meter
-// its plan prices (planMeters, read at the plan's pin of the period). So a
-// meter bills only while a plan pricing it was on the subscription, each
-// stretch by its own plan (ADR-130 §9). Every reader that bills or rates a
-// period's usage calls it, so they cannot disagree.
+// meterUsageIntervals returns, per (plan, meter), the windows a period's
+// usage is billed over (a window: the span of a period a plan bills a meter
+// over). Each plan stretch (the time in the period the subscription was on
+// one plan) gives its [start, end] to every meter its plan prices.
+// planMeters is read at each plan's pin, the instant a plan's prices are
+// read at for the period. So a meter bills only while a plan pricing it was
+// on the subscription, each stretch at its own plan's prices (ADR-130 §9).
+// Every reader that bills or rates a period's usage calls it, so they cannot
+// disagree.
 //
-// floors moves each window's start first (usageFloors.start): usage before
-// another subscription's coverage end of the meter is that subscription's
-// to bill. Stretches never overlap, so neither do the windows of one meter.
-// Callers merge the windows with mergeUsageIntervals.
+// floors moves each window's start first (usageFloors.start) to the latest
+// instant strictly inside the window at which another subscription of the
+// customer stopped billing the meter: the usage before it is that
+// subscription's. A window left empty is dropped. Stretches never
+// overlap, so neither do one meter's windows. Callers merge the windows with
+// mergeUsageIntervals.
 func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string, floors usageFloors) map[planMeter][]usageInterval {
 	out := map[planMeter][]usageInterval{}
 	for _, st := range stretches {
@@ -911,19 +967,19 @@ func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscriptio
 	return nil
 }
 
-// emitBaseSegmentLine pushes a base-fee line item for one [start, end]
+// emitBaseSegmentLine appends a base-fee line item for one [start, end]
 // segment of an in_arrears period, prorated over the period's cycle
 // (domain.CyclePeriod.CycleDays, with the segment's plan's interval): a
 // 14-day segment of a 30-day cycle bills 14/30 of the plan's fee. The cycle
 // is never shorter than the period, so the segments of a period never bill
 // more than one fee.
 //
-// A segment's days are its two boundaries rounded to whole days from the
-// period's start, then subtracted. Rounding the boundaries, not each
-// segment's own length, makes a period's segments add up to the period
-// whatever the change instants (#1274): rounded one by one, two mid-day
-// changes billed 29 or 31 days of a 30-day period, and so did one change at
-// an exact half day or in a period that crosses a DST change.
+// A segment's days are its two boundaries, each rounded to whole days from
+// the period's start, then subtracted. So a period's segments add up to the
+// period whatever the change instants. Rounding each segment's own length
+// instead can bill 29 or 31 days of a 30-day period: after two mid-day
+// changes, one change at an exact half day, or in a period that crosses a DST
+// change.
 func emitBaseSegmentLine(seg planStretch, plan domain.Plan, period domain.CyclePeriod, currency string, lineItems *[]domain.InvoiceLineItem, subtotal *int64) error {
 	segDays := roundDays(seg.end.Sub(period.Start)) - roundDays(seg.start.Sub(period.Start))
 	if segDays <= 0 {
@@ -948,30 +1004,32 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 
 // periodCloseOutcome is what commitPeriodClose committed.
 type periodCloseOutcome struct {
-	inv      domain.Invoice       // zero when no invoice was inserted (empty close)
-	canceled *domain.Subscription // set when the scheduled-cancel arm fired
+	inv      domain.Invoice       // zero when no invoice was inserted (nothing to bill)
+	canceled *domain.Subscription // set when the scheduled cancel fired
 }
 
-// commitPeriodClose is the ONE place a cycle close commits (ADR-115). Order
-// inside the tx:
+// commitPeriodClose commits one period close in one transaction (ADR-115).
+// It is the only place a period close commits. Order inside the transaction:
 //
-//  1. row lock + snapshot proof — FireScheduledCancellationTx when the
-//     schedule says this boundary terminates the sub, ClosePeriodTx
-//     otherwise. The CAS is the FIRST statement, so a closer planning from a
-//     stale snapshot fails here and never reaches an insert; a closer that
-//     blocks on another closer's lock re-evaluates the CAS against the row
-//     that closer committed.
-//  2. NextInvoiceNumberTx — after the CAS, so a lost race burns no number.
-//  3. CreateInvoiceWithLineItemsTx + emitFinalizeAuditTx (ADR-090 shared fate).
-//  4. the subscription.net_negative_usage row for belowZero, when any usage
+//  1. Lock the row and prove the PeriodSnapshot `expected`:
+//     FireScheduledCancellationTx when this boundary ends the subscription
+//     (shouldFireScheduledCancel), ClosePeriodTx otherwise. It is the first
+//     statement, so a period close planned from a stale snapshot fails here,
+//     before any insert. One that waits on another period close's row lock
+//     re-checks against the row that one committed.
+//  2. NextInvoiceNumberTx, after step 1, so a lost race uses up no number.
+//  3. CreateInvoiceWithLineItemsTx, then emitFinalizeAuditTx on the same
+//     transaction (ADR-090: the invoice and its audit row commit together).
+//  4. The subscription.net_negative_usage row for belowZero, when any usage
 //     was below zero (net_negative.go), with or without an invoice.
 //
-// Steps 2-3 run only when lines != nil (an empty close advances without an
-// invoice). No network I/O inside: tax ran before, CommitTax / credits /
-// charge run after. The invoice store queues the invoice's invoice.finalized
-// on this tx. Error contract: subscription.ErrPeriodMoved
-// → errPeriodMoved (nothing written); anything else, a unique violation
-// included, is an error and nothing is written.
+// Steps 2 and 3 run only when lines != nil; a period with nothing to bill
+// advances without an invoice. No network call runs inside: tax ran before,
+// and CommitTax, credits and the charge run after. The invoice store queues
+// the invoice's invoice.finalized event on this transaction. Errors:
+// subscription.ErrPeriodMoved is returned as errPeriodMoved; any other error,
+// a unique violation included, is returned as it is. Either way nothing is
+// written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
 	periodStart, periodEnd, nextStart, nextEnd, now time.Time,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (periodCloseOutcome, error) {
@@ -999,8 +1057,8 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		if err != nil {
 			return err
 		}
-		// The finalize audit row rides the closer tx (ADR-090 shared fate): a
-		// finalized invoice cannot exist without it.
+		// Write the finalize audit row on the period close's transaction
+		// (ADR-090 shared fate): a finalized invoice cannot exist without it.
 		if err := e.emitFinalizeAuditTx(ctx, tx, created); err != nil {
 			return err
 		}
@@ -1019,15 +1077,14 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 	return out, err
 }
 
-// afterScheduledCancel runs the post-commit legs of the terminal close: the
-// operator log line and the AuditActionCancel row. Operator-side cancel +
-// portal-side cancel both write AuditActionCancel; this is the third path
-// (auto-fire at period end) that previously skipped audit, leaving the
-// subscription Activity timeline showing "Cancellation scheduled" with no
-// terminal event. The canceled_by='schedule' field matches the outbound-
-// webhook shape so a CS rep reading both surfaces sees the same vocabulary.
-// subscription.canceled (canceled_by=schedule) itself was enqueued IN the
-// closer tx by FireScheduledCancellationTx.
+// afterScheduledCancel runs after a period close that fired a scheduled
+// cancel has committed: it logs the cancel and writes the AuditActionCancel
+// row with canceled_by "schedule". An operator's cancel and a portal cancel
+// write the same action, so the subscription's activity timeline shows the
+// cancel after "Cancellation scheduled" whichever way it happened.
+// canceled_by matches the field on the outbound webhook. The
+// subscription.canceled event itself was queued on the period close's
+// transaction by FireScheduledCancellationTx.
 func (e *Engine) afterScheduledCancel(ctx context.Context, sub, canceled domain.Subscription, now time.Time) {
 	slog.Info("scheduled cancel fired",
 		"subscription_id", sub.ID,
@@ -1132,8 +1189,9 @@ func domesticReverseCharge(status domain.CustomerTaxStatus, customerCountry, reg
 
 // ApplyTaxToLineItems resolves the tenant's configured tax provider, calls
 // Calculate, and stamps the per-line + invoice-level results back onto the
-// supplied domain types. Shared by the main billing path and proration so
-// every invoice shape carries the same audit snapshot.
+// supplied domain types. Used by the period close, the day-1 invoice
+// (BillOnCreateTx) and the cancel's final invoice, so every invoice shape
+// carries the same audit snapshot.
 //
 // Flow:
 //  1. Load tenant settings + customer billing profile.
@@ -1149,12 +1207,11 @@ func domesticReverseCharge(status domain.CustomerTaxStatus, customerCountry, reg
 //     AmountCents to that net value so Subtotal - Discount + Tax == gross.
 //  6. Persist the calculation to tax_calculations for durable audit.
 //
-// Safe to call with subtotal <= 0 — returns zero tax and leaves line items
-// untouched.
+// A zero subtotal is taxed like any other: the provider is called and each
+// line it returns is stamped.
 //
 // discount must be 0: an invoice has no discount of its own, and the
-// providers tax the whole line amounts. The parameter is left for the
-// proration caller's interface (subscription.ProrationTaxApplier).
+// providers tax the whole line amounts.
 func (e *Engine) ApplyTaxToLineItems(ctx context.Context, tenantID, customerID, currency string, subtotal, discount int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
 	if discount != 0 {
 		return TaxApplication{}, fmt.Errorf("tax: an invoice discount (%d) is not supported", discount)
@@ -1166,7 +1223,7 @@ func (e *Engine) ApplyTaxToLineItems(ctx context.Context, tenantID, customerID, 
 	return e.applyTax(ctx, ts, ts.TaxInclusive, tenantID, customerID, currency, subtotal, lineItems)
 }
 
-// loadTaxSettings checks the tax wiring, pins the tenant on ctx and reads
+// loadTaxSettings checks the tax wiring, puts the tenant on ctx and reads
 // the tenant's settings: the provider, the tax name and the failure policy.
 // Whether prices include tax is read from them only for a new invoice
 // (ApplyTaxToLineItems); a stored invoice's own TaxInclusive decides its
@@ -1185,16 +1242,12 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 		return ctx, domain.TenantSettings{}, fmt.Errorf("settings store not wired")
 	}
 
-	// Pin tenant_id on ctx before resolving the provider. The
-	// StripeTaxProvider's clientForCtx reads auth.TenantID(ctx) to
-	// look up per-tenant Stripe credentials; background workers
-	// (the scheduler tick) build ctx with WithLivemode but never
-	// set the tenant. Without this pin,
-	// every tax call from a worker resolved a nil Stripe client
-	// and surfaced as "no client configured for livemode=…" even
-	// when credentials existed in the DB. HTTP-handler-driven
-	// calls were unaffected because session/auth middleware pins
-	// tenant_id on the request ctx.
+	// Put tenant_id on ctx before resolving the provider. The
+	// StripeTaxProvider's clientForCtx reads auth.TenantID(ctx) to find the
+	// tenant's Stripe keys, and a background worker's ctx (the scheduler
+	// tick) has no tenant. Without it a worker's tax call finds no Stripe
+	// client even when the keys exist.
+	// A request's ctx already carries the tenant (the auth middleware).
 	ctx = auth.WithTenantID(ctx, tenantID)
 
 	// SettingsStore.Get synthesizes Hardcount defaults on miss
@@ -1254,24 +1307,26 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			app.TaxCountry = bp.Country
 			app.TaxID = bp.TaxID
 		case errors.Is(err, errs.ErrNotFound):
-			// No billing profile: nothing to apply (not set).
+			// No billing profile: calculate tax with an empty profile.
 		default:
-			// A read error used to leave an empty profile, and tax was then
-			// computed without the customer's exemption, reverse-charge
-			// status, address and tax ID — and committed that way.
+			// Any other read error fails the tax. An empty profile would
+			// compute and commit tax without the customer's exemption,
+			// reverse-charge status, address and tax ID.
 			return TaxApplication{}, fmt.Errorf("get billing profile for tax: %w", err)
 		}
 	}
 
-	// Domestic reverse charge is a contradiction: reverse charge applies only to
-	// CROSS-BORDER B2B. A buyer in the seller's own registration country is taxed
-	// normally. We do NOT block — the operator's explicit override is honored
-	// (same trust model as exempt, and the only mechanism for manual/none
-	// providers) — but we log it, because the override silently zero-rates a sale
-	// that should be taxed. For a standard customer the cross-border decision is
-	// deferred to the tax engine (Stripe auto-applies reverse charge from the
-	// tax ID + jurisdictions); ADR-052. Non-blocking; no-op when either country
-	// is unknown, and CompanyCountry is a single-registration proxy.
+	// Log a warning, without blocking, when a reverse_charge customer is in
+	// the seller's own registration country. Reverse charge applies only to
+	// cross-border B2B; a buyer in the seller's country is taxed normally.
+	//   - Not blocked: the operator's explicit status is honored, like an
+	//     exempt status. On the manual and none providers it is the only way
+	//     to reverse-charge.
+	//   - Logged: the status zero-rates a sale that should be taxed.
+	// For a standard customer the tax engine makes the cross-border decision
+	// (Stripe applies reverse charge from the tax ID and the jurisdictions;
+	// ADR-052). No-op when either country is unknown. CompanyCountry stands in
+	// for a single registration country, so this is a best-effort check.
 	if domesticReverseCharge(profile.TaxStatus, profile.Country, ts.CompanyCountry) {
 		slog.WarnContext(ctx, "tax: domestic reverse charge — buyer is in the seller's registration country, so reverse charge does not apply; invoice zero-rated on the operator's explicit override. Verify this customer's tax status (reverse charge is cross-border B2B only).",
 			"tenant_id", tenantID, "customer_id", customerID,
@@ -1283,23 +1338,27 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		onFailure = tax.OnFailureBlock
 	}
 
-	// Providers must never see a negative line (Stripe Tax 400s it; manual
-	// clamps it and corrupts the per-line split). The retry family reaches
-	// here with STORED lines, which for an ADR-048 split proration invoice
-	// include the negative credit line — collapse restores the same net-line
-	// shape the create path sent (#556). No-op when no line is negative.
+	// Fold each negative line into a positive line before the provider call:
+	// Stripe Tax answers a negative line with a 400, and the manual provider
+	// clamps it to zero, which corrupts the per-line split. The tax retry
+	// paths pass the stored lines, and a split proration invoice (ADR-048)
+	// made before #1943 and left a draft with tax pending stores a negative
+	// credit line. Folding sends the same net lines the
+	// invoice's create path sent; lineGroups maps the results back. No-op
+	// when no line is negative.
 	reqLines, lineGroups, err := collapseTaxRequestLines(lineItems, ts.DefaultProductTaxCode)
 	if err != nil {
 		return TaxApplication{}, err
 	}
 
-	// An invoice that only sells prepaid credit has nothing to tax (the
-	// purchase is an advance payment; ADR-078 amendment 2026-10-19). Every
-	// other line reaches the request, so an empty request over a non-empty
-	// invoice means every line is a commit line. The provider is not asked:
-	// there is nothing to calculate, so a provider outage cannot hold the
-	// invoice as pending, and a customer's exemption or reverse-charge status
-	// is not printed on a sale that is untaxed for another reason.
+	// Stamp the commit lines untaxed and return, without asking the provider,
+	// when the request is empty but the invoice is not. Every line but a
+	// commit line reaches the request, so then every line is a commit line:
+	// it sells prepaid credit, an advance payment with nothing to tax
+	// (ADR-078 amendment 2026-10-19). Not asking the provider means:
+	//   - a provider outage cannot leave the invoice's tax pending;
+	//   - the customer's exemption or reverse-charge status is not printed
+	//     on a sale that is untaxed for another reason.
 	if len(reqLines) == 0 && len(lineItems) > 0 {
 		for i := range lineItems {
 			if lineItems[i].IsCommitLine() {
@@ -1331,11 +1390,14 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 
 	res, err := provider.Calculate(ctx, req)
 	if err != nil {
-		// Under OnFailureBlock policy the provider surfaces the error so we
-		// can defer the invoice rather than silently charging the wrong tax.
-		// The invoice is persisted with tax_status=pending + zero tax lines;
-		// a background retry worker will re-run calculation and lift the
-		// block when Stripe returns. Finalize is guarded downstream.
+		// Defer the invoice's tax when the provider fails: zero the tax on
+		// every line but the commit lines (stamped untaxed) and mark the tax
+		// pending. Under tax.OnFailureBlock, the only on-failure policy, the
+		// provider returns an error rather than a guessed tax, so no invoice
+		// is charged a wrong tax. A pending invoice stays a draft and cannot
+		// be finalized while its tax is pending. The tax retry calculates
+		// again: it finalizes an engine-made draft in the same transaction;
+		// an operator's draft stays a draft for the operator to finalize.
 		slog.Warn("tax: provider calculation failed, deferring invoice",
 			"error", err, "tenant_id", tenantID, "provider", provider.Name())
 		for i := range lineItems {
@@ -1356,9 +1418,9 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		// for diagnostic depth.
 		app.TaxErrorCode = string(tax.Classify(err))
 		app.TaxPendingReason = errs.Clip(tax.CleanMessage(err.Error()), 500)
-		// tax_deferred_at is the action's bound instant. The clock-nil
-		// branch covers narrow unit tests that construct an Engine
-		// without wiring a Clock; production always wires Real().
+		// Stamp tax_deferred_at with the instant bound on ctx (the request's,
+		// or the billing run's row's). The nil-clock branch serves unit tests
+		// that build an Engine without a Clock; production always wires one.
 		var deferredAt time.Time
 		if e.clock != nil {
 			deferredAt = e.clock.Now(ctx)
@@ -1438,9 +1500,11 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	// subtotal/discount to net units so the invoice invariant holds.
 	if inclusive && netSubtotalSum != subtotal {
 		app.SubtotalCents = netSubtotalSum
-		// Gross paid == subtotal, which after tax carve-out is
-		// netSubtotalSum - netDiscount + tax. Solve for netDiscount: 0 when
-		// the provider's line taxes add up to its total, as manual's do.
+		// Set the discount to netSubtotalSum + tax - subtotal, so the total
+		// (netSubtotalSum - discount + tax) equals the gross subtotal the
+		// customer pays. It is 0 when the provider's line taxes add up to its
+		// total, as the manual provider's do. A negative result is clamped
+		// to 0, and the total is then below the gross.
 		netWithTax, err := addCents(netSubtotalSum, res.TotalTaxCents)
 		if err != nil {
 			return TaxApplication{}, fmt.Errorf("invoice net with tax: %w", err)
@@ -1461,11 +1525,11 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 
 	if e.taxCalcStore != nil {
 		if _, err := e.taxCalcStore.Record(ctx, tenantID, "", req, res); err != nil {
-			// Required when there is a provider calculation to commit: the
-			// finalize expiry guard reads this row's age, and without it the
-			// guard finds "no row" forever and an aged calculation finalizes
-			// uncommittable. Manual/none results carry no calculation id and
-			// nothing reads their row, so for them it stays audit-only.
+			// Fail when the result has a calculation id to commit. The expiry
+			// check (CheckTaxCalculationUsable) reads this row; with no row it
+			// passes, and a calculation too old to commit could be finalized.
+			// Manual and none results have no calculation id and nothing reads
+			// their row, so a failed write there is only logged.
 			if res.CalculationID != "" {
 				return TaxApplication{}, fmt.Errorf("persist tax calculation %s: %w", res.CalculationID, err)
 			}
@@ -1477,17 +1541,20 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	return app, nil
 }
 
-// errStillDue marks a subscription that was billed without error in this run
-// and came back due on a later page. billSubscription returns cleanly while the
-// sub is still due only when a concurrent change raced it: another closer won
-// its period twice in a row (errPeriodMoved), or a cancel was rescheduled
-// while it fired. The drain does not bill a sub twice in one run,
-// so it reports the sub.
+// errStillDue is the failure drainDue reports for a subscription it billed
+// without error in this run that came back due on a later page.
+// billSubscription returns cleanly while the sub is still due only when a
+// concurrent change raced it:
+//   - another writer (a period close or a cancel) committed its period first,
+//     twice in a row (errPeriodMoved);
+//   - a cancel was rescheduled while it fired.
 //
-// It is saved as a counted failure (ADR-119), so the retry comes after the
-// first wait, not on the next run. A real race costs that one 15 minute wait,
-// which the next clean bill voids. A sub that makes no progress on every
-// attempt parks, where it used to loop with only this log line.
+// The drain does not bill a sub twice in one run, so it reports the sub. It is
+// saved as a failure that counts toward the sub's attempts (ADR-119), so the
+// retry comes after the first wait in billRetryWaits, not on the next run. A
+// real race costs that one 15 minute wait, and the next clean bill voids the
+// record. A sub that makes no progress on any attempt is parked: no run
+// attempts it again until an operator retries it or its due work changes.
 var errStillDue = refuse(refusalNoProgress, errors.New("still due after a clean billing attempt: the subscription changed concurrently or made no progress"))
 
 // dueFetch returns up to limit due subscriptions, oldest first, leaving out
@@ -1495,36 +1562,37 @@ var errStillDue = refuse(refusalNoProgress, errors.New("still due after a clean 
 type dueFetch func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error)
 
 // drainDue bills page after page of due subscriptions until a page comes back
-// empty. Both billing runs use it: the scheduler tick and the operator's
-// POST /v1/billing/run.
+// empty. Both billing runs use it: the scheduler tick (RunCycle) and the
+// operator's POST /v1/billing/run (RunCycleForTenant).
 //
-// Each sub is attempted at most once per call. A sub that is still due after
-// its attempt (it failed, or errStillDue) goes into exclude, and the next page
-// skips it. Without that, a persistently failing sub stays first in the
-// oldest-first order and comes back on every page. A page made only of such
-// subs used to end the run while healthy subs waited behind them.
+// Each sub is attempted at most once per call. A sub still due after its
+// attempt (it failed, or errStillDue) goes into exclude, and later pages skip
+// it. Otherwise a sub that keeps failing stays first in the oldest-first
+// order and comes back on every page, and the subs behind it wait.
 //
-// A failed attempt is also saved on the subscription (attemptSub,
-// ADR-119), and the due scans then skip it until its next attempt is due,
-// or for good once it is parked. The exclude list stays: it covers the
-// failures that are not saved (an interrupted run, a transient database
-// error, a failed save).
+// A failed attempt is also saved on the subscription (attemptSub, ADR-119).
+// fetch's due query (GetDueBilling, GetDueBillingForTenant) then skips it
+// until its next attempt is due, or, once it is parked (out of attempts),
+// until an operator retries it or its due work changes. The exclude list
+// still covers the failures that are not saved: an interrupted run, a
+// transient database error, a failed save.
 //
-// Termination: every sub on a non-empty page is either attempted for the first
-// time or added to exclude, so each page shrinks what the next page can return.
+// The loop ends because every sub on a page is either attempted for the
+// first time or put in exclude. A new branch must do one of the two, or the
+// next page returns the same sub forever.
 //
-// onPage, if set, runs after every page. The scheduler stamps its liveness
-// there, because one tick can now run for hours.
+// onPage, if set, runs after every page. The scheduler records there that it
+// is alive, because one tick can run for hours.
 //
-// The run honours the engine's invoice grace (ADR-120). It goes to
-// billSubscription, whose checks must use the same instant as fetch's scan.
+// The run uses the engine's invoice grace (INVOICE_GRACE_PERIOD, ADR-120)
+// and passes it to billSubscription, whose checks must use the same grace as
+// fetch's query.
 //
 // A sub whose attempt panics is handled like one that failed: attemptSub has
 // saved the failure, and the sub goes into exclude and failures. The drain
-// bills the rest, and the first panic is raised again when it returns, so the
+// bills the rest and raises the first panic again when it returns, so the
 // caller still sees it (the scheduler's tick ends as panicked; the operator's
-// run answers 500). Without
-// this, one panicking sub stopped every sub after it in the run.
+// run answers 500). One panicking sub never stops the subs after it.
 func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, onPage func(), logArgs ...any) (int, []SubBillError) {
 	if batchSize <= 0 {
 		batchSize = 50
@@ -1551,21 +1619,25 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 			return generated, failures
 		}
 		for _, sub := range due {
-			// Shutdown or a lost lease mid-page: stop here. Billing the rest
-			// would only fail each sub with the same ctx error.
+			// Stop here when ctx ends mid-page (shutdown, a lost leader lease,
+			// or, for the operator's run, the end of the request). Billing the
+			// rest would only fail each sub with the same ctx error.
 			if err := ctx.Err(); err != nil {
 				failures = append(failures, SubBillError{Err: fmt.Errorf("billing run ctx done: %w", err)})
 				panics.Repanic()
 				return generated, failures
 			}
-			// The row's one instant (see the clock package's doc): the run
-			// starts with none, so each row reads the server's clock once,
-			// every stamp of the row shares it and the next row reads its own.
+			// Bind this row's one instant on rowCtx (see the clock package's
+			// doc). The run's ctx carries none, so each row reads the server's
+			// clock once, and every write of the row that reads ctx's instant
+			// uses it. The period close itself is dated at next_billing_at
+			// (billOnePeriod), and a charge's result when it arrives
+			// (clock.AtArrival).
 			rowCtx := clock.EnsureEffectiveNow(ctx, e.clock)
 			if attempted[sub.ID] {
 				exclude = append(exclude, sub.ID)
-				// The page's row is the freshest read of a sub that was
-				// attempted cleanly and is still due.
+				// Report the sub as still due, saved against this page's row:
+				// the latest read of a sub attempted cleanly in this run.
 				e.reportBillFailure(rowCtx, sub, 0, errStillDue, logArgs...)
 				failures = append(failures, SubBillError{SubscriptionID: sub.ID, Err: errStillDue})
 				continue
@@ -1580,9 +1652,10 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 			}()
 			generated += n
 			if errors.Is(err, errBillingGated) {
-				// Not attempted, so not a failure and never "still due" in
-				// this run. If its record is cleared while this run is still
-				// draining, the next run attempts it.
+				// Leave the sub out of the rest of the run, without a failure:
+				// its saved billing failure is still waiting or parked (out of
+				// attempts), so nothing was attempted. If that record is cleared while this
+				// run is still draining, the next run attempts it.
 				exclude = append(exclude, sub.ID)
 				continue
 			}
@@ -1610,9 +1683,9 @@ func subBillErrors(failures []SubBillError) []error {
 }
 
 // SubBillError pairs a subscription that failed to bill with its cause. The
-// cause is logged server-side in full; only the (caller-owned) subscription id
-// plus a generic class are surfaced to the API caller — raw pq constraint names
-// and Stripe error text must never enter the response body.
+// cause is logged in full on the server. The API caller gets only its own
+// subscription id in a fixed message (RunErrSubscription): raw pq constraint
+// names and Stripe error text must never reach the response body.
 type SubBillError struct {
 	SubscriptionID string
 	Err            error
@@ -1626,21 +1699,21 @@ func (e SubBillError) Error() string {
 }
 func (e SubBillError) Unwrap() error { return e.Err }
 
-// RunCycleForTenant is the operator-triggered (POST /v1/billing/run) billing
-// pass, scoped to ONE tenant. Unlike the unscoped RunCycle (scheduler-only,
-// scheduler.go), it bills only the caller's own due subscriptions via
-// GetDueBillingForTenant (RLS-fenced) — the manual trigger can never sweep or
-// observe another tenant.
+// RunCycleForTenant is the operator's billing run (POST /v1/billing/run): it
+// bills the due subscriptions of one tenant. GetDueBillingForTenant reads
+// them in a transaction scoped to that tenant by row-level security, so the
+// run can never bill or see another tenant. RunCycle, which covers every
+// tenant, is for the scheduler's tick only: its due query (GetDueBilling)
+// needs the billing leader's lease.
 //
-// It follows the same rule as the scheduler's run for a failing sub (ADR-119):
-// a sub that is waiting for its next attempt or is parked is skipped, and a
-// failed attempt is saved and counted. So a scripted run cannot burn a sub's
-// attempts, and it is not the way to retry one sub: that is
-// POST /v1/subscriptions/{id}/retry-billing.
+// A failing sub is handled as in the scheduler's run (ADR-119): a sub waiting
+// for its next attempt, or parked (out of attempts), is skipped, and a failed
+// attempt is saved and counted. So a scripted run cannot use up a sub's
+// attempts. To retry one sub, use POST /v1/subscriptions/{id}/retry-billing.
 //
-// It also waits for the invoice grace like the scheduler's run (ADR-120). It
-// is a due scan; if it did not wait, one call would close every period
-// inside its grace and the usage still arriving would miss its invoice.
+// It also waits for the invoice grace, as the scheduler's run does
+// (ADR-120). Without the wait, one call would close every period still
+// inside its grace, and the usage still arriving would miss its invoice.
 func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSize int) (int, []SubBillError) {
 	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.RunCycleForTenant",
 		trace.WithAttributes(
@@ -1663,19 +1736,19 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 	return generated, failures
 }
 
-// RunCycle is the scheduler's billing run: it bills every sub that
-// is due, across all tenants in ctx's livemode, before returning. Before P27 it
-// billed one page of batchSize subs per tick, which at 50 subs per hourly tick
-// meant 20,000 subs due on the 1st took about 17 days to invoice.
+// RunCycle is the scheduler's billing run: it bills every sub that is due,
+// across all tenants in ctx's livemode, before returning. It drains page
+// after page of batchSize subs in one tick; one page per tick would leave a
+// busy billing day's subs waiting days for their invoices.
 //
 // "Due" leaves out a sub whose billing is failing and is either waiting for
-// its next attempt or parked (ADR-119). Those are counted by
+// its next attempt or parked (out of attempts; ADR-119). Those are counted by
 // hardcount_billing_failing_subscriptions, not attempted here.
 //
 // "Due" also waits for the invoice grace (ADR-120): a period is closed once
 // INVOICE_GRACE_PERIOD has passed after its end, so usage that arrives in
-// that time is on its invoice. The billing-failure wait above keeps the real
-// now.
+// that time is on its invoice. A failing sub's next attempt is still
+// compared with now, not with now less the grace.
 //
 // onPage runs after each page; the scheduler passes its liveness stamp.
 // Returns the invoices generated and the per-sub errors.
@@ -1685,8 +1758,9 @@ func (e *Engine) RunCycle(ctx context.Context, batchSize int, onPage func()) (in
 	)
 	defer span.End()
 
-	// Same one-instant anchor as RunCycleForTenant: a sub due a few minutes
-	// into a long drain waits for the next tick instead of extending this one.
+	// Read now once for the whole run, as RunCycleForTenant does, and give it
+	// to every due query: a sub that falls due a few minutes into a long
+	// drain waits for the next tick instead of extending this one.
 	now := e.clock.Now(ctx)
 	dueBy := now.Add(-e.invoiceGrace)
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
@@ -1713,27 +1787,25 @@ func (e *Engine) RunCycle(ctx context.Context, batchSize int, onPage func()) (in
 // monthly billing, 27 years of daily.
 const maxPeriodsPerSubPerCall = 10000
 
-// billSubscription catches a subscription up to the instant its caller
-// bound by looping billOnePeriod until next_billing_at is after it. A sub
-// typically needs exactly one iteration (the cycle accumulates one period
-// of debt before each scheduler tick); after downtime it bills every
-// missed period in one call.
+// billSubscription bills sub's ended periods, one billOnePeriod call per
+// period, until next_billing_at is no longer due. A sub usually needs one
+// call; after downtime it bills every missed period here.
 //
-// Returns the number of invoices generated (skipped periods
-// don't count) and any fatal error encountered. Partial progress
-// is preserved on error: invoices generated before the error stay
-// committed (each iteration is its own DB tx via billOnePeriod).
+// next_billing_at is due once grace has passed after it, at the instant
+// bound on ctx (a run's row, a request, or dunning's escalation). grace is
+// the run's invoice grace (ADR-120; 0 for the operator's one-subscription
+// close). So after downtime the older periods bill at once, and the newest
+// waits for its grace. The due queries (GetDueBilling, GetDueBillingForTenant)
+// use the same rule.
 //
-// progress, when non-nil, is kept current as the loop runs: the row of each
-// loop-top read and the invoices generated so far. The caller (attemptSub)
+// Returns the number of invoices generated (skipped periods don't count)
+// and any fatal error. Invoices generated before an error stay committed:
+// each billOnePeriod call commits its own transaction.
+//
+// progress, when non-nil, is kept current as the loop runs: the row each
+// iteration read and the invoices generated so far. The caller (attemptSub)
 // then knows which row a failing step planned from, and how much was already
 // billed, even when this returns an error or panics.
-//
-// grace is the invoice grace of the run (ADR-120; 0 for the operator's
-// one-subscription close). A due instant (next_billing_at) counts only once
-// grace has passed after it, so a catch-up after downtime bills the older
-// periods at once and the newest after its grace. The due scans admit with
-// the same rule.
 //
 // ADR-028.
 func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, grace time.Duration, progress *billProgress) (int, error) {
@@ -1746,10 +1818,10 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 			return count, fmt.Errorf("billing loop ctx done: %w", err)
 		}
 
-		// Refresh sub state. Required because billOnePeriod commits each
-		// period close in its own tx, and we want the next iteration to
-		// observe the post-advance fields — and, after errPeriodMoved, the
-		// period another closer committed.
+		// Read sub again each iteration. billOnePeriod commits each period
+		// close in its own transaction, so the next iteration plans from the
+		// period it advanced to, or, after errPeriodMoved, from the period the
+		// other writer (a period close or a cancel) committed.
 		fresh, err := e.subs.Get(ctx, sub.TenantID, sub.ID)
 		if err != nil {
 			return count, fmt.Errorf("refresh subscription %s: %w", sub.ID, err)
@@ -1759,37 +1831,36 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 			progress.seen = fresh
 		}
 
-		// Billing-failure gate, re-checked at attempt time (ADR-119). The due
-		// scans already skip a waiting or parked sub, but this row may come
-		// from a page fetched before another run recorded a failure. Without
-		// the re-check that stale page would attempt past the wait. The
-		// sentinel tells the caller no attempt was made; count is kept because
-		// an earlier iteration of a catch-up may already have invoiced.
+		// Decline the attempt (errBillingGated) when the row's saved billing
+		// failure is waiting for its next attempt or parked, with no attempts
+		// left (ADR-119). The due queries already skip such a sub, but its page
+		// may have been fetched before another run saved the failure; without
+		// this check that stale page would attempt it before the wait ends.
+		// count is returned: an earlier iteration may already have invoiced.
 		if bf := sub.BillingFailure; bf != nil && (bf.NextAttemptAt == nil || bf.NextAttemptAt.After(e.clock.Now(ctx))) {
 			return count, errBillingGated
 		}
 
-		// Caught-up check, at the instant the caller bound (a run's row, a
-		// request, or dunning's escalation). sub.NextBillingAt strictly
-		// after it, less the run's invoice grace (ADR-120), means there's
-		// nothing more to bill in this call. It decides only whether a due
-		// instant has come; the close itself still runs at the due instant
-		// (billOnePeriod anchors on next_billing_at).
+		// Return when sub is caught up: next_billing_at is unset, or later
+		// than the instant bound on ctx less the run's invoice grace
+		// (ADR-120). This decides only whether the period is due; the period
+		// close itself is dated at next_billing_at (billOnePeriod).
 		dueBy := e.clock.Now(ctx).Add(-grace)
 		if sub.NextBillingAt == nil || sub.NextBillingAt.After(dueBy) {
 			return count, nil
 		}
 
-		// Snapshot for the no-progress detector below.
+		// Keep next_billing_at to check below that the period advanced.
 		prevNextBilling := sub.NextBillingAt
 
 		invoiced, err := e.billOnePeriod(ctx, sub)
 		if errors.Is(err, errPeriodMoved) {
-			// ADR-115: another closer committed between this close's read and
-			// its write; nothing was written. Re-read once and re-plan — the
-			// loop top's Get observes the new period (typically caught up).
-			// A second miss leaves the sub to the next fetch: a sub two writers
-			// keep fighting over is not this call's to win by spinning.
+			// Another writer (a period close or a cancel) committed between
+			// this period close's read and its write, and nothing was written
+			// (ADR-115). Plan once more from the row read at the loop top,
+			// which is usually caught up. A second miss returns and leaves the
+			// sub to the next fetch, so this call never spins against another
+			// writer.
 			if movedRetry {
 				return count, nil
 			}
@@ -1824,17 +1895,17 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 	return count, fmt.Errorf("subscription %s: per-sub safety cap %d hit — billOnePeriod did not converge", sub.ID, maxPeriodsPerSubPerCall)
 }
 
-// usageLineDescription labels a multi-dim usage line by its dimension match
-// so an invoice with N rule buckets on one meter (e.g. tokens → input /
-// cache_read / output) reads as distinct lines rather than N identical
-// "Tokens (tokens)" rows. Falls back to the meter unit when the matched rule
-// carries no dimension_match (or the bucket was the unclaimed fallback).
+// usageLineDescription labels a usage line "meter name (labels)", from the
+// dimension_match of the price that rated it. So a meter with several prices
+// (tokens priced per input, cache_read and output) shows distinct lines, not
+// several identical "Tokens (tokens)" rows. A price with no dimension_match
+// (the meter's catch-all price) gives "meter name (unit)".
 func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 	if len(price.DimensionMatch) == 0 {
 		return fmt.Sprintf("%s (%s)", meter.Name, meter.Unit)
 	}
-	// Prefer a compact "model · token_type" form for the AI shape; otherwise
-	// join whatever labels the price matches on, in a stable order.
+	// Join the price's label values with " · ", in sorted key order so the
+	// description is stable (for example "gpt-4 · input").
 	keys := make([]string, 0, len(price.DimensionMatch))
 	for k := range price.DimensionMatch {
 		keys = append(keys, k)
@@ -1849,8 +1920,8 @@ func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 
 // applyDueScheduledPlanChange applies the plan change due at or before this
 // cycle's close, before the caller reads plans, so the new cycle bills on
-// the new plan. It returns sub with the plan fields read on the apply's
-// transaction, or sub unchanged when nothing was due.
+// the new plan. It returns sub with the plan fields read on
+// ApplyDuePlanChange's transaction, or sub unchanged when nothing was due.
 func (e *Engine) applyDueScheduledPlanChange(ctx context.Context, sub domain.Subscription, now time.Time) (domain.Subscription, error) {
 	// Gate is CurrentBillingPeriodEnd, not now. Stripe-Billing parity: a
 	// change scheduled for "next cycle" must not apply retroactively to a
@@ -1871,7 +1942,7 @@ func (e *Engine) applyDueScheduledPlanChange(ctx context.Context, sub domain.Sub
 
 	// ApplyDuePlanChange selects with the same rule in SQL
 	// (pending_plan_effective_at <= gate), so in-memory and DB views agree.
-	// The store queues subscription.pending_change.applied in the apply's
+	// The store queues subscription.pending_change.applied in the same
 	// transaction, stamped with this close's instant.
 	applied, err := e.subs.ApplyDuePlanChange(ctx, sub.TenantID, sub.ID, gate, now)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -1880,10 +1951,10 @@ func (e *Engine) applyDueScheduledPlanChange(ctx context.Context, sub domain.Sub
 	if err != nil {
 		return sub, fmt.Errorf("apply the scheduled plan change: %w", err)
 	}
-	// Bill the plan the apply's transaction read after its write, under the
-	// row lock: a change canceled after sub was read is not applied. Take
-	// only the plan fields: the period this close proves (its snapshot)
-	// stays the one sub was read with.
+	// Copy onto sub only the plan fields, as ApplyDuePlanChange read them
+	// under the row lock after its write, so a change canceled after sub was
+	// read is not billed. The period fields stay as sub was read: they are
+	// the PeriodSnapshot this period close's write must match.
 	sub.PlanID = applied.Subscription.PlanID
 	sub.PendingPlanID = applied.Subscription.PendingPlanID
 	sub.PendingPlanEffectiveAt = applied.Subscription.PendingPlanEffectiveAt
@@ -1962,10 +2033,11 @@ func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscripti
 	if err != nil {
 		return nil, "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-	// Invoice currency, in order: the customer's billing profile, the plan's,
-	// the tenant settings (plans always carry a currency, so never reached),
-	// then "USD". The currency pin (ADR-100) refuses a divergent profile and
-	// a cross-currency plan change at every write, so here all sources agree.
+	// Resolve the invoice currency (invoiceCurrency): the customer's billing
+	// profile, else the plan's, else the tenant settings (never reached:
+	// a plan always has a currency), else "USD". Every write that could make
+	// them differ (a profile in another currency, a plan change to another
+	// currency) is refused (ADR-100), so here all sources agree.
 	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
 	if err != nil {
 		return nil, "", err
@@ -1973,33 +2045,34 @@ func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscripti
 	return map[string]domain.Plan{plan.ID: plan}, invoiceCurrency, nil
 }
 
-// nominalRate returns the actually-billed CONFIGURED per-unit rate (decimal
-// cents) for a per_unit usage line, so the invoice shows the clean rate-card
-// figure ($0.000003) instead of the effective amount÷quantity rate, which the
-// line's cent-rounding turns into a repeating, slightly-inflated decimal
-// ($0.00000333333333) (ADR-054 re-examination). price is the OVERRIDE-APPLIED
-// price (PriceSource.Price applies any CustomerPriceOverride on top), so this
-// captures the negotiated rate, not list price — reading the price back would
-// yield list price because the override keeps the price id. Returns nil for
-// graduated/package modes: no single nominal rate exists, so those correctly
-// fall back to EffectiveUnitAmountDecimalFor (the honest blend).
+// nominalRate returns the per-unit rate configured on a per_unit price, in
+// decimal cents, for its usage line. The invoice then shows the rate-card
+// figure (0.0003 cents, printed $0.000003). The effective rate, amount ÷
+// quantity, would show a slightly higher repeating decimal
+// ($0.00000333333333) once the line's amount is rounded to cents (ADR-054).
+//
+// price is the override-applied price (PriceSource.Price applies any
+// CustomerPriceOverride), so this is the negotiated rate. Reading the price
+// again by its id would give the list price: an override keeps the price id.
+//
+// Returns nil for graduated and package prices, which have no single rate;
+// their lines show the effective rate (EffectiveUnitAmountDecimalFor).
 func nominalRate(price domain.PlanPrice) *decimal.Decimal {
-	// Single source: the usage Activity panel and the public cost dashboard
-	// stamp the same nominal via domain.DisplayUnitAmountDecimalFor, so the
-	// unit price can't drift between the invoice and those surfaces.
+	// One source for the rate: the dashboard's usage panel and the public
+	// cost dashboard read the same function through
+	// domain.DisplayUnitAmountDecimalFor, so their unit price matches the
+	// invoice's.
 	return domain.NominalUnitAmountDecimal(price.PriceShape)
 }
 
-// buildLineItems computes the invoice line items and subtotal for one
-// billing period: base-fee stretches (from the billing intervals) plus
-// per-meter usage charges (priced by the one rater, rate.go), honoring
-// scheduled-cancel terminal-cycle skips. Extracted whole from
-// billOnePeriod (behavior-preserving) to separate the pricing
-// computation from the billing-cycle orchestration; it remains large
-// and is the next candidate for further decomposition. Usage left
-// unpriced is added to unpriced, which the caller records once the close
-// commits. Usage below zero bills 0 and is added to belowZero, which the
-// caller writes on the closer tx (net_negative.go).
+// buildLineItems returns the invoice line items and subtotal for one billing
+// period: the base-fee lines (closeBaseFeeLines) and the usage lines (priced
+// by rateUsageWindows, rate.go). When a scheduled cancel fires at periodEnd,
+// the next period's in-advance base fee is left out.
+//
+// Usage left unpriced is added to unpriced, which the caller records once the
+// period close commits. Usage below zero bills 0 and is added to belowZero,
+// which the caller writes on the period close's transaction (net_negative.go).
 func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, now, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
@@ -2017,7 +2090,8 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// through.)
 	terminalCycleClose := shouldFireScheduledCancel(sub, periodEnd, now)
 
-	// ADR-101: the period's plan stretches come from billing_intervals. A
+	// ADR-101: the period's plan stretches (the times in the period the
+	// subscription was on one plan) come from billing_intervals. A
 	// period an earlier release changed in the middle bills one base line
 	// per stretch at that stretch's plan, prorated by its days; any other
 	// period bills one full-period line.
@@ -2030,10 +2104,11 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return nil, 0, err
 	}
-	// Every meter the invoice bills: the meters each plan of the period
-	// prices at its pin of the period (pinsOf), sub's plan and the ones only
-	// a stretch carries. A meter of a plan changed away from bills its
-	// stretch's window at that plan's prices.
+	// Read every meter the invoice bills: for each plan of the period (sub's
+	// plan, and any plan it left during the period), the meters it prices at
+	// its pin, the instant a plan's prices are read at for the period
+	// (pinsOf). A meter of a plan the subscription left during the period
+	// bills only over the time it was on that plan, at that plan's prices.
 	src := e.prices()
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
@@ -2045,9 +2120,12 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 		return nil, 0, err
 	}
 
-	// Base-fee lines: segment-aware for in_arrears, one upcoming-period
-	// line for in_advance. closeBaseFeeLines is shared with the operator
-	// preview (previewCycle) so the estimate and the invoice cannot drift.
+	// Append the base-fee lines and add them to the subtotal: one line per
+	// stretch (time on one plan) of a plan billed in arrears, and one line
+	// for the upcoming period when sub's plan bills in advance. The operator
+	// preview
+	// (previewCycle) calls closeBaseFeeLines too, so the estimate and the
+	// invoice cannot differ.
 	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose)
 	if err != nil {
 		return nil, 0, err
@@ -2059,17 +2137,15 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 		}
 	}
 
-	// Segment-aware usage billing (Orb shape): each meter is billed
-	// once per disjoint [start, end) range during which it was
-	// active on the sub. For subs with no mid-period changes, every
-	// meter has exactly one full-period interval — output collapses
-	// to the pre-segment-aware single-line behavior. For subs where
-	// a mid-period plan change adds/removes meters, each meter
-	// bills only for the time it was actually on the sub.
-
-	// The windows each meter is billed over, from the period's stretches
-	// (meterUsageIntervals; shared with every other closer and the live
-	// credit read so they cannot drift).
+	// Build the windows each meter is billed over (a window: the span of a
+	// period a plan bills a meter over): one per stretch (time on one plan)
+	// whose plan prices the meter, so a meter bills only while a plan pricing
+	// it was on the subscription. A window starts at its stretch's start, or
+	// at the latest instant strictly inside the window at which another
+	// subscription of the customer stopped billing the meter
+	// (usageFloors.start). Every other reader that bills or rates a period's usage (the cancel,
+	// the previews, the live credit balance) builds its windows with
+	// meterUsageIntervals too, so they cannot differ.
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return nil, 0, err
@@ -2078,7 +2154,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 
 	// Usage is read once per window (one read covers every meter for a
 	// window; a meter with several prices reads its buckets per window) and
-	// priced by the one rater (rate.go).
+	// priced by rateUsageWindows (rate.go).
 	reads := newWindowUsage(e, sub, meters)
 	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{}, meterIntervals, pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
 	if err != nil {
@@ -2124,25 +2200,22 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, refuse(refusalNoPeriod, fmt.Errorf("subscription has no billing period set"))
 	}
 
-	// "now" is this cycle's own close instant, sub.NextBillingAt. The one
-	// caller, billSubscription, returns before calling this when it is nil,
-	// so a nil here is a fault.
+	// Date this period close at now = sub.NextBillingAt, the period's
+	// boundary, however late it runs. The one caller, billSubscription,
+	// returns before calling this when it is nil, so a nil here is a fault.
 	//
-	// Anchoring on the cycle boundary keeps every per-cycle decision in
-	// the time domain the cycle belongs to, however late the close runs:
-	//   - IssuedAt / CreatedAt / DueAt stamped at the cycle close, so a
-	//     close that bills several ended periods gives each invoice its
-	//     own period-correct timestamp.
-	//   - Cancel-at-period-end / scheduled-change applications stamp
-	//     their `canceled_at` / `applied_at` at the cycle boundary.
-	//   - Tax calculation date matches the cycle, so the tax rate
-	//     applicable at the cycle close is used.
-	//   - MarkPaid for zero-amount auto-paid invoices stamps PaidAt at
-	//     the cycle close, aligning with IssuedAt.
+	// Dated at the boundary:
+	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
+	//     periods gives each invoice its own period's dates;
+	//   - canceled_at of a scheduled cancel, applied_at of a scheduled plan
+	//     change;
+	//   - the credits applied, and PaidAt of an invoice that owes nothing
+	//     after them (CollectInvoice is passed now).
+	// The tax request carries no date: the provider prices it when called.
 	//
-	// For a close that runs on time, NextBillingAt is within one scheduler
-	// tick of now, so invoice timestamps land on the period boundary rather
-	// than a few minutes after it.
+	// A scheduled run comes at least the invoice grace after the boundary
+	// (ADR-120), and a catch-up after downtime can come periods later, so the
+	// run's own time would date invoices after their period's end.
 	if sub.NextBillingAt == nil {
 		return false, fmt.Errorf("bill a period of subscription %s: it has no next_billing_at", sub.ID)
 	}
@@ -2158,9 +2231,10 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
 
-	// ADR-115: the snapshot every write below proves. A cancel or sibling
-	// close that commits from here on makes this close's CAS miss and
-	// nothing written.
+	// Take the PeriodSnapshot (period start, next_billing_at, status) that
+	// commitPeriodClose's first statement must still match (ADR-115). If a
+	// cancel or another period close commits after sub was read, that
+	// statement answers ErrPeriodMoved and nothing is written.
 	expected := subscription.SnapshotOf(sub)
 
 	// Gather pricing inputs for this period (plans, currency); buildLineItems
@@ -2170,9 +2244,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, err
 	}
 
-	// The tenant zone is read once per close and used for every boundary,
-	// proration denominator and the invoice's BillingTimezone, so one invoice
-	// can never mix two zones (P24).
+	// Read the tenant's time zone once per period close, for every boundary,
+	// every proration denominator and the invoice's BillingTimezone, so one
+	// invoice never mixes two zones.
 	billingLoc, err := e.tenantLocation(ctx, sub.TenantID)
 	if err != nil {
 		return false, err
@@ -2193,21 +2267,16 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	nextPeriodStart := periodEnd
 	nextPeriodEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[sub.PlanID].BillingInterval, billingLoc, sub.BillingAnchorDay)
 
-	// Skip empty cycle-close invoices — matches BillOnCreate's and
-	// priceFinalOnCancel's existing zero-subtotal guards and
-	// the Stripe / Lago / Chargebee / Orb convention of NOT emitting
-	// a $0 invoice when there's literally nothing to bill. Common
-	// triggers in practice:
-	//
-	//   - in_advance plan + scheduled cancel-at-period-end (PR-9):
-	//     upcoming-period base line is skipped because the customer
-	//     won't use the period; if there's no usage to bill for the
-	//     just-elapsed period either, the result is zero line items.
-	//   - in_arrears plan with a zero base fee and no usage.
-	//
-	// Still advance the cycle (or fire the scheduled cancel) so the period
-	// anchor moves forward — the absence of an invoice doesn't mean the
-	// period didn't pass. No invoice number is consumed.
+	// Close the period without an invoice when it has no lines. A period whose
+	// lines add up to $0 (usage at a $0 price, say) still gets a $0 invoice,
+	// which collection marks paid. The cancel's final invoice instead skips
+	// any subtotal of zero or less. A period has no lines with:
+	//   - a plan billed in advance whose scheduled cancel fires here: the
+	//     upcoming period's base line is left out, and the ended period had
+	//     no usage;
+	//   - a plan billed in arrears with a zero base fee and no usage.
+	// The period still advances (or the scheduled cancel fires), because it
+	// has passed. No invoice number is used.
 	if subtotal == 0 && len(lineItems) == 0 {
 		out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, domain.Invoice{}, nil, belowZero)
 		if errors.Is(err, errPeriodMoved) {
@@ -2230,15 +2299,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, nil
 	}
 
-	// Create invoice — pull settings for payment terms + tax. The invoice
-	// number is allocated INSIDE the closer tx, after the row CAS, as a
-	// strictly monotonic per-tenant sequence (NextInvoiceNumberTx): a lost
-	// race burns no number, and a rolled-back invoice leaves no gap. No
-	// fallback: a collision-prone number is worse than a failed billing
-	// attempt, since the attempt is retried, while a duplicate invoice number corrupts
-	// accounting. `now` is this close's instant (next_billing_at, read at the
-	// top of this function): reuse it so invoice timestamps sit on the same
-	// timeline as the rest of this call.
+	// Require the settings reader, and read the tenant's net payment terms.
+	// The reader also hands out invoice numbers (NextInvoiceNumberTx):
+	// commitPeriodClose takes one inside the period close's transaction,
+	// after the PeriodSnapshot check, from a strictly increasing per-tenant
+	// sequence. So a lost race uses no number, and a rolled-back
+	// invoice leaves no gap. There is no fallback number: a failed attempt is
+	// retried, while a duplicate invoice number corrupts the accounts.
 	if e.settings == nil {
 		return false, fmt.Errorf("billing engine: settings reader is required for invoice numbering")
 	}
@@ -2247,16 +2314,15 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, err
 	}
 
-	// Coupons removed 2026-05-29 (Phase A1). Discount stays at zero;
-	// AI-native discount intent flows through the credit ledger.
+	// Apply tax with a zero discount: there are no coupons, and a discount is
+	// given as credit instead (the credit ledger).
 	var discountCents int64
 	taxApp, err := e.ApplyTaxToLineItems(tax.WithCalculationScope(ctx, "cycle:"+sub.ID+":"+periodStart.Format(time.RFC3339)+":"+periodEnd.Format(time.RFC3339)), sub.TenantID, sub.CustomerID, invoiceCurrency, subtotal, discountCents, lineItems)
 	if err != nil {
-		// A tax failure must abort before invoice create/finalize and
-		// before the cycle advances — otherwise a transient DB blip would
-		// finalize a $0 invoice and burn the period. Returning the error
-		// writes no invoice and does not advance the period; the attempt is
-		// retried (ADR-119: after the saved wait when the failure is counted).
+		// Return a tax error before anything is written: no invoice, and the
+		// period does not advance. Going on would finalize an invoice with $0
+		// tax and close its period for good on a brief database error. The
+		// run saves the failure and retries after a wait (ADR-119).
 		return false, fmt.Errorf("apply tax: %w", err)
 	}
 	// In tax-inclusive mode the engine back-calculates net subtotal/discount
@@ -2282,11 +2348,12 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		invoicePeriodStart, invoicePeriodEnd = nextPeriodStart, nextPeriodEnd
 	}
 
-	// ATOMIC (ADR-115): the period CAS, the invoice number, the invoice + all
-	// line items and the finalize audit row commit in ONE transaction, or
-	// none of them do. The unique index on (tenant_id, subscription_id,
-	// billing_period_start, billing_period_end) stays as the schema-level
-	// idempotency seam behind the CAS.
+	// Build the invoice row. commitPeriodClose writes it in one transaction
+	// with the period's PeriodSnapshot check, its invoice number and its
+	// lines: all commit, or none do (ADR-115). The unique index
+	// idx_invoices_billing_period_dedup (tenant_id, subscription_id,
+	// billing_period_start, billing_period_end) is a backstop behind that
+	// check.
 	invoiceRow := domain.Invoice{
 		CustomerID:      sub.CustomerID,
 		SubscriptionID:  sub.ID,
@@ -2305,8 +2372,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		BillingPeriodEnd:   invoicePeriodEnd,
 		IssuedAt:           &now,
 		DueAt:              &dueAt,
-		// CreatedAt = now, the cycle close, so created_at matches
-		// issued_at on the activity timeline.
+		// CreatedAt = now, the period's boundary, so created_at matches
+		// issued_at on the dashboard's activity timeline.
 		CreatedAt:          now,
 		NetPaymentTermDays: netDays,
 		BillingReason:      domain.BillingReasonSubscriptionCycle,
@@ -2316,33 +2383,34 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, err
 	}
 	if err != nil {
-		// Every unique violation is an error, the period's own key included.
-		// The period's CAS, its invoice and its advance are one transaction, so
-		// a racing closer misses its CAS before it inserts. A close with no
-		// invoice would bill nothing for the period, so the bill fails, the
-		// period stays, and the run saves a counted failure (ADR-119). (See
-		// ADR-115.)
+		// Fail on every unique violation, the period's own key included. The
+		// PeriodSnapshot check, the invoice and the period's advance are one
+		// transaction, so a racing period close fails that check
+		// (errPeriodMoved, above) before it inserts. Skipping the violation
+		// would close the period with no invoice and bill nothing for it. So
+		// the bill fails, the period stays, and the run saves the failure for
+		// a later retry (ADR-119; see ADR-115).
 		return false, fmt.Errorf("create invoice: %w", err)
 	}
 	inv := out.inv
 	// Counted after the commit: a close that lost its CAS or rolled back
 	// counted nothing, and the retry that wins counts once.
 	unpriced.record(live)
-	// The period is closed (or the sub terminated). Every leg from here runs
-	// after the commit. The closer tx above already holds the invoice's
-	// finalize audit row (emitFinalizeAuditTx, ADR-090) and its
-	// invoice.finalized event (the invoice store), so a crash from here on
-	// loses neither.
+	// Run the scheduled cancel's follow-up (afterScheduledCancel) when the
+	// period close canceled the subscription. Everything from here runs
+	// after the commit. For a finalized invoice, the period close's
+	// transaction already wrote its finalize audit row (emitFinalizeAuditTx,
+	// ADR-090) and queued its invoice.finalized event (the invoice store), so
+	// a crash from here on loses neither.
 	if out.canceled != nil {
 		e.afterScheduledCancel(ctx, sub, *out.canceled, now)
 	}
 
-	// Stripe Tax: once the invoice is durably persisted, commit the
-	// tax_calculation into a tax_transaction so Stripe can report the
-	// liability. Failures here don't unwind the invoice — the calculation
-	// row survives as an audit trail and we surface the failure via logs
-	// + metrics for the tenant to reconcile. Manual/none providers have
-	// Commit as a no-op so this path is safe to call unconditionally.
+	// Commit the Stripe Tax calculation into a tax transaction now the
+	// invoice is committed, so Stripe reports the liability. A failed commit
+	// does not unwind the invoice and is logged. The tax_commit reconciler
+	// (invoice.Service.RetryPendingTaxCommit) commits it on a later tick,
+	// until the calculation expires.
 	if inv.TaxProvider != "" && inv.TaxCalculationID != "" {
 		if err := e.CommitTax(ctx, sub.TenantID, inv.ID, inv.TaxCalculationID); err != nil {
 			slog.Warn("tax: commit failed after invoice creation",
@@ -2354,12 +2422,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		}
 	}
 
-	// Collect now: apply credits, settle if nothing is owed, else charge the
-	// card (or email for one). The finalize write already queued the invoice,
-	// so this is a nudge to the one collector; a crash here leaves it for the
-	// next sweep. Anchored at the period instant so the credits live at the
-	// boundary are the ones that apply. A draft (tax pending) is skipped by
-	// CollectInvoice and collected when it finalizes.
+	// Collect the invoice now (processAutoCharge): apply credits, mark it
+	// paid if nothing is owed, else charge the card; with no card, or no
+	// Stripe, email the customer and start dunning. The finalize write
+	// already queued the invoice for the auto-charge sweep
+	// (RetryPendingCharges), so a crash here leaves it to the next sweep. Credits apply at now, the
+	// period's boundary: the credits valid then are the ones used. A draft
+	// (tax pending) is skipped here and collected when it finalizes.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
 
 	slog.Info("invoice generated",
@@ -2383,14 +2452,16 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 	return e.settings.NextInvoiceNumberTx(ctx, tx, tenantID)
 }
 
-// BillOnCreateTx is the in-transaction variant of BillOnCreate: it builds and
-// inserts the day-1 in_advance invoice on the caller's tx but does NOT finalize
-// (audit / tax-commit / auto-charge are external and must run after the tx
-// commits). The caller commits, then calls FinalizeOnCreateInvoice post-commit.
+// BillOnCreateTx builds and inserts the day-1 in_advance invoice on the
+// caller's tx, with its finalize audit row when it is finalized (a draft,
+// tax pending, gets the row when it is finalized). The tax commit and the
+// charge call outside services, so they run after the tx commits: the
+// caller commits, then calls FinalizeOnCreateInvoice.
 // Used by create, so the day-1 invoice commits atomically with the
 // subscription write.
 // Returns ok=false (nil error) for the no-op cases (a plan billed in arrears /
-// zero subtotal). A unique violation is an error: it poisons the caller's tx.
+// zero subtotal). A unique violation is an error: the failed statement aborts
+// the caller's tx.
 //
 // The invoice is issued at sub's started_at: the instant the create ran.
 func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (domain.Invoice, bool, error) {
@@ -2418,21 +2489,21 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 
 	created, err := e.invoices.CreateInvoiceWithLineItemsTx(ctx, tx, sub.TenantID, inv, lineItems)
 	if err != nil {
-		// There is NO clean "idempotent skip" here: a unique-violation
-		// (duplicate period) fires on a statement inside
-		// the CALLER's tx, which poisons it — every later statement and the final
-		// commit then fail. So surface the error (ErrAlreadyExists included) and
-		// let the create roll back with a clear message rather than an opaque
-		// commit failure. A new subscription has no other invoice, so a
-		// period collision is effectively unreachable; this is the
-		// duplicate-retry case, which SHOULD fail loud.
+		// Return every error, a unique violation (ErrAlreadyExists) included;
+		// it cannot be skipped as already done. The failed statement aborted
+		// the caller's transaction, so every later statement and the commit
+		// fail too. Returning it rolls the create back with this message
+		// instead of an unclear commit failure. A new subscription has no
+		// other invoice, so a period collision cannot happen here: an
+		// ErrAlreadyExists is an invoice-number collision
+		// (invoice_number_taken), and it must fail too.
 		return domain.Invoice{}, false, fmt.Errorf("create first invoice (tx): %w", err)
 	}
-	// The finalize audit row rides the coordinator tx (ADR-090 shared fate), as
-	// does the invoice's invoice.finalized (queued by the invoice store): both
-	// commit atomically with the subscription write, or the whole create
-	// rolls back. The post-commit tax commit and auto-charge run later via
-	// FinalizeOnCreateInvoice, which the caller invokes after commit.
+	// Write the finalize audit row on the caller's transaction (ADR-090),
+	// where the invoice store also queued invoice.finalized, so both commit
+	// with the subscription write. Both exist only for a finalized invoice:
+	// a draft (tax pending) gets them on the transaction that finalizes it
+	// (finalizeHook, finalizedTx).
 	if err := e.emitFinalizeAuditTx(ctx, tx, created); err != nil {
 		return domain.Invoice{}, false, fmt.Errorf("finalize audit (create tx): %w", err)
 	}
@@ -2441,9 +2512,11 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 
 // buildOnCreateInvoice computes the day-1 in_advance invoice for sub: reads
 // its plan, builds the prorated base-fee line of a plan billed in advance,
-// and applies tax. It writes nothing to the database and mints no invoice
-// number: the caller persists (BillOnCreate via the store's own tx,
-// BillOnCreateTx on a coordinator tx) and finalizes. Returns ok=false (nil error) for the no-op
+// and applies tax. It writes nothing on the create's transaction and takes no
+// invoice number: its caller, BillOnCreateTx, does both. Its tax step records
+// the calculation in tax_calculations on a connection of its own, and a
+// create that rolls back leaves that row.
+// Returns ok=false (nil error) for the no-op
 // cases: inactive sub, a plan billed in arrears, or zero subtotal. The returned
 // invoice has no InvoiceNumber and carries IssuedAt == CreatedAt == sub's
 // started_at (see BillOnCreateTx), and DueAt counts the net terms from it.
@@ -2470,15 +2543,15 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 	if err != nil {
 		return domain.Invoice{}, nil, false, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-	// A zero base fee bills nothing either: no $0 invoice (matches the
-	// cycle path for zero-amount cycles).
+	// A zero base fee bills nothing either: no $0 invoice.
 	if plan.BaseBillTiming != domain.BillInAdvance || plan.BaseAmountCents <= 0 {
 		return domain.Invoice{}, nil, false, nil
 	}
 
-	// Invoice currency — actual precedence (see resolveBillingInputs;
-	// ADR-100): profile > the plan's > settings (dead branch) > "USD". Same
-	// order as the cycle path.
+	// Resolve the invoice currency as the period close does
+	// (invoiceCurrency, ADR-100): the customer's billing profile, else the
+	// plan's, else the tenant settings (never reached: a plan always has a
+	// currency), else "USD".
 	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
 	if err != nil {
 		return domain.Invoice{}, nil, false, err
@@ -2555,20 +2628,20 @@ func onCreateBaseLine(sub domain.Subscription, plan domain.Plan, periodStart, pe
 	return baseFeeLine(plan, baseFeeSpan{start: periodStart, end: periodEnd, days: roundDays(periodEnd.Sub(periodStart)), cycleDays: cycleDays}, invoiceCurrency)
 }
 
-// FinalizeOnCreateInvoice runs the post-persist steps for an invoice the
-// engine created finalized on a first invoice or a cancel: the
-// Stripe Tax commit, and auto-charge (or enroll-for-retry + no-PM notify).
-// These are external / best-effort and MUST run AFTER the invoice is durably
-// committed — never inside a DB tx. The coordinator-tx callers call it
-// post-commit.
+// FinalizeOnCreateInvoice runs the steps after the commit for an invoice the
+// engine wrote for a new subscription or a cancel:
+//   - the Stripe Tax commit (CommitTax);
+//   - collection (CollectInvoice): credits, then the charge, or with no card
+//     or no Stripe an email to the customer and dunning.
+//
+// The invoice may be finalized or a draft (tax pending). A draft is left
+// alone: it has no calculation to commit, and CollectInvoice skips it.
+//
+// These steps call outside services, are best-effort, and must run after the
+// invoice has committed, never inside a database transaction. The finalize
+// audit row and invoice.finalized of a finalized invoice were written on the
+// transaction that created it (ADR-090, ADR-040).
 func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
-	// The finalize AUDIT row and invoice.finalized rode the invoice-create tx
-	// (ADR-090, ADR-040): the coordinator-tx callers (BillOnCreateTx, the
-	// cancel through PlanCancelBill's writer) emit it on the coordinator tx; the invoice
-	// store queues the event on the same tx. So this post-commit path runs
-	// only the external, best-effort effects — tax commit, auto-charge — none
-	// of which may ride a DB tx.
-
 	// Commit tax if a provider produced a calculation (same pattern
 	// as the cycle path; ManualProvider / NoneProvider no-op).
 	if inv.TaxProvider != "" && inv.TaxCalculationID != "" {
@@ -2588,9 +2661,9 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 
 // PlanCancelBill prices a cancel's final invoice, with no transaction open
 // (ADR-139). sub is the row the cancel read; at is the cancel instant, which
-// becomes canceled_at. The plan is priced from sub as canceled at at. It
-// reads the lines and their usage, and calls the tax provider: a network
-// call for a Stripe Tax tenant.
+// becomes canceled_at. It prices sub with status canceled and canceled_at
+// set to at. It reads the lines and their usage, and calls the tax provider:
+// a network call for a Stripe Tax tenant.
 //
 // It refuses (InvalidState, code unbilled_period) a cancel at or after
 // current_period_end: that period ended unbilled, and no billing run bills a
@@ -2598,20 +2671,22 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 //
 // The writer it returns writes the planned bill on the caller's
 // transaction, after the caller's compare-and-set has proved the period and
-// its own checks have proved the plan. It writes, in this order (writeFinalOnCancel):
-//   - the tenant's invoice number row;
+// its own checks have proved the plan. It writes, in this order
+// (writeFinalOnCancel):
+//   - the tenant's invoice-number sequence row;
 //   - the invoice and its lines;
-//   - the finalize audit row;
-//   - the usage-below-zero row.
+//   - the finalize audit row, for a finalized invoice;
+//   - the audit row for usage below zero (noteNetNegativeTx).
 //
 // Nothing it does calls a provider or reads outside tx. It takes no
 // credit-note lock, so it never waits for a credit note while it holds the
-// number row. inv is empty when there is nothing to bill.
+// sequence row locked. inv is empty when there is nothing to bill.
 //
 // The write applies no credits. After commit the caller runs afterCommit,
 // then FinalizeOnCreateInvoice, which collects the invoice. afterCommit
-// counts the usage the invoice left unpriced (#981), which a cancel that
-// rolls back and runs again must not count twice (ADR-119).
+// adds the usage the invoice left unpriced to a metric
+// (unpricedUsage.record), which a cancel that rolls back and runs again must
+// not count twice (ADR-119).
 func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -2652,34 +2727,33 @@ func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscri
 // cancel ended its window early.
 const cancelUsageSuffix = " - canceled mid-period"
 
-// buildCancelLineItems computes the final invoice's line items and
-// subtotal for an immediate mid-period cancel: segment-aware in_arrears
-// base fees over the partial period [periodStart, canceledAt] plus
-// segment-aware usage. It holds the pricing computation
-// apart from the cancel-invoice orchestration in priceFinalOnCancel; it is
-// the cancel-path analog of buildLineItems and shares its segment model.
+// buildCancelLineItems computes the line items and subtotal of an immediate
+// cancel's final invoice, over the partial period [periodStart, canceledAt]:
+//   - a base-fee line for each stretch on a plan billed in arrears (a
+//     stretch: the time in a period the subscription was on one plan);
+//   - the usage lines.
+//
+// It is the cancel's counterpart of buildLineItems, with the same stretches,
+// usage windows (meterUsageIntervals) and prices; priceFinalOnCancel does
+// the rest of the invoice.
 // Usage left unpriced is added to unpriced, and usage below zero to
 // belowZero, as in buildLineItems.
 func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Base lines over the partial period [periodStart, canceledAt]: one per
-	// stretch on a plan billed in arrears, at its plan's rate ×
-	// (stretch_days / cycle_days), several only when an earlier release
-	// changed the plan in that window. A stretch on a plan billed in advance
-	// is skipped: BillOnCreate or the previous cycle billed its base at the
-	// period start, and the cancel keeps it.
+	// Bill the base fee over [periodStart, canceledAt]: one line per stretch
+	// on a plan billed in arrears, at the plan's fee × stretch days / cycle
+	// days. There is more than one stretch only when a plan change from an
+	// earlier release falls in the period. A stretch on a plan billed in
+	// advance is skipped: BillOnCreateTx or the previous period close billed
+	// its base fee at the period start, and the cancel keeps it.
 	//
-	// Fail-loud parity with buildLineItems (2026-07-10 design review):
-	// pre-fix the error was swallowed (`_ =`), so a transient DB failure
-	// here silently billed a changed sub's FINAL invoice as a single
-	// full-window line at the current plan's rate — mis-billing with no
-	// operator signal. Per feedback_no_silent_fallbacks the cancel bill
-	// fails instead; the operator's cancel retries.
-	// ADR-101 stretch source for the cancel window — same seam as the
-	// cycle path, window-ended at the cancel instant. The interval read
-	// sees the state before the cancel (the cancel closes the open interval
-	// on its own transaction, after this read), which clips the same to
-	// [periodStart, canceledAt]: the open interval ends at the window edge
-	// either way.
+	// The stretches come from billing_intervals (ADR-101), as for the period
+	// close, ended at the cancel instant. This read runs before the cancel's
+	// transaction closes the open interval. That does not matter: the
+	// stretches are cut at canceledAt either way.
+	//
+	// A failed read fails the cancel, as in buildLineItems, and the operator
+	// cancels again. Billing without the stretches would bill a changed
+	// subscription's final invoice as one line at the current plan's rate.
 	stretches, err := e.periodStretches(ctx, sub, periodStart, canceledAt)
 	if err != nil {
 		return nil, 0, fmt.Errorf("resolve segments on cancel: %w", err)
@@ -2708,11 +2782,12 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 		}
 	}
 
-	// Build usage lines: every meter each plan of [periodStart, canceledAt]
-	// prices at its pin of the period (pinsOf). Same windows and prices the
-	// cycle path uses; only the period end differs. The full `plans` map
-	// (sub's plan + hydrated stretch plans) brings in meters a plan changed
-	// away from priced.
+	// Bill usage for every meter a plan of [periodStart, canceledAt] prices,
+	// reading each plan's prices at its pin (pinsOf: the instant a plan's
+	// prices are read at for the period). This is the period close's read,
+	// ended at the cancel. plans holds sub's plan and every plan a stretch names
+	// (hydrateSegmentPlans), so a meter of a plan changed away from in the
+	// period is billed too.
 	src := e.prices()
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
@@ -2724,18 +2799,19 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 		return nil, 0, fmt.Errorf("cancel: %w", err)
 	}
 
-	// Segment-aware usage billing over the partial period
-	// [periodStart, canceledAt]: the period close's own window builder
-	// (meterUsageIntervals), ended at the cancel instant, with the usage
-	// floors.
+	// Build each meter's windows over [periodStart, canceledAt] with the
+	// period close's builder (meterUsageIntervals), ended at the cancel
+	// instant. A window (the span of a period a plan bills a meter over)
+	// starts no earlier than the instant another subscription of the customer
+	// stopped billing the meter (usageFloors).
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, canceledAt)
 	if err != nil {
 		return nil, 0, err
 	}
 	meterIntervals := meterUsageIntervals(stretches, planMeters, floors)
 
-	// The lines read usage through reads, once per window, and are priced by
-	// the one rater, as at the period close.
+	// Read usage once per window (newWindowUsage) and price it with
+	// rateCloseUsage, the rater the period close uses.
 	reads := newWindowUsage(e, sub, meters)
 	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{cancel: true}, meterIntervals, pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
 	if err != nil {
@@ -2755,8 +2831,9 @@ const (
 	// finalOnCancelNone: a guard found nothing to bill (not canceled, no
 	// period). Nothing is written.
 	finalOnCancelNone finalOnCancelKind = iota
-	// finalOnCancelZero: the subtotal is zero or less. No invoice is written,
-	// only the row for usage below zero, if there is any.
+	// finalOnCancelZero: the subtotal is zero or less. No invoice is
+	// written, only the audit row for meters whose usage was below zero and
+	// billed 0 (noteNetNegativeTx), if there are any.
 	finalOnCancelZero
 	// finalOnCancelBill: the invoice is written.
 	finalOnCancelBill
@@ -2780,9 +2857,11 @@ type finalOnCancel struct {
 
 // priceFinalOnCancel runs the guards of a cancel's final invoice and prices
 // it: the lines and the tax. sub is the row as the cancel will write it
-// (status canceled, canceled_at set). It writes nothing, takes no lock and
-// runs on no transaction: PlanCancelBill calls it before the cancel opens
-// one. It refuses (InvalidState, code unbilled_period) a cancel at or after
+// (status canceled, canceled_at set). It takes no lock and runs on no
+// transaction: PlanCancelBill calls it before the cancel opens one. Its tax
+// step records the calculation in tax_calculations on a connection of its
+// own, and a cancel that rolls back leaves that row. It refuses
+// (InvalidState, code unbilled_period) a cancel at or after
 // current_period_end.
 func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription, unpriced unpricedUsage) (finalOnCancel, error) {
 	p := finalOnCancel{}
@@ -2806,14 +2885,16 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return p, nil
 	}
 
-	// canceled_at at or after period_end: the period ended and nobody closed
-	// it. This function bills only [period_start, canceled_at) inside the
-	// period, and no billing run bills a canceled subscription, so the cancel
-	// is refused and rolls back. subscription.Service.Cancel closes ended
-	// periods before it gets here; this stops the cancel when that close
-	// could not run (billing failing, a deadline mid catch-up, a boundary
-	// crossed in between). sub is the row the cancel read; the cancel's
-	// compare-and-set proves its period is still the row's when it writes.
+	// Refuse the cancel (unbilled_period) when canceled_at is at or after
+	// period_end: that period ended and was never billed. This function bills
+	// only [period_start, canceled_at) inside the period, and no billing run
+	// bills a canceled subscription, so the cancel rolls back.
+	// subscription.Service.Cancel bills ended periods before it gets here.
+	// This refusal catches a cancel whose billing could not run: billing
+	// failing, a deadline while billing several ended periods, or a period
+	// end passing in between. sub is the row the cancel read; the cancel's
+	// compare-and-set on the PeriodSnapshot proves its period is unchanged
+	// when it writes.
 	if !canceledAt.Before(periodEnd) {
 		return finalOnCancel{}, errs.InvalidState(
 			"this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then cancel again").
@@ -2827,11 +2908,9 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return finalOnCancel{}, err
 	}
 
-	// Compute the final invoice's line items over the partial cancel
-	// period [periodStart, canceledAt]: segment-aware in_arrears base plus
-	// usage.
-	// Settings are read once, before lines and tax: one zone for the whole
-	// invoice, and a read failure leaves no orphan tax_calculations row.
+	// Read the tenant's settings once, before the lines and the tax: the
+	// whole invoice uses one time zone, and a failed read leaves no orphan
+	// tax_calculations row.
 	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
 	if err != nil {
 		return finalOnCancel{}, err
@@ -2868,14 +2947,20 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	return p, nil
 }
 
-// writeFinalOnCancel writes on tx, the cancel's transaction, what
-// priceFinalOnCancel priced: the invoice with its number, finalize audit row
-// and usage-below-zero row, or, for a zero subtotal, only that row. sub is the
-// row the cancel's compare-and-set locked. It leaves the tax commit and
-// collection to the caller's post-commit FinalizeOnCreateInvoice.
+// writeFinalOnCancel writes what priceFinalOnCancel priced on tx, the
+// cancel's transaction:
+//   - a bill: the invoice with its number, its finalize audit row if it is
+//     finalized (a draft, tax pending, gets the row when it is finalized),
+//     and the usage-below-zero audit row;
+//   - a zero subtotal: only the usage-below-zero row.
+//
+// Usage below zero is a meter's usage that came out under zero and was billed
+// 0. sub is the row the cancel's compare-and-set locked. The Stripe Tax
+// commit (CommitTax) and collection are left to the caller, which runs
+// FinalizeOnCreateInvoice after the commit.
 func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, p finalOnCancel) (domain.Invoice, error) {
-	// Usage below zero billed 0 (#1193). Its row rides tx, the transaction
-	// that makes this decision final.
+	// noteBelowZero writes the usage-below-zero audit row (noteNetNegativeTx)
+	// on tx, so it commits with the cancel.
 	noteBelowZero := func(inv domain.Invoice) error {
 		return e.noteNetNegativeTx(ctx, tx, sub, p.belowZero, domain.BillingReasonSubscriptionCancel, p.periodStart, p.canceledAt, inv)
 	}
@@ -2883,9 +2968,8 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 	case finalOnCancelNone:
 		return domain.Invoice{}, nil
 	case finalOnCancelZero:
-		// Nothing to bill — no in_arrears base AND no usage. The
-		// customer canceled before they consumed anything billable.
-		// Skip the $0 invoice (matches BillOnCreate's behavior).
+		// Subtotal zero or less: write no invoice, only the usage-below-zero
+		// row (BillOnCreateTx skips a $0 invoice too).
 		if err := noteBelowZero(domain.Invoice{}); err != nil {
 			return domain.Invoice{}, fmt.Errorf("usage below zero row (cancel tx): %w", err)
 		}
@@ -2925,13 +3009,12 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		NetPaymentTermDays: p.netDays,
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 	}
-	// Insert on the caller's coordinator tx (CancelAtomicWithBill). No
-	// idempotent-skip — a unique violation poisons the caller's tx, so
-	// surface it and let the cancel roll back (same contract as
-	// BillOnCreateTx). The external finalize (tax commit +
-	// auto-charge) runs post-commit via FinalizeOnCreateInvoice; the AUDIT row
-	// and invoice.finalized ride THIS coordinator tx, so they commit
-	// atomically with the cancel.
+	// Insert the invoice on tx, the cancel's transaction
+	// (CancelAtomicWithBill), so it commits with the cancel. A finalized
+	// invoice gets its finalize audit row and invoice.finalized (the invoice
+	// store) on tx too; a draft (tax pending) gets both when it is finalized.
+	// Every error is returned, a unique violation included: the failed
+	// statement aborts tx, so the cancel rolls back, as in BillOnCreateTx.
 	created, err := e.invoices.CreateInvoiceWithLineItemsTx(ctx, tx, sub.TenantID, invToCreate, p.lineItems)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -2945,13 +3028,14 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 	return created, nil
 }
 
-// RetryPendingCharges visits every invoice queued for auto-charge, once per
-// call, pageSize at a time, and tries to collect it. CRON path — the
-// wall-clock scheduler calls this every tick, passing its liveness stamp as
-// onPage: a sweep can outlast the interval.
+// RetryPendingCharges tries to collect every invoice queued for auto-charge,
+// reading the queue pageSize at a time to its end, once per call. The
+// scheduler calls it every tick. onPage runs after each page is read; the
+// scheduler passes the function that stamps it as alive, because a sweep
+// can outlast the interval.
 //
-// Rows that stay queued by design (a card-less invoice waits for a card) do
-// not hold back the rows behind them: the walk reads the queue to its end.
+// Invoices that stay queued on purpose (a card-less invoice waits for a card)
+// do not hold back the ones behind them: the sweep reads the whole queue.
 func (e *Engine) RetryPendingCharges(ctx context.Context, pageSize int, onPage func()) (int, []error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3008,26 +3092,28 @@ func autoChargePendingKey(inv domain.Invoice) walk.Key {
 	return walk.Key{At: inv.CreatedAt, ID: inv.ID}
 }
 
-// failedDunningBackfillCoolOff lets the inline SettleFailed StartDunning win the
-// common case before the backfill sweep considers an invoice — so the sweep stays
-// a pure backstop for the crash / exhausted-retry window, mirroring the payment
-// reconciler's unknown/processing cool-offs.
+// failedDunningBackfillCoolOff is how long a failed invoice waits after its
+// last update before EnrollFailedWithoutDunning considers it. SettleFailed
+// starts dunning itself in the common case; the sweep only catches a crash,
+// or a start that failed after all its retries. The payment reconciler waits
+// the same way before it reads unknown and processing charges.
 const failedDunningBackfillCoolOff = 10 * time.Minute
 
-// EnrollFailedWithoutDunning is the dunning_backfill reconciler: it recovers
-// finalized invoices left in payment_status='failed' with NO dunning run.
-// SettleFailed starts dunning POST-COMMIT (best-effort, behind the firstForThisPI
-// gate), so a crash or an exhausted StartDunning retry in that window leaves the
-// invoice failed-but-undunned, and a same-PI webhook redelivery skips the restart
-// (firstForThisPI=false). This sweep re-drives the idempotent StartDunning so the
-// invoice still reaches a terminal instead of sitting failed forever. CRON /
-// livemode path. Its rows go through enrollStalledForDunning, so the
-// adapter swallows a "dunning disabled" answer.
+// EnrollFailedWithoutDunning starts dunning for each finalized invoice that
+// has payment_status='failed', an amount due above zero, no dunning run in
+// any state (a resolved run counts as one), and a last update over
+// failedDunningBackfillCoolOff ago, so none stays failed for good. The
+// scheduler runs it (the dunning_backfill reconciler) in ctx's livemode.
+// SettleFailed starts dunning after its commit, best-effort. A crash there,
+// or a StartDunning that fails after its retries, leaves the invoice failed
+// with no run. A later report of the same decline would start it, but Stripe
+// may send none. StartDunning is idempotent. Its rows go through
+// enrollStalledForDunning, so the adapter swallows a "dunning disabled"
+// answer.
 func (e *Engine) EnrollFailedWithoutDunning(ctx context.Context, limit int) (int, []error) {
-	// dunningStarter is REQUIRED (boot fails closed, #442) — the old nil
-	// early-returns in the three enroll sweeps silently left card-less
-	// invoices out of dunning forever.
-	// Cool-off cutoff: a real-time cutoff against updated_at.
+	// List the invoices last updated more than the cool-off ago, by the wall
+	// clock: updated_at is a real write time. dunningStarter needs no nil
+	// check: MustValidate refuses to boot without it.
 	olderThan := time.Now().UTC().Add(-failedDunningBackfillCoolOff) //nolint:forbidigo // wall-clock: the cool-off is a real-world duration against updated_at
 	pending, err := e.invoices.ListFailedWithoutDunningRun(ctx, olderThan, limit)
 	if err != nil {
@@ -3036,11 +3122,11 @@ func (e *Engine) EnrollFailedWithoutDunning(ctx context.Context, limit int) (int
 	return e.enrollStalledForDunning(ctx, pending, domain.DunningCausePaymentFailed)
 }
 
-// enrollStalledForDunning enrolls each candidate via the idempotent
-// StartDunning, which counts the first retry from the instant bound here. A
-// "dunning disabled" outcome is swallowed by the adapter as a deliberate
-// skip; other errors are collected per-invoice so one bad row doesn't abort
-// the sweep.
+// enrollStalledForDunning starts dunning for each invoice in pending with the
+// idempotent StartDunning. Each invoice gets its own instant, from which
+// StartDunning counts the first retry. The adapter swallows a "dunning
+// disabled" answer as a deliberate skip. Other errors are collected per
+// invoice, so one bad row does not stop the loop.
 func (e *Engine) enrollStalledForDunning(ctx context.Context, pending []domain.Invoice, cause domain.DunningStartCause) (int, []error) {
 	swept := 0
 	var errs []error
@@ -3055,10 +3141,10 @@ func (e *Engine) enrollStalledForDunning(ctx context.Context, pending []domain.I
 	return swept, errs
 }
 
-// stripeConnected reports whether the tenant has Stripe connected for the
-// mode the collector runs in (ctx's livemode, which the sweeps and the
-// finalize nudge always carry). A ctx with no mode is an error, never a
-// guess.
+// stripeConnected reports whether the tenant has Stripe connected in ctx's
+// mode (live or test). Its callers, the auto-charge sweep and
+// CollectInvoice, always put a mode on ctx; a ctx with none is an error,
+// never a guess.
 func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3067,14 +3153,18 @@ func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, er
 	return e.stripeReady.HasFor(ctx, tenantID, live)
 }
 
-// emailInvoiceOnce emails the customer the invoice (PDF and hosted page
-// link) for an owed invoice with no card while Stripe is not connected, and
-// stamps invoice_emailed_at so the next visit sends nothing more. It runs
-// under the invoice's charge hold, so rival sweep leaders cannot both send.
-// A customer with no email address, or a send that fails or is refused (no
-// SMTP on this server), is left unstamped: the next visit tries again, as
-// for the setup-link email. A crash between the send and the stamp sends
-// the email once more on the next visit.
+// emailInvoiceOnce emails the customer an owed invoice (PDF and hosted page
+// link) when Stripe is not connected for its mode, whether or not a card is
+// saved: no card can be charged or added online then. It then stamps
+// invoice_emailed_at so later sweeps send nothing more. The caller holds the
+// invoice's charge hold, so two runs cannot both send.
+//
+// The invoice is left unstamped, and the next sweep tries again, as for the
+// card-setup-link email (NotifyNoPaymentMethod), when:
+//   - the customer has no email address;
+//   - the send fails or is refused (no SMTP on this server).
+//
+// A crash between the send and the stamp sends the email once more.
 func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	outcome, err := e.invoiceEmailer.EmailInvoice(ctx, inv.TenantID, inv.ID)
 	switch {
@@ -3091,57 +3181,56 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	}
 }
 
-// processAutoCharge collects one finalized invoice. The sweep
-// (RetryPendingCharges) walks its queue and calls it for each invoice, and the
-// post-commit CollectInvoice nudge calls it once, so collection has a single
-// implementation.
+// processAutoCharge collects one finalized invoice: it applies credits, then
+// charges the saved card, settles a zero amount due, or, with no card or no
+// Stripe connected, emails the customer and starts dunning. The sweep
+// (RetryPendingCharges) calls it for each queued invoice, and CollectInvoice
+// once right after a finalize, so collection has one implementation.
 //
-// Until ChargeInvoice returns, ctx carries the row's one instant; after it,
-// AtArrival re-dates what this function writes.
+// Until ChargeInvoice returns, ctx carries one instant for every write about
+// this invoice; after it, AtArrival re-dates what this function writes.
 //
-// at anchors the credit application and a credit-covered settle; nil means
-// the instant bound on ctx, which is what the sweeps want.
-// trigger labels the no-payment-method email (finalize_no_pm when a finalize
-// site nudges, auto_charge_retry_no_pm from the sweeps).
+// at is the instant credits are applied at, and the paid_at of an invoice
+// that then owes nothing; nil means the instant on ctx (the sweep). trigger
+// labels the no-payment-method email (finalize_no_pm from CollectInvoice,
+// auto_charge_retry_no_pm from the sweep).
 //
-// Error classification: a card refusal (a card error, with a typed
-// decline_code or without) is an expected business outcome, so it
-// returns no error. ChargeInvoice already inline-fires StartDunning for
-// the declined invoice and stamps invoice.payment_status='failed' →
-// dunning takes over from there.
-//
-// Credits that could not be applied, and a transient answer, return a
-// chargeNotMade (domain.ErrLeftForNextRun) that says what is left: the
-// sweep logs it and a later run collects the invoice.
-//
-// Only Unknown (5xx, network drop, timeout — outcome unresolved) and
-// non-Stripe errors (config, infrastructure) escalate to the caller.
-// Unknown errors return because the reconciler needs to follow up on
-// the ambiguous PaymentIntent.
+// What a charge's outcome returns:
+//   - a card refusal, with a decline_code or without: no error.
+//     ChargeInvoice already stamped payment_status='failed' and started
+//     dunning, which takes over;
+//   - credits that could not be applied, or a transient answer: a
+//     chargeNotMade (domain.ErrLeftForNextRun) that says what is left. The
+//     sweep logs it and a later run collects the invoice;
+//   - Unknown (5xx, network drop, timeout: outcome unresolved), any other
+//     refusal by Stripe (a wrong parameter), and non-Stripe errors (config,
+//     infrastructure): the error, so the caller counts it. After Unknown,
+//     the reconciler follows up on the PaymentIntent.
 func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time, trigger string) (int, []error) {
-	// One instant for all of this invoice's stamps. EnsureEffectiveNow keeps
-	// the one the caller bound (a finalize action's) and reads the clock once
-	// otherwise (a sweep's row).
+	// Fix one instant on ctx for every write about this invoice: the one the
+	// caller already put on ctx (CollectInvoice after a finalize), else the
+	// clock read once now (the sweep).
 	ctx = clock.EnsureEffectiveNow(ctx, e.clock)
 	charged := 0
 	var errs []error
-	// Shutdown or a lost lease: claim nothing. The finalize-time nudge
-	// passes a detached ctx, so this only ends sweeps. No error here: the
-	// walk reports the stop once, so one shutdown is not counted as a failed
-	// charge per remaining invoice.
+	// Claim nothing once ctx is done (a shutdown, or this replica lost the
+	// scheduler's lease). This only stops the sweep: CollectInvoice passes a
+	// ctx that is never canceled. No error: the sweep reports the stop once,
+	// not as a failed charge for each invoice left.
 	if ctx.Err() != nil {
 		return charged, errs
 	}
-	// Per-invoice charge lease (HA hazard #1): exactly one collector
-	// enters the charge leg per invoice per 5m window. The CAS
-	// re-asserts the full eligibility predicate, so a rival collector's
-	// outcome (or a webhook settle) landing between list and claim
-	// fails the claim here — BEFORE the credit-apply/refresh path
-	// that could otherwise mint a divergent Stripe idempotency key.
+	// Claim the invoice's charge hold (ClaimAutoCharge, for 5 minutes), so
+	// one run at a time charges it. The claim re-checks that the invoice can
+	// still be charged, so an invoice another run charged, or a webhook
+	// settled, after the list fails here: before credits are applied and the
+	// invoice re-read, which could send Stripe a different idempotency key.
 	//
-	// Refused also while a charge whose result was lost waits for the
-	// stale-hold sweep to ask Stripe (ADR-127): charging it now could take
-	// a second payment. The sweep runs before this one in the same tick.
+	// The claim is also refused while a charge's result is unknown (the
+	// payment reconciler asks Stripe) and while any hold is set, an expired
+	// one too (ADR-127): charging now could take a second payment. The
+	// stale-hold sweep clears a hold whose run is gone, from what the invoice
+	// row says. It runs before this sweep in the same tick.
 	hold, cerr := e.invoices.ClaimAutoCharge(ctx, inv.TenantID, inv.ID)
 	if cerr != nil {
 		errs = append(errs, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr))
@@ -3155,10 +3244,11 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 		return charged, errs
 	}
-	// Every path below that sends no charge releases the hold (by its
-	// token): left set, it would wait for the stale-hold sweep. The store
-	// runs the release even after a shutdown ends ctx. release reads ctx when
-	// it runs; ctx is rebound at AtArrival, so call it only above that line.
+	// release frees this run's charge hold, matched by the value its claim
+	// wrote (hold). Every path below that sends no charge calls it; a hold
+	// left set waits for the stale-hold sweep. The store runs the release
+	// even after a shutdown ends ctx. Call it only before the clock.AtArrival
+	// line below: release reads ctx when it runs, and that line rebinds ctx.
 	release := func() {
 		if err := e.invoices.ReleaseChargeHold(ctx, inv.TenantID, inv.ID, hold); err != nil {
 			slog.Warn("auto-charge: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
@@ -3176,21 +3266,23 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	inv = fresh
 
-	// The collection's instant: the caller's anchor when it has one, else
-	// the one bound above.
+	// settleAt is the instant credits are applied at and a zero-due invoice
+	// is paid at: the caller's at when it passed one, else the instant fixed
+	// on ctx at the top.
 	settleAt := e.clock.Now(ctx)
 	if at != nil {
 		settleAt = *at
 	}
-	// Apply customer credits BEFORE charging (trap R1: never charge the
-	// pre-credit amount). ApplyToInvoiceAt is safe to re-run: it drains
-	// min(amount_due, current balance), so an already-applied invoice or
-	// an empty balance applies nothing. Failure → skip this invoice (flag
-	// stays set; a later run retries) rather than charge pre-credit.
+	// Apply the customer's credits before charging, so the charge is never
+	// for the amount before credits. ApplyToInvoiceAt is safe to re-run: it
+	// takes min(amount_due, current balance), so an invoice already applied
+	// or an empty balance applies nothing. If it fails, skip the invoice
+	// rather than charge the full amount: auto_charge_pending stays set and a
+	// later run retries.
 	if e.credits != nil && inv.AmountDueCents > 0 {
 		if _, err := e.credits.ApplyToInvoiceAt(ctx, inv.TenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, settleAt, inv.InvoiceNumber); err != nil {
-			// Provably pre-Stripe: release the hold so a later run can
-			// claim the invoice at once.
+			// Nothing reached Stripe yet: release the hold so a later run
+			// can claim the invoice at once.
 			release()
 			if nerr := e.chargeNotMadeFor(ctx, inv, "its credits could not be applied first", fmt.Errorf("apply credits: %w", err)); nerr != nil {
 				errs = append(errs, nerr)
@@ -3220,9 +3312,10 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 			errs = append(errs, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err))
 			return charged, errs
 		}
-		// A background settle bypasses the invoice handler's dunning
-		// resolve; close any active run here (best-effort; the
-		// processRun pre-check backstops).
+		// Resolve any active dunning run here: this settle did not go through
+		// invoice.Service, which resolves dunning on its own paths.
+		// Best-effort: dunning.processRun's check for a paid invoice is the
+		// backstop.
 		e.resolveDunningRecovered(ctx, inv.TenantID, inv.ID)
 		charged++
 		slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
@@ -3253,30 +3346,25 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 	}
 	if err != nil || stripePMID == "" || stripeCusID == "" || !connected {
-		// No card, or no Stripe to charge one with. Without Stripe no card
-		// can be added or charged online, so the tenant collects like a
-		// send-invoice tenant: the customer is emailed the invoice, never a
-		// setup link, and dunning starts. That includes a card saved before
-		// Stripe was disconnected: charging it fails as "Stripe not
-		// configured", a skip the sweep would repeat on every visit with
-		// no email and no dunning run.
+		// No card, or no Stripe to charge one with: email the customer and
+		// start dunning. Without Stripe no card can be added or charged
+		// online, so the email is the invoice, never a setup link, as for a
+		// tenant that collects by sending invoices. That includes a card saved
+		// before Stripe was disconnected: charging it fails as "Stripe not
+		// configured", and the sweep would skip it on every visit with no
+		// email and no dunning run.
 		if err == nil && !connected && inv.InvoiceEmailedAt == nil {
 			e.emailInvoiceOnce(ctx, inv)
 		}
-		// Genuinely no PM (not a resolve error), Stripe connected, and
-		// never emailed: send the setup-link email ONCE (ADR-087
-		// follow-up). This closes the
-		// sweep-mediated silence: a finalize-time resolver error
-		// deliberately queues without emailing, and pre-fix such an
-		// invoice aged into overdue with zero customer contact. The no_pm_notified_at
-		// stamp is the send-once marker (finalize-time senders stamp it
-		// too), so the per-tick revisit never duplicates; a
-		// skipped-no-email outcome is left unstamped so it self-heals if
-		// the customer gains an address. Runs inside the charge lease, so
-		// rival HA sweep leaders can't double-send within a tick. When
-		// Stripe is connected after the invoice email went out, the next
-		// visit arrives here with no_pm_notified_at unset and sends the
-		// link then.
+		// Send the card-setup-link email once (ADR-087) when no card was
+		// found (not a failed resolve), Stripe is connected, and
+		// no_pm_notified_at is unset; stamping it keeps later sweeps from
+		// sending again. An invoice whose resolve failed at finalize gets its
+		// email on a later sweep. A customer with no email is left unstamped,
+		// so the email goes out once they have an address. The charge hold
+		// keeps two runs from both sending. An invoice emailed while Stripe
+		// was not connected gets the link on the first sweep after Stripe is
+		// connected: its no_pm_notified_at is still unset.
 		if err == nil && connected && inv.NoPMNotifiedAt == nil {
 			outcome, nerr := e.noPMNotifier.NotifyNoPaymentMethod(ctx, inv.TenantID, inv, trigger)
 			switch {
@@ -3291,16 +3379,15 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 				slog.Info("auto-charge retry: setup-link email queued", "invoice_id", inv.ID)
 			}
 		}
-		// Owed, credits already applied, and genuinely no card: start
-		// no-payment dunning so the invoice reaches a terminal
-		// (cancel/write-off) instead of waiting forever. This is
-		// the one place it starts, the no-card twin of the charger
-		// starting dunning on a decline. Being here is what makes it
-		// correct: the credit step above succeeded and still left money
-		// owed, under this invoice's lease. (A separate enrollment job
-		// that only read the queue could dun an invoice whose credits
-		// were about to cover it, or whose credit apply had just failed.)
-		// A resolve ERROR is not "no card", so it starts nothing.
+		// Start no-payment dunning when the invoice is owed after credits and
+		// no card was found, so it reaches a final action (cancel or
+		// write-off) instead of waiting for good. It starts only here (a
+		// decline's dunning starts in ChargeInvoice): only here has the
+		// credit step succeeded and still left money owed, under this
+		// invoice's charge hold. A job that only read the queue could start
+		// dunning on an invoice whose credits were about to cover it, or
+		// whose credit apply had just failed.
+		// A failed resolve is not "no card", so it starts nothing.
 		// StartDunning is idempotent: one run per invoice, ever. The run
 		// starts with or without Stripe: without it, its reminders ask
 		// the customer to pay the invoice and its retries charge nothing,
@@ -3311,12 +3398,12 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 				errs = append(errs, fmt.Errorf("start no-payment dunning for %s: %w", inv.ID, derr))
 			}
 		}
-		// Provably pre-Stripe (no chargeable PM resolved): release so a
-		// card attach retries without lease lag. The invoice stays queued
-		// on purpose, and the sweep visits it every tick (the drain
-		// reaches every queued row). That visit is what charges it once a
-		// card is attached, settles it if credits arrive, retries an email
-		// that was skipped, and starts dunning once the tenant has a
+		// Nothing reached Stripe (no card to charge): release the charge
+		// hold, so a card attached now is charged without waiting for the
+		// hold to expire. The invoice stays queued on purpose, and the sweep visits
+		// it every tick (it reads the whole queue). That visit charges it
+		// once a card is attached, settles it if credits arrive, retries an
+		// email that was skipped, and starts dunning once the tenant has a
 		// policy.
 		release()
 		return charged, errs
@@ -3336,29 +3423,32 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 				"invoice_id", inv.ID)
 			return charged, errs
 		}
-		// A DEFINITE failure (declined, or refused outright by Stripe):
-		// ChargeInvoice recorded payment_status='failed' AND started
-		// dunning inline (a decline through SettleFailed, which its
-		// payment_intent.payment_failed webhook re-drives; a failure with
-		// no PaymentIntent through stampUnreportableOutcome; a lost start is
-		// backstopped by the EnrollFailedWithoutDunning reconciler). Clearing the flag is the
-		// OWNERSHIP HANDOFF: dunning's retry schedule drives every later
-		// attempt, so the sweep is never a second retry owner (ADR-116).
+		// A definite failure (a decline, or Stripe refused the charge
+		// outright): ChargeInvoice recorded payment_status='failed' and
+		// started dunning:
+		//   - a decline through SettleFailed, which its
+		//     payment_intent.payment_failed webhook also runs;
+		//   - a failure with no PaymentIntent through
+		//     stampFailedWithoutPayment.
+		// EnrollFailedWithoutDunning starts a run whose start was lost.
+		// Clear auto_charge_pending: dunning's retry schedule drives every
+		// later attempt, so the sweep never retries it too (ADR-116).
 		//
 		// Cleared even if the charger could not record 'failed' (it logs
 		// CRITICAL then). Keeping the invoice queued would re-charge it
 		// under the same idempotency key with rebuilt parameters (amount
 		// after credits, a swapped card), which
 		// Stripe rejects as an idempotency conflict, and that parks the
-		// invoice as unknown for good. The inline dunning run, which
-		// retries under its own key, and the payment_failed webhook own it:
-		// the charge call wrote its attempt row before reporting, so the
-		// webhook records the decline as the invoice's newest attempt.
+		// invoice as unknown for good. Dunning's run, which retries under
+		// its own key, and the payment_failed webhook take it from here: the
+		// charge call wrote its attempt row before reporting, so the webhook
+		// records the decline as the invoice's newest attempt.
 		var pe *payment.PaymentError
 		if errors.As(err, &pe) && !pe.Unknown {
 			if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
-				// Benign relative to set(true): the next sweep re-lists the row
-				// and its predicate re-check skips ineligible invoices.
+				// Log and go on: a flag left set does no harm once the
+				// charger recorded 'failed', as the sweep lists and claims
+				// only invoices whose payment is pending.
 				slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 			}
 			// Log a refused card at INFO or WARN: dunning retries it. Return
@@ -3391,8 +3481,9 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 
 	if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
-		// Benign relative to set(true): the next sweep re-lists the row
-		// and its predicate re-check skips ineligible invoices.
+		// Log and go on: a flag left set does no harm once the charger
+		// recorded the outcome, as the sweep lists and claims only invoices
+		// whose payment is pending.
 		slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 	}
 	charged++
@@ -3400,33 +3491,29 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	return charged, errs
 }
 
-// RetryTaxForInvoice re-runs ApplyTaxToLineItems against an invoice
-// that's currently parked at tax_status=pending and
-// persists the new decision atomically. Backs the operator-triggered
-// "Retry tax" action surfaced by the unified Attention shape.
+// RetryTaxForInvoice recomputes the tax of a draft invoice and writes the
+// new decision atomically. It backs invoice.Service.RetryTax: the operator's
+// "Retry tax" action, the tax_retry sweep (RetryPendingTax), and the retries
+// started after a Stripe connect or a billing-profile save.
 //
-// Idempotent under retry: each call increments tax_retry_count and
-// rewrites the per-line and invoice-level tax fields. A retry that
-// succeeds clears TaxPendingReason / TaxErrorCode and unblocks
-// finalize. A retry that fails again writes the new typed code so
-// the dashboard banner refreshes — operators get an immediate signal
-// of whether their fix worked, without waiting on the background
-// retry worker.
+// It rewrites the per-line and invoice-level tax fields, so a second call is
+// safe; a retry of a pending tax counts in tax_retry_count. A retry that
+// succeeds clears TaxPendingReason and TaxErrorCode and lets the draft
+// finalize. A retry that fails again writes the new error code, so the
+// dashboard banner shows at once whether the fix worked.
 //
-// Gates:
-//   - invoice must be draft (postgres re-asserts this under FOR UPDATE in
-//     UpdateTaxAtomic — it's the genuine data invariant)
-//   - tax_status must be pending (retry-specific policy enforced
-//     HERE; the store no longer re-asserts it, since ComputeTaxForInvoice
-//     legitimately computes tax on a draft whose tax_status is still 'ok')
-//   - subscription is loaded if present (so jurisdiction-by-plan-tax-
-//     code logic in ApplyTaxToLineItems sees the same inputs as the
-//     original cycle build)
+// It refuses unless:
+//   - the invoice is a draft. UpdateTaxAtomic re-checks this under FOR
+//     UPDATE: tax can change only on a draft;
+//   - tax_status is pending, or the draft's tax calculation has expired (see
+//     the body). Only this function checks it: ComputeTaxForInvoice computes
+//     tax on a draft whose tax_status is still 'ok'.
 //
-// then runs on the tax write's transaction (UpdateTaxAtomic): the invoice
-// service finalizes the draft there, so the tax and the finalize commit
-// together. (See ADR-017.) See computeAndPersistInvoiceTax for what a then error
-// does.
+// then, the caller's step, runs on the tax write's transaction
+// (UpdateTaxAtomic): the invoice service finalizes the draft there, so the
+// tax and the finalize commit together (ADR-017). An error from then rolls
+// the tax write back. The try is still counted when the tax was pending
+// (computeAndPersistInvoiceTax).
 func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
 	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
 ) (domain.Invoice, error) {
@@ -3438,25 +3525,22 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
 			"tax retry only valid on draft invoices (current: %s)", inv.Status))
 	}
-	// pending is the classic retry shape. The second admitted shape
-	// is a draft whose calculation SUCCEEDED at build time but has since
-	// expired at the provider (a Stripe Tax calculation lasts 90 days).
-	// Finalize refuses
-	// those with "retry tax to refresh, then finalize" (the expiry
-	// pre-check), so the refresh it names must be performable; recomputing
-	// a DRAFT's tax is always safe, its totals are not yet issued.
+	// Admit two kinds of draft:
+	//   - tax_status pending: the usual retry;
+	//   - tax_status ok with a calculation that has expired at the provider
+	//     (a Stripe Tax calculation lasts 90 days). Finalize refuses such a
+	//     draft with "retry tax to refresh, then finalize", so the refresh
+	//     must be possible. Recomputing a draft's tax is safe: its totals are
+	//     not issued yet.
 	//
-	// The refresh is deliberately NARROW — all three conditions found by
-	// walking this against live Stripe, not by taste:
-	//  - TaxTransactionID empty: once a transaction is committed,
-	//    refreshing mints a second calculation beside it, and the
-	//    invoice-scoped commit idempotency key (at most ONE tax
-	//    transaction per invoice, ever) then rejects every future commit.
-	//  - PROVEN expired (the same CheckTaxCalculationUsable rule finalize
-	//    uses): a fresh OK calc has nothing to refresh, and keeping it
-	//    refreshable would let an operator race the orphan reconciler's
-	//    heal of a persist-failed commit — replacing the exact calc whose
-	//    idempotent re-commit would have recovered the transaction id.
+	// The refresh is narrow; each condition was found against live Stripe:
+	//   - no TaxTransactionID: once a transaction is committed, a refresh
+	//     makes a second calculation beside it, and the commit's idempotency
+	//     key (at most one tax transaction per invoice) then refuses every
+	//     later commit;
+	//   - proven expired (CheckTaxCalculationUsable, the rule finalize uses):
+	//     a calculation still valid has nothing to refresh, and refreshing it
+	//     would make a second calculation for nothing.
 	okWithExpiredCalc := false
 	if inv.TaxStatus == domain.InvoiceTaxOK && inv.TaxCalculationID != "" && inv.TaxTransactionID == "" {
 		// PROVEN expired only — a guard that could not read its inputs is not
@@ -3475,21 +3559,21 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv, then)
 }
 
-// ComputeTaxForInvoice computes (or recomputes) tax for a DRAFT invoice
-// and persists it atomically — regardless of the current tax_status.
+// ComputeTaxForInvoice computes (or recomputes) tax for a draft invoice and
+// writes it atomically, whatever its tax_status.
 //
-// This is the finalize-time entry point for manual / operator-composed
-// invoices (BillingReason in {"", manual}). Unlike cycle invoices, which
-// carry engine-computed tax from the moment they're built, manual invoices
-// accrue line items incrementally in the composer and have no tax until the
-// operator finalizes. Computing here mirrors Stripe, which calculates tax
-// when an invoice is finalized rather than at draft-create time.
+// The invoice service calls it at finalize for an invoice an operator made
+// (domain.Invoice.OperatorComposed: BillingReason "" or manual). An invoice
+// billing builds carries its tax from the start. An operator's draft takes
+// its lines one at a time and has no tax until it is finalized, as in
+// Stripe, which computes tax at finalize.
 //
-// It shares the same compute-and-persist core as RetryTaxForInvoice; the
-// only difference is the gate. RetryTaxForInvoice requires tax_status
-// pending because it backs the operator "Retry" affordance on a
-// stuck invoice. This path runs on a fresh draft whose tax_status is still
-// the create-time default ('ok'), so it gates on draft-only.
+// It shares computeAndPersistInvoiceTax with RetryTaxForInvoice; only the
+// check before it differs. RetryTaxForInvoice requires tax_status pending
+// (or an expired calculation), because it retries a stuck invoice
+// (invoice.Service.RetryTax). This one runs on a fresh draft whose
+// tax_status is still the create-time default ('ok'), so it checks only
+// that the invoice is a draft.
 func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
@@ -3502,29 +3586,28 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv, nil)
 }
 
-// computeAndPersistInvoiceTax is the shared core behind RetryTaxForInvoice
-// and ComputeTaxForInvoice. Callers own the gating (draft, tax_status); this
-// re-runs the tax calculation against the invoice's current line items and
-// persists the decision atomically via UpdateTaxAtomic. inv must already be
-// loaded by the caller (the gate reads it) — passed in to avoid a second
-// GetInvoice round-trip.
+// computeAndPersistInvoiceTax recomputes tax on the invoice's current line
+// items and writes the decision atomically with UpdateTaxAtomic. It serves
+// RetryTaxForInvoice and ComputeTaxForInvoice, which check the draft and its
+// tax_status first. inv is the invoice the caller loaded for that check,
+// passed in to save a second read.
 //
 // The calculation taxes each line's price, not what the line stores
 // (storedTaxBasis): with tax-inclusive prices, a line taxed at build stores
-// its net, and taxing that net again carved the tax out twice.
+// its net, and taxing that net again would take the tax out twice.
 //
 // The calculation runs on the caller's ctx. The write runs on a ctx the
-// caller cannot cancel, with a commitBudget deadline, taken just before it:
-// pgx commits on the transaction's ctx, so a cancel during the COMMIT round
-// trip could apply the commit and still return an error. A caller cancelled
-// during the calculation writes nothing (the ctx.Err check).
+// caller cannot cancel, with a commitBudget deadline taken just before it.
+// pgx commits on the transaction's ctx, so a cancel while the commit is in
+// flight could apply it and still return an error. A caller canceled during
+// the calculation writes nothing (the ctx.Err check).
 //
-// When then fails, the write is rolled back and the error returned. The try
-// is counted on its own ctx (RecordTaxRetryAttempt) with the next retry time
-// the failed code would have had, so the retry cap and the backoff hold. The
-// store counts it only on a draft whose tax is still pending: the refresh of
-// an expired calculation (tax ok) counts nothing. The row's stored error code
-// stays the last tax error.
+// When then fails, the write is rolled back and the error returned. The
+// failed retry is still counted, on its own ctx (RecordTaxRetryAttempt), and
+// given the next retry time the row's last tax error code sets, so the retry
+// cap and the backoff still apply. The store counts it only on a draft whose
+// tax is still pending: refreshing an expired calculation (tax ok) counts
+// nothing. The row keeps its last tax error code.
 func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invoiceID string, inv domain.Invoice,
 	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
 ) (domain.Invoice, error) {
@@ -3567,24 +3650,26 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	update := domain.InvoiceTaxRetryUpdate{
 		SubtotalCents: taxApp.SubtotalCents,
 		DiscountCents: taxApp.DiscountCents,
-		// ONE assignment carries every tax fact (see domain/tax_facts.go).
+		// Copy every tax fact in one struct assignment (domain.TaxFacts), so
+		// none is dropped on the way to the row.
 		TaxFacts:         taxApp.TaxFacts,
 		TotalAmountCents: totalWithTax,
 		TaxNextRetryAt:   nextTaxRetry(ctx, taxApp.TaxStatus, taxApp.TaxErrorCode, inv.TaxRetryCount),
-		// A computation over a fresh draft (tax_status still the create-time
-		// 'ok') is the INITIAL attempt — the finalize-time compute of an
-		// operator-composed invoice — not a retry, so it must not bump
-		// tax_retry_count ("Tax retries: 1" on every healthy one-off invoice,
-		// found live on FLOW I12/NIM-000258). Derived from the invoice's
-		// PRIOR state rather than the caller: RetryTaxForInvoice gates on
-		// pending so it always counts, and a re-finalize of a STUCK
-		// draft (prior compute failed → pending) counts too — that
-		// second compute genuinely is a retry. Cycle invoices never pass
-		// through here at build time, so the counter now uniformly means
-		// "attempts after the initial computation" for both invoice types.
+		// Count no retry unless tax_status was pending before this
+		// computation. On a fresh draft (still the create-time 'ok') this is
+		// the first attempt, the finalize-time compute of an operator's
+		// invoice; counting it would show "Tax retries: 1" on every healthy
+		// one-off invoice. The invoice's prior state decides, not the caller:
+		//   - RetryTaxForInvoice on a pending draft counts;
+		//   - finalizing again a draft whose first compute failed (now
+		//     pending) counts too: that compute is a retry.
+		// An invoice billing builds is not computed here when it is built,
+		// so the counter means "attempts after the first computation" for
+		// both kinds of invoice.
 		InitialAttempt: inv.TaxStatus != domain.InvoiceTaxPending,
-		// The header this computation read; the write is refused if a line
-		// changed it meanwhile (#1298).
+		// Send the subtotal and discount this computation read.
+		// UpdateTaxAtomic refuses the write (invoice_lines_changed) if a line
+		// added since changed them.
 		BasisSubtotalCents: inv.SubtotalCents,
 		BasisDiscountCents: inv.DiscountCents,
 	}
@@ -3604,8 +3689,9 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	}
 	out, err := e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis, hook)
 	if err != nil && hookErr != nil {
-		// Its own budget: the write's may be what ran out (a lock wait in
-		// the finalize), and the try must still be counted.
+		// Count the failed retry on a commitBudget of its own: the write's
+		// budget may be what ran out (a lock wait in the finalize), and the
+		// retry must still be counted.
 		countCtx, countCancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
 		defer countCancel()
 		next := nextTaxRetry(countCtx, domain.InvoiceTaxPending, inv.TaxErrorCode, inv.TaxRetryCount)
@@ -3654,11 +3740,10 @@ func nextTaxRetry(ctx context.Context, status domain.InvoiceTaxStatus, errCode s
 	if !retryable {
 		return nil
 	}
-	// attempts here is BEFORE the increment that UpdateTaxAtomic
-	// applies, so the next attempt index is `attempts` (0-based
-	// schedule).
+	// Schedule no next retry when this was the last allowed attempt.
+	// attempts is the count before UpdateTaxAtomic adds this one, so it is
+	// also this attempt's index in taxRetryBackoff's 0-based schedule.
 	if attempts >= maxTaxRetryAttempts-1 {
-		// This was the final attempt; no next retry to schedule.
 		return nil
 	}
 	t := clock.Now(ctx).Add(taxRetryBackoff(attempts))
@@ -3672,12 +3757,13 @@ func (e *Engine) TenantLocation(ctx context.Context, tenantID string) (*time.Loc
 	return e.tenantLocation(ctx, tenantID)
 }
 
-// netPaymentTermDays resolves the tenant's Net terms for an invoice the engine
-// writes. 0 is a real setting ("Due on receipt": due_at == issued_at), not
-// "unset" — the column is NOT NULL DEFAULT 30, so unset never reads as 0. A
-// settings read failure is an error, not a Net 30 guess: a wrong due date
-// moves reminders and dunning by up to a year, so the caller fails its close
-// instead (P24; a cycle close is then retried per ADR-119).
+// netPaymentTermDays reads the tenant's net payment terms for an invoice the
+// engine writes. 0 is a real setting ("Due on receipt": due_at ==
+// issued_at), not "unset": the column is NOT NULL DEFAULT 30, so unset never
+// reads as 0. A failed settings read is an error, never a Net 30 guess: a
+// wrong due date moves reminders and dunning by up to a year. The caller
+// fails instead, and a failed period close is retried (ADR-119). A negative
+// value is refused.
 func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, error) {
 	if e.settings == nil {
 		return 30, nil // test seam; production always wires settings
@@ -3692,14 +3778,19 @@ func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, 
 	return ts.NetPaymentTerms, nil
 }
 
-// tenantLocation resolves the tenant's billing timezone (the one org-level
-// timezone, ADR-077). It anchors every month/year calendar advance (period
-// boundaries AND proration denominators, ADR-058) so billing date-math is
-// independent of the host time.Local and the value's ambient Location.
-// A settings read failure is an error, never UTC: a boundary computed in the
-// wrong zone moves hours of usage onto the neighbouring month's invoice, and
-// one failed read among several in a close would mix two zones on one invoice
-// (P24). UTC only when the setting itself is UTC or unset.
+// tenantLocation reads the tenant's billing timezone (the one org-level
+// timezone, ADR-077). Every month and year calendar step is computed in it
+// (period boundaries and proration denominators, ADR-058), so billing dates
+// never depend on the host's time.Local or a time value's own Location.
+//
+// It returns UTC only when the setting is UTC or unset. A failed settings
+// read is an error, never UTC:
+//   - a boundary computed in the wrong zone moves hours of usage onto the
+//     next or previous month's invoice;
+//   - one failed read among several in a period close would mix two zones
+//     on one invoice.
+//
+// An unknown zone name is refused.
 func (e *Engine) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
 	if e.settings == nil {
 		return time.UTC, nil // test seam; production always wires settings

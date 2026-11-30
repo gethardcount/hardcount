@@ -24,9 +24,10 @@ var (
 		prometheus.HistogramOpts{
 			Name: "hardcount_billing_cycle_duration_seconds",
 			Help: "Duration of billing cycle runs in seconds.",
-			// A tick bills everything due (ADR-006, amendment P27), so a busy
-			// billing day runs for hours. The buckets reach 4h: capped at
-			// 300s, histogram_quantile would report 300 for any long tick.
+			// The buckets reach 4h (14400s), because a tick bills everything
+			// due (ADR-006) and a busy billing day runs for hours. With 300s
+			// as the top bucket, histogram_quantile would report 300 for any
+			// longer tick.
 			Buckets: []float64{0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400},
 		},
 	)
@@ -70,13 +71,14 @@ var (
 		[]string{"table"},
 	)
 
-	// usageUnpricedQuantity is the operator's signal for usage that matched
-	// no price and was left off an invoice (#981). It is a signal, not a
-	// record: it resets on restart and is not per customer. The per-customer
-	// view is the no_price row of GET /v1/customers/{id}/usage, and the WARN
-	// names the meter by id and event name. A meter label would add a series
-	// for every meter of every account, never dropped.
-	// Both modes start at 0 (init below), as the dead-letter counters do.
+	// usageUnpricedQuantity counts, by mode, usage that matched no price and
+	// was left off an invoice. It is an operator signal, not a record: it
+	// resets on restart and is not per customer. The per-customer view is the
+	// no_price row of GET /v1/customers/{id}/usage, and the WARN names the
+	// meter by id and event name. It has no meter label: that would add a
+	// Prometheus time series for every meter of every account, and none would
+	// ever be removed. Both modes start at 0 (init below), so each series
+	// exists before its first increment.
 	usageUnpricedQuantity = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_usage_unpriced_quantity_total",
@@ -146,12 +148,13 @@ func recordUsageUnpriced(live bool, quantity float64) {
 	usageUnpricedQuantity.WithLabelValues(modeLabel(live)).Add(quantity)
 }
 
-// recordReconcilerSweep records one recovery-reconciler sweep, a var so tests
-// can observe it. It always
-// counts a 'run', so operators can alert on a reconciler that stops running.
-// It also adds the items advanced and the per-row errors of this tick. mode
-// is "live" or "test". The counts feed dashboards and alerts per reconciler,
-// such as one for a stuck tax-reversal backlog.
+// recordReconcilerSweep records one run of a recovery reconciler (a
+// Reconciler, see reconciler_driver.go) in one mode, "live" or "test". It
+// always counts a 'run', so operators can alert on a reconciler that stops
+// running. It also adds the rows whose work the run did ('advanced') and its
+// per-row errors. The counts feed dashboards and alerts per reconciler, such
+// as one for a stuck tax-reversal backlog. It is a var so tests can observe
+// it.
 var recordReconcilerSweep = func(reconciler, mode string, advanced, errs int) {
 	reconcilerSweeps.WithLabelValues(reconciler, mode, "run").Inc()
 	if advanced > 0 {

@@ -11,16 +11,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// windowUsage reads one invoice's usage, each window once: one read covers
-// every meter of the invoice for a window, and a meter priced by several
-// prices has its buckets read once per window and price set. The cycle close
-// and the cancel's final invoice bill their usage lines from it.
+// windowUsage reads and keeps one invoice's usage, so each read is made
+// once. One read gives every meter's total for a window (meterTotal). A
+// meter not priced by one catch-all price has its per-price buckets read
+// once per window and set of prices (claimBuckets). The period close and the
+// cancel's final invoice bill their usage lines from it.
 //
-// meters is every meter the invoice bills, read once for the close. The
-// totals are read under these meters' aggregations, and the closers' rater
-// reads its meters from here too (closeMeters), so every read of the invoice
-// uses one aggregation per meter even if an aggregation PATCH commits during
-// the close (one is allowed until the meter's first event, ADR-130 §2).
+// meters is every meter the invoice bills, read once for the invoice. The
+// totals are read with these meters' aggregations, and the rater of the
+// close or cancel reads its meters from here too (closeMeters). So every
+// read for the invoice uses one aggregation per meter, even if a PATCH
+// that changes a meter's aggregation commits meanwhile (allowed until the
+// meter's first event, ADR-130 §2).
 type windowUsage struct {
 	e         *Engine
 	sub       domain.Subscription
@@ -79,17 +81,19 @@ func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, meter do
 	return b, nil
 }
 
-// closeMeters is the closers' PriceSource: prices and rules as the engine
-// reads them, and each meter as the close read it (windowUsage.meters).
+// closeMeters is a PriceSource that reads plan prices and customer overrides
+// through the embedded PriceSource, and answers each meter from meters, read once
+// before rating. The period close and the cancel pass windowUsage.meters;
+// rateCurrentPeriod passes its own read (readMeters).
 type closeMeters struct {
 	PriceSource
 	meters map[string]domain.Meter
 }
 
-// Meter is the meter as the close read it. Every meter a closer rates is
-// priced by one of the plans the close read its meters from
-// (meterUsageIntervals), so a meter that is not there is a bug, not a read to
-// make now.
+// Meter returns meterID from the meters read before rating, or an error
+// when it is not there. Every meter rated is priced by a plan whose meters
+// were read (meterUsageIntervals), so a missing meter is a bug. It is not
+// read now.
 func (c closeMeters) Meter(_ context.Context, _, meterID string) (domain.Meter, error) {
 	m, ok := c.meters[meterID]
 	if !ok {

@@ -17,58 +17,69 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// One rater (ADR-130 PR-1). Every path that prices a subscription period's
-// usage prices it in rateUsageWindows: the period close (buildLineItems), the
-// immediate cancel (buildCancelLineItems), the previews (previewWindow,
-// previewAsClose), the live credit balance (unbilledUsageCents) and customer
-// usage (RateCurrentPeriod, RateWindow). The callers choose the windows and
-// own their wording: a closer logs and counts what it left out, a preview
-// warns.
+// rateUsageWindows prices a subscription period's usage for every caller
+// (ADR-130):
+//   - the period close (buildLineItems) and the immediate cancel
+//     (buildCancelLineItems);
+//   - the previews (previewWindow, previewAsClose);
+//   - the live credit balance (unbilledUsageCents);
+//   - customer usage (RateCurrentPeriod, RateWindow).
 //
-// A window is one stretch of a billing period during which a subscription
-// was on one plan, for one meter that plan prices (ADR-130 §9). Each window
-// is priced by its own plan's prices, so a period an earlier release's plan
-// change split between two plans that price one meter bills two lines, and
-// tiers restart in each window.
+// Each caller chooses the windows and words what was left out. The period
+// close and the cancel log it and count it; a preview shows a warning.
+//
+// A window (UsageWindow) is the span of a period a plan bills a meter over.
+// Each window is priced by its own plan's prices, and tiers restart in each
+// window (ADR-130 §9). So a period that an earlier Hardcount release's plan
+// change split between two plans pricing one meter bills two lines.
 
-// PriceSource is where the rater reads prices. It is defined here, by its
-// only consumer, and implemented over plan prices (planPrices).
+// PriceSource reads the meters, plan prices and customer overrides that
+// rateUsageWindows prices usage with. It is declared here, where it is used.
+// planPrices implements it over the pricing store.
 type PriceSource interface {
 	// Meter is the meter whose usage is priced.
 	Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error)
-	// PlanPrices are the plan's prices that take part at the pin, each with
-	// its version in force then, in claim order per meter (ADR-130 §4).
+	// PlanPrices returns the plan's prices in force at pin (the instant the
+	// plan's prices are read at for the period), each at its version in
+	// force then, in claim order (domain.ClaimOrder) per meter (ADR-130 §4).
 	PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) ([]domain.PlanPrice, error)
-	// Price is price with the customer's override in force at the pin
+	// Price returns price with the customer's override in force at pin
 	// applied.
 	Price(ctx context.Context, tenantID, customerID string, price domain.PlanPrice, pin ratePin) (domain.PlanPrice, error)
 }
 
-// ratePin is the instant a plan's prices are read at for one billing period
-// of a subscription: the plan's pin in that period (periodPins). Every window
-// of the plan in the period, and every reader of the period, reads the plan
-// there (ADR-130 §4 step 3, amended 2026-10-26).
+// ratePin is a plan's pin: the instant a plan's prices are read at for one
+// billing period of a subscription. periodPins says how it is chosen. Every
+// window of the plan in the period, and every caller that prices the period,
+// reads the plan's prices and the customer's overrides at this one instant,
+// so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
+// 2026-11-30).
 type ratePin struct {
 	at time.Time
 }
 
-// periodPins is the pin of each plan of one billing period of a
-// subscription: the later of the period start and the first instant in the
-// period at which the subscription was on the plan. So a plan the
-// subscription was on before the period reads at the period start, and a
-// price change made after that applies from the next period. A plan joined
-// in the period reads where it was joined: at a new subscription's start,
-// or at the start of the stretch an earlier release changed it to. A plan
-// left and joined again in the period keeps its first pin, so a period is
-// never repriced.
+// periodPins holds the pin of each plan of one billing period of a
+// subscription: the instant that plan's prices are read at for the period.
+// A plan's pin is the later of the period start and the first instant in
+// the period the subscription was on the plan. So:
+//   - A plan the subscription was on before the period is read at the period
+//     start. A price change made after that applies from the next period.
+//   - A plan joined in the period is read where it was joined: at a new
+//     subscription's start, or, after a plan change by an earlier Hardcount
+//     release, at the start of the planStretch (the time in a period the
+//     subscription was on one plan) on the new plan.
+//   - A plan left and joined again in the period keeps its first pin, so a
+//     period is never repriced.
 type periodPins struct {
-	// start is the period start: the pin of a plan the subscription was not
-	// on in the period.
+	// start is the period start. It is the pin of any plan the subscription
+	// was not on in the period.
 	start  ratePin
 	byPlan map[string]ratePin
 }
 
-// of is the pin of planID.
+// of returns planID's pin (the instant its prices are read at): its own
+// entry, or the period start for a plan the subscription was not on in the
+// period.
 func (p periodPins) of(planID string) ratePin {
 	if pin, ok := p.byPlan[planID]; ok {
 		return pin
@@ -76,21 +87,26 @@ func (p periodPins) of(planID string) ratePin {
 	return p.start
 }
 
-// planStretch is one stretch [start, end) of a billing period during which
-// the subscription was on planID: one billing_intervals row clipped to the
-// period, touching rows on one plan merged.
+// planStretch is a stretch: the time [start, end) in a billing period (or in
+// the window an estimate prices) the subscription was on one plan, planID.
+// It is one billing_intervals row clipped to the period, with touching rows
+// on the same plan merged into one. ADR-130's word table calls it a window.
 type planStretch struct {
 	planID     string
 	start, end time.Time
 }
 
-// planStretches returns the stretches of [start, end] from the
-// subscription's billing intervals (rows, in start order): each row clipped
-// to the window, empty ones dropped, and touching ones on one plan merged,
-// so a split that changes nothing never bills as two lines. The day-grade
-// decisions were made when the rows were written (ADR-101). Rows of one
-// subscription never overlap (billing_intervals_no_overlap), so the
-// stretches come in time order.
+// planStretches returns the stretches of [start, end] (the times the
+// subscription was on one plan) from its billing intervals (rows, in start
+// order):
+//   - each row is clipped to [start, end];
+//   - a row left empty is dropped;
+//   - touching rows on the same plan merge, so a split that changes nothing
+//     never bills as two lines.
+//
+// The whole-day rules were applied when the rows were written (ADR-101), so
+// it only clips and merges. Rows of one subscription never overlap
+// (billing_intervals_no_overlap), so the stretches come in time order.
 func planStretches(rows []domain.PlanInterval, start, end time.Time) []planStretch {
 	var out []planStretch
 	for _, iv := range rows {
@@ -114,19 +130,26 @@ func planStretches(rows []domain.PlanInterval, start, end time.Time) []planStret
 	return out
 }
 
-// pinsOf is the periodPins of sub's period that starts at periodStart, from
-// the period's stretches (planStretches). A plan joins at the start of its
-// first stretch, or at the subscription's start when that is later (a new
-// subscription's first period starts at midnight of its first day). Every
-// reader of a period takes its pins from here: the close, the cancel, the
-// previews, the live balance, customer usage, and usage ingest
-// (PeriodPlans).
+// pinsOf returns the pins of sub's period that starts at periodStart: the
+// instant each plan's prices are read at for the period. It works from the
+// period's stretches (planStretches), the times the subscription was on each
+// plan. A plan's pin is the latest of:
+//   - the start of its first stretch;
+//   - the subscription's start (a new subscription's first period starts at
+//     midnight of its first day, before the subscription started);
+//   - periodStart.
+//
+// Every caller that prices a period takes its pins from here: the period
+// close, the cancel, the previews, the live balance, customer usage, and
+// usage ingest (PeriodPlans).
 func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.Time) periodPins {
 	out := periodPins{start: ratePin{at: periodStart.UTC()}, byPlan: map[string]ratePin{}}
 	for _, st := range stretches {
 		at := st.start
-		// A subscription canceled before it ever started (a draft in earlier
-		// releases, or canceled by migration 00235) has no start.
+		// Move the pin to the subscription's start when that is later. A
+		// subscription canceled before it started (a draft from an earlier
+		// release, or one migration 00235 canceled) has no StartedAt, so its
+		// pin stays at the stretch start.
 		if sub.StartedAt != nil && sub.StartedAt.After(at) {
 			at = *sub.StartedAt
 		}
@@ -147,20 +170,28 @@ type PlanStretch struct {
 	From, To time.Time
 }
 
-// UsageWindow is one window [From, To) of a billing period over which the
-// close bills a meter's usage by PlanID's prices.
+// UsageWindow is a window: the span [From, To) of a billing period over
+// which the period close bills one meter's usage by PlanID's prices. It is
+// the time the subscription was on PlanID (a stretch), for a meter PlanID
+// prices. It starts at the stretch's start, or at the latest instant strictly
+// inside the stretch at which another subscription of the customer stopped
+// billing the meter (usageFloors.start).
 type UsageWindow struct {
 	PlanID   string
 	From, To time.Time
 }
 
-// PeriodPlan tells usage ingest how the close bills one billing period's
-// usage: its plan stretches (planStretches), each plan's pin (pinsOf), and,
-// once the plans' meters are read at those pins, the usage windows
-// (UsageWindows).
+// PeriodPlan tells usage ingest how the period close bills one billing
+// period's usage:
+//   - its stretches (planStretches): the time in the period the subscription
+//     was on each plan;
+//   - each plan's pin (pinsOf): the instant its prices are read at;
+//   - once the plans' meters are read at those pins, its usage windows
+//     (UsageWindows).
 type PeriodPlan struct {
 	stretches []planStretch
-	// Pins holds, by plan id, the plan's pin of the period.
+	// Pins holds, by plan id, the plan's pin for the period: the instant its
+	// prices are read at.
 	Pins map[string]time.Time
 	// BilledFrom is the start of the subscription's earliest billing
 	// interval: where the close began to bill it, the start of its first
@@ -168,10 +199,11 @@ type PeriodPlan struct {
 	BilledFrom *time.Time
 }
 
-// PeriodPlans reads sub's billing period [start, end) as the close bills it:
-// every stretch during which the subscription was on a plan, from its
-// billing intervals (rows, in start order), the pin of each plan of the
-// period, and where the close began to bill the subscription.
+// PeriodPlans reads sub's billing period [start, end) the way the period
+// close bills it, from its billing intervals (rows, in start order):
+//   - each stretch of the period the subscription was on one plan;
+//   - each plan's pin: the instant its prices are read at for the period;
+//   - where the period close began to bill the subscription (BilledFrom).
 func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.PlanInterval) PeriodPlan {
 	var billedFrom *time.Time
 	if len(rows) > 0 {
@@ -196,12 +228,16 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 	return out
 }
 
-// UsageWindows returns, by meter, the windows over which the close bills
-// the meter's usage, and the plan that bills each (meterUsageIntervals): a
-// stretch's window starts no earlier than another subscription's coverage
-// end of the meter (usageFloors). planMeters is the meters each plan prices
-// at its pin; coverageEnds is what the close reads for the period
-// (ListCustomerMeterCoverageEnds over [start, end]).
+// UsageWindows returns, by meter, the windows over which the period close
+// bills the meter's usage, each with the plan that bills it
+// (meterUsageIntervals). A window starts at its stretch's start, or at the
+// latest instant strictly inside the stretch at which another subscription
+// of the customer stopped billing the meter (usageFloors.start).
+//   - planMeters is the meters each plan prices at its pin, the instant its
+//     prices are read at for the period.
+//   - coverageEnds is what the period close reads for the period: the
+//     instants the customer's other subscriptions stopped billing each meter
+//     (ListCustomerMeterCoverageEnds over [start, end]).
 func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []domain.MeterCoverageEnd) map[string][]UsageWindow {
 	windows := meterUsageIntervals(p.stretches, planMeters, floorsOf(coverageEnds))
 	out := map[string][]UsageWindow{}
@@ -215,9 +251,11 @@ func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []
 	return out
 }
 
-// planPrices is the PriceSource over plan prices. It reads each plan's
-// prices at a pin once per rating, so every window of the plan, and the
-// window builder, see one price set.
+// planPrices is the PriceSource over the pricing store. It reads each plan's
+// prices at a pin (the instant a plan's prices are read at for the period)
+// once, and caches them for one rating: one pricing of a subscription's
+// usage. So every window of the plan, and planMetersAt, which builds the
+// windows' meters, see one price set.
 type planPrices struct {
 	pricing PricingReader
 	cache   map[planPin][]domain.PlanPrice
@@ -228,7 +266,8 @@ type planPin struct {
 	pin    ratePin
 }
 
-// prices is a new PriceSource for one rating.
+// prices returns a planPrices with an empty cache. Each pricing of a
+// subscription's usage takes a new one, so it reads its own prices.
 func (e *Engine) prices() *planPrices {
 	return &planPrices{pricing: e.pricing, cache: map[planPin][]domain.PlanPrice{}}
 }
@@ -250,11 +289,13 @@ func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pi
 	return got, nil
 }
 
-// Price applies the customer's override in force at the pin (ADR-130 §4
-// step 8). A missing override (errs.ErrNotFound) means list price. Any other
-// failure fails the rating; the caller's failure handling decides the retry.
-// Treating an override error as absence once billed a negotiated customer at
-// list price on a transient DB error.
+// Price applies the customer's override in force at pin, the instant the
+// plan's prices are read at for the period (ADR-130 §4 step 8):
+//   - an override: price with it applied;
+//   - none (errs.ErrNotFound): the list price;
+//   - any other error: returned, so the rating fails and the caller's
+//     failure handling decides the retry. Read as "no override", it would
+//     bill a negotiated customer at list price on a transient DB error.
 func (p *planPrices) Price(ctx context.Context, tenantID, customerID string, price domain.PlanPrice, pin ratePin) (domain.PlanPrice, error) {
 	o, err := p.pricing.GetOverrideAt(ctx, tenantID, customerID, price.ID, pin.at)
 	if err == nil {
@@ -277,11 +318,11 @@ func pricesOn(prices []domain.PlanPrice, meterID string) []domain.PlanPrice {
 	return out
 }
 
-// planMetersAt is, for each plan, the meters it prices at its pin of the
-// period (pins): the meters with a price that takes part then (ADR-130 §4
-// step 4). A meter whose prices were all removed before the pin is not on
-// the plan for that period, and neither is a meter whose first price comes
-// later.
+// planMetersAt returns, for each plan, the meters it prices at its pin in
+// pins (the instant the plan's prices are read at for the period): the
+// meters with a price in force then (ADR-130 §4 step 4). A meter whose
+// prices were all removed before the pin is not on the plan for that period,
+// and neither is a meter whose first price comes later.
 func planMetersAt(ctx context.Context, src PriceSource, tenantID string, plans map[string]domain.Plan, pins periodPins) (map[string][]string, error) {
 	out := make(map[string][]string, len(plans))
 	for _, planID := range slices.Sorted(maps.Keys(plans)) {
@@ -332,15 +373,17 @@ func (e *Engine) readMeters(ctx context.Context, tenantID string, planMeters map
 	return meters, nil
 }
 
-// rateWindow is one stretch of a billing period over which one plan's prices
-// for one meter price its usage.
+// rateWindow is one window (UsageWindow) over which one plan's prices for
+// one meter price its usage, after touching windows of the same plan and
+// meter are merged (rateWindows).
 type rateWindow struct {
 	planID  string
 	meterID string
 	iv      usageInterval
 }
 
-// usageReads reads one meter's usage buckets over one window.
+// usageReads reads one meter's usage over one window as buckets: the usage
+// each price of the meter takes, and the usage no price takes (PriceID "").
 type usageReads interface {
 	windowBuckets(ctx context.Context, w rateWindow, meter domain.Meter, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error)
 }
@@ -351,11 +394,14 @@ func catchAllOnly(prices []domain.PlanPrice) bool {
 	return len(prices) == 1 && len(prices[0].DimensionMatch) == 0
 }
 
-// windowBuckets is how the closers read a window. A meter priced by one
-// catch-all price is read by its own aggregation, in the one read that covers
-// every meter of the invoice for the window (AggregateForBillingPeriodByAgg);
-// its total is that price's bucket. Any other meter is read per price
-// (AggregateClaims). Both read under the meter's one aggregation (ADR-130 §2).
+// windowBuckets reads one meter's usage over a window for the period close
+// and the cancel:
+//   - a meter priced by one catch-all price is read by its own aggregation,
+//     in the one read that covers every meter of the invoice for the window
+//     (AggregateForBillingPeriodByAgg); its total is that price's bucket;
+//   - any other meter is read per price (AggregateClaims).
+//
+// Both use the one aggregation the invoice read for the meter (ADR-130 §2).
 func (w *windowUsage) windowBuckets(ctx context.Context, rw rateWindow, meter domain.Meter, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
 	if catchAllOnly(prices) {
 		total, err := w.meterTotal(ctx, rw.meterID, rw.iv)
@@ -390,7 +436,8 @@ type rateSite struct {
 	preview func(w rateWindow, err error) error
 }
 
-// fail is how a failure inside window w reads.
+// fail returns err as a failure inside window w is reported: wrapped by
+// s.preview when it is set, unchanged otherwise.
 func (s rateSite) fail(w rateWindow, err error) error {
 	if s.preview != nil {
 		return s.preview(w, err)
@@ -406,8 +453,9 @@ func (s rateSite) on() string {
 	return ""
 }
 
-// rater rates one subscription's usage windows, each at its plan's pin of
-// the period (pins).
+// rater prices one subscription's usage windows. Each window is priced at
+// its plan's pin in pins: the instant the plan's prices are read at for the
+// period.
 type rater struct {
 	prices               PriceSource
 	reads                usageReads
@@ -416,9 +464,11 @@ type rater struct {
 	tenantID, customerID string
 }
 
-// ratedBucket is one usage bucket of one window: priced, or left out because
-// no price of the window's plan takes it (unpriced) or it is below zero after
-// corrections.
+// ratedBucket is one usage bucket of one window: the usage one price of the
+// meter took, or the usage no price took. It is priced, or left out because:
+//   - no price of the window's plan takes it (unpriced); or
+//   - it is below zero after corrections (negative usage events, which
+//     ingest accepts to correct earlier usage).
 type ratedBucket struct {
 	w      rateWindow
 	meter  domain.Meter
@@ -429,10 +479,12 @@ type ratedBucket struct {
 }
 
 // rateUsageWindows prices each window's usage buckets in order, each at its
-// plan's pin of the period. Tiers restart in each window.
+// plan's pin (the instant the plan's prices are read at for the period).
+// Tiers restart in each window.
 //
-// It returns the buckets in order. On a failure it returns the buckets
-// before it too, so a closer logs what it left out up to there.
+// It returns the buckets in order. On a failure it also returns the buckets
+// before the failure, so the period close and the cancel log what they left
+// out up to there.
 func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ratedBucket, error) {
 	var out []ratedBucket
 	meters := map[string]domain.Meter{}
@@ -485,12 +537,14 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 		return ratedBucket{}, false, nil
 	}
 	b := ratedBucket{w: w, meter: meter, agg: agg}
-	// Corrections larger than the bucket's usage in this window: it counts as
-	// 0 and the rest is billed (#1193, net_negative.go).
+	// Return a bucket below zero as left out: corrections larger than its
+	// usage in this window make it count as 0, and the rest of the invoice is
+	// still billed (net_negative.go).
 	if qty.IsNegative() {
 		return b, true, nil
 	}
-	// No price of the plan took the usage: no price (ADR-130 §4 step 7).
+	// Return the usage no price of the plan took as left out, with no price
+	// (ADR-130 §4 step 7).
 	if agg.PriceID == "" {
 		return b, true, nil
 	}
@@ -498,10 +552,12 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 	if !ok {
 		return ratedBucket{}, false, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have at its pin", w.meterID, agg.PriceID, w.planID)
 	}
-	// The price in force at the plan's pin, for every window of the plan in
-	// the period and every caller: a preview equals the invoice across a
-	// mid-period edit. A failure fails the rating: a closer that skipped the
-	// bucket would bill it on no invoice.
+	// Read the price in force at the plan's pin (the instant its prices are
+	// read at for the period), with the customer's override. Every window of
+	// the plan and every caller use that one instant, so a preview equals the
+	// invoice even when the price is edited mid-period. A failure fails the
+	// rating: if the period close or the cancel skipped the bucket, no
+	// invoice would ever bill it.
 	price, err := r.prices.Price(ctx, r.tenantID, r.customerID, listed, pin)
 	if err != nil {
 		if r.site.preview != nil {
@@ -535,9 +591,10 @@ func lineMatch(p domain.PlanPrice) map[string]string {
 	return p.DimensionMatch
 }
 
-// invoiceLine is a priced bucket as a closer's invoice line, in the invoice
-// currency, over the bucket's window. suffix ends the description: it says
-// why a cancel's window ended early.
+// invoiceLine returns a priced bucket as an invoice line of the period close
+// or the cancel, in the invoice currency, over the bucket's window. suffix
+// ends the description: the cancel uses it to say why its window ended
+// early.
 func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem {
 	start, end := b.w.iv.start, b.w.iv.end
 	return domain.InvoiceLineItem{
@@ -560,10 +617,12 @@ func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem
 	}
 }
 
-// noteLeftOut is a closer's record of a bucket it left out: a WARN under the
-// closer's prefix ("cycle", "cancel"), and the quantity added to belowZero
-// (written on the closer's transaction) or to unpriced (counted after it
-// commits).
+// noteLeftOut records a bucket the period close or the cancel left out. It
+// logs a WARN under prefix ("cycle" or "cancel") and adds the quantity:
+//   - below zero: to belowZero, which the caller writes in the transaction
+//     that commits its decision;
+//   - unpriced: to unpriced, which the caller counts after that transaction
+//     commits.
 func (b ratedBucket) noteLeftOut(prefix string, sub domain.Subscription, unpriced unpricedUsage, belowZero netNegativeUsage) {
 	qty := b.agg.Quantity
 	if qty.IsNegative() {
@@ -577,8 +636,9 @@ func (b ratedBucket) noteLeftOut(prefix string, sub domain.Subscription, unprice
 	unpriced.add(b.w.meterID, qty)
 }
 
-// previewLine is a priced bucket as a preview line. Its description is the
-// one the closers write on the invoice line it predicts.
+// previewLine returns a priced bucket as a preview line. Its description is
+// the one invoiceLine gives the invoice line it predicts, without the
+// cancel's suffix.
 func (b ratedBucket) previewLine(currency string) PreviewLine {
 	return PreviewLine{
 		LineType:                 "usage",
@@ -601,15 +661,18 @@ func (b ratedBucket) previewLine(currency string) PreviewLine {
 func (b ratedBucket) previewWarning() string {
 	qty := b.agg.Quantity
 	if qty.IsNegative() {
-		// A legitimate state, not a pricing error: corrections can put a
-		// bucket's total below zero until new usage overtakes it.
+		// Warn that the bucket counts as 0. This is a legitimate state, not a
+		// pricing error: corrections can put a bucket's total below zero until
+		// new usage overtakes it.
 		return fmt.Sprintf("meter %q: net-negative usage so far (%s) after corrections — counted as 0", b.meter.EventName, qty.String())
 	}
-	// The quantity is what the operator needs to bill it by hand (#981).
+	// Warn that the usage is not billed, with its quantity: the operator needs
+	// it to bill the usage by hand.
 	return fmt.Sprintf("meter %q: %s %s matched no price of the plan — not billed", b.meter.EventName, qty.String(), b.meter.Unit)
 }
 
-// planMeter is one meter of one plan: the key of a closer's windows.
+// planMeter is one meter of one plan. It keys the usage windows that
+// meterUsageIntervals builds.
 type planMeter struct {
 	planID, meterID string
 }
@@ -627,8 +690,8 @@ func sortedPlanMeters(windows map[planMeter][]usageInterval) []planMeter {
 	return out
 }
 
-// rateWindows is each (plan, meter) of windows over its merged intervals, in
-// sortedPlanMeters order.
+// rateWindows lists the windows of each (plan, meter), with touching or
+// overlapping ones merged (mergeUsageIntervals), in sortedPlanMeters order.
 func rateWindows(windows map[planMeter][]usageInterval) []rateWindow {
 	var out []rateWindow
 	for _, k := range sortedPlanMeters(windows) {
@@ -639,11 +702,13 @@ func rateWindows(windows map[planMeter][]usageInterval) []rateWindow {
 	return out
 }
 
-// rateCloseUsage prices a closer's usage: each (plan, meter) over its
-// windows. The period close and the cancel share it. Each window is priced
-// at its plan's pin (pins). Each priced bucket is a line in currency whose
-// description ends with suffix; each bucket left out is logged under
-// logPrefix and added to unpriced or belowZero.
+// rateCloseUsage prices the usage of the period close or the cancel: each
+// (plan, meter) over its windows, at the plan's pin in pins (the instant the
+// plan's prices are read at for the period).
+//   - Each priced bucket becomes a line in currency whose description ends
+//     with suffix.
+//   - Each bucket left out is logged under logPrefix and added to unpriced or
+//     belowZero (noteLeftOut).
 func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows map[planMeter][]usageInterval, pins periodPins, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pins: pins, tenantID: sub.TenantID, customerID: sub.CustomerID}
 	buckets, err := r.rateUsageWindows(ctx, rateWindows(windows))
@@ -667,9 +732,10 @@ func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, sr
 	return lines, subtotal, nil
 }
 
-// ratePreviewUsage prices a preview's windows, each at its plan's pin
-// (pins). Each line takes its plan's currency. A failure names
-// the window's meter.
+// ratePreviewUsage prices a preview's windows, each at its plan's pin in pins
+// (the instant the plan's prices are read at for the period). Each line
+// takes its plan's currency, and each bucket left out becomes a warning. A
+// failure names the window's meter.
 func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows map[planMeter][]usageInterval, pins periodPins, plans map[string]domain.Plan) ([]PreviewLine, []string, error) {
 	site := rateSite{preview: func(w rateWindow, err error) error {
 		return fmt.Errorf("preview meter %q: %w", w.meterID, err)
