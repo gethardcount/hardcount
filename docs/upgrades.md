@@ -20,6 +20,72 @@ only way back.
    release would apply, and whether a migration is running now. If it says
    `no migration record`, stop: the upgrade will not run
    ([why](ops/runbook/migration-failed-midway.md#tables-but-no-migration-record)).
+   An install older than v0.11.0 upgrades to v0.11.0 first, then onward
+   ([how](#coming-from-a-release-before-v0110)).
+
+### Payment methods saved with no card details
+
+Releases before this one stored every payment method Stripe saved as a
+card. A method of another type, such as Link, sits as type `card` with no
+brand and no last 4 digits, and Hardcount can't charge it. The upgrade
+leaves these rows as they are. A later Stripe event for the same method
+does not change its type either: Hardcount reads the method from Stripe
+again, but keeps the type it stored. After you upgrade:
+
+1. List them in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one VM):
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT pm.tenant_id, pm.livemode, pm.customer_id, c.external_id, pm.id, pm.is_default, pm.created_at
+   FROM payment_methods pm
+   JOIN customers c ON c.tenant_id = pm.tenant_id AND c.id = pm.customer_id
+   WHERE pm.type = 'card' AND COALESCE(pm.card_last4, '') = '' AND pm.detached_at IS NULL
+   ORDER BY pm.tenant_id, pm.customer_id;
+   ```
+
+   **You see:** one row for each such payment method, or `(0 rows)`.
+2. Send each customer a setup link for a card: **Add payment method** on
+   the customer's page, or `POST /v1/customers/{id}/payment-methods/send-setup-email`
+   with an API key of its account and mode.
+
+   **You see:** once the customer saves a card, it is listed as the default.
+3. Then remove the blank one: the trash button beside it on the customer's
+   page, or `DELETE /v1/customers/{id}/payment-methods/{pm_id}`. Remove it
+   only after the card is saved, so the customer always has a method to
+   charge.
+
+   **You see:** the method is gone from the customer's list.
+
+### Coming from a release before v0.11.0
+
+Releases after v0.11.0 start from v0.11.0's database schema. An install of
+an earlier release upgrades to v0.11.0 first, then onward: two upgrades,
+each one as this page says. The steps under
+[Upgrade to v0.11.0](#upgrade-to-v0110) apply to the first one. A later
+release started on a database from before v0.11.0 changes nothing:
+`hardcount migrate status` says `no migration record`, and
+`hardcount migrate` stops with a message that names v0.11.0.
+
+### Coming from Velox
+
+Hardcount was called Velox before v0.9.0. v0.9.0 installs fresh only: it
+refuses a database made by Velox, a 0.8.x release or a build of Velox's
+`main` ([why](ops/runbook/migration-failed-midway.md#the-database-was-made-by-velox)).
+A Velox install on one VM does not get that far: its `.env` names `VELOX_*`
+settings, so `docker compose pull` (or `build`, from source) stops with
+`required variable HARDCOUNT_APP_DB_PASSWORD is missing a value`.
+A backup made by Velox cannot be restored into Hardcount either:
+`hardcount migrate status` reports `no migration record` for a Velox 0.8.x
+backup, and `made by Velox` for one from a later build.
+
+Install Hardcount fresh, with an empty database: a new VM, or a new Compose
+data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
+
+## Upgrade to v0.11.0
+
+These sections apply on the way to v0.11.0, to an install of an earlier
+release that upgrades to it.
 
 ### Migration 00225: finish charges first
 
@@ -824,55 +890,6 @@ What else changes:
 Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every subscription it reads: the migration drops
 `subscriptions.billing_threshold_amount_gte`, which it reads.
-
-### Payment methods saved with no card details
-
-Releases before this one stored every payment method Stripe saved as a
-card. A method of another type, such as Link, sits as type `card` with no
-brand and no last 4 digits, and Hardcount can't charge it. The upgrade
-leaves these rows as they are. A later Stripe event for the same method
-does not change its type either: Hardcount reads the method from Stripe
-again, but keeps the type it stored. After you upgrade:
-
-1. List them in the database shell
-   (`docker compose exec postgres psql -U hardcount -d hardcount` on one VM):
-
-   ```sql
-   SET app.bypass_rls = 'on';
-   SELECT pm.tenant_id, pm.livemode, pm.customer_id, c.external_id, pm.id, pm.is_default, pm.created_at
-   FROM payment_methods pm
-   JOIN customers c ON c.tenant_id = pm.tenant_id AND c.id = pm.customer_id
-   WHERE pm.type = 'card' AND COALESCE(pm.card_last4, '') = '' AND pm.detached_at IS NULL
-   ORDER BY pm.tenant_id, pm.customer_id;
-   ```
-
-   **You see:** one row for each such payment method, or `(0 rows)`.
-2. Send each customer a setup link for a card: **Add payment method** on
-   the customer's page, or `POST /v1/customers/{id}/payment-methods/send-setup-email`
-   with an API key of its account and mode.
-
-   **You see:** once the customer saves a card, it is listed as the default.
-3. Then remove the blank one: the trash button beside it on the customer's
-   page, or `DELETE /v1/customers/{id}/payment-methods/{pm_id}`. Remove it
-   only after the card is saved, so the customer always has a method to
-   charge.
-
-   **You see:** the method is gone from the customer's list.
-
-### Coming from Velox
-
-Hardcount was called Velox before v0.9.0. v0.9.0 installs fresh only: it
-refuses a database made by Velox, a 0.8.x release or a build of Velox's
-`main` ([why](ops/runbook/migration-failed-midway.md#the-database-was-made-by-velox)).
-A Velox install on one VM does not get that far: its `.env` names `VELOX_*`
-settings, so `docker compose pull` (or `build`, from source) stops with
-`required variable HARDCOUNT_APP_DB_PASSWORD is missing a value`.
-A backup made by Velox cannot be restored into Hardcount either:
-`hardcount migrate status` reports `no migration record` for a Velox 0.8.x
-backup, and `made by Velox` for one from a later build.
-
-Install Hardcount fresh, with an empty database: a new VM, or a new Compose
-data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
 
 ## Upgrade on one VM
 

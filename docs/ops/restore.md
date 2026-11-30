@@ -120,11 +120,11 @@ docker compose run --rm hardcount-api migrate status
 
 - `behind` lists the migrations the release will apply. Apply them now with `hardcount migrate` (on one VM, `docker compose run --rm hardcount-api migrate`). **You see:** `applied <n> migrations: the database is at version <v>`.
 - `ahead`: the backup came from a newer release. Install the release the backup came from, or a newer one, and run the check again.
-- `no migration record`: the backup was restored without its migration table. Restore it again, with the table, into an empty database. A Velox 0.8.x backup gives this answer too, and a later Velox build gives `made by Velox`: neither can be restored ([Coming from Velox](../upgrades.md#coming-from-velox)).
+- `no migration record`: the backup was restored without its migration table. Restore it again, with the table, into an empty database. A backup from a release before v0.11.0 gives this answer too: follow this page with v0.11.0, then upgrade ([Coming from a release before v0.11.0](../upgrades.md#coming-from-a-release-before-v0110)). A Velox 0.8.x backup gives this answer too, and a later Velox build gives `made by Velox`: neither can be restored ([Coming from Velox](../upgrades.md#coming-from-velox)).
 
 ### A backup with a charge in progress
 
-`hardcount migrate` can stop at migration 00225:
+This applies on the way to v0.11.0, to a backup made by a release before v0.10.0. `hardcount migrate` can stop at migration 00225:
 
 ```
 Hardcount upgrade stopped: 1 open or written-off invoice(s) have a charge in progress or a parked charge from the previous version.

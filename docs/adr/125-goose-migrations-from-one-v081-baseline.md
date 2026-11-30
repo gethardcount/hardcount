@@ -1,7 +1,7 @@
 # ADR-125: Run migrations with goose from one v0.8.1 baseline
 
 **Date:** 2026-10-18
-**Status:** Accepted (2026-10-18). The cut-over is built; it ships in v0.9.0. Amended 2026-10-22 ([#1354](https://github.com/gethardcount/hardcount/pull/1354)) and 2026-10-28 ([#1409](https://github.com/gethardcount/hardcount/pull/1409)): the takeover of a v0.8.x database and the upgrade from a build of `main` are dropped. v0.9.0 installs fresh only and refuses an older database. The text below about taking over a v0.8.x database is history. Amended 2026-10-30 ([#1499](https://github.com/gethardcount/hardcount/pull/1499)): the trigger for replacing `hardcount-migrate-safety` fired, and an `upgrade` CI job now checks that invoices read the same after an upgrade from the previous release ([amendment](#amendment-2026-10-30-an-upgrade-job-checks-that-invoices-survive-an-upgrade)). Amended 2026-11-08 ([#1619](https://github.com/gethardcount/hardcount/pull/1619)): the `migrations` job applies HEAD on Postgres 15 and 18 instead of 14 ([amendment](#amendment-2026-11-08-postgres-15-and-18-replace-14)).
+**Status:** Accepted (2026-10-18). The cut-over is built; it ships in v0.9.0. Amended 2026-10-22 ([#1354](https://github.com/gethardcount/hardcount/pull/1354)) and 2026-10-28 ([#1409](https://github.com/gethardcount/hardcount/pull/1409)): the takeover of a v0.8.x database and the upgrade from a build of `main` are dropped. v0.9.0 installs fresh only and refuses an older database. The text below about taking over a v0.8.x database is history. Amended 2026-10-30 ([#1499](https://github.com/gethardcount/hardcount/pull/1499)): the trigger for replacing `hardcount-migrate-safety` fired, and an `upgrade` CI job now checks that invoices read the same after an upgrade from the previous release ([amendment](#amendment-2026-10-30-an-upgrade-job-checks-that-invoices-survive-an-upgrade)). Amended 2026-11-08 ([#1619](https://github.com/gethardcount/hardcount/pull/1619)): the `migrations` job applies HEAD on Postgres 15 and 18 instead of 14 ([amendment](#amendment-2026-11-08-postgres-15-and-18-replace-14)). Amended 2026-11-30: the baseline is renewed at v0.11.0, as migration 259 ([amendment](#amendment-2026-11-30-the-baseline-is-renewed-at-v0110)).
 **Supersedes:** [ADR-124](124-plain-golang-migrate-each-file-sets-its-lock-limit.md), which was never built
 **Amends:** [ADR-073](073-selfhost-boot-and-bootstrap-contract.md) (decision 3, the migration runner, is replaced) and [ADR-107](107-unknown-is-terminal-until-a-human.md) (migration 0009's rollback stops shipping)
 
@@ -454,3 +454,28 @@ this check, in the same PR.
 **Not covered.** The tests run only on 16, which the Compose stack also
 ships. Postgres 17 is not run. No migration uses syntax newer than 15, and
 the check on 15 fails a migration that does.
+
+## Amendment 2026-11-30: the baseline is renewed at v0.11.0
+
+**Decision.** The baseline is migration 259,
+`baseline/00259_baseline.sql`: the schema of release v0.11.0, whose last
+file was 00259. It replaces `00180_baseline.sql` and the files 00181 to
+00259, which stay in git at tag `v0.11.0`. It was made as decision 2
+says, from v0.11.0's `hardcount migrate` built from the tag (its image
+was not published yet). The dump leaves out `goose_db_version` instead of
+`schema_migrations`, and 00223's `REVOKE` and `GRANT` on
+`restore_catchup` are appended as written, for the reason 0150's revoke
+is. A database made from the old files and one made from the new
+baseline give the same `pg_dump --schema-only`, owners and access rights
+included, under four role setups.
+
+**Who can upgrade.** A database at v0.11.0 holds row 259 and applies only
+the files after it. One from an earlier release has no row 259: the
+refusal of tables without the baseline's row answers it, and names
+v0.11.0 as the release to upgrade to first.
+
+**The rule.** The baseline is renewed only at a released version, as the
+first change after that release, so every database an install holds is
+one the baseline describes, or one a release can bring to it. Renewing it
+is a choice made when the history no longer helps its reader, not a step
+of every release.

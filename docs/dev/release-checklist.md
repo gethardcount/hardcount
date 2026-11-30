@@ -118,6 +118,8 @@ One pull request, merged before the tag, names the new release everywhere a read
 
 Then `grep -rn` for the previous release in `docs/` and `deploy/` finds only history (the CHANGELOG, records and decisions). The same pull request turns the CHANGELOG's Unreleased section into the release's, with a **Before upgrading** block: migrations and what can stop them, settings that now refuse a value, anything to add in Stripe, API answers that changed, and the Compose steps.
 
+The migration baseline, the starting schema, is renewed only at a released version, as the first change merged after that release, never in the release commit. A database from an earlier release then upgrades to that release first. Renewing it is a choice, not a step of this checklist ([Writing a database migration](migrations.md)).
+
 ## Fresh install and upgrade
 
 - [ ] The release can be verified. Push the tag, then at once create the release on it as a draft: `gh release create <tag> --draft --verify-tag --title <tag> --notes-file <notes>`. The tag's CI run signs both images, checks the signatures, records their build provenance and, as its last step, attaches the API image's SBOM to the release. The release must exist by then, about 40 minutes after the tag; a draft is enough, and it stays unpublished until the checks below pass. If the run fails at "Attach the SBOM to the release", create the draft and re-run the failed job. After that run is green: `gh release view <tag>` lists `hardcount-sbom.spdx.json`, and `gh attestation verify oci://ghcr.io/gethardcount/hardcount:<tag> --repo gethardcount/hardcount` passes, and so does the same command for `hardcount-dashboard`.
