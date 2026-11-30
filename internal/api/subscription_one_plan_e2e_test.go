@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // A subscription is on one plan. These tests drive the routes that name it
@@ -280,26 +282,45 @@ func TestE2E_SubscriptionPlanChange_ScheduleAndClear(t *testing.T) {
 
 // TestE2E_SchedulePlanChange_RefusesWhatItDoesNotTake: the route takes
 // plan_id alone. The earlier item route's keys (new_plan_id, immediate) are
-// 422s naming the key, a body with no plan is a 422 naming plan_id, and the
-// plan the subscription is on is a 422 naming plan_id. Each refusal leaves
-// nothing scheduled, writes no audit row and queues no event.
+// 422s naming the key, a body with no plan is a 422 naming plan_id, and so are
+// the plan the subscription is on and a plan with another billing timing. Each
+// refusal leaves nothing scheduled, writes no audit row and queues no event.
 func TestE2E_SchedulePlanChange_RefusesWhatItDoesNotTake(t *testing.T) {
-	r := newLagRig(t, "in_advance")
+	for timing, other := range map[string]string{"in_advance": "in_arrears", "in_arrears": "in_advance"} {
+		t.Run(timing, func(t *testing.T) { refusesWhatItDoesNotTake(t, timing, other) })
+	}
+}
+
+func refusesWhatItDoesNotTake(t *testing.T, timing, other string) {
+	r := newLagRig(t, timing)
 	at := lagP0.Add(5 * 24 * time.Hour)
+	otherTiming := r.must(http.MethodPost, "/v1/plans", at, map[string]any{
+		"code": "other-timing", "name": "Other timing", "currency": "USD", "billing_interval": "monthly",
+		"base_amount_cents": 2000, "base_bill_timing": other, "prices": []map[string]any{},
+	}, http.StatusCreated)["id"]
+	// The message names the plan that bills at the start of each period.
+	timingMessage := "This subscription's plan bills its base fee at the start of each period, and the new plan doesn't."
+	if other == "in_advance" {
+		timingMessage = "The new plan bills its base fee at the start of each period, and this subscription's plan doesn't."
+	}
 	audit := len(r.subAudit(r.subID))
 	cases := []struct {
-		name, param string
-		body        map[string]any
+		name, param, begins string
+		body                map[string]any
 	}{
-		{"new_plan_id", "new_plan_id", map[string]any{"new_plan_id": r.planB}},
-		{"immediate", "immediate", map[string]any{"plan_id": r.planB, "immediate": true}},
-		{"no plan", "plan_id", map[string]any{}},
-		{"the same plan", "plan_id", map[string]any{"plan_id": r.planA}},
+		{"new_plan_id", "new_plan_id", "", map[string]any{"new_plan_id": r.planB}},
+		{"immediate", "immediate", "", map[string]any{"plan_id": r.planB, "immediate": true}},
+		{"no plan", "plan_id", "", map[string]any{}},
+		{"the same plan", "plan_id", "", map[string]any{"plan_id": r.planA}},
+		{"another billing timing", "plan_id", timingMessage, map[string]any{"plan_id": otherTiming}},
 	}
 	for _, tc := range cases {
 		code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", at, tc.body)
 		if code != http.StatusUnprocessableEntity || errParam(raw) != tc.param {
 			t.Errorf("%s: %d %s, want 422 naming %s", tc.name, code, raw, tc.param)
+		}
+		if !strings.Contains(string(raw), `"message":"`+tc.begins) {
+			t.Errorf("%s: %s, want a message that begins %q", tc.name, raw, tc.begins)
 		}
 	}
 	wantPlanFields(t, "GET after the refusals", r.must(http.MethodGet, "/v1/subscriptions/"+r.subID, at, nil, http.StatusOK), r.planA, "", time.Time{})
@@ -309,4 +330,42 @@ func TestE2E_SchedulePlanChange_RefusesWhatItDoesNotTake(t *testing.T) {
 	if n := len(r.subEvents(r.subID, domain.EventSubscriptionPendingChangeScheduled)); n != 0 {
 		t.Errorf("subscription.pending_change.scheduled events after the refusals = %d, want 0", n)
 	}
+}
+
+// TestE2E_SchedulePlanChange_RefusedWhenTheTimingIsEditedBesideIt: a change is
+// refused when the new plan's billing timing is edited beside it. Accepted,
+// the close that applied it failed on every run: the invoice for its usage had
+// the period of the base fee's invoice.
+func TestE2E_SchedulePlanChange_RefusedWhenTheTimingIsEditedBesideIt(t *testing.T) {
+	r := newPPRig(t, "timing race")
+	ctx := context.Background()
+	admin := testutil.AdminPool(t)
+	calls := r.meter("calls", "sum")
+	from, prices := r.shapePlan("from", "monthly", 1000, "in_advance", perUnit(calls, "10", nil))
+	to, _ := r.shapePlan("to", "monthly", 2000, "in_advance")
+	sub, p0, p1 := r.subscribe(time.Time{}, r.customer("tr-cus"), from)
+	r.ingest(time.Time{}, "tr-cus", "calls", 10, recent(p0), nil)
+
+	// Raw SQL, locked as pricing's UpdatePlan locks: the edit must commit while
+	// the change's write waits for the plan.
+	edit := hold(t, admin, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, to)
+	if _, err := edit.tx.Exec(`UPDATE plans SET base_bill_timing = 'in_arrears' WHERE id = $1`, to); err != nil {
+		t.Fatal(err)
+	}
+	schedule := r.async(http.MethodPost, "/v1/subscriptions/"+sub+"/schedule-plan-change", map[string]any{"plan_id": to})
+	testutil.WaitForLockWaiter(t, ctx, admin, "SET pending_plan_id = $1")
+	if err := edit.tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := wait(t, "schedule", schedule)
+	if got.code != http.StatusUnprocessableEntity || flowStr(got.body, "error", "param") != "plan_id" {
+		t.Errorf("schedule: %d %s, want 422 on plan_id", got.code, got.raw)
+	}
+
+	// The close bills the usage and the next period's base fee, on the plan the
+	// subscription has.
+	r.run(p1.Add(time.Hour))
+	wantLines(t, "the close", r.cycle(sub, p1), names(prices[0], "calls"), `
+base_fee "from - base fee" amount=1000
+usage "calls (units)" qty=10 amount=100 price=calls`)
 }

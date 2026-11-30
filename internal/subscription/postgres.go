@@ -964,6 +964,33 @@ func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSub
 		code)).WithCode("already_on_plan")
 }
 
+// refuseTimingChangeTx refuses a scheduled change from planID to a plan with
+// another billing timing. From in_advance to in_arrears, the close that
+// applied it would bill a period that is already invoiced, and fail on every
+// run if it had anything to bill.
+//
+// It runs after the write that names newPlanID: that write's foreign-key check
+// holds the plan FOR KEY SHARE, so a timing edit, which locks it FOR UPDATE,
+// committed first and is read here, or waits and finds the plan used. A write
+// that names the plan already pending takes no lock and needs none: the plan
+// was used before it.
+func refuseTimingChangeTx(ctx context.Context, tx *sql.Tx, planID, newPlanID string) error {
+	var current, next domain.BillTiming
+	if err := tx.QueryRowContext(ctx, `
+		SELECT own.base_bill_timing, next.base_bill_timing FROM plans own, plans next
+		WHERE own.id = $1 AND next.id = $2`, planID, newPlanID).Scan(&current, &next); err != nil {
+		return fmt.Errorf("check the plans' billing timing: %w", err)
+	}
+	if current == next {
+		return nil
+	}
+	which := "This subscription's plan bills its base fee at the start of each period, and the new plan doesn't."
+	if next == domain.BillInAdvance {
+		which = "The new plan bills its base fee at the start of each period, and this subscription's plan doesn't."
+	}
+	return errs.Invalid("plan_id", which+" A plan change can't switch that: cancel the subscription and create a new one on the new plan.")
+}
+
 // refuseMeterOverlapTx runs the double-billing guard
 // (Service.rejectMeterOverlap) again on the write's transaction, after the
 // write: planID, which the write just put on subscription subID as its
@@ -1034,7 +1061,8 @@ func (s *PostgresStore) LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, ten
 }
 
 // SetPendingPlanTx schedules pendingPlanID to take effect at effectiveAt, on
-// tx, then checks the meter overlap again (refuseMeterOverlapTx). The caller
+// tx, then checks on it the rules a write since the caller's reads can break:
+// one subscription per plan, the bill timing and the meter overlap. The caller
 // holds the row lock from LockForPlanChangeTx, so the change rests on the
 // state the caller checked. The UPDATE takes the lock itself if the caller
 // did not.
@@ -1056,6 +1084,9 @@ func (s *PostgresStore) SetPendingPlanTx(ctx context.Context, tx *sql.Tx, _ stri
 		return domain.Subscription{}, err
 	}
 	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, subscriptionID, pendingPlanID); err != nil {
+		return domain.Subscription{}, err
+	}
+	if err := refuseTimingChangeTx(ctx, tx, sub.PlanID, pendingPlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 	if err := refuseMeterOverlapTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {

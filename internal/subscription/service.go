@@ -593,8 +593,8 @@ func errNotActive(status domain.SubscriptionStatus) error {
 
 // checkPlanChange runs a plan change's checks on reads outside its
 // transaction. A change onto an archived plan, a meter another subscription
-// bills, another currency or another bill timing is refused now, not at the
-// period boundary where it would take effect.
+// bills or another currency is refused now, not at the period boundary where
+// it would take effect.
 func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID string, input PlanChangeInput) error {
 	if input.PlanID == "" {
 		return errs.Required("plan_id")
@@ -613,14 +613,9 @@ func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID 
 	if s.plans == nil {
 		return nil
 	}
-	currentPlan, err := s.plans.GetPlan(ctx, tenantID, sub.PlanID)
-	if err != nil {
-		return fmt.Errorf("read the subscription's plan %s: %w", sub.PlanID, err)
-	}
-	// Read the new plan, refusing an archived one as Create does: a move onto
-	// it would start new billing on a retired price (ADR-067).
-	newPlan, err := s.readNewPlan(ctx, tenantID, input.PlanID)
-	if err != nil {
+	// Refuse an archived plan, as Create does: a move onto it would start new
+	// billing on a retired price (ADR-067).
+	if _, err := s.readNewPlan(ctx, tenantID, input.PlanID); err != nil {
 		return err
 	}
 	// Double-billing guard: the new plan's meters must be disjoint from those
@@ -635,37 +630,17 @@ func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID 
 	if err := s.rejectCurrencyMismatch(ctx, tenantID, sub.CustomerID, sub.ID, input.PlanID, sub.PlanID); err != nil {
 		return err
 	}
-	// Treat an unset bill timing on either plan as in_arrears. Plans made
-	// before ADR-031 have none, and the engine defaults the same way.
-	currentTiming := currentPlan.BaseBillTiming
-	if currentTiming == "" {
-		currentTiming = domain.BillInArrears
-	}
-	newTiming := newPlan.BaseBillTiming
-	if newTiming == "" {
-		newTiming = domain.BillInArrears
-	}
-	// A plan change across bill timings (in_advance ↔ in_arrears) is
-	// unsupported — no industry peer documents it as an in-place change
-	// (2026-05-21 verification). The operator cancels and starts a new
-	// subscription on the target plan. A change to another billing interval
-	// is allowed: the close that applies it starts the next period on the
-	// new plan's interval.
-	if currentTiming != newTiming {
-		return errs.Invalid("plan_id", fmt.Sprintf(
-			"bill_timing change is not supported on plan-swap (current %s, new %s); cancel the subscription and start a new one with the target plan",
-			currentTiming, newTiming))
-	}
 	return nil
 }
 
 // SchedulePlanChange schedules the subscription's move to input.PlanID at
 // the end of the current period, and returns the subscription as written.
 // checkPlanChange runs first, outside the transaction. Then, under the
-// subscription row lock (#1270), the meter check runs again, since a
-// subscription of the customer created or changed since may bill a meter of
-// the new plan, and the write queues subscription.pending_change.scheduled
-// in the same transaction. The period's close applies the change
+// subscription row lock (#1270), the status, same-plan and meter checks run
+// again, and the write checks one subscription per plan, the billing timing
+// and the meters (SetPendingPlanTx). The archived-plan and currency checks do
+// not run again. The write queues subscription.pending_change.scheduled in
+// the same transaction. The period's close applies the change
 // (ApplyDuePlanChange); a later schedule replaces it.
 func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscriptionID string, input PlanChangeInput) (domain.Subscription, error) {
 	if err := s.checkPlanChange(ctx, tenantID, subscriptionID, input); err != nil {
