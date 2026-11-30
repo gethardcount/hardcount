@@ -28,10 +28,11 @@ const (
 // loses nothing: the sweep finds the flag on its next tick and finishes the
 // job. Errors are logged, never returned, for the same reason.
 //
-// at anchors the credit application and a credit-covered settle. A cycle
-// close passes its own period instant (the credits that were live at the
-// boundary are the ones that apply, and paid_at lands there); a nil at uses
-// the instant bound on ctx (a request's, or a job's row's).
+// at is the instant credits are applied at, and the paid_at of an invoice
+// the credits pay in full. A period close passes its period's instant: the
+// credits live at that boundary are the ones that apply, and paid_at lands
+// there. A nil at uses the instant bound on ctx (a request's, or a job's
+// row's).
 //
 // A draft (tax pending) is not collected: the claim requires
 // status=finalized, so the call is a no-op until it finalizes.

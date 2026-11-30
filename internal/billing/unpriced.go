@@ -4,18 +4,17 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Unpriced usage (#981, ADR-096 amendment): usage that matches no price of
-// its subscription's plan has no price, so an invoice is built and sent
-// without it. That is the peer norm (Lago bills it at a $0
-// default, Metronome and Orb leave it off). It is never silent: each place
-// that builds an invoice without it logs a WARN and adds the quantity to
-// hardcount_usage_unpriced_quantity_total. The invoice builders are
-// the period close and the cancel final invoice (buildLineItems,
-// buildCancelLineItems).
-
 // unpricedUsage is the quantity per meter id that one invoice decision left
-// unpriced. A builder fills it; the caller records it once the decision is
-// final, so a close that rolls back and is retried does not count twice.
+// unpriced: usage that matches no price of its subscription's plan (ADR-096
+// amendment). The invoice is built and sent without it, as other billing
+// systems do (Lago bills it at a $0 default, Metronome and Orb leave it off).
+// It is never silent:
+//   - each invoice builder (buildLineItems for the period close,
+//     buildCancelLineItems for a cancel's final invoice) logs a WARN and adds
+//     the quantity here, in rate.go;
+//   - the caller records it to hardcount_usage_unpriced_quantity_total once
+//     the decision is final, so a period close that rolls back and is
+//     retried does not count twice.
 type unpricedUsage map[string]decimal.Decimal
 
 func (u unpricedUsage) add(meterID string, qty decimal.Decimal) {

@@ -14,9 +14,10 @@ import (
 // invoice running did not charge it.
 var errChargeClaimRefused = errors.New("another charge of the invoice was running")
 
-// chargeNotMade is a charge this run did not make and a later run makes:
-// domain.ErrLeftForNextRun, joined with why. Its operator message, in the
-// run's log, says what happened and what to do.
+// chargeNotMade is the error for a charge this run did not make and a later
+// run makes. It unwraps to domain.ErrLeftForNextRun and to the cause that
+// stopped the charge. Its operator message, in the run's log, says what
+// happened and what to do.
 type chargeNotMade struct {
 	invoice    string // as the operator knows it: its number, else its id
 	why        string // what stopped the charge, in plain words
@@ -48,10 +49,11 @@ func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextR
 
 // chargeNotMadeFor is what a run that did not charge inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
-// be applied, a transient answer. The invoice's store answers whether its
-// claim would be taken now, and if not, why not (ChargeClaimStateOf, the
-// claim's own SQL), since a charger can keep its hold or fail to release it,
-// so the error that stopped the charge does not say on its own what is left.
+// be applied, a transient answer. It asks the invoice store whether the
+// charge claim on inv could be taken now, and if not, why not
+// (ChargeClaimStateOf, the claim's own SQL). The error that stopped the
+// charge cannot tell this alone: a charger can keep its claim on the
+// invoice, or fail to release it.
 //   - Nothing to charge, or the customer paying on the hosted page: nil.
 //     Nothing is this job's to do.
 //   - An earlier charge attempt has not finished: a chargeNotMade, held.

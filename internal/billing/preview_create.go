@@ -18,29 +18,24 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister returns the customer's subscriptions so we can resolve
-// the implicit subscription pick. Mirrors
-// the customer-usage SubscriptionLister surface so a single subscription
-// store implementation satisfies both.
+// SubscriptionLister lists a customer's subscriptions and reads one by id,
+// so CreatePreview can choose a subscription when the request names none.
+// Its List is the same method as usage.SubscriptionLister's, so one
+// subscription store serves both.
 type SubscriptionLister interface {
 	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 }
 
-// PreviewService composes the per-domain reads behind
-// POST /v1/invoices/create_preview. See docs/dev/design/create-preview.md.
+// PreviewService answers POST /v1/invoices/create_preview. See
+// docs/dev/design/create-preview.md.
 //
-// The hard work — dimension-match-aware aggregation in
-// usage.AggregateClaims and per-rule pricing via
-// domain.ComputeAmountCents — already exists in the engine's one rater
-// (rateUsageWindows, rate.go). This
-// service is a thin composition: customer existence → subscription
-// resolution → the time bound → period resolution → defer to
-// engine.previewWithWindow for the actual line generation.
-//
-// We deliberately compose against Engine (rather than reimplementing the
-// per-(meter, rule) walk here) so create_preview rates usage with the
-// engine's own code — preview math == invoice math by construction.
+// It checks the customer exists, picks the subscription and the period,
+// and asks the engine for the lines (previewCycle or previewWithWindow). It
+// rates nothing itself. The engine rates usage with the rater that prices
+// the invoice (rateUsageWindows, rate.go): usage per price from
+// usage.AggregateClaims, priced by domain.ComputeAmountCents. So a preview
+// does the same math as the invoice it estimates.
 type PreviewService struct {
 	engine        *Engine
 	customers     CustomerLookup
@@ -122,19 +117,16 @@ func (s *PreviewService) CreatePreview(ctx context.Context, tenantID string, req
 	return s.engine.previewWithWindow(ctx, sub, from, to)
 }
 
-// resolveSubscription picks the subscription the preview will run
-// against. Two paths:
+// resolveSubscription returns the subscription the preview runs against:
 //
-//   - Explicit subscriptionID: look it up. ErrNotFound propagates as 404.
-//     Cross-customer mismatch surfaces as 422 validation_error — defensive
-//     against the operator typoing both IDs to plausible-but-wrong values.
-//
-//   - Implicit (subscriptionID == ""): list the customer's subs, filter
-//     to active, pick the one with the most recent
-//     current_period_start (same heuristic as customer-usage's primary
-//     active subscription pick). Zero matches → coded
-//     customer_has_no_subscription so the dashboard's empty-state branch
-//     covers both surfaces.
+//   - subscriptionID set: read it; ErrNotFound becomes a 404. A subscription
+//     of another customer is a 422 validation_error, in case the caller
+//     mistyped both ids into a pair that exists but does not match.
+//   - subscriptionID empty: the customer's active subscription whose current
+//     period started last (pickPrimarySubscription, the customer usage
+//     view's choice too). With none, a 422 with code
+//     customer_has_no_subscription, the code the customer usage endpoint
+//     answers too, so the dashboard handles both with one branch.
 func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, customerID, subscriptionID string) (domain.Subscription, error) {
 	subscriptionID = strings.TrimSpace(subscriptionID)
 
@@ -217,8 +209,9 @@ func resolveCreatePreviewPeriod(period CreatePreviewPeriod, sub domain.Subscript
 		return period.From, period.To, nil
 	}
 
-	// Only a subscription canceled before it ever started (a draft in earlier
-	// releases, or canceled by migration 00235) has no start and no period.
+	// Refuse with subscription_has_no_cycle when the subscription has no
+	// current period. Only one canceled before it ever started (a draft in
+	// earlier releases, or canceled by migration 00235) has none.
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return time.Time{}, time.Time{}, errs.Invalid(
 			"period",

@@ -8,19 +8,22 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// ADR-101: every base-fee and usage stretch the engine bills comes from
-// billing_intervals, the record of which plan covered which stretch of a
-// subscription's time, written with the plan. The reader only intersects
-// rows with a window. A subscription with a plan and no interval row is a
-// writer bug, and its billing fails.
+// The engine learns which plan a subscription was on, and when, only from
+// billing_intervals (ADR-101). Each row is a span of the subscription's time
+// on one plan, written with the plan. Every base fee
+// and usage window the engine bills comes from these rows, and the reader
+// only clips them to a window. A subscription with a plan and no row is a
+// bug in the code that writes the rows, and its billing fails.
 
-// IntervalSnapshotter is the engine's consumer-defined seam for the
-// interval read. *subscription.PostgresStore satisfies it directly.
+// IntervalSnapshotter reads a subscription's billing_intervals rows for the
+// engine. It is declared here, where it is used, and
+// *subscription.PostgresStore implements it.
 type IntervalSnapshotter interface {
-	// ListPlanIntervals returns the subscription's whole interval history,
-	// in start order and not limited to a window: intervalRows must tell "no
-	// rows overlap this window" (a legitimate zero) from "no rows at all" (a
-	// writer bug).
+	// ListPlanIntervals returns every billing_intervals row of the
+	// subscription, in start order, not only those that overlap a window.
+	// intervalRows needs all of them to tell two cases apart:
+	//   - no row overlaps the window: a legitimate zero;
+	//   - no row at all: a bug in the code that writes the rows.
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
 	// ListCustomerMeterCoverageEnds returns, per meter, the instants in the
 	// open window (from, to) at which the customer's OTHER subscriptions
@@ -30,10 +33,10 @@ type IntervalSnapshotter interface {
 	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
 }
 
-// SetIntervalReader wires the interval read seam. The snapshotter is a
-// required collaborator (MustValidate refuses to boot without it);
-// panicking here on nil keeps narrow tests honest — an engine that
-// bills needs interval data, there is no other reader.
+// SetIntervalReader sets the engine's billing_intervals reader. It panics on
+// nil: billing_intervals is the only record of what to bill, so an engine
+// without it cannot bill. MustValidate refuses to boot without it; the panic
+// also stops a test that builds an engine without it.
 func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 	if snap == nil {
 		panic("SetIntervalReader: nil snapshotter — billing_intervals is the only segment source (ADR-101 Phase 4)")
@@ -67,13 +70,18 @@ func (e *Engine) intervalRows(ctx context.Context, sub domain.Subscription) ([]d
 	return rows, nil
 }
 
-// estimateSegments returns, for an estimate over [from, to] (customer usage
-// over a chosen window, a preview of one), sub's stretches over the window
-// and the pins of sub's current period (pinsOf), from one read of its
-// billing intervals. An estimate is priced at today's prices, not at each
-// past period's own (ADR-130 §10), so a plan not on sub in the current
-// period reads at that period's start. A subscription with no current
-// period is pinned as if its period started at from.
+// estimateSegments returns, from one read of sub's billing intervals:
+//   - its stretches over [from, to]: the time in the window it was on each
+//     plan (planStretches);
+//   - the pins of its current period (pinsOf): the instant each plan's
+//     prices are read at.
+//
+// It serves an estimate over a chosen window: customer usage (RateWindow)
+// and an invoice preview over one (previewWindow). An estimate is priced at
+// the current period's prices, not at each past period's own (ADR-130 §10).
+// So a plan sub was not on in the current period is priced at that period's
+// start. A subscription with no current period is priced as if its period
+// started at from.
 func (e *Engine) estimateSegments(ctx context.Context, sub domain.Subscription, from, to time.Time) ([]planStretch, periodPins, error) {
 	rows, err := e.intervalRows(ctx, sub)
 	if err != nil {

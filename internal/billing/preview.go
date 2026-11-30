@@ -12,15 +12,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PreviewLine is one line of an invoice preview. Mirrors the line shape the
-// cycle scan persists onto invoice_line_items, with two differences:
+// PreviewLine is one line of an invoice preview. It has the shape of a line
+// the period close writes to invoice_line_items, with two differences:
 //
-//   - Quantity is a decimal string on the wire (NUMERIC(38,12) precision
-//     preserved end-to-end — fractional AI-usage primitives like GPU-hours
-//     and cached-token ratios round-trip without precision loss).
-//   - A meter emits one line per (window, price), with the price's id and
-//     DimensionMatch (the events it takes). A catch-all price's line has no
-//     DimensionMatch.
+//   - Quantity is a decimal string in the JSON, at the full NUMERIC(38,12)
+//     precision, so a fractional quantity such as GPU-hours keeps every digit.
+//   - A meter gives one line per (window, price), with the price's id and
+//     DimensionMatch (the events the price takes). A price with no
+//     DimensionMatch (a catch-all) gives a line with none.
 //
 // See docs/dev/design/create-preview.md.
 type PreviewLine struct {
@@ -40,11 +39,11 @@ type PreviewLine struct {
 	// is a base_fee line's timing.
 	PlanID         string            `json:"-"`
 	BaseBillTiming domain.BillTiming `json:"-"`
-	// NominalUnitAmountDecimal carries the per_unit configured rate
-	// (decimal cents) from the OVERRIDE-APPLIED rule, internal-only (json:"-")
-	// so an overage invoice line built from this preview shows the clean
-	// nominal rate like a cycle usage line (ADR-054 re-examination). Nil for
-	// graduated/package/base_fee → the invoice line's effective-rate fallback.
+	// NominalUnitAmountDecimal is a per_unit price's configured rate in
+	// decimal cents, after the customer's override (nominalRate): the rate
+	// the period close stamps on the same usage line (ADR-054). It is nil on
+	// a graduated or package line, which has no single rate, and on a
+	// base_fee line. It is not in the JSON (json:"-").
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 }
 
@@ -58,11 +57,13 @@ type PreviewTotal struct {
 	AmountCents int64  `json:"amount_cents"`
 }
 
-// PreviewResult is the response shape of POST /v1/invoices/create_preview.
-// PlanName is the plan the estimate reads (after any change due at the
-// close). In the cycle estimate it is followed, comma-separated, by each
-// plan that only a stretch of the period bills: a plan an earlier release
-// changed away from in the middle of the period.
+// PreviewResult is the response of POST /v1/invoices/create_preview.
+// PlanName is the subscription's plan; the cycle estimate (previewCycle)
+// reads it after any plan change due at the period end. In the cycle
+// estimate, the names of the plans that bill only a stretch of the period
+// (the time in a period the subscription was on one plan) follow it,
+// comma-separated: plans an earlier release changed away from in the middle
+// of the period.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`
@@ -75,19 +76,19 @@ type PreviewResult struct {
 	GeneratedAt        time.Time      `json:"generated_at"`
 }
 
-// previewCycle estimates the invoice the cycle close will issue for the
-// subscription's current period, the estimate the subscription page and
-// create_preview's default window show. It mirrors the close: base fees
-// come from closeBaseFeeLines (a calendar stub, or the part of a period an
-// earlier release's plan change left, prorates as on the invoice, M-SUB-1),
-// and usage is rated over the close's per-meter windows
-// (meterUsageIntervals).
+// previewCycle estimates the invoice the period close will issue for sub's
+// current period: the estimate the subscription page and create_preview
+// with no period show. It builds the lines as the close does:
+//   - base fees from closeBaseFeeLines, so a period shorter than a full
+//     cycle that ends on a calendar boundary, or a period an earlier
+//     release's plan change split, prorates as on the invoice;
+//   - usage over the close's per-meter windows (meterUsageIntervals).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
-	// The close applies the plan change due at this boundary before it
-	// reads plans (applyDueScheduledPlanChange), so its estimate reads the
-	// plan as the close will (A5).
+	// Apply in memory the plan change due at the period end, as the close
+	// does before it reads plans (applyDueScheduledPlanChange), so the
+	// estimate reads the plan the close will bill.
 	sub = withDuePlanChange(sub, periodEnd)
 	return e.previewWindow(ctx, sub, periodStart, periodEnd, true)
 }
@@ -159,17 +160,19 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 		})
 	}
 
-	// Usage lines per (window, price), priced by the one rater (rate.go):
-	// each stretch of the window a plan was on the subscription, by that
-	// plan's prices (ADR-130 §9), each plan at its pin of the subscription's
-	// current period (estimateSegments): an estimate
-	// over an explicit window is priced at today's prices, not at each past
-	// period's own (ADR-130 §10).
+	// Usage lines, one per (window, price), priced by the rater (rate.go)
+	// that prices the invoice. Each stretch of the window (the time the
+	// subscription was on one plan) is priced by that plan's prices
+	// (ADR-130 §9). Each plan's prices are read at its pin of the
+	// subscription's current period (estimateSegments): the instant a plan's
+	// prices are read at for a period. So an estimate over any window is
+	// priced at today's prices, not at each past period's own (ADR-130 §10).
 	//
-	// A rating ERROR aborts the whole preview (no-silent-fallbacks). Only
-	// usage no price takes and a net-negative bucket (usage corrections) are
-	// soft cases, surfaced as warnings by the rater. A partial preview built
-	// from a failed read is a lie.
+	// A rating error fails the whole preview: a partial preview built from a
+	// failed read would show a wrong total. Only two cases are warnings
+	// instead (ratePreviewUsage):
+	//   - usage no price takes;
+	//   - a usage bucket below zero after corrections.
 	stretches, pins, err := e.estimateSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
@@ -182,8 +185,9 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	// Each window opens at its meter's usage floor (another subscription's
-	// coverage end; usageFloors), the same start the closers use.
+	// Each window starts no earlier than the instant another subscription of
+	// the customer stopped billing the meter (usageFloors), as at the period
+	// close.
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, err
@@ -206,10 +210,10 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	return result, nil
 }
 
-// previewAsClose is previewCycle's composition: the lines the cycle close
-// would build for [periodStart, periodEnd] from the usage recorded so far.
-// It reads the same inputs the close reads — billing_intervals segments,
-// the invoice currency, the tenant zone — and shares the base-fee math
+// previewAsClose builds, for previewCycle, the lines the period close would
+// build for [periodStart, periodEnd] from the usage recorded so far. It
+// reads what the close reads: the plan stretches from billing_intervals, the
+// invoice currency and the tenant's time zone. It shares the base-fee math
 // (closeBaseFeeLines) and the usage windows (meterUsageIntervals) with
 // buildLineItems.
 func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
@@ -226,9 +230,9 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
 	}
-	// Plans referenced only by a stretch (a plan changed away from in the
-	// middle of the period) bill their stretch too — same hydration as
-	// buildLineItems.
+	// Read the plans only a stretch names (a plan changed away from in the
+	// middle of the period), as buildLineItems does, so their stretches bill
+	// too. Their names are added to PlanName.
 	known := make(map[string]bool, len(plans))
 	for id := range plans {
 		known[id] = true
@@ -263,8 +267,10 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	}
 
 	// Usage: each (plan, meter) over the windows the plan was on the
-	// subscription, from its usage floor — the close's meterUsageIntervals,
-	// each plan priced at its pin of the period (pinsOf).
+	// subscription, built as the close builds them (meterUsageIntervals). A
+	// window starts no earlier than the instant another subscription of the
+	// customer stopped billing the meter (usageFloors). Each plan's prices are
+	// read at its pin, the instant they are read at for the period (pinsOf).
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {

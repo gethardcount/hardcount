@@ -46,17 +46,17 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := auth.TenantID(r.Context())
 	if tenantID == "" {
-		// Every key and session carries a tenant (platform keys are gone,
-		// ADR-133), but a request without one must still fail closed — NEVER
-		// fall through to the unscoped, cross-tenant RunCycle (the pre-fix
-		// leak). RunCycle stays scheduler-only.
+		// Refuse a request with no tenant (403). It must never reach
+		// RunCycle, which bills every tenant and is for the scheduler only.
+		// Every key and session carries a tenant (ADR-133); this fails closed
+		// on a request that has none anyway.
 		respond.Forbidden(w, r, "billing run requires a key scoped to one account")
 		return
 	}
 
-	// The run is a job: each subscription is billed on its own instant, as
-	// the scheduled run bills it, so it starts with no instant (the
-	// request's is dropped).
+	// Run as a job, like the scheduled run: drop the time bound to the
+	// request (clock.WithoutInstant), so each subscription binds its own
+	// current time when it is billed.
 	generated, failures := h.engine.RunCycleForTenant(clock.WithoutInstant(r.Context()), tenantID, 50)
 
 	// Full detail (pq constraint names, Stripe internals) goes to the server log
@@ -76,27 +76,26 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ADR-090: the operator's TRIGGER gets its own row. The per-invoice
-	// finalize rows this run writes cannot answer "who started this cycle" —
-	// they are byte-identical whether the scheduler or an operator drove it.
+	// Write an audit row for the operator's trigger (ADR-090). The finalize
+	// rows the run writes per invoice are the same whether the scheduler or
+	// an operator started the run, so they cannot say who started it.
 	//
-	// Residual OWN-TX emission, deliberately post-effect: the route owns no
-	// transaction (each invoice already committed inside the engine, with its
-	// own in-tx evidence), so there is nothing left to share fate with. The row
-	// therefore records what the run DID — the invoice count it actually
-	// produced — which is only knowable after it returns. A successful Log
-	// self-marks the request as accounted-for.
+	// The row has its own transaction, written after the run. The route has
+	// no transaction to share: each invoice already committed inside the
+	// engine. The row records what the run did, the invoice count, which is
+	// known only after it returns. A successful Log marks the
+	// request as audited for the AuditCoverage detector.
 	if aw := h.engine.auditWriter(); aw != nil {
 		if err := aw.Log(r.Context(), tenantID, domain.AuditActionRun, "billing", "", "", map[string]any{
 			"action":           "cycle_run_triggered",
 			"invoices_created": generated,
 			"failures":         len(failures),
 		}); err != nil {
-			// Never swallowed (`_ =` is the pattern ADR-090 kills). The run is
-			// already committed, so the response keeps its invoice count rather
-			// than lying with a 500 — but the caller is TOLD the trigger could
-			// not be recorded, and the request stays UNMARKED so the
-			// AuditCoverage detector reports the uncovered mutation.
+			// Log the failure and tell the caller the trigger was not
+			// recorded (RunErrAudit); never drop the error (ADR-090). The run
+			// has committed, so the response keeps its invoice count; a 500
+			// would say it failed. The request stays unmarked, so the
+			// AuditCoverage detector counts a mutation with no audit row.
 			slog.ErrorContext(r.Context(), "billing run: audit trigger row failed",
 				"tenant_id", tenantID, "error", err)
 			errStrings = append(errStrings, RunErrAudit)

@@ -8,13 +8,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Customer usage, the public cost dashboard and the margin report read a
-// subscription's usage through the rater (ADR-130 §10), so the customer page
-// prices usage the way the invoice does.
+// RateCurrentPeriod and RateWindow price a subscription's usage for customer
+// usage, the public cost dashboard and the margin report. They use the rater
+// (rate.go) that prices the invoice, so the customer page prices usage the
+// way the invoice does (ADR-130 §10).
 
-// RateCurrentPeriod rates the subscription's current period as its close
-// would bill it now: its plan windows and usage floors (rateCurrentPeriod),
-// the figure the live balance's unbilled usage is built from.
+// RateCurrentPeriod rates the usage of sub's current period as the period
+// close would bill it now (rateCurrentPeriod). The live balance's unbilled
+// usage sums the same rating (unbilledUsageCents). A subscription with no
+// current period gives an empty result.
 func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription) (domain.RatedSubscription, error) {
 	cp, err := e.rateCurrentPeriod(ctx, sub)
 	if err != nil {
@@ -26,12 +28,13 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	return domain.RatedSubscription{Usage: ratedRows(cp.buckets), MeterIDs: cp.meterIDs, Plans: cp.plans}, nil
 }
 
-// RateWindow rates the subscription's usage over [from, to): an estimate.
-// Its plan windows (billing_intervals) are clipped to the window and each
-// plan is priced at its pin of the current period, in the subscription's
-// time domain (estimateSegments). Past periods are not priced at their own
-// pins (ADR-130 §10). Nothing bills from this read. A subscription with no
-// current period is priced as if its period started at `from`.
+// RateWindow estimates the price of the subscription's usage over
+// [from, to); nothing bills from it. Its plan stretches (from
+// billing_intervals) are clipped to the window. Each plan's prices are read
+// at its pin of the current period: the instant a plan's prices are read at
+// for that period (estimateSegments). Past periods are not priced at their
+// own pins (ADR-130 §10). A subscription with no current period is priced
+// as if its period started at `from`.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
 	plans, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {

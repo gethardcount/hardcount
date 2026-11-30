@@ -16,11 +16,12 @@ type closeBaseLine struct {
 	plan domain.Plan
 }
 
-// closeBaseFeeLines returns the base-fee lines the cycle close bills for
-// [periodStart, periodEnd]. The close and the operator preview
-// (previewCycle) both call it, so a calendar stub, or a period an earlier
-// release's plan change split, prorates in the estimate exactly as on the
-// invoice (M-SUB-1).
+// closeBaseFeeLines returns the base-fee lines the period close bills for
+// [periodStart, periodEnd]. The period close and the operator preview
+// (previewCycle) both call it, so they prorate the same way:
+//   - a calendar stub (a period shorter than a full cycle that ends on a
+//     calendar boundary, such as the first of a month);
+//   - a period that an earlier release's plan change split.
 //
 // stretches is periodStretches over the period; plans must already hold
 // sub's plan and every plan a stretch references. terminalCycleClose skips
@@ -91,9 +92,11 @@ func upcomingBaseLine(sub domain.Subscription, plan domain.Plan, periodEnd time.
 	if advanceDays <= 0 {
 		return domain.InvoiceLineItem{}, false, nil
 	}
-	// An org-timezone change (ADR-077) can leave baseStart off the
-	// anchor grid; CycleDays counts such a seam over one interval from
-	// its own day, so it prorates instead of billing a full fee.
+	// The full cycle the upcoming period is prorated over. After an
+	// org-timezone change (ADR-077) baseStart may not fall on the stored
+	// anchor day. CycleDays then counts one plan interval from baseStart's
+	// own day, so a shorter upcoming period prorates instead of billing a
+	// full fee.
 	fullCycleDays := domain.CyclePeriod{
 		Start: baseStart, End: baseEnd, BillingTime: sub.BillingTime,
 		Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,

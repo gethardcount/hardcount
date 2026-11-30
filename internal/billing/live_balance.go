@@ -32,36 +32,35 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 	e.customerSubs = subs
 }
 
-// LiveCreditBalance is the one place a customer's live credit figure is
-// computed (issue #1019). The secret-key read and the public cost dashboard
-// both call it, so the two can never disagree. The figure is per currency
-// (ADR-129); in each one:
+// LiveCreditBalance computes a customer's live credit figure, per currency
+// (ADR-129). Every reader of the figure calls it, so no two disagree. In
+// each currency:
 //
 //	estimated remaining = max(spendable balance - unbilled usage, 0)
 //
-// A subscription's unbilled usage counts in the currency its close invoice
-// will be issued in (Engine.invoiceCurrency, the function that stamps it), so
-// it is set against the credit that invoice can draw. The result lists the
-// sorted union of the ledger's currencies and the subscriptions'.
-//
 // Unbilled usage is what the period close would bill for usage if every
-// billable subscription closed now: each subscription over its OWN current
-// period, over the same per-meter windows and prices the close uses
-// (unbilledUsageCents). It lives in the engine because the figure is only
-// right while it prices usage the way the close does.
+// active subscription closed now: each over its own current period, with
+// the per-meter windows and prices the close uses (unbilledUsageCents). It
+// lives in the engine because the figure is right only while it prices
+// usage the way the close does.
 //
-// Left out on purpose, so the figure can read HIGH: tax, base fees billed in
-// arrears (until the period closes), amounts due on unpaid invoices, and a
-// grant that will expire before the period closes (it is spendable now, but
-// will not be there for the close to draw on).
+// A subscription's unbilled usage counts in the currency its close invoice
+// will be issued in (Engine.invoiceCurrency, which sets that currency), so
+// it is set against the credit that invoice can draw. The result lists the
+// union of the ledger's currencies and the subscriptions', sorted.
 //
-// The reads are separate transactions (balance, subscriptions, then per
-// subscription the intervals, and per meter the aggregation). A period
-// close that commits between them can make one response wrong: reading the
-// balance before the invoice draws it and the usage after the period moves
-// reads high. Nothing is stored here, so the
-// next read is right again. A caller that stores the figure or acts on a
-// crossing must close that gap first.
+// It leaves out these, so the figure can read high: tax, base fees billed
+// in arrears (until the period closes), amounts due on unpaid invoices, and
+// a grant that expires before the period closes (spendable now, but gone
+// when the close draws credit).
+//
+// The reads are separate transactions: the balance, the subscriptions, then
+// per subscription its billing intervals and per meter its usage. A period
+// close that commits between them can make one answer wrong. For example, a
+// balance read before the close's invoice draws on it, with usage read after
+// the period moved on, reads high. Nothing is stored, so the next read is
+// right. A caller that stores the figure, or acts when it crosses a level,
+// must close that gap first.
 //
 // Cost: one usage aggregation per meter window per subscription, each a scan
 // of that customer's events in the window. Callers poll and cache; this is
@@ -111,7 +110,8 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 		ComputedAt: e.clock.Now(ctx),
 	}
 	for _, c := range currencies {
-		// unbilled is a sum of usage amounts, so never negative.
+		// Subtract the unbilled usage. unbilled sums priced usage amounts, so
+		// it is never negative.
 		remaining, err := addCents(balances[c], -unbilled[c])
 		if err != nil {
 			return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: remaining in %s: %w", c, err)
@@ -152,9 +152,10 @@ func (e *Engine) billableSubscriptions(ctx context.Context, tenantID, customerID
 	return out, nil
 }
 
-// unbilledUsageCents is the usage amount the period close would bill for
-// this subscription's current period: the priced buckets of
-// rateCurrentPeriod.
+// unbilledUsageCents sums the usage amounts the period close would bill for
+// this subscription's current period: each usage bucket (the usage one price
+// of a meter took over one window) that rateCurrentPeriod priced. A bucket
+// no price takes, or one below zero, bills nothing and is left out.
 //
 // It also returns the currency of the subscription's plan, the input
 // Engine.invoiceCurrency takes to name the close invoice's currency.
@@ -180,17 +181,19 @@ type currentPeriod struct {
 	buckets      []ratedBucket
 	plans        map[string]domain.Plan
 	planCurrency string
-	// meterIDs are the meters the period's plans price at their pins.
+	// meterIDs are the meters the period's plans price, each plan's prices
+	// read at its pin (the instant a plan's prices are read at for a period).
 	meterIDs []string
 }
 
 // rateCurrentPeriod rates the usage of this subscription's current period
-// the way buildLineItems will: each meter over the windows a plan pricing it
-// was on the subscription (meterUsageIntervals, the close's own builder),
-// each by its own plan's prices at the plan's pin of the period (pinsOf).
-// After a mid-period swap the outgoing plan's window counts up to the swap
-// at its prices and the incoming plan's from it at its own. A window starts
-// no earlier than another subscription's coverage end of the meter that day
+// the way buildLineItems will. Each meter is rated over the windows a plan
+// pricing it was on the subscription (meterUsageIntervals, which the close
+// uses too). Each window is priced by its own plan's prices, read at the
+// plan's pin: the instant a plan's prices are read at for the period
+// (pinsOf). So after a mid-period plan change, each plan prices the usage
+// of its own part of the period. A window starts no earlier than the
+// instant another subscription of the customer stopped billing the meter
 // (usageFloors).
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
