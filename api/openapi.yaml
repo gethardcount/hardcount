@@ -18899,10 +18899,8 @@ paths:
             Code `payment_in_progress`: another payment is under way, on the
             hosted page for example. Code `no_amount_due`: the invoice has
             nothing due and was not marked paid: credit covered it while the
-            request ran, its tax is not worked out, or a payment is
-            processing. Send Collect again; if it answers the same, read the
-            invoice. Code `invalid_state`: credit covered the invoice,
-            but it cannot be marked paid while its tax is not worked out.
+            request ran, or a payment is processing. Send Collect again; if
+            it answers the same, read the invoice.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
             Stripe (within about an hour). Code `amount_below_minimum`: the amount is below Stripe's minimum

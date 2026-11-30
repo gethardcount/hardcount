@@ -1179,11 +1179,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// editing line items; voided means the invoice was annulled and
 	// must not transition to paid.
 	//
-	// Also reject when tax_status is still pending: even a
-	// finalized invoice with unresolved tax (rare — finalize itself
-	// gates on tax_status=ok, but a manual finalize bypassing that
-	// gate could create one) would lock the customer at the wrong
-	// total. Stripe Tax-equivalent shape.
+	// Also reject when tax_status is pending: the total would lack the tax.
+	// A finalize refuses such an invoice too (finalizedTx).
 	//
 	// Pre-fix bug (caught 2026-05-22): billOnePeriod's "credits cover
 	// 100%, mark paid immediately" branch called MarkPaid on a draft

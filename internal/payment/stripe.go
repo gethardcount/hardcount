@@ -736,6 +736,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// hold, so a write-off that lands after the hold lapsed (a charger stalled
 	// past five minutes) still reaches here; keep the gate.
 	if !inv.OpenForPayment() {
+		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "invoice not open")
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
 	}
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
@@ -1219,9 +1220,8 @@ func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, te
 }
 
 // releaseUnsentHold frees the hold of a charge that provably sent nothing to
-// Stripe (the re-check refused, the breaker was open, the credentials could
-// not be read, the key was refused), so the invoice does not wait for the stale-hold sweep. The
-// store runs the release even after the caller's context has ended. A failed
+// Stripe, so the invoice does not wait for the stale-hold sweep. The store
+// runs the release even after the caller's context has ended. A failed
 // release leaves a stale hold, which the stale-hold sweep clears.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {

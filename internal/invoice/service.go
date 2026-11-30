@@ -1539,8 +1539,8 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	// until now. This mirrors Stripe, which calculates tax when an invoice
 	// is finalized rather than at draft-create. The engine resolves the
 	// tenant's provider: 'none' → tax 0; 'manual' → flat-rate tax computed
-	// synchronously; 'stripe' → a calculation that the tax_status block
-	// below may park as pending until the retry worker commits it. Skipped
+	// synchronously; 'stripe' → a calculation, or pending when Stripe Tax
+	// failed, and then the store refuses the finalize (finalizedTx). Skipped
 	// when no retrier is wired (isolated unit-test fixtures).
 	//
 	// The lines are read first: finalize refuses if any line is added from
@@ -1571,29 +1571,6 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 			return domain.Invoice{}, fmt.Errorf("compute tax at finalize: %w", terr)
 		}
 		inv = taxed
-	}
-	// Block finalize while tax is unresolved. Sending an invoice with
-	// wrong or missing tax creates compliance exposure; we defer until the
-	// retry worker lifts the block (TaxStatus=ok) or an operator resolves
-	// a failed calculation manually.
-	if inv.TaxStatus == domain.InvoiceTaxPending {
-		// The block message mirrors the reconciler's REAL policy
-		// (domain.TaxRetryableErrorCodes / MaxTaxRetryAttempts) — the old
-		// blanket "retry in progress" claimed retries for non-retryable
-		// codes and for exhausted invoices, neither of which the
-		// reconciler ever touches (2026-07-19 truth audit).
-		code := inv.TaxErrorCode
-		if code == "" {
-			code = "unknown"
-		}
-		switch {
-		case domain.TaxErrorCodeRetryable(code) && inv.TaxRetryCount < domain.MaxTaxRetryAttempts:
-			return domain.Invoice{}, errs.InvalidState("tax calculation pending — automatic retry in progress, finalize blocked")
-		case domain.TaxErrorCodeRetryable(code):
-			return domain.Invoice{}, errs.InvalidState("tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked")
-		default:
-			return domain.Invoice{}, errs.InvalidState("tax calculation pending — operator action required (" + code + "), finalize blocked")
-		}
 	}
 	// Expired-calculation check, BEFORE the transition — and ONLY for a
 	// calculation whose transaction was never recorded. The tax commit
@@ -1641,6 +1618,26 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, err
 	}
 	return s.afterFinalize(ctx, tenantID, finalized), nil
+}
+
+// errTaxPending is the 409 for finalizing inv while its tax is pending. Its
+// message says who acts next:
+//
+//   - the automatic retry, for an error it retries with tries left;
+//   - the operator, by retrying the tax, when the tries are used up;
+//   - the operator, by fixing the cause, for any other error.
+func errTaxPending(inv domain.Invoice) error {
+	code := inv.TaxErrorCode
+	if code == "" {
+		code = "unknown"
+	}
+	switch {
+	case domain.TaxErrorCodeRetryable(code) && inv.TaxRetryCount < domain.MaxTaxRetryAttempts:
+		return errs.InvalidState("tax calculation pending — automatic retry in progress, finalize blocked")
+	case domain.TaxErrorCodeRetryable(code):
+		return errs.InvalidState("tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked")
+	}
+	return errs.InvalidState("tax calculation pending — operator action required (" + code + "), finalize blocked")
 }
 
 // finalizeHook builds the hook a finalize transaction runs after the flip,

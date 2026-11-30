@@ -1186,8 +1186,8 @@ func collectRefusal(inv domain.Invoice) error {
 //
 //   - credit covered the invoice after Collect read it. Collect sent again
 //     marks it paid;
-//   - SettleZeroDueWithoutClaim refused to mark it paid, because its tax is
-//     pending or a payment is processing.
+//   - SettleZeroDueWithoutClaim refused to mark it paid, because a payment is
+//     processing.
 var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 
 // refusedClaim answers Collect after ClaimChargeForManualCollect gave it no

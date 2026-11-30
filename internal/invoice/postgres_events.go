@@ -41,10 +41,16 @@ func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantI
 }
 
 // finalizedTx is the last step of every write that takes a draft out of
-// draft. It gives the invoice its hosted-page token if it has none, then
-// queues invoice.finalized with the row as tx leaves it, and returns that
-// row.
+// draft. It refuses an invoice whose tax is pending. Otherwise it gives the
+// invoice a hosted-page token if it has none, queues invoice.finalized, and
+// returns the row as tx leaves it.
+//
+// Pass inv as tx read it after updating the row: from then on tx holds the
+// row lock a tax write needs (UpdateTaxAtomic), so inv's tax is final.
 func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (domain.Invoice, error) {
+	if inv.TaxStatus == domain.InvoiceTaxPending {
+		return domain.Invoice{}, errTaxPending(inv)
+	}
 	inv, err := s.mintPublicTokenTx(ctx, tx, inv)
 	if err != nil {
 		return domain.Invoice{}, err
