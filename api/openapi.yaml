@@ -18897,9 +18897,11 @@ paths:
             `not_payable`: it is a draft (not a top-up), voided or written
             off. Code `no_payment_method`: the customer has no card set up.
             Code `payment_in_progress`: another payment is under way, on the
-            hosted page for example. Code `no_amount_due`: the invoice came
-            to have nothing due while the request ran; Collect sent again
-            marks it paid. Code `invalid_state`: credit covered the invoice,
+            hosted page for example. Code `no_amount_due`: the invoice has
+            nothing due and was not marked paid: credit covered it while the
+            request ran, its tax is not worked out, or a payment is
+            processing. Send Collect again; if it answers the same, read the
+            invoice. Code `invalid_state`: credit covered the invoice,
             but it cannot be marked paid while its tax is not worked out.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from

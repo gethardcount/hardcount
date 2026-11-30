@@ -827,7 +827,10 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "re-check refused")
 		slog.InfoContext(ctx, "charge not sent: this charger no longer holds the invoice, or the invoice changed since it was read",
 			"invoice_id", inv.ID, "charge_attempt_seq", inv.ChargeAttemptSeq, "error", cerr)
-		return domain.Invoice{}, &notSentError{cause: "the re-check of its hold refused it", err: cerr}
+		if cerr != nil {
+			return domain.Invoice{}, &notSentError{cause: "the charge hold could not be read", err: cerr}
+		}
+		return domain.Invoice{}, &notSentError{cause: "the charge hold was gone, or the invoice had changed"}
 	}
 	// The send budget: the Stripe call (stripe-go's request and its resends)
 	// ends within ChargeSendBudget, which is at most the margin the re-check
@@ -979,7 +982,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		default:
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 		}
-		// An error that is an ErrPaymentTransient already says its cause.
+		// Return an ErrPaymentTransient as it is: its text names the cause.
 		if errors.Is(err, ErrPaymentTransient) {
 			return err
 		}

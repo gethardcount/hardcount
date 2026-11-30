@@ -170,7 +170,7 @@ first:
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
-| `no_amount_due` | Collect on an invoice that came to have nothing due while the request ran, for example because credit covered it | Send Collect again: it marks the invoice paid |
+| `no_amount_due` | Collect on an invoice with nothing due that it did not mark paid: credit covered it while the request ran, its tax is not worked out, or a payment is processing | Send Collect again. If it answers the same, read the invoice. |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_collectible` | You asked to resend a payment link for an invoice that is not unpaid or written off | Do not retry |

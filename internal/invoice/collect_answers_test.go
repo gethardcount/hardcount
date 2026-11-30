@@ -206,7 +206,7 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		taxPending   bool
 		covered      bool // credit covers the whole invoice
 		wantStatus   int
-		wantReleased int // the holds Collect itself releases
+		wantReleased int // how many times Collect released its hold
 	}{
 		{name: "the invoice read", store: answersStore{getErr: fault}, wantStatus: 503},
 		{name: "the claim", store: answersStore{claimErr: fault}, wantStatus: 503},

@@ -53,7 +53,7 @@ func (e *PaymentError) Error() string { return e.Message }
 
 // LogLevel is the level to log this error at:
 //
-//   - ERROR: an unknown outcome, or a refusal that is not the card's;
+//   - ERROR: an unknown outcome, or Stripe refused the request, not the card;
 //   - INFO: the card was refused, with any decline code;
 //   - WARN: the card was refused with none.
 //
@@ -136,8 +136,8 @@ func humanizeDeclineCode(code string) string {
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
 
 // notSentError is a charge that stopped before its first request to Stripe.
-// It is a domain.ErrChargeNotSent and an ErrPaymentTransient. cause says what
-// stopped it; err is the failure behind it, if there was one.
+// errors.Is finds both domain.ErrChargeNotSent and ErrPaymentTransient in it.
+// cause says what stopped the charge. err is the error that caused it, or nil.
 type notSentError struct {
 	cause string
 	err   error

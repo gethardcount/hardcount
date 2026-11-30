@@ -1123,8 +1123,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		//
 		// Answer 503 when the charge stopped before its first request to
 		// Stripe: no card can have been charged, so Collect may be sent
-		// again. Any later error may follow a charge, so it keeps its own
-		// answer, and the Idempotency-Key stores it.
+		// again. Any other error keeps its own answer, because a request may
+		// have reached Stripe.
 		if errors.Is(err, domain.ErrChargeNotSent) {
 			err = collectUnavailable(err)
 		}
@@ -1163,8 +1163,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, charged)
 }
 
-// collectRefusal says why Collect refuses inv as it stands, as a 409. It is
-// nil when inv is open, unpaid, and not waiting for Stripe's word on a charge.
+// collectRefusal returns the 409 that says why Collect refuses inv. It is nil
+// when inv is open, unpaid, and has no charge whose outcome is unknown.
 func collectRefusal(inv domain.Invoice) error {
 	switch {
 	case inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded:
@@ -1172,29 +1172,34 @@ func collectRefusal(inv domain.Invoice) error {
 	case !inv.OpenForPayment():
 		return errs.InvalidState("can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
 	case inv.PaymentStatus == domain.PaymentUnknown:
-		// The charge may have succeeded, so charging again could charge
-		// twice. The claim excludes this state too; this says why, with the
-		// code and the words void, send and resend use.
+		// Refuse, because the charge may have succeeded and a second one
+		// could charge twice. PaymentBlocksAction gives the code and the
+		// message that void, send and resend answer too.
 		b := domain.PaymentBlocksAction(inv, domain.ActionCollectPayment)
 		return errs.InvalidState(b.Message).WithCode(b.Code)
 	}
 	return nil
 }
 
-// errNoAmountDue refuses Collect on an invoice that came to have nothing due
-// while the request ran. Collect sent again marks it paid.
+// errNoAmountDue is the 409 for an invoice with nothing due that Collect did
+// not mark paid. Either credit covered it after Collect read it, and Collect
+// sent again marks it paid; or SettleZeroDueWithoutClaim refused it, because
+// its tax is pending or a payment is processing.
 func errNoAmountDue() error {
 	return errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 }
 
-// refusedClaim answers Collect when its charge claim was refused. It reads
-// the invoice again to say why:
+// refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
+// hold. It reads the hold and the invoice again to say why:
 //
-//   - a charge hold is set, live or stale: 409 payment_in_flight (ADR-127);
-//   - the invoice changed since Collect read it: that state's 409;
-//   - otherwise a payment is under way, on the payment page for example:
-//     409 payment_in_progress;
-//   - a read failed, so the reason is not known: 503 collect_unavailable.
+//   - a charge hold is set, live or expired: 409 payment_in_flight (ADR-127);
+//   - collectRefusal refuses the invoice as it now reads: that 409;
+//   - nothing is due now: 409 no_amount_due;
+//   - none of these, so a payment is under way, on the payment page for
+//     example: 409 payment_in_progress.
+//
+// A failed read answers 503 collect_unavailable: the reason is not known, and
+// nothing was done.
 func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID, id string) {
 	held, err := h.chargeHeld(r.Context(), tenantID, id)
 	if err != nil {
@@ -1221,8 +1226,9 @@ func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID,
 	respond.ConflictCoded(w, r, "", "payment_in_progress", "a payment for this invoice is already in progress (a charge, or the customer paying on the payment page) or it is no longer chargeable — refresh and retry later")
 }
 
-// chargeHeld reports whether a charge hold is set, live or stale. Collect
-// reads it only to word a refusal its claim or settle already made.
+// chargeHeld reports whether a charge hold is set on the invoice, live or
+// expired. Collect calls it only after its claim or its settle refused, to
+// choose the code it answers.
 func (h *Handler) chargeHeld(ctx context.Context, tenantID, id string) (bool, error) {
 	state, err := h.svc.ChargeHoldState(ctx, tenantID, id)
 	if err != nil {
@@ -1235,8 +1241,8 @@ func (h *Handler) chargeHeld(ctx context.Context, tenantID, id string) (bool, er
 // the same Collect again with the same Idempotency-Key. Call it only where no
 // card can have been charged.
 //
-// The two kinds Collect's reads and settles return as answers come back
-// unchanged: a not-found, and a wrong state.
+// It returns a not-found and a wrong state unchanged: respond.FromError
+// answers them 404 and 409.
 func collectUnavailable(err error) error {
 	if errors.Is(err, errs.ErrNotFound) || errors.Is(err, errs.ErrInvalidState) {
 		return err

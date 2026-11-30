@@ -3624,13 +3624,13 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 				// and its predicate re-check skips ineligible invoices.
 				slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 			}
-			// A refused card is logged below ERROR and left to dunning. Any
-			// other definite refusal (a wrong parameter, a customer or
-			// payment method Stripe does not know) is a fault, returned so
-			// the sweep counts it.
+			// Log a refused card at INFO or WARN: dunning retries it. Return
+			// any other refusal (a wrong parameter, a customer or payment
+			// method Stripe does not know), so the sweep counts it as an
+			// error.
 			if level := pe.LogLevel(); level < slog.LevelError {
-				slog.Log(ctx, level, "auto-charge declined; dunning will retry on schedule",
-					"invoice_id", inv.ID, "decline_code", pe.DeclineCode, "error", err)
+				slog.LogAttrs(ctx, level, "auto-charge declined; dunning will retry on schedule",
+					slog.String("invoice_id", inv.ID), slog.String("decline_code", pe.DeclineCode), slog.Any("error", err))
 			} else {
 				errs = append(errs, fmt.Errorf("charge invoice %s refused: %w", inv.ID, err))
 			}
