@@ -142,6 +142,9 @@ func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testin
 		if !IsUnknownPaymentFailure(err) {
 			t.Fatalf("err = %v, want an unknown outcome", err)
 		}
+		if errors.Is(err, domain.ErrChargeNotSent) {
+			t.Fatalf("err = %v reads as not sent to Stripe, but the create was", err)
+		}
 		piA := r.fake.onlyPI()
 		if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != piA.id || piA.status != "requires_confirmation" {
 			t.Fatalf("after the charge: %s on %q, PaymentIntent %s; want unknown on %s, unconfirmed", got.PaymentStatus, got.StripePaymentIntentID, piA.status, piA.id)

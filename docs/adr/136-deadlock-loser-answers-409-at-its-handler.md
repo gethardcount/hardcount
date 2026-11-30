@@ -52,7 +52,7 @@ Postgres breaks a deadlock by aborting one of the transactions in it, with SQLST
 4. **Collect settles a finalized, unpaid invoice with nothing due.** A credit-covered settle that fails after its credit was applied leaves one, a `409` included. Before, Collect answered `422` "invoice has no amount due" there, so its resend could not finish. Now `collectNothingDue` marks the invoice paid with no card and no charge claim, through `Service.SettleZeroDueWithoutClaim`:
    - It calls the store's `SettleZeroDue`, the dunning retry's settle. It re-reads the invoice under its row lock and settles only a finalized one with nothing due, tax ok and payment pending or failed. It refuses while a charge hold is set, because that charge may have taken the money. Collect then answers `409` `payment_in_flight`.
    - It does not call `Service.SettleZeroDue`. That one calls `MarkPaid`, which reads neither the amount due nor the hold under its lock, and is safe only inside the caller's own claim.
-   - The dunning resolve and the collect audit row fire only when this call settled the invoice. A writer that settled it first owns them, and Collect answers `422` "invoice is already paid".
+   - The dunning resolve and the collect audit row fire only when this call settled the invoice. A writer that settled it first owns them, and Collect answers `409` `invoice_already_paid`.
 
 ## Why this design
 

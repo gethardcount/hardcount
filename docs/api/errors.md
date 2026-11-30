@@ -165,8 +165,11 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, write-off, offline payment, credit note, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. |
-| `payment_in_progress` | A payment for this invoice is already in progress on the hosted page | Wait |
-| `not_payable` | The invoice cannot be paid now, for example it is paid or voided | Do not retry |
+| `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
+| `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
+| `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
+| `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
+| `no_amount_due` | Collect on an invoice with nothing due that it did not mark paid: credit covered it while the request ran, its tax is not worked out, or a payment is processing | Send Collect again. If it answers the same, read the invoice. |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_collectible` | You asked to resend a payment link for an invoice that is not unpaid or written off | Do not retry |
@@ -257,6 +260,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `authentication_unavailable` | Hardcount could not check the key or session | Retry the same request |
 | `idempotency_unavailable` | Hardcount could not record the `Idempotency-Key`, so it ran nothing | Retry with the same key after `Retry-After` (1 second) |
 | `ingest_unavailable` | The usage store did not answer, or could not write the events. | Send the same events, with the same keys, after `Retry-After` (1 second): each is recorded once |
+| `collect_unavailable` | `POST /v1/invoices/{id}/collect` was stopped before its first request to Stripe, by a database fault, unreadable Stripe credentials or too many recent Stripe failures. No card was charged. Credit it applied stays applied, and is not applied twice. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one. If that answers `409` `payment_in_flight`, wait as that code says. |
 | `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
@@ -283,6 +287,9 @@ Each sends a `Retry-After` header with the seconds to wait.
 - **`503` `ingest_unavailable`:** send the same events with the same keys.
   Each is recorded once, even if the store wrote them before its answer was
   lost.
+- **`503` `collect_unavailable`:** no card was charged. Send the same request
+  with the same key. If that answers `409` `payment_in_flight`, wait as that
+  code says.
 - **`503` `currency_unavailable`, `settings_unavailable` and
   `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.

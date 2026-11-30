@@ -28,8 +28,14 @@ original text.
 
 - **Breaking for API callers: a subscription holds one plan.** `POST /v1/subscriptions` takes `plan_id`; a body with `items` is refused with `422` naming it. A subscription carries `plan_id`, `pending_plan_id` and `pending_plan_effective_at`, and no `items`, in the API and in `subscription.*` webhook payloads. Schedule a plan change with `POST /v1/subscriptions/{id}/schedule-plan-change` and cancel it with `DELETE /v1/subscriptions/{id}/scheduled-plan-change`; `PATCH /v1/subscriptions/{id}/items/{itemID}` and `DELETE …/pending-change` answer `404`. The `subscription.pending_change.*` events lose `item_id`. The error code `item_changed` is gone, and the subscriptions export's `plan_ids` column is now `plan_id`. In the dashboard, a subscription is created on one plan and its page has **Change plan** ([upgrade notes](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
 
+### Changed
+
+- **Breaking: Collect (`POST /v1/invoices/{id}/collect`) refuses an invoice's state with `409`, not `422` `validation_error`.** The codes are `invoice_already_paid`, `not_payable`, `payment_in_progress`, `no_payment_method` and `no_amount_due`. Code that reads the `422` must read these. [Errors](docs/api/errors.md#409-conflict)
+
 ### Fixed
 
+- **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
+- **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
 - **A request sent with an `Idempotency-Key` that crashes inside Hardcount keeps a `500` under its key.** A retry gets the `500` at once, not `409` `conflict_idempotency`. A key with no recorded answer is now called `conflict_idempotency_unresolved` after 15 minutes, not 5. [Idempotency](docs/api/idempotency.md#what-a-retry-with-the-same-key-gets)
 
 ## [0.11.0] - 2026-11-30

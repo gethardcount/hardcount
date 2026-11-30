@@ -26,10 +26,10 @@ import (
 //
 // The invoice store and the webhook outbox are real Postgres. Collect has no
 // charger and no payment setup here, so a settle that reached for a card would
-// answer 422 "payment provider not configured".
+// panic.
 //
 // Mutation-verify:
-//   - send collectPayment's nothing-due branch back to its 422: every test
+//   - send collectPayment's nothing-due branch back to a refusal: every test
 //     here goes red;
 //   - settle it with Service.SettleZeroDue (MarkPaid, which does not read the
 //     hold): ..._ChargeHold_SettlesNothing goes red;
@@ -143,8 +143,8 @@ func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 			}
 
 			rr = postCollect(t, r.h, r.tenantID, r.inv.ID)
-			if rr.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("collect again: %d %s, want 422", rr.Code, rr.Body.String())
+			if rr.Code != http.StatusConflict {
+				t.Fatalf("collect again: %d %s, want 409", rr.Code, rr.Body.String())
 			}
 			if n := r.paidEvents(); n != 1 {
 				t.Fatalf("%d invoice.paid rows after collect again, want 1", n)
@@ -215,8 +215,8 @@ func TestCollect_OpenAtZero_SettledByAnother_ResolvesNothing(t *testing.T) {
 	r := newOpenAtZeroRig(t, db, "Collect Open At Zero Race", domain.PaymentPending, settledByAnother{PostgresStore: pg})
 
 	rr := postCollect(t, r.h, r.tenantID, r.inv.ID)
-	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "invoice is already paid") {
-		t.Fatalf("collect: %d %s, want 422 'invoice is already paid'", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "invoice_already_paid") {
+		t.Fatalf("collect: %d %s, want 409 invoice_already_paid", rr.Code, rr.Body.String())
 	}
 	if got := r.invoice(); got.Status != domain.InvoicePaid {
 		t.Fatalf("after collect: %s, want paid", got.Status)
