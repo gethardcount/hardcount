@@ -3,9 +3,9 @@
 
 export const PLAN_LOCKED_TITLE = 'Base fee fixed'
 
-// The server's refusal of a base fee change on a plan a subscription has used
+// Why the server refuses a base fee change on a used plan
 // (pricing.Service.UpdatePlan), said before the operator edits.
-export const PLAN_LOCKED_SENTENCE = 'A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead.'
+export const PLAN_LOCKED_SENTENCE = 'A subscription is on this plan, was on it, or is scheduled to move to it. Create a new plan for a new fee.'
 
 // When a change to a plan's usage prices applies (ADR-130 §5), said before
 // the operator saves.

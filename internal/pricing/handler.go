@@ -251,7 +251,7 @@ type PlanResponse struct {
 }
 
 // PlanDetailResponse is one plan as POST, GET and PATCH /v1/plans/{id}
-// answer it. It adds whether the plan was ever used (ADR-130 §5): its base fee
+// answer it. It adds whether the plan is used (ADR-130 §5): its base fee
 // and billing timing are then fixed, and a price edit waits a period.
 type PlanDetailResponse struct {
 	PlanResponse
@@ -333,7 +333,7 @@ func (h *Handler) getPlan(w http.ResponseWriter, r *http.Request) {
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }
 
-// respondPlan writes plan with its prices, used and the live count.
+// respondPlan writes plan with its prices and whether it is used.
 func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int, tenantID string, plan domain.Plan) {
 	prices, err := h.svc.ListPrices(r.Context(), tenantID, []string{plan.ID})
 	if err != nil {

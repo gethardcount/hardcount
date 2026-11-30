@@ -111,6 +111,9 @@ refused with `422`. A plan with no base fee bills in arrears. Usage is
 always billed in arrears, at the end of the period, because its quantity is
 known only then.
 
+The base fee and its timing are fixed while a subscription is on the plan, was
+on it, or is scheduled to move to it: for a new fee, create a new plan.
+
 ## Worked example: usage in, invoice lines out
 
 An "AI API" plan in USD has a $20.00 base fee billed in arrears, and three

@@ -14,7 +14,7 @@
 
 /**
  * When the base fee is billed. Omit to keep the current
- * timing. Refused once a subscription has used the plan.
+ * timing. Refused while the plan is used.
  */
 export type UpdatePlanBodyBaseBillTiming = typeof UpdatePlanBodyBaseBillTiming[keyof typeof UpdatePlanBodyBaseBillTiming];
 

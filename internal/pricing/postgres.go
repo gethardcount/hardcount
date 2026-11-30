@@ -368,10 +368,10 @@ func (s *PostgresStore) listPlans(ctx context.Context, tenantID string, limit, o
 }
 
 // UpdatePlan locks the plan FOR UPDATE, as a writer of plan content (ADR-130
-// §8 step 2), reads whether it was ever used, and writes what guard returns.
+// §8 step 2), reads whether it is used, and writes what guard returns.
 // A subscription writer referencing the plan takes it FOR KEY SHARE, so it
 // waits for this write, and this write waits for it: "used" is read after
-// the lock and cannot change before the commit.
+// the lock, and a plan that is not used stays so until the commit.
 func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan, used bool) (domain.Plan, error)) (domain.Plan, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -407,7 +407,7 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 	return out, nil
 }
 
-// PlanUsed reports whether any subscription ever referenced the plan.
+// PlanUsed reports whether the plan is used (planUsedSQL).
 func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

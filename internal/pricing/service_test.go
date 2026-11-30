@@ -304,7 +304,7 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 	t.Run("used: the base fee is fixed", func(t *testing.T) {
 		svc, p := setup(true, 4900, domain.BillInArrears)
 		_, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900)})
-		want := "A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead."
+		want := "A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee."
 		if err == nil || err.Error() != want || errs.Field(err) != "base_amount_cents" {
 			t.Fatalf("got %v on %q, want %q on base_amount_cents", err, errs.Field(err), want)
 		}
@@ -340,7 +340,7 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 			t.Fatalf("unused plan: base 0 with in_arrears: %v", err)
 		}
 	})
-	t.Run("live subscriptions: display fields change at once", func(t *testing.T) {
+	t.Run("used: display fields change at once", func(t *testing.T) {
 		svc, p := setup(true, 4900, domain.BillInArrears)
 		desc, tax := "New description", "txcd_10000000"
 		updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, TaxCode: &tax, Status: "archived"})

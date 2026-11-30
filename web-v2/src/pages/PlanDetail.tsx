@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { api, formatCents, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
+import { ApiError, api, formatCents, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
 import { applyApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
 import { Callout } from '@/components/Callout'
@@ -120,8 +120,6 @@ export default function PlanDetailPage() {
     subscriptions.filter(s => s.status === 'active'),
   [subscriptions])
 
-  const locked = plan?.used ?? false
-
   const loading = isLoading
 
   usePageTitle(plan?.name)
@@ -165,16 +163,15 @@ export default function PlanDetailPage() {
         </div>
       </div>
 
-      {/* Why the base fee is fixed: one line, not a box. The subscriptions
-          it counts are listed further down. */}
-      {locked && (
+      {/* Why the base fee is fixed: one line, not a box. */}
+      {plan.used && (
         <NoticeRow
           icon={Lock}
           title={PLAN_LOCKED_TITLE}
           className="mb-4"
           action={
-            <Link to="/pricing?tab=plans" className="text-sm font-medium text-primary hover:underline">
-              Go to plans
+            <Link to="/pricing?create=plan" className="text-sm font-medium text-primary hover:underline">
+              Create plan
             </Link>
           }
         >
@@ -278,7 +275,9 @@ export default function PlanDetailPage() {
               </TableBody>
             </Table>
           ) : subsPage ? (
-            <p className="text-sm text-muted-foreground text-center py-8">No subscriptions are using this plan yet</p>
+            <p className="text-sm text-muted-foreground text-center py-8">
+              {plan.used ? 'No subscription is on this plan now.' : 'No subscriptions are using this plan yet'}
+            </p>
           ) : (
             <p className="text-sm text-muted-foreground text-center py-8">Loading…</p>
           )}
@@ -293,6 +292,7 @@ export default function PlanDetailPage() {
         <EditPlanDialog
           plan={plan}
           onClose={() => setShowEdit(false)}
+          onLocked={() => queryClient.invalidateQueries({ queryKey: ['plan', id] })}
           onSaved={() => {
             setShowEdit(false)
             queryClient.invalidateQueries({ queryKey: ['plan', id] })
@@ -305,8 +305,10 @@ export default function PlanDetailPage() {
   )
 }
 
-function EditPlanDialog({ plan, onClose, onSaved }: {
+function EditPlanDialog({ plan, onClose, onSaved, onLocked }: {
   plan: PlanDetail; onClose: () => void; onSaved: () => void
+  // A save was refused because the plan is used, which the page did not show.
+  onLocked: () => void
 }) {
   const locked = plan.used
   const [basePrice, setBasePrice] = useState((plan.base_amount_cents / 100).toFixed(2))
@@ -322,8 +324,10 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
   const name = watch('name')
   // null while the box does not hold an amount: refused under the box, never
   // rounded or read as 0.
-  const baseCents = dollarsToWholeCents(basePrice)
-  const baseInputError = baseCents === null ? amountInputError(basePrice, '49.00', true) : null
+  // A locked plan shows its own fee, also when a refused save found the lock.
+  const baseInput = locked ? (plan.base_amount_cents / 100).toFixed(2) : basePrice
+  const baseCents = dollarsToWholeCents(baseInput)
+  const baseInputError = baseCents === null ? amountInputError(baseInput, '49.00', true) : null
   const fee = editPlanBaseFee({
     baseCents: baseCents ?? plan.base_amount_cents,
     chosenTiming: billTiming,
@@ -349,6 +353,7 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
       onSaved()
     } catch (err) {
       applyApiError(form, err, ['name'], { toastTitle: 'Failed to update plan' })
+      if (err instanceof ApiError && err.status === 422 && (err.field === 'base_amount_cents' || err.field === 'base_bill_timing')) onLocked()
     }
   })
 
@@ -388,7 +393,7 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
               id="basePrice"
               type="text"
               inputMode="decimal"
-              value={basePrice}
+              value={baseInput}
               onChange={e => setBasePrice(e.target.value)}
               placeholder="49.00"
               disabled={locked}

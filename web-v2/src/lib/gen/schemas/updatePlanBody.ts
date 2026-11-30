@@ -30,7 +30,7 @@ export type UpdatePlanBody = {
   base_amount_cents?: number;
   /**
      * When the base fee is billed. Omit to keep the current
-     * timing. Refused once a subscription has used the plan.
+     * timing. Refused while the plan is used.
      */
   base_bill_timing?: UpdatePlanBodyBaseBillTiming;
   /**

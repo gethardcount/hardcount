@@ -1041,7 +1041,7 @@ export interface Plan {
 
 // Get, create and update plan answer these too.
 export interface PlanDetail extends Plan {
-  // Whether a subscription ever used the plan: its base fee and billing timing
+  // Whether the plan is used: its base fee and billing timing
   // are then fixed, and a price change applies from each subscriber's next
   // period instead of at once.
   used: boolean

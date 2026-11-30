@@ -5430,10 +5430,10 @@ export const getUpdatePlanUrl = (id: string,) => {
  * `billing_interval` cannot be changed: sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
- * `base_amount_cents` and `base_bill_timing` cannot change once a
- * subscription has used the plan (`used` on Get plan): create a new
- * plan instead. A plan with no base fee must be `in_arrears`. `name`, `description`, `tax_code` and
- * `status` change at once. The change is written to the audit log.
+ * `base_amount_cents` and `base_bill_timing` cannot change while the
+ * plan is used (`used` on Get plan): create a new plan instead. A plan
+ * with no base fee must be `in_arrears`. `name`, `description`,
+ * `tax_code` and `status` change at once. The change is written to the audit log.
  * @summary Update a plan
  */
 export const updatePlan = async (id: string,

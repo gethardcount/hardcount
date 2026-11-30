@@ -15,19 +15,21 @@ import type { Plan } from './plan';
 
 /**
  * A plan as get, create and update plan answer it: the plan with its
- * prices, whether a subscription has ever used it, and how many
- * subscriptions that are not canceled are on it.
+ * prices, and whether it is used.
  */
 export type PlanDetail = Plan & {
   /**
-     * Whether a subscription has ever used the plan (canceled ones
-     * and scheduled plan changes included). On a plan no one has
-     * used, a price change applies at once, and `base_amount_cents`
-     * and `base_bill_timing` can change. On a used plan they are
-     * fixed, and a price change
-     * applies from each subscriber's next billing period. A
-     * subscriber who first joins the plan in a period after the
-     * change gets it from the moment they join.
+     * Whether a subscription is on the plan, was on it (canceled
+     * ones included), or is scheduled to move to it. A plan that
+     * only scheduled plan changes name is no longer used once they
+     * are canceled.
+     *
+     * On a plan that is not used, a price change applies at once,
+     * and `base_amount_cents` and `base_bill_timing` can change. On
+     * a used plan they are fixed, and a price change applies from
+     * each subscriber's next billing period. A subscriber who first
+     * joins the plan in a period after the change gets it from the
+     * moment they join.
      */
   used: boolean;
 };

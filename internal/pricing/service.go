@@ -399,8 +399,9 @@ func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan
 	return s.store.GetPlan(ctx, tenantID, id)
 }
 
-// PlanUsed reports whether any subscription ever used the plan: then a price
-// write applies from each subscriber's next period (ADR-130 §5).
+// PlanUsed reports whether the plan is used (ADR-130 §5): its base fee and
+// billing timing are then fixed, and a price write applies from each
+// subscriber's next period.
 func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
 	return s.store.PlanUsed(ctx, tenantID, planID)
 }
@@ -430,8 +431,8 @@ type UpdatePlanInput struct {
 
 // UpdatePlan patches a plan (ADR-130 §5):
 //   - name, description, tax_code and status change at once;
-//   - the base fee and base_bill_timing are fixed once the plan is used
-//     (planUsedSQL): an ended period on it may not be billed yet;
+//   - the base fee and base_bill_timing are fixed while the plan is used
+//     (section 5): an ended period on it may not be billed yet;
 //   - in_advance with a base of 0 is refused (ADR-130 §14).
 func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
 	if input.BaseBillTiming != "" && !input.BaseBillTiming.IsValid() {
@@ -466,13 +467,13 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 		if input.BaseAmountCents != nil && *input.BaseAmountCents != p.BaseAmountCents {
 			if used {
-				return domain.Plan{}, errs.Invalid("base_amount_cents", "A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead.")
+				return domain.Plan{}, errs.Invalid("base_amount_cents", "A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.")
 			}
 			p.BaseAmountCents = *input.BaseAmountCents
 		}
 		if input.BaseBillTiming != "" && input.BaseBillTiming != p.BaseBillTiming {
 			if used {
-				return domain.Plan{}, errs.Invalid("base_bill_timing", "A subscription has used this plan, so its billing timing is fixed. Create a new plan with the other timing instead.")
+				return domain.Plan{}, errs.Invalid("base_bill_timing", "A subscription is on this plan, was on it, or is scheduled to move to it, so its billing timing is fixed. Create a new plan for the other timing.")
 			}
 			p.BaseBillTiming = input.BaseBillTiming
 		}

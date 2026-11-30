@@ -1,7 +1,7 @@
 # ADR-130: Usage prices belong to the plan, and a price edit applies from each subscriber's next period
 
 **Date:** 2026-10-23
-**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while a live subscription uses the plan. Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)).
+**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)).
 
 ## Summary
 
@@ -27,8 +27,8 @@ new customers on a new plan. A customer's negotiated price replaces one
 plan price for that customer. Prices take the plan's currency.
 
 Usage on a yearly plan is billed once a year, at the year-end invoice. The
-base fee stays locked while a live subscription uses the plan (PR-7, which
-would have moved it to the next-period rule, was cut on 2026-10-27). Recipes
+base fee stays locked while the plan is used (PR-7, which would have moved
+it to the next-period rule, was cut on 2026-10-27). Recipes
 create meters and plans only; they no longer change dunning or webhook
 settings.
 
@@ -295,14 +295,14 @@ The check is D05's compatibility clause without the priority term
 
 ### 5. The edit rule (PR-4)
 
-A plan is **used** once any subscription item ever named it, as its plan
-or its pending plan, deleted items included, or any `billing_intervals` row
-names it.
+A plan is **used** while any subscription names it, as its plan or its
+pending plan, canceled ones included, or any `billing_intervals` row names
+it.
 
 | What | Never-used plan | Used plan |
 |---|---|---|
 | Usage price add, edit, remove | Applies at once. The price keeps one version, from the beginning of time; the write replaces every earlier version and its clock stamps. Every other price of the plan keeps only its latest version, also from the beginning of time, with no clock stamps. *(Clock stamps removed 2026-11-24, section 7.)* | Applies from each subscriber's next period. The write appends a version that takes effect when it commits (section 7); a removal appends a tombstone and ends the price's overrides (section 6). No period already open changes, except one that starts while the write is saving (section 7). A subscription that starts later the same day gets it from its second period, and one that moves to the plan mid-period gets it from its next period (Risks). *Amended 2026-10-26 (section 4): a subscription that first joins the plan in a period after the write, by starting on it, a swap onto it or an added item, gets it in that period.* |
-| Base fee | Editable. | Locked. To change it, create a new plan and move subscribers to it. *Amended 2026-11-30: it was refused only while a live subscription used the plan (ADR-034), but an ended period can still be unbilled when no live subscription is on the plan.* |
+| Base fee | Editable. | Locked. To change it, create a new plan and move subscribers to it. |
 | `base_bill_timing` | Editable, but not to `in_advance` at a base of 0 (section 14). | Locked. |
 | `code`, `currency`, `billing_interval` | Fixed. | Fixed. |
 | `name`, `description`, `tax_code`, `status` | At once. | At once. |
@@ -910,8 +910,8 @@ The breaks that concerned moving 0.8.x data went with the clean break.
   subscription's current pin. Display only.
 - **The meter-has-events check can scan** an account's time index (section
   18).
-- **PR-7 was cut (2026-10-27).** The base fee stays locked while a live
-  subscription uses the plan, as in ADR-034 (section 5).
+- **PR-7 was cut (2026-10-27).** The base fee stays locked while the plan
+  is used (section 5).
 - **Monthly usage on a yearly plan needs two subscriptions** until a usage
   interval per plan ships (section 13).
 - **No upgrade path from 0.8.x.** No 0.8.x install is known.
@@ -1027,3 +1027,12 @@ The amendment of 2026-11-29 says sections 4, 9 and 10 hold for periods still
 open at the upgrade. After 00260 they hold for a period in which an earlier
 release moved the plan. An item it added is billed on its own subscription,
 and the overlapping part of an item it removed is billed nowhere.
+
+## Amendment 2026-11-30: the base fee is fixed while the plan is used
+
+Section 5's base fee row was ADR-034's lock: refused while a live
+subscription used the plan, by a count read without a lock. An ended period
+can still be unbilled when no live subscription is on the plan, and an edit
+then changed its bill. The fee now has the rule of `base_bill_timing`:
+locked on a used plan, read under the plan's row lock. Section 5's
+definition of a used plan names subscriptions in place of items.

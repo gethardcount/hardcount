@@ -122,5 +122,10 @@ func TestUpdatePlan_BaseFee_WaitsForACreate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	wantFeeFixed(t, "an edit beside a create", <-done)
+	select {
+	case err := <-done:
+		wantFeeFixed(t, "an edit beside a create", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the edit did not answer after the create committed")
+	}
 }

@@ -224,8 +224,8 @@ function usageRate(preview: Preview): number[] {
 // The price form writes each price shape in the API's words: a graduated
 // price's last tier is open (up_to null), and a package price can be a
 // fraction of a cent. Labels make each price take its own events.
-// The server fixes the base fee and the billing timing once a subscription has
-// used the plan, also after its subscriptions are canceled.
+// The server fixes the base fee and the billing timing of a used plan, also
+// after its subscriptions are canceled. The notice opens the Create plan dialog.
 test('a used plan keeps its base fee and timing, and the Edit plan dialog says so before saving', async ({ page }) => {
   const id = uniq()
   const plan = await api<PlanDetail>('POST', '/plans', {
@@ -240,7 +240,7 @@ test('a used plan keeps its base fee and timing, and the Edit plan dialog says s
   await page.goto(`/plans/${plan.id}`)
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit plan' })
-  const sentence = 'A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead.'
+  const sentence = 'A subscription is on this plan, was on it, or is scheduled to move to it. Create a new plan for a new fee.'
   await expect(dialog.getByText(sentence, { exact: true })).toBeVisible()
   await expect(field(dialog, /^Base Price/).getByRole('textbox')).toBeDisabled()
   await expect(field(dialog, 'Base fee billed').getByRole('combobox')).toBeDisabled()
@@ -248,7 +248,37 @@ test('a used plan keeps its base fee and timing, and the Edit plan dialog says s
 
   const res = await page.request.fetch(`/v1/plans/${plan.id}`, { method: 'PATCH', data: { base_amount_cents: 900 } })
   expect(res.status()).toBe(422)
-  expect(await res.text()).toContain(sentence)
+  const { error } = await res.json()
+  expect([error.code, error.param, error.message]).toEqual(['validation_error', 'base_amount_cents',
+    'A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.'])
+
+  await page.getByRole('status').filter({ hasText: 'Base fee fixed' }).getByRole('link', { name: 'Create plan' }).click()
+  const create = page.getByRole('dialog', { name: 'Create plan' })
+  await expect(create).toBeVisible()
+  await create.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL(/\/pricing$/)
+})
+
+// Another session's subscription can use the plan while the dialog is open.
+test('a base fee save the server refuses shows the lock and the stored fee', async ({ page }) => {
+  const id = uniq()
+  const plan = await api<PlanDetail>('POST', '/plans', {
+    code: `e2e-stale-${id}`, name: `E2E Stale ${id}`, currency: 'USD', billing_interval: 'monthly',
+    base_amount_cents: 500, base_bill_timing: 'in_arrears',
+  })
+  await page.goto(`/plans/${plan.id}`)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit plan' })
+  const fee = field(dialog, /^Base Price/).getByRole('textbox')
+  await fee.fill('9.00')
+  const customer = await createCustomer()
+  await createSubscription(customer.id, plan.id)
+
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('so its base fee is fixed')).toBeVisible()
+  await expect(dialog.getByText('Base fee fixed', { exact: true })).toBeVisible()
+  await expect(fee).toBeDisabled()
+  await expect(fee).toHaveValue('5.00')
 })
 
 test('the price form saves a graduated price with an open last tier, and a package price below a cent', async ({ page }) => {

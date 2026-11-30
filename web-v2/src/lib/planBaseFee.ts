@@ -1,8 +1,8 @@
 import type { BillTiming } from './api'
 
 // The Edit plan dialog's base fee and billing timing (ADR-130 §5, §14). The
-// server fixes both once a subscription has used the plan, and refuses a base
-// of 0 with in_advance (pricing.Service.UpdatePlan). An unused plan with a
+// server fixes both while the plan is used, and refuses a base of 0 with
+// in_advance (pricing.Service.UpdatePlan). An unused plan with a
 // base of 0 is shown billing at the end of each period.
 export function editPlanBaseFee(input: {
   baseCents: number
@@ -12,7 +12,6 @@ export function editPlanBaseFee(input: {
   interval: string
 }): { timing: BillTiming; timingDisabled: boolean; baseHint: string; timingHint: string } {
   const noBase = input.baseCents === 0
-  // An unused plan with no base fee bills at the end of each period.
   const timing = input.used ? input.storedTiming : noBase ? 'in_arrears' : input.chosenTiming
   const interval = input.interval === 'yearly' ? 'Yearly' : 'Monthly'
   const timingHint = (timing === 'in_advance'
@@ -20,7 +19,7 @@ export function editPlanBaseFee(input: {
     : noBase
       ? 'A plan with no base fee bills its usage at the end of each period.'
       : 'Customer charged the base fee plus any usage at the end of each period.') +
-    (input.used ? ' Fixed once a subscription has used the plan.' : '')
+    (input.used ? ' This is fixed too.' : '')
   return {
     timing,
     timingDisabled: input.used || noBase,

@@ -9,7 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// TestGetPlan_Used: GET /v1/plans/{id} carries whether the plan was ever used,
+// TestGetPlan_Used: GET /v1/plans/{id} carries whether the plan is used,
 // so the plan page can disable what the server would refuse. False is sent,
 // not omitted.
 func TestGetPlan_Used(t *testing.T) {

@@ -796,8 +796,7 @@ components:
     PlanDetail:
       description: |
         A plan as get, create and update plan answer it: the plan with its
-        prices, whether a subscription has ever used it, and how many
-        subscriptions that are not canceled are on it.
+        prices, and whether it is used.
       allOf:
         - $ref: "#/components/schemas/Plan"
         - type: object
@@ -806,14 +805,17 @@ components:
             used:
               type: boolean
               description: |
-                Whether a subscription has ever used the plan (canceled ones
-                and scheduled plan changes included). On a plan no one has
-                used, a price change applies at once, and `base_amount_cents`
-                and `base_bill_timing` can change. On a used plan they are
-                fixed, and a price change
-                applies from each subscriber's next billing period. A
-                subscriber who first joins the plan in a period after the
-                change gets it from the moment they join.
+                Whether a subscription is on the plan, was on it (canceled
+                ones included), or is scheduled to move to it. A plan that
+                only scheduled plan changes name is no longer used once they
+                are canceled.
+
+                On a plan that is not used, a price change applies at once,
+                and `base_amount_cents` and `base_bill_timing` can change. On
+                a used plan they are fixed, and a price change applies from
+                each subscriber's next billing period. A subscriber who first
+                joins the plan in a period after the change gets it from the
+                moment they join.
       example:
         id: hc_pln_dajr5o2q3gpgqfoq5c1g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -979,7 +981,7 @@ components:
       description: |
         The answer to a price write (add, change or remove): the price, and
         when the write applies.
-        `now`: no subscription has used the plan, so it applies at once.
+        `now`: the plan is not used, so it applies at once.
         `next_period`: each subscriber pays the new content from their next
         billing period; the current period keeps the prices it started with.
         A subscriber who first joins the plan in a period after the write
@@ -14298,10 +14300,10 @@ paths:
         `billing_interval` cannot be changed: sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
-        `base_amount_cents` and `base_bill_timing` cannot change once a
-        subscription has used the plan (`used` on Get plan): create a new
-        plan instead. A plan with no base fee must be `in_arrears`. `name`, `description`, `tax_code` and
-        `status` change at once. The change is written to the audit log.
+        `base_amount_cents` and `base_bill_timing` cannot change while the
+        plan is used (`used` on Get plan): create a new plan instead. A plan
+        with no base fee must be `in_arrears`. `name`, `description`,
+        `tax_code` and `status` change at once. The change is written to the audit log.
       operationId: updatePlan
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -14337,7 +14339,7 @@ paths:
                   enum: [in_advance, in_arrears]
                   description: |
                     When the base fee is billed. Omit to keep the current
-                    timing. Refused once a subscription has used the plan.
+                    timing. Refused while the plan is used.
                 status:
                   type: string
                   enum: [active, archived]
@@ -14417,30 +14419,16 @@ paths:
                   code: not_found
                   message: plan not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            `invalid_state`: another write changed the plan's base fee during
-            this one.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: This plan changed while the request was running. Refresh the page and try again.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            `validation_error`: the base fee changed while subscriptions that
-            are not canceled use the plan (param `plan`), `base_bill_timing` changed on a used
-            plan or is `in_advance` with a base of 0, a negative base fee, a
-            `status` other than `active` or `archived`, an invalid `tax_code`,
-            or an unknown field such as `meter_ids` (a plan's meters are its
-            prices' meters).
+            `validation_error`: `base_amount_cents` or `base_bill_timing`
+            changed on a used plan (`param` names the field),
+            `base_bill_timing` is `in_advance` with a base of 0, a negative
+            base fee, a `status` other than `active` or `archived`, an invalid
+            `tax_code`, or an unknown field such as `meter_ids` (a plan's
+            meters are its prices' meters).
           content:
             application/json:
               schema:
@@ -14449,9 +14437,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: 1 subscription uses this plan, so its base fee is fixed. Create a new plan with the new fee instead.
+                  message: A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: plan
+                  param: base_amount_cents
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
