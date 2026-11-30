@@ -228,23 +228,32 @@ func (s *OutboxSender) SetSuppressionChecker(c RecipientSuppressionChecker) { s.
 
 // preparePayload runs the shared half of every enqueue — the argument
 // guards, the suppression gate and the tag-driven payload derivation —
-// so the post-commit path (enqueue) and the in-tx path (enqueueTx)
+// so the post-commit path (enqueue, tx nil) and the in-tx path (enqueueTx)
 // cannot drift apart.
-func (s *OutboxSender) preparePayload(ctx context.Context, tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
+func (s *OutboxSender) preparePayload(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("email outbox sender: tenant_id required for %s", emailType)
 	}
-	// Suppression gate. Bounced/complained recipients never get an
-	// outbox row written — the dispatcher would just retry-bounce-DLQ
-	// otherwise, which wastes provider quota + sender reputation.
-	// Same fail-open semantics as Sender.checkSuppression: a flaky
-	// lookup logs WARN and proceeds.
+	// Write no row for a recipient that bounced or complained: the dispatcher
+	// would retry it to the end. A failed check is logged and the email goes
+	// ahead (Sender.checkSuppression does the same), except on a transaction:
+	// the failed statement aborted it, so the insert would fail too.
 	if s.suppression != nil && msg.To != "" {
-		suppressed, reason, err := s.suppression.IsSuppressed(ctx, tenantID, msg.To)
-		if err != nil {
+		var suppressed bool
+		var reason string
+		var err error
+		if tx != nil {
+			suppressed, reason, err = s.suppression.IsSuppressedTx(ctx, tx, tenantID, msg.To)
+		} else {
+			suppressed, reason, err = s.suppression.IsSuppressed(ctx, tenantID, msg.To)
+		}
+		switch {
+		case err != nil && tx != nil:
+			return nil, fmt.Errorf("email outbox: check %s recipient for a bounce: %w", emailType, err)
+		case err != nil:
 			slog.Warn("email outbox: suppression check failed; proceeding with enqueue",
 				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "error", err)
-		} else if suppressed {
+		case suppressed:
 			slog.Info("email outbox: recipient suppressed — skipping enqueue",
 				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "reason", reason)
 			return nil, ErrRecipientSuppressed
@@ -279,7 +288,7 @@ func (s *OutboxSender) preparePayload(ctx context.Context, tenantID, emailType s
 }
 
 func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, tenantID, emailType, msg)
+	payload, err := s.preparePayload(ctx, nil, tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}
@@ -295,7 +304,7 @@ func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, 
 // not: an invitation without its email is a dead end, so its failure rolls
 // the invitation back.
 func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, tenantID, emailType, msg)
+	payload, err := s.preparePayload(ctx, tx, tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}

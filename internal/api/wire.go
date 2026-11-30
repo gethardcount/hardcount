@@ -505,14 +505,10 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 			slog.Error("invalid HARDCOUNT_EMAIL_BIDX_KEY — bounces are not recorded and bounced addresses are still sent to", "error", err)
 		} else {
 			customerStore.SetBlinder(b)
-			bounceReporter := &bounceReporterAdapter{
-				blinder: b,
-				store:   customerStore,
-				svc:     customerSvc,
-			}
+			bounceReporter := &bounceReporterAdapter{store: customerStore, svc: customerSvc}
 			emailSender.SetBounceReporter(bounceReporter)
 			postmarkH.SetSuppressor(bounceReporter)
-			suppressionChecker := &suppressionCheckerAdapter{blinder: b, store: customerStore}
+			suppressionChecker := &suppressionCheckerAdapter{store: customerStore}
 			emailSender.SetSuppressionChecker(suppressionChecker)
 			outboxSender.SetSuppressionChecker(suppressionChecker)
 			slog.Info("email blind index enabled for bounce reporting + recipient suppression gate")

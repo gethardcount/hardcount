@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"html/template"
@@ -126,11 +127,15 @@ type BounceReporter interface {
 // via SetSuppressionChecker on both Sender and OutboxSender so the
 // gate covers both direct-SMTP and outbox paths.
 //
-// The check is best-effort. On error (DB down, blinder misconfigured)
-// the send proceeds — failing closed would mean a bouncing recipient
-// blocks every outbound send if the lookup ever flakes.
+// A failed check lets the send go ahead: failing closed would block every
+// outbound send when the lookup fails. On a transaction it fails the email
+// (OutboxSender.enqueueTx), since the failed statement aborted it.
 type RecipientSuppressionChecker interface {
 	IsSuppressed(ctx context.Context, tenantID, email string) (suppressed bool, reason string, err error)
+	// IsSuppressedTx is IsSuppressed on the caller's transaction, for an email
+	// enqueued on one: a read on another connection would wait for the pool
+	// while the transaction holds its locks and its connection.
+	IsSuppressedTx(ctx context.Context, tx *sql.Tx, tenantID, email string) (suppressed bool, reason string, err error)
 }
 
 // NewSender creates an email sender from environment variables. When
