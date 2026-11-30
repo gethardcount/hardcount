@@ -24,8 +24,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/version"
 )
 
-// statusPending is the status_code of a key's row until its request stores
-// an answer. A stored answer has its HTTP status there, never 0.
+// statusPending is the status_code of an Idempotency-Key's row in
+// idempotency_keys until its request stores an answer. A stored answer has
+// its HTTP status there, never 0.
 const statusPending = 0
 
 const (
@@ -186,11 +187,11 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.next.ServeHTTP(recorder, req)
 	returned = true
 
-	// Store the answer, or free the key, on ctx, which the client cannot
-	// cancel: the answer is kept for a retry even if the client hung up after
-	// the change committed. ctx carries no deadline, because the route's time
-	// limit was on a child context. Each key statement runs under its own
-	// deadline, keyQueryTimeout.
+	// Store the answer, or delete the key's row so the key is free again
+	// (freesKey decides), on ctx, which the client cannot cancel: the answer
+	// is kept for a retry even if the client hung up after the change
+	// committed. ctx has no deadline of its own. Each key statement runs
+	// under keyQueryTimeout.
 	if freesKey(recorder.statusCode, bodyRefused()) {
 		releaseKey(ctx, g.db, tenantID, key, recorder.statusCode)
 		return
