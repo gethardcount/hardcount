@@ -83,9 +83,10 @@ export default function PlanDetailPage() {
 
   const { data: subsPage } = useQuery({
     queryKey: ['plan-subscriptions', id],
-    // Filtered by the server, for the same reason as the customer page. The
-    // server returns at most 100; `total` is the real count.
-    queryFn: () => api.listSubscriptions(`plan_id=${encodeURIComponent(id!)}&limit=100`),
+    // The plan's active subscriptions, filtered by the server: in one list
+    // with canceled ones, newer canceled ones would push an active one off the
+    // page. The server returns at most 100; `total` is the real count.
+    queryFn: () => api.listSubscriptions(`plan_id=${encodeURIComponent(id!)}&status=active&limit=100`),
     enabled: !!id,
   })
   const subsData = subsPage?.data
@@ -115,10 +116,6 @@ export default function PlanDetailPage() {
   const subscriptions = Array.isArray(subsData) ? subsData : []
   const subsTotal = subsPage?.total ?? subscriptions.length
   const allMeters = Array.isArray(meters) ? meters : []
-
-  const activeSubscriptions = useMemo(() =>
-    subscriptions.filter(s => s.status === 'active'),
-  [subscriptions])
 
   const loading = isLoading
 
@@ -203,7 +200,7 @@ export default function PlanDetailPage() {
             </div>
             <div className="min-w-0 px-6 py-4 md:flex-1">
               <p className="text-sm text-muted-foreground">Active subscriptions</p>
-              <p className="text-lg font-semibold text-foreground mt-1">{activeSubscriptions.length}</p>
+              <p className="text-lg font-semibold text-foreground mt-1">{subsPage ? subsTotal : '…'}</p>
             </div>
           </div>
         </CardContent>
@@ -219,7 +216,7 @@ export default function PlanDetailPage() {
         <CardHeader>
           <div className="flex items-center justify-between">
             {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
-            <CardTitle className="text-sm">Subscriptions{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
+            <CardTitle className="text-sm">Active subscriptions{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
             {subscriptions.length > 0 && (
               <Link to="/subscriptions" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                 View all

@@ -185,3 +185,38 @@ test('cancel at period end shows its date and can be undone; cancel now needs CA
   await page.goto(`/subscriptions?search=${encodeURIComponent(subscription.code)}`)
   await expect(page.getByRole('row').filter({ hasText: subscription.display_name })).toContainText(`Ended ${endedOn}`)
 })
+
+// The server sends at most 100 subscriptions of a status, with the real count.
+// A failed read is an error with Retry: shown as an empty list, it told
+// operators a paying customer had no subscription.
+test('the customer page counts the subscriptions it did not load, and says when a read failed', async ({ page }) => {
+  const customer = await createCustomer()
+  const active = await createSubscription(customer.id, (await planBilledInAdvance(500)).id)
+  const canceled = await createSubscription(customer.id, (await planBilledInAdvance(500)).id)
+  await api('POST', `/subscriptions/${canceled.id}/cancel`)
+  let failing = false
+  await page.route(url => url.pathname === '/v1/subscriptions' && url.searchParams.get('customer_id') === customer.id, async route => {
+    const status = new URL(route.request().url()).searchParams.get('status')
+    if (failing && status === 'active') return route.fulfill({ status: 500, body: '{}' })
+    if (status !== 'canceled') return route.fallback()
+    const response = await route.fetch()
+    return route.fulfill({ response, json: { ...(await response.json()), total: 150 } })
+  })
+  await page.goto(`/customers/${customer.id}`)
+  const main = page.getByRole('main')
+  await expect(main.getByText('Subscriptions (151)', { exact: true })).toBeVisible()
+  await expect(main.getByRole('button', { name: '150 past subscriptions' })).toBeVisible()
+  await expect(main.getByText('Showing 2 of 151.', { exact: true })).toBeVisible()
+
+  failing = true
+  await page.reload()
+  // The Subscriptions card and Upcoming invoices each say so.
+  const failed = main.getByRole('alert').filter({ hasText: "Couldn't load this customer's subscriptions" })
+  await expect(failed).toHaveCount(2)
+  await expect(main.getByText('Loading…')).toHaveCount(0)
+  await expect(main.getByText(/^No active subscriptions/)).toHaveCount(0)
+  failing = false
+  await failed.first().getByRole('button', { name: 'Retry' }).click()
+  await expect(failed).toHaveCount(0)
+  await expect(main.getByRole('link', { name: active.display_name })).toBeVisible()
+})

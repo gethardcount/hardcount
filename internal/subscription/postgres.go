@@ -302,11 +302,9 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 	return subs, total, nil
 }
 
-// ListLiveByCustomer returns every active subscription of the customer, in
-// one transaction. It backs usage ingest's open-period read
-// (usage.OpenPeriodReader), which runs before every event write, so it is
-// one narrow read: no count, no page. It caps at 1000 subscriptions, far
-// above the active ones one customer holds.
+// ListLiveByCustomer returns every active subscription of the customer,
+// oldest first, in one read with no count and no page. A customer with more
+// than 1000 is an error, so no caller works on a part of them.
 func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -317,7 +315,7 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.customer_id = $1 AND s.status = 'active'
-		ORDER BY s.created_at ASC, s.id ASC LIMIT 1000
+		ORDER BY s.created_at ASC, s.id ASC LIMIT 1001
 	`, customerID)
 	if err != nil {
 		return nil, err
@@ -331,7 +329,13 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 		}
 		subs = append(subs, sub)
 	}
-	return subs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(subs) > 1000 {
+		return nil, fmt.Errorf("customer %s has more than 1000 active subscriptions", customerID)
+	}
+	return subs, nil
 }
 
 // CancelAtomicWithBill cancels the subscription at `at` and runs billFn in

@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // stubCustomers is a CustomerLookup that returns a canned customer for
@@ -35,26 +34,17 @@ func (s *stubCustomers) Get(_ context.Context, _, id string) (domain.Customer, e
 type stubSubscriptions struct {
 	byID         map[string]domain.Subscription
 	byCustomerID map[string][]domain.Subscription
-	listErr      error
-	getErr       error
 }
 
 func (s *stubSubscriptions) Get(_ context.Context, _, id string) (domain.Subscription, error) {
-	if s.getErr != nil {
-		return domain.Subscription{}, s.getErr
-	}
 	if sub, ok := s.byID[id]; ok {
 		return sub, nil
 	}
 	return domain.Subscription{}, errs.ErrNotFound
 }
 
-func (s *stubSubscriptions) List(_ context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error) {
-	if s.listErr != nil {
-		return nil, 0, s.listErr
-	}
-	subs := s.byCustomerID[filter.CustomerID]
-	return subs, len(subs), nil
+func (s *stubSubscriptions) ListLiveByCustomer(_ context.Context, _, customerID string) ([]domain.Subscription, error) {
+	return s.byCustomerID[customerID], nil
 }
 
 // timePtr returns a pointer to its argument — handy for setting
@@ -176,13 +166,6 @@ func TestPickPrimarySubscription(t *testing.T) {
 			wantOk: false,
 		},
 		{
-			name: "only canceled sub returns false",
-			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionCanceled, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-			},
-			wantOk: false,
-		},
-		{
 			name: "active sub without cycle is skipped",
 			subs: []domain.Subscription{
 				{ID: "s1", Status: domain.SubscriptionActive},
@@ -198,7 +181,7 @@ func TestPickPrimarySubscription(t *testing.T) {
 			wantID: "s1",
 		},
 		{
-			name: "most recent cycle wins on tie",
+			name: "the cycle that started last wins",
 			subs: []domain.Subscription{
 				{ID: "s1", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(earlyStart), CurrentBillingPeriodEnd: timePtr(earlyEnd)},
 				{ID: "s2", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
@@ -207,10 +190,10 @@ func TestPickPrimarySubscription(t *testing.T) {
 			wantID: "s2",
 		},
 		{
-			name: "canceled siblings ignored",
+			name: "cycles that started together: the newest subscription wins",
 			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionCanceled, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-				{ID: "s2", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(earlyStart), CurrentBillingPeriodEnd: timePtr(earlyEnd)},
+				{ID: "s1", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
+				{ID: "s2", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
 			},
 			wantOk: true,
 			wantID: "s2",

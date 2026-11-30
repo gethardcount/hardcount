@@ -65,9 +65,9 @@ export function PriceOverridesCard({ customerId, readOnly = false }: { customerI
     return out
   }, [plansData, metersData])
 
-  // The plans of the customer's subscriptions: their prices are listed first
+  // The plans of the customer's active subscriptions: their prices are listed first
   // in the form (empty until the subscriptions load).
-  const { data: subsData } = useCustomerSubscriptions(customerId)
+  const { data: subsData } = useCustomerSubscriptions(customerId, 'active')
   const customerPlans = useMemo(() => customerPlanIds(subsData?.data ?? []), [subsData])
 
   const refresh = () => {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // ---------- Fakes for the four CustomerUsageService collaborators ---------
@@ -33,18 +32,14 @@ type fakeSubLister struct {
 	subs []domain.Subscription
 }
 
-func (f *fakeSubLister) List(_ context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error) {
+func (f *fakeSubLister) ListLiveByCustomer(_ context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
 	out := []domain.Subscription{}
 	for _, s := range f.subs {
-		if s.TenantID != filter.TenantID {
-			continue
+		if s.TenantID == tenantID && s.CustomerID == customerID {
+			out = append(out, s)
 		}
-		if filter.CustomerID != "" && s.CustomerID != filter.CustomerID {
-			continue
-		}
-		out = append(out, s)
 	}
-	return out, len(out), nil
+	return out, nil
 }
 
 type fakePricingReader struct {
