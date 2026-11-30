@@ -33,10 +33,11 @@ func Tracing() func(http.Handler) http.Handler {
 // any client can write. After the handler returns, this sets:
 //
 //   - the span name to "{method} {route}" (method alone when nothing routed),
-//   - http.route to the route pattern on the request's record,
-//   - url.path to path(r). path(r) must return a path that holds no link
-//     token.
-//   - client.address to the record's client address, the trusted one.
+//   - http.route to the route pattern on the request's record (request.Of),
+//   - url.path to path(r), which must return the path with any link token
+//     removed.
+//   - client.address to the client address on that record, which is the
+//     trusted one.
 //
 // Mount it after Tracing and TrustedClientIP and before anything that can
 // answer without routing (CORS preflight), so every span passes through it.

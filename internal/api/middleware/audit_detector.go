@@ -12,15 +12,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request"
 )
 
-// auditUncoveredMutations counts mutating requests that succeeded (2xx), left
-// no audit evidence and are not declared exempt. Its label is the route
+// auditUncoveredMutations counts mutating requests that succeeded (2xx),
+// wrote no audit row, called no audit.MarkSkip, and are on a route that
+// routeTable (internal/api) does not mark auditExempt. Its label is the route
 // pattern: the raw path carries ids, and payment tokens on the public pages,
 // so it would grow the series without limit.
 //
 // A value above zero is a state change committed with no audit row: alert on
-// it. The route table's test checks that every route declares its audit; this
-// counter catches at run time what that test cannot, a route declared
-// explicit whose own row stopped being written.
+// it. A test of routeTable checks that every route says how it is audited:
+// auditExplicit (it writes its own audit row) or auditExempt (it writes
+// none). A test cannot see an auditExplicit route whose row stopped being
+// written. This counter does, at run time.
 var auditUncoveredMutations = promauto.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "hardcount_audit_uncovered_mutation_total",
@@ -30,16 +32,17 @@ var auditUncoveredMutations = promauto.NewCounterVec(
 )
 
 // AuditCoverage returns the middleware that counts uncovered mutations:
-// mutating requests that succeeded, left no audit evidence (a row or a
-// MarkSkip) and are not declared exempt. route gives the request's route
-// pattern, the counter's label, and whether the route table declares the
-// route exempt. It is passed in because the table lives in package api, which
-// imports this one.
+// mutating requests that succeeded, wrote no audit row, called no
+// audit.MarkSkip, and are on a route that routeTable (internal/api) does not
+// mark auditExempt. route returns the request's route pattern, which is the
+// counter's label, and whether routeTable marks the route auditExempt. It is
+// a parameter because package api imports this package, so this package
+// cannot import routeTable.
 //
 // It only observes. It never changes the answer: the change has committed, so
 // another answer would be false, and a client told that a committed change
-// failed may make it again (ADR-089). It wraps no writer either: it reads the
-// status from the request's record.
+// failed may make it again (ADR-089). It wraps no ResponseWriter either: it
+// reads the status from the request's record (request.Of).
 func AuditCoverage(route func(*http.Request) (pattern string, exempt bool)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

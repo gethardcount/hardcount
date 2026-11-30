@@ -87,16 +87,17 @@ func MetricsHandler() http.Handler {
 	return promhttp.Handler()
 }
 
-// unmatchedRoute is the path label for any request whose record has no
-// route: one that matched no route in the table, an unknown verb, or a CORS
-// preflight. It is one constant, so a scanner walking /wp-admin, /.env, /phpmyadmin and so on
-// creates one series, not one per probe. audit_detector.go uses the same word
-// for the same case.
+// unmatchedRoute is the path label for a request that matched no route in
+// the route table: an unknown path or verb, or a CORS preflight. Its record
+// (request.Of) then has an empty route pattern. It is one constant, so a
+// scanner walking /wp-admin, /.env, /phpmyadmin and so on creates one series,
+// not one per probe. audit_detector.go uses the same word for the same case.
 const unmatchedRoute = "unmatched"
 
-// routeLabel returns the request's route pattern from its record, such as
-// /v1/customers/{id}, or unmatchedRoute when it matched none. The set is
-// closed: the route table's patterns and unmatchedRoute.
+// routeLabel returns the request's route pattern, such as
+// /v1/customers/{id}, read from the request's record (request.Of), or
+// unmatchedRoute when it matched none. The set is closed: the route table's
+// patterns and unmatchedRoute.
 //
 // The label is never the raw path. client_golang never evicts vec children,
 // so every distinct label value holds about 2 KB of heap for the life of the
