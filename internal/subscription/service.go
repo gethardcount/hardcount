@@ -652,19 +652,24 @@ func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID 
 	// is allowed: the close that applies it starts the next period on the
 	// new plan's interval.
 	if currentTiming != newTiming {
-		return errs.Invalid("plan_id", fmt.Sprintf(
-			"bill_timing change is not supported on plan-swap (current %s, new %s); cancel the subscription and start a new one with the target plan",
-			currentTiming, newTiming))
+		return errTimingChange(currentTiming, newTiming)
 	}
 	return nil
+}
+
+// errTimingChange refuses a plan change onto a plan with another bill timing.
+func errTimingChange(current, next domain.BillTiming) error {
+	return errs.Invalid("plan_id", fmt.Sprintf(
+		"bill_timing change is not supported on plan-swap (current %s, new %s); cancel the subscription and start a new one with the target plan",
+		current, next))
 }
 
 // SchedulePlanChange schedules the subscription's move to input.PlanID at
 // the end of the current period, and returns the subscription as written.
 // checkPlanChange runs first, outside the transaction. Then, under the
-// subscription row lock (#1270), the meter check runs again, since a
-// subscription of the customer created or changed since may bill a meter of
-// the new plan, and the write queues subscription.pending_change.scheduled
+// subscription row lock (#1270), the checks that another write can change
+// since run again: the meter check here, the rest with the write
+// (SetPendingPlanTx). The write queues subscription.pending_change.scheduled
 // in the same transaction. The period's close applies the change
 // (ApplyDuePlanChange); a later schedule replaces it.
 func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscriptionID string, input PlanChangeInput) (domain.Subscription, error) {
