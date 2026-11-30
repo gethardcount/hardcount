@@ -2,7 +2,7 @@
 //
 // Every money figure on a customer that has no currency of its own (an empty
 // usage window, a margin with no revenue yet, the default of the New invoice
-// and Grant credits dialogs) is shown in this currency. Before, each
+// and Grant credit dialogs) is shown in this currency. Before, each
 // card fell back on its own: the credit balance took the billing profile and
 // then the invoices, the usage and margin cards took the workspace default. A
 // customer on a EUR plan with no profile and no invoice yet read $0.00 in

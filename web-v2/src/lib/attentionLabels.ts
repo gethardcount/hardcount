@@ -12,6 +12,7 @@ const REASON_LABELS: Record<string, string> = {
   payment_processing: 'Payment processing',
   payment_scheduled: 'Payment scheduled',
   awaiting_payment: 'Awaiting first charge',
+  topup_awaiting_payment: 'Awaiting payment',
   no_payment_method: 'No payment method',
   dunning_exhausted: 'Payment recovery ended',
   // A double charge, an amount or currency mismatch, or a payment that

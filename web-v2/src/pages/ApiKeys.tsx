@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ChevronDown, Key, MoreHorizontal, Plus, RotateCw, Shield } from 'lucide-react'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -13,7 +14,7 @@ import type { APIKey } from '@/lib/gen/schemas/aPIKey'
 import type { APIKeyKeyType } from '@/lib/gen/schemas/aPIKeyKeyType'
 import { APIKeyStatus } from '@/lib/gen/schemas/aPIKeyStatus'
 import type { StatusDisplay } from '@/lib/statusLabels'
-import { isGatewayKey } from '@/lib/setupSteps'
+import { createKeyFromLink, isGatewayKey } from '@/lib/setupSteps'
 import { cn } from '@/lib/utils'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { CreateKeyDialog } from '@/components/apikeys/CreateKeyDialog'
@@ -117,7 +118,19 @@ function revokeSentence(key: APIKey): string {
 export default function ApiKeysPage() {
   usePageTitle('API keys')
   const tenantTZ = useTenantTimezone()
-  const [showCreate, setShowCreate] = useState(false)
+  // The setup step's link opens Create API key on Usage only.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkKeyType = createKeyFromLink(searchParams)
+  // The open dialog's starting key type, or null while it is closed.
+  const [createType, setCreateType] = useState<APIKeyKeyType | null>(null)
+  // Every arrival of the link opens the dialog on its type, also when the
+  // page is already open; the query then goes, so a reload or Back does not
+  // open it again.
+  useEffect(() => {
+    if (!linkKeyType) return
+    setCreateType(linkKeyType)
+    setSearchParams(p => { p.delete('create'); return p }, { replace: true })
+  }, [linkKeyType, setSearchParams])
   const [rotateTarget, setRotateTarget] = useState<APIKey | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<APIKey | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -245,7 +258,7 @@ export default function ApiKeysPage() {
           <p className="text-sm text-muted-foreground mt-1">Keys your server uses to call the Hardcount API{activeKeys.length > 0 ? ` · ${activeKeys.length} active` : ''}</p>
           {pricesNext && <NextStep to="/pricing" className="mt-2">set your prices</NextStep>}
         </div>
-        <Button size="sm" onClick={() => setShowCreate(true)}>
+        <Button size="sm" onClick={() => setCreateType('secret')}>
           <Plus size={16} className="mr-2" />
           Create API key
         </Button>
@@ -278,7 +291,7 @@ export default function ApiKeysPage() {
               icon={Key}
               title="No API keys yet"
               description="Create an API key to start using the Hardcount API from your server."
-              action={{ label: 'Create API key', icon: Plus, onClick: () => setShowCreate(true) }}
+              action={{ label: 'Create API key', icon: Plus, onClick: () => setCreateType('secret') }}
             />
           </CardContent>
         </Card>
@@ -303,7 +316,7 @@ export default function ApiKeysPage() {
                     <TableRow className={ROW}>
                       <TableCell colSpan={7} className="whitespace-normal text-sm text-muted-foreground">
                         No active keys.{' '}
-                        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setShowCreate(true)}>Create API key</Button>
+                        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setCreateType('secret')}>Create API key</Button>
                       </TableCell>
                     </TableRow>
                   )}
@@ -335,11 +348,14 @@ export default function ApiKeysPage() {
         </>
       )}
 
-      {showCreate && (
+      {createType && (
         <CreateKeyDialog
-          onClose={() => setShowCreate(false)}
+          // A new starting type (the link while the dialog is open) starts it afresh.
+          key={createType}
+          initialKeyType={createType}
+          onClose={() => setCreateType(null)}
           onCreated={(rawKey, key) => {
-            setShowCreate(false)
+            setCreateType(null)
             showNewKey('API key created', rawKey, key.key_type)
           }}
         />
@@ -360,12 +376,13 @@ export default function ApiKeysPage() {
         <ShowOnceSecretDialog title={newKey.title} label="New key" secret={newKey.rawKey} onDone={() => setNewKey(null)}>
           {newKey.note && <p className="text-sm text-muted-foreground">{newKey.note}</p>}
           <TryIt rawKey={newKey.rawKey} />
-          {/* Words, not a link: a link here would leave the page before the
-              key is copied, which this dialog exists to prevent. The page
-              offers the link once the dialog is closed. */}
+          {/* Pricing opens in a new tab: leaving this page would lose a key
+              not copied yet, which this dialog exists to prevent. */}
           {newKey.keyType === 'ingest' && stepLeft('prices') && (
             <p className="text-sm text-muted-foreground">
-              Next: set your prices, under Pricing.
+              Next: set your prices, under{' '}
+              <Link to="/pricing" target="_blank" rel="noopener" className="text-primary underline-offset-2 hover:underline">Pricing</Link>{' '}
+              (it opens in a new tab, so this key stays here).
             </p>
           )}
         </ShowOnceSecretDialog>

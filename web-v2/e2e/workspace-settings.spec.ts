@@ -4,7 +4,7 @@ import { createCustomer } from './fixtures/seed'
 
 // Signed-in pages wait for the account settings (GET /v1/settings), and a
 // Settings save reaches every page at once, in both modes. Create plan and
-// Grant credits use the account's default currency, so a page drawn before
+// Grant credit uses the account's default currency, so a page drawn before
 // the settings load would have to guess it.
 //
 // CI's account is in USD, the likeliest guess, so the browser answers the
@@ -113,11 +113,11 @@ function midnightIn(instant: string, timeZone: string): boolean {
   return time.format(new Date(instant)) === '00:00:00'
 }
 
-// Opens Grant credits on the customer's page, which is open.
+// Opens Grant credit on the customer's page, which is open.
 async function openGrantCredits(page: Page) {
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
-  await credits.getByRole('button', { name: 'Grant credits' }).click()
-  return page.getByRole('dialog', { name: 'Grant credits' })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
+  await credits.getByRole('button', { name: 'Grant credit' }).click()
+  return page.getByRole('dialog', { name: 'Grant credit' })
 }
 
 // The wait a signed-in page shows until the account settings load.
@@ -150,7 +150,7 @@ test('the Pricing page waits for the account settings, then Create plan uses the
   await expect(page).toHaveURL(new RegExp(`/plans/${plan.id}$`))
 })
 
-test('the customer page waits for the account settings, then Grant credits uses their currency', async ({ page }) => {
+test('the customer page waits for the account settings, then Grant credit uses their currency', async ({ page }) => {
   // No billing profile, subscription or invoice: the grant defaults to the
   // account currency.
   const customer = await createCustomer()
@@ -165,11 +165,11 @@ test('the customer page waits for the account settings, then Grant credits uses 
   await dialog.getByLabel('Description').fill('E2E account-currency credit')
   await expect(dialog.getByText('Amount (€)', { exact: true })).toBeVisible()
   await expect(dialog.getByText("Loading this customer's currency…", { exact: true })).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
   const confirm = page.getByRole('alertdialog', { name: 'Confirm credit grant' })
   await expect(confirm).toContainText('Grant €25.00 EUR to')
   const granting = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/credits/grant')
-  await confirm.getByRole('button', { name: 'Grant credits' }).click()
+  await confirm.getByRole('button', { name: 'Grant credit' }).click()
   const res = await granting
   expect((res.request().postDataJSON() as { currency: string }).currency).toBe('EUR')
   expect(res.status()).toBe(201)
@@ -178,7 +178,7 @@ test('the customer page waits for the account settings, then Grant credits uses 
   expect(balances.data.map(b => [b.currency, b.balance_cents])).toEqual([['EUR', 2500]])
 })
 
-test("Grant credits says when the customer's currency did not load, and Retry loads it", async ({ page }) => {
+test("Grant credit says when the customer's currency did not load, and Retry loads it", async ({ page }) => {
   // No currency of their own, so the answer is the account's EUR once the
   // customer's billing profile read shows they have none. That read fails
   // until the test lets it through.
@@ -196,13 +196,13 @@ test("Grant credits says when the customer's currency did not load, and Retry lo
   const failed = dialog.getByRole('alert').filter({ hasText: "Couldn't load this customer's currency" })
   await expect(failed).toBeVisible()
   await expect(failed).toContainText('You can also pick a currency above.')
-  await expect(dialog.getByRole('button', { name: 'Grant credits' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Grant credit' })).toBeDisabled()
 
   failing = false
   await failed.getByRole('button', { name: 'Retry' }).click()
   await expect(dialog.getByText('Amount (€)', { exact: true })).toBeVisible()
   await expect(failed).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Grant credits' })).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: 'Grant credit' })).toBeEnabled()
 })
 
 test('a Settings save reaches the other pages without a reload', async ({ page }) => {

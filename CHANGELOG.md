@@ -42,6 +42,7 @@ original text.
 
 ### Added
 
+- **An unpaid top-up's invoice carries an attention notice,** reason `topup_awaiting_payment`, with the actions `copy_payment_link`, `send_reminder` and `record_payment` when they can work in that mode. A client that switches on `attention.reason` or `actions[].code` sees these new values.
 - **One retry policy per account and mode: `GET` and `PUT /v1/dunning/policy`.** `GET` answers the policy, or `404` when the mode has none. `PUT` creates it or replaces it whole: all four settings are required, with the same limits as before. The Payment retries page's Policy tab is one form for it.
 - **Home's credit figures.** `GET /v1/analytics/overview` adds `credit_sold_by_currency` (credit granted by top-ups paid in the period) and `usage_billed_by_currency` (usage on invoices issued in the period). `GET /v1/credits/balances` takes `balance=out` (zero or less) or `balance=low` (below the low-balance setting), each leaving out archived customers.
 - **Top-ups sell prepaid credit, issued when paid.** An invoice created with one `commit_granted_cents` line and nothing else is a top-up (`billing_reason` `topup`): an unnumbered draft with a pay link. Charging the saved card (`collect`), the hosted page or `record-payment` numbers it, issues it and grants the credit, valid for the new `topup_credit_valid_days` setting (unset: never expires). Void withdraws it.
@@ -63,6 +64,7 @@ original text.
 
 ### Changed
 
+- **The dashboard's first steps need less explaining.** Putting a customer on a plan asks only for the plan and the billing cycle. An unpaid top-up says what to do next. The customer page shows the credit left after this period's usage, and "Used by invoices" says what invoices drew.
 - **The demo sells prepaid credit.** `./quickstart.sh demo` and `scripts/demo.sh` now sell the test customer $50.00 of credit, show what is left as a gateway reads it, and pay the month's invoice from the credit, in eleven steps.
 - **A usage-only key can read a customer's live credit balance,** `GET /v1/credits/balance/{customer_id}/live`, so a gateway reports usage and stops serving a customer whose credit is used up with one key. It still cannot read customers, the settled balance, grants or the ledger ([Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)).
 - **An `Idempotency-Key` over 255 characters is refused with `422` `validation_error`** (`param: Idempotency-Key`) before the request runs, as an event's `idempotency_key` over 255 characters is. A key over about 2.7 KB used to answer `503` on every retry ([Idempotency](docs/api/idempotency.md)).

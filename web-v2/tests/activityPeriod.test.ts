@@ -3,7 +3,7 @@
 // end boundary. Explicit rolling windows are left to the caller.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { activityCyclePeriodLabel, usageEstimateNote, USAGE_ESTIMATE_NOTE } from '../src/lib/activityPeriod.ts'
+import { activityCyclePeriodLabel, activityTotalLabel, usageEstimateNote, USAGE_ESTIMATE_NOTE } from '../src/lib/activityPeriod.ts'
 
 test('Cycle preset reads Oct 1 – Oct 31, not → Nov 1', () => {
   const period = { from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', source: 'current_billing_cycle' }
@@ -29,4 +29,11 @@ test('a chosen window says it is an estimate; the cycle does not', () => {
   assert.equal(usageEstimateNote({ source: 'explicit' }), USAGE_ESTIMATE_NOTE)
   assert.equal(usageEstimateNote({ source: 'current_billing_cycle' }), null)
   assert.equal(USAGE_ESTIMATE_NOTE, "Estimate at each subscription's current prices. Canceled subscriptions are not counted. Past invoices may differ.")
+})
+
+// The Cycle figure is this period's usage, which no invoice has billed yet:
+// it is never called billed. A chosen window is usage priced at today's prices.
+test('the Activity total says usage, never billed', () => {
+  assert.equal(activityTotalLabel({ source: 'current_billing_cycle' }), 'Usage this period')
+  assert.equal(activityTotalLabel({ source: 'explicit' }), 'Usage in this window')
 })

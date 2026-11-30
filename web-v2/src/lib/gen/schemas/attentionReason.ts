@@ -47,6 +47,17 @@
  *   only an invoice taken out of the queue reaches this state: one an
  *   older release wrote, or one held by paused collection when the
  *   upgrade that removed it ran.
+ * - `topup_awaiting_payment`: a top-up nobody has paid yet, with
+ *   nothing charged. Nothing collects it on its own. The actions are
+ *   what can work on this server and mode: `copy_payment_link` and
+ *   `send_reminder` only when its payment page can take a card, the
+ *   latter only when the server can send email, and `record_payment`
+ *   in every case. It shows only while nothing is charged and no
+ *   payment page is open: while the customer has the page open, the
+ *   top-up gets `payment_processing` with `code` `payment.page_open`
+ *   and no action. `code` is `topup.awaiting_payment`, or names why the page
+ *   can't take a card: `topup.below_minimum`, `topup.payment_page_off`,
+ *   `topup.payment_link_missing` or `topup.stripe_not_connected`.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
  *   first run after a card is added. When Stripe is not connected for
@@ -119,6 +130,7 @@ export const AttentionReason = {
   payment_processing: 'payment_processing',
   payment_scheduled: 'payment_scheduled',
   awaiting_payment: 'awaiting_payment',
+  topup_awaiting_payment: 'topup_awaiting_payment',
   no_payment_method: 'no_payment_method',
   dunning_exhausted: 'dunning_exhausted',
   dispute_lost: 'dispute_lost',

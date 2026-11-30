@@ -522,14 +522,14 @@ export default function CreditsPage() {
             customerName={customerMap[modalCustomerId]?.display_name || ''}
             open={showGrant}
             onOpenChange={(open) => { if (!open) setShowGrant(false) }}
-            onDone={() => { setShowGrant(false); loadLedger(selectedCustomerId); loadData(); toast.success('Credits granted') }} />
+            onDone={() => { setShowGrant(false); loadLedger(selectedCustomerId); loadData(); toast.success('Credit granted') }} />
         )}
         {showDeduct && (
           <CreditDialog mode="deduct" customerId={modalCustomerId}
             customerName={customerMap[modalCustomerId]?.display_name || ''}
             open={showDeduct}
             onOpenChange={(open) => { if (!open) setShowDeduct(false) }}
-            onDone={() => { setShowDeduct(false); loadLedger(selectedCustomerId); loadData(); toast.success('Credits deducted') }} />
+            onDone={() => { setShowDeduct(false); loadLedger(selectedCustomerId); loadData(); toast.success('Credit deducted') }} />
         )}
         {showSell && (
           <SellCreditDialog customerId={modalCustomerId} open={showSell} onOpenChange={setShowSell} />
@@ -557,7 +557,7 @@ export default function CreditsPage() {
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold text-foreground">Credit</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Balance a customer can spend. Hardcount uses it to pay their invoices in the same currency before charging their card{customersWithCredits.size > 0 ? ` · ${totalOutstanding} across ${customersWithCredits.size} customer${customersWithCredits.size !== 1 ? 's' : ''}` : ''}
+            Each customer's balance, before usage not invoiced yet. Hardcount uses it to pay their invoices in the same currency before charging their card{customersWithCredits.size > 0 ? ` · ${totalOutstanding} across ${customersWithCredits.size} customer${customersWithCredits.size !== 1 ? 's' : ''}` : ''}
           </p>
         </div>
         {customersWithCredits.size > 0 && (
@@ -566,7 +566,7 @@ export default function CreditsPage() {
               <Coins size={16} className="mr-2" /> Sell credit
             </Button>
             <Button variant="outline" size="sm" onClick={() => { setModalCustomerId(''); setShowGrant(true) }}>
-              <Plus size={16} className="mr-2" /> Grant credits
+              <Plus size={16} className="mr-2" /> Grant credit
             </Button>
           </div>
         )}
@@ -606,7 +606,7 @@ export default function CreditsPage() {
                 onClick: () => { setModalCustomerId(''); setShowSell(true) },
               }}
               secondaryAction={{
-                label: 'Grant credits',
+                label: 'Grant credit',
                 icon: Plus,
                 onClick: () => { setModalCustomerId(''); setShowGrant(true) },
               }}
@@ -667,7 +667,7 @@ export default function CreditsPage() {
           customerName={customerMap[modalCustomerId]?.display_name || ''}
           open={showGrant}
           onOpenChange={(open) => { if (!open) setShowGrant(false) }}
-          onDone={() => { setShowGrant(false); loadData(); toast.success('Credits granted') }} />
+          onDone={() => { setShowGrant(false); loadData(); toast.success('Credit granted') }} />
       )}
       {showSell && (
         <SellCreditDialog customerId={modalCustomerId} open={showSell} onOpenChange={setShowSell} />
@@ -678,7 +678,7 @@ export default function CreditsPage() {
 
 // ---- Grant / Deduct Dialog ----
 
-// Exported for the customer page's Credits section (Grant credits there).
+// Exported for the customer page's Credits section (Grant credit there).
 // currency: the customer's billing currency when the caller knows it;
 // otherwise the dialog resolves it for the picked customer. A grant defaults
 // to it; a deduction offers only the currencies the customer holds credit in.
@@ -836,7 +836,7 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
       }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{isDeduct ? 'Deduct credits' : 'Grant credits'}</DialogTitle>
+            <DialogTitle>{isDeduct ? 'Deduct credit' : 'Grant credit'}</DialogTitle>
           </DialogHeader>
           {!isDeduct && (
             <p className="text-sm text-muted-foreground">
@@ -1004,7 +1004,7 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
                       <Loader2 size={14} className="animate-spin mr-2" />
                       Processing...
                     </>
-                  ) : isDeduct ? 'Deduct credits' : 'Grant credits'}
+                  ) : isDeduct ? 'Deduct credit' : 'Grant credit'}
                 </Button>
               </DialogFooter>
             </form>
@@ -1029,7 +1029,7 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
               onClick={handleConfirm}
               className={cn(isDeduct && 'bg-destructive text-destructive-foreground hover:bg-destructive/90')}
             >
-              {isDeduct ? 'Deduct' : 'Grant credits'}
+              {isDeduct ? 'Deduct' : 'Grant credit'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

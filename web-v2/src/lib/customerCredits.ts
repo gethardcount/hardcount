@@ -18,13 +18,15 @@ export interface CreditTotals {
   total_deducted?: number
 }
 
-// creditTotalsLine is "Granted $500.00 · Used $500.00", plus "· Expired $x",
-// "· Taken back $x" and "· Deducted $x" for the parts that are above zero, so
-// Granted = Used + Expired + Taken back + Deducted + the balance shown above
-// it. Null when nothing was ever granted.
+// creditTotalsLine is "Granted $500.00 · Used by invoices $500.00", plus
+// "· Expired $x", "· Taken back $x" and "· Deducted $x" for the parts that are
+// above zero, so Granted = Used + Expired + Taken back + Deducted + the
+// balance. "Used by invoices" is what invoices have drawn: usage is drawn
+// when its period's invoice is issued, not as it arrives. Null when nothing
+// was ever granted.
 export function creditTotalsLine(t: CreditTotals, currency: string): string | null {
   if (t.total_granted <= 0) return null
-  const parts = [`Granted ${formatCents(t.total_granted, currency)}`, `Used ${formatCents(t.total_used, currency)}`]
+  const parts = [`Granted ${formatCents(t.total_granted, currency)}`, `Used by invoices ${formatCents(t.total_used, currency)}`]
   if (t.total_expired > 0) parts.push(`Expired ${formatCents(t.total_expired, currency)}`)
   if ((t.total_retired ?? 0) > 0) parts.push(`Taken back ${formatCents(t.total_retired ?? 0, currency)}`)
   if ((t.total_deducted ?? 0) > 0) parts.push(`Deducted ${formatCents(t.total_deducted ?? 0, currency)}`)

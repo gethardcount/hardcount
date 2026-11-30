@@ -390,7 +390,7 @@ const EVENT_GROUPS: { label: string; events: { type: string; description: string
     ],
   },
   {
-    label: 'Credits',
+    label: 'Credit',
     events: [
       { type: 'credit.balance_low', description: 'Credit balance in one currency crossed below the configured low threshold — time to top up' },
       { type: 'credit.balance_depleted', description: 'Credit balance in one currency reached zero or below' },

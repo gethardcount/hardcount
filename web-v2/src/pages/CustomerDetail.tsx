@@ -27,7 +27,6 @@ import { PriceOverridesCard } from '@/components/PriceOverridesCard'
 import { CostDashboard } from '@/components/CostDashboard'
 import { Callout } from '@/components/Callout'
 import { CreateSubscriptionDialog } from '@/components/CreateSubscriptionDialog'
-import { cn } from '@/lib/utils'
 import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
 import { NO_CARD_SENTENCE, NO_CARD_TITLE } from '@/lib/subscriptionNotices'
 import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
@@ -37,7 +36,8 @@ import { useCustomerCurrency, useCustomerSubscriptions } from '@/hooks/useCustom
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 import { paymentTermOptions } from '@/lib/paymentTerms'
 import { invoiceCurrencyPin, type CustomerCurrency } from '@/lib/customerCurrency'
-import { creditTotalsLine, invoiceCreditNote, outstandingIncludesCredit } from '@/lib/customerCredits'
+import { invoiceCreditNote, outstandingIncludesCredit } from '@/lib/customerCredits'
+import { CustomerCreditStat } from '@/components/customer/CustomerCreditStat'
 import { CustomerCreditsSection } from '@/components/customer/CustomerCreditsSection'
 import { genericStatus, invoiceStatus, sentEmailStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -184,16 +184,6 @@ export default function CustomerDetailPage() {
     enabled: !!id,
   })
 
-  // No catch and no zero fallback: a balance that failed to load must not
-  // read as $0.00. The stat shows a dash with a retry instead.
-  const { data: balanceData, isError: balanceError, refetch: refetchBalance } = useQuery({
-    queryKey: ['customer-balance', id],
-    queryFn: () => api.getBalance(id!),
-    enabled: !!id,
-  })
-  // One balance per currency (ADR-129), ordered by currency.
-  const creditBalances = [...(balanceData?.data ?? [])].sort((a, b) => a.currency.localeCompare(b.currency))
-  const anyCredit = creditBalances.some(b => b.balance_cents > 0)
   const outstandingAmounts = amountsByCurrencyText(overview?.outstanding_balance?.by_currency ?? [])
 
   // Only a 404 means "no profile". Any other failure must not offer Set Up:
@@ -467,35 +457,7 @@ export default function CustomerDetailPage() {
                 )}
               </div>
             </div>
-            {balanceError ? (
-              // A plain cell while the fetch has failed: the retry button
-              // cannot sit inside the link to the ledger.
-              <div className="flex-1 min-w-0 px-6 py-4">
-                <p className="text-sm text-muted-foreground">Credit balance</p>
-                <div className="flex items-center gap-2 mt-1">
-                  <p className="text-sm font-medium text-foreground" title="Couldn't load the credit balance">—</p>
-                  <Button variant="outline" size="xs" onClick={() => refetchBalance()}>Retry</Button>
-                </div>
-              </div>
-            ) : (
-              <Link to={`/credits?customer=${id}`} className="flex-1 min-w-0 px-6 py-4 hover:bg-accent/50 transition-colors">
-                <p className="text-sm text-muted-foreground">Credit balance</p>
-                {/* One figure per currency, never added together. A customer
-                    with no credit yet reads zero in its billing currency. */}
-                <p className={cn('text-sm font-medium mt-1', anyCredit ? 'text-success-foreground' : 'text-foreground')}>
-                  {!balanceData
-                    ? '—'
-                    : creditBalances.length === 0
-                      ? (creditCurrency ? formatCents(0, creditCurrency) : '—')
-                      : creditBalances.map(b => formatCents(b.balance_cents, b.currency)).join(' · ')}
-                </p>
-                {/* Where the credit went, when it is in one currency; the
-                    Credits section below has the line for each currency. */}
-                {creditBalances.length === 1 && creditTotalsLine(creditBalances[0], creditBalances[0].currency) && (
-                  <p className="text-xs text-muted-foreground mt-0.5">{creditTotalsLine(creditBalances[0], creditBalances[0].currency)}</p>
-                )}
-              </Link>
-            )}
+            <CustomerCreditStat customerId={customer.id} zeroCurrency={creditCurrency} />
             {/* Outstanding balance — accounts-receivable exposure for
                 this customer (Stripe / Lago / Chargebee / Recurly all
                 surface this on the customer page). Distinct from

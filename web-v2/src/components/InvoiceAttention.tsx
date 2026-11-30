@@ -5,9 +5,7 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, AlertCircle, Info, ExternalLink, Calendar } from 'lucide-react'
 import { api, formatCents, type Invoice } from '@/lib/api'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
-import type {
-  AttentionAction,
-} from '@/lib/api'
+import type { AttentionAction } from '@/lib/gen/schemas/attentionAction'
 import { formatDate, formatDateTime } from '@/lib/api'
 import { timeAgo, isOlderThan, type EffectiveNow } from '@/lib/effectiveNow'
 import { Callout } from '@/components/Callout'
@@ -35,6 +33,9 @@ export function InvoiceAttention({
   onChargeNow,
   onSendReminder,
   onVoidInvoice,
+  onCopyPaymentLink,
+  onRecordPayment,
+  acting,
   retrying,
   charging,
   sending,
@@ -49,6 +50,13 @@ export function InvoiceAttention({
   // Opens the invoice's existing void confirmation. Surfaced only on an
   // amount below Stripe's minimum charge, which Stripe will never charge.
   onVoidInvoice?: () => void
+  // The page's own copy-link and record-payment actions, the ones its menu
+  // calls (offered on an unpaid top-up).
+  onCopyPaymentLink?: () => void
+  onRecordPayment?: () => void
+  // True while the page runs an action: the notice's buttons wait, as the
+  // menu's do.
+  acting?: boolean
   retrying?: boolean
   charging?: boolean
   sending?: boolean
@@ -92,7 +100,8 @@ export function InvoiceAttention({
         </span>
       }
       actions={genericActions(att.actions).length > 0 || extraActions ? (
-        <>
+        // A disabled fieldset disables every button inside it.
+        <fieldset disabled={acting} className="contents">
           {genericActions(att.actions).map((action, idx) => (
             <ActionButton
               key={action.code}
@@ -104,6 +113,8 @@ export function InvoiceAttention({
               onChargeNow={onChargeNow}
               onSendReminder={onSendReminder}
               onVoidInvoice={onVoidInvoice}
+              onCopyPaymentLink={onCopyPaymentLink}
+              onRecordPayment={onRecordPayment}
               retrying={retrying}
               charging={charging}
               sending={sending}
@@ -113,7 +124,7 @@ export function InvoiceAttention({
           {/* att.doc_url is not rendered: the pages it points at are not
               published yet, so a "Learn more" button would open a dead
               link. Restore the button when they exist. */}
-        </>
+        </fieldset>
       ) : undefined}
       // Details (ADR-025): Hardcount's own framing (att.detail) as plain text,
       // then the support code. The code used to sit on screen in grey mono
@@ -184,6 +195,8 @@ function ActionButton({
   onChargeNow,
   onSendReminder,
   onVoidInvoice,
+  onCopyPaymentLink,
+  onRecordPayment,
   retrying,
   charging,
   sending,
@@ -196,6 +209,8 @@ function ActionButton({
   onChargeNow?: () => void
   onSendReminder?: () => void
   onVoidInvoice?: () => void
+  onCopyPaymentLink?: () => void
+  onRecordPayment?: () => void
   retrying?: boolean
   charging?: boolean
   sending?: boolean
@@ -293,6 +308,15 @@ function ActionButton({
           {sending ? 'Sending…' : display}
         </Button>
       )
+    case 'copy_payment_link':
+    case 'record_payment': {
+      const onClick = action === 'copy_payment_link' ? onCopyPaymentLink : onRecordPayment
+      return (
+        <Button variant={variant} size="sm" onClick={onClick} disabled={!onClick}>
+          {display}
+        </Button>
+      )
+    }
     case 'update_payment_method':
       return (
         <UpdatePaymentMethodButton
@@ -404,6 +428,8 @@ function defaultLabel(action: AttentionAction): string {
     // Drawn by the notice's own buttons (genericActions leaves them out).
     record_dispute_loss: 'Record the loss',
     record_stripe_refund: 'Record as credit note',
+    copy_payment_link: 'Copy payment link',
+    record_payment: 'Record a payment',
   }
   return map[action] ?? action
 }

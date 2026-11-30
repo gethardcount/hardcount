@@ -42,6 +42,12 @@
  * - `record_stripe_refund`: `POST /v1/credit-notes` with
  *   `stripe_refund_id` set to the action's `target_id`. Offered on a
  *   `refunded_in_stripe` notice the refund can be recorded from.
+ * - `copy_payment_link`: copy the invoice's payment page address, the
+ *   hosted invoice page at `/invoice/{public_token}`. Offered on
+ *   `topup_awaiting_payment`.
+ * - `record_payment`: `POST /v1/invoices/{id}/record-payment`, for a
+ *   payment received outside Hardcount. Offered on
+ *   `topup_awaiting_payment`.
  */
 export type AttentionAction = typeof AttentionAction[keyof typeof AttentionAction];
 
@@ -62,4 +68,6 @@ export const AttentionAction = {
   void_invoice: 'void_invoice',
   record_dispute_loss: 'record_dispute_loss',
   record_stripe_refund: 'record_stripe_refund',
+  copy_payment_link: 'copy_payment_link',
+  record_payment: 'record_payment',
 } as const;

@@ -51,7 +51,7 @@ export function setupSteps(f: SetupFacts): SetupStep[] {
       label: 'Make a key for your gateway',
       desc: 'A usage-only key can only send usage and read live credit balances. Put it in LiteLLM or your own gateway.',
       optional: false,
-      actions: [{ label: 'Make a key', to: '/api-keys' }],
+      actions: [{ label: 'Make a key', to: GATEWAY_KEY_LINK }],
       done: f.gatewayKey,
     },
     {
@@ -118,4 +118,14 @@ export function isGatewayKey(key: { key_type: string; status: string }): boolean
 // its base fee is apart from them.
 export function hasPricedPlan(plans: readonly { prices?: readonly unknown[] | null }[]): boolean {
   return plans.some(p => (p.prices?.length ?? 0) > 0)
+}
+
+// GATEWAY_KEY_LINK opens Create API key on Usage only: the setup step, and
+// the Stripe settings' next step, send the operator there for the gateway's
+// key. createKeyFromLink reads it back on the API keys page: the key type to
+// open the dialog on, or null to leave it closed.
+export const GATEWAY_KEY_LINK = '/api-keys?create=ingest'
+
+export function createKeyFromLink(params: URLSearchParams): 'ingest' | null {
+  return params.get('create') === 'ingest' ? 'ingest' : null
 }
