@@ -87,7 +87,12 @@ export default function PricingPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: PricingTab = PRICING_TABS.find(t => t === searchParams.get('tab')) ?? 'plans'
   const setTab = (t: string) => setSearchParams(t === 'plans' ? {} : { tab: t })
-  const [createFor, setCreateFor] = useState<'plans' | 'meters' | null>(null)
+  // ?create=plan opens the Create plan dialog; closing it drops the query.
+  const [createFor, setCreateFor] = useState<'plans' | 'meters' | null>(searchParams.get('create') === 'plan' ? 'plans' : null)
+  const closeCreatePlan = () => {
+    setCreateFor(null)
+    setSearchParams({}, { replace: true })
+  }
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -321,9 +326,9 @@ export default function PricingPage() {
       )}
       {createFor === 'plans' && (
         <CreatePlanDialog
-          onClose={() => setCreateFor(null)}
+          onClose={closeCreatePlan}
           onCreated={(planId) => {
-            setCreateFor(null)
+            closeCreatePlan()
             queryClient.invalidateQueries({ queryKey: ['plans'] })
             toast.success('Plan created')
             // Land on the plan page, where its usage prices are added.
@@ -508,7 +513,7 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
               onChange={e => { setBasePrice(e.target.value); setErrors(x => ({ ...x, basePrice: undefined })) }} placeholder="49.00" className="mt-1" />
             {errors.basePrice
               ? <p className="text-xs text-destructive mt-1">{errors.basePrice}</p>
-              : <p className="text-xs text-muted-foreground mt-1">Fixed {interval} charge before usage fees. 0 for no base fee.</p>}
+              : <p className="text-xs text-muted-foreground mt-1">Fixed {interval} charge before usage fees. 0 for no base fee. It can't change once a subscription uses the plan.</p>}
           </div>
           {baseCents !== null && baseCents > 0 && (
             <div>

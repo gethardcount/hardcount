@@ -1426,32 +1426,6 @@ func buildSubWhere(f ListFilter) (string, []any) {
 	return where, args
 }
 
-// CountLiveSubsByPlan returns the number of subscriptions referencing
-// the given plan whose status is not canceled. Used by
-// pricing.Service.UpdatePlan (ADR-034) to gate billing-affecting
-// field mutations — once any live sub attaches, the plan's base
-// price / timing / meter set is frozen.
-//
-// "Live" excludes canceled. An active subscription qualifies because it can
-// still produce future invoices and needs deterministic terms.
-func (s *PostgresStore) CountLiveSubsByPlan(ctx context.Context, tenantID, planID string) (int, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return 0, err
-	}
-	defer postgres.Rollback(tx)
-
-	var count int
-	err = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM subscriptions
-		WHERE plan_id = $1 AND status <> 'canceled'
-	`, planID).Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 // StreamForExport walks EVERY subscription in the date range in ONE snapshot
 // transaction. See customer.PostgresStore.StreamForExport for why an export
 // takes a single snapshot instead of paging a list method (issue #475).
