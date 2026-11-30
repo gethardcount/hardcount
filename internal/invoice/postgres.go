@@ -1354,10 +1354,12 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 //
 // A payment that arrives is always recorded: the line, its tax and its
 // validity were decided when the top-up was created. finalizedTx does not
-// refuse it, because a top-up is created with tax ok and no tax write reaches
-// it (Finalize and a tax retry refuse one). Its errors are plain, never ErrInvalidState or ErrNotFound, so a
-// failure rolls the whole payment back and the payment is retried, not
-// recorded as an anomaly or acknowledged. The fund-once index
+// refuse it: a top-up is created with tax ok, and Finalize and a tax retry,
+// which write tax, refuse a top-up.
+//
+// Its errors are plain, never ErrInvalidState or ErrNotFound, so a failure
+// rolls the whole payment back and the payment is retried, not recorded as an
+// anomaly or acknowledged. The fund-once index
 // (idx_credit_ledger_commit_fund_dedup) aborts a second grant for the invoice.
 //
 // Lock order: invoice row → customer credit lock → number row → ledger rows.

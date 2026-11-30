@@ -69,8 +69,9 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 	return inv, nil
 }
 
-// requireTaxOK returns the 409 for finalizing inv while its tax is not ok. The
-// message says who acts next:
+// requireTaxOK refuses inv, with a 409, unless its tax is ok. Every write that
+// finalizes a draft or inserts an invoice past draft calls it. The message
+// says who acts next:
 //
 //   - the automatic retry, for an error it retries with tries left;
 //   - the operator, by retrying the tax, when the tries are used up;
