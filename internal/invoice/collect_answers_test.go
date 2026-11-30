@@ -13,20 +13,23 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 var readyCard = domain.CustomerPaymentSetup{
 	SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1", StripePaymentMethodID: "pm_1",
 }
 
-// answersStore is memStore with one step of Collect made to fail, and the
-// invoice as it stands after a refused claim.
+// answersStore is memStore with one step of Collect made to fail, or with the
+// invoice changed by another writer at Collect's claim or settle.
 type answersStore struct {
 	*memStore
 	getErr, claimErr error
 	settleErr        error // fails both zero-due settles
+	holdErr, reGet   error // fail the two reads after a refused claim
 	refuseClaim      bool
-	afterClaim       *domain.Invoice
+	changedTo        *domain.Invoice // what another writer made of the invoice
+	claimed          bool
 	released         int
 }
 
@@ -34,18 +37,33 @@ func (s *answersStore) Get(ctx context.Context, tenantID, id string) (domain.Inv
 	if s.getErr != nil {
 		return domain.Invoice{}, s.getErr
 	}
+	if s.claimed && s.reGet != nil {
+		return domain.Invoice{}, s.reGet
+	}
 	return s.memStore.Get(ctx, tenantID, id)
+}
+
+func (s *answersStore) ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
+	if s.holdErr != nil {
+		return domain.ChargeHoldNone, s.holdErr
+	}
+	return s.memStore.ChargeHoldStateOf(ctx, tenantID, id)
+}
+
+func (s *answersStore) anotherWriter(tenantID, id string) {
+	if s.changedTo != nil {
+		changed := *s.changedTo
+		changed.ID, changed.TenantID = id, tenantID
+		s.invoices[id] = changed
+	}
 }
 
 func (s *answersStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	if s.claimErr != nil {
 		return domain.ChargeHold{}, s.claimErr
 	}
-	if s.afterClaim != nil {
-		now := *s.afterClaim
-		now.ID, now.TenantID = id, tenantID
-		s.invoices[id] = now
-	}
+	s.claimed = true
+	s.anotherWriter(tenantID, id)
 	if s.refuseClaim {
 		return domain.ChargeHold{}, nil
 	}
@@ -63,6 +81,7 @@ func (s *answersStore) SettleZeroDue(ctx context.Context, tenantID, id string, a
 	if s.settleErr != nil {
 		return domain.Invoice{}, false, s.settleErr
 	}
+	s.anotherWriter(tenantID, id)
 	return s.memStore.SettleZeroDue(ctx, tenantID, id, at)
 }
 
@@ -114,7 +133,8 @@ func openInvoice() domain.Invoice {
 	}
 }
 
-// Each refusal of Collect has its own code, so a client can tell them apart.
+// Each state Collect refuses answers 409 with its own code, and charges
+// nothing.
 func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 	with := func(change func(*domain.Invoice)) domain.Invoice {
 		inv := openInvoice()
@@ -123,26 +143,27 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 	}
 	paid := with(func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded })
 	voided := with(func(i *domain.Invoice) { i.Status = domain.InvoiceVoided })
-	settled := with(func(i *domain.Invoice) { i.AmountDueCents = 0 })
+	unknown := with(func(i *domain.Invoice) { i.PaymentStatus, i.StripePaymentIntentID = domain.PaymentUnknown, "pi_1" })
+	nothingDue := with(func(i *domain.Invoice) { i.AmountDueCents = 0 })
 	for _, tc := range []struct {
-		name       string
-		inv        domain.Invoice
-		afterClaim *domain.Invoice // set: the claim is refused and the invoice now reads so
-		refuse     bool
-		noStripe   bool
-		setup      domain.CustomerPaymentSetup
-		wantCode   string
+		name      string
+		inv       domain.Invoice
+		changedTo *domain.Invoice
+		refuse    bool // the claim is refused
+		noCard    bool
+		wantCode  string
 	}{
-		{name: "voided", inv: voided, setup: readyCard, wantCode: "not_payable"},
-		{name: "written off", inv: with(func(i *domain.Invoice) { i.Status = domain.InvoiceUncollectible }), setup: readyCard, wantCode: "not_payable"},
-		{name: "paid", inv: paid, setup: readyCard, wantCode: "invoice_already_paid"},
-		{name: "no Stripe", inv: openInvoice(), noStripe: true, wantCode: "stripe_not_connected"},
-		{name: "a payment page is open", inv: openInvoice(), refuse: true, setup: readyCard, wantCode: "payment_in_progress"},
-		{name: "paid before the claim", inv: openInvoice(), refuse: true, afterClaim: &paid, setup: readyCard, wantCode: "invoice_already_paid"},
-		{name: "voided before the claim", inv: openInvoice(), refuse: true, afterClaim: &voided, setup: readyCard, wantCode: "not_payable"},
-		{name: "nothing due before the claim", inv: openInvoice(), refuse: true, afterClaim: &settled, setup: readyCard, wantCode: "no_amount_due"},
-		{name: "no card", inv: openInvoice(), setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupMissing}, wantCode: "no_payment_method"},
-		{name: "nothing due, tax not worked out", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.TaxStatus = 0, domain.InvoiceTaxPending }), setup: readyCard, wantCode: "no_amount_due"},
+		{name: "voided", inv: voided, wantCode: "not_payable"},
+		{name: "written off", inv: with(func(i *domain.Invoice) { i.Status = domain.InvoiceUncollectible }), wantCode: "not_payable"},
+		{name: "paid", inv: paid, wantCode: "invoice_already_paid"},
+		{name: "no card", inv: openInvoice(), noCard: true, wantCode: "no_payment_method"},
+		{name: "claim refused, invoice unchanged", inv: openInvoice(), refuse: true, wantCode: "payment_in_progress"},
+		{name: "claim refused, now paid", inv: openInvoice(), refuse: true, changedTo: &paid, wantCode: "invoice_already_paid"},
+		{name: "claim refused, now voided", inv: openInvoice(), refuse: true, changedTo: &voided, wantCode: "not_payable"},
+		{name: "claim refused, now unknown", inv: openInvoice(), refuse: true, changedTo: &unknown, wantCode: "payment_in_flight"},
+		{name: "claim refused, now nothing due", inv: openInvoice(), refuse: true, changedTo: &nothingDue, wantCode: "no_amount_due"},
+		{name: "nothing due, voided before the settle", inv: nothingDue, changedTo: &voided, wantCode: "not_payable"},
+		{name: "nothing due, the settle refuses", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.TaxStatus = 0, domain.InvoiceTaxPending }), wantCode: "no_amount_due"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := newMemStore()
@@ -150,15 +171,16 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			store := &answersStore{memStore: mem, refuseClaim: tc.refuse, afterClaim: tc.afterClaim}
-			charger := &fakeCharger{}
-			h := &Handler{svc: NewService(store, nil, newMemNumberer()), charger: charger, paymentSetups: &fakePaymentSetups{setup: tc.setup}}
-			if tc.noStripe {
-				h.charger = nil
+			setup := readyCard
+			if tc.noCard {
+				setup = domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupMissing}
 			}
+			store := &answersStore{memStore: mem, refuseClaim: tc.refuse, changedTo: tc.changedTo}
+			charger := &fakeCharger{}
+			h := &Handler{svc: NewService(store, nil, newMemNumberer()), charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
 			rr := collectOnce(t, h, inv.ID)
-			if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), `"code":"`+tc.wantCode+`"`) {
-				t.Errorf("%d %s, want 422 %s", rr.Code, rr.Body.String(), tc.wantCode)
+			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"code":"`+tc.wantCode+`"`) {
+				t.Errorf("%d %s, want 409 %s", rr.Code, rr.Body.String(), tc.wantCode)
 			}
 			if charger.called {
 				t.Error("the card was charged")
@@ -168,8 +190,9 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 }
 
 // A server fault before the first request to Stripe answers 503
-// collect_unavailable, which frees the Idempotency-Key, and leaves no charge
-// hold behind. From that request on, a fault keeps its 500.
+// collect_unavailable, and Collect releases the hold it had taken. A
+// not-found, a wrong state, and any error after that request keep their own
+// answers.
 func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 	fault := errors.New("connection reset")
 	for _, tc := range []struct {
@@ -180,18 +203,25 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		creditErr    error
 		chargeErr    error
 		nothingDue   bool
+		taxPending   bool
 		covered      bool // credit covers the whole invoice
 		wantStatus   int
 		wantReleased int // the holds Collect itself releases
 	}{
 		{name: "the invoice read", store: answersStore{getErr: fault}, wantStatus: 503},
 		{name: "the claim", store: answersStore{claimErr: fault}, wantStatus: 503},
+		{name: "the hold read after a refused claim", store: answersStore{refuseClaim: true, holdErr: fault}, wantStatus: 503},
+		{name: "the invoice read after a refused claim", store: answersStore{refuseClaim: true, reGet: fault}, wantStatus: 503},
 		{name: "the credit step", creditErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the payment setup read", setupErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the refused-card read", refusalErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the settle with nothing due", nothingDue: true, store: answersStore{settleErr: fault}, wantStatus: 503},
+		{name: "the hold read after a refused settle", nothingDue: true, taxPending: true, store: answersStore{holdErr: fault}, wantStatus: 503},
 		{name: "the settle of an invoice credit covered", covered: true, store: answersStore{settleErr: fault}, wantStatus: 503, wantReleased: 1},
 		{name: "a charge not sent", chargeErr: domain.ErrChargeNotSent, wantStatus: 503},
+		{name: "a missing invoice", store: answersStore{getErr: errs.ErrNotFound}, wantStatus: 404},
+		{name: "a wrong state at the settle", covered: true, store: answersStore{settleErr: errs.InvalidState("tax is not worked out")}, wantStatus: 409, wantReleased: 1},
+		{name: "the charger refuses the state", chargeErr: errs.InvalidState("voided meanwhile").WithCode("not_payable"), wantStatus: 409},
 		{name: "a charge that reached Stripe", chargeErr: fault, wantStatus: 500},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -199,6 +229,9 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 			seed := openInvoice()
 			if tc.nothingDue {
 				seed.AmountDueCents = 0
+			}
+			if tc.taxPending {
+				seed.TaxStatus = domain.InvoiceTaxPending
 			}
 			inv, err := mem.Create(context.Background(), "t1", seed)
 			if err != nil {

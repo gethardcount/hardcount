@@ -166,8 +166,11 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, write-off, offline payment, credit note, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. |
-| `payment_in_progress` | A payment for this invoice is already in progress on the hosted page. Collect answers it as a `422`. | Wait |
-| `not_payable` | The invoice cannot be paid now, for example it is paid or voided. Collect answers it as a `422`. | Do not retry |
+| `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
+| `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
+| `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
+| `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
+| `no_amount_due` | Collect on an invoice that came to have nothing due while the request ran, for example because credit covered it | Send Collect again: it marks the invoice paid |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_collectible` | You asked to resend a payment link for an invoice that is not unpaid or written off | Do not retry |
@@ -216,12 +219,6 @@ the credit ledger, and report it if the state looks wrong:
 |---|---|---|
 | `validation_error` | A field failed a rule, such as a missing `external_id`, a bad `limit`, a list `sort` or `dir` the list does not take, a field the operation does not take, or a query parameter it does not take. A list filter that takes a fixed set of values got another, such as `status` on the invoice list. `param` names it. | Fix the field |
 | `batch_rejected` | At least one event of a usage batch failed. Nothing was stored. The body lists each failure in `errors`. | Fix the events named, then send the whole batch again |
-| `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
-| `not_payable` | Collect on an invoice that is a draft (not a top-up), voided or written off | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
-| `payment_in_progress` | Collect while the customer is paying on the hosted page, or another payment is under way | Wait, then read the invoice |
-| `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
-| `no_amount_due` | Collect on an invoice with nothing due that cannot be marked paid yet, for example while its tax is not worked out | Read the invoice, then try again later |
-| `stripe_not_connected` | Collect on a server with no payment provider set up | The person who runs your server sets up Stripe |
 | `idempotency_error` | An `Idempotency-Key` was first used by another caller (another API key or dashboard user) or with a different method, path, query string or body | Use a new key for a new request |
 | `customer_has_no_subscription` | An invoice preview or a usage summary for a customer with no active subscription | Send `subscription_id`, or a period with `from` and `to` |
 | `subscription_has_no_cycle` | An invoice preview for a subscription with no current billing period | Send a period |
@@ -264,7 +261,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `authentication_unavailable` | Hardcount could not check the key or session | Retry the same request |
 | `idempotency_unavailable` | Hardcount could not record the `Idempotency-Key`, so it ran nothing | Retry with the same key after `Retry-After` (1 second) |
 | `ingest_unavailable` | The usage store did not answer, or could not write the events. | Send the same events, with the same keys, after `Retry-After` (1 second): each is recorded once |
-| `collect_unavailable` | `POST /v1/invoices/{id}/collect` failed before it asked Stripe for anything. No card was charged. Credit it applied stays applied, and is not applied twice. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
+| `collect_unavailable` | `POST /v1/invoices/{id}/collect` was stopped before its first request to Stripe, by a database fault, unreadable Stripe credentials or too many recent Stripe failures. No card was charged. Credit it applied stays applied, and is not applied twice. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one. If that answers `409` `payment_in_flight`, wait as that code says. |
 | `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
@@ -292,7 +289,8 @@ Each sends a `Retry-After` header with the seconds to wait.
   Each is recorded once, even if the store wrote them before its answer was
   lost.
 - **`503` `collect_unavailable`:** no card was charged. Send the same request
-  with the same key.
+  with the same key. If that answers `409` `payment_in_flight`, wait as that
+  code says.
 - **`503` `currency_unavailable`, `settings_unavailable` and
   `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.

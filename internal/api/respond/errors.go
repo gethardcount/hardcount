@@ -41,9 +41,10 @@ type leveledError interface {
 //
 // A 409 or 422 has the DomainError's Field as its param. A SafeMessageError
 // is 502 because the request reached a provider and the provider refused it.
-// The 503, 502 and 500 answers log err, at ERROR unless a 502's error names
-// its own level (leveledError); the others are the client's to fix and log
-// nothing. A nil err writes nothing.
+// The 503, 502 and 500 answers log err; the others are the client's to fix
+// and log nothing. The level is ERROR, or WARN when the request's client went
+// away (logging.ErrorLevel). A 502's error may name its own level instead
+// (leveledError). A nil err writes nothing.
 func FromError(w http.ResponseWriter, r *http.Request, err error, resource string) {
 	if err == nil {
 		return

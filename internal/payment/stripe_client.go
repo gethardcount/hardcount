@@ -51,14 +51,13 @@ type PaymentError struct {
 
 func (e *PaymentError) Error() string { return e.Message }
 
-// LogLevel is the level the API logs this error at (respond.FromError). A
-// declined card is an ordinary outcome of collection:
+// LogLevel is the level to log this error at:
 //
-//   - INFO: the card was refused, with a reason Hardcount has a code for;
-//   - WARN: the card was refused with no such reason;
-//   - ERROR: anything else, such as an invalid request or an unknown outcome.
+//   - ERROR: an unknown outcome, or a refusal that is not the card's;
+//   - INFO: the card was refused, with any decline code;
+//   - WARN: the card was refused with none.
 //
-// The auto-charge sweep logs its declines at the same levels.
+// A refused card is an ordinary outcome of collection, so it is not an ERROR.
 func (e *PaymentError) LogLevel() slog.Level {
 	switch {
 	case e.Unknown || !e.Card:
@@ -136,15 +135,32 @@ func humanizeDeclineCode(code string) string {
 // create is harmless: at most an unconfirmed PaymentIntent exists.
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
 
-// errChargeNotSent is the ErrPaymentTransient for a charge that stopped
-// before its first request to Stripe (domain.ErrChargeNotSent).
-var errChargeNotSent = fmt.Errorf("%w: %w", domain.ErrChargeNotSent, ErrPaymentTransient)
+// notSentError is a charge that stopped before its first request to Stripe.
+// It is a domain.ErrChargeNotSent and an ErrPaymentTransient. cause says what
+// stopped it; err is the failure behind it, if there was one.
+type notSentError struct {
+	cause string
+	err   error
+}
+
+func (e *notSentError) Error() string {
+	if e.err != nil {
+		return "charge not sent to Stripe: " + e.cause + ": " + e.err.Error()
+	}
+	return "charge not sent to Stripe: " + e.cause
+}
+
+func (e *notSentError) Is(target error) bool {
+	return target == domain.ErrChargeNotSent || target == ErrPaymentTransient //nolint:errorlint // Is compares the sentinels themselves
+}
+
+func (e *notSentError) Unwrap() error { return e.err }
 
 // ErrStripeCredentialsUnavailable is the ErrPaymentTransient for a request
 // that never left: the tenant's Stripe credentials could not be read (a
 // database blip). Unlike a 429 it says nothing could be running at Stripe, so
 // the charge releases its hold (ADR-127).
-var ErrStripeCredentialsUnavailable = fmt.Errorf("%w: stripe credentials could not be read", ErrPaymentTransient)
+var ErrStripeCredentialsUnavailable error = &notSentError{cause: "Stripe credentials could not be read"}
 
 // StripeKeyError is a charge that never ran because Stripe refused the
 // tenant's API key (401: the key is invalid or was rolled; 403: a restricted

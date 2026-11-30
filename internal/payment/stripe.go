@@ -736,7 +736,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// hold, so a write-off that lands after the hold lapsed (a charger stalled
 	// past five minutes) still reaches here; keep the gate.
 	if !inv.OpenForPayment() {
-		return domain.Invoice{}, errs.Invalid("", fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
+		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
 	}
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
@@ -827,7 +827,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "re-check refused")
 		slog.InfoContext(ctx, "charge not sent: this charger no longer holds the invoice, or the invoice changed since it was read",
 			"invoice_id", inv.ID, "charge_attempt_seq", inv.ChargeAttemptSeq, "error", cerr)
-		return domain.Invoice{}, errChargeNotSent
+		return domain.Invoice{}, &notSentError{cause: "the re-check of its hold refused it", err: cerr}
 	}
 	// The send budget: the Stripe call (stripe-go's request and its resends)
 	// ends within ChargeSendBudget, which is at most the margin the re-check
@@ -850,7 +850,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 			// The breaker stopped the charge before any request: nothing was
 			// sent, so the hold is released at once.
 			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "breaker open")
-			return domain.Invoice{}, errChargeNotSent
+			return domain.Invoice{}, &notSentError{cause: "the circuit breaker is open"}
 		}
 		if out != nil {
 			sent = out.(chargeSent)
@@ -979,8 +979,9 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		default:
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 		}
-		if errors.Is(err, ErrStripeCredentialsUnavailable) {
-			return errChargeNotSent
+		// An error that is an ErrPaymentTransient already says its cause.
+		if errors.Is(err, ErrPaymentTransient) {
+			return err
 		}
 		return ErrPaymentTransient
 	}

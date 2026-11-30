@@ -25,11 +25,11 @@ original text.
 
 ### Changed
 
-- **Each refusal of Collect (`POST /v1/invoices/{id}/collect`) has its own `code`.** They were all `422` `validation_error`; the status is unchanged. Update code that reads `validation_error` there. [Errors](docs/api/errors.md#422-unprocessable-entity)
+- **Breaking: Collect (`POST /v1/invoices/{id}/collect`) refuses an invoice's state with `409`, not `422` `validation_error`.** The codes are `invoice_already_paid`, `not_payable`, `payment_in_progress`, `no_payment_method` and `no_amount_due`. Code that reads the `422` must read these. [Errors](docs/api/errors.md#409-conflict)
 
 ### Fixed
 
-- **Collect answers `503` `collect_unavailable` when it fails before it asks Stripe for anything.** No card was charged, and the same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours, or a `422` saying the customer has no card. [Errors](docs/api/errors.md#503-service-unavailable)
+- **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
 - **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
 
 ## [0.11.0] - 2026-11-30

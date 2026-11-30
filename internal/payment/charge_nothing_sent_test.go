@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,9 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, domain.ErrChargeNotSent) {
 			t.Errorf("err = %v, want domain.ErrChargeNotSent: the breaker stopped it", err)
 		}
+		if !strings.Contains(err.Error(), "circuit breaker") {
+			t.Errorf("err = %v, want it to name the circuit breaker", err)
+		}
 		if client.createCalls != creates {
 			t.Fatalf("Stripe received %d creates while the breaker was open", client.createCalls-creates)
 		}
@@ -71,8 +75,14 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, ErrPaymentTransient) || !errors.Is(err, domain.ErrChargeNotSent) {
 			t.Fatalf("err = %v, want ErrPaymentTransient and domain.ErrChargeNotSent", err)
 		}
+		if !strings.Contains(err.Error(), "hold") {
+			t.Errorf("err = %v, want it to name the hold's re-check", err)
+		}
 		if client.createCalls != 0 {
 			t.Fatalf("Stripe received %d creates", client.createCalls)
+		}
+		if got := len(invoices.leaseReleases); got != 1 {
+			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
 		}
 	})
 
@@ -93,6 +103,9 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		}
 		if !errors.Is(err, domain.ErrChargeNotSent) {
 			t.Errorf("err = %v, want domain.ErrChargeNotSent: no request left", err)
+		}
+		if !strings.Contains(err.Error(), "credentials") || !strings.Contains(err.Error(), "connection reset by peer") {
+			t.Errorf("err = %v, want it to name the credentials and the failed read", err)
 		}
 		if got := len(invoices.leaseReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)

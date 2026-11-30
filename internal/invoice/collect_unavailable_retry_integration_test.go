@@ -30,19 +30,6 @@ func (f *failOnce) err() error {
 	return errLostAnswer
 }
 
-// setupFailsOnce fails its first read of the customer's card.
-type setupFailsOnce struct {
-	readyPaymentSetup
-	once failOnce
-}
-
-func (s *setupFailsOnce) GetPaymentSetup(ctx context.Context, tenantID, customerID string) (domain.CustomerPaymentSetup, error) {
-	if err := s.once.err(); err != nil {
-		return domain.CustomerPaymentSetup{}, err
-	}
-	return s.readyPaymentSetup.GetPaymentSetup(ctx, tenantID, customerID)
-}
-
 // creditLosesItsAnswer applies the credit, then reports an error the first
 // time, as a connection lost during COMMIT does.
 type creditLosesItsAnswer struct {
@@ -88,9 +75,8 @@ func (c *chargedCents) ChargeInvoiceNow(_ context.Context, _ string, inv domain.
 // does nothing twice. The invoice is 5000c and the customer has 2000c of
 // credit, so a whole run applies 2000c and charges 3000c.
 //
-//   - The card read fails after the credit was applied: the resend applies no
+//   - The credit is applied but its answer is lost: the resend applies no
 //     more credit and charges 3000c once.
-//   - The credit is applied but its answer is lost: the same.
 //   - The claim is taken but its answer is lost: the hold it left refuses the
 //     resend with 409 payment_in_flight, and no card is charged.
 func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T) {
@@ -98,15 +84,13 @@ func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T
 	for _, tc := range []struct {
 		name       string
 		store      func(*invoice.PostgresStore) invoice.Store
-		setups     invoice.PaymentSetupGetter
 		loseCredit bool
 		wantResend int
 		wantCents  []int64
 		wantUsage  int
 	}{
-		{name: "card read fails", setups: &setupFailsOnce{}, wantResend: 200, wantCents: []int64{3000}, wantUsage: 1},
-		{name: "credit loses its answer", setups: readyPaymentSetup{}, loseCredit: true, wantResend: 200, wantCents: []int64{3000}, wantUsage: 1},
-		{name: "claim loses its answer", setups: readyPaymentSetup{}, wantResend: 409,
+		{name: "credit loses its answer", loseCredit: true, wantResend: 200, wantCents: []int64{3000}, wantUsage: 1},
+		{name: "claim loses its answer", wantResend: 409,
 			store: func(pg *invoice.PostgresStore) invoice.Store { return &claimLosesItsAnswer{PostgresStore: pg} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,7 +111,7 @@ func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T
 				svc.SetCreditApplier(&creditLosesItsAnswer{Service: credits})
 			}
 			charger := &chargedCents{}
-			h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: tc.setups})
+			h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
 			r.srv = requesttest.Root(middleware.Idempotency(db, nil)(h.Routes()))
 
 			first := r.post("collect", "idem-unavailable", "")
