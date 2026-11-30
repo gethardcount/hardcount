@@ -14,7 +14,7 @@ back silently, and what nobody uses is gone.
 - **Done:** API keys, the path a request travels, and time: one piece of
   work reads one time. In subscriptions: trials, pausing collection, seat
   counts, changes in the middle of a period and spend thresholds are
-  removed.
+  removed, and a subscription holds one plan.
 - **After that:** the rest of subscriptions, then invoices, payments,
   dunning and signing in.
 
@@ -132,7 +132,13 @@ Each item waits until someone using Hardcount needs it:
 
 ## Shipped recently
 
-November 2026, v0.11.0 (see the [changelog](../CHANGELOG.md)):
+November 2026, v0.12.0 (see the [changelog](../CHANGELOG.md)):
+
+- **A subscription holds one plan.** A customer who needs two plans gets two subscriptions; a plan change is scheduled for the end of the period ([upgrade notes](upgrades.md#upgrade-to-v0120)).
+- **A plan's terms hold still once it is used:** its base fee and billing timing are fixed, and a customer has at most one active subscription on a plan.
+- **Charging an invoice says why it did not:** Collect refuses an invoice's state with `409` and a code for each cause, and answers `503` when it could not reach Stripe at all ([errors](api/errors.md#409-conflict)).
+
+November 2026, v0.11.0:
 
 - **Prepaid credit is sold as a top-up.** An invoice for credit that the customer pays by card on its page, issued when it is paid. Unused credit can be refunded, and money returned in Stripe takes its credit back ([guide](guides/sell-prepaid-credit.md)).
 - **A gateway's usage-only key reads a customer's live credit balance,** so one key reports usage and tells the gateway when to stop serving ([how](stop-usage-when-credit-runs-out.md)).

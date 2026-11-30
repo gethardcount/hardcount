@@ -28,7 +28,7 @@ in full. Hardcount 0.9.2 and earlier have this bug
 
 ## Check
 
-The check reads each subscription's items, which the release after v0.11.0
+The check reads each subscription's items, which v0.12.0
 removes: a subscription then holds one plan (migration 00260). Run it on
 v0.11.0, before you upgrade. The query, how to confirm each fee and how to
 bill it are on

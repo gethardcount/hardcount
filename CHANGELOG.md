@@ -19,10 +19,23 @@ original text.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-30
+
+A subscription now holds one plan: a customer who needs two plans has two subscriptions, and a plan change is scheduled for the end of the period. A customer has at most one active subscription on a plan, and a plan's base fee is fixed while the plan is used. Charging an invoice (Collect) refuses an invoice's state with `409` and a code for each cause. A burst of payment results can no longer leave a server unable to answer.
+
 **Before upgrading:**
 
-- **An install older than v0.11.0 upgrades to v0.11.0 first, then to this release.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
+This upgrade cannot be done one copy at a time: its first migration drops a table that v0.11.0 reads. In order:
+
+1. On v0.11.0, read the list below and do what applies. The [upgrade notes](docs/upgrades.md#upgrade-to-v0120) have the steps and the queries.
+2. Stop every copy of v0.11.0, then take a backup.
+3. Start v0.12.0. Its 4 migrations, 00260 to 00263, run on start. None refuses to run, so what the list asks for has to be done first.
+
+**Before you start v0.12.0:**
+
+- **An install older than v0.11.0 upgrades to v0.11.0 first, then to v0.12.0.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
 - **A subscription holds one plan, and one with several items becomes several subscriptions:** each item after its oldest gets a subscription of its own, with a new id and code, which bills what the item billed. Before you upgrade, list those subscriptions and the billing intervals the upgrade deletes from open periods, and note what to bill by hand. Stop every copy of v0.11.0 first ([steps](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
+- **Code that calls the API changes where it creates a subscription, changes its plan, edits a plan's base fee or reads Collect's refusals:** the four entries marked Breaking under Changed say what each call sends and gets now.
 
 ### Changed
 
@@ -5968,7 +5981,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/gethardcount/hardcount/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/gethardcount/hardcount/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/gethardcount/hardcount/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/gethardcount/hardcount/compare/v0.9.2...v0.9.3
