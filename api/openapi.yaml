@@ -18926,12 +18926,15 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`. The invoice is not finalized or is
-            already paid; it has nothing due but cannot be marked paid yet;
-            the customer is paying on the hosted page; payments are not
-            configured; the customer has no payment method set up; or the
-            request has a body with a field (this route takes no body, and
-            `param` names the field).
+            Nothing was charged. Code `invoice_already_paid`: the invoice is
+            paid. Code `not_payable`: it is a draft (not a top-up), voided or
+            written off. Code `payment_in_progress`: the customer is paying
+            on the hosted page, or another payment is under way. Code
+            `no_payment_method`: the customer has no payment method set up.
+            Code `no_amount_due`: it has nothing due but cannot be marked
+            paid yet. Code `stripe_not_connected`: payments are not
+            configured. Code `validation_error`: the request has a body with
+            a field (this route takes no body, and `param` names the field).
           content:
             application/json:
               schema:
@@ -18939,7 +18942,7 @@ paths:
               example:
                 error:
                   type: invalid_request_error
-                  code: validation_error
+                  code: no_payment_method
                   message: customer has no payment method set up
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
@@ -18967,6 +18970,28 @@ paths:
                   type: api_error
                   code: provider_error
                   message: "Card was declined: Insufficient funds."
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "503":
+          description: |
+            Code `collect_unavailable`: Hardcount failed before it asked
+            Stripe for anything, so no card was charged. Credit the request
+            applied stays applied, and is not applied twice.
+            This answer is not stored under the `Idempotency-Key`: send the
+            same request with the same key after `Retry-After`.
+          headers:
+            Retry-After:
+              description: Seconds to wait before you send the request again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: collect_unavailable
+                  message: the payment could not be started, and no card was charged — retry the request
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/invoices/{id}/refund:

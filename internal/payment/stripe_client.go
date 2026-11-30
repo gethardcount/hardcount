@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -49,6 +50,24 @@ type PaymentError struct {
 }
 
 func (e *PaymentError) Error() string { return e.Message }
+
+// LogLevel is the level the API logs this error at (respond.FromError). A
+// declined card is an ordinary outcome of collection:
+//
+//   - INFO: the card was refused, with a reason Hardcount has a code for;
+//   - WARN: the card was refused with no such reason;
+//   - ERROR: anything else, such as an invalid request or an unknown outcome.
+//
+// The auto-charge sweep logs its declines at the same levels.
+func (e *PaymentError) LogLevel() slog.Level {
+	switch {
+	case e.Unknown || !e.Card:
+		return slog.LevelError
+	case e.DeclineCode != "":
+		return slog.LevelInfo
+	}
+	return slog.LevelWarn
+}
 
 // OperatorSafeMessage implements errs.SafeMessageError so the
 // boundary sanitizer (respond.FromError) surfaces a curated message
@@ -116,6 +135,10 @@ func humanizeDeclineCode(code string) string {
 // the PaymentIntent, so the unknown sweep reads what it did. A 429 to the
 // create is harmless: at most an unconfirmed PaymentIntent exists.
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
+
+// errChargeNotSent is the ErrPaymentTransient for a charge that stopped
+// before its first request to Stripe (domain.ErrChargeNotSent).
+var errChargeNotSent = fmt.Errorf("%w: %w", domain.ErrChargeNotSent, ErrPaymentTransient)
 
 // ErrStripeCredentialsUnavailable is the ErrPaymentTransient for a request
 // that never left: the tenant's Stripe credentials could not be read (a

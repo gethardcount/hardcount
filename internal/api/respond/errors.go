@@ -19,6 +19,12 @@ type operatorCodeError interface {
 	OperatorErrorCode() string
 }
 
+// leveledError is an error that names the level it is logged at, such as a
+// declined card, which is an ordinary outcome and not a fault.
+type leveledError interface {
+	LogLevel() slog.Level
+}
+
 // FromError writes the answer for an error a service or store returned. It
 // picks the status from the error's kind, never from its text. The first
 // row that matches wins, and a DomainError's Code replaces a code marked *:
@@ -35,8 +41,9 @@ type operatorCodeError interface {
 //
 // A 409 or 422 has the DomainError's Field as its param. A SafeMessageError
 // is 502 because the request reached a provider and the provider refused it.
-// The 503, 502 and 500 answers log err; the others are the client's to fix
-// and log nothing. A nil err writes nothing.
+// The 503, 502 and 500 answers log err, at ERROR unless a 502's error names
+// its own level (leveledError); the others are the client's to fix and log
+// nothing. A nil err writes nothing.
 func FromError(w http.ResponseWriter, r *http.Request, err error, resource string) {
 	if err == nil {
 		return
@@ -75,7 +82,12 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 	default:
 		var sme errs.SafeMessageError
 		if errors.As(err, &sme) {
-			slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "safe-message error returned",
+			level := logging.ErrorLevel(r.Context(), err)
+			var le leveledError
+			if errors.As(err, &le) {
+				level = le.LogLevel()
+			}
+			slog.Log(r.Context(), level, "safe-message error returned",
 				"error", err,
 				"resource", resource,
 			)

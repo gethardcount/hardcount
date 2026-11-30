@@ -975,12 +975,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	inv, err := h.svc.Get(r.Context(), tenantID, id)
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "invoice")
-		return
-	}
 	if err != nil {
-		respond.InternalError(w, r)
+		respond.FromError(w, r, unsentUnavailable(err), "invoice")
 		return
 	}
 
@@ -993,12 +989,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// An unpaid top-up is charged too: its payment issues it. A team's own
 	// code may call this route for a top-up; its Idempotency-Key replays the
 	// first answer, so a retry never charges twice.
-	if !inv.OpenForPayment() {
-		respond.Validation(w, r, "can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment")
-		return
-	}
-	if inv.PaymentStatus == domain.PaymentSucceeded {
-		respond.Validation(w, r, "invoice is already paid")
+	if code, message := collectRefusal(inv); code != "" {
+		respond.ValidationCoded(w, r, "", code, message)
 		return
 	}
 	if inv.PaymentStatus == domain.PaymentUnknown {
@@ -1028,7 +1020,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.charger == nil || h.paymentSetups == nil {
-		respond.Validation(w, r, "payment provider not configured")
+		respond.ValidationCoded(w, r, "", errs.CodeStripeNotConnected, "payment provider not configured")
 		return
 	}
 
@@ -1040,7 +1032,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// re-asserts the chargeable predicate against committed truth.
 	hold, err := h.svc.ClaimChargeForManualCollect(r.Context(), tenantID, id)
 	if err != nil {
-		respond.InternalError(w, r)
+		respond.FromError(w, r, unsentUnavailable(err), "invoice")
 		return
 	}
 	if !hold.Held() {
@@ -1052,7 +1044,19 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 			respond.ConflictCoded(w, r, "", "payment_in_flight", domain.ChargeHoldRefusalMessage)
 			return
 		}
-		respond.Validation(w, r, "a payment for this invoice is already in progress (a charge, or the customer paying on the payment page) or it is no longer chargeable — refresh and retry later")
+		// No hold is set. Either the invoice changed after the read above, or
+		// a payment is under way. This read too only picks the words.
+		if now, gerr := h.svc.Get(r.Context(), tenantID, id); gerr == nil {
+			if code, message := collectRefusal(now); code != "" {
+				respond.ValidationCoded(w, r, "", code, message)
+				return
+			}
+			if now.AmountDueCents <= 0 {
+				respond.ValidationCoded(w, r, "", "no_amount_due", noAmountDueMessage)
+				return
+			}
+		}
+		respond.ValidationCoded(w, r, "", "payment_in_progress", "a payment for this invoice is already in progress (a charge, or the customer paying on the payment page) or it is no longer chargeable — refresh and retry later")
 		return
 	}
 
@@ -1075,8 +1079,10 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// on file.
 	inv, err = h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
 	if err != nil {
+		// Sent again, the credit step applies no credit twice: it re-reads
+		// the amount due under the invoice's row lock.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.FromError(w, r, err, "credit")
+		respond.FromError(w, r, unsentUnavailable(err), "credit")
 		return
 	}
 	if inv.AmountDueCents <= 0 {
@@ -1093,7 +1099,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 			// settles the invoice from the credit already applied
 			// (collectNothingDue, ADR-136). Only this branch: a deadlock or
 			// lock wait after a card charge keeps its stored 500.
-			respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, serr), "invoice")
+			respond.FromError(w, r, unsentUnavailable(respond.ConcurrentChangeAsConflict(r, serr)), "invoice")
 			return
 		}
 		// A credit-paid invoice is recovered exactly as a card-paid one is, so
@@ -1111,13 +1117,19 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ps, err := h.paymentSetups.GetPaymentSetup(r.Context(), tenantID, inv.CustomerID)
-	if err != nil || ps.SetupStatus != domain.PaymentSetupReady || ps.StripeCustomerID == "" {
+	if err != nil {
+		// Whether there is a card is not known, so this is not "no card".
+		h.releaseCollectHold(r.Context(), tenantID, id, hold)
+		respond.FromError(w, r, unsentUnavailable(err), "customer")
+		return
+	}
+	if ps.SetupStatus != domain.PaymentSetupReady || ps.StripeCustomerID == "" {
 		// Provably pre-Stripe — free the lease so sweep/dunning aren't
 		// locked out for the window. Any credit already applied STAYS applied:
 		// it was legitimately owed to this invoice, and amount_due is now
 		// correct for whatever settles it later.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.Validation(w, r, "customer has no payment method set up")
+		respond.ValidationCoded(w, r, "", "no_payment_method", "customer has no payment method set up")
 		return
 	}
 
@@ -1130,7 +1142,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	refusedCode, err := h.svc.CardRefusedForGood(r.Context(), tenantID, id, ps.StripePaymentMethodID)
 	if err != nil {
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.InternalError(w, r)
+		respond.FromError(w, r, unsentUnavailable(err), "invoice")
 		return
 	}
 	if refusedCode != "" {
@@ -1148,6 +1160,13 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		// surfaces via OperatorSafeMessage() — humanized decline
 		// reason or "Payment provider rejected the request" instead
 		// of raw Stripe SDK strings (idempotency conflicts, etc.).
+		//
+		// The line between 503 and 500: a charge that stopped before its
+		// first request to Stripe is safe to send again. From that request
+		// on, an error keeps its own answer, a stored 500 included.
+		if errors.Is(err, domain.ErrChargeNotSent) {
+			err = unsentUnavailable(err)
+		}
 		respond.FromError(w, r, err, "payment")
 		return
 	}
@@ -1183,6 +1202,35 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, charged)
 }
 
+const noAmountDueMessage = "invoice has no amount due"
+
+// collectRefusal says why Collect refuses inv as it stands, as the answer's
+// code and message. Both are "" when inv is open and unpaid.
+func collectRefusal(inv domain.Invoice) (code, message string) {
+	switch {
+	case inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded:
+		return "invoice_already_paid", "invoice is already paid"
+	case !inv.OpenForPayment():
+		return "not_payable", "can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment"
+	}
+	return "", ""
+}
+
+// unsentUnavailable turns a server fault in Collect into a 503
+// collect_unavailable. Call it only where no charge can have started: the
+// client then sends the same request again, with the same Idempotency-Key.
+//
+// An error of a kind respond.FromError has an answer for, such as a not-found
+// or a wrong state, comes back unchanged.
+func unsentUnavailable(err error) error {
+	for _, kind := range []error{errs.ErrNotFound, errs.ErrAlreadyExists, errs.ErrInvalidState, errs.ErrForbidden, errs.ErrValidation, errs.ErrUnavailable} {
+		if errors.Is(err, kind) {
+			return err
+		}
+	}
+	return errs.Unavailable("collect_unavailable", "the payment could not be started, and no card was charged — retry the request", err)
+}
+
 // collectNothingDue is Collect on a finalized, unpaid invoice with nothing
 // due. A credit-covered settle that failed after its credit was applied
 // leaves one. No charge is sent, so it takes no charge claim: the settle
@@ -1194,12 +1242,12 @@ func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tena
 	if err != nil {
 		// Nothing commits before this settle, so one that lost a deadlock or
 		// a lock wait may be sent again (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "invoice")
+		respond.FromError(w, r, unsentUnavailable(respond.ConcurrentChangeAsConflict(r, err)), "invoice")
 		return
 	}
 	if !paid {
-		if settled.Status == domain.InvoicePaid {
-			respond.Validation(w, r, "invoice is already paid")
+		if code, message := collectRefusal(settled); code != "" {
+			respond.ValidationCoded(w, r, "", code, message)
 			return
 		}
 		// The read only picks the words; the settle above was the gate.
@@ -1207,7 +1255,7 @@ func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tena
 			respond.ConflictCoded(w, r, "", "payment_in_flight", domain.ChargeHoldRefusalMessage)
 			return
 		}
-		respond.Validation(w, r, "invoice has no amount due")
+		respond.ValidationCoded(w, r, "", "no_amount_due", noAmountDueMessage)
 		return
 	}
 	h.resolveDunningRecovered(r.Context(), tenantID, id)

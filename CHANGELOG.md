@@ -23,6 +23,15 @@ original text.
 
 - **An install older than v0.11.0 upgrades to v0.11.0 first, then to this release.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
 
+### Changed
+
+- **Each refusal of Collect (`POST /v1/invoices/{id}/collect`) has its own `code`.** They were all `422` `validation_error`; the status is unchanged. Update code that reads `validation_error` there. [Errors](docs/api/errors.md#422-unprocessable-entity)
+
+### Fixed
+
+- **Collect answers `503` `collect_unavailable` when it fails before it asks Stripe for anything.** No card was charged, and the same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours, or a `422` saying the customer has no card. [Errors](docs/api/errors.md#503-service-unavailable)
+- **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
+
 ## [0.11.0] - 2026-11-30
 
 Hardcount now sells prepaid credit as a top-up: an invoice for credit that the customer pays by card on its page, issued when it is paid. A gateway's usage-only key reads what a customer has left, unused credit can be refunded, and money returned in Stripe takes its credit back. What only a general subscription product needs is removed. That is test clocks, trials, pausing collection, a cancel on a chosen date, item changes in the middle of a period, item quantities, several retry policies and spend thresholds. The dashboard's first steps and the demo follow the same path: sell credit, send usage, read what is left.
