@@ -20,20 +20,23 @@ import (
 // Ingest accepts negative quantities as usage corrections, so corrections
 // larger than a window's usage put its bucket below zero. A negative
 // quantity has no price (domain.ComputeAmountCents refuses it). The usage
-// store returns meter totals at or below zero, so a meter with one price
-// follows the rule too. Every path that prices usage follows it:
+// store returns a meter total below zero, so a meter priced by one catch-all
+// price, which is read as a meter total, follows the rule too. Every path
+// that prices usage follows it:
 //   - the period close;
 //   - the cancel's final invoice;
 //   - the preview;
 //   - the live balance;
 //   - the customer usage view.
 //
-// It is never silent:
+// It is never silent on an invoice or an estimate:
 //   - the preview and the usage view show a warning;
 //   - the period close and the cancel log a WARN and write one
 //     subscription.net_negative_usage audit row on the transaction that
 //     commits the close or cancel (noteNetNegativeTx). So a rolled-back
 //     close writes none, and a retried one writes one.
+//
+// The live balance counts the bucket as 0 without a warning.
 //
 // The row shows on the subscription's activity timeline with each meter, its
 // amount below zero and the window it was priced over. A correction larger
@@ -44,8 +47,9 @@ import (
 // windows have different signs bills its positive ones in full. A window is
 // not always the billing period, and the row names each meter's window:
 //   - a cancel prices usage up to the cancel;
-//   - a window starts no earlier than the instant another subscription of
-//     the customer stopped billing the meter (usageFloors);
+//   - a window starts at the latest instant strictly inside its stretch at
+//     which another subscription of the customer stopped billing the meter
+//     (usageFloors.start), when there is one;
 //   - a meter added or removed mid-period is priced over the part of the
 //     period a plan pricing it was on the subscription.
 

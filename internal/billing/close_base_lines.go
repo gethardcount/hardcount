@@ -21,9 +21,10 @@ type closeBaseLine struct {
 // (previewCycle) both call it, so they prorate the same way:
 //   - a calendar stub (a period shorter than a full cycle that ends on a
 //     calendar boundary, such as the first of a month);
-//   - a period that an earlier release's plan change split.
+//   - a period that an earlier Hardcount release's plan change split.
 //
-// stretches is periodStretches over the period; plans must already hold
+// stretches is periodStretches over the period (the times sub was on each
+// plan); plans must already hold
 // sub's plan and every plan a stretch references. terminalCycleClose skips
 // the upcoming in_advance base when a scheduled cancel fires at this
 // boundary.
@@ -34,7 +35,8 @@ type closeBaseLine struct {
 //     plan. The period that just ended was paid at the previous boundary.
 //   - in_arrears: one line per stretch on a plan billed in arrears, at its
 //     plan's rate × (stretch_days / cycle_days). There are several
-//     stretches only when an earlier release changed the plan mid-period.
+//     stretches only when an earlier Hardcount release changed the plan
+//     mid-period.
 //     A stretch on a plan billed in advance is skipped: BillOnCreate or the
 //     previous cycle close already billed it.
 func closeBaseFeeLines(sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose bool) ([]closeBaseLine, error) {
@@ -94,9 +96,10 @@ func upcomingBaseLine(sub domain.Subscription, plan domain.Plan, periodEnd time.
 	}
 	// The full cycle the upcoming period is prorated over. After an
 	// org-timezone change (ADR-077) baseStart may not fall on the stored
-	// anchor day. CycleDays then counts one plan interval from baseStart's
-	// own day, so a shorter upcoming period prorates instead of billing a
-	// full fee.
+	// anchor day. CycleDays then counts the cycle from baseStart: the days of
+	// its month for a calendar monthly subscription, otherwise one plan
+	// interval from its own day. So a shorter upcoming period prorates
+	// instead of billing a full fee.
 	fullCycleDays := domain.CyclePeriod{
 		Start: baseStart, End: baseEnd, BillingTime: sub.BillingTime,
 		Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,

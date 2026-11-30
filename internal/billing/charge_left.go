@@ -50,7 +50,8 @@ func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextR
 // chargeNotMadeFor is what a run that did not charge inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
 // be applied, a transient answer. It asks the invoice store whether the
-// charge claim on inv could be taken now, and if not, why not
+// charge claim on inv (ClaimAutoCharge, the per-invoice hold one charger
+// takes before it charges) could be taken now, and if not, why not
 // (ChargeClaimStateOf, the claim's own SQL). The error that stopped the
 // charge cannot tell this alone: a charger can keep its claim on the
 // invoice, or fail to release it.
@@ -85,6 +86,6 @@ func (e *Engine) chargeNotMadeFor(ctx context.Context, inv domain.Invoice, why s
 }
 
 // refusedClaim reports whether err is what a refused claim returned. A run
-// logs it at Debug: two collectors met on one invoice (the finalize-time collect and the sweep, say), and the one
-// holding it charges.
+// logs it at Debug: two collectors met on one invoice (the finalize-time
+// collect and the sweep, say), and the one holding it charges.
 func refusedClaim(err error) bool { return errors.Is(err, errChargeClaimRefused) }

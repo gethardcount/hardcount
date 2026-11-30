@@ -13,8 +13,8 @@ import (
 
 // windowUsage reads and keeps one invoice's usage, so each read is made
 // once. One read gives every meter's total for a window (meterTotal). A
-// meter priced by several prices has its per-price buckets read once per
-// window and set of prices (claimBuckets). The period close and the
+// meter not priced by one catch-all price has its per-price buckets read
+// once per window and set of prices (claimBuckets). The period close and the
 // cancel's final invoice bill their usage lines from it.
 //
 // meters is every meter the invoice bills, read once for the invoice. The
@@ -81,8 +81,8 @@ func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, meter do
 	return b, nil
 }
 
-// closeMeters is a PriceSource that reads prices and rules through the
-// embedded PriceSource, and answers each meter from meters, read once
+// closeMeters is a PriceSource that reads plan prices and customer overrides
+// through the embedded PriceSource, and answers each meter from meters, read once
 // before rating. The period close and the cancel pass windowUsage.meters;
 // rateCurrentPeriod passes its own read (readMeters).
 type closeMeters struct {

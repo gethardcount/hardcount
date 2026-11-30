@@ -32,10 +32,12 @@ type SubscriptionLister interface {
 //
 // It checks the customer exists, picks the subscription and the period,
 // and asks the engine for the lines (previewCycle or previewWithWindow). It
-// rates nothing itself. The engine rates usage with the rater that prices
-// the invoice (rateUsageWindows, rate.go): usage per price from
-// usage.AggregateClaims, priced by domain.ComputeAmountCents. So a preview
-// does the same math as the invoice it estimates.
+// rates nothing itself. The engine prices with the rater that prices the
+// invoice (rateUsageWindows, rate.go) and domain.ComputeAmountCents. A
+// preview reads every meter's usage per price through usage.AggregateClaims;
+// the invoice reads a meter priced by one catch-all price as a meter total
+// (AggregateForBillingPeriodByAgg). So the two agree only while those reads
+// agree.
 type PreviewService struct {
 	engine        *Engine
 	customers     CustomerLookup

@@ -19,8 +19,8 @@ import (
 //
 //  1. Structural: the missing work is itself the condition; nothing marks
 //     the row. tax_commit (has tax_calculation_id, no tax_transaction_id),
-//     tax_reversal (voided or uncollectible, tax_transaction_id set,
-//     tax_reversed_at IS NULL), dunning_backfill (finalized and failed, with
+//     tax_reversal (voided, tax_transaction_id set, tax_reversed_at IS
+//     NULL), dunning_backfill (finalized and failed, with
 //     NOT EXISTS a dunning run). Strongest: nothing had to be written for
 //     the row to be found.
 //
@@ -48,14 +48,17 @@ import (
 //     of shape 2: the charge saves its PaymentIntent on the invoice as an
 //     unknown outcome, in its own commit, before the confirm that moves money
 //     (ADR-137). That outlives a crash or a dead context, and the sweep reads
-//     every such PaymentIntent by id.
+//     every such PaymentIntent by id. The auto-charge retry's idempotency
+//     key cannot find a lost charge: another charge kind, a changed card or
+//     a pruned key goes around it (#976).
 //
-// The interface has one method so that the obligation queue planned in
-// ADR-062 (the sweeps' work moved onto the generalised webhook_outbox and
-// done by one worker) is one more Reconciler in s.reconcilers(). It reuses
-// the driver below, the leader gate, the mode fan-out, the logging and the
-// metric. A split into separate find and do steps would be thrown away when
-// that queue replaces the per-sweep scans.
+// The interface has one work method (Reconcile), not separate find and do
+// steps, so that the obligation queue planned in ADR-062 (the sweeps' work
+// moved onto the generalised webhook_outbox and done by one worker) is one
+// more Reconciler in s.reconcilers(). It reuses the driver below, the leader
+// gate (only the replica leading billing runs it), the per-mode run (live,
+// then test), the logging and the metric. Separate find and do steps would be
+// thrown away when that queue replaces the per-sweep scans.
 type Reconciler interface {
 	Name() string
 	Reconcile(ctx context.Context, batch int) (int, []error)
@@ -90,8 +93,8 @@ func (s *Scheduler) reconcilers() []Reconciler {
 		// gone (ADR-127), so an invoice it releases is charged by the
 		// auto-charge retry later in the same tick. It runs through this
 		// driver only for the shared log line and metric. It never moves to
-		// the obligation queue (ADR-062): the result it needs is at Stripe,
-		// and there is no local work to queue.
+		// the obligation queue (ADR-062, the planned single worker for owed
+		// local work): the result it needs is at Stripe.
 		rs = append(rs, reconcilerFunc{"payment_unknown", s.paymentReconciler.Run})
 	}
 	if s.taxRetrier != nil {
@@ -118,10 +121,11 @@ func (s *Scheduler) reconcilers() []Reconciler {
 	return rs
 }
 
-// runReconcilers runs each sweep in order on the caller's ctx, which already
-// leads the billing role and carries one mode. Each sweep gets one log line
-// and its sweep metric. A per-row error is logged and counted, and never
-// stops the batch or the next sweep.
+// runReconcilers runs each sweep in order on the caller's ctx: the tick of
+// the replica that leads billing, set to one livemode (live or test).
+// Each sweep records its sweep metric every tick, logs one summary line when
+// it advanced a row or had errors, and logs each per-row error. A per-row
+// error never stops the batch or the next sweep.
 //
 // A sweep that panics stops, and its metric is not recorded. The next sweep
 // still runs, and panics keeps the panic for the caller, which raises it

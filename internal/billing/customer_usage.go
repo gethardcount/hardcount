@@ -29,8 +29,8 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 }
 
 // RateWindow estimates the price of the subscription's usage over
-// [from, to); nothing bills from it. Its plan stretches (from
-// billing_intervals) are clipped to the window. Each plan's prices are read
+// [from, to); nothing bills from it. Its plan stretches (the times it was on
+// each plan, from billing_intervals) are clipped to the window. Each plan's prices are read
 // at its pin of the current period: the instant a plan's prices are read at
 // for that period (estimateSegments). Past periods are not priced at their
 // own pins (ADR-130 §10). A subscription with no current period is priced

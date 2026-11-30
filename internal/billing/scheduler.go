@@ -36,8 +36,9 @@ type CreditExpirer interface {
 type TaxRetrier interface {
 	RetryPendingTax(ctx context.Context, batch int) (int, []error)
 	// RetryPendingTaxCommit commits the Stripe Tax calculation (turns it into
-	// a Stripe tax transaction) of each finalized stripe_tax invoice that has
-	// no saved transaction id, until the calculation expires:
+	// a Stripe tax transaction) of each issued stripe_tax invoice (finalized,
+	// paid, voided or uncollectible) that has a calculation and no saved
+	// transaction id, until the calculation expires (ListPendingTaxCommit):
 	//   - the commit failed, or never reached Stripe;
 	//   - Stripe made the transaction but its id was not saved, so a later
 	//     void could not reverse it.
@@ -46,19 +47,20 @@ type TaxRetrier interface {
 	// adopts the transaction Stripe names as existing.
 	RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error)
 	// RetryPendingTaxReversal reverses the Stripe tax transaction of each
-	// voided or uncollectible stripe_tax invoice whose reversal failed when
-	// its status changed. Until then Stripe reports the tax as collected, and
-	// the tenant pays tax on money it did not receive. It is the reversal
-	// counterpart of RetryPendingTaxCommit. A repeat makes no second
-	// reversal: Stripe dedups on the reference inv_taxrev_<invoice id>.
+	// voided stripe_tax invoice whose reversal failed when it was voided.
+	// Until then Stripe reports the tax as collected on an invoice that was
+	// cancelled. A written-off (uncollectible) invoice has no tax reversal
+	// (ADR-111): its tax stays reported, so this sweep never lists it. A
+	// repeat makes no second reversal: Stripe dedups on the reference
+	// inv_taxrev_<invoice id>.
 	RetryPendingTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
 // CreditNoteTaxReversalRetrier makes the upstream tax reversal for issued
 // credit notes that still owe one (tax_reversal_pending, set when the note is
 // issued). It is the credit-note counterpart to RetryPendingTaxReversal, which
-// only scans voided/uncollectible invoices and so can't see a reversal owed by
-// an issued credit note on a finalized/paid invoice. Implemented by
+// only scans voided invoices and so can't see a reversal owed by an issued
+// credit note on a finalized or paid invoice. Implemented by
 // *creditnote.Service.
 type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
@@ -101,7 +103,7 @@ type Scheduler struct {
 	gate              leader.Gate
 	interval          time.Duration
 	batch             int
-	onRun             func() // liveness stamp: every poll, and every page of a billing drain (see SetOnRun)
+	onRun             func() // liveness stamp: every poll, and every page the billing run or auto-charge sweep reads (see SetOnRun)
 	clock             clock.Clock
 }
 
@@ -144,7 +146,8 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 
 // SetTaxRetrier wires the background tax-retry reconciler. Each
 // tick scans invoices stuck at tax_status pending with a
-// retryable code (provider_outage, unknown) past their backoff
+// retryable code (domain.TaxRetryableErrorCodes: provider_outage,
+// unknown, provider_not_configured) past their backoff
 // timestamp, recomputes tax, and (on success + non-manual
 // invoices) auto-finalizes. Without this hook, tax-pending
 // invoices wait on an operator click forever. ADR-017.
@@ -160,10 +163,10 @@ func (s *Scheduler) SetCreditNoteTaxReversalRetrier(r CreditNoteTaxReversalRetri
 	s.cnTaxReversals = r
 }
 
-// SetPaymentReconciler wires a resolver for PaymentUnknown invoices. Runs
-// each tick after auto-charge retries, before the billing cycle generates
-// new invoices, so a charge stuck in the unknown state can clear before
-// we risk issuing a duplicate.
+// SetPaymentReconciler wires a resolver for PaymentUnknown invoices. It runs
+// first in each mode's tick, before the auto-charge retry and the billing
+// cycle (s.reconcilers). So a charge whose result was lost is resolved before
+// anything charges the invoice again or bills new work.
 func (s *Scheduler) SetPaymentReconciler(r PaymentReconciler) {
 	s.paymentReconciler = r
 }
@@ -176,8 +179,9 @@ func (s *Scheduler) SetGate(gate leader.Gate) {
 
 // SetOnRun registers this replica's liveness stamp (the API health check and
 // hardcount_scheduler_last_run_timestamp_seconds). It fires on every poll of
-// the billing loop, and after every page of due subscriptions the billing run
-// bills, since one tick bills everything due and can run for hours.
+// the billing loop, after each page of due subscriptions the billing run
+// bills, and each time the auto-charge sweep reads a page of invoices, since
+// one tick can run for hours.
 func (s *Scheduler) SetOnRun(fn func()) {
 	s.onRun = fn
 }
@@ -227,7 +231,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 // test) under a ctx set to that mode, so its TxTenant transactions see that
 // mode's rows under row-level security. A ctx with no mode gets no fallback:
 // TxTenant refuses it (postgres.ErrLivemodeUnset). The cross-mode cleanup
-// steps (token and idempotency-key purge) run once, outside the fan-out.
+// steps (the payment-update token, idempotency-key and sign-in throttle
+// purges) run once, outside the fan-out.
 //
 // Each step runs under one Panics guard. A step that panics (a nil
 // dereference on one unusual row) stops, every other step still runs in both
@@ -251,8 +256,9 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 	recordBillingCycleDuration(duration.Seconds())
 
 	// Cross-mode cleanup: TxBypass DELETEs that are mode-agnostic by design
-	// (tokens / idempotency keys expire regardless of mode). Running these
-	// once saves two DB round-trips per tick.
+	// (payment-update tokens, idempotency keys and sign-in throttle rows
+	// expire regardless of mode). Running these once saves DB round-trips
+	// per tick.
 	s.runCrossModeCleanup(ctx, &panics)
 	panics.Repanic()
 }

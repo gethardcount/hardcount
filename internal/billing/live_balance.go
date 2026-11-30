@@ -56,9 +56,10 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 //
 // The reads are separate transactions: the balance, the subscriptions, then
 // per subscription its billing intervals and per meter its usage. A period
-// close that commits between them can make one answer wrong. For example, a
-// balance read before the close's invoice draws on it, with usage read after
-// the period moved on, reads high. Nothing is stored, so the next read is
+// close that commits between them can make one answer wrong. For example,
+// the balance is read before the close's invoice draws on it, and the usage
+// after the close moved the period on: the closed period's usage is in
+// neither, so the figure reads high. Nothing is stored, so the next read is
 // right. A caller that stores the figure, or acts when it crosses a level,
 // must close that gap first.
 //
@@ -110,8 +111,9 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 		ComputedAt: e.clock.Now(ctx),
 	}
 	for _, c := range currencies {
-		// Subtract the unbilled usage. unbilled sums priced usage amounts, so
-		// it is never negative.
+		// Subtract the unbilled usage, floored at 0: usage past the balance is
+		// invoiced, not taken from credit. unbilled sums priced usage
+		// amounts, so it is never negative.
 		remaining, err := addCents(balances[c], -unbilled[c])
 		if err != nil {
 			return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: remaining in %s: %w", c, err)
@@ -192,9 +194,9 @@ type currentPeriod struct {
 // uses too). Each window is priced by its own plan's prices, read at the
 // plan's pin: the instant a plan's prices are read at for the period
 // (pinsOf). So after a mid-period plan change, each plan prices the usage
-// of its own part of the period. A window starts no earlier than the
-// instant another subscription of the customer stopped billing the meter
-// (usageFloors).
+// of its own part of the period. A window starts at its stretch's start, or
+// at the latest instant strictly inside the stretch at which another
+// subscription of the customer stopped billing the meter (usageFloors.start).
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
 // same as the close. Two live subscriptions on one meter would each bill the

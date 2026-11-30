@@ -23,9 +23,11 @@ import (
 //   Lago:      no automatic retry; an operator retries by hand.
 //
 // Hardcount follows the shape of Recurly's schedule (itself Stripe's
-// payment retry shape applied to tax). The 8 attempts span a few days (the
-// whole backoff table adds up to under 8 days); an outage longer than that,
-// an operator should know about.
+// payment retry shape applied to tax). The 8 retries are spaced by the first
+// seven waits of taxRetryBackoff: 5m + 15m + 1h + 4h + 12h + 24h + 48h =
+// 3d 17h 20m (±10% jitter, and each retry runs at the first billing tick
+// after its wait). So the last retry comes about 3.7 days after the first.
+// An operator should know about an outage longer than that.
 
 // maxTaxRetryAttempts is the cap on automatic tax retries; after it the
 // reconciler schedules no more. The invoice then stays at
@@ -36,20 +38,19 @@ import (
 // (ListPendingTaxRetry) also read, so they cannot disagree.
 const maxTaxRetryAttempts = domain.MaxTaxRetryAttempts
 
-// taxRetryBackoff returns the wait duration for the Nth attempt.
-// `attempts` is the number of attempts already made (so 0 → first
-// retry, 1 → second, etc.).
+// taxRetryBackoff returns the wait before the next tax retry. attempts is
+// tax_retry_count before the try that just failed:
 //
-// Schedule:
+//	0 → 5 min
+//	1 → 15 min
+//	2 → 1 hour
+//	3 → 4 hours
+//	4 → 12 hours
+//	5 → 1 day
+//	6 → 2 days
 //
-//	1st retry → +5  min
-//	2nd       → +15 min
-//	3rd       → +1  hour
-//	4th       → +4  hours
-//	5th       → +12 hours
-//	6th       → +1  day
-//	7th       → +2  days
-//	8th       → +4  days
+// nextTaxRetry schedules nothing at 7 (maxTaxRetryAttempts-1), so the
+// table's last entry (4 days) is never used.
 //
 // ±10% jitter is added to each interval so a Stripe Tax outage
 // recovering at T+5min doesn't produce a thundering herd of every

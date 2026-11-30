@@ -30,8 +30,8 @@ import (
 //
 // A window (UsageWindow) is the span of a period a plan bills a meter over.
 // Each window is priced by its own plan's prices, and tiers restart in each
-// window (ADR-130 §9). So a period that an earlier release's plan change
-// split between two plans pricing one meter bills two lines.
+// window (ADR-130 §9). So a period that an earlier Hardcount release's plan
+// change split between two plans pricing one meter bills two lines.
 
 // PriceSource reads the meters, plan prices and customer overrides that
 // rateUsageWindows prices usage with. It is declared here, where it is used.
@@ -52,7 +52,8 @@ type PriceSource interface {
 // billing period of a subscription. periodPins says how it is chosen. Every
 // window of the plan in the period, and every caller that prices the period,
 // reads the plan's prices and the customer's overrides at this one instant,
-// so they all agree (ADR-130 §4 step 3).
+// so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
+// 2026-11-30).
 type ratePin struct {
 	at time.Time
 }
@@ -64,9 +65,9 @@ type ratePin struct {
 //   - A plan the subscription was on before the period is read at the period
 //     start. A price change made after that applies from the next period.
 //   - A plan joined in the period is read where it was joined: at a new
-//     subscription's start, or at the start of the planStretch (the time in
-//     a period the subscription was on one plan) an earlier release's plan
-//     change moved it to.
+//     subscription's start, or, after a plan change by an earlier Hardcount
+//     release, at the start of the planStretch (the time in a period the
+//     subscription was on one plan) on the new plan.
 //   - A plan left and joined again in the period keeps its first pin, so a
 //     period is never repriced.
 type periodPins struct {
@@ -76,8 +77,9 @@ type periodPins struct {
 	byPlan map[string]ratePin
 }
 
-// of returns planID's pin: its own entry, or the period start for a plan the
-// subscription was not on in the period.
+// of returns planID's pin (the instant its prices are read at): its own
+// entry, or the period start for a plan the subscription was not on in the
+// period.
 func (p periodPins) of(planID string) ratePin {
 	if pin, ok := p.byPlan[planID]; ok {
 		return pin
@@ -88,14 +90,15 @@ func (p periodPins) of(planID string) ratePin {
 // planStretch is a stretch: the time [start, end) in a billing period (or in
 // the window an estimate prices) the subscription was on one plan, planID.
 // It is one billing_intervals row clipped to the period, with touching rows
-// on the same plan merged into one.
+// on the same plan merged into one. ADR-130's word table calls it a window.
 type planStretch struct {
 	planID     string
 	start, end time.Time
 }
 
-// planStretches returns the stretches of [start, end] from the
-// subscription's billing intervals (rows, in start order):
+// planStretches returns the stretches of [start, end] (the times the
+// subscription was on one plan) from its billing intervals (rows, in start
+// order):
 //   - each row is clipped to [start, end];
 //   - a row left empty is dropped;
 //   - touching rows on the same plan merge, so a split that changes nothing
@@ -130,9 +133,12 @@ func planStretches(rows []domain.PlanInterval, start, end time.Time) []planStret
 // pinsOf returns the pins of sub's period that starts at periodStart: the
 // instant each plan's prices are read at for the period. It works from the
 // period's stretches (planStretches), the times the subscription was on each
-// plan. A plan's pin is the start of its first stretch, or the
-// subscription's start when that is later (a new subscription's first period
-// starts at midnight of its first day), and never before periodStart.
+// plan. A plan's pin is the latest of:
+//   - the start of its first stretch;
+//   - the subscription's start (a new subscription's first period starts at
+//     midnight of its first day, before the subscription started);
+//   - periodStart.
+//
 // Every caller that prices a period takes its pins from here: the period
 // close, the cancel, the previews, the live balance, customer usage, and
 // usage ingest (PeriodPlans).
@@ -167,8 +173,9 @@ type PlanStretch struct {
 // UsageWindow is a window: the span [From, To) of a billing period over
 // which the period close bills one meter's usage by PlanID's prices. It is
 // the time the subscription was on PlanID (a stretch), for a meter PlanID
-// prices, started no earlier than the instant another subscription of the
-// customer stopped billing the meter (usageFloors).
+// prices. It starts at the stretch's start, or at the latest instant strictly
+// inside the stretch at which another subscription of the customer stopped
+// billing the meter (usageFloors.start).
 type UsageWindow struct {
 	PlanID   string
 	From, To time.Time
@@ -223,8 +230,9 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 
 // UsageWindows returns, by meter, the windows over which the period close
 // bills the meter's usage, each with the plan that bills it
-// (meterUsageIntervals). A window starts no earlier than the instant another
-// subscription of the customer stopped billing the meter (usageFloors).
+// (meterUsageIntervals). A window starts at its stretch's start, or at the
+// latest instant strictly inside the stretch at which another subscription
+// of the customer stopped billing the meter (usageFloors.start).
 //   - planMeters is the meters each plan prices at its pin, the instant its
 //     prices are read at for the period.
 //   - coverageEnds is what the period close reads for the period: the
@@ -365,8 +373,9 @@ func (e *Engine) readMeters(ctx context.Context, tenantID string, planMeters map
 	return meters, nil
 }
 
-// rateWindow is one stretch of a billing period over which one plan's prices
-// for one meter price its usage.
+// rateWindow is one window (UsageWindow) over which one plan's prices for
+// one meter price its usage, after touching windows of the same plan and
+// meter are merged (rateWindows).
 type rateWindow struct {
 	planID  string
 	meterID string
@@ -455,8 +464,8 @@ type rater struct {
 	tenantID, customerID string
 }
 
-// ratedBucket is one usage bucket of one window. It is priced, or left out
-// because:
+// ratedBucket is one usage bucket of one window: the usage one price of the
+// meter took, or the usage no price took. It is priced, or left out because:
 //   - no price of the window's plan takes it (unpriced); or
 //   - it is below zero after corrections (negative usage events, which
 //     ingest accepts to correct earlier usage).

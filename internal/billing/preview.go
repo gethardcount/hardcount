@@ -60,10 +60,11 @@ type PreviewTotal struct {
 // PreviewResult is the response of POST /v1/invoices/create_preview.
 // PlanName is the subscription's plan; the cycle estimate (previewCycle)
 // reads it after any plan change due at the period end. In the cycle
-// estimate, the names of the plans that bill only a stretch of the period
-// (the time in a period the subscription was on one plan) follow it,
-// comma-separated: plans an earlier release changed away from in the middle
-// of the period.
+// estimate, the names of the other plans the period's stretches bill (a
+// stretch is the time the subscription was on one plan) follow it,
+// comma-separated: the plan a change due at the period end replaces, which
+// bills the elapsed period, or a plan an earlier Hardcount release changed
+// away from in the middle of the period.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`
@@ -81,7 +82,7 @@ type PreviewResult struct {
 // with no period show. It builds the lines as the close does:
 //   - base fees from closeBaseFeeLines, so a period shorter than a full
 //     cycle that ends on a calendar boundary, or a period an earlier
-//     release's plan change split, prorates as on the invoice;
+//     Hardcount release's plan change split, prorates as on the invoice;
 //   - usage over the close's per-meter windows (meterUsageIntervals).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -166,7 +167,8 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	// (ADR-130 §9). Each plan's prices are read at its pin of the
 	// subscription's current period (estimateSegments): the instant a plan's
 	// prices are read at for a period. So an estimate over any window is
-	// priced at today's prices, not at each past period's own (ADR-130 §10).
+	// priced at the current period's prices, not at each past period's own
+	// (ADR-130 §10); a price edited during the current period is not in it.
 	//
 	// A rating error fails the whole preview: a partial preview built from a
 	// failed read would show a wrong total. Only two cases are warnings
@@ -185,9 +187,10 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	// Each window starts no earlier than the instant another subscription of
-	// the customer stopped billing the meter (usageFloors), as at the period
-	// close.
+	// A window starts at its stretch's start, or at the latest instant
+	// strictly inside the stretch at which another subscription of the
+	// customer stopped billing the meter (usageFloors.start), as at the
+	// period close.
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, err
@@ -230,9 +233,10 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
 	}
-	// Read the plans only a stretch names (a plan changed away from in the
-	// middle of the period), as buildLineItems does, so their stretches bill
-	// too. Their names are added to PlanName.
+	// Read the plans only a stretch names, as buildLineItems does, so their
+	// stretches bill too: the plan a change due at the period end replaces,
+	// or one changed away from in the middle of the period. Their names are
+	// added to PlanName.
 	known := make(map[string]bool, len(plans))
 	for id := range plans {
 		known[id] = true
@@ -268,8 +272,9 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 
 	// Usage: each (plan, meter) over the windows the plan was on the
 	// subscription, built as the close builds them (meterUsageIntervals). A
-	// window starts no earlier than the instant another subscription of the
-	// customer stopped billing the meter (usageFloors). Each plan's prices are
+	// window starts at its stretch's start, or at the latest instant strictly
+	// inside the stretch at which another subscription of the customer
+	// stopped billing the meter (usageFloors.start). Each plan's prices are
 	// read at its pin, the instant they are read at for the period (pinsOf).
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)

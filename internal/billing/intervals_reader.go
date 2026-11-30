@@ -10,10 +10,13 @@ import (
 
 // The engine learns which plan a subscription was on, and when, only from
 // billing_intervals (ADR-101). Each row is a span of the subscription's time
-// on one plan, written with the plan. Every base fee
-// and usage window the engine bills comes from these rows, and the reader
-// only clips them to a window. A subscription with a plan and no row is a
-// bug in the code that writes the rows, and its billing fails.
+// on one plan, written with the plan. Every in-arrears base-fee line and
+// every usage window the engine bills comes from these rows: the reader clips
+// them to a window and merges touching rows on one plan. A base fee billed in
+// advance (the day-1 invoice and the close's upcoming-period line) is billed
+// on sub.PlanID; the close reads it after the plan change due at the period
+// end. A subscription with a plan and no row is a bug in the code that
+// writes the rows, and its billing fails.
 
 // IntervalSnapshotter reads a subscription's billing_intervals rows for the
 // engine. It is declared here, where it is used, and
@@ -36,7 +39,7 @@ type IntervalSnapshotter interface {
 // SetIntervalReader sets the engine's billing_intervals reader. It panics on
 // nil: billing_intervals is the only record of what to bill, so an engine
 // without it cannot bill. MustValidate refuses to boot without it; the panic
-// also stops a test that builds an engine without it.
+// also stops a test that passes a nil reader.
 func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 	if snap == nil {
 		panic("SetIntervalReader: nil snapshotter — billing_intervals is the only segment source (ADR-101 Phase 4)")
@@ -45,8 +48,8 @@ func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 }
 
 // periodStretches is sub's plan stretches over [windowStart, windowEnd],
-// from billing_intervals (planStretches). A plan an earlier release changed
-// in the middle of the window gives one stretch per plan.
+// from billing_intervals (planStretches). A plan an earlier Hardcount release
+// changed in the middle of the window gives one stretch per plan.
 func (e *Engine) periodStretches(ctx context.Context, sub domain.Subscription, windowStart, windowEnd time.Time) ([]planStretch, error) {
 	rows, err := e.intervalRows(ctx, sub)
 	if err != nil {
@@ -79,9 +82,9 @@ func (e *Engine) intervalRows(ctx context.Context, sub domain.Subscription) ([]d
 // It serves an estimate over a chosen window: customer usage (RateWindow)
 // and an invoice preview over one (previewWindow). An estimate is priced at
 // the current period's prices, not at each past period's own (ADR-130 §10).
-// So a plan sub was not on in the current period is priced at that period's
-// start. A subscription with no current period is priced as if its period
-// started at from.
+// A plan of the window that sub was not on in the current period is priced
+// at the current period's start (periodPins.of). A subscription with no
+// current period is priced as if its period started at from.
 func (e *Engine) estimateSegments(ctx context.Context, sub domain.Subscription, from, to time.Time) ([]planStretch, periodPins, error) {
 	rows, err := e.intervalRows(ctx, sub)
 	if err != nil {

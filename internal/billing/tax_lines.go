@@ -13,7 +13,7 @@ import (
 // collapseTaxRequestLines builds the tax provider request from an invoice's
 // lines so that no request line is negative. Each negative line is absorbed
 // into the largest positive line with the same tax code, so the provider
-// taxes the net, as the create path asked it to. groups[k] lists the
+// taxes the net. groups[k] lists the
 // original line indexes behind request line k, absorber first; a group of
 // one is a line passed through unchanged. Every tax calculation goes through
 // it (applyTax).
@@ -23,12 +23,13 @@ import (
 //   - the manual provider clamps a negative base to zero, which changes the
 //     split between lines without an error.
 //
-// A proration invoice is created by taxing one net line and splitting it
-// into the credit and charge pair afterwards (ADR-048 Phase C). A tax retry
-// (the operator's retry-tax, the tax_retry reconciler, the retry after a
-// customer's billing profile is saved) rebuilds the request from the stored
-// lines, which on a split proration invoice include the negative credit
-// line.
+// Releases before v0.11.0 created a proration invoice by taxing one net line
+// and splitting it into a credit and charge pair afterwards (ADR-048 Phase
+// C). No code creates one now (#1943), but such an invoice stored as a draft
+// with tax pending still holds the negative credit line, and a tax retry (the
+// operator's retry-tax, the tax_retry reconciler, the retry after a
+// customer's billing profile is saved) rebuilds the request from those stored
+// lines.
 //
 // It also leaves out each commit line (a line that buys prepaid credit,
 // IsCommitLine): buying credit is an advance payment, and the usage the
@@ -149,8 +150,9 @@ func commitLineTaxReason(providerName string) string {
 }
 
 // checkLineAmountsFit returns ErrAmountOverflow when the absolute values of
-// the line amounts sum past int64. Each line fits on its own (rating, in
-// rate.go, refuses one that does not), but two lines can sum past int64.
+// the line amounts sum past int64. Each line fits on its own (its writer
+// refuses one that does not: rating for usage lines, invoice.Service for an
+// operator's line), but two lines can sum past int64.
 // When the absolute values fit, every sum of these lines fits, whatever their
 // signs.
 func checkLineAmountsFit(lineItems []domain.InvoiceLineItem) error {
@@ -182,10 +184,10 @@ func addCentsSigned(a, b int64) (int64, bool) {
 // Commit lines exist only on manual invoices, and an operator's lines always
 // hold what was entered (a tax write keeps their amounts; see
 // keepEnteredAmounts), so their sum is what to tax from. The header can be
-// wrong: a tax-inclusive draft taxed while commit lines were still taxed
-// stored a header with that line's tax taken out (its net). Taxed from that
-// header, the draft, finalized later, would invoice the net while granting
-// the full credit.
+// wrong. Commit lines were once taxed, and a tax-inclusive draft taxed then
+// stored a header with the commit line's tax taken out. Taxed from that
+// header, the draft, finalized later, would invoice the line's price less tax
+// while granting the full credit.
 func commitInvoiceSubtotal(lineItems []domain.InvoiceLineItem, subtotal int64) (int64, error) {
 	var sum int64
 	hasCommit := false
@@ -216,9 +218,9 @@ func commitInvoiceSubtotal(lineItems []domain.InvoiceLineItem, subtotal int64) (
 //     total is not used: an earlier version rounded a line's net apart from
 //     its tax, so the total it stored can be a cent off the price.
 //   - An invoice priced with tax included, made by billing for a
-//     subscription: the price is the line total. A taxed line stores its net
-//     in the amount (the calculation took the tax out of it) and its price
-//     in the total. An untaxed line stores its price in both.
+//     subscription: the price is the line total. A taxed line stores the
+//     price less its tax in the amount, and the price in the total. An
+//     untaxed line stores its price in both.
 //
 // With tax included, the stored header subtotal is the net after any
 // successful calculation. So the subtotal returned is the sum of the line
@@ -270,10 +272,10 @@ func keepEnteredAmounts(inv domain.Invoice, computed, stored []domain.InvoiceLin
 // of one line passes through. For a group with absorbed negative lines, the
 // group's tax (and, with tax included, its net) is split across the members
 // in proportion to their amounts, and the absorber (the group's first line)
-// takes the remainder. A plan change's invoice is split the same way when it
-// is created (creditTax = RoundHalfToEven(T×credit, net); chargeTax = T −
-// creditTax), so a retried invoice reproduces the create-time per-line split
-// to the cent.
+// takes the remainder. This is the split releases before v0.11.0 stored on a
+// proration invoice when they created it (creditTax = RoundHalfToEven(T ×
+// credit / net), chargeTax = T − creditTax, where T is the tax on the net),
+// so a tax retry of such a stored draft keeps its per-line split to the cent.
 //
 // Each member's share is worked in 128 bits, and a member's or the
 // absorber's share that does not fit int64 returns ErrAmountOverflow. A
