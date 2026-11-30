@@ -29,14 +29,17 @@ func (g ledgerGranter) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 	_, err := g.svc.GrantForCreditNoteTx(ctx, tx, tenantID, cnID, g.in(i))
 	return err
 }
-func (g ledgerGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	panic("commit relief is not exercised by these tests")
+func (g ledgerGranter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+	grant, spendable, found, err := g.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
+	return creditnote.TopupGrant(grant), spendable, found, err
 }
-func (g ledgerGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	panic("commit relief is not exercised by these tests")
+func (g ledgerGranter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+	grant, spendable, found, err := g.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
+	return creditnote.TopupGrant(grant), spendable, found, err
 }
-func (g ledgerGranter) RetireForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	panic("commit relief is not exercised by these tests")
+func (g ledgerGranter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
+	res, err := g.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
+	return res.RemainingAfterCents, err
 }
 
 // overCreditRig is one finalized, unpaid 100.00 invoice with the real

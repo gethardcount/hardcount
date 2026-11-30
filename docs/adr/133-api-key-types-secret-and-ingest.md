@@ -125,12 +125,31 @@ asked to cut it.
 - Roles for dashboard users are still recorded and not enforced (ADR-081).
   This ADR does not change that.
 
+## Amendment 2026-11-30: the ingest key also reads the live balance
+
+**What:** the gateway's key reports usage, which adds to a bill, and reads a
+customer's remaining credit, `GET /v1/credits/balance/{customer_id}/live`. It
+cannot send a correction (a negative quantity), which lowers one. The live
+route needs `usage:ingest`, which a secret key and a dashboard session hold
+too, so they read it as before. An ingest key still reads no customer, no
+settled balance, no grant and no ledger.
+
+**Why:** the first offer's gateway needs both: it reports usage, and it stops
+serving a customer whose credit is used up
+([Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)).
+The alternative was a secret key in a proxy config, the copy this ADR exists
+to remove.
+
+**What a leaked ingest key shows now:** the live balance of a customer in
+its mode whose Hardcount ID (`hc_cus_…`) the holder already has. The key
+cannot list customers or find one by its external ID.
+
 ## References
 
 - ADR-011 (dashboard sessions are separate from API keys), ADR-033 (the
   LiteLLM adapter), ADR-081 (no RBAC for members).
 - Migration 00221 (`internal/platform/migrate/sql/00221_api_key_type_ingest.sql`).
 - `internal/auth/permission.go`, `internal/api/router.go`,
-  `internal/api/ingest_key_routes_test.go`.
+  `internal/api/ingest_key_test.go`.
 - [docs/api-keys.md](../api-keys.md#key-types),
   [LiteLLM integration](../integrations/litellm.md).

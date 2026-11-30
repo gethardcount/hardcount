@@ -32,8 +32,8 @@ follows.
 - **API key types (secret, usage only)**: The two kinds of key you send as
   `Authorization: Bearer <key>`. A secret key (`hc_secret_`) has full
   access to one account and stays on your server. A usage-only key
-  (`hc_ingest_`, `ingest` in the API) can only send usage events, for
-  LiteLLM or another gateway. [More](api-keys.md)
+  (`hc_ingest_`, `ingest` in the API) can only send usage events and read
+  a customer's live credit balance, for LiteLLM or another gateway. [More](api-keys.md)
 - **API key prefixes (type prefix, lookup prefix)**: A key's type prefix,
   such as `hc_secret_live_`, says its type and mode. Its lookup prefix, the
   type prefix and the first 12 hex characters of its secret, is what the key

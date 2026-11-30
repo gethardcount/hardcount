@@ -232,8 +232,9 @@ func serve() {
 		// to 1,000 events over a slow link is not cut off. WriteTimeout must be
 		// longer than the 30s request Timeout middleware, so the server writes
 		// its JSON 504 before the socket closes. Equal values race and reset
-		// the connection. A refund (POST /v1/invoices/{id}/refund, or
-		// POST /v1/credit-notes with auto_issue) runs past the request timeout
+		// the connection. A refund (POST /v1/invoices/{id}/refund,
+		// POST /v1/credit-notes with auto_issue, or a top-up's refund of
+		// unused credit through POST /v1/credit-notes) runs past the request timeout
 		// on its own 5-minute budget, up to about 90s with a slow Stripe; its
 		// answer can miss this limit, and a caller that sent an
 		// Idempotency-Key gets it back by sending the key again.
