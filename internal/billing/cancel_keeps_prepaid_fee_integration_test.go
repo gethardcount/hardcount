@@ -192,7 +192,7 @@ func newPrepaidCancelRig(t *testing.T, db *postgres.DB, name string, o prepaidRi
 	periodStart, periodEnd := prepaidPeriodStart, prepaidPeriodEnd
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-prepaid", DisplayName: "Prepaid", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,

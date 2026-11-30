@@ -172,7 +172,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	subscribe := func(code, customerID string) string {
 		return id(call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"items": []map[string]any{{"plan_id": flowStr(planA, "id")}}, "billing_time": "anniversary",
+			"plan_id": flowStr(planA, "id"), "billing_time": "anniversary",
 		}).want(t, 201, "subscription "+code))
 	}
 	cusA, cusB := customer("paging-a"), customer("paging-b")

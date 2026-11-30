@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { useForm, useFieldArray, useWatch } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 
 import { listAll, type Customer, type Plan } from '@/lib/api'
 import { createSubscription, getCustomer, listCustomerPaymentMethods } from '@/lib/gen/queries.gen'
@@ -17,7 +17,6 @@ import { toast } from 'sonner'
 import { CustomerCombobox } from '@/components/CustomerCombobox'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Dialog,
   DialogContent,
@@ -40,16 +39,11 @@ import {
 class AlreadyOnPlan extends Error {}
 
 // One create-subscription form for every entry point, with the parent ID
-// pre-filled. It asks for the customer, the plans and the billing cycle;
+// pre-filled. It asks for the customer, the plan and the billing cycle;
 // the name and code are made at submit (lib/subscriptionCode).
 const schema = z.object({
   customer_id: z.string().min(1, 'Customer is required'),
-  items: z.array(z.object({
-    plan_id: z.string().min(1, 'Plan is required'),
-  })).min(1, 'At least one item is required').refine(
-    (items) => new Set(items.map(i => i.plan_id)).size === items.length,
-    { message: 'Each plan can only appear once per subscription' },
-  ),
+  plan_id: z.string().min(1, 'Plan is required'),
   billing_time: z.enum(['calendar', 'anniversary']),
 })
 
@@ -58,7 +52,7 @@ type FormData = z.infer<typeof schema>
 function emptyDefaults(customerId: string): FormData {
   return {
     customer_id: customerId,
-    items: [{ plan_id: '' }],
+    plan_id: '',
     billing_time: 'calendar',
   }
 }
@@ -85,7 +79,6 @@ export function CreateSubscriptionDialog({
     resolver: zodResolver(schema),
     defaultValues: emptyDefaults(lockedCustomer?.id ?? ''),
   })
-  const itemsArray = useFieldArray({ control: form.control, name: 'items' })
 
   // Reset on close so the next open starts clean. Also re-sync the
   // locked customer in case the parent mounts before its customer
@@ -107,15 +100,15 @@ export function CreateSubscriptionDialog({
     onOpenChange(next)
   }
 
-  // The subscription takes the first plan's name. Its code comes from the
-  // customer's external ID and that plan's code: every subscription whose
+  // The subscription takes the plan's name. Its code comes from the
+  // customer's external ID and the plan's code: every subscription whose
   // code contains it is read first, all pages, and a customer already on the
   // plan is not put on it again.
   const mutation = useMutation({
     mutationFn: async (data: FormData) => {
       let attempt = press.attempt
       if (!attempt) {
-        const plan = plans.find(p => p.id === data.items[0].plan_id)
+        const plan = plans.find(p => p.id === data.plan_id)
         if (!plan) throw new Error('Choose a plan from the list.')
         const customer = lockedCustomer ?? await getCustomer(data.customer_id)
         const names = newSubscriptionNames(customer, plan)
@@ -130,7 +123,7 @@ export function CreateSubscriptionDialog({
             code: choice.code,
             display_name: names.display_name,
             customer_id: data.customer_id,
-            items: data.items.map(it => ({ plan_id: it.plan_id })),
+            plan_id: data.plan_id,
             billing_time: data.billing_time,
           },
         }
@@ -162,15 +155,15 @@ export function CreateSubscriptionDialog({
         form.setError('root', { type: 'server', message: err instanceof AlreadyOnPlan ? err.message : onPlan })
         return
       }
-      applyApiError(form, err, ['customer_id', 'items', 'billing_time'])
+      applyApiError(form, err, ['customer_id', 'plan_id', 'billing_time'])
     },
   })
 
   const held = attemptHeld(press, mutation.isPending)
 
-  // The billing cycle's words follow the first plan's interval.
-  const firstPlanId = useWatch({ control: form.control, name: 'items.0.plan_id' })
-  const cycle = billingCycleChoice(plans.find(p => p.id === firstPlanId)?.billing_interval)
+  // The billing cycle's words follow the plan's interval.
+  const planId = useWatch({ control: form.control, name: 'plan_id' })
+  const cycle = billingCycleChoice(plans.find(p => p.id === planId)?.billing_interval)
 
   const onSubmit = form.handleSubmit((data) => mutation.mutate(data))
 
@@ -214,89 +207,28 @@ export function CreateSubscriptionDialog({
                 />
               )}
 
-              {/* Items — dynamic array. Backend rejects duplicate plan_ids
-                  so we mirror that in zod. */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <FormLabel>Plans</FormLabel>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => itemsArray.append({ plan_id: '' })}
-                  >
-                    <Plus size={14} className="mr-1.5" />
-                    Add item
-                  </Button>
-                </div>
-                <div className="space-y-2">
-                  {itemsArray.fields.map((field, idx) => (
-                    <div key={field.id} className="flex items-start gap-2">
-                      <FormField
-                        control={form.control}
-                        name={`items.${idx}.plan_id`}
-                        render={({ field }) => (
-                          <FormItem className="flex-1">
-                            <FormControl>
-                              <select
-                                aria-label="Plan"
-                                value={field.value}
-                                onChange={field.onChange}
-                                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                              >
-                                <option value="">Select plan...</option>
-                                {plans.map(p => (
-                                  <option key={p.id} value={p.id}>{p.name}</option>
-                                ))}
-                              </select>
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      {itemsArray.fields.length <= 1 ? (
-                        <Tooltip>
-                          <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-9 px-2 text-muted-foreground hover:text-destructive"
-                              disabled
-                            >
-                              <Trash2 size={14} />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>A subscription requires at least one item.</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-9 px-2 text-muted-foreground hover:text-destructive"
-                                onClick={() => itemsArray.remove(idx)}
-                              />
-                            }
-                          >
-                            <Trash2 size={14} />
-                          </TooltipTrigger>
-                          <TooltipContent>Remove</TooltipContent>
-                        </Tooltip>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                {form.formState.errors.items?.root && (
-                  <p className="text-xs text-destructive">{form.formState.errors.items.root.message}</p>
+              <FormField
+                control={form.control}
+                name="plan_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Plan</FormLabel>
+                    <FormControl>
+                      <select
+                        value={field.value}
+                        onChange={field.onChange}
+                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <option value="">Select plan...</option>
+                        {plans.map(p => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
                 )}
-                {form.formState.errors.items?.message && (
-                  <p className="text-xs text-destructive">{form.formState.errors.items.message}</p>
-                )}
-              </div>
+              />
 
               {/* Billing config */}
               <Separator />

@@ -90,7 +90,7 @@ func (r *instantRig) subscribe(name string) string {
 	}, http.StatusCreated)
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "sub-" + name, "display_name": name, "customer_id": cust["id"],
-		"items": []map[string]any{{"plan_id": r.planID}},
+		"plan_id": r.planID,
 	}, http.StatusCreated)
 	return sub["id"].(string)
 }

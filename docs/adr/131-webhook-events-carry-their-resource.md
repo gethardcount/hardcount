@@ -1,7 +1,7 @@
 # ADR-131: Webhook events carry the resource they are about
 
 **Date:** 2026-10-24
-**Status:** Accepted (amended 2026-11-09; amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event))
+**Status:** Accepted (amended 2026-11-09; amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event); amended 2026-11-30 (later): a subscription carries its plan, see the [amendment](#amendment-2026-11-30-a-subscription-carries-its-plan))
 
 ## Summary
 
@@ -159,3 +159,13 @@ Billing thresholds are removed (migration 00259), and with them the
 crossing's figures" no longer exists: no event carries `invoice_id`,
 `running_subtotal`, `crossed_amount` or `crossed_item_id` beside the
 subscription. Every other decision here holds.
+
+## Amendment 2026-11-30: a subscription carries its plan
+
+A subscription holds one plan (migration 00260), so the subscription in
+every `subscription.*` event carries `plan_id`, `pending_plan_id` and
+`pending_plan_effective_at`, and no `items`. The extras `item_id` of
+`subscription.pending_change.scheduled`, `.applied` and `.canceled` are
+gone; `applied` keeps `old_plan_id` and `applied_at`, and a subscription
+sends one `applied` event when its change takes effect. Events queued before
+the upgrade keep the payload they were built with.

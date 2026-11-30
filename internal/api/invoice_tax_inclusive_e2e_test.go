@@ -43,15 +43,10 @@ func (r *lagRig) createSub(at time.Time) {
 	r.t.Helper()
 	body := map[string]any{
 		"code": "tax-flag-sub", "display_name": "Tax Flag Sub", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": r.planA}},
+		"plan_id": r.planA,
 	}
 	sub := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)
 	r.subID = sub["id"].(string)
-	for _, it := range r.sub().Items {
-		if it.PlanID == r.planA {
-			r.itemA = it.ID
-		}
-	}
 }
 
 // onlyInvoice is the subscription's one invoice with the billing reason.

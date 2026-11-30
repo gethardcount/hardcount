@@ -115,7 +115,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 			Code:                      fmt.Sprintf("sub-failover-%03d", i),
 			DisplayName:               fmt.Sprintf("Failover %03d", i),
 			CustomerID:                cust.ID,
-			Items:                     []domain.SubscriptionItem{{PlanID: plan.ID}},
+			PlanID:                    plan.ID,
 			Status:                    domain.SubscriptionActive,
 			BillingTime:               domain.BillingTimeCalendar,
 			StartedAt:                 &periodStart,
@@ -365,10 +365,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 // seedFailingHeadSubscription adds one subscription that can never bill (its
-// only item is deleted in the database, so the close refuses with "no items
-// to bill") and is
-// due a month before the others, which puts it first in the oldest-first
-// queue. Its rows are well-formed; nothing is corrupted to make it fail.
+// billing interval is deleted in the database, so the close refuses with
+// "no interval rows") and is due a month before the others, which puts it
+// first in the oldest-first queue. The rest of its rows are well-formed.
 func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnceSeed) string {
 	t.Helper()
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -381,7 +380,7 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 	sub, err := subStore.Create(ctx, seed.tenantID, domain.Subscription{
 		Code: "sub-failover-failing", DisplayName: "Failover failing",
 		CustomerID:                healthy.CustomerID,
-		Items:                     []domain.SubscriptionItem{{PlanID: healthy.Items[0].PlanID}},
+		PlanID:                    healthy.PlanID,
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		StartedAt:                 &start,
@@ -391,9 +390,19 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 		t.Fatalf("create failing sub: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, seed.tenantID, sub.ID, start, end, end, 1)
-	// The removal is stamped inside the fixture's own (future) timeline: at
-	// wall-clock now it would close the item's interval before it opened.
-	testutil.EarlierReleaseItemRemoval(t, ctx, db, seed.tenantID, sub.Items[0].ID, end)
+	// Raw SQL: no writer leaves an active subscription with no billing
+	// interval, which is why the close refuses one.
+	tx, err := db.BeginTx(ctx, postgres.TxTenant, seed.tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM billing_intervals WHERE subscription_id = $1`, sub.ID); err != nil {
+		t.Fatalf("delete the billing interval: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
 	return sub.ID
 }
 

@@ -51,18 +51,21 @@ func holdCustomer(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, 
 	return c.ID
 }
 
-// seedSub inserts a subscription of customerID in status whose next period
-// end is next, as the billing run leaves one. The hold reads only the status
-// and the due instant.
+// seedSub inserts a subscription of customerID, on a plan of its own, in
+// status whose next period end is next, as the billing run leaves one. The
+// hold reads only the status and the due instant.
 func seedSub(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, customerID, status string, next time.Time) string {
 	t.Helper()
 	id := postgres.NewID("hc_sub")
+	planID := postgres.NewID("hc_pln")
+	bypassExec(t, db, ctx, `INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ($1, $2, $1, $1, false)`,
+		planID, tenantID)
 	bypassExec(t, db, ctx, `INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			livemode)
-		VALUES ($1, $2, $1, $1, $3, $4, 'calendar', $5, $6, $6, false)`,
-		id, tenantID, customerID, status, next.AddDate(0, -1, 0), next)
+		VALUES ($1, $2, $1, $1, $3, $4, $5, 'calendar', $6, $7, $7, false)`,
+		id, tenantID, customerID, planID, status, next.AddDate(0, -1, 0), next)
 	return id
 }
 

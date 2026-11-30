@@ -111,9 +111,7 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 			"code":         "e2e-sub",
 			"display_name": "E2E Subscription",
 			"customer_id":  customerID,
-			"items": []map[string]any{
-				{"plan_id": planID},
-			},
+			"plan_id":      planID,
 		})
 		assertStatus(t, resp, 201)
 		body := readJSON(t, resp)

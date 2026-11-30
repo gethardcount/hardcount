@@ -1,7 +1,7 @@
 # ADR-101: Billing intervals — write-time item lifetimes replace read-time log interpretation
 
 Date: 2026-07-27
-Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29)
+Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; amended 2026-11-30: intervals are kept per subscription, see the [amendment](#amendment-2026-11-30-intervals-are-kept-per-subscription))
 
 ## Summary
 
@@ -229,3 +229,22 @@ lifetime on one plan. Migration `00258` drops `billing_intervals.quantity`
 with `subscription_items.quantity`. The reader merges touching segments of an
 item on the same plan, so a period an earlier release split by a quantity
 change bills as one line.
+
+## Amendment 2026-11-30: intervals are kept per subscription
+
+A subscription holds one plan, in place of items (migration 00260). So
+`billing_intervals` is the record of which plan covered which stretch of a
+subscription's time: `subscription_item_id` is dropped, and the two
+exclusion constraints, no overlap and one open row, hold per subscription.
+The writers are the create, which opens the first row; the close's apply of
+a scheduled plan change, which ends the open row at the boundary and opens
+its successor; and a cancel, which seals the open row. The reader builds one
+ordered list of stretches from the rows, and a subscription with a plan and
+no row at all fails its billing loudly.
+
+The amendment of 2026-11-29 says a period open at the upgrade is billed
+segment by segment. After 00260 that holds for a period in which an earlier
+release moved an item to another plan: its rows stay, one after the other.
+An item that release added became a subscription of its own, which bills its
+part. A row of an item it removed that overlapped the rows the subscription
+kept was deleted, and nothing bills that part of the period.

@@ -116,7 +116,7 @@ SUB=$(req POST "/v1/subscriptions" "{
   \"code\": \"acme-tokens-$RUN\",
   \"display_name\": \"ACME — usage\",
   \"customer_id\": \"$CUST_ID\",
-  \"items\": [{\"plan_id\": \"$PLAN_ID\"}],
+  \"plan_id\": \"$PLAN_ID\",
   \"billing_time\": \"anniversary\"
 }")
 SUB_ID=$(echo "$SUB" | jq -r '.id')

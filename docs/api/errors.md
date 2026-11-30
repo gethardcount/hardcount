@@ -106,7 +106,7 @@ decide.
 
 These routes answer `concurrent_change`:
 
-- Subscriptions: create, cancel, and schedule a plan change on an item.
+- Subscriptions: create, cancel, and schedule a plan change.
 - Customers: update, and write the billing profile.
 - Invoices: create, record payment, and collect when it settles the invoice
   without a card charge.
@@ -158,7 +158,6 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `item_changed` | The subscription's items changed while the request ran | Read it again, then retry |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**

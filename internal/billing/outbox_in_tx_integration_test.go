@@ -138,10 +138,10 @@ func (f *meteredFixture) checkSubscriptionData(t *testing.T, eventType string, d
 }
 
 // TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueued:
-// an item has a plan change scheduled for the period end. The billing run
-// applies it at the close, and the run's context ends right after the change
-// commits. subscription.pending_change.applied is saved, once, naming the
-// plan the item left.
+// a subscription has a plan change scheduled for the period end. The billing
+// run applies it at the close, and the run's context ends right after the
+// change commits. subscription.pending_change.applied is saved, once, naming
+// the plan the subscription left and no item.
 func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueued(t *testing.T) {
 	f := newMeteredFixture(t, "Outbox Pending Applied Ends")
 	f.wireEvents()
@@ -154,7 +154,7 @@ func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueu
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if _, err := f.subSvc.SchedulePlanChange(base, f.tenantID, f.subID, f.itemID, subscription.PlanChangeInput{NewPlanID: next.ID}); err != nil {
+	if _, err := f.subSvc.SchedulePlanChange(base, f.tenantID, f.subID, subscription.PlanChangeInput{PlanID: next.ID}); err != nil {
 		t.Fatalf("schedule the plan change: %v", err)
 	}
 
@@ -167,8 +167,8 @@ func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueu
 	if err != nil {
 		t.Fatalf("get subscription: %v", err)
 	}
-	if len(sub.Items) != 1 || sub.Items[0].PlanID != next.ID {
-		t.Fatalf("items %+v, want the item on %s: the change applied at the close", sub.Items, next.ID)
+	if sub.PlanID != next.ID {
+		t.Fatalf("plan %s, want %s: the change applied at the close", sub.PlanID, next.ID)
 	}
 	got := queuedEvents(t, f.db, f.tenantID, domain.EventSubscriptionPendingChangeApplied)
 	if len(got) != 1 {
@@ -177,8 +177,9 @@ func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueu
 	f.checkSubscriptionData(t, domain.EventSubscriptionPendingChangeApplied, got[0])
 	appliedAt, _ := got[0]["applied_at"].(string)
 	at, err := time.Parse(time.RFC3339Nano, appliedAt)
-	if got[0]["item_id"] != f.itemID || got[0]["old_plan_id"] != f.planID || err != nil || !at.Equal(f.cycleEnd) {
-		t.Errorf("pending_change.applied extras = item_id %v old_plan_id %v applied_at %v, want %s %s %s",
-			got[0]["item_id"], got[0]["old_plan_id"], got[0]["applied_at"], f.itemID, f.planID, f.cycleEnd)
+	_, hasItem := got[0]["item_id"]
+	if hasItem || got[0]["old_plan_id"] != f.planID || err != nil || !at.Equal(f.cycleEnd) {
+		t.Errorf("pending_change.applied extras = item_id %v old_plan_id %v applied_at %v, want none %s %s",
+			got[0]["item_id"], got[0]["old_plan_id"], got[0]["applied_at"], f.planID, f.cycleEnd)
 	}
 }

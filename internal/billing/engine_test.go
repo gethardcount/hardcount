@@ -138,7 +138,7 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
@@ -179,7 +179,8 @@ func wireBaseTax(e *Engine) *Engine {
 	// billing_intervals is the only segment source (ADR-101 Phase 4):
 	// when the fixture's SubscriptionReader doubles as the snapshotter
 	// (mockSubs does), wire it — mockSubs synthesizes a full-lifetime
-	// open interval per item unless the test seeds explicit rows.
+	// open interval on the subscription's plan unless the test seeds
+	// explicit rows.
 	if e.intervalSnap == nil {
 		if snap, ok := e.subs.(IntervalSnapshotter); ok {
 			e.SetIntervalReader(snap)
@@ -246,14 +247,13 @@ func (m *mockSettings) Get(_ context.Context, _ string) (domain.TenantSettings, 
 type mockSubs struct {
 	subs         map[string]domain.Subscription
 	cycleUpdated map[string]bool
-	// intervals feeds ListItemIntervals — the ADR-101 Phase-4 segment
+	// intervals feeds ListPlanIntervals — the ADR-101 Phase-4 segment
 	// source. Segment-aware tests seed the policy-applied lifetimes the
 	// interval WRITERS would have recorded (day-grade already decided:
-	// a creation-day add opens at periodStart, a mid-period change
-	// seals and reopens at its instant). Tests whose sub has items but
-	// no seeded intervals get the writer-bug refusal — seed
-	// defaultIntervals() or explicit rows.
-	intervals    []domain.ItemInterval
+	// a create opens at periodStart, a mid-period change seals and
+	// reopens at its instant). Tests that seed none read the default
+	// row on the subscription's plan (ListPlanIntervals).
+	intervals    []domain.PlanInterval
 	intervalsErr error
 	// coverageEnds / coverageEndsErr feed ListCustomerMeterCoverageEnds:
 	// other subscriptions' meter coverage ends (the usage floors).
@@ -279,7 +279,7 @@ type mockSubs struct {
 	// handle when the test wires the real audit logger. The mock stores
 	// ignore the handle.
 	db *postgres.DB
-	// applyCalls records each ApplyDuePendingItemPlansAtomic call's gate and
+	// applyCalls records each ApplyDuePlanChange call's gate and
 	// appliedAt.
 	applyCalls []struct{ gate, appliedAt time.Time }
 }
@@ -421,59 +421,40 @@ func (m *mockSubs) FireScheduledCancellationTx(_ context.Context, _ *sql.Tx, _, 
 	return s, nil
 }
 
-// ApplyDuePendingItemPlansAtomic mirrors the postgres store: for every item on
-// the subscription whose pending change is due (effective_at <= now), swap
-// plan_id ← pending_plan_id and clear the pending fields in one pass. Returns
-// every item as the swap left it and the changes it applied, so the engine
-// bills the items and audits the swaps. It records the call; the store's
-// events are tested on Postgres.
-func (m *mockSubs) ApplyDuePendingItemPlansAtomic(_ context.Context, _, id string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error) {
-	m.applyCalls = append(m.applyCalls, struct{ gate, appliedAt time.Time }{now, appliedAt})
+// ApplyDuePlanChange mirrors the postgres store: when the subscription's
+// pending change is due (effective_at <= gate), plan_id ← pending_plan_id
+// and the pending fields clear. It returns the subscription as the apply left
+// it and the plan it left, so the engine bills the new plan and audits the
+// change. It records the call; the store's events are tested on Postgres.
+func (m *mockSubs) ApplyDuePlanChange(_ context.Context, _, id string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error) {
+	m.applyCalls = append(m.applyCalls, struct{ gate, appliedAt time.Time }{gate, appliedAt})
 	s, ok := m.subs[id]
 	if !ok {
-		return subscription.AppliedPlanChanges{}, errs.ErrNotFound
+		return subscription.AppliedPlanChange{}, errs.ErrNotFound
 	}
-	var swapped []subscription.AppliedPlanChange
-	for i := range s.Items {
-		it := s.Items[i]
-		if it.PendingPlanID == "" || it.PendingPlanEffectiveAt == nil || it.PendingPlanEffectiveAt.After(now) {
-			continue
-		}
-		oldPlan := it.PlanID
-		it.PlanID = it.PendingPlanID
-		it.PlanChangedAt = &now
-		it.PendingPlanID = ""
-		it.PendingPlanEffectiveAt = nil
-		s.Items[i] = it
-		swapped = append(swapped, subscription.AppliedPlanChange{ItemID: it.ID, OldPlanID: oldPlan, NewPlanID: it.PlanID})
-		// Mirror the ADR-101 interval writer: seal the old plan's
-		// lifetime at the swap instant and reopen under the new plan,
-		// so the closing window bills the OUTGOING plan. Materialize
-		// the default full-lifetime rows first when this fixture was
-		// relying on synthesis.
-		if m.intervals == nil {
-			for _, di := range s.Items {
-				pid := di.PlanID
-				if di.ID == it.ID {
-					pid = oldPlan // pre-swap state for the swapped item
-				}
-				m.intervals = append(m.intervals, domain.ItemInterval{
-					SubscriptionItemID: di.ID, PlanID: pid,
-				})
-			}
-		}
-		sealAt := now
-		for j := range m.intervals {
-			if m.intervals[j].SubscriptionItemID == it.ID && m.intervals[j].EndsAt == nil {
-				m.intervals[j].EndsAt = &sealAt
-			}
-		}
-		m.intervals = append(m.intervals, domain.ItemInterval{
-			SubscriptionItemID: it.ID, PlanID: it.PlanID, StartsAt: sealAt,
-		})
+	if s.PendingPlanID == "" || s.PendingPlanEffectiveAt == nil || s.PendingPlanEffectiveAt.After(gate) {
+		return subscription.AppliedPlanChange{Subscription: s}, nil
 	}
+	oldPlan := s.PlanID
+	s.PlanID = s.PendingPlanID
+	s.PendingPlanID = ""
+	s.PendingPlanEffectiveAt = nil
+	// Mirror the ADR-101 interval writer: seal the old plan's interval at
+	// the gate and open one on the new plan, so the closing window bills the
+	// OUTGOING plan. A fixture that seeded no rows reads the default
+	// lifetime row on the old plan first.
+	if m.intervals == nil {
+		m.intervals = []domain.PlanInterval{{PlanID: oldPlan}}
+	}
+	sealAt := gate
+	for j := range m.intervals {
+		if m.intervals[j].EndsAt == nil {
+			m.intervals[j].EndsAt = &sealAt
+		}
+	}
+	m.intervals = append(m.intervals, domain.PlanInterval{PlanID: s.PlanID, StartsAt: sealAt})
 	m.subs[id] = s
-	return subscription.AppliedPlanChanges{Items: slices.Clone(s.Items), Swapped: swapped}, nil
+	return subscription.AppliedPlanChange{Subscription: s, OldPlanID: oldPlan}, nil
 }
 
 // ListCustomerMeterCoverageEnds: the unit fixtures bill one subscription, so no
@@ -482,29 +463,25 @@ func (m *mockSubs) ListCustomerMeterCoverageEnds(_ context.Context, _, _, _ stri
 	return m.coverageEnds, m.coverageEndsErr
 }
 
-func (m *mockSubs) ListItemIntervals(_ context.Context, _, subscriptionID string) ([]domain.ItemInterval, error) {
+func (m *mockSubs) ListPlanIntervals(_ context.Context, _, subscriptionID string) ([]domain.PlanInterval, error) {
 	// Single-sub fixtures: seeded rows all belong to the queried sub
-	// (ItemInterval carries no subscription id — the store scopes it).
+	// (PlanInterval carries no subscription id — the store scopes it).
 	if m.intervalsErr != nil {
 		return nil, m.intervalsErr
 	}
 	if m.intervals != nil {
 		return m.intervals, nil
 	}
-	// Default: one open interval per live item, from the beginning of
-	// time — clips to any window as a full-window segment, exactly the
-	// real writers' state for an item that existed before the window
-	// with no mutations. No policy is reimplemented here; tests that
-	// exercise mid-window mutations seed explicit interval rows.
-	var out []domain.ItemInterval
-	if sub, ok := m.subs[subscriptionID]; ok {
-		for _, it := range sub.Items {
-			out = append(out, domain.ItemInterval{
-				SubscriptionItemID: it.ID, PlanID: it.PlanID,
-			})
-		}
+	// Default: one open interval on the subscription's plan, from the
+	// beginning of time — clips to any window as a full-window stretch,
+	// exactly the real writers' state for a subscription that existed
+	// before the window with no plan change. No policy is reimplemented
+	// here; tests that exercise a plan change seed explicit rows.
+	sub, ok := m.subs[subscriptionID]
+	if !ok || sub.PlanID == "" {
+		return nil, nil
 	}
-	return out, nil
+	return []domain.PlanInterval{{PlanID: sub.PlanID}}, nil
 }
 
 type mockUsage struct {
@@ -1064,7 +1041,7 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:  []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID: "pln_1",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &nextBilling,
@@ -1165,7 +1142,7 @@ func TestBillOnCreateTx_PricesNewPlanOverNewPeriod(t *testing.T) {
 		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now,
 		CurrentBillingPeriodEnd:   &newPE,
-		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv"}},
+		PlanID:                    "p_m_adv",
 	}
 
 	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, prospective)
@@ -1212,7 +1189,7 @@ func TestBillOnCreateTx_IssuedAtStartedAt(t *testing.T) {
 			StartedAt:                 &startedAt,
 			CurrentBillingPeriodStart: &startedAt,
 			CurrentBillingPeriodEnd:   &periodEnd,
-			Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv"}},
+			PlanID:                    "p_m_adv",
 		}
 	}
 
@@ -1399,7 +1376,7 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -1467,14 +1444,9 @@ func TestRunCycle_PlanIntervalChange_CalendarSnaps(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{
-					{
-						ID:                     "si_1",
-						PlanID:                 "pln_yearly",
-						PendingPlanID:          "pln_monthly",
-						PendingPlanEffectiveAt: &effective,
-					},
-				},
+				PlanID:                    "pln_yearly",
+				PendingPlanID:             "pln_monthly",
+				PendingPlanEffectiveAt:    &effective,
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -1509,9 +1481,9 @@ func TestRunCycle_PlanIntervalChange_CalendarSnaps(t *testing.T) {
 	if !updated.CurrentBillingPeriodEnd.Equal(wantEnd) {
 		t.Errorf("new period end: got %v, want %v (calendar-snap after yearly→monthly swap)", updated.CurrentBillingPeriodEnd, wantEnd)
 	}
-	// Item plan_id must have flipped to the new monthly plan.
-	if updated.Items[0].PlanID != "pln_monthly" {
-		t.Errorf("pending plan not applied: item plan_id = %v, want pln_monthly", updated.Items[0].PlanID)
+	// plan_id must have flipped to the new monthly plan.
+	if updated.PlanID != "pln_monthly" {
+		t.Errorf("pending plan not applied: plan_id = %v, want pln_monthly", updated.PlanID)
 	}
 }
 
@@ -1533,14 +1505,9 @@ func TestRunCycle_PlanIntervalChange_InAdvance_StubProrated(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{
-					{
-						ID:                     "si_1",
-						PlanID:                 "pln_yearly",
-						PendingPlanID:          "pln_monthly",
-						PendingPlanEffectiveAt: &effective,
-					},
-				},
+				PlanID:                    "pln_yearly",
+				PendingPlanID:             "pln_monthly",
+				PendingPlanEffectiveAt:    &effective,
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -1588,7 +1555,7 @@ func TestRunCycle_AnniversaryMonthly_PreservesDayOfMonth(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeAnniversary,
 				CurrentBillingPeriodStart: &periodStart,
@@ -1671,7 +1638,7 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 			if item.AmountCents != 4900 {
 				t.Errorf("base fee: got %d, want 4900", item.AmountCents)
 			}
-			// One fee per item: quantity 1, the unit amount is the amount.
+			// One fee per period: quantity 1, the unit amount is the amount.
 			if item.Description != "Pro Plan - base fee" || item.Quantity != 1 || item.UnitAmountCents != 4900 {
 				t.Errorf("base fee line = %q, quantity %d, unit %d; want \"Pro Plan - base fee\", 1, 4900", item.Description, item.Quantity, item.UnitAmountCents)
 			}
@@ -1808,7 +1775,7 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:  []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID: "pln_1",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
@@ -1883,12 +1850,10 @@ func TestRunCycle_AppliesScheduledPlanChangeAtBoundary(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					PlanID:                 "pln_old",
-					PendingPlanID:          "pln_new",
-					PendingPlanEffectiveAt: &effectiveAt,
-				}},
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                 "pln_old",
+				PendingPlanID:          "pln_new",
+				PendingPlanEffectiveAt: &effectiveAt,
+				Status:                 domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1917,7 +1882,7 @@ func TestRunCycle_AppliesScheduledPlanChangeAtBoundary(t *testing.T) {
 
 	// The just-elapsed period was consumed under pln_old ($10/mo),
 	// so the closing invoice bills at the OUTGOING plan's rate even
-	// though the item now points to pln_new ($30/mo) post-swap.
+	// though the subscription now points to pln_new ($30/mo) post-swap.
 	// Industry-standard (Stripe / Lago / Orb): closing cycle bills
 	// under the outgoing plan; new plan takes effect next cycle.
 	inv := invoices.invoices[0]
@@ -1925,23 +1890,17 @@ func TestRunCycle_AppliesScheduledPlanChangeAtBoundary(t *testing.T) {
 		t.Errorf("billed on wrong plan: subtotal %d cents, want 1000 (outgoing plan, just-elapsed period)", inv.SubtotalCents)
 	}
 
-	// Item row must reflect the swap. The DB swap fires regardless
-	// of billing — pricing the closing period uses the outgoing-plan
-	// snapshot, but the durable item.plan_id is pln_new going forward.
+	// The subscription row must reflect the change. The apply fires
+	// regardless of billing — pricing the closing period uses the
+	// outgoing plan's stretch, but the durable plan_id is pln_new going
+	// forward.
 	got := subs.subs["sub_1"]
-	if len(got.Items) != 1 {
-		t.Fatalf("expected 1 item, got %d", len(got.Items))
+	if got.PlanID != "pln_new" {
+		t.Errorf("plan_id: got %q, want pln_new", got.PlanID)
 	}
-	it := got.Items[0]
-	if it.PlanID != "pln_new" {
-		t.Errorf("item plan_id: got %q, want pln_new", it.PlanID)
-	}
-	if it.PendingPlanID != "" || it.PendingPlanEffectiveAt != nil {
+	if got.PendingPlanID != "" || got.PendingPlanEffectiveAt != nil {
 		t.Errorf("pending fields should be cleared: got pending_id=%q effective_at=%v",
-			it.PendingPlanID, it.PendingPlanEffectiveAt)
-	}
-	if it.PlanChangedAt == nil {
-		t.Error("plan_changed_at should be set after swap")
+			got.PendingPlanID, got.PendingPlanEffectiveAt)
 	}
 }
 
@@ -1960,12 +1919,10 @@ func TestRunCycle_ScheduledPlanSwap_CrossInterval_BillsElapsedAtOutgoingPlan(t *
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					PlanID:                 "pln_monthly",
-					PendingPlanID:          "pln_yearly",
-					PendingPlanEffectiveAt: &effectiveAt,
-				}},
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                 "pln_monthly",
+				PendingPlanID:          "pln_yearly",
+				PendingPlanEffectiveAt: &effectiveAt,
+				Status:                 domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1997,11 +1954,11 @@ func TestRunCycle_ScheduledPlanSwap_CrossInterval_BillsElapsedAtOutgoingPlan(t *
 		t.Errorf("cross-interval swap: closing invoice should bill outgoing monthly plan ($29 = 2900¢), got %d¢ (pre-fix would have been ~4833 from prorated yearly)", inv.SubtotalCents)
 	}
 
-	// The durable item.plan_id is the new yearly plan going forward,
-	// so the next cycle anchors yearly.
+	// The durable plan_id is the new yearly plan going forward, so the
+	// next cycle anchors yearly.
 	got := subs.subs["sub_1"]
-	if got.Items[0].PlanID != "pln_yearly" {
-		t.Errorf("item plan_id after swap: got %q, want pln_yearly", got.Items[0].PlanID)
+	if got.PlanID != "pln_yearly" {
+		t.Errorf("plan_id after the change: got %q, want pln_yearly", got.PlanID)
 	}
 }
 
@@ -2016,12 +1973,10 @@ func TestRunCycle_SkipsPendingChangeNotYetDue(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					PlanID:                 "pln_old",
-					PendingPlanID:          "pln_new",
-					PendingPlanEffectiveAt: &futureEffective,
-				}},
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                 "pln_old",
+				PendingPlanID:          "pln_new",
+				PendingPlanEffectiveAt: &futureEffective,
+				Status:                 domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -2050,7 +2005,7 @@ func TestRunCycle_SkipsPendingChangeNotYetDue(t *testing.T) {
 		t.Errorf("should have billed on old plan: subtotal %d, want 1000", inv.SubtotalCents)
 	}
 
-	it := subs.subs["sub_1"].Items[0]
+	it := subs.subs["sub_1"]
 	if it.PendingPlanID != "pln_new" {
 		t.Errorf("pending change should be preserved: got %q", it.PendingPlanID)
 	}
@@ -2059,7 +2014,7 @@ func TestRunCycle_SkipsPendingChangeNotYetDue(t *testing.T) {
 	}
 }
 
-// TestRunCycle_AppliesPendingChangeAtTheClose: when a due pending item plan
+// TestRunCycle_AppliesPendingChangeAtTheClose: when a due pending plan
 // change rolls in at the cycle boundary, the engine applies it at the
 // period end and stamps it with the close's instant. The store queues
 // subscription.pending_change.applied with that instant in the swap's
@@ -2073,13 +2028,10 @@ func TestRunCycle_AppliesPendingChangeAtTheClose(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID:                     "si_1",
-					PlanID:                 "pln_old",
-					PendingPlanID:          "pln_new",
-					PendingPlanEffectiveAt: &effectiveAt,
-				}},
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                 "pln_old",
+				PendingPlanID:          "pln_new",
+				PendingPlanEffectiveAt: &effectiveAt,
+				Status:                 domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -2108,8 +2060,8 @@ func TestRunCycle_AppliesPendingChangeAtTheClose(t *testing.T) {
 	if len(subs.applyCalls) != 1 || !subs.applyCalls[0].gate.Equal(periodEnd) || !subs.applyCalls[0].appliedAt.Equal(periodEnd) {
 		t.Fatalf("apply calls %+v, want one with gate and appliedAt %v", subs.applyCalls, periodEnd)
 	}
-	if it := subs.subs["sub_1"].Items[0]; it.PlanID != "pln_new" || it.PendingPlanID != "" {
-		t.Errorf("item after the close: plan %q pending %q, want pln_new and none", it.PlanID, it.PendingPlanID)
+	if it := subs.subs["sub_1"]; it.PlanID != "pln_new" || it.PendingPlanID != "" {
+		t.Errorf("subscription after the close: plan %q pending %q, want pln_new and none", it.PlanID, it.PendingPlanID)
 	}
 }
 
@@ -2126,14 +2078,14 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_ok": {
 				ID: "sub_ok", TenantID: "t1", CustomerID: "cus_ok",
-				Items:  []domain.SubscriptionItem{{ID: "si_ok", PlanID: "pln_ok"}},
+				PlanID: "pln_ok",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
 			"sub_bad": {
 				ID: "sub_bad", TenantID: "t1", CustomerID: "cus_bad",
-				Items:  []domain.SubscriptionItem{{ID: "si_bad", PlanID: "pln_bad"}},
+				PlanID: "pln_bad",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
@@ -2217,9 +2169,7 @@ func TestRunCycle_NoPendingChange_AppliesNothing(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID: "si_1", PlanID: "pln_old",
-				}},
+				PlanID: "pln_old",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
@@ -2258,7 +2208,7 @@ func TestRunCycle_CancelAtPeriodEnd_FiresAtBoundary(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -2380,7 +2330,7 @@ func TestRunCycle_InAdvance_ScheduledCancelAtPeriodEnd_NoOvercharge(t *testing.T
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
+				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -2439,7 +2389,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 				// Free plan + no usage = zero billable lines.
-				Items:                     []domain.SubscriptionItem{{PlanID: "pln_free"}},
+				PlanID:                    "pln_free",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
@@ -2487,9 +2437,7 @@ func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID: "it_1", PlanID: "pln_b_arrears",
-				}},
+				PlanID:                    "pln_b_arrears",
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeAnniversary,
 				CurrentBillingPeriodStart: &periodStart,
@@ -2501,9 +2449,9 @@ func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 		// The rows an earlier release's day-15 plan change left (it also
 		// ended the period there): the in_advance plan's lifetime sealed
 		// at the change instant, the in_arrears successor open from it.
-		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_a_advance", EndsAt: &changeAt},
-			{SubscriptionItemID: "it_1", PlanID: "pln_b_arrears", StartsAt: changeAt},
+		intervals: []domain.PlanInterval{
+			{PlanID: "pln_a_advance", EndsAt: &changeAt},
+			{PlanID: "pln_b_arrears", StartsAt: changeAt},
 		},
 	}
 
@@ -2544,8 +2492,9 @@ func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
 // on an in_arrears sub, the closing invoice emits one line per segment
 // at the segment's own plan rate × duration fraction.
 //
-// Setup: 31-day cycle (March). On day 15 an earlier release moved the item
-// from plan_a ($30/mo) to plan_b ($60/mo), both monthly in_arrears. The closing
+// Setup: 31-day cycle (March). On day 15 an earlier release moved the
+// subscription from plan_a ($30/mo) to plan_b ($60/mo), both monthly
+// in_arrears. The closing
 // invoice should have two base lines: 14 days of plan_a (~$13.5) +
 // 17 days of plan_b (~$32.9) ≈ $46. Pre-fix (single-line billing):
 // $60 for the full month at the new rate. Pre-segment math: even
@@ -2560,9 +2509,7 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID: "it_1", PlanID: "pln_b",
-				}},
+				PlanID: "pln_b",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
@@ -2571,9 +2518,9 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 		cycleUpdated: make(map[string]bool),
 		// The rows an earlier release's day-15 plan change left: pln_a
 		// sealed at the change instant, pln_b open.
-		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_a", EndsAt: &changeAt},
-			{SubscriptionItemID: "it_1", PlanID: "pln_b", StartsAt: changeAt},
+		intervals: []domain.PlanInterval{
+			{PlanID: "pln_a", EndsAt: &changeAt},
+			{PlanID: "pln_b", StartsAt: changeAt},
 		},
 	}
 
@@ -2626,9 +2573,9 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 // change introduces a new meter set, each meter bills ONLY for the
 // segment it was active on the sub.
 //
-// Setup: 31-day March cycle. On day 15 an earlier release moved the item
-// from plan_a (meter X only, $5/unit) to plan_b (meter Y only, $10/unit),
-// both in_arrears. Usage:
+// Setup: 31-day March cycle. On day 15 an earlier release moved the
+// subscription from plan_a (meter X only, $5/unit) to plan_b (meter Y only,
+// $10/unit), both in_arrears. Usage:
 //   - Segment 1 [Mar 1, Mar 15): 100 units of meter X
 //   - Segment 2 [Mar 15, Apr 1): 50 units of meter Y
 //
@@ -2647,9 +2594,7 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID: "it_1", PlanID: "pln_b",
-				}},
+				PlanID: "pln_b",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
@@ -2658,9 +2603,9 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 		cycleUpdated: make(map[string]bool),
 		// The rows an earlier release's day-15 plan change left: pln_a
 		// sealed at the change instant, pln_b open.
-		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_a", EndsAt: &changeAt},
-			{SubscriptionItemID: "it_1", PlanID: "pln_b", StartsAt: changeAt},
+		intervals: []domain.PlanInterval{
+			{PlanID: "pln_a", EndsAt: &changeAt},
+			{PlanID: "pln_b", StartsAt: changeAt},
 		},
 	}
 
@@ -2751,35 +2696,36 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 	}
 }
 
-// TestRunCycle_ItemRemovedAfterPeriodEnd_BillsItsUsage: an item removed
-// after its period ended, before the close ran (a late close or a catch-up),
-// has an interval that covers the whole period. Its meter is billed from the
-// whole-period usage read, which used to cover only the current items' plans,
-// so a meter with its own rating rule billed 0 (#1192). A meter priced by
-// pricing rules reads each window itself and already billed.
-func TestRunCycle_ItemRemovedAfterPeriodEnd_BillsItsUsage(t *testing.T) {
+// TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage: an earlier
+// release moved a subscription to another plan after its period ended,
+// before the close ran (a late close or a catch-up), so the outgoing plan's
+// interval covers the whole period. Its meter is billed from the
+// whole-period usage read, which used to cover only the current plan, so a
+// meter only the outgoing plan priced billed 0 (#1192). The current plan's
+// meter has no stretch in the period and bills nothing.
+func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	removedAt := periodEnd.Add(time.Hour)
+	changedAt := periodEnd.Add(time.Hour)
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{"sub_1": {
 			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-			Items:  []domain.SubscriptionItem{{ID: "it_cur", PlanID: "pln_cur"}},
+			PlanID: "pln_cur",
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 			NextBillingAt: &periodEnd,
 		}},
 		cycleUpdated: make(map[string]bool),
-		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_cur", PlanID: "pln_cur"},
-			{SubscriptionItemID: "it_old", PlanID: "pln_old", EndsAt: &removedAt},
+		intervals: []domain.PlanInterval{
+			{PlanID: "pln_old", EndsAt: &changedAt},
+			{PlanID: "pln_cur", StartsAt: changedAt},
 		},
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD", BillingInterval: domain.BillingMonthly,
 				BaseBillTiming: domain.BillInArrears},
-			"pln_old": {ID: "pln_old", Name: "Removed", Currency: "USD", BillingInterval: domain.BillingMonthly,
+			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD", BillingInterval: domain.BillingMonthly,
 				BaseBillTiming: domain.BillInArrears},
 		},
 		meters: map[string]domain.Meter{
@@ -2798,9 +2744,9 @@ func TestRunCycle_ItemRemovedAfterPeriodEnd_BillsItsUsage(t *testing.T) {
 	if n, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); n != 1 || len(errs) != 0 {
 		t.Fatalf("RunCycle = %d, %v; want 1 invoice", n, errs)
 	}
-	// X: 100 x 5c = 500c; Y: 50 x 10c = 500c.
-	if got := invoices.invoices[0].SubtotalCents; got != 1000 {
-		t.Errorf("subtotal = %d, want 1000 (the removed item's 50 units of Y bill 500)", got)
+	// Y: 50 x 10c = 500c. X has no stretch in March.
+	if got := invoices.invoices[0].SubtotalCents; got != 500 {
+		t.Errorf("subtotal = %d, want 500 (the outgoing plan's 50 units of Y)", got)
 	}
 }
 
@@ -2815,14 +2761,14 @@ func TestRunCycle_SegmentAware_NoChanges_FullPeriodLine(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:  []domain.SubscriptionItem{{ID: "it_1", PlanID: "pln_a"}},
+				PlanID: "pln_a",
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// No itemChanges seeded.
+		// No plan change seeded.
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
@@ -2872,7 +2818,7 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 		subs := &mockSubs{subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:  []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1"}},
+				PlanID: "pln_1",
 				Status: domain.SubscriptionActive,
 				// Anniversary, not calendar: a calendar sub truncated to Mar 31
 				// re-aligns its next period to Apr 1 — also due at this clock —

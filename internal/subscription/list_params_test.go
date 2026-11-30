@@ -17,7 +17,7 @@ import (
 func TestListHandler_StatusAndBillingParams(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
-	seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	seedSub(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for query, want := range map[string]int{
@@ -51,7 +51,7 @@ func TestListHandler_StatusAndBillingParams(t *testing.T) {
 func TestListHandler_FilterParamsAnswer422WithParam(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
-	seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	seedSub(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for query, param := range map[string]string{
@@ -91,7 +91,7 @@ func TestListHandler_FilterParamsAnswer422WithParam(t *testing.T) {
 func TestListHandler_FilterMessageListsAllowedValues(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
-	seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	seedSub(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for _, tc := range []struct {

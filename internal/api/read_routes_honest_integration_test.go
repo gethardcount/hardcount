@@ -46,12 +46,11 @@ func TestReadRoutesHonest(t *testing.T) {
 		"external_id": "honest-cust", "display_name": "Honest Customer",
 		"email": "billing@honest.test",
 	}).want(t, 201, "create customer").body, "id")
-	sub := call("POST", "/v1/subscriptions", map[string]any{
+	call("POST", "/v1/subscriptions", map[string]any{
 		"code": "honest-sub", "display_name": "Honest Subscription", "customer_id": customerID,
-		"items":        []map[string]any{{"plan_id": planID}},
+		"plan_id":      planID,
 		"billing_time": "anniversary",
-	}).want(t, 201, "create subscription").body
-	subID := flowStr(sub, "id")
+	}).want(t, 201, "create subscription")
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "honest-cust", "event_name": "honest_calls",
 		"quantity": 3, "idempotency_key": "honest-1",
@@ -131,9 +130,7 @@ func TestReadRoutesHonest(t *testing.T) {
 		}
 	})
 
-	// D-14: a non-graduated price reads tiers as [], not null, and
-	// an item with no metadata leaves the field out instead of sending
-	// "e30=" (base64 of "{}").
+	// D-14: a non-graduated price reads tiers as [], not null.
 	t.Run("empty values read as empty", func(t *testing.T) {
 		prices := call("GET", "/v1/plans/"+planID+"/prices", nil).want(t, 200, "read plan prices")
 		if !bytes.Contains(prices.raw, []byte(`"tiers":[]`)) {
@@ -145,14 +142,6 @@ func TestReadRoutesHonest(t *testing.T) {
 		}).want(t, 201, "create price override")
 		if !bytes.Contains(override.raw, []byte(`"tiers":[]`)) {
 			t.Errorf("price override tiers is not []: %s", override.raw)
-		}
-		read := call("GET", "/v1/subscriptions/"+subID, nil).want(t, 200, "read subscription")
-		items := flowList(read.body, "items")
-		if len(items) != 1 {
-			t.Fatalf("subscription has %d items, want 1", len(items))
-		}
-		if m, ok := items[0]["metadata"]; ok {
-			t.Errorf("item with no metadata sends metadata = %#v, want it left out", m)
 		}
 	})
 

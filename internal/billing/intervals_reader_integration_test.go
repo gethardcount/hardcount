@@ -29,14 +29,13 @@ import (
 // interpretation across this exact corpus. A writer or reader
 // regression changes a line and fails the golden.
 //
-// Usage lines derive from the same per-item segments the base fee
-// bills from, so base-line coverage here covers the usage windows
-// structurally; the corpus keeps meters out to stay deterministic.
+// Usage lines derive from the same stretches the base fee bills from, so
+// base-line coverage here covers the usage windows structurally; the corpus
+// keeps meters out to stay deterministic.
 //
-// The mid-period shapes (an add, a quantity change, a plan change, a
-// removal) are rows an earlier release's change left
-// (testutil.EarlierRelease*): a period that holds one still closes from
-// them after an upgrade, with one base line per segment.
+// The mid-period plan changes are rows an earlier release's change left
+// (testutil.EarlierReleasePlanChange): a period that holds one still closes
+// from them after an upgrade, with one base line per stretch.
 
 var parityPS = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 var parityPE = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
@@ -83,7 +82,7 @@ func (f *parityFixture) plan(t *testing.T, code string, cents int64) domain.Plan
 	return p
 }
 
-func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, items ...domain.SubscriptionItem) domain.Subscription {
+func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, planID string) domain.Subscription {
 	t.Helper()
 	sub, err := f.subs.Create(clock.WithEffectiveNow(f.ctx, at), f.tenantID, domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: f.custID,
@@ -92,11 +91,40 @@ func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, items
 		CurrentBillingPeriodStart: &parityPS,
 		CurrentBillingPeriodEnd:   &parityPE,
 		NextBillingAt:             &parityPE,
-		Items:                     items,
+		PlanID:                    planID,
 	})
 	if err != nil {
 		t.Fatalf("create sub %s: %v", code, err)
 	}
+	return sub
+}
+
+// splitSub is a subscription as migration 00260 leaves one it split off
+// from an item an earlier release added at `added`: the period of the
+// subscription it came from, its start at the add, and the item's billing
+// interval from the add. Raw SQL moves the start and the interval: no
+// writer since 00260 makes a subscription whose interval opens after its
+// period start.
+func (f *parityFixture) splitSub(t *testing.T, code string, added time.Time, planID string) domain.Subscription {
+	t.Helper()
+	sub := f.activeSub(t, code, added, planID)
+	tx, err := f.db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	for _, q := range []string{
+		`UPDATE subscriptions SET started_at = $2, created_at = $2 WHERE id = $1`,
+		`UPDATE billing_intervals SET starts_at = $2 WHERE subscription_id = $1`,
+	} {
+		if _, err := tx.ExecContext(f.ctx, q, sub.ID, added); err != nil {
+			t.Fatalf("split subscription %s: %v", code, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	sub.StartedAt = &added
 	return sub
 }
 
@@ -171,7 +199,7 @@ func intervalCorpus() []intervalScenario {
 			"base_fee|fp - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
 			p := f.plan(t, "fp", 3100)
-			return f.activeSub(t, "sub-fp", parityPS, domain.SubscriptionItem{PlanID: p.ID})
+			return f.activeSub(t, "sub-fp", parityPS, p.ID)
 		}},
 		{name: "creation-day-clamp", want: []string{
 			"base_fee|cd - base fee|1|2900|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
@@ -181,26 +209,23 @@ func intervalCorpus() []intervalScenario {
 			// opened the lifetime at the stored start (write-time
 			// day-grade), so the first period bills the FULL base.
 			p := f.plan(t, "cd", 2900)
-			return f.activeSub(t, "sub-cd", parityPS.Add(14*time.Hour), domain.SubscriptionItem{PlanID: p.ID})
+			return f.activeSub(t, "sub-cd", parityPS.Add(14*time.Hour), p.ID)
 		}},
-		{name: "mid-period-add", want: []string{
-			"base_fee|ma-a - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
+		{name: "split-subscription-from-a-mid-period-add", want: []string{
 			"base_fee|ma-b - base fee (prorated 21/31 days)|1|4200|2026-05-11T00:00:00Z|2026-06-01T00:00:00Z",
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
-			pA := f.plan(t, "ma-a", 3100)
+			// The line the added item billed before 00260 split it off.
 			pB := f.plan(t, "ma-b", 6200)
-			sub := f.activeSub(t, "sub-ma", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-			testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, day(10))
-			return sub
+			return f.splitSub(t, "sub-ma", day(10), pB.ID)
 		}},
 		{name: "split-on-one-plan", want: []string{
 			"base_fee|sp - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
-			// A period an earlier release split without moving the item to
-			// another plan bills as one line.
+			// A period an earlier release split without moving the
+			// subscription to another plan bills as one line.
 			p := f.plan(t, "sp", 3100)
-			sub := f.activeSub(t, "sub-sp", parityPS, domain.SubscriptionItem{PlanID: p.ID})
-			testutil.EarlierReleaseItemChange(t, f.ctx, f.db, f.tenantID, sub.Items[0].ID, day(8), p.ID)
+			sub := f.activeSub(t, "sub-sp", parityPS, p.ID)
+			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, day(8), p.ID)
 			return sub
 		}},
 		{name: "plan-change-mid-period", want: []string{
@@ -209,8 +234,8 @@ func intervalCorpus() []intervalScenario {
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
 			pA := f.plan(t, "ps-a", 3100)
 			pB := f.plan(t, "ps-b", 9300)
-			sub := f.activeSub(t, "sub-ps", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-			testutil.EarlierReleaseItemChange(t, f.ctx, f.db, f.tenantID, sub.Items[0].ID, day(12), pB.ID)
+			sub := f.activeSub(t, "sub-ps", parityPS, pA.ID)
+			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, day(12), pB.ID)
 			return sub
 		}},
 		{name: "scheduled-plan-change-at-boundary", want: []string{
@@ -218,37 +243,23 @@ func intervalCorpus() []intervalScenario {
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
 			pA := f.plan(t, "ss-a", 3100)
 			pB := f.plan(t, "ss-b", 9300)
-			sub := f.activeSub(t, "sub-ss", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, pB.ID, parityPE); err != nil {
+			sub := f.activeSub(t, "sub-ss", parityPS, pA.ID)
+			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.ID, pB.ID, parityPE); err != nil {
 				t.Fatalf("schedule plan change: %v", err)
 			}
 			return sub
 		}},
-		{name: "remove-mid-period", want: []string{
-			"base_fee|rm-a - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
-			"base_fee|rm-b - base fee (prorated 15/31 days)|1|3000|2026-05-01T00:00:00Z|2026-05-16T00:00:00Z",
+		{name: "plan-change-at-the-interval-start", want: []string{
+			"base_fee|si-c - base fee|1|9300|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
-			pA := f.plan(t, "rm-a", 3100)
-			pB := f.plan(t, "rm-b", 6200)
-			sub := f.activeSub(t, "sub-rm", parityPS,
-				domain.SubscriptionItem{PlanID: pA.ID},
-				domain.SubscriptionItem{PlanID: pB.ID})
-			testutil.EarlierReleaseItemRemoval(t, f.ctx, f.db, f.tenantID, sub.Items[1].ID, day(15))
-			return sub
-		}},
-		{name: "same-instant-add-and-plan-change", want: []string{
-			"base_fee|si-a - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
-			"base_fee|si-c - base fee (prorated 25/31 days)|1|7500|2026-05-07T00:00:00Z|2026-06-01T00:00:00Z",
-		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
-			// An add and a plan change bound to ONE instant — the shape
+			// A change bound to the instant its interval opened leaves a
+			// zero-width row and its successor at one instant — the shape
 			// that exposed the id-order tie bug on real data. The reader
 			// must bill the plan the change moved to.
 			pA := f.plan(t, "si-a", 3100)
-			pB := f.plan(t, "si-b", 6200)
 			pC := f.plan(t, "si-c", 9300)
-			sub := f.activeSub(t, "sub-si", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-			added := testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, day(6))
-			testutil.EarlierReleaseItemChange(t, f.ctx, f.db, f.tenantID, added, day(6), pC.ID)
+			sub := f.activeSub(t, "sub-si", parityPS, pA.ID)
+			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, parityPS, pC.ID)
 			return sub
 		}},
 		{name: "cancel-mid-period", want: []string{
@@ -257,8 +268,8 @@ func intervalCorpus() []intervalScenario {
 		}, cancelDay: 20, build: func(t *testing.T, f *parityFixture) domain.Subscription {
 			pA := f.plan(t, "cx-a", 3100)
 			pB := f.plan(t, "cx-b", 6200)
-			sub := f.activeSub(t, "sub-cx", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-			testutil.EarlierReleaseItemChange(t, f.ctx, f.db, f.tenantID, sub.Items[0].ID, day(9), pB.ID)
+			sub := f.activeSub(t, "sub-cx", parityPS, pA.ID)
+			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, day(9), pB.ID)
 			return sub
 		}},
 	}
@@ -317,18 +328,18 @@ func TestIntervalReader_Corpus(t *testing.T) {
 	}
 }
 
-// TestIntervalReader_CatchupLifetimeOutsideWindow: an item an earlier
-// release added AFTER the closing window (engine-down catch-up interleave)
-// must NOT be billed for that window — its interval lifetime starts later.
-// This is the shape the legacy fact-log walk got wrong (billed the phantom
-// full window); the interval reader fixes it structurally.
+// TestIntervalReader_CatchupLifetimeOutsideWindow: a plan an earlier
+// release changed to AFTER the closing window (engine-down catch-up
+// interleave) must NOT be billed for that window — its interval starts
+// later. This is the shape the legacy fact-log walk got wrong (billed the
+// phantom full window); the interval reader fixes it structurally.
 func TestIntervalReader_CatchupLifetimeOutsideWindow(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	f := newParityFixture(t, db, "cu")
 	pA := f.plan(t, "cu-a", 3100)
 	pB := f.plan(t, "cu-b", 770000) // loud in any line it appears on
-	sub := f.activeSub(t, "sub-cu", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-	testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, parityPE.AddDate(0, 0, 2))
+	sub := f.activeSub(t, "sub-cu", parityPS, pA.ID)
+	testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, parityPE.AddDate(0, 0, 2), pB.ID)
 
 	eng := f.engine(t, parityPE.Add(time.Nanosecond))
 	if _, errs := eng.RunCycleForTenant(f.ctx, f.tenantID, 50); len(errs) > 0 {
@@ -336,21 +347,21 @@ func TestIntervalReader_CatchupLifetimeOutsideWindow(t *testing.T) {
 	}
 	lines := f.invoiceLines(t, sub.ID)
 	if strings.Contains(strings.Join(lines, "\n"), pB.Name) {
-		t.Fatalf("reader must not bill an item added after the window: %v", lines)
+		t.Fatalf("reader must not bill a plan changed to after the window: %v", lines)
 	}
 	if !strings.Contains(strings.Join(lines, "\n"), pA.Name) {
-		t.Fatalf("the in-window item must still bill: %v", lines)
+		t.Fatalf("the plan of the window must still bill: %v", lines)
 	}
 }
 
 // TestIntervalReader_MissingIntervalRowsLoud: the reader refuses to
-// bill an active item that has NO interval rows at all — that is a
-// writer bug, and silence would bill the item zero forever.
+// bill an active subscription that has NO interval rows at all — that is
+// a writer bug, and silence would bill it zero forever.
 func TestIntervalReader_MissingIntervalRowsLoud(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	f := newParityFixture(t, db, "missing")
 	p := f.plan(t, "mi", 3100)
-	sub := f.activeSub(t, "sub-mi", parityPS, domain.SubscriptionItem{PlanID: p.ID})
+	sub := f.activeSub(t, "sub-mi", parityPS, p.ID)
 
 	tx, err := db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
 	if err != nil {
@@ -367,7 +378,7 @@ func TestIntervalReader_MissingIntervalRowsLoud(t *testing.T) {
 	eng := f.engine(t, parityPE.Add(time.Nanosecond))
 	_, errs := eng.RunCycleForTenant(f.ctx, f.tenantID, 50)
 	if len(errs) == 0 {
-		t.Fatal("the reader must fail loud on an active item with no interval rows")
+		t.Fatal("the reader must fail loud on an active subscription with no interval rows")
 	}
 	if !strings.Contains(fmt.Sprint(errs), "no interval rows") {
 		t.Fatalf("error must name the missing-interval invariant: %v", errs)
@@ -396,13 +407,13 @@ func TestIntervalReader_TZChangeDoesNotReinterpret(t *testing.T) {
 
 	pA := f.plan(t, "tz-a", 3100)
 	pB := f.plan(t, "tz-b", 6200)
-	sub := f.activeSub(t, "sub-tz", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-	// An earlier release's add at 2026-05-01 20:00 UTC, 2026-05-02 01:30 in
-	// Kolkata — NOT the period-start calendar day there, so the write did
-	// NOT clamp: the interval opens at the raw instant. Flipping the tenant
-	// to UTC (where it IS the same day) must not change what bills.
+	sub := f.activeSub(t, "sub-tz", parityPS, pA.ID)
+	// An earlier release's plan change at 2026-05-01 20:00 UTC, 2026-05-02
+	// 01:30 in Kolkata: the interval opens at the raw instant. Flipping the
+	// tenant to UTC (where it is the period-start day) must not change what
+	// bills.
 	addAt := parityPS.Add(20 * time.Hour)
-	testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, addAt)
+	testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, addAt, pB.ID)
 	setTZ("UTC")
 
 	eng := f.engine(t, parityPE.Add(time.Nanosecond))

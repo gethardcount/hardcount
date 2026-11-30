@@ -75,13 +75,6 @@ func TestClassify(t *testing.T) {
 		{PlanID: "P", From: opMay, To: opMay.AddDate(0, 0, 14)},
 		{PlanID: "Q", From: opMay.AddDate(0, 0, 14), To: opJun},
 	})
-	// A first-day add (pln2, every event) reaches back to the period start
-	// over pln (model a only), whose item left the meter at 01:00. The close
-	// gives m's time before 01:00 to pln, the item on the meter then.
-	reachBack := labelled
-	reachBack.Plans = map[string]PriceSet{"pln": modelA, "pln2": everyEvent("m")}
-	reachBack.Stretches = []Stretch{{PlanID: "pln", From: opMay, To: opMay.Add(time.Hour)}, {PlanID: "pln2", From: opMay, To: opJun}}
-	reachBack.Windows = map[string][]Window{"m": {{PlanID: "pln", From: opMay, To: opMay.Add(time.Hour)}, {PlanID: "pln2", From: opMay.Add(time.Hour), To: opJun}}}
 	// Another subscription stopped covering m at 10:00 on May 1.
 	covered := may
 	covered.Windows = map[string][]Window{"m": {{PlanID: "pln", From: opMay.Add(10 * time.Hour), To: opJun}}}
@@ -108,9 +101,6 @@ func TestClassify(t *testing.T) {
 		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{swapped}, InOpen},
 		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, []OpenPeriod{swapped}, NotOnPlan},
 		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, []OpenPeriod{swapped}, NotOnPlan},
-		{"first-day reach-back: the earlier item's window", opMay.Add(time.Minute), "m", nil, []OpenPeriod{reachBack}, NoPrice},
-		{"first-day reach-back: the earlier item's window, a price takes it", opMay.Add(time.Minute), "m", a, []OpenPeriod{reachBack}, InOpen},
-		{"first-day reach-back: the added item's window", opMay.Add(2 * time.Hour), "m", nil, []OpenPeriod{reachBack}, InOpen},
 		{"before a cancel scheduled at the period end", opMay.AddDate(0, 0, 9), "m", nil, []OpenPeriod{ending}, InOpen},
 		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{covered}, Outside},
 		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, []OpenPeriod{covered}, NotOnPlan},
@@ -229,7 +219,7 @@ func TestOpenPeriodOf(t *testing.T) {
 	plans := map[string]PriceSet{"pA": everyEvent("m"), "pB": everyEvent("n"), "pOld": everyEvent("o")}
 	base := domain.Subscription{
 		Status: domain.SubscriptionActive, StartedAt: opAt(opApr), CurrentBillingPeriodStart: opAt(opMay), CurrentBillingPeriodEnd: opAt(opJun),
-		Items: []domain.SubscriptionItem{{PlanID: "pA"}},
+		PlanID: "pA",
 	}
 	stretches := []Stretch{{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}, {PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}
 	windows := map[string][]Window{"o": {{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}}, "m": {{PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}}

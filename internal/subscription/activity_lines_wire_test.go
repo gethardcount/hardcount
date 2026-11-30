@@ -24,7 +24,7 @@ import (
 func TestActivityLines_SubscriptionWire(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_a")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	base := time.Date(2026, 10, 19, 5, 3, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 11, 19, 5, 3, 0, 0, time.UTC)

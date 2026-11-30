@@ -13,13 +13,13 @@ import (
 
 // A subscription billed on the 31st has a period that starts on a shortened
 // month end: Feb 28 to Mar 31 is 31 days, a full cycle. A period that holds
-// an item change in its middle is billed in segments, each a share of its 31
+// a plan change in its middle is billed in segments, each a share of its 31
 // days. A share worked out from the start's own day (28) makes the cycle 28
 // days, and a $100 base moved to a $200 plan on Mar 16 bills 5714 + 10714 =
 // 16428c, where 5161 + 9677 = 14838c is right.
 //
-// The item changes are the rows a release before migration 00254 left: it
-// changed an item's plan, or removed an item, in the middle of a period.
+// The plan changes are the rows a release before migration 00254 left: it
+// changed a subscription's plan in the middle of a period.
 //
 // Real server over HTTP, real Postgres. The subscription starts Jan 31 2027
 // on a monthly plan billed in arrears with a 10000c base fee, and the Feb 28
@@ -36,9 +36,8 @@ type clampedLine struct {
 	amount int64
 }
 
-// newClampedRig is the clamped period's subscription with one item on the
-// 10000c plan, and with addOn a second item on a 5000c plan (r.planC).
-func newClampedRig(t *testing.T, addOn bool) *lagRig {
+// newClampedRig is the clamped period's subscription on the 10000c plan.
+func newClampedRig(t *testing.T) *lagRig {
 	t.Helper()
 	r := newLagRigBare(t, "in_arrears", 0)
 	plan := func(code string, base int64) string {
@@ -48,14 +47,9 @@ func newClampedRig(t *testing.T, addOn bool) *lagRig {
 		}, http.StatusCreated)
 		return p["id"].(string)
 	}
-	items := []map[string]any{{"plan_id": plan("Clamped", 10000)}}
-	if addOn {
-		r.planC = plan("ClampedAddOn", 5000)
-		items = append(items, map[string]any{"plan_id": r.planC})
-	}
 	sub := r.must(http.MethodPost, "/v1/subscriptions", clampedStart, map[string]any{
 		"code": "clamped-sub", "display_name": "Clamped", "customer_id": r.custID, "billing_time": "anniversary",
-		"items": items,
+		"plan_id": plan("Clamped", 10000),
 	}, http.StatusCreated)
 	r.subID = sub["id"].(string)
 	r.run(clampedFrom.Add(time.Hour))
@@ -63,11 +57,6 @@ func newClampedRig(t *testing.T, addOn bool) *lagRig {
 	if !s.CurrentBillingPeriodStart.Equal(clampedFrom) || !s.CurrentBillingPeriodEnd.Equal(clampedTo) || s.BillingAnchorDay != 31 {
 		t.Fatalf("fixture period = [%v, %v) anchor %d, want [%v, %v) anchor 31",
 			s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, s.BillingAnchorDay, clampedFrom, clampedTo)
-	}
-	for _, it := range s.Items {
-		if it.PlanID != r.planC {
-			r.itemA = it.ID
-		}
 	}
 	return r
 }
@@ -166,17 +155,17 @@ func overBilledLines(t *testing.T, r *lagRig) int {
 }
 
 func TestProration_ClampedStart_ChargesOverTheFullCycle(t *testing.T) {
-	// change moves the item to a plan with twice its base fee.
+	// change moves the subscription to a plan with twice its base fee.
 	change := func(r *lagRig, at time.Time) {
 		doubled := r.must(http.MethodPost, "/v1/plans", clampedStart, map[string]any{
 			"code": "ClampedDoubled", "name": "ClampedDoubled", "currency": "USD", "billing_interval": "monthly",
 			"base_amount_cents": 20000, "base_bill_timing": "in_arrears", "prices": []map[string]any{},
 		}, http.StatusCreated)
-		testutil.EarlierReleaseItemChange(t, uwCtx(at), r.db, r.tenantID, r.itemA, at, doubled["id"].(string))
+		testutil.EarlierReleasePlanChange(t, uwCtx(at), r.db, r.tenantID, r.subID, at, doubled["id"].(string))
 	}
 
 	t.Run("close after a change on Mar 16, and the preview equals it", func(t *testing.T) {
-		r := newClampedRig(t, false)
+		r := newClampedRig(t)
 		change(r, time.Date(2027, 3, 16, 0, 0, 0, 0, time.UTC))
 
 		preview := r.must(http.MethodPost, "/v1/invoices/create_preview", time.Date(2027, 3, 30, 12, 0, 0, 0, time.UTC),
@@ -202,7 +191,7 @@ func TestProration_ClampedStart_ChargesOverTheFullCycle(t *testing.T) {
 	})
 
 	t.Run("cancel on Mar 20 after a change on Mar 16", func(t *testing.T) {
-		r := newClampedRig(t, false)
+		r := newClampedRig(t)
 		change(r, time.Date(2027, 3, 16, 0, 0, 0, 0, time.UTC))
 		r.cancelNow(time.Date(2027, 3, 20, 0, 0, 0, 0, time.UTC))
 		want := []clampedLine{{1, 5161}, {1, 2581}} // 10000 x 16/31, 20000 x 4/31
@@ -212,24 +201,8 @@ func TestProration_ClampedStart_ChargesOverTheFullCycle(t *testing.T) {
 		}
 	})
 
-	t.Run("cancel on Mar 20 after an item was removed on Mar 16", func(t *testing.T) {
-		r := newClampedRig(t, true)
-		var addOn string
-		for _, it := range r.sub().Items {
-			if it.PlanID == r.planC {
-				addOn = it.ID
-			}
-		}
-		removeAt := time.Date(2027, 3, 16, 0, 0, 0, 0, time.UTC)
-		testutil.EarlierReleaseItemRemoval(t, uwCtx(removeAt), r.db, r.tenantID, addOn, removeAt)
-		r.cancelNow(time.Date(2027, 3, 20, 0, 0, 0, 0, time.UTC))
-		// The removed add-on: 5000 x 16/31; the kept item: 10000 x 20/31.
-		want := []clampedLine{{1, 2581}, {1, 6452}}
-		wantClampedLines(t, "cancel", clampedBaseLines(t, r, "subscription_cancel"), want)
-	})
-
 	t.Run("a change on Mar 30 bills 30 of the 31 days, not the full fee", func(t *testing.T) {
-		r := newClampedRig(t, false)
+		r := newClampedRig(t)
 		change(r, time.Date(2027, 3, 30, 0, 0, 0, 0, time.UTC))
 		r.run(clampedTo.Add(time.Hour))
 		want := []clampedLine{{1, 9677}, {1, 645}} // 10000 x 30/31, 20000 x 1/31

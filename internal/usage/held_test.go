@@ -41,12 +41,12 @@ func TestCountReleased(t *testing.T) {
 	started := start.AddDate(0, -1, 0)
 	active := domain.Subscription{
 		Status: domain.SubscriptionActive, StartedAt: &started, CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,
-		Items: []domain.SubscriptionItem{{PlanID: "pln_tokens"}},
+		PlanID: "pln_tokens",
 	}
 	seatsOnly := active
-	seatsOnly.Items = []domain.SubscriptionItem{{PlanID: "pln_seats"}}
+	seatsOnly.PlanID = "pln_seats"
 	labelled := active
-	labelled.Items = []domain.SubscriptionItem{{PlanID: "pln_labelled"}}
+	labelled.PlanID = "pln_labelled"
 	canceled := active
 	canceled.Status = domain.SubscriptionCanceled
 	ending := active
@@ -83,18 +83,15 @@ func TestCountReleased(t *testing.T) {
 		}(), ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
 		{"no subscription", nil, rows, ReleaseResult{OutsideOpenPeriod: 5}},
 		{"canceled only", []domain.Subscription{canceled}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
-		{"no period", []domain.Subscription{{Status: domain.SubscriptionActive, Items: active.Items}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
+		{"no period", []domain.Subscription{{Status: domain.SubscriptionActive, PlanID: active.PlanID}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
 	}
 	for _, tc := range cases {
 		var periods []OpenPeriod
 		for _, s := range tc.subs {
-			var stretches []Stretch
+			stretches := []Stretch{{PlanID: s.PlanID, From: start, To: end}}
 			windows := map[string][]Window{}
-			for _, it := range s.Items {
-				stretches = append(stretches, Stretch{PlanID: it.PlanID, From: start, To: end})
-				for m := range plans[it.PlanID].ByMeter {
-					windows[m] = append(windows[m], Window{PlanID: it.PlanID, From: start, To: end})
-				}
+			for m := range plans[s.PlanID].ByMeter {
+				windows[m] = append(windows[m], Window{PlanID: s.PlanID, From: start, To: end})
 			}
 			if p, ok := OpenPeriodOf(s, stretches, windows, plans, &started); ok {
 				periods = append(periods, p)

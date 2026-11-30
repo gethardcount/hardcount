@@ -515,17 +515,14 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 		"started_at", "canceled_at",
 		"current_billing_period_start", "current_billing_period_end",
 		"next_billing_at",
-		"plan_ids", // pipe-delimited list of plans on the sub
+		"plan_id",
 		"created_at",
 	}); err != nil {
 		return
 	}
 
-	// planIDs arrives pipe-joined from the query's aggregate. So the store
-	// does not load every subscription's items just to join their plan ids
-	// into one string.
 	n := 0
-	err = h.subscriptions.StreamForExport(r.Context(), tenantID, from, to, func(sub domain.Subscription, planIDs string) error {
+	err = h.subscriptions.StreamForExport(r.Context(), tenantID, from, to, func(sub domain.Subscription) error {
 		if err := cw.Write([]string{
 			sub.ID, csvSafe(sub.Code), csvSafe(sub.DisplayName), sub.CustomerID,
 			string(sub.Status), string(sub.BillingTime),
@@ -533,7 +530,7 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 			timePtrCSV(sub.CurrentBillingPeriodStart),
 			timePtrCSV(sub.CurrentBillingPeriodEnd),
 			timePtrCSV(sub.NextBillingAt),
-			planIDs,
+			sub.PlanID,
 			sub.CreatedAt.UTC().Format(time.RFC3339),
 		}); err != nil {
 			return err

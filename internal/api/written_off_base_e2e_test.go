@@ -24,12 +24,12 @@ func (r *lagRig) writeOff(invID string, at time.Time) {
 // is charged for the rest of April, so nothing is refused, and no invoice is
 // written.
 func TestE2E_WrittenOffBase_ScheduledPlanChangeGoesAhead(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
+	r := newLagRig(t, "in_advance")
 	r.writeOff(r.firstInvoiceID(), lagP0.Add(time.Hour))
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 15),
-		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
-	if s := r.sub(); len(s.Items) != 1 || s.Items[0].PlanID != r.planA || s.Items[0].PendingPlanID != r.planB {
-		t.Errorf("items after the scheduled change = %+v, want plan A now with plan B pending", s.Items)
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 15),
+		map[string]any{"plan_id": r.planB}, http.StatusOK)
+	if s := r.sub(); s.PlanID != r.planA || s.PendingPlanID != r.planB {
+		t.Errorf("after the scheduled change: plan %s, pending %s, want plan A now with plan B pending", s.PlanID, s.PendingPlanID)
 	}
 	if invs := r.invoices(); len(invs) != 1 {
 		r.logInvoices(invs)

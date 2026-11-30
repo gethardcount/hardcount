@@ -56,7 +56,7 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 			StartedAt: &past, NextBillingAt: &past,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
-			Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
+			PlanID: plan.ID,
 		})
 		if err != nil {
 			t.Fatalf("%s sub: %v", suffix, err)
@@ -128,7 +128,7 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 			StartedAt: &past, NextBillingAt: &next,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
-			Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
+			PlanID: plan.ID,
 		})
 		if err != nil {
 			t.Fatalf("create %s: %v", code, err)

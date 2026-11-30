@@ -403,16 +403,16 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/customers/{customer_id}/payment-methods/{pmID}/default"}:   needs(customerWrite).withAudit(explicit("paymentmethods.Service.SetDefault (Log)")),
 
 	// --- subscriptions ----------------------------------------------------
-	{"GET", "/v1/subscriptions"}:                                       needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
-	{"POST", "/v1/subscriptions"}:                                      needs(subscriptionWrite).withAudit(explicit("subscription.Handler.create (Log)")),
-	{"GET", "/v1/subscriptions/{id}"}:                                  needs(subscriptionRead),
-	{"POST", "/v1/subscriptions/{id}/cancel"}:                          needs(subscriptionWrite).withAudit(explicit("subscription.Service.Cancel (LogInTx)")),
-	{"PATCH", "/v1/subscriptions/{id}/items/{itemID}"}:                 needs(subscriptionWrite).withAudit(explicit("subscription.Handler.updateItem (Log)")),
-	{"DELETE", "/v1/subscriptions/{id}/items/{itemID}/pending-change"}: needs(subscriptionWrite).withAudit(explicit("subscription.Handler.cancelPendingItemChange (Log)")),
-	{"POST", "/v1/subscriptions/{id}/retry-billing"}:                   needs(subscriptionWrite).withAudit(explicit("subscription.Service.RetryBilling (LogInTx)")),
-	{"POST", "/v1/subscriptions/{id}/schedule-cancel"}:                 needs(subscriptionWrite).withAudit(explicit("subscription.Handler.scheduleCancel (Log)")),
-	{"DELETE", "/v1/subscriptions/{id}/scheduled-cancel"}:              needs(subscriptionWrite).withAudit(explicit("subscription.Handler.clearScheduledCancel (Log)")),
-	{"GET", "/v1/subscriptions/{id}/timeline"}:                         needs(subscriptionRead),
+	{"GET", "/v1/subscriptions"}:                               needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
+	{"POST", "/v1/subscriptions"}:                              needs(subscriptionWrite).withAudit(explicit("subscription.Handler.create (Log)")),
+	{"GET", "/v1/subscriptions/{id}"}:                          needs(subscriptionRead),
+	{"POST", "/v1/subscriptions/{id}/cancel"}:                  needs(subscriptionWrite).withAudit(explicit("subscription.Service.Cancel (LogInTx)")),
+	{"POST", "/v1/subscriptions/{id}/retry-billing"}:           needs(subscriptionWrite).withAudit(explicit("subscription.Service.RetryBilling (LogInTx)")),
+	{"POST", "/v1/subscriptions/{id}/schedule-cancel"}:         needs(subscriptionWrite).withAudit(explicit("subscription.Handler.scheduleCancel (Log)")),
+	{"DELETE", "/v1/subscriptions/{id}/scheduled-cancel"}:      needs(subscriptionWrite).withAudit(explicit("subscription.Handler.clearScheduledCancel (Log)")),
+	{"POST", "/v1/subscriptions/{id}/schedule-plan-change"}:    needs(subscriptionWrite).withAudit(explicit("subscription.Handler.schedulePlanChange (Log)")),
+	{"DELETE", "/v1/subscriptions/{id}/scheduled-plan-change"}: needs(subscriptionWrite).withAudit(explicit("subscription.Handler.cancelScheduledPlanChange (Log)")),
+	{"GET", "/v1/subscriptions/{id}/timeline"}:                 needs(subscriptionRead),
 
 	// --- usage --------------------------------------------------------------
 	// Sending usage needs only usage:ingest, the one permission an ingest key

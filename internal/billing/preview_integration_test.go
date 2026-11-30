@@ -124,31 +124,23 @@ func (f *previewFixture) seedSubscription(
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8)
-	`, subID, f.tenantID, "code-"+externalID, planCode+"-sub", cust.ID,
+		) VALUES ($1, $2, $3, $4, $5, $6, 'active', 'anniversary', $7, $8, $8, $9, $9)
+	`, subID, f.tenantID, "code-"+externalID, planCode+"-sub", cust.ID, plan.ID,
 		cycleStart, cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}
 
-	itemID := postgres.NewID("hc_si")
+	// The subscription's billing_intervals row, which every real writer
+	// opens in the same tx (ADR-101). The default-window preview mirrors
+	// the cycle close and reads it (M-SUB-1).
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
-	`, itemID, f.tenantID, subID, plan.ID, now)
-	if err != nil {
-		t.Fatalf("insert sub item: %v", err)
-	}
-	// The item's billing_intervals lifetime, which every real writer opens
-	// in the same tx (ADR-101). The default-window preview mirrors the
-	// cycle close and reads it (M-SUB-1).
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
-		VALUES ($1, $2, $3, $4, $5, 'create')
-	`, f.tenantID, subID, itemID, plan.ID, cycleStart)
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, 'create')
+	`, f.tenantID, subID, plan.ID, cycleStart)
 	if err != nil {
 		t.Fatalf("insert interval: %v", err)
 	}

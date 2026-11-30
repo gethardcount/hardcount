@@ -38,18 +38,12 @@ func TestBillingProfileCurrency_ChecksEveryLiveSubscription(t *testing.T) {
 	// The EUR subscription is the oldest, so a read of the newest 100 misses
 	// it. Its code sorts after every 'guard-usd-N', so a read of the first 100
 	// by code misses it too.
-	seedBypass(t, e.db, `WITH s AS (
-			INSERT INTO subscriptions (tenant_id, livemode, customer_id, code, display_name, status, created_at)
-			VALUES ($1, false, $2, 'zz-guard-eur-sub', 'Guard EUR', 'active', now() - interval '1 day')
-			RETURNING id)
-		INSERT INTO subscription_items (tenant_id, livemode, subscription_id, plan_id)
-		SELECT $1, false, s.id, $3 FROM s`, e.tenantID, cus, eur)
-	seedBypass(t, e.db, `WITH s AS (
-			INSERT INTO subscriptions (tenant_id, livemode, customer_id, code, display_name, status)
-			SELECT $1, false, $2, 'guard-usd-' || g, 'Guard USD ' || g, 'active' FROM generate_series(1, 100) g
-			RETURNING id)
-		INSERT INTO subscription_items (tenant_id, livemode, subscription_id, plan_id)
-		SELECT $1, false, s.id, $3 FROM s`, e.tenantID, cus, usd)
+	seedBypass(t, e.db, `
+		INSERT INTO subscriptions (tenant_id, livemode, customer_id, code, display_name, status, plan_id, created_at)
+		VALUES ($1, false, $2, 'zz-guard-eur-sub', 'Guard EUR', 'active', $3, now() - interval '1 day')`, e.tenantID, cus, eur)
+	seedBypass(t, e.db, `
+		INSERT INTO subscriptions (tenant_id, livemode, customer_id, code, display_name, status, plan_id)
+		SELECT $1, false, $2, 'guard-usd-' || g, 'Guard USD ' || g, 'active', $3 FROM generate_series(1, 100) g`, e.tenantID, cus, usd)
 
 	r := e.call(t, "PUT", "/v1/customers/"+cus+"/billing-profile", map[string]any{
 		"legal_name": "Guard Co", "currency": "USD",

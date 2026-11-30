@@ -56,7 +56,7 @@ func (b *dueBillerSpy) BillDue(_ context.Context, _, id string, _ time.Duration)
 
 func seedFailingSub(t *testing.T, store *memStore, tenantID string) string {
 	t.Helper()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	sub := store.subs[subID]
 	sub.BillingFailure = &domain.BillingFailure{
 		Attempts: 8, MaxAttempts: domain.MaxBillingAttempts, Parked: true,
@@ -143,7 +143,7 @@ func TestRetryBilling_AttemptErrorIsNotTheOperatorsError(t *testing.T) {
 func TestRetryBilling_NotFailingWritesNothing(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	spy, biller := &retryAuditSpy{}, &dueBillerSpy{store: store}
 	svc := NewService(store, nil)
 	svc.SetAuditLogger(spy)
@@ -180,7 +180,7 @@ func TestRetryBilling_AuditFailureKeepsTheRecordAndDoesNotBill(t *testing.T) {
 func TestListHandler_BillingParam(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
-	seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	seedSub(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for query, want := range map[string]int{

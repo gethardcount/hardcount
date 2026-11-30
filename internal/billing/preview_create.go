@@ -18,8 +18,8 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister returns the customer's subscriptions hydrated with
-// their items so we can resolve the implicit subscription pick. Mirrors
+// SubscriptionLister returns the customer's subscriptions so we can resolve
+// the implicit subscription pick. Mirrors
 // the customer-usage SubscriptionLister surface so a single subscription
 // store implementation satisfies both.
 type SubscriptionLister interface {

@@ -126,7 +126,7 @@ func (r *lagRig) planWith(code string, base int64, meters ...string) string {
 // the May event is flagged; count before the write → the replay is counted;
 // recompute billing_status on the replay → the 200 carries it.
 func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	api0, bf0 := afterCloseCount(t, "api"), afterCloseCount(t, "backfill")
 
 	out := r.postEvent("/v1/usage-events", "calls", "open-apr", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
@@ -187,7 +187,7 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 //
 // Mutation check: count prepared rows instead of inserted ones → 2.
 func TestUsageAfterClose_BatchCountsInsertedRowsOnly(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.postEvent("/v1/usage-events", "calls", "apr-1", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
 	r.run(lagB.Add(2 * time.Hour))
 	api0 := afterCloseCount(t, "api")
@@ -281,7 +281,7 @@ func TestUsageAfterClose_LiteLLMCountsAfterClose(t *testing.T) {
 // flagged. Both are billed: the April event on April's invoice, the May event
 // on May's.
 func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	api0 := afterCloseCount(t, "api")
 	out := r.postEvent("/v1/usage-events", "calls", "apr-grace", lagB.Add(-10*time.Minute), lagB.Add(20*time.Minute), 40, http.StatusCreated)
 	wantStatus(t, "April event inside the grace", out, "")
@@ -390,11 +390,10 @@ func TestUsageAfterClose_HeldReleaseInTheGrace_CancelAtPeriodEnd(t *testing.T) {
 func TestUsageAfterClose_HeldReleaseInTheGrace_PendingPlan(t *testing.T) {
 	r, planT := newTokensRig(t)
 	r.newSub("held", r.planC, lagP0)
-	item := r.sub().Items[0].ID
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+item, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": planT}, http.StatusOK)
-	if it := r.sub().Items[0]; it.PendingPlanID != planT || it.PendingPlanEffectiveAt == nil || !it.PendingPlanEffectiveAt.Equal(lagB) {
-		t.Fatalf("item pending plan = %s at %v, want plan T at %v", it.PendingPlanID, it.PendingPlanEffectiveAt, lagB)
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 9),
+		map[string]any{"plan_id": planT}, http.StatusOK)
+	if s := r.sub(); s.PendingPlanID != planT || s.PendingPlanEffectiveAt == nil || !s.PendingPlanEffectiveAt.Equal(lagB) {
+		t.Fatalf("pending plan = %s at %v, want plan T at %v", s.PendingPlanID, s.PendingPlanEffectiveAt, lagB)
 	}
 	out := r.heldRelease(lagB.Add(10*time.Minute), lagB.Add(20*time.Minute))
 	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "not_on_plan") != 0 {

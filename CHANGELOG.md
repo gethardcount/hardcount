@@ -22,6 +22,11 @@ original text.
 **Before upgrading:**
 
 - **An install older than v0.11.0 upgrades to v0.11.0 first, then to this release.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
+- **A subscription holds one plan, and one with several items becomes several subscriptions:** each item after its oldest gets a subscription of its own, with a new id and code, which bills what the item billed. Before you upgrade, list those subscriptions and the open periods an earlier release changed by adding or removing an item, and note what to bill by hand. Stop every copy of v0.11.0 first ([steps](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
+
+### Changed
+
+- **Breaking for API callers: a subscription holds one plan.** `POST /v1/subscriptions` takes `plan_id`; a body with `items` is refused with `422` naming it. A subscription carries `plan_id`, `pending_plan_id` and `pending_plan_effective_at`, and no `items`, in the API and in `subscription.*` webhook payloads. Schedule a plan change with `POST /v1/subscriptions/{id}/schedule-plan-change` and cancel it with `DELETE /v1/subscriptions/{id}/scheduled-plan-change`; `PATCH /v1/subscriptions/{id}/items/{itemID}` and `DELETE …/pending-change` answer `404`. The `subscription.pending_change.*` events lose `item_id`. The error code `item_changed` is gone, and the subscriptions export's `plan_ids` column is now `plan_id`. In the dashboard, a subscription is created on one plan and its page has **Change plan** ([upgrade notes](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
 
 ### Fixed
 

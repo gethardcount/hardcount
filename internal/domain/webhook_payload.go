@@ -94,9 +94,11 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCanceled:               {"canceled_by"},
 	EventSubscriptionCancelScheduled:        {},
 	EventSubscriptionCancelCleared:          {},
-	EventSubscriptionPendingChangeScheduled: {"item_id"},
-	EventSubscriptionPendingChangeApplied:   {"item_id", "old_plan_id", "applied_at"},
-	EventSubscriptionPendingChangeCanceled:  {"item_id"},
+	EventSubscriptionPendingChangeScheduled: {},
+	// old_plan_id: the plan the subscription left; the subscription in the
+	// event carries the new one in plan_id.
+	EventSubscriptionPendingChangeApplied:  {"old_plan_id", "applied_at"},
+	EventSubscriptionPendingChangeCanceled: {},
 
 	EventCustomerEmailBounced:    {"reason"},
 	EventCustomerEmailComplained: {"reason"},
@@ -126,7 +128,7 @@ func InvoiceWebhookData(inv Invoice, extra map[string]any) map[string]any {
 }
 
 // SubscriptionWebhookData is the data of a subscription.* event: the
-// subscription with its items, as GET /v1/subscriptions/{id} returns it,
+// subscription as GET /v1/subscriptions/{id} returns it,
 // plus the event's extras. Left out: current_billing_period_display, which
 // the API renders per read in the tenant's timezone.
 func SubscriptionWebhookData(sub Subscription, extra map[string]any) map[string]any {

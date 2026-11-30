@@ -20,9 +20,7 @@ func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-		Items: []domain.SubscriptionItem{
-			{ID: "subitem_1", PlanID: "pln_1"},
-		},
+		PlanID:                    "pln_1",
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,

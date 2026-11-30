@@ -55,7 +55,7 @@ func usageBilled(invs []lagInvoice) int64 {
 // the scan admits April at B+30m, the engine declines it inside its grace,
 // and the run answers 206 with the subscription saved as failing.
 func TestInvoiceGrace_LateUsageInsideTheGraceIsBilled(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.ingestAt(lagB.Add(-10*time.Minute), lagB.Add(30*time.Minute), 40)
 
@@ -91,7 +91,7 @@ func TestInvoiceGrace_LateUsageInsideTheGraceIsBilled(t *testing.T) {
 // INVOICE_GRACE_PERIOD=0 the run a minute after B closes April, and the event
 // arriving at B+30m misses it.
 func TestInvoiceGrace_ZeroKeepsTheOldTiming(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(0))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(0))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	if n := r.run(lagB.Add(time.Minute)); n != 1 {
 		t.Fatalf("run at B+1m with no grace generated %d invoices, want April's", n)
@@ -110,7 +110,7 @@ func TestInvoiceGrace_ZeroKeepsTheOldTiming(t *testing.T) {
 // Mutation check: make Cancel's pre-close honour the grace → the cancel is
 // refused with 409 unbilled_period.
 func TestInvoiceGrace_ImmediateCancelClosesTheEndedPeriodNow(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 
 	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", lagB.Add(30*time.Minute), nil, http.StatusOK)
@@ -126,11 +126,11 @@ func TestInvoiceGrace_ImmediateCancelClosesTheEndedPeriodNow(t *testing.T) {
 // subscription write inside the grace closes the ended period first (#1038)
 // and does not wait for the grace.
 func TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(10*time.Minute),
-		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagB.Add(10*time.Minute),
+		map[string]any{"plan_id": r.planB}, http.StatusOK)
 	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) {
 		t.Fatalf("period start = %v, want May: the write closed April first", s.CurrentBillingPeriodStart)
 	}
@@ -146,11 +146,11 @@ func TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow(t *testing.T) {
 func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	// in_advance: the close that fails on negative net terms is the one the
 	// close-lag suite already uses (TestCloseLag_PlanChangeWhileBillingFails_Refused).
-	r := newLagRigWith(t, "in_advance", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_advance", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = -1 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
 
-	code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(10*time.Minute), map[string]any{"new_plan_id": r.planB})
+	code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagB.Add(10*time.Minute), map[string]any{"plan_id": r.planB})
 	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	if s := r.sub(); s.BillingFailure == nil {
 		t.Fatalf("no billing failure saved: the write's pre-close did not attempt April inside the grace")
@@ -170,7 +170,7 @@ func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 // inside May's grace bills April at once and leaves May for a run after its
 // grace.
 func TestInvoiceGrace_CatchUpOverHTTP(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	if n := r.run(lagP2.Add(30 * time.Minute)); n != 1 {
 		t.Fatalf("run at Jun 1 + 30m generated %d invoices, want April's only", n)
 	}
@@ -327,7 +327,7 @@ func (d *graceDunning) escalated() {
 // (April usage 100); send the wait down the action_failed path → the run is
 // due a day later.
 func TestInvoiceGrace_DunningCancelWaitsForTheGrace(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	d := r.exhaustedDunning(domain.SubActionCancel, domain.InvActionMarkUncollectible, lagB)
 
@@ -370,7 +370,7 @@ func TestInvoiceGrace_DunningCancelWaitsForTheGrace(t *testing.T) {
 // Mutation checks: bill with grace 0 in Engine.BillDue, or have
 // closeEndedPeriods pass 0 to it → May is closed at 00:05 too.
 func TestInvoiceGrace_DunningCatchUpClosesTheOlderPeriodAndWaits(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.ingest(lagB.AddDate(0, 0, 9), 30)
 	d := r.exhaustedDunning(domain.SubActionCancel, domain.InvActionNone, lagP2)

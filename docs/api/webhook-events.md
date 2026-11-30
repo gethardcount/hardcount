@@ -1140,7 +1140,7 @@ A customer's payment method was set up or replaced through Stripe Checkout.
 
 ## Subscriptions: `data.subscription`
 
-`data.subscription` is the subscription with its items, as
+`data.subscription` is the subscription with its plan, as
 `GET /v1/subscriptions/{id}` returns it, without
 `current_billing_period_display` (a date range the API writes out when you
 read it). A cancel's time is the subscription's `canceled_at`. A scheduled
@@ -1171,19 +1171,10 @@ A subscription was created.
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1224,19 +1215,10 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1275,19 +1257,10 @@ the end of a period that has already ended sends it too, just before
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1326,19 +1299,10 @@ could not bill also sends it, and is refused with `unbilled_period`.
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1354,10 +1318,10 @@ could not bill also sends it, and is refused with `unbilled_period`.
 
 ### `subscription.pending_change.scheduled`
 
-A plan change for the next billing period was scheduled. The item's
+A plan change for the next billing period was scheduled. The subscription's
 `pending_plan_id` and `pending_plan_effective_at` show it.
 
-**Also in `data`:** `item_id`.
+**Also in `data`:** nothing.
 
 <details>
 <summary>Example message</summary>
@@ -1366,7 +1330,6 @@ A plan change for the next billing period was scheduled. The item's
 {
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
-    "item_id": "hc_si_golden",
     "subscription": {
       "billing_time": "calendar",
       "cancel_at_period_end": false,
@@ -1377,19 +1340,10 @@ A plan change for the next billing period was scheduled. The item's
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1405,12 +1359,12 @@ A plan change for the next billing period was scheduled. The item's
 
 ### `subscription.pending_change.canceled`
 
-A scheduled plan change was canceled. A cancel call on an item with no
-change scheduled sends nothing. If the change took effect at the period end
+A scheduled plan change was canceled. A cancel call on a subscription with
+no change scheduled sends nothing. If the change took effect at the period end
 before the cancel reached it, the call answers 409 and sends nothing:
 `subscription.pending_change.applied` says what happened.
 
-**Also in `data`:** `item_id`.
+**Also in `data`:** nothing.
 
 <details>
 <summary>Example message</summary>
@@ -1419,7 +1373,6 @@ before the cancel reached it, the call answers 409 and sends nothing:
 {
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
-    "item_id": "hc_si_golden",
     "subscription": {
       "billing_time": "calendar",
       "cancel_at_period_end": false,
@@ -1430,19 +1383,10 @@ before the cancel reached it, the call answers 409 and sends nothing:
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",
@@ -1458,12 +1402,12 @@ before the cancel reached it, the call answers 409 and sends nothing:
 
 ### `subscription.pending_change.applied`
 
-A scheduled plan change was applied at the period end. The item's `plan_id`
-is the new plan, `old_plan_id` the one it left, and `applied_at` when. The
+A scheduled plan change was applied at the period end. The subscription's
+`plan_id` is the new plan, `old_plan_id` the one it left, and `applied_at` when. The
 subscription is as it was just before the period closed. Closing a period
 means Hardcount builds its invoice and starts the next period.
 
-**Also in `data`:** `item_id`, `old_plan_id`, `applied_at`.
+**Also in `data`:** `old_plan_id`, `applied_at`.
 
 <details>
 <summary>Example message</summary>
@@ -1473,7 +1417,6 @@ means Hardcount builds its invoice and starts the next period.
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "applied_at": "2026-10-01T12:00:00Z",
-    "item_id": "hc_si_golden",
     "old_plan_id": "hc_pln_basic",
     "subscription": {
       "billing_time": "calendar",
@@ -1485,19 +1428,10 @@ means Hardcount builds its invoice and starts the next period.
       "customer_id": "hc_cus_golden",
       "display_name": "Acme Pro",
       "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
       "next_billing_at": "2026-11-01T12:00:00Z",
+      "pending_plan_effective_at": "2026-11-01T12:00:00Z",
+      "pending_plan_id": "hc_pln_team",
+      "plan_id": "hc_pln_pro",
       "started_at": "2026-09-01T12:00:00Z",
       "status": "active",
       "tenant_id": "hc_ten_golden",

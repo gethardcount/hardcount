@@ -34,11 +34,7 @@ export interface CustomerUsage {
      * period.
      */
   period: CustomerUsagePeriod;
-  /**
-     * One entry per item of each active subscription. A
-     * subscription with several plans appears once per plan, with the
-     * same `id`.
-     */
+  /** One entry per active subscription, with its plan. */
   subscriptions: CustomerUsageSubscriptionsItem[];
   /** One entry per meter the customer's plans price, with or without usage. */
   meters: CustomerUsageMeter[];

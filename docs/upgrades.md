@@ -49,6 +49,169 @@ backup, and `made by Velox` for one from a later build.
 Install Hardcount fresh, with an empty database: a new VM, or a new Compose
 data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
 
+## Upgrade from v0.11.0
+
+These sections apply to an install on v0.11.0 that upgrades to a later
+release.
+
+### Migration 00260: a subscription holds one plan
+
+The release with migrations `00260_one_plan_per_subscription` to
+`00262_idx_subscriptions_plan` gives each subscription one plan, in place of
+its items. A customer who needs two plans gets two subscriptions, which may
+not bill the same meter. A subscription that the demo, the tutorials or the
+dashboard's default made has one item, and it bills exactly as before.
+
+What the migration does:
+
+- **One item:** the subscription takes the item's plan and its scheduled
+  plan change. Its billing intervals (which plan covered which days) stay.
+- **More than one item** (`POST /v1/subscriptions` with several `items`, or
+  **Add item** in the dashboard): the subscription keeps its oldest item's
+  plan. Each other item becomes a subscription of its own, with the item's
+  plan, scheduled change and billing intervals, and the original's customer,
+  status, billing time, period, next invoice date and scheduled cancel. It
+  started when the item was added, if that is later. Its next invoice bills
+  what the item would have billed, on an invoice of its own. No webhook is
+  sent and no audit log entry is written.
+- **An item an earlier release removed in the middle of a period:** where its
+  billing interval overlaps the days of the item the subscription keeps, or
+  an interval that stays of a removed item added before it, the interval is
+  deleted. Nothing bills that part of the period: see step 2.
+- **A canceled subscription with no item left** takes the plan of the item
+  removed last. One with no item at all keeps no plan.
+- **The rest goes:** the table `subscription_items`, with each item's
+  `metadata`, which no route writes.
+
+A period in which an earlier release moved an item to another plan is still
+billed part by part at its close, each part at its own plan, for its own
+days.
+
+Before you upgrade, on v0.11.0:
+
+1. List the subscriptions with more than one item, in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one
+   VM). `code_after` is each subscription's code after the upgrade: the row
+   with `place` 1 stays on the subscription, and each other row becomes a
+   new subscription with that code.
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT x.subscription_id, x.tenant_id, x.livemode, x.status, x.item_id, x.plan_id, x.place,
+          CASE WHEN x.place = 1 THEN x.code
+               WHEN EXISTS (SELECT 1 FROM subscriptions o
+                            WHERE o.tenant_id = x.tenant_id AND o.livemode = x.livemode
+                              AND o.code = x.code || '-' || x.place)
+               THEN x.code || '-' || x.item_id
+               ELSE x.code || '-' || x.place END AS code_after
+   FROM (SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.status, s.code,
+                i.id AS item_id, i.plan_id,
+                row_number() OVER (PARTITION BY s.id ORDER BY i.created_at, i.id) AS place,
+                count(*) OVER (PARTITION BY s.id) AS items
+         FROM subscriptions s
+         JOIN subscription_items i ON i.subscription_id = s.id AND i.deleted_at IS NULL) x
+   WHERE x.items > 1
+   ORDER BY x.tenant_id, x.subscription_id, x.place;
+   ```
+
+   **You see:** one row for each item of each such subscription, or
+   `(0 rows)`. After the upgrade, an integration that stored the
+   subscription's id, to cancel it or to read its invoices, must learn the
+   new subscriptions' ids: find them by code with
+   `GET /v1/subscriptions?search=<code_after>`. From its next invoice on,
+   each item's part is billed on its new subscription.
+2. List the active subscriptions whose open period holds billing intervals
+   of more than one item, or an interval that does not start at the
+   period's start:
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.code,
+          s.current_billing_period_start, s.current_billing_period_end,
+          bi.subscription_item_id, i.deleted_at AS item_removed_at,
+          bi.plan_id, bi.starts_at, bi.ends_at
+   FROM subscriptions s
+   JOIN billing_intervals bi ON bi.subscription_id = s.id
+   JOIN subscription_items i ON i.id = bi.subscription_item_id
+   WHERE s.status = 'active'
+     AND bi.starts_at < s.current_billing_period_end
+     AND (bi.ends_at IS NULL OR bi.ends_at > s.current_billing_period_start)
+     AND s.id IN (
+         SELECT b.subscription_id
+         FROM billing_intervals b
+         JOIN subscriptions o ON o.id = b.subscription_id
+         WHERE b.starts_at < o.current_billing_period_end
+           AND (b.ends_at IS NULL OR b.ends_at > o.current_billing_period_start)
+         GROUP BY b.subscription_id
+         HAVING count(DISTINCT b.subscription_item_id) > 1
+             OR bool_or(b.starts_at > o.current_billing_period_start))
+   ORDER BY s.tenant_id, s.id, bi.starts_at;
+   ```
+
+   **You see:** one row for each billing interval of each such period, or
+   `(0 rows)`. For each subscription:
+   - Rows of one item, one after the other: an earlier release moved the
+     item to another plan. The close bills each part, as before.
+   - Rows of an item that step 1 does not list with `place` 1: they move
+     with the item to its new subscription, which bills them.
+   - A row with `item_removed_at` set: an earlier release removed the item.
+     When the row overlaps a row of the item with `place` 1 (or, on a
+     subscription with one item left, of that item), or a row that stays of
+     a removed item added before it, the upgrade deletes it, and nothing
+     bills its days: the item's base fee for them, if its plan bills in
+     arrears, and its usage then. A row that overlaps no other row stays,
+     and the close bills it.
+3. For each row step 2 says the upgrade deletes, note its plan, `starts_at`
+   and `ends_at`. After the period closes, bill those days once on a
+   one-off invoice (`POST /v1/invoices`), as
+   [Invoice timing and late usage](ops/runbook/invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice)
+   bills usage that missed an invoice:
+   - the base fee of a plan billed in arrears, prorated as Hardcount does:
+     the fee times the row's whole days in the period, over the period's
+     days;
+   - the usage of each price of the plan from `starts_at` to `ends_at`:
+     `total_units` from
+     `GET /v1/usage-events/aggregate?customer_id=<customer>&meter_id=<meter>&from=<starts_at>&to=<ends_at>`,
+     with the labels of the price's `dimension_match`, priced at the
+     price's rate.
+4. If this database ever ran Hardcount 0.9.2 or earlier, run the check of
+   [Base fees missed at a scheduled plan change](ops/runbook/plan-change-missed-base-fees.md#check)
+   now: it reads the items this upgrade removes.
+5. Stop every copy of v0.11.0 before the new release migrates: v0.11.0
+   reads `subscription_items`, which the migration drops
+   ([Upgrade two or more copies](#upgrade-two-or-more-copies)).
+
+What an API client loses, and gets:
+
+- **Create:** `POST /v1/subscriptions` takes `plan_id`. A body with
+  `items` is refused with `422`, `param` `items`, as any unknown field is.
+- **A subscription** carries `plan_id`, `pending_plan_id` and
+  `pending_plan_effective_at`, and no `items`, in every answer and in every
+  `subscription.*` webhook payload. A webhook stored or queued before the
+  upgrade keeps the payload it was built with.
+- **Plan changes:** `POST /v1/subscriptions/{id}/schedule-plan-change` with
+  `{"plan_id": "hc_pln_…"}` schedules one for the end of the period, and
+  `DELETE /v1/subscriptions/{id}/scheduled-plan-change` cancels it. Both
+  answer the subscription. `PATCH /v1/subscriptions/{id}/items/{itemID}`
+  and `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change` answer
+  `404`.
+- **Webhook events:** `subscription.pending_change.scheduled`,
+  `subscription.pending_change.applied` and
+  `subscription.pending_change.canceled` keep their names and lose
+  `item_id`. A subscription sends one `applied` event when its change takes
+  effect.
+- **The error code** `item_changed` no longer occurs.
+- **The subscriptions export** names the plan in a `plan_id` column, where
+  it had `plan_ids`.
+
+In a subscription's activity, a plan change scheduled before the upgrade
+keeps its line. In the dashboard, the subscription's page shows its plan,
+with **Change plan**, in place of the items card.
+
+Run one version at a time for this upgrade. A copy of v0.11.0 that keeps
+running fails on every subscription it reads or writes: the migration drops
+`subscription_items` and `billing_intervals.subscription_item_id`.
+
 ## Upgrade to v0.11.0
 
 These sections apply on the way to v0.11.0, to an install of an earlier
@@ -445,7 +608,11 @@ A change made before the upgrade, in a billing period that is still open,
 is billed at that period's close as it would have been: each part of the
 period at its own plan, for its own days. From migration 00258 a quantity
 no longer counts, and touching parts on one plan bill as one line
-([items have no quantity](#migration-00258-items-have-no-quantity)).
+([items have no quantity](#migration-00258-items-have-no-quantity)). From
+migration 00260 an added item is billed on a subscription of its own, and
+the days of a removed item that overlap the item the subscription keeps are
+billed nowhere
+([a subscription holds one plan](#migration-00260-a-subscription-holds-one-plan)).
 
 To move a customer to another plan in the middle of a period, do one of:
 

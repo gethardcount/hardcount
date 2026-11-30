@@ -46,7 +46,7 @@ older models only.
 
 Take `meter_id`, `subscription_id` and `plan_id` from the WARN. The
 subscription names the customer:
-`curl -sS "$API/v1/subscriptions/<subscription_id>" -H "Authorization: Bearer $KEY" | jq '{customer_id, plans: [.items[].plan_id]}'`.
+`curl -sS "$API/v1/subscriptions/<subscription_id>" -H "Authorization: Bearer $KEY" | jq '{customer_id, plan_id}'`.
 
 ```bash
 PLAN=<plan_id>; CUSTOMER=<customer_id>; METER=<meter_id>

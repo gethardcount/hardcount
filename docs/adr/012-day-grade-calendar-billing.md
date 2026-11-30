@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan)
 
 ## Status
 Accepted
@@ -324,3 +324,13 @@ threshold fire and its item-threshold count are gone from the flat-window
 readers, so create_preview with a custom window is the one left. The
 residual edge "The fire's flat window after a meter round trip" no longer
 arises.
+
+## Amendment 2026-11-30: a subscription holds one plan
+
+A subscription holds one plan, in place of items (migration 00260). A create
+opens the subscription's one billing interval at the day-snapped period
+start, so a first period still bills its base fee in full. In the amendment
+of 2026-10-22, floor 1 is the start of the subscription's stretch on the
+plan, and floor 3 covers a cancel and a plan change away; item removal no
+longer occurs. Two stretches of one subscription never overlap, so a meter's
+window at one instant comes from one stretch.

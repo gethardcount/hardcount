@@ -150,7 +150,7 @@ func TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt(t *testing
 //
 // Mutation check: answer no status for NotOnPlan → absent.
 func TestBillingStatus_NotOnPlan(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.newMeter("seats", "sum")
 	n0 := unbilledCount(t, "not_on_plan", "api")
 
@@ -279,12 +279,12 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 // invoice bills: no status. An event stamped April 18 is in plan C's window:
 // not_on_plan, and not billed.
 //
-// Mutation check: classify against the current items' plans only → the
-// April 10 event is answered not_on_plan and then billed.
+// Mutation check: classify against the current plan only → the April 10
+// event is answered not_on_plan and then billed.
 func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	swapAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	testutil.EarlierReleaseItemChange(t, uwCtx(swapAt), r.db, r.tenantID, r.itemA, swapAt, r.planC)
+	testutil.EarlierReleasePlanChange(t, uwCtx(swapAt), r.db, r.tenantID, r.subID, swapAt, r.planC)
 
 	arrive := lagP0.AddDate(0, 0, 19)
 	out := r.postLabelled("calls", "before-swap", lagP0.AddDate(0, 0, 9), arrive, 8, nil)
@@ -296,46 +296,6 @@ func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 	if got := usageBilled(r.invoices()); got != 8 {
 		r.logInvoices(r.invoices())
 		t.Errorf("usage billed = %dc, want 8c: plan A's window only", got)
-	}
-}
-
-// TestBillingStatus_RemovedItemStillBillsItsWindow: the subscription has an
-// item on plan D, which prices seats, until an earlier release removed it on
-// April 15. A late seats event
-// stamped April 10 is in that item's window: no status, billed. One stamped
-// April 18 is after it: not_on_plan, not billed.
-//
-// Mutation check: read billing intervals only when an item joined its plan
-// in the period (as the pins do) → the April 10 event is answered
-// not_on_plan and then billed.
-func TestBillingStatus_RemovedItemStillBillsItsWindow(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	seats := r.newMeter("seats", "sum")
-	planD := r.planPricing("plan_d", map[string]any{"meter_id": seats})
-	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
-		"code": "two-items", "display_name": "Two items", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": r.planA}, {"plan_id": planD}},
-	}, http.StatusCreated)
-	r.subID = sub["id"].(string)
-	var itemD string
-	for _, it := range r.sub().Items {
-		if it.PlanID == planD {
-			itemD = it.ID
-		}
-	}
-	removeAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	testutil.EarlierReleaseItemRemoval(t, uwCtx(removeAt), r.db, r.tenantID, itemD, removeAt)
-
-	arrive := lagP0.AddDate(0, 0, 19)
-	out := r.postLabelled("seats", "before-removal", lagP0.AddDate(0, 0, 9), arrive, 8, nil)
-	wantStatus(t, "event in the removed item's window", out, "")
-	out = r.postLabelled("seats", "after-removal", lagP0.AddDate(0, 0, 17), arrive, 300, nil)
-	wantStatus(t, "event after the removal", out, "not_on_plan")
-
-	r.run(lagB.Add(2 * time.Hour))
-	if got := usageBilled(r.invoices()); got != 8 {
-		r.logInvoices(r.invoices())
-		t.Errorf("usage billed = %dc, want 8c: the removed item's window only", got)
 	}
 }
 

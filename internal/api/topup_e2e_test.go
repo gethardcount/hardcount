@@ -333,7 +333,7 @@ func TestTopup_RefundUnusedCredit(t *testing.T) {
 // it from the billing engine. 700 calls at 1c on the open period leave
 // 93.00 of the 100.00 bought unused, refunded at 0.90 each.
 func TestTopup_RefundCountsUnbilledUsage(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
+	r := newLagRig(t, "in_arrears")
 	at := lagP0.Add(10 * 24 * time.Hour)
 	r.ingest(lagP0.Add(24*time.Hour), 700)
 	inv := r.must(http.MethodPost, "/v1/invoices", at, map[string]any{

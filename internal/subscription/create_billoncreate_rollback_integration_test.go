@@ -16,7 +16,7 @@ import (
 
 // TestCreateWithBill_BillFailure_RealTxRollsBackSubscription is the real-Postgres
 // proof of the ADR-056 create atomicity: CreateWithBill inserts the subscription
-// (+ items) and runs billFn (the day-1 in_advance invoice insert) in ONE tx, so
+// (and its first billing interval) and runs billFn (the day-1 in_advance invoice insert) in ONE tx, so
 // a billFn failure must roll the WHOLE create back — no orphaned active
 // subscription with a missing first-period invoice (a permanent revenue leak,
 // since the cycle scheduler skips the just-elapsed in_advance segment). The
@@ -33,7 +33,7 @@ func TestCreateWithBill_BillFailure_RealTxRollsBackSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	// subscription_items has an FK to plans, so the item insert needs a real plan.
+	// subscriptions.plan_id has an FK to plans, so the insert needs a real plan.
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "create-rb-monthly-adv", Name: "Create RB", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance,
@@ -50,9 +50,9 @@ func TestCreateWithBill_BillFailure_RealTxRollsBackSubscription(t *testing.T) {
 		Code: "sub-create-rb", DisplayName: "Create RB", CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 	}, func(tx *sql.Tx, created domain.Subscription) error {
-		// The sub row + items were inserted on THIS tx; returning an error must
+		// The sub row and its interval were inserted on THIS tx; returning an error must
 		// roll them back. created carries the assigned id so the closure could
 		// reference it — but the property under test is the rollback.
 		billFnCalled = true
@@ -68,7 +68,7 @@ func TestCreateWithBill_BillFailure_RealTxRollsBackSubscription(t *testing.T) {
 		t.Fatal("billFn was never invoked — the test is vacuous")
 	}
 
-	// The real assertion: the subscription insert (+ its item) MUST have rolled
+	// The real assertion: the subscription insert MUST have rolled
 	// back. A fresh read sees no subscription for this tenant.
 	subs, total, err := store.List(ctx, ListFilter{TenantID: tenantID})
 	if err != nil {

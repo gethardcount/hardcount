@@ -24,7 +24,7 @@ export type ListSubscriptionsParams = {
  */
 customer_id?: string;
 /**
- * Filter to subscriptions with an item on this plan that has not been removed.
+ * Only the subscriptions on this plan now (`plan_id`; a scheduled change does not count).
  */
 plan_id?: string;
 /**

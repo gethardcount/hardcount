@@ -32,7 +32,7 @@ export interface CustomerCurrency {
 
 export interface CurrencySubscription {
   status: SubscriptionStatus
-  items?: readonly { plan_id: string }[]
+  plan_id?: string
   current_billing_period_start?: string
   created_at?: string
 }
@@ -63,10 +63,8 @@ function customerOwnCurrency(input: Omit<CurrencyInput, 'workspaceDefault'>): Cu
     .sort((a, b) =>
       (b.current_billing_period_start ?? b.created_at ?? '').localeCompare(a.current_billing_period_start ?? a.created_at ?? ''))
   for (const sub of live) {
-    for (const item of sub.items ?? []) {
-      const c = planCurrency.get(item.plan_id)
-      if (c) return { currency: c.toUpperCase(), source: 'subscription' }
-    }
+    const c = sub.plan_id ? planCurrency.get(sub.plan_id) : undefined
+    if (c) return { currency: c.toUpperCase(), source: 'subscription' }
   }
   const newest = [...(input.invoices ?? [])]
     .filter(i => i.currency)

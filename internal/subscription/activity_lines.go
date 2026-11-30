@@ -75,8 +75,8 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		}
 	case domain.AuditActionUpdate:
 		return describeUpdate(meta, lb)
-	case domain.AuditActionSubscriptionItemUpdated:
-		return describeItemUpdated(meta, lb)
+	case domain.AuditActionSubscriptionPlanChange:
+		return describePlanChange(meta, lb)
 	case domain.AuditActionSubscriptionPendingChangeApplied:
 		l.Kind, l.Title = kindPlanChangeApplied, "Scheduled plan change applied"
 		if p := planArrow(meta, lb); p != "" {
@@ -180,7 +180,7 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 	case "item_added":
 		// Written only by earlier releases, which changed a subscription's
 		// items at once. Kept, with the next case and the at-once plan and
-		// quantity changes in describeItemUpdated, so those rows still read.
+		// quantity changes in describePlanChange, so those rows still read.
 		l.Kind, l.Title = kindChanged, "Item added"
 	case "item_removed":
 		l.Kind, l.Title = kindChanged, "Item removed"
@@ -190,11 +190,11 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 	return l
 }
 
-// describeItemUpdated words an AuditActionSubscriptionItemUpdated row.
-func describeItemUpdated(meta map[string]any, lb lineLabels) activity.Line {
+// describePlanChange words an AuditActionSubscriptionPlanChange row.
+func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 	l := activity.Line{Tone: activity.ToneNeutral}
 	switch a := metaString(meta, "action"); a {
-	case domain.SubAuditItemPlanChanged:
+	case domain.SubAuditPlanChangeScheduled:
 		if immediate, _ := meta["immediate"].(bool); immediate {
 			// Written only by earlier releases (see "item_added" in
 			// describeUpdate).
@@ -223,7 +223,7 @@ func describeItemUpdated(meta map[string]any, lb lineLabels) activity.Line {
 		// describeUpdate).
 		l.Kind, l.Title = kindChanged, "Quantity changed"
 	default:
-		return changedFallback("item update action", a)
+		return changedFallback("plan change action", a)
 	}
 	return l
 }

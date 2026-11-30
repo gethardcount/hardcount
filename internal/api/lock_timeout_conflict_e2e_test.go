@@ -43,7 +43,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	// activeRig is a subscription on plan_a from lagP0, its first invoice
 	// paid.
 	activeRig := func(t *testing.T) *lagRig {
-		r := newLagRig(t, "in_advance", false)
+		r := newLagRig(t, "in_advance")
 		r.must(http.MethodPost, "/v1/invoices/"+r.firstInvoiceID()+"/record-payment", lagP0.Add(time.Hour),
 			map[string]any{"note": "fixture"}, http.StatusOK)
 		return r
@@ -73,7 +73,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		return flowCount(t, r.db, `SELECT count(*) FROM invoices WHERE customer_id = $1 AND billing_reason = 'manual'`, r.custID)
 	}
 	pending := func(r *lagRig) string {
-		return r.sub().Items[0].PendingPlanID
+		return r.sub().PendingPlanID
 	}
 	customer := func(r *lagRig) map[string]any {
 		return r.must(http.MethodGet, "/v1/customers/"+r.custID, midAt, nil, http.StatusOK)
@@ -114,7 +114,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			body: func(r *lagRig) any {
 				return map[string]any{
 					"code": "lock-sub", "display_name": "Lock Sub", "customer_id": r.custID,
-					"items": []map[string]any{{"plan_id": r.planA}},
+					"plan_id": r.planA,
 				}
 			},
 			at: lagP0, want: http.StatusCreated,
@@ -131,8 +131,8 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		},
 		{
 			name: "plan_change", rig: activeRig, hold: holdCustomerRules,
-			method: http.MethodPatch, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/items/" + r.itemA },
-			body: func(r *lagRig) any { return map[string]any{"new_plan_id": r.planB} },
+			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/schedule-plan-change" },
+			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planB} },
 			at:   midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
 				if p := pending(r); p != "" {

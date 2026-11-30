@@ -15,13 +15,13 @@ import (
 )
 
 // A canceled subscription carries no cancel schedule and no pending plan
-// change on its items: both say what a live subscription does next. Every
+// change: both say what a live subscription does next. Every
 // cancel writer used to leave them, so the API and the dashboard showed a
 // scheduled cancel (with Undo) or a coming plan change on a canceled
 // subscription.
 
 // liveStateRig is one tenant with two plans, for subscriptions that carry a
-// cancel schedule and a pending plan change on their item.
+// cancel schedule and a pending plan change.
 type liveStateRig struct {
 	t        *testing.T
 	ctx      context.Context
@@ -58,20 +58,20 @@ func (r *liveStateRig) seed(code string) domain.Subscription {
 		Code: code, DisplayName: code, CustomerID: r.custID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &start, CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end, NextBillingAt: &end,
-		Items: []domain.SubscriptionItem{{PlanID: r.planA.ID}},
+		PlanID: r.planA.ID,
 	}
 	sub, err := r.store.Create(r.ctx, r.tenantID, in)
 	if err != nil {
 		r.t.Fatalf("create %s: %v", code, err)
 	}
-	if _, err := schedulePending(r.ctx, r.store, r.tenantID, sub.Items[0].ID, r.planB.ID, end); err != nil {
+	if _, err := schedulePending(r.ctx, r.store, r.tenantID, sub.ID, r.planB.ID, end); err != nil {
 		r.t.Fatalf("pending plan %s: %v", code, err)
 	}
 	if sub, err = r.store.Get(r.ctx, r.tenantID, sub.ID); err != nil {
 		r.t.Fatalf("re-read %s: %v", code, err)
 	}
-	if sub.Items[0].PendingPlanID != r.planB.ID {
-		r.t.Fatalf("seed %s: pending=%q, want %q", code, sub.Items[0].PendingPlanID, r.planB.ID)
+	if sub.PendingPlanID != r.planB.ID {
+		r.t.Fatalf("seed %s: pending=%q, want %q", code, sub.PendingPlanID, r.planB.ID)
 	}
 	return sub
 }
@@ -105,13 +105,11 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 	if sub.CancelAtPeriodEnd {
 		r.t.Errorf("%s: cancel schedule left on a canceled subscription: cancel_at_period_end=%v", label, sub.CancelAtPeriodEnd)
 	}
-	if len(sub.Items) == 0 {
-		r.t.Fatalf("%s: no items", label)
+	if sub.PlanID != r.planA.ID {
+		r.t.Errorf("%s: plan %q, want %s: the cancel keeps the plan the subscription billed", label, sub.PlanID, r.planA.ID)
 	}
-	for _, it := range sub.Items {
-		if it.PendingPlanID != "" || it.PendingPlanEffectiveAt != nil {
-			r.t.Errorf("%s: item %s keeps pending plan %q at %v", label, it.ID, it.PendingPlanID, it.PendingPlanEffectiveAt)
-		}
+	if sub.PendingPlanID != "" || sub.PendingPlanEffectiveAt != nil {
+		r.t.Errorf("%s: keeps pending plan %q at %v", label, sub.PendingPlanID, sub.PendingPlanEffectiveAt)
 	}
 }
 
@@ -125,8 +123,8 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 // the schedule.
 //
 // Mutation: drop retireLiveOnlyStateTx from any one writer and its case
-// fails; drop its items UPDATE and every case fails; queue the event before
-// the retire and every case fails.
+// fails; drop its pending-plan columns from the UPDATE and every case fails;
+// queue the event before the retire and every case fails.
 func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 	r := newLiveStateRig(t, "Cancel Retires Live State")
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))

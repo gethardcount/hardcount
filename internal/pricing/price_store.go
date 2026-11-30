@@ -642,23 +642,22 @@ func endOverridesTx(ctx context.Context, tx *sql.Tx, priceID string, used bool, 
 }
 
 // refuseMeterOverlapTx refuses a price that would add meterID to a used plan
-// when a customer with a live subscription on the plan already has the
-// meter on another item: two live items on one meter would each bill the
-// same usage (rejectMeterOverlap in the subscription service is the same
-// rule at subscription writes). A plan's meters are every meter it ever
-// priced. It reads without locks: a subscription created on another plan at
-// the same moment is not ordered with it (ADR-130 Risks).
+// when a customer with a live subscription on the plan (its plan or its
+// pending plan) already has the meter on another live subscription: two
+// live subscriptions on one meter would each bill the same usage
+// (rejectMeterOverlap in the subscription service is the same rule at
+// subscription writes). A plan's meters are every meter it ever priced. It
+// reads without locks: a subscription created on another plan at the same
+// moment is not ordered with it (ADR-130 Risks).
 func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, planID, meterID string) error {
 	var code string
 	err := tx.QueryRowContext(ctx, `
 		SELECT s2.code
 		FROM subscriptions s
-		JOIN subscription_items si ON si.subscription_id = s.id AND si.deleted_at IS NULL
-		     AND (si.plan_id = $1 OR si.pending_plan_id = $1)
-		JOIN subscriptions s2 ON s2.customer_id = s.customer_id AND s2.status = 'active'
-		JOIN subscription_items si2 ON si2.subscription_id = s2.id AND si2.deleted_at IS NULL AND si2.id <> si.id
-		JOIN plan_prices pp ON pp.meter_id = $2 AND (pp.plan_id = si2.plan_id OR pp.plan_id = si2.pending_plan_id)
+		JOIN subscriptions s2 ON s2.customer_id = s.customer_id AND s2.status = 'active' AND s2.id <> s.id
+		JOIN plan_prices pp ON pp.meter_id = $2 AND (pp.plan_id = s2.plan_id OR pp.plan_id = s2.pending_plan_id)
 		WHERE s.status = 'active'
+		  AND (s.plan_id = $1 OR s.pending_plan_id = $1)
 		ORDER BY s2.code
 		LIMIT 1`, planID, meterID).Scan(&code)
 	if err == sql.ErrNoRows {

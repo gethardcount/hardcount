@@ -76,7 +76,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	}
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-ccy-eur", DisplayName: "EUR", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})

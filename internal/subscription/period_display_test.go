@@ -67,7 +67,7 @@ func TestHandler_Get_PeriodDisplayTZ(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
-			subID, _ := seedSubWithItemAt(t, store, tenantID, "cus_1", "plan_basic", start, end)
+			subID := seedSubAt(t, store, tenantID, "cus_1", "plan_basic", start, end)
 
 			h := NewHandler(NewService(store, nil))
 			h.SetTenantLocator(fakeTenantLocator{loc: tc.orgTZ})

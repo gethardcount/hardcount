@@ -440,13 +440,12 @@ export const api = {
     apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-cancel`),
   clearScheduledSubscriptionCancel: (id: string) =>
     apiRequest<Subscription>('DELETE', `/subscriptions/${id}/scheduled-cancel`),
-  // Schedules an item's plan change for the end of the current period. It
-  // takes an Idempotency-Key (same contract as the credits calls), so a
-  // network-level retry replays the original response.
-  updateSubscriptionItem: (id: string, itemID: string, data: { new_plan_id: string }, idempotencyKey?: string) =>
-    apiRequest<ItemChangeResult>('PATCH', `/subscriptions/${id}/items/${itemID}`, data, { idempotencyKey }),
-  cancelPendingItemChange: (id: string, itemID: string) =>
-    apiRequest<SubscriptionItem>('DELETE', `/subscriptions/${id}/items/${itemID}/pending-change`),
+  // Schedules the subscription's plan change for the end of the current
+  // period. It takes an Idempotency-Key (same contract as the credits calls),
+  // so a network-level retry replays the original response; the generated
+  // hooks cannot send that header yet (docs/dev/openapi-workflow.md).
+  schedulePlanChange: (id: string, data: { plan_id: string }, idempotencyKey?: string) =>
+    apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-plan-change`, data, { idempotencyKey }),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
   // customer + subscription + period.
   // Pass {customer_id} and the server picks the primary active sub +
@@ -652,26 +651,6 @@ export interface Customer {
   email_bounce_reason?: string
 }
 
-export interface SubscriptionItem {
-  id: string
-  subscription_id: string
-  plan_id: string
-  pending_plan_id?: string
-  pending_plan_effective_at?: string
-  // plan_changed_at is when the item's plan last changed: the end of the
-  // period a scheduled change took effect at.
-  plan_changed_at?: string
-  created_at: string
-  updated_at: string
-}
-
-// ItemChangeResult is a scheduled plan change: the item, which keeps its plan
-// and carries the pending one, and when the change takes effect.
-export interface ItemChangeResult {
-  item: SubscriptionItem
-  effective_at: string
-}
-
 // Present while the subscription's billing is failing. The billing run
 // retries with growing waits and stops ("parked") after max_attempts.
 export interface BillingFailure {
@@ -689,10 +668,13 @@ export interface Subscription {
   code: string
   display_name: string
   customer_id: string
-  // items is the authoritative list of priced lines on the subscription.
-  // Present on all list/get responses from FEAT-5 onward. Pre-FEAT-5 code
-  // paths may omit it, so treat as optional and fall back gracefully.
-  items?: SubscriptionItem[]
+  // plan_id is absent only on a canceled subscription an earlier release
+  // left with no plan.
+  plan_id?: string
+  // The scheduled plan change: the plan, and the end of the period it was
+  // scheduled in, when it takes effect. Absent when none is scheduled.
+  pending_plan_id?: string
+  pending_plan_effective_at?: string
   status: SubscriptionStatus
   billing_time: string
   current_billing_period_start?: string

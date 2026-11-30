@@ -52,48 +52,38 @@ type lagRig struct {
 	meterID  string
 	planA    string
 	planB    string // monthly, base 6000c, same meter, same timing
-	planC    string // monthly, base 1000c, no meter, same timing (an add-on)
+	planC    string // monthly, base 1000c, no meter, same timing
 	custExt  string
 	custID   string
 	subID    string
-	itemA    string
 	eventSeq int
 }
 
-func newLagRig(t *testing.T, timing string, withAddOn bool) *lagRig {
+func newLagRig(t *testing.T, timing string) *lagRig {
 	t.Helper()
-	return newLagRigWith(t, timing, withAddOn)
+	return newLagRigWith(t, timing)
 }
 
 // newLagRigWith is newLagRig on a server built with opts (for example an
 // invoice grace).
-func newLagRigWith(t *testing.T, timing string, withAddOn bool, opts ...ServerOption) *lagRig {
+func newLagRigWith(t *testing.T, timing string, opts ...ServerOption) *lagRig {
 	t.Helper()
-	return newLagRigGranted(t, timing, withAddOn, 0, opts...)
+	return newLagRigGranted(t, timing, 0, opts...)
 }
 
 // newLagRigGranted is newLagRigWith with grantCents of customer credit
 // granted before the subscription is created, so its first invoice applies
 // them (ADR-088). 0 grants nothing.
-func newLagRigGranted(t *testing.T, timing string, withAddOn bool, grantCents int64, opts ...ServerOption) *lagRig {
+func newLagRigGranted(t *testing.T, timing string, grantCents int64, opts ...ServerOption) *lagRig {
 	t.Helper()
 	r := newLagRigBare(t, timing, grantCents, opts...)
-	items := []map[string]any{{"plan_id": r.planA}}
-	if withAddOn {
-		items = append(items, map[string]any{"plan_id": r.planC})
-	}
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
-		"code": "lag-sub", "display_name": "Lag Sub", "customer_id": r.custID, "items": items,
+		"code": "lag-sub", "display_name": "Lag Sub", "customer_id": r.custID, "plan_id": r.planA,
 	}, http.StatusCreated)
 	r.subID = sub["id"].(string)
 	s := r.sub()
 	if !s.CurrentBillingPeriodStart.Equal(lagP0) || !s.CurrentBillingPeriodEnd.Equal(lagB) {
 		t.Fatalf("fixture period = [%v, %v), want [%v, %v)", s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, lagP0, lagB)
-	}
-	for _, it := range s.Items {
-		if it.PlanID == r.planA {
-			r.itemA = it.ID
-		}
 	}
 	return r
 }
@@ -357,7 +347,7 @@ func (r *lagRig) exec(query string, args ...any) {
 // Mutation seam: drop the pre-close from Service.ScheduleCancel → the close
 // cancels the subscription retroactively at B and May is never billed.
 func TestCloseLag_ScheduleCancelAtPeriodEnd_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
+	r := newLagRig(t, "in_advance")
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.ingest(lagB.Add(time.Hour), 50)
 
@@ -382,7 +372,7 @@ func TestCloseLag_ScheduleCancelAtPeriodEnd_InGap(t *testing.T) {
 // schedule. The cancel took effect at B; a clear after B cannot undo it. The
 // subscription is canceled at B and May is not billed.
 func TestCloseLag_ClearScheduledCancel_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
+	r := newLagRig(t, "in_advance")
 	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-cancel", lagP0.AddDate(0, 0, 9), nil, http.StatusOK)
 
 	code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/scheduled-cancel", lagB.Add(2*time.Hour), nil)
@@ -410,9 +400,9 @@ func TestCloseLag_ClearScheduledCancel_InGap(t *testing.T) {
 // schedules a change to plan B "at period end". The period running is May,
 // so the change takes effect on Jun 1, and May's prepaid base is plan A's.
 func TestCloseLag_ScheduledPlanChange_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(2*time.Hour),
-		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
+	r := newLagRig(t, "in_advance")
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagB.Add(2*time.Hour),
+		map[string]any{"plan_id": r.planB}, http.StatusOK)
 	r.run(lagB.Add(3 * time.Hour))
 
 	invs := r.invoices()
@@ -422,8 +412,8 @@ func TestCloseLag_ScheduledPlanChange_InGap(t *testing.T) {
 		t.Errorf("May's prepaid base = %dc, want 3000c (plan A; the change was scheduled for the end of May)", may.sum("base_fee"))
 	}
 	s := r.sub()
-	if it := s.Items[0]; it.PlanID != r.planA || it.PendingPlanEffectiveAt == nil || !it.PendingPlanEffectiveAt.Equal(lagP2) {
-		t.Errorf("item plan=%s pending effective=%v, want plan A with the change pending at %v", it.PlanID, it.PendingPlanEffectiveAt, lagP2)
+	if s.PlanID != r.planA || s.PendingPlanEffectiveAt == nil || !s.PendingPlanEffectiveAt.Equal(lagP2) {
+		t.Errorf("plan=%s pending effective=%v, want plan A with the change pending at %v", s.PlanID, s.PendingPlanEffectiveAt, lagP2)
 	}
 }
 
@@ -431,10 +421,10 @@ func TestCloseLag_ScheduledPlanChange_InGap(t *testing.T) {
 // in April for the end of April. Two hours after B the operator cancels the
 // pending change. It took effect at B; May is billed on plan B.
 func TestCloseLag_CancelPendingPlanChange_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": r.planB}, http.StatusOK)
-	code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA+"/pending-change", lagB.Add(2*time.Hour), nil)
+	r := newLagRig(t, "in_advance")
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 9),
+		map[string]any{"plan_id": r.planB}, http.StatusOK)
+	code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/scheduled-plan-change", lagB.Add(2*time.Hour), nil)
 	wantAPIError(t, code, raw, http.StatusConflict, "invalid_state", "already took effect")
 	r.run(lagB.Add(3 * time.Hour))
 
@@ -451,16 +441,16 @@ func TestCloseLag_CancelPendingPlanChange_InGap(t *testing.T) {
 // refused with 409 unbilled_period, and nothing is scheduled: acting on the
 // ended period would decide what its close bills.
 func TestCloseLag_PlanChangeWhileBillingFails_Refused(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
+	r := newLagRig(t, "in_advance")
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = -1 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
-	code, raw := r.do(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagB.Add(time.Hour), map[string]any{"new_plan_id": r.planB})
+	code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagB.Add(time.Hour), map[string]any{"plan_id": r.planB})
 	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	s := r.sub()
 	if !s.CurrentBillingPeriodStart.Equal(lagP0) {
 		t.Fatalf("after the refusal: period start=%v, want Apr 1", s.CurrentBillingPeriodStart)
 	}
-	if it := s.Items[0]; it.PlanID != r.planA || it.PendingPlanID != "" {
-		t.Errorf("item plan=%s pending=%q, want plan A and nothing scheduled", it.PlanID, it.PendingPlanID)
+	if s.PlanID != r.planA || s.PendingPlanID != "" {
+		t.Errorf("plan=%s pending=%q, want plan A and nothing scheduled", s.PlanID, s.PendingPlanID)
 	}
 	if s.BillingFailure == nil {
 		t.Errorf("billing failure not saved; want the refused write's attempt recorded")

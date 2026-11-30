@@ -119,7 +119,7 @@ func release(t *testing.T, hold *sql.Tx) {
 func (r *lagRig) createBody(code, planID string) map[string]any {
 	return map[string]any{
 		"code": code, "display_name": code, "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": planID}},
+		"plan_id": planID,
 	}
 }
 

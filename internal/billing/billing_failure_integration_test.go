@@ -156,7 +156,7 @@ func (env *billFailureEnv) dueSub(t *testing.T, code string, plan domain.Plan, n
 func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan domain.Plan, start, end, next time.Time) domain.Subscription {
 	t.Helper()
 	tmpl.DisplayName, tmpl.CustomerID = tmpl.Code, env.custID
-	tmpl.Items = []domain.SubscriptionItem{{PlanID: plan.ID}}
+	tmpl.PlanID = plan.ID
 	tmpl.BillingTime = domain.BillingTimeCalendar
 	tmpl.StartedAt = &start
 	tmpl.CurrentBillingPeriodStart, tmpl.CurrentBillingPeriodEnd = &start, bivPE(start)

@@ -7,12 +7,12 @@ import { customerPlanIds, customerPlansFirst } from '../src/lib/overridePlans.ts
 
 test('the plans of subscriptions that can still bill, with scheduled moves', () => {
   const ids = customerPlanIds([
-    { status: 'active', items: [{ plan_id: 'pln_a' }, { plan_id: 'pln_b', pending_plan_id: 'pln_c' }] },
-    { status: 'active', items: [{ plan_id: 'pln_d' }] },
-    { status: 'canceled', items: [{ plan_id: 'pln_x' }] },
+    { status: 'active', plan_id: 'pln_a' },
+    { status: 'active', plan_id: 'pln_b', pending_plan_id: 'pln_c' },
+    { status: 'canceled', plan_id: 'pln_x' },
     { status: 'active' },
   ])
-  assert.deepEqual([...ids].sort(), ['pln_a', 'pln_b', 'pln_c', 'pln_d'])
+  assert.deepEqual([...ids].sort(), ['pln_a', 'pln_b', 'pln_c'])
 })
 
 test("the customer's plans come first, each group in its own order", () => {

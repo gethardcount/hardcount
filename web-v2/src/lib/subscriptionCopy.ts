@@ -22,17 +22,18 @@ export function scheduleCancelToast(effectiveLabel: string | undefined): ToastCo
 export const CANCEL_IMMEDIATELY_SENTENCE =
   "Ends the subscription now. Time and usage so far go on a final invoice. Fees already billed stay billed, and unpaid invoices stay owed. This can't be undone."
 
-// "Change plan" moves the item at the end of the current period: the period
+// "Change plan" moves the subscription at the end of the current period: the period
 // close bills the period on the current plan, then applies the change
 // (subscription.Service.SchedulePlanChange). periodEndLabel is the current
 // period's end, formatted as the page shows it; nothing moves money now.
 export function changePlanHelper(periodEndLabel: string | undefined): string {
   const when = periodEndLabel ? `at the end of the current period, ${periodEndLabel}` : 'at the end of the current period'
-  return `The new plan starts ${when}. Until then the item stays on its current plan, and nothing is charged or credited now.`
+  return `The new plan starts ${when}. Until then the subscription stays on its current plan, and nothing is charged or credited now.`
 }
 
-// After "Change plan": the change is scheduled. effectiveLabel is the item's
-// pending_plan_effective_at, formatted, as the server returned it.
+// After "Change plan": the change is scheduled. effectiveLabel is the
+// subscription's pending_plan_effective_at, formatted, as the server returned
+// it.
 export function planChangeToast(effectiveLabel: string | undefined): ToastCopy {
   return {
     title: 'Plan change scheduled',

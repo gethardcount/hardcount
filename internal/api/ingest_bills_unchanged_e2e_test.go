@@ -25,7 +25,7 @@ import (
 // header), a single event sent twice with its key, and an event with
 // dimensions.
 func TestIngest_ValidEventsBillTheSame(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
+	r := newLagRig(t, "in_arrears")
 	ev := func(key string, qty any, ts time.Time) map[string]any {
 		return map[string]any{
 			"external_customer_id": r.custExt, "event_name": "calls", "quantity": qty,

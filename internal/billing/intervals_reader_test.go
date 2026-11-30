@@ -7,69 +7,63 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Unit tests for the ADR-101 segment-source seam's pure pieces:
-// clipping, normalization, equality, and the divergence classifier.
+// Unit tests for the ADR-101 segment-source seam's pure pieces.
 
 var (
 	irPS = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	irPE = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 )
 
-func seg(start, end time.Time, plan string) baseSegment {
-	return baseSegment{start: start, end: end, planID: plan}
-}
-
-func TestMergeEqualAdjacent(t *testing.T) {
+// planStretches clips each row to the window, drops what falls outside or
+// has no width, and merges touching rows on one plan. A plan change survives
+// as two stretches; a gap on one plan stays two stretches.
+func TestPlanStretches_ClipsDropsAndMerges(t *testing.T) {
 	t1 := irPS.AddDate(0, 0, 10)
 	t2 := irPS.AddDate(0, 0, 20)
-
-	// Touching slices on one plan merge; a plan change survives.
-	got := mergeEqualAdjacent([]baseSegment{
-		seg(irPS, t1, "a"), seg(t1, t2, "a"), seg(t2, irPE, "b"),
-	})
-	if len(got) != 2 || !got[0].end.Equal(t2) || got[1].planID != "b" {
-		t.Fatalf("merge mismatch: %+v", got)
-	}
-	// A gap blocks the merge even on one plan.
-	got = mergeEqualAdjacent([]baseSegment{
-		seg(irPS, t1, "a"), seg(t2, irPE, "a"),
-	})
-	if len(got) != 2 {
-		t.Fatalf("gapped equal slices must not merge: %+v", got)
-	}
-}
-
-func TestIntervalSegmentsByItem_ClipsAndDrops(t *testing.T) {
-	t1 := irPS.AddDate(0, 0, 10)
 	before := irPS.AddDate(0, -1, 0)
 	after := irPE.AddDate(0, 0, 5)
-
-	iv := func(item, plan string, start time.Time, end *time.Time) domain.ItemInterval {
-		return domain.ItemInterval{SubscriptionItemID: item, PlanID: plan, StartsAt: start, EndsAt: end}
+	iv := func(plan string, start time.Time, end *time.Time) domain.PlanInterval {
+		return domain.PlanInterval{PlanID: plan, StartsAt: start, EndsAt: end}
 	}
-	byItem := map[string][]domain.ItemInterval{
-		// Open interval from before the window → clipped to [ps, pe].
-		"open": {iv("open", "a", before, nil)},
-		// Sealed inside the window plus successor → two slices.
-		"split": {iv("split", "a", before, &t1), iv("split", "b", t1, nil)},
-		// Zero-width (same-instant transition artifact) → dropped.
-		"zero": {iv("zero", "a", t1, &t1), iv("zero", "b", t1, nil)},
-		// Entire lifetime after the window → no segments at all.
-		"later": {iv("later", "a", after, nil)},
+	type want struct {
+		plan       string
+		start, end time.Time
 	}
-	got := intervalSegmentsByItem(byItem, irPS, irPE)
-
-	if s := got["open"]; len(s) != 1 || !s[0].start.Equal(irPS) || !s[0].end.Equal(irPE) {
-		t.Fatalf("open: %+v", s)
+	cases := []struct {
+		name string
+		rows []domain.PlanInterval
+		want []want
+	}{
+		{"open row from before the window is clipped to it",
+			[]domain.PlanInterval{iv("a", before, nil)},
+			[]want{{"a", irPS, irPE}}},
+		{"a row sealed inside the window and its successor give two stretches",
+			[]domain.PlanInterval{iv("a", before, &t1), iv("b", t1, nil)},
+			[]want{{"a", irPS, t1}, {"b", t1, irPE}}},
+		{"a zero-width row is dropped and its successor stays",
+			[]domain.PlanInterval{iv("a", before, &t1), iv("a", t1, &t1), iv("b", t1, nil)},
+			[]want{{"a", irPS, t1}, {"b", t1, irPE}}},
+		{"touching rows on one plan merge",
+			[]domain.PlanInterval{iv("a", before, &t1), iv("a", t1, &t2), iv("b", t2, nil)},
+			[]want{{"a", irPS, t2}, {"b", t2, irPE}}},
+		{"a gap on one plan keeps two stretches",
+			[]domain.PlanInterval{iv("a", before, &t1), iv("a", t2, nil)},
+			[]want{{"a", irPS, t1}, {"a", t2, irPE}}},
+		{"a row entirely after the window gives nothing",
+			[]domain.PlanInterval{iv("a", after, nil)},
+			nil},
 	}
-	if s := got["split"]; len(s) != 2 || !s[0].end.Equal(t1) || s[1].planID != "b" || !s[1].end.Equal(irPE) {
-		t.Fatalf("split: %+v", s)
-	}
-	if s := got["zero"]; len(s) != 1 || s[0].planID != "b" || !s[0].start.Equal(t1) {
-		t.Fatalf("zero-width must drop, successor stays: %+v", s)
-	}
-	if _, ok := got["later"]; ok {
-		t.Fatalf("lifetime outside window must yield no entry: %+v", got["later"])
+	for _, c := range cases {
+		got := planStretches(c.rows, irPS, irPE)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+			continue
+		}
+		for i, w := range c.want {
+			if got[i].planID != w.plan || !got[i].start.Equal(w.start) || !got[i].end.Equal(w.end) {
+				t.Errorf("%s: stretch %d = %+v, want %+v", c.name, i, got[i], w)
+			}
+		}
 	}
 }
 

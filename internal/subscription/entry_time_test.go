@@ -51,7 +51,7 @@ func subEntries() []subEntry {
 		{"Create", func(t *testing.T, ctx context.Context, svc *Service, _ domain.Subscription, _ time.Time) time.Time {
 			created, err := svc.Create(ctx, "t1", CreateInput{
 				Code: "sub-created", DisplayName: "Created", CustomerID: "cus_time",
-				Items: []CreateItemInput{{PlanID: "pln_1"}},
+				PlanID: "pln_1",
 			})
 			if err != nil {
 				t.Fatalf("Create: %v", err)
@@ -95,21 +95,21 @@ func subEntries() []subEntry {
 			return out.UpdatedAt
 		}},
 		{"SchedulePlanChange", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
-			res, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "pln_2"})
+			res, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "pln_2"})
 			if err != nil {
 				t.Fatalf("SchedulePlanChange: %v", err)
 			}
-			return res.Item.UpdatedAt
+			return res.UpdatedAt
 		}},
-		{"CancelPendingItemChange", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time {
-			if _, err := svc.store.SetItemPendingPlanTx(context.Background(), nil, "t1", sub.Items[0].ID, "pln_2", base.Add(72*time.Hour)); err != nil {
+		{"CancelPendingPlanChange", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time {
+			if _, err := svc.store.SetPendingPlanTx(context.Background(), nil, "t1", sub.ID, "pln_2", base.Add(72*time.Hour)); err != nil {
 				t.Fatalf("seed pending plan: %v", err)
 			}
-			item, _, err := svc.CancelPendingItemChange(ctx, "t1", sub.ID, sub.Items[0].ID)
+			out, _, err := svc.CancelPendingPlanChange(ctx, "t1", sub.ID)
 			if err != nil {
-				t.Fatalf("CancelPendingItemChange: %v", err)
+				t.Fatalf("CancelPendingPlanChange: %v", err)
 			}
-			return item.UpdatedAt
+			return out.UpdatedAt
 		}},
 	}
 }
@@ -122,7 +122,7 @@ func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, 
 	seed := domain.Subscription{
 		Code: "sub-time", DisplayName: "Time", CustomerID: "cus_time", Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
-		Items: []domain.SubscriptionItem{{PlanID: "pln_1"}},
+		PlanID: "pln_1",
 	}
 	sub, err := store.CreateWithBill(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed, nil)
 	if err != nil {

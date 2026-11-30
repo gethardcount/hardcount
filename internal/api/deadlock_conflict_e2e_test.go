@@ -35,7 +35,7 @@ import (
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler →
 // the first answer is a 500, and the same key replays it.
 func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
+	r := newLagRig(t, "in_arrears")
 	cancelAt := lagP0.AddDate(0, 0, 10)
 	const key = "idem-e2e-cancel-deadlock"
 	path := "/v1/subscriptions/" + r.subID + "/cancel"

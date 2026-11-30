@@ -1825,7 +1825,7 @@ type usageOpenPeriods struct {
 
 type usageLiveSubscriptions interface {
 	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
-	ListItemIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.ItemInterval, error)
+	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
 	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
 }
 
@@ -1867,7 +1867,7 @@ func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID 
 		}
 		start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 		sp := subPins{sub: sub, atPin: map[string]int{}}
-		intervals, err := a.subs.ListItemIntervals(ctx, tenantID, sub.ID)
+		intervals, err := a.subs.ListPlanIntervals(ctx, tenantID, sub.ID)
 		if err != nil {
 			return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 		}

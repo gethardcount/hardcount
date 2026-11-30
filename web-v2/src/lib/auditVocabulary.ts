@@ -38,9 +38,9 @@ function isTopupRow(entry: AuditEntry): boolean {
 
 export function describeAction(entry: AuditEntry): string {
   const label = entry.resource_label || ''
-  // Item-level audit rows carry the meaningful discriminator in
-  // metadata.action (item_plan_changed) — surface it cleanly instead of
-  // dumping the raw dotted action.
+  // Some audit rows carry the meaningful discriminator in metadata.action
+  // (a scheduled plan change's item_plan_changed) — surface it cleanly
+  // instead of dumping the raw dotted action.
   const metaAction = (entry.metadata?.action as string) || ''
   switch (entry.action) {
     case 'export':

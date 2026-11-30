@@ -12,95 +12,90 @@ import (
 
 // ADR-101: billing_intervals writers.
 //
-// Every write that changes what an item bills records its billable
-// lifetime [starts_at, ends_at) in the SAME transaction as the item write:
-// a create opens one interval per item, the boundary apply of a scheduled
-// plan change ends the item's interval and opens its successor, and a cancel
-// seals them all. The billing reader reads only this table, and nothing
-// reconstructs it: every database starts from the goose baseline with these
-// writers in place, so the table is complete from an item's first billable
-// instant (TestIntervals_FreshDatabaseNeedsNoBackfill).
+// Every write that changes the plan a subscription bills records, in the
+// same transaction, which plan covers [starts_at, ends_at): a create opens
+// the subscription's first row, ApplyDuePlanChange ends the open row at the
+// period boundary and opens the next, and a cancel closes the open row. The
+// billing reader reads only this table, and nothing reconstructs it: every
+// database starts from the goose baseline with these writers in place, so
+// the table is complete from a subscription's first billable instant
+// (TestIntervals_FreshDatabaseNeedsNoBackfill).
 //
 // Interval writers run on the caller's tx and are loud: a failed interval
-// write fails the whole item write. The table's exclusion constraints (one
-// open per item, no overlaps) turn writer bugs into transaction errors
-// instead of silent misbilling. Lock order everywhere is subscription row →
-// item rows → interval rows.
+// write fails the whole write. The table's exclusion constraints (one open
+// row per subscription, no two rows of a subscription overlapping) turn
+// writer bugs into transaction errors instead of silent misbilling. Lock
+// order everywhere is subscription row, then interval rows.
 
-// intervalOpenForItems opens one interval per item at the subscription's
-// current_billing_period_start — the creation writer. The stored period
-// start is used as is: it is already day-snapped (firstPeriodFromStart), and
-// re-snapping here would re-introduce the derive-at-read bug class this
-// table exists to end. livemode is stamped by the set_livemode trigger from
-// the tx session, like every mode-aware table.
-func intervalOpenForItems(ctx context.Context, tx *sql.Tx, sub domain.Subscription, source string) error {
+// intervalOpen opens the subscription's first interval, on its plan, at its
+// current_billing_period_start, for a create. The period start is used as
+// stored (firstPeriodFromStart already snapped it to the day): deriving it
+// again could disagree with the period the subscription bills, the mismatch
+// this table exists to prevent. The set_livemode trigger stamps livemode
+// from the tx session.
+func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, source string) error {
 	if sub.CurrentBillingPeriodStart == nil {
 		return fmt.Errorf("interval open (%s): subscription %s is %s with no current_billing_period_start", source, sub.ID, sub.Status)
 	}
-	for _, it := range sub.Items {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
-			VALUES ($1,$2,$3,$4,$5,$6)`,
-			sub.TenantID, sub.ID, it.ID, it.PlanID, *sub.CurrentBillingPeriodStart, source,
-		)
-		if err != nil {
-			return fmt.Errorf("open billing interval item %s (%s): %w", it.ID, source, err)
-		}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
+		VALUES ($1,$2,$3,$4,$5)`,
+		sub.TenantID, sub.ID, sub.PlanID, *sub.CurrentBillingPeriodStart, source,
+	); err != nil {
+		return fmt.Errorf("open billing interval of subscription %s (%s): %w", sub.ID, source, err)
 	}
 	return nil
 }
 
-// intervalChangePlan ends the item's open interval at `at` and opens its
-// successor on newPlanID: the writer of a scheduled plan change, applied at
-// the period boundary it was due at. `at` must fall inside the open
-// interval. An item with no open interval, or an instant
-// before it starts, is a writer bug and fails the tx. An item already on
-// newPlanID writes nothing.
-func intervalChangePlan(ctx context.Context, tx *sql.Tx, itemID string, at time.Time, newPlanID string) error {
-	var id, tenantID, subID, planID string
+// intervalChangePlan ends the subscription's open interval at `at` and opens
+// the next one on newPlanID, for a scheduled plan change applied at the
+// period boundary it was due at. No open interval, or an `at` before the
+// open interval starts, is a writer bug and fails the tx. An open interval
+// already on newPlanID is left as it is.
+func intervalChangePlan(ctx context.Context, tx *sql.Tx, subscriptionID string, at time.Time, newPlanID string) error {
+	var id, tenantID, planID string
 	var startsAt time.Time
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, subscription_id, plan_id, starts_at
+		SELECT id, tenant_id, plan_id, starts_at
 		FROM billing_intervals
-		WHERE subscription_item_id = $1 AND ends_at IS NULL
+		WHERE subscription_id = $1 AND ends_at IS NULL
 		FOR UPDATE`,
-		itemID,
-	).Scan(&id, &tenantID, &subID, &planID, &startsAt)
+		subscriptionID,
+	).Scan(&id, &tenantID, &planID, &startsAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("interval plan change: item %s has no open billing interval", itemID)
+		return fmt.Errorf("interval plan change: subscription %s has no open billing interval", subscriptionID)
 	}
 	if err != nil {
-		return fmt.Errorf("interval plan change item %s: %w", itemID, err)
+		return fmt.Errorf("interval plan change of subscription %s: %w", subscriptionID, err)
 	}
 	if startsAt.After(at) {
-		return fmt.Errorf("interval plan change: instant %s is before item %s's open interval (sub %s)", at.UTC().Format(time.RFC3339Nano), itemID, subID)
+		return fmt.Errorf("interval plan change: instant %s is before subscription %s's open interval", at.UTC().Format(time.RFC3339Nano), subscriptionID)
 	}
 	if planID == newPlanID {
 		return nil
 	}
-	// Seal the open interval at `at` (shrink BEFORE insert so the no-overlap
-	// exclusion never sees both ranges wide).
+	// Close the open interval before the insert, so neither exclusion
+	// constraint (no overlap, one open row) refuses the new row.
 	if _, err := tx.ExecContext(ctx, `UPDATE billing_intervals SET ends_at = $1 WHERE id = $2`, at, id); err != nil {
 		return fmt.Errorf("interval plan change close %s: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
-		VALUES ($1,$2,$3,$4,$5,'plan_scheduled')`,
-		tenantID, subID, itemID, newPlanID, at,
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
+		VALUES ($1,$2,$3,$4,'plan_scheduled')`,
+		tenantID, subscriptionID, newPlanID, at,
 	); err != nil {
-		return fmt.Errorf("interval plan change open item %s: %w", itemID, err)
+		return fmt.Errorf("interval plan change open of subscription %s: %w", subscriptionID, err)
 	}
 	return nil
 }
 
-// intervalCloseAllForCancel seals every open interval under the sub at
-// LEAST(canceledAt, current period end): a cancel now closes at the cancel
-// instant, and a cancel at the period's end, fired by a close that may run
-// late, closes no later than the period the final invoice covers.
-// GREATEST(starts_at, …) is the floor: an interval that opened after the
-// cancel instant gets zero width, not a negative range, and the earlier,
-// already-billed intervals keep their history.
-func intervalCloseAllForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, canceledAt time.Time) error {
+// intervalCloseForCancel closes the subscription's open interval at the
+// earlier of canceledAt and the current period end: a cancel now closes at
+// the cancel instant, and a scheduled cancel, fired by a close that may run
+// late, no later than the period the final invoice covers. An interval that
+// opened after that instant gets zero width (GREATEST(starts_at, …)), not a
+// negative range.
+func intervalCloseForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, canceledAt time.Time) error {
 	closeAt := canceledAt
 	if sub.CurrentBillingPeriodEnd != nil && sub.CurrentBillingPeriodEnd.Before(closeAt) {
 		closeAt = *sub.CurrentBillingPeriodEnd
@@ -111,7 +106,7 @@ func intervalCloseAllForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subsc
 		closeAt, sub.ID,
 	)
 	if err != nil {
-		return fmt.Errorf("interval close-all (cancel) sub %s: %w", sub.ID, err)
+		return fmt.Errorf("interval close (cancel) sub %s: %w", sub.ID, err)
 	}
 	return nil
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -59,10 +58,11 @@ type PreviewTotal struct {
 	AmountCents int64  `json:"amount_cents"`
 }
 
-// PreviewResult is the response shape of POST /v1/invoices/create_preview. PlanName is a comma-separated
-// list of the item plans the estimate reads (after any change due at the
-// close), then, in the cycle estimate, each plan only a segment of the
-// period still bills (a pre-swap plan, a removed item).
+// PreviewResult is the response shape of POST /v1/invoices/create_preview.
+// PlanName is the plan the estimate reads (after any change due at the
+// close). In the cycle estimate it is followed, comma-separated, by each
+// plan that only a stretch of the period bills: a plan an earlier release
+// changed away from in the middle of the period.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`
@@ -76,22 +76,19 @@ type PreviewResult struct {
 }
 
 // previewCycle estimates the invoice the cycle close will issue for the
-// subscription's CURRENT period. It is what the operator surfaces show (the
-// subscription page and create_preview's default window), so it mirrors the
-// close: base fees come from the close's own closeBaseFeeLines (a calendar
-// stub, or a part of the period an earlier release's item change left,
-// prorates exactly as the invoice will), and
-// usage is rated over
-// the same per-meter windows the close bills (meterUsageIntervals). Before
-// 2026-10-16 the preview showed the full base fee for a 19-day calendar stub
-// the close billed at 19/31 (M-SUB-1).
+// subscription's current period, the estimate the subscription page and
+// create_preview's default window show. It mirrors the close: base fees
+// come from closeBaseFeeLines (a calendar stub, or the part of a period an
+// earlier release's plan change left, prorates as on the invoice, M-SUB-1),
+// and usage is rated over the close's per-meter windows
+// (meterUsageIntervals).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
-	// The close applies the plan changes due at this boundary before it
-	// reads plans (applyDueScheduledPlanChanges), so its estimate reads the
-	// items as the close will (A5).
-	sub = withDuePlanChanges(sub, periodEnd)
+	// The close applies the plan change due at this boundary before it
+	// reads plans (applyDueScheduledPlanChange), so its estimate reads the
+	// plan as the close will (A5).
+	sub = withDuePlanChange(sub, periodEnd)
 	return e.previewWindow(ctx, sub, periodStart, periodEnd, true)
 }
 
@@ -107,43 +104,29 @@ func (e *Engine) previewWithWindow(ctx context.Context, sub domain.Subscription,
 // for [periodStart, periodEnd] (previewCycle); asClose=false is the flat
 // window estimate (previewWithWindow).
 func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, asClose bool) (PreviewResult, error) {
-	plans := make(map[string]domain.Plan, len(sub.Items))
-	planNames := make([]string, 0, len(sub.Items))
-	for _, it := range sub.Items {
-		if _, ok := plans[it.PlanID]; ok {
-			continue
-		}
-		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return PreviewResult{}, fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		plans[it.PlanID] = pl
-		planNames = append(planNames, pl.Name)
+	plans, err := e.subscriptionPlan(ctx, sub)
+	if err != nil {
+		return PreviewResult{}, err
 	}
+	plan := plans[sub.PlanID]
 
-	// ADR-031: when ANY item is in_advance, the cycle invoice's
-	// HEADER period shifts to the upcoming period (engine.billOnePeriod
-	// does the same). Preview must mirror this so the operator's
-	// "what does the next invoice look like" answer matches what
-	// actually lands. Totals are unchanged either way — only the
-	// period label differs.
+	// ADR-031: a plan billed in advance moves the cycle invoice's period to
+	// the upcoming one (engine.billOnePeriod does the same), so the preview
+	// shows the period the invoice will. Totals are the same either way.
 	invoiceStart, invoiceEnd := periodStart, periodEnd
-	for _, it := range sub.Items {
-		if plans[it.PlanID].BaseBillTiming == domain.BillInAdvance {
-			loc, err := e.tenantLocation(ctx, sub.TenantID)
-			if err != nil {
-				return PreviewResult{}, err
-			}
-			invoiceStart = periodEnd
-			invoiceEnd = domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[it.PlanID].BillingInterval, loc, sub.BillingAnchorDay)
-			break
+	if plan.BaseBillTiming == domain.BillInAdvance {
+		loc, err := e.tenantLocation(ctx, sub.TenantID)
+		if err != nil {
+			return PreviewResult{}, err
 		}
+		invoiceStart = periodEnd
+		invoiceEnd = domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plan.BillingInterval, loc, sub.BillingAnchorDay)
 	}
 
 	result := PreviewResult{
 		CustomerID:         sub.CustomerID,
 		SubscriptionID:     sub.ID,
-		PlanName:           strings.Join(planNames, ", "),
+		PlanName:           plan.Name,
 		BillingPeriodStart: invoiceStart,
 		BillingPeriodEnd:   invoiceEnd,
 		Lines:              []PreviewLine{},
@@ -155,17 +138,11 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 		return e.previewAsClose(ctx, sub, plans, periodStart, periodEnd, result)
 	}
 
-	// Base-fee lines from each subscription item's plan, one fee per item:
-	// a line's quantity is 1 and its unit amount is its amount.
-	//
-	// in_advance items bill the FULL upcoming base (no proration —
-	// preview at cycle close, partial-period creation already settled
-	// by BillOnCreate). in_arrears items bill the period being previewed.
-	for _, it := range sub.Items {
-		plan := plans[it.PlanID]
-		if plan.BaseAmountCents <= 0 {
-			continue
-		}
+	// The plan's base-fee line, quantity 1 at its whole amount. A plan billed
+	// in advance bills the full upcoming fee, unprorated: BillOnCreate
+	// already billed the partial first period. A plan billed in arrears
+	// bills the previewed period.
+	if plan.BaseAmountCents > 0 {
 		desc := plan.Name + " - base fee"
 		if plan.BaseBillTiming == domain.BillInAdvance {
 			desc += " (in advance for upcoming period)"
@@ -193,15 +170,14 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	// usage no price takes and a net-negative bucket (usage corrections) are
 	// soft cases, surfaced as warnings by the rater. A partial preview built
 	// from a failed read is a lie.
-	segsByItem, pins, err := e.estimateSegments(ctx, sub, periodStart, periodEnd)
+	stretches, pins, err := e.estimateSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return PreviewResult{}, err
 	}
 	src := e.prices()
-	stretches := planStretches(sub, segsByItem, periodStart, periodEnd)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
 		return PreviewResult{}, err
@@ -241,22 +217,23 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	currency, err := e.invoiceCurrency(ctx, sub, plans[sub.Items[0].PlanID].Currency)
+	currency, err := e.invoiceCurrency(ctx, sub, plans[sub.PlanID].Currency)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 	src := e.prices()
-	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
+	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
 	}
-	// Plans referenced only by a segment (a removed item, a pre-swap plan)
-	// bill their segment too — same hydration as buildLineItems.
+	// Plans referenced only by a stretch (a plan changed away from in the
+	// middle of the period) bill their stretch too — same hydration as
+	// buildLineItems.
 	known := make(map[string]bool, len(plans))
 	for id := range plans {
 		known[id] = true
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return PreviewResult{}, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
@@ -268,7 +245,7 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	// The close runs at periodEnd; a scheduled cancel firing there skips
 	// the upcoming in_advance base.
 	terminal := shouldFireScheduledCancel(sub, periodEnd, periodEnd)
-	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, currency, loc, terminal)
+	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, currency, loc, terminal)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
@@ -288,7 +265,6 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	// Usage: each (plan, meter) over the windows the plan was on the
 	// subscription, from its usage floor — the close's meterUsageIntervals,
 	// each plan priced at its pin of the period (pinsOf).
-	stretches := planStretches(sub, segsByItem, periodStart, periodEnd)
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {

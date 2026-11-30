@@ -50,14 +50,10 @@ func TestCurrencyPin(t *testing.T) {
 	svc.SetPlanMeterReader(pricingStore)
 	svc.SetProfileReader(custStore)
 
-	create := func(code string, planIDs ...string) (domain.Subscription, error) {
-		items := make([]CreateItemInput, 0, len(planIDs))
-		for _, pid := range planIDs {
-			items = append(items, CreateItemInput{PlanID: pid})
-		}
+	create := func(code, planID string) (domain.Subscription, error) {
 		return svc.Create(ctx, tenantID, CreateInput{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			Items: items, BillingTime: domain.BillingTimeAnniversary,
+			PlanID: planID, BillingTime: domain.BillingTimeAnniversary,
 		})
 	}
 	wantRefusal := func(err error, needle, scenario string) {
@@ -69,10 +65,6 @@ func TestCurrencyPin(t *testing.T) {
 			t.Fatalf("%s: refusal should mention %q, got: %v", scenario, needle, err)
 		}
 	}
-
-	// Mixed-currency item SET at create refuses.
-	_, err = create("pin-mixed", usdA.ID, eurC.ID)
-	wantRefusal(err, "one currency", "mixed item set")
 
 	// Ordering bypass closed: profile EUR set FIRST (store-level, simulating
 	// any pre-guard write), then a USD-plan sub refuses.
@@ -105,8 +97,8 @@ func TestCurrencyPin(t *testing.T) {
 		t.Fatalf("second EUR sub must pass: %v", err)
 	}
 
-	// A plan change to another currency refuses even on a single-item sub:
-	// the outgoing plan bills the period it applies after.
-	_, err = svc.SchedulePlanChange(ctx, tenantID, subEUR.ID, subEUR.Items[0].ID, PlanChangeInput{NewPlanID: usdB.ID})
+	// A plan change to another currency refuses: the outgoing plan bills the
+	// period it applies after.
+	_, err = svc.SchedulePlanChange(ctx, tenantID, subEUR.ID, PlanChangeInput{PlanID: usdB.ID})
 	wantRefusal(err, "current plan", "cross-currency plan change")
 }

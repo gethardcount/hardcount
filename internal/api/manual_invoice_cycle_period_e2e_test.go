@@ -30,7 +30,7 @@ func TestManualInvoiceWithCycleWindow_CycleStillBills(t *testing.T) {
 		{"in advance, finalized manual invoice", "in_advance", lagB, lagP2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newLagRig(t, tc.timing, false)
+			r := newLagRig(t, tc.timing)
 			r.ingest(lagP0.AddDate(0, 0, 5), 40)
 
 			at := lagP0.AddDate(0, 0, 10)

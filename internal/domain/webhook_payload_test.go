@@ -71,6 +71,9 @@ func goldenSubscription() Subscription {
 		Code:                        "acme-pro",
 		DisplayName:                 "Acme Pro",
 		CustomerID:                  "hc_cus_golden",
+		PlanID:                      "hc_pln_pro",
+		PendingPlanID:               "hc_pln_team",
+		PendingPlanEffectiveAt:      at(31 * 24 * time.Hour),
 		Status:                      SubscriptionActive,
 		BillingTime:                 BillingTimeCalendar,
 		StartedAt:                   at(-30 * 24 * time.Hour),
@@ -80,16 +83,6 @@ func goldenSubscription() Subscription {
 		NextBillingAt:               at(31 * 24 * time.Hour),
 		CreatedAt:                   goldenAt.Add(-30 * 24 * time.Hour),
 		UpdatedAt:                   goldenAt,
-		Items: []SubscriptionItem{{
-			ID:                     "hc_si_golden",
-			TenantID:               "hc_ten_golden",
-			SubscriptionID:         "hc_sub_golden",
-			PlanID:                 "hc_pln_pro",
-			PendingPlanID:          "hc_pln_team",
-			PendingPlanEffectiveAt: at(31 * 24 * time.Hour),
-			CreatedAt:              goldenAt.Add(-30 * 24 * time.Hour),
-			UpdatedAt:              goldenAt,
-		}},
 	}
 }
 
@@ -189,15 +182,14 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_payment_method_id": "pm_golden"})
 	case EventPaymentMethodUpdated:
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_customer_id": "cus_golden"})
-	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared:
+	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared,
+		EventSubscriptionPendingChangeScheduled, EventSubscriptionPendingChangeCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), nil)
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "schedule"})
-	case EventSubscriptionPendingChangeScheduled, EventSubscriptionPendingChangeCanceled:
-		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"item_id": "hc_si_golden"})
 	case EventSubscriptionPendingChangeApplied:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{
-			"item_id": "hc_si_golden", "old_plan_id": "hc_pln_basic", "applied_at": goldenAt,
+			"old_plan_id": "hc_pln_basic", "applied_at": goldenAt,
 		})
 	case EventCustomerEmailBounced, EventCustomerEmailComplained:
 		return CustomerWebhookData(goldenCustomer(), map[string]any{"reason": "mailbox does not exist"})

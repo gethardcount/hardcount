@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -14,15 +13,15 @@ import (
 // A subscriber pays a plan as it stands when they join it (ADR-130 §4 step 3,
 // amended 2026-10-26). Each plan of a billing period is priced at one pin:
 // the later of the period start and the first instant in the period the
-// subscription had an item on the plan. A new subscription joins at its
-// start. A subscriber on the plan from before a price change keeps the prices
-// it had until its next period, and one that leaves the plan and joins it
-// again in the period keeps its first pin.
+// subscription was on the plan. A new subscription joins at its start. A
+// subscriber on the plan from before a price change keeps the prices it had
+// until its next period, and one that leaves the plan and joins it again in
+// the period keeps its first pin.
 //
-// A release before migration 00254 also changed items in the middle of a
-// period, and its periods are still billed: an immediate plan swap joined at
-// the swap, an added item at the add. The item changes below are the rows it
-// left (earlierChange, earlierRemove, earlierAddOnTheFirstDay).
+// A release before migration 00254 also changed a subscription's plan in the
+// middle of a period, and its periods are still billed: an immediate plan
+// swap joined at the swap. The plan changes below are the rows it left
+// (earlierChange).
 //
 // The readers of the open period (the preview, customer usage, the live
 // balance) must say what the close then bills. Each request is later than
@@ -43,54 +42,13 @@ func (j *joinRig) soon() time.Time { return time.Now().UTC().Add(time.Minute) }
 // before is an instant in the open period p0 before every write so far.
 func (j *joinRig) before(p0 time.Time) time.Time { return p0.Add(time.Second) }
 
-// item is the subscription's one item on planID.
-func (j *joinRig) item(subID, planID string) string {
+// earlierChange moves the subscription to newPlanID now, as an earlier
+// release's change at once did. On the same plan it only splits the
+// subscription's billing interval.
+func (j *joinRig) earlierChange(subID, newPlanID string) {
 	j.t.Helper()
-	for _, it := range flowList(j.must(time.Time{}, http.MethodGet, "/v1/subscriptions/"+subID, nil, http.StatusOK), "items") {
-		if flowStr(it, "plan_id") == planID {
-			return flowStr(it, "id")
-		}
-	}
-	j.t.Fatalf("subscription %s has no item on plan %s", subID, planID)
-	return ""
-}
-
-// earlierChange moves the subscription's item on planID to newPlanID now, as
-// an earlier release's change at once did. On the same plan it only splits
-// the item's billing interval.
-func (j *joinRig) earlierChange(subID, planID, newPlanID string) {
-	j.t.Helper()
-	testutil.EarlierReleaseItemChange(j.t, postgres.WithLivemode(context.Background(), false), j.db, j.tenantID,
-		j.item(subID, planID), time.Now().UTC(), newPlanID)
-}
-
-// earlierRemove removes the subscription's item on planID now, as an earlier
-// release's removal did.
-func (j *joinRig) earlierRemove(subID, planID string) {
-	j.t.Helper()
-	testutil.EarlierReleaseItemRemoval(j.t, postgres.WithLivemode(context.Background(), false), j.db, j.tenantID,
-		j.item(subID, planID), time.Now().UTC())
-}
-
-// earlierAddOnTheFirstDay adds an item on planID now, on the first day of the
-// period p0, as an earlier release did: its billing interval opens at the
-// period start (the day rule of ADR-012), and the item is created now.
-func (j *joinRig) earlierAddOnTheFirstDay(subID, planID string, p0 time.Time) {
-	j.t.Helper()
-	ctx := postgres.WithLivemode(context.Background(), false)
-	itemID := testutil.EarlierReleaseItemAddition(j.t, ctx, j.db, j.tenantID, subID, planID, p0)
-	tx, err := j.db.BeginTx(ctx, postgres.TxTenant, j.tenantID)
-	if err != nil {
-		j.t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE subscription_items SET created_at = $1, updated_at = $1 WHERE id = $2`, now, itemID); err != nil {
-		j.t.Fatalf("stamp the added item's creation: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		j.t.Fatalf("commit: %v", err)
-	}
+	testutil.EarlierReleasePlanChange(j.t, postgres.WithLivemode(context.Background(), false), j.db, j.tenantID,
+		subID, time.Now().UTC(), newPlanID)
 }
 
 // agreeOpen checks that the open period's readers price the customer's usage
@@ -144,7 +102,7 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 		t.Fatalf("removal on a used plan: effective %q, want next_period", flowStr(w, "effective"))
 	}
 	tokensPrice := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
-	j.earlierChange(earlySub, plan, plan)
+	j.earlierChange(earlySub, plan)
 
 	late := j.customer("pp-join-late")
 	lateSub, lateP0, _ := j.subscribe(time.Time{}, late, plan)
@@ -271,7 +229,7 @@ func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 	j.editTo(planB, callsB, "5", "next_period")
 	tokensB := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+planB+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
 
-	j.earlierChange(moverSub, planA, planB)
+	j.earlierChange(moverSub, planB)
 	at := j.soon()
 	for _, ext := range []string{"pp-swap-on", "pp-swap-mover"} {
 		j.ingest(time.Time{}, ext, "calls", 10, at, nil)
@@ -285,202 +243,32 @@ func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 	wantUsage(t, "moved onto the plan: plan A before the swap, plan B as it stood at the swap", j.cycle(moverSub, p0), map[string]int64{callsA: 10, callsB: 50, tokensB: 20})
 }
 
-// TestE2E_PlanPrices_ItemAddedAfterAChange: an item an earlier release added
-// on the first day of a period, after its plan's price was edited and a price
-// added that day, is priced at the plan as it stands at the add. Its billing
-// interval opens at the period start (the day rule of ADR-012), so the pin
-// comes from the item's own creation. A subscriber already on the plan keeps
-// the old prices for this period.
+// TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin: an earlier release
+// moved a subscription off plan A to plan B and back to A in one period, and
+// A's calls price was edited while it was on B. The subscription was on A
+// first at the period start, so both of A's windows are priced there: every
+// call at 1c, the edit applies from the next period.
 //
-// Mutation: leave the item's creation out of its join, and the added item
-// bills the old rate and not the added price.
-func TestE2E_PlanPrices_ItemAddedAfterAChange(t *testing.T) {
-	j := newJoinRig(t, "item added after a change")
-	calls, tokens, extra := j.meter("calls", "sum"), j.meter("tokens", "sum"), j.meter("extra", "sum")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-	planB, bIDs := j.plan("plan_b", perUnit(tokens, "2", nil))
-	callsA, tokensB := aIDs[0], bIDs[0]
-	on := j.customer("pp-add-on")
-	onSub, p0, p1 := j.subscribe(time.Time{}, on, planB) // plan B is used
-	adder := j.customer("pp-add-adder")
-	adderSub, _, _ := j.subscribe(time.Time{}, adder, planA)
-
-	j.editTo(planB, tokensB, "4", "next_period")
-	extraB := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+planB+"/prices", perUnit(extra, "7", nil), http.StatusCreated), "id")
-
-	j.earlierAddOnTheFirstDay(adderSub, planB, p0)
-	at := j.soon()
-	for _, ext := range []string{"pp-add-on", "pp-add-adder"} {
-		for _, ev := range []string{"calls", "tokens", "extra"} {
-			j.ingest(time.Time{}, ext, ev, 10, at, nil)
-		}
-	}
-
-	j.agreeOpen("already on the plan", on, onSub, 20)
-	j.agreeOpen("added the plan", adder, adderSub, 120)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "already on the plan: the prices its window started with", j.cycle(onSub, p0), map[string]int64{tokensB: 20})
-	wantUsage(t, "added the plan: plan B as it stood at the add", j.cycle(adderSub, p0), map[string]int64{callsA: 10, tokensB: 40, extraB: 70})
-}
-
-// subscribeItems starts a subscription now on one item per plan, billed on
-// the anniversary of its start, and returns its id and first period.
-func (j *joinRig) subscribeItems(customerID string, planIDs ...string) (string, time.Time, time.Time) {
-	j.t.Helper()
-	j.seq++
-	items := make([]map[string]any, 0, len(planIDs))
-	for _, p := range planIDs {
-		items = append(items, map[string]any{"plan_id": p})
-	}
-	out := j.must(time.Time{}, http.MethodPost, "/v1/subscriptions", map[string]any{
-		"code": fmt.Sprintf("pp-sub-%d", j.seq), "display_name": "PP", "customer_id": customerID, "billing_time": "anniversary", "items": items,
-	}, http.StatusCreated)
-	return flowStr(out, "id"), ppTime(j.t, flowStr(out, "current_billing_period_start")), ppTime(j.t, flowStr(out, "current_billing_period_end"))
-}
-
-// TestE2E_PlanPrices_ItemOffAndBackOnTheFirstDay: in an earlier release, an
-// item leaves a plan on the first day of a period, by removal or by an
-// immediate swap to another plan, and an item on the same plan is added later
-// that day, after the plan's price was edited. The added item bills from the period start (the
-// day rule of ADR-012), so its window reaches back over the first item's.
-// The subscription was on the plan first at the period start, so the whole
-// period is priced there, and each event is billed once: every call at 1c.
-//
-// Mutation: pin the plan where its current item joined it, and the calls
-// after the add bill at 5c.
-func TestE2E_PlanPrices_ItemOffAndBackOnTheFirstDay(t *testing.T) {
-	for _, how := range []string{"removed", "swapped_off"} {
-		t.Run(how, func(t *testing.T) {
-			j := newJoinRig(t, "item off and back "+how)
-			calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
-			planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-			planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
-			callsA := aIDs[0]
-			cust := j.customer("pp-off-back")
-			var subID string
-			var p0, p1 time.Time
-			if how == "removed" {
-				subID, p0, p1 = j.subscribeItems(cust, planA, planB)
-			} else {
-				subID, p0, p1 = j.subscribeItems(cust, planA)
-			}
-			j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.before(p0), nil)
-
-			if how == "removed" {
-				j.earlierRemove(subID, planA)
-			} else {
-				j.earlierChange(subID, planA, planB)
-			}
-			j.editTo(planA, callsA, "5", "next_period")
-			j.earlierAddOnTheFirstDay(subID, planA, p0)
-			j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.soon(), nil)
-
-			j.agreeOpen("item off and back on the plan", cust, subID, 20)
-			j.run(p1.Add(time.Hour))
-			wantUsage(t, "each event once, at the plan's prices of the period start: 20 calls at 1c", j.cycle(subID, p0), map[string]int64{callsA: 20})
-		})
-	}
-}
-
-// TestE2E_PlanPrices_MeterMovesPlansOnTheFirstDay: in an earlier release, an
-// item on plan A is removed on the first day of a period, and an item on
-// plan C, which prices the same meter, is added later that day. The added item bills from the
-// period start (ADR-012), so its window reaches back over the removed
-// item's. Each event is billed once: before the removal by plan A, after it
-// by plan C.
-//
-// Mutation: take the earlier window's time out of later windows only within
-// one plan, and the events before the removal are billed by both plans.
-func TestE2E_PlanPrices_MeterMovesPlansOnTheFirstDay(t *testing.T) {
-	j := newJoinRig(t, "meter moves plans")
-	calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-	planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
-	planC, cIDs := j.plan("plan_c", perUnit(calls, "3", nil))
-	callsA, callsC := aIDs[0], cIDs[0]
-	cust := j.customer("pp-moves")
-	subID, p0, p1 := j.subscribeItems(cust, planA, planB)
-	j.ingest(time.Time{}, "pp-moves", "calls", 10, j.before(p0), nil)
-
-	j.earlierRemove(subID, planA)
-	j.earlierAddOnTheFirstDay(subID, planC, p0)
-	j.ingest(time.Time{}, "pp-moves", "calls", 10, j.soon(), nil)
-
-	j.agreeOpen("meter moved plans", cust, subID, 40)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "each event once: plan A before the removal, plan C after", j.cycle(subID, p0), map[string]int64{callsA: 10, callsC: 30})
-}
-
-// between is an instant after every write so far and before the next one,
-// inside the open period: now.
-func (j *joinRig) between() time.Time { return time.Now().UTC() }
-
-// TestE2E_PlanPrices_MeterMovesPlansAndBackOnTheFirstDay: in an earlier
-// release, on the first day of a period a meter moves from plan A (1c) to
-// plan C (3c) and back: A's item is removed, C's added, C's removed and A's
-// added again. The added
-// items bill from the period start (ADR-012). Each event is billed by the
-// plan that priced the meter when it came: before the move and after the
-// move back by plan A, in between by plan C.
-//
-// Mutation: give the overlapping time to the window of the plan pinned
-// first instead of the item that joined first, and plan A takes the whole
-// period: C's events bill at 1c.
-func TestE2E_PlanPrices_MeterMovesPlansAndBackOnTheFirstDay(t *testing.T) {
-	j := newJoinRig(t, "meter moves plans and back")
-	calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-	planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
-	planC, cIDs := j.plan("plan_c", perUnit(calls, "3", nil))
-	callsA, callsC := aIDs[0], cIDs[0]
-	cust := j.customer("pp-moves-back")
-	subID, p0, p1 := j.subscribeItems(cust, planA, planB)
-	j.ingest(time.Time{}, "pp-moves-back", "calls", 10, j.before(p0), nil)
-
-	j.earlierRemove(subID, planA)
-	j.earlierAddOnTheFirstDay(subID, planC, p0)
-	j.ingest(time.Time{}, "pp-moves-back", "calls", 10, j.between(), nil)
-	j.earlierRemove(subID, planC)
-	j.earlierAddOnTheFirstDay(subID, planA, p0)
-	j.ingest(time.Time{}, "pp-moves-back", "calls", 10, j.soon(), nil)
-
-	j.agreeOpen("meter moved plans and back", cust, subID, 50)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "each event by the plan pricing the meter then: 20 at A's 1c, 10 at C's 3c", j.cycle(subID, p0), map[string]int64{callsA: 20, callsC: 30})
-}
-
-// TestE2E_PlanPrices_PriceChangesAndBackOnTheFirstDay: on the first day of a
-// period a plan's calls price is edited from 1c to 5c, and an earlier
-// release removed the subscription's item on the plan and added another,
-// removed that one, and, after the price was edited back to 1c, added a
-// third. The added items bill from the period start (ADR-012). The
-// subscription was on the plan first at the period start, so the plan is
-// priced there for the whole period: every call bills at 1c, once.
-//
-// Mutation: price each item's window at its own join, and the calls of the
-// second item bill at 5c.
-func TestE2E_PlanPrices_PriceChangesAndBackOnTheFirstDay(t *testing.T) {
-	j := newJoinRig(t, "price changes and back")
+// Mutation: pin the plan where the subscription last joined it, and the
+// calls after the move back bill at 5c.
+func TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin(t *testing.T) {
+	j := newJoinRig(t, "plan off and back")
 	calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
 	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
 	planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
 	callsA := aIDs[0]
-	cust := j.customer("pp-price-back")
-	subID, p0, p1 := j.subscribeItems(cust, planA, planB)
-	j.ingest(time.Time{}, "pp-price-back", "calls", 10, j.before(p0), nil)
+	cust := j.customer("pp-off-back")
+	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
+	j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.before(p0), nil)
 
+	j.earlierChange(subID, planB)
 	j.editTo(planA, callsA, "5", "next_period")
-	j.earlierRemove(subID, planA)
-	j.earlierAddOnTheFirstDay(subID, planA, p0)
-	j.ingest(time.Time{}, "pp-price-back", "calls", 10, j.between(), nil)
-	j.earlierRemove(subID, planA)
-	j.editTo(planA, callsA, "1", "next_period")
-	j.earlierAddOnTheFirstDay(subID, planA, p0)
-	j.ingest(time.Time{}, "pp-price-back", "calls", 10, j.soon(), nil)
+	j.earlierChange(subID, planA)
+	j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.soon(), nil)
 
-	j.agreeOpen("price changed and back", cust, subID, 30)
+	j.agreeOpen("plan off and back", cust, subID, 20)
 	j.run(p1.Add(time.Hour))
-	wantUsage(t, "every event once, at the plan's prices of the period start: 30 calls at 1c", j.cycle(subID, p0), map[string]int64{callsA: 30})
+	wantUsage(t, "both of plan A's windows at its prices of the period start: 20 calls at 1c", j.cycle(subID, p0), map[string]int64{callsA: 20})
 }
 
 // graduated is a graduated price body: the first free units at freeCents
@@ -491,56 +279,38 @@ func graduated(meterID string, free int64, freeCents, aboveCents string) map[str
 	}}
 }
 
-// TestE2E_PlanPrices_ItemOffAndBackIsOneWindow: in an earlier release, an
-// item leaves a plan on the first day of a period, by removal or by an
-// immediate swap to another plan, and an item on the same plan is added later
-// that day. The added item bills
-// from the period start (ADR-012), so the plan's peak (max) and calls
-// (graduated) meters each bill one window over the period: the peak once,
-// and the calls' free tier once. A price edit of another meter of the plan in
-// between does not split them.
+// TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow: an earlier release split a
+// subscription's billing interval in the middle of a period without changing
+// its plan. The two rows on one plan touch, so the plan's peak (max) and
+// calls (graduated) meters each bill one window over the period: the peak
+// once, and the calls' free tier once. A price edit of another meter of the
+// plan in between does not split them.
 //
-// Mutation: key a window by its item's own join as well as its plan and
-// meter, and the peak bills twice and the free tier is granted twice.
-func TestE2E_PlanPrices_ItemOffAndBackIsOneWindow(t *testing.T) {
-	for _, how := range []string{"removed", "swapped_off"} {
-		t.Run(how, func(t *testing.T) {
-			j := newJoinRig(t, "item off and back one window "+how)
-			peak, calls, other, tokens := j.meter("peak", "max"), j.meter("calls", "sum"), j.meter("other", "sum"), j.meter("tokens", "sum")
-			planA, aIDs := j.plan("plan_a", perUnit(peak, "1", nil), graduated(calls, 10, "0", "2"), perUnit(other, "1", nil))
-			planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
-			peakA, callsA, otherA := aIDs[0], aIDs[1], aIDs[2]
-			cust := j.customer("pp-one-window")
-			var subID string
-			var p0, p1 time.Time
-			if how == "removed" {
-				subID, p0, p1 = j.subscribeItems(cust, planA, planB)
-			} else {
-				subID, p0, p1 = j.subscribeItems(cust, planA)
-			}
-			first := j.before(p0)
-			j.ingest(time.Time{}, "pp-one-window", "peak", 10, first, nil)
-			j.ingest(time.Time{}, "pp-one-window", "calls", 10, first, nil)
+// Mutation: rate each billing interval row as a window of its own, and the
+// peak bills twice and the free tier is granted twice.
+func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
+	j := newJoinRig(t, "split on one plan")
+	peak, calls, other := j.meter("peak", "max"), j.meter("calls", "sum"), j.meter("other", "sum")
+	planA, aIDs := j.plan("plan_a", perUnit(peak, "1", nil), graduated(calls, 10, "0", "2"), perUnit(other, "1", nil))
+	peakA, callsA, otherA := aIDs[0], aIDs[1], aIDs[2]
+	cust := j.customer("pp-one-window")
+	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
+	first := j.before(p0)
+	j.ingest(time.Time{}, "pp-one-window", "peak", 10, first, nil)
+	j.ingest(time.Time{}, "pp-one-window", "calls", 10, first, nil)
 
-			if how == "removed" {
-				j.earlierRemove(subID, planA)
-			} else {
-				j.earlierChange(subID, planA, planB)
-			}
-			j.editTo(planA, otherA, "5", "next_period")
-			j.earlierAddOnTheFirstDay(subID, planA, p0)
-			at := j.soon()
-			j.ingest(time.Time{}, "pp-one-window", "peak", 10, at, nil)
-			j.ingest(time.Time{}, "pp-one-window", "calls", 10, at, nil)
+	j.earlierChange(subID, planA)
+	j.editTo(planA, otherA, "5", "next_period")
+	at := j.soon()
+	j.ingest(time.Time{}, "pp-one-window", "peak", 10, at, nil)
+	j.ingest(time.Time{}, "pp-one-window", "calls", 10, at, nil)
 
-			j.agreeOpen("item off and back, one window", cust, subID, 30)
-			j.run(p1.Add(time.Hour))
-			inv := j.cycle(subID, p0)
-			wantUsage(t, "one window per meter: a peak of 10 at 1c, 20 calls with 10 free at 2c", inv, map[string]int64{peakA: 10, callsA: 20})
-			if n := len(inv.usage()); n != 2 {
-				t.Errorf("%d usage lines, want 2 (one per meter): %+v", n, inv.usage())
-			}
-		})
+	j.agreeOpen("split on one plan, one window", cust, subID, 30)
+	j.run(p1.Add(time.Hour))
+	inv := j.cycle(subID, p0)
+	wantUsage(t, "one window per meter: a peak of 10 at 1c, 20 calls with 10 free at 2c", inv, map[string]int64{peakA: 10, callsA: 20})
+	if n := len(inv.usage()); n != 2 {
+		t.Errorf("%d usage lines, want 2 (one per meter): %+v", n, inv.usage())
 	}
 }
 

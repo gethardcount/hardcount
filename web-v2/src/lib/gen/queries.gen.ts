@@ -215,6 +215,7 @@ import type {
   RotateCustomerCostDashboardToken200,
   RunBilling200,
   RunBilling206,
+  ScheduleSubscriptionPlanChangeBody,
   SendCreditNote200,
   SendCreditNoteBody,
   SendCustomerPaymentSetupEmail202,
@@ -226,8 +227,6 @@ import type {
   StripeConnection,
   StripeConnectionForbiddenResponse,
   Subscription,
-  SubscriptionItem,
-  SubscriptionItemChangeResult,
   SwitchSessionMode200,
   SwitchSessionModeBody,
   TenantSettings,
@@ -237,7 +236,6 @@ import type {
   UpdateCustomerBody,
   UpdateMeterBody,
   UpdatePlanBody,
-  UpdateSubscriptionItemBody,
   UpdateWebhookEndpointBody,
   UpsertProviderCostBody,
   UsageAggregate,
@@ -5874,19 +5872,18 @@ export const getCreateSubscriptionUrl = () => {
 }
 
 /**
- * Creates a subscription that bills a customer for one or more plans.
- * It starts now, `active` from today: its first period starts today in
- * the account's billing time zone.
+ * Creates a subscription that bills a customer for one plan. It starts
+ * now, `active` from today: its first period starts today in the
+ * account's billing time zone. A customer who needs two plans gets two
+ * subscriptions.
  *
- * All the plans must share one billing interval, one base-fee timing
- * (in advance or in arrears) and one currency. The currency must also
- * match the customer's billing profile and the customer's other
- * `active` subscriptions; canceled ones do not count. No two of the
- * plans may bill the same meter, and none may bill a meter that
- * another `active` subscription of the customer bills. The customer and the plans must
+ * The plan's currency must match the customer's billing profile and
+ * the customer's other `active` subscriptions; canceled ones do not
+ * count. The plan may not bill a meter that another `active`
+ * subscription of the customer bills. The customer and the plan must
  * not be archived.
  *
- * A subscription whose plans bill a non-zero base fee in advance is
+ * A subscription whose plan bills a non-zero base fee in advance is
  * saved together with its first invoice, in one database transaction:
  * both are saved, or neither is. The invoice is then collected like
  * any other invoice.
@@ -5970,8 +5967,8 @@ export const getListSubscriptionsUrl = (params?: ListSubscriptionsParams,) => {
 }
 
 /**
- * Lists the subscriptions of this account and mode, with their items,
- * newest first unless you sort otherwise. The filters combine.
+ * Lists the subscriptions of this account and mode, newest first
+ * unless you sort otherwise. The filters combine.
  * @summary List subscriptions
  */
 export const listSubscriptions = async (params?: ListSubscriptionsParams, options?: RequestInit): Promise<ListSubscriptions200> => {
@@ -6171,7 +6168,7 @@ export const getGetSubscriptionUrl = (id: string,) => {
 }
 
 /**
- * Returns one subscription with its items.
+ * Returns one subscription, with its plan and any scheduled plan change.
  * @summary Get a subscription
  */
 export const getSubscription = async (id: string, options?: RequestInit): Promise<Subscription> => {
@@ -6516,47 +6513,46 @@ export const useClearSubscriptionScheduledCancel = <TError = InvalidBodyResponse
       return useMutation(getClearSubscriptionScheduledCancelMutationOptions(options), queryClient);
     }
 
-export const getUpdateSubscriptionItemUrl = (id: string,
-    itemID: string,) => {
+export const getScheduleSubscriptionPlanChangeUrl = (id: string,) => {
 
 
 
 
-  return `/v1/subscriptions/${id}/items/${itemID}`
+  return `/v1/subscriptions/${id}/schedule-plan-change`
 }
 
 /**
- * Moves one item to another plan at the end of the current period.
- * The subscription must be `active`. A period that ended and is not
- * invoiced yet is billed first, so the change is scheduled for the end
- * of the period that is running.
+ * Moves the subscription to another plan at the end of the current
+ * period. The subscription must be `active`. A period that ended and
+ * is not invoiced yet is billed first, so the change is scheduled for
+ * the end of the period that is running.
  *
- * The item keeps its plan until then, and shows the change in
+ * The subscription keeps its plan until then, and shows the change in
  * `pending_plan_id` and `pending_plan_effective_at`. When the period
- * ends, Hardcount bills it on the item's current plan, moves the item
+ * ends, Hardcount bills it on the current plan, moves the subscription
  * to the new plan and sends `subscription.pending_change.applied`.
  * Cancel the change with
- * `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`. A
- * second change on the item replaces the first.
+ * `DELETE /v1/subscriptions/{id}/scheduled-plan-change`. A second
+ * change replaces the first.
  *
- * A subscription's items do not change in the middle of a period. To
+ * A subscription's plan does not change in the middle of a period. To
  * move a customer to another plan now, cancel the subscription
  * (`POST /v1/subscriptions/{id}/cancel`, which bills the usage so far)
  * and create a new one.
  *
- * Sends `subscription.pending_change.scheduled`.
- * @summary Schedule a plan change on a subscription item
+ * Sends `subscription.pending_change.scheduled` and writes an audit
+ * log entry.
+ * @summary Schedule a plan change
  */
-export const updateSubscriptionItem = async (id: string,
-    itemID: string,
-    updateSubscriptionItemBody: UpdateSubscriptionItemBody, options?: RequestInit): Promise<SubscriptionItemChangeResult> => {
+export const scheduleSubscriptionPlanChange = async (id: string,
+    scheduleSubscriptionPlanChangeBody: ScheduleSubscriptionPlanChangeBody, options?: RequestInit): Promise<Subscription> => {
 
-  return orvalClient<SubscriptionItemChangeResult>(getUpdateSubscriptionItemUrl(id,itemID),
+  return orvalClient<Subscription>(getScheduleSubscriptionPlanChangeUrl(id),
   {
     ...options,
-    method: 'PATCH',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(updateSubscriptionItemBody)
+    body: JSON.stringify(scheduleSubscriptionPlanChangeBody)
   }
 );}
 
@@ -6564,11 +6560,11 @@ export const updateSubscriptionItem = async (id: string,
 
 
 
-export const getUpdateSubscriptionItemMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionItem>>, TError,{id: string;itemID: string;data: UpdateSubscriptionItemBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionItem>>, TError,{id: string;itemID: string;data: UpdateSubscriptionItemBody}, TContext> => {
+export const getScheduleSubscriptionPlanChangeMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>, TError,{id: string;data: ScheduleSubscriptionPlanChangeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>, TError,{id: string;data: ScheduleSubscriptionPlanChangeBody}, TContext> => {
 
-const mutationKey = ['updateSubscriptionItem'];
+const mutationKey = ['scheduleSubscriptionPlanChange'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -6578,10 +6574,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSubscriptionItem>>, {id: string;itemID: string;data: UpdateSubscriptionItemBody}> = (props) => {
-          const {id,itemID,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>, {id: string;data: ScheduleSubscriptionPlanChangeBody}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  updateSubscriptionItem(id,itemID,data,requestOptions)
+          return  scheduleSubscriptionPlanChange(id,data,requestOptions)
         }
 
 
@@ -6591,47 +6587,46 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type UpdateSubscriptionItemMutationResult = NonNullable<Awaited<ReturnType<typeof updateSubscriptionItem>>>
-    export type UpdateSubscriptionItemMutationBody = UpdateSubscriptionItemBody
-    export type UpdateSubscriptionItemMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
+    export type ScheduleSubscriptionPlanChangeMutationResult = NonNullable<Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>>
+    export type ScheduleSubscriptionPlanChangeMutationBody = ScheduleSubscriptionPlanChangeBody
+    export type ScheduleSubscriptionPlanChangeMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
- * @summary Schedule a plan change on a subscription item
+ * @summary Schedule a plan change
  */
-export const useUpdateSubscriptionItem = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionItem>>, TError,{id: string;itemID: string;data: UpdateSubscriptionItemBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+export const useScheduleSubscriptionPlanChange = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>, TError,{id: string;data: ScheduleSubscriptionPlanChangeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updateSubscriptionItem>>,
+        Awaited<ReturnType<typeof scheduleSubscriptionPlanChange>>,
         TError,
-        {id: string;itemID: string;data: UpdateSubscriptionItemBody},
+        {id: string;data: ScheduleSubscriptionPlanChangeBody},
         TContext
       > => {
-      return useMutation(getUpdateSubscriptionItemMutationOptions(options), queryClient);
+      return useMutation(getScheduleSubscriptionPlanChangeMutationOptions(options), queryClient);
     }
 
-export const getCancelSubscriptionItemPendingChangeUrl = (id: string,
-    itemID: string,) => {
+export const getCancelSubscriptionScheduledPlanChangeUrl = (id: string,) => {
 
 
 
 
-  return `/v1/subscriptions/${id}/items/${itemID}/pending-change`
+  return `/v1/subscriptions/${id}/scheduled-plan-change`
 }
 
 /**
- * Cancels the plan change scheduled on an item, sends the
+ * Cancels the scheduled plan change, sends the
  * `subscription.pending_change.canceled` webhook event and writes an
- * audit log entry. Calling it on an item with no scheduled change
- * returns the item unchanged, sends no event and records nothing.
+ * audit log entry. Calling it on a subscription with no scheduled
+ * change returns the subscription unchanged, sends no event and
+ * records nothing.
  *
  * If the period has already ended, or the change took effect while the
  * request ran, the request answers 409.
  * @summary Cancel a scheduled plan change
  */
-export const cancelSubscriptionItemPendingChange = async (id: string,
-    itemID: string, options?: RequestInit): Promise<SubscriptionItem> => {
+export const cancelSubscriptionScheduledPlanChange = async (id: string, options?: RequestInit): Promise<Subscription> => {
 
-  return orvalClient<SubscriptionItem>(getCancelSubscriptionItemPendingChangeUrl(id,itemID),
+  return orvalClient<Subscription>(getCancelSubscriptionScheduledPlanChangeUrl(id),
   {
     ...options,
     method: 'DELETE'
@@ -6644,11 +6639,11 @@ export const cancelSubscriptionItemPendingChange = async (id: string,
 
 
 
-export const getCancelSubscriptionItemPendingChangeMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>, TError,{id: string;itemID: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>, TError,{id: string;itemID: string}, TContext> => {
+export const getCancelSubscriptionScheduledPlanChangeMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>, TError,{id: string}, TContext> => {
 
-const mutationKey = ['cancelSubscriptionItemPendingChange'];
+const mutationKey = ['cancelSubscriptionScheduledPlanChange'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -6658,10 +6653,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>, {id: string;itemID: string}> = (props) => {
-          const {id,itemID} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
 
-          return  cancelSubscriptionItemPendingChange(id,itemID,requestOptions)
+          return  cancelSubscriptionScheduledPlanChange(id,requestOptions)
         }
 
 
@@ -6671,22 +6666,22 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type CancelSubscriptionItemPendingChangeMutationResult = NonNullable<Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>>
+    export type CancelSubscriptionScheduledPlanChangeMutationResult = NonNullable<Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>>
 
-    export type CancelSubscriptionItemPendingChangeMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+    export type CancelSubscriptionScheduledPlanChangeMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Cancel a scheduled plan change
  */
-export const useCancelSubscriptionItemPendingChange = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>, TError,{id: string;itemID: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
+export const useCancelSubscriptionScheduledPlanChange = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof cancelSubscriptionItemPendingChange>>,
+        Awaited<ReturnType<typeof cancelSubscriptionScheduledPlanChange>>,
         TError,
-        {id: string;itemID: string},
+        {id: string},
         TContext
       > => {
-      return useMutation(getCancelSubscriptionItemPendingChangeMutationOptions(options), queryClient);
+      return useMutation(getCancelSubscriptionScheduledPlanChangeMutationOptions(options), queryClient);
     }
 
 export const getGetSubscriptionTimelineUrl = (id: string,) => {
@@ -13285,8 +13280,8 @@ export const getExportSubscriptionsCsvUrl = (params?: ExportSubscriptionsCsvPara
  * Streams every subscription in the caller's mode, newest first,
  * from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
  * billing_time, started_at, canceled_at, current_billing_period_start,
- * current_billing_period_end, next_billing_at, plan_ids (plan IDs
- * joined with `|`), created_at.
+ * current_billing_period_end, next_billing_at, plan_id (the
+ * subscription's plan), created_at.
  *
  * Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work
  * as in the customers export.

@@ -20,7 +20,7 @@ import (
 // PDF and the customer's hosted-page PDF must print all 101 issued notes and
 // no draft.
 func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
-	r := newLagRig(t, "in_advance", true) // first invoice: 4000c, unpaid
+	r := newLagRig(t, "in_advance") // first invoice: 3000c, unpaid
 	invID := r.firstInvoiceID()
 
 	note := func(i int, issue bool) string {
@@ -46,8 +46,8 @@ func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
 	}
 
 	inv := r.invoice(invID)
-	if got := flowInt(inv, "amount_due_cents"); got != 4000-issuedCount*10 {
-		t.Fatalf("amount due = %dc, want %dc (4000c less the issued notes)", got, 4000-issuedCount*10)
+	if got := flowInt(inv, "amount_due_cents"); got != 3000-issuedCount*10 {
+		t.Fatalf("amount due = %dc, want %dc (3000c less the issued notes)", got, 3000-issuedCount*10)
 	}
 
 	code, dashboard := r.do(http.MethodGet, "/v1/invoices/"+invID+"/pdf", lagP0.Add(2*time.Hour), nil)

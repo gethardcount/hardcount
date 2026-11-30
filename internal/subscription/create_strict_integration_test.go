@@ -119,7 +119,7 @@ func (f *strictCreateFixture) subCount() int {
 
 // body builds a create body with the known keys plus extra raw JSON members.
 func (f *strictCreateFixture) body(code, extra string) string {
-	b := `{"code":"` + code + `","display_name":"Strict","customer_id":"` + f.custID + `","items":[{"plan_id":"` + f.planID + `"}]`
+	b := `{"code":"` + code + `","display_name":"Strict","customer_id":"` + f.custID + `","plan_id":"` + f.planID + `"`
 	if extra != "" {
 		b += "," + extra
 	}
@@ -158,16 +158,17 @@ func TestCreateSubscription_UnknownFieldRefused(t *testing.T) {
 		t.Fatalf("a refused create ran the day-1 bill %d times", f.biller.calls)
 	}
 
-	// Nested: an unknown key inside items[] is caught too.
-	rr = f.post(`{"code":"strict-2","display_name":"Strict","customer_id":"`+f.custID+`","items":[{"plan_id":"`+f.planID+`","price":"x"}]}`, "")
+	// The items array the create took before a subscription held one plan
+	// is an unknown key like any other.
+	rr = f.post(`{"code":"strict-2","display_name":"Strict","customer_id":"`+f.custID+`","items":[{"plan_id":"`+f.planID+`"}]}`, "")
 	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("items[].price: status %d, want 422; body %s", rr.Code, rr.Body.String())
+		t.Fatalf("items: status %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
-	if e := decodeEnvelope(t, rr); e.Error.Param != "price" {
-		t.Errorf("nested param: got %q, want price", e.Error.Param)
+	if e := decodeEnvelope(t, rr); e.Error.Param != "items" {
+		t.Errorf("items param: got %q, want items", e.Error.Param)
 	}
 	if n := f.subCount(); n != 0 {
-		t.Fatalf("a refused nested create wrote %d subscription rows", n)
+		t.Fatalf("a refused items create wrote %d subscription rows", n)
 	}
 
 	// Corrected body under the SAME key: the 422 was released, not cached.

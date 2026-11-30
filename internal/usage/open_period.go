@@ -39,7 +39,8 @@ import (
 // Inside a current period an event is placed by the windows the close bills
 // the meter over (billing.PeriodPlan.UsageWindows), not by the period: a
 // window starts no earlier than another subscription's coverage end of the
-// meter, and each instant of a meter is in one window, billed by one plan.
+// meter, and each window is billed by one plan.
+//
 // Before the current period, an event from where the close began to bill the
 // subscription (the start of its first period, at midnight of its first day)
 // is after_close.
@@ -63,10 +64,11 @@ import (
 // read shows the window frozen, it was frozen before this event existed, and
 // nothing counted it.
 //
-// The read is not a lock. A plan swap, an item add or a new subscription
-// that commits between the read and the write can make a flag wrong: the
-// stretch it opens can bill the event. The LiteLLM door reads once per
-// /spend request, so for it the gap is the whole request.
+// The read is not a lock. A new subscription, or a period close that
+// applies a scheduled plan change, committed between the read and the write
+// can make a flag wrong: the stretch it opens can bill the event. The
+// LiteLLM door reads once per /spend request, so for it the gap is the
+// whole request.
 //
 // no_price holds for the same reason the close's price does: a period's
 // price set is fixed at its pin, and a price written later is in force from
@@ -78,11 +80,10 @@ import (
 // wrong. Closing it would take a lock on the plan on every ingest; it is
 // stated instead (ADR-120 amendment).
 //
-// A subscription's first period starts at the start of its first day, and
-// an item added on a period's first day bills from the period start
-// (ADR-012). So a subscription created, or such an item added, later on the
-// event's day can bill an event flagged earlier that day. That is a later
-// change: the flag was true when the event arrived.
+// A subscription's first period starts at the start of its first day
+// (ADR-012). So a subscription created later on the event's day can bill an
+// event flagged earlier that day. That is a later change: the flag was true
+// when the event arrived.
 
 // The billing_status values (UsageEvent.BillingStatus).
 const (
@@ -193,8 +194,8 @@ func (ps PriceSet) classOf(meterID string, labels map[string]any) Class {
 	return NoPrice
 }
 
-// Stretch is one stretch [From, To) of a current period during which an
-// item of the subscription was on PlanID (the close's plan stretches).
+// Stretch is one stretch [From, To) of a current period during which the
+// subscription was on PlanID (the close's plan stretches).
 type Stretch struct {
 	PlanID   string
 	From, To time.Time
@@ -228,14 +229,12 @@ type OpenPeriod struct {
 	// Plans holds, by plan id, each plan's prices at its pin of the period.
 	Plans map[string]PriceSet
 	// Stretches are the period's plan stretches, the ones the close bills
-	// by: a removed item and a plan swapped away from keep theirs.
+	// by: a plan changed away from in the period keeps its stretch.
 	Stretches []Stretch
 	// Windows holds, by meter id, the windows over which the close bills
-	// the meter's usage. Each instant of a meter is in at most one: an item
-	// added on the period's first day reaches back over one that left the
-	// meter earlier that day, and the earlier one keeps that time. A window
-	// starts no earlier than another subscription's coverage end of the
-	// meter.
+	// the meter's usage. Stretches never overlap, so neither do a meter's
+	// windows. A window starts no earlier than another subscription's
+	// coverage end of the meter.
 	Windows map[string][]Window
 }
 

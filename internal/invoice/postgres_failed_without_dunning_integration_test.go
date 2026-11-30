@@ -48,7 +48,7 @@ func TestListFailedWithoutDunningRun_CandidateSet(t *testing.T) {
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-backfill", DisplayName: "Backfill Sub", CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-		StartedAt: &ps, Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
+		StartedAt: &ps, PlanID: plan.ID,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: bivPE(ps),
 	})
 	if err != nil {

@@ -44,7 +44,7 @@ const goldenPath = "testdata/activity_lines.golden.json"
 func subscriptionAuditActions() []string {
 	return []string{
 		domain.AuditActionCreate, domain.AuditActionActivate, domain.AuditActionCancel, domain.AuditActionUpdate,
-		domain.AuditActionSubscriptionItemUpdated, domain.AuditActionSubscriptionPendingChangeApplied,
+		domain.AuditActionSubscriptionPlanChange, domain.AuditActionSubscriptionPendingChangeApplied,
 		domain.AuditActionSubscriptionThresholdCrossed, domain.AuditActionSubscriptionThresholdDeferred,
 		domain.AuditActionSubscriptionProrationFailed, domain.AuditActionSubscriptionNetNegativeUsage,
 	}
@@ -56,7 +56,7 @@ func subscriptionAuditSubActions() []string {
 	return []string{
 		domain.SubAuditCancelScheduled, domain.SubAuditCancelCleared, domain.SubAuditBillingRetried,
 		domain.SubAuditThresholdsSet, domain.SubAuditThresholdsCleared,
-		domain.SubAuditPendingPlanChangeCanceled, domain.SubAuditItemPlanChanged,
+		domain.SubAuditPendingPlanChangeCanceled, domain.SubAuditPlanChangeScheduled,
 	}
 }
 
@@ -277,8 +277,8 @@ func TestSubscriptionAuditWriters_UseTheVocabulary(t *testing.T) {
 // subActionParent is the audit action each metadata "action" rides.
 func subActionParent(sub string) string {
 	switch sub {
-	case domain.SubAuditItemPlanChanged:
-		return domain.AuditActionSubscriptionItemUpdated
+	case domain.SubAuditPlanChangeScheduled:
+		return domain.AuditActionSubscriptionPlanChange
 	}
 	return domain.AuditActionUpdate
 }
@@ -414,7 +414,7 @@ func goldenActionCases(t *testing.T) []actionCase {
 			add(name+"/large amount, other currency", parent, m(map[string]any{"amount_gte": float64(123456789), "item_threshold_count": float64(0), "currency": "INR"}))
 			add(name+"/one item threshold", parent, m(map[string]any{"amount_gte": float64(0), "item_threshold_count": float64(1)}))
 			add(name+"/legacy no currency", parent, m(map[string]any{"amount_gte": float64(5000), "item_threshold_count": float64(0)}))
-		case domain.SubAuditItemPlanChanged:
+		case domain.SubAuditPlanChangeScheduled:
 			add(name+"/at renewal", parent, m(map[string]any{"item_id": "si_1", "old_plan_id": "pln_pro", "new_plan_id": "pln_basic", "effective_at": at(28)}))
 			// Earlier releases wrote immediate false on a scheduled change.
 			add(name+"/at renewal, immediate false", parent, m(map[string]any{"item_id": "si_1", "immediate": false, "old_plan_id": "pln_pro", "new_plan_id": "pln_basic", "effective_at": at(28)}))
@@ -500,7 +500,7 @@ func TestActivityLinesGolden(t *testing.T) {
 func TestActivityLines_NoFallback(t *testing.T) {
 	w := scanSubscriptionAuditWriters(t)
 	for action := range w.actions {
-		if action == domain.AuditActionUpdate || action == domain.AuditActionSubscriptionItemUpdated {
+		if action == domain.AuditActionUpdate || action == domain.AuditActionSubscriptionPlanChange {
 			continue // worded by their metadata action, below
 		}
 		if l := describeSubscriptionAction(action, map[string]any{}, lineLabels{}); l.Kind == kindChanged {
@@ -638,8 +638,8 @@ func TestDescribe_ItemChangeRowsOfEarlierReleasesStillRead(t *testing.T) {
 	}{
 		{domain.AuditActionUpdate, row(map[string]any{"action": "item_added"}), "Item added", ""},
 		{domain.AuditActionUpdate, row(map[string]any{"action": "item_removed"}), "Item removed", ""},
-		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": "item_quantity_changed", "immediate": true}), "Quantity changed", ""},
-		{domain.AuditActionSubscriptionItemUpdated, row(map[string]any{"action": domain.SubAuditItemPlanChanged, "immediate": true}), "Plan changed", ""},
+		{domain.AuditActionSubscriptionPlanChange, row(map[string]any{"action": "item_quantity_changed", "immediate": true}), "Quantity changed", ""},
+		{domain.AuditActionSubscriptionPlanChange, row(map[string]any{"action": domain.SubAuditPlanChangeScheduled, "immediate": true}), "Plan changed", ""},
 		{domain.AuditActionSubscriptionProrationFailed, row(map[string]any{"change_type": "quantity", "error": "pq: deadlock detected"}), "Proration not applied",
 			"The quantity changed, but the prorated difference was not billed or credited."},
 	} {

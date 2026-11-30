@@ -53,8 +53,8 @@ func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantI
 	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
 }
 
-func (a *subStoreAdapter) ApplyDuePendingItemPlansAtomic(ctx context.Context, tenantID, id string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error) {
-	return a.store.ApplyDuePendingItemPlansAtomic(ctx, tenantID, id, now, appliedAt)
+func (a *subStoreAdapter) ApplyDuePlanChange(ctx context.Context, tenantID, id string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error) {
+	return a.store.ApplyDuePlanChange(ctx, tenantID, id, gate, appliedAt)
 }
 
 func (a *subStoreAdapter) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
@@ -222,7 +222,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-e2e-001", DisplayName: "Pro Monthly",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID:     plan.ID,
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
@@ -398,7 +398,7 @@ func TestBillTiming_InAdvance_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-advance-001", DisplayName: "Pro Advance Monthly",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID:     plan.ID,
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

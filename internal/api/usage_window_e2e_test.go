@@ -36,7 +36,7 @@ func (r *lagRig) newSub(code, planID string, at time.Time) string {
 	r.t.Helper()
 	body := map[string]any{
 		"code": code, "display_name": code, "customer_id": r.custID, "billing_time": "anniversary",
-		"items": []map[string]any{{"plan_id": planID}},
+		"plan_id": planID,
 	}
 	out := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)
 	r.subID = out["id"].(string)
@@ -275,18 +275,18 @@ func TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled(t *testing
 	wantUsageBilledOnce(t)
 }
 
-// TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart: A (live
-// since Apr 1, with an add-on) has its metered item removed by an earlier
-// release at 10:00 on day D. B
-// takes the meter at 11:00 and is canceled at 12:00. A keeps everything to
-// 10:00 (a later subscription never moves an earlier one's window), and B
-// bills from 10:00 to its cancel.
-func TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart(t *testing.T) {
-	r := newLagRig(t, "in_arrears", true)
+// TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart: A
+// (live since Apr 1) is moved by an earlier release from its metered plan to
+// plan C, which prices no meter, at 10:00 on day D. B takes the meter at
+// 11:00 and is canceled at 12:00. A keeps everything to 10:00 (a later
+// subscription never moves an earlier one's window), and B bills from 10:00
+// to its cancel.
+func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *testing.T) {
+	r := newLagRig(t, "in_arrears")
 	subA := r.subID
 	r.ingest(time.Date(2026, 4, 5, 9, 0, 0, 0, time.UTC), 100)
 	r.ingest(dayAt(9, 0), 30)
-	testutil.EarlierReleaseItemRemoval(t, uwCtx(dayAt(10, 0)), r.db, r.tenantID, r.itemA, dayAt(10, 0))
+	testutil.EarlierReleasePlanChange(t, uwCtx(dayAt(10, 0)), r.db, r.tenantID, subA, dayAt(10, 0), r.planC)
 	r.ingest(dayAt(10, 30), 40)
 	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
 	r.ingest(dayAt(11, 30), 5)
@@ -295,7 +295,7 @@ func TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart(t *testing
 
 	finalB := r.invoicesOf(subB)
 	if got := usageOf(finalB); got != 45 {
-		t.Errorf("B's final usage = %dc, want 45c: from A's removal at 10:00 to B's cancel", got)
+		t.Errorf("B's final usage = %dc, want 45c: from A's plan change at 10:00 to B's cancel", got)
 	}
 	if len(finalB) == 1 {
 		wantUsageStarts(t, "B's final invoice", finalB[0], dayAt(10, 0))
@@ -305,7 +305,7 @@ func TestUsageWindow_ItemRemovedThenMeterOnNewSub_EachBillsItsOwnPart(t *testing
 	r.run(lagB.Add(time.Hour))
 	cycA := r.cycleInvoice(r.invoices(), lagP0)
 	if got := cycA.sum("usage"); got != 130 {
-		t.Errorf("A's usage = %dc, want 130c: everything to the removal at 10:00", got)
+		t.Errorf("A's usage = %dc, want 130c: everything to the plan change at 10:00", got)
 	}
 	if got := usageOf(r.invoicesOf(subA)) + usageOf(finalB); got != 175 {
 		t.Errorf("usage over the customer's live invoices = %dc, want 175c", got)

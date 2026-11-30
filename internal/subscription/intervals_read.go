@@ -3,81 +3,55 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"sort"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// ListItemIntervals reads the sub's full billing_intervals history —
-// the single segment source post-ADR-101-Phase-4. Deliberately
-// unwindowed: the billing reader clips in Go, and its missing-interval
-// invariant must distinguish "no rows overlap this window" (legitimate
-// zero) from "no rows AT ALL" (a writer bug).
-func (s *PostgresStore) ListItemIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.ItemInterval, error) {
+// ListPlanIntervals reads the subscription's full billing_intervals history,
+// the one record of which plan covered which stretch of time (ADR-101).
+// Deliberately unwindowed: the billing reader clips in Go, and its
+// missing-interval check must tell "no rows overlap this window" (a
+// legitimate zero) from "no rows at all" (a writer bug).
+func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
-	return s.ListItemIntervalsTx(ctx, tx, subscriptionID)
+	return s.ListPlanIntervalsTx(ctx, tx, subscriptionID)
 }
 
-// ListItemIntervalsTx is ListItemIntervals on the caller's transaction. A
+// ListPlanIntervalsTx is ListPlanIntervals on the caller's transaction. A
 // cancel reads the rows on its transaction, after its compare-and-set locked
 // the subscription row, and compares them with the rows it priced from
-// (ADR-139). Every item writer locks that row first, so the read sees every
-// item change committed before the lock.
-func (s *PostgresStore) ListItemIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.ItemInterval, error) {
+// (ADR-139). Every interval writer locks that row first, so the read sees
+// every plan change committed before the lock.
+//
+// The rows come in start order. Rows of one subscription never overlap, so a
+// row that shares its start with another is the zero-width one, and it comes
+// first (ends_at sorts NULLS LAST).
+func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT bi.subscription_item_id, bi.plan_id, bi.starts_at, bi.ends_at, si.created_at
-		FROM billing_intervals bi
-		LEFT JOIN subscription_items si ON si.id = bi.subscription_item_id
-		WHERE bi.subscription_id = $1
-	`, subscriptionID)
+		SELECT plan_id, starts_at, ends_at
+		FROM billing_intervals
+		WHERE subscription_id = $1
+		ORDER BY starts_at, ends_at`, subscriptionID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
-	var intervals []domain.ItemInterval
+	var intervals []domain.PlanInterval
 	for rows.Next() {
-		var iv domain.ItemInterval
-		var itemCreated *time.Time
-		if err := rows.Scan(&iv.SubscriptionItemID, &iv.PlanID, &iv.StartsAt, &iv.EndsAt, &itemCreated); err != nil {
+		var iv domain.PlanInterval
+		if err := rows.Scan(&iv.PlanID, &iv.StartsAt, &iv.EndsAt); err != nil {
 			return nil, err
 		}
-		// The rater pins an added item's window at its creation (ADR-130
-		// §4 step 3). An interval whose item row is gone cannot be pinned.
-		if itemCreated == nil {
-			return nil, fmt.Errorf("billing interval of subscription %s names item %s, which does not exist", subscriptionID, iv.SubscriptionItemID)
-		}
-		iv.ItemCreatedAt = *itemCreated
 		intervals = append(intervals, iv)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// Same order the reader's merge step expects: starts_at, with
-	// zero-width/closed rows before the row that reopened at the same
-	// instant (open/end-later rows last).
-	sort.SliceStable(intervals, func(i, j int) bool {
-		if !intervals[i].StartsAt.Equal(intervals[j].StartsAt) {
-			return intervals[i].StartsAt.Before(intervals[j].StartsAt)
-		}
-		ie, je := intervals[i].EndsAt, intervals[j].EndsAt
-		if ie == nil {
-			return false
-		}
-		if je == nil {
-			return true
-		}
-		return ie.Before(*je)
-	})
-	return intervals, nil
+	return intervals, rows.Err()
 }
 
 // ListCustomerMeterCoverageEnds returns the instants in the open window
@@ -91,8 +65,7 @@ func (s *PostgresStore) ListItemIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 // The source is billing_intervals of the other subscriptions that ended in
 // the window, with a plan's meters every meter it has ever priced, as in
 // FindMeterConflicts. Zero-width rows are left out (they covered nothing).
-// This covers an immediate or scheduled cancel, an item removal and a plan
-// swap away.
+// This covers an immediate or scheduled cancel, and a plan change away.
 func (s *PostgresStore) ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

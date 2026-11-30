@@ -64,17 +64,6 @@ func NewHandler(svc *Service) *Handler {
 // SetAuditLogger configures audit logging for financial operations.
 func (h *Handler) SetAuditLogger(l auditRecorder) { h.auditLogger = l }
 
-// planIDsForAudit projects a sub's items into the audit metadata
-// shape — same as the cancel handler's existing payload, so audit
-// rows from create/cancel/etc carry a consistent plan-ids array.
-func planIDsForAudit(sub domain.Subscription) []string {
-	ids := make([]string, 0, len(sub.Items))
-	for _, it := range sub.Items {
-		ids = append(ids, it.PlanID)
-	}
-	return ids
-}
-
 // SetTenantLocator wires the tenant-billing-timezone resolver (the billing
 // engine), the zone a subscription's period is shown in. When unset, UTC.
 func (h *Handler) SetTenantLocator(l TenantLocator) { h.tzLocator = l }
@@ -127,10 +116,9 @@ func (h *Handler) Routes() chi.Router {
 	r.Delete("/{id}/scheduled-cancel", h.clearScheduledCancel)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
-	// An item's plan changes at the end of the period: PATCH schedules the
-	// change, and DELETE .../pending-change cancels it.
-	r.Patch("/{id}/items/{itemID}", h.updateItem)
-	r.Delete("/{id}/items/{itemID}/pending-change", h.cancelPendingItemChange)
+	// A plan change takes effect at the end of the period.
+	r.Post("/{id}/schedule-plan-change", h.schedulePlanChange)
+	r.Delete("/{id}/scheduled-plan-change", h.cancelScheduledPlanChange)
 	r.Get("/{id}/timeline", h.activityTimeline)
 	return r
 }
@@ -160,7 +148,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if h.auditLogger != nil {
 		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionCreate, "subscription", sub.ID, sub.Code, map[string]any{
 			"customer_id": sub.CustomerID,
-			"plan_ids":    planIDsForAudit(sub),
+			"plan_id":     sub.PlanID,
 		})
 	}
 
@@ -382,14 +370,14 @@ func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// updateItem schedules a plan change on one item, for the end of the current
-// period. The body takes new_plan_id only; any other field is refused, naming
+// schedulePlanChange schedules a plan change for the end of the current
+// period. The body takes plan_id only; any other field is refused, naming
 // it. The close of the period applies the change, after it bills the ended
-// period on the item's current plan.
-func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
+// period on the current plan. The answer is the subscription, with the
+// change in pending_plan_id and pending_plan_effective_at.
+func (h *Handler) schedulePlanChange(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	subID := chi.URLParam(r, "id")
-	itemID := chi.URLParam(r, "itemID")
 
 	var input PlanChangeInput
 	if !respond.DecodeStrict(w, r, &input) {
@@ -405,84 +393,68 @@ func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.svc.SchedulePlanChange(ctx, tenantID, subID, itemID, input)
+	sub, err := h.svc.SchedulePlanChange(ctx, tenantID, subID, input)
 	if err != nil {
 		// A change that lost a deadlock or a lock wait may be sent again: the
 		// only thing it commits first is CloseEndedPeriodFirst's invoice,
 		// which the period CAS never bills twice, and the change returns no
 		// error once its transaction has committed (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription item")
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
 		return
 	}
 
 	if h.auditLogger != nil {
 		payload := map[string]any{
-			"action":  domain.SubAuditItemPlanChanged,
-			"item_id": result.Item.ID,
-			// The item keeps its plan until the change takes effect.
-			"old_plan_id": result.Item.PlanID,
-			"new_plan_id": input.NewPlanID,
+			"action": domain.SubAuditPlanChangeScheduled,
+			// The subscription keeps its plan until the change takes effect.
+			"old_plan_id": sub.PlanID,
+			"new_plan_id": sub.PendingPlanID,
 		}
 		// The boundary the change lands on.
-		if result.Item.PendingPlanEffectiveAt != nil {
-			payload["effective_at"] = result.Item.PendingPlanEffectiveAt.UTC()
+		if sub.PendingPlanEffectiveAt != nil {
+			payload["effective_at"] = sub.PendingPlanEffectiveAt.UTC()
 		}
-		// The row's label is the sub's code.
-		code := ""
-		if s, err := h.svc.Get(ctx, tenantID, subID); err == nil {
-			code = s.Code
-		}
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionItemUpdated, "subscription", subID, code, payload)
+		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionPlanChange, "subscription", sub.ID, sub.Code, payload)
 	}
 
 	// subscription.pending_change.scheduled is queued in the change's
 	// transaction (Service.SchedulePlanChange).
 
-	respond.JSON(w, r, http.StatusOK, result)
+	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// cancelPendingItemChange cancels the plan change scheduled on an item. The
-// store queues subscription.pending_change.canceled in the clear's
-// transaction. Idempotent: with no change scheduled, or one another cancel
-// cleared first, it answers 200 with the unchanged item and records nothing.
-// A change that already took effect answers 409.
-func (h *Handler) cancelPendingItemChange(w http.ResponseWriter, r *http.Request) {
+// cancelScheduledPlanChange cancels the scheduled plan change. The store
+// queues subscription.pending_change.canceled in the clear's transaction.
+// Idempotent: with no change scheduled, or one another cancel cleared first,
+// it answers 200 with the unchanged subscription and records nothing. A
+// change that already took effect answers 409.
+func (h *Handler) cancelScheduledPlanChange(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
 	}
 	tenantID := auth.TenantID(r.Context())
 	subID := chi.URLParam(r, "id")
-	itemID := chi.URLParam(r, "itemID")
 
-	item, canceled, err := h.svc.CancelPendingItemChange(r.Context(), tenantID, subID, itemID)
+	sub, canceled, err := h.svc.CancelPendingPlanChange(r.Context(), tenantID, subID)
 	if err != nil {
-		respond.FromError(w, r, err, "subscription item")
+		respond.FromError(w, r, err, "subscription")
 		return
 	}
 	if !canceled {
 		// Nothing was canceled, so the activity timeline gets no row. The
 		// store queued no event either.
 		audit.MarkSkip(r.Context())
-		respond.JSON(w, r, http.StatusOK, item)
+		h.respondSub(w, r, http.StatusOK, sub)
 		return
 	}
 
 	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", subID, "", map[string]any{
-			"action":  domain.SubAuditPendingPlanChangeCanceled,
-			"item_id": item.ID,
+		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, map[string]any{
+			"action": domain.SubAuditPendingPlanChangeCanceled,
 		})
 	}
 
-	respond.JSON(w, r, http.StatusOK, item)
-}
-
-func planIDsFromItems(items []domain.SubscriptionItem) []string {
-	out := make([]string, 0, len(items))
-	for _, it := range items {
-		out = append(out, it.PlanID)
-	}
-	return out
+	h.respondSub(w, r, http.StatusOK, sub)
 }
 
 // --- Activity timeline (T0-18) ---

@@ -57,6 +57,8 @@ func newBFSeed(t *testing.T, suffix string) *bfSeed {
 	s.exec(`INSERT INTO tenants (id, name, status) VALUES ($1, 'BillingFailure', 'active')`, s.tenantID)
 	s.exec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 		VALUES ($1, $2, 'bf', 'BillingFailure', '', $3, $3)`, "cus_bf"+suffix, s.tenantID, s.now)
+	s.exec(`INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ($1, $2, 'bf', 'BillingFailure', false)`,
+		"pln_bf"+suffix, s.tenantID)
 	return s
 }
 
@@ -90,13 +92,14 @@ func (s *bfSeed) sub(r bfRow) string {
 		failedAt, lastErr = s.now.Add(-time.Hour), "seeded failure"
 	}
 	s.exec(`INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			cancel_at_period_end,
 			livemode,
 			billing_failed_for, billing_failure_count, billing_failed_at, billing_next_attempt_at, billing_last_error,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, (SELECT id FROM customers WHERE tenant_id = $2 LIMIT 1), $3, 'calendar',
+		) VALUES ($1, $2, $1, $1, (SELECT id FROM customers WHERE tenant_id = $2 LIMIT 1),
+		          (SELECT id FROM plans WHERE tenant_id = $2 LIMIT 1), $3, 'calendar',
 		          $4, $5, $5, $6, false, $7, $8, $9, $10, $11, $4, $4)`,
 		r.id, s.tenantID, r.status, r.nextBilling.Add(-30*24*time.Hour), r.nextBilling,
 		r.cancelAtPeriodEnd,

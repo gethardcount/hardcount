@@ -157,7 +157,7 @@ export default function SubscriptionsPage() {
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
   // Server-side streaming export: full tenant dataset (every column
-  // on Subscription including item plan_ids, started/canceled
+  // on Subscription including its plan_id, started/canceled
   // timestamps), not just the currently-visible page.
   const handleExport = async () => {
     try {
@@ -317,17 +317,7 @@ export default function SubscriptionsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {(() => {
-                          const items = sub.items ?? []
-                          if (items.length === 0) return '\u2014'
-                          if (items.length === 1) {
-                            return plans.find(p => p.id === items[0].plan_id)?.name || '\u2014'
-                          }
-                          const title = items
-                            .map(it => plans.find(p => p.id === it.plan_id)?.name || it.plan_id)
-                            .join(', ')
-                          return <span title={title}>{items.length} items</span>
-                        })()}
+                        {plans.find(p => p.id === sub.plan_id)?.name || '\u2014'}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground font-mono truncate max-w-[120px]" title={sub.code}>
                         {sub.code}

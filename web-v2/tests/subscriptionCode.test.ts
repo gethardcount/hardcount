@@ -62,7 +62,7 @@ test('the sentence names the customer and the plan', () => {
 
 // One code and one key per opening: an answer that could not be read keeps
 // both, so the next press replays the first answer instead of creating again.
-const attempt = { key: 'k1', body: { code: 'acme-ai-api', display_name: 'AI API', customer_id: cus, items: [{ plan_id: 'p' }] } }
+const attempt = { key: 'k1', body: { code: 'acme-ai-api', display_name: 'AI API', customer_id: cus, plan_id: 'p' } }
 test('a lost answer resends the same key and body', () => {
   for (const lost of [new ApiError('no answer', 0, { method: 'POST' }), new ApiError('boom', 500, { method: 'POST' }), new ApiError('still running', 409, { code: 'conflict_idempotency', method: 'POST' })]) {
     const next = afterAnswer({ attempt, blocked: false }, lost)

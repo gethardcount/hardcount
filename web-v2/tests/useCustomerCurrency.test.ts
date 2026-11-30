@@ -47,7 +47,7 @@ async function answer(settings: SettingsRead, customer: Customer = {}): Promise<
   const { useCustomerCurrency } = await import('../src/hooks/useCustomerCurrency.ts')
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
   client.setQueryData(['customer-subs-upcoming', CUSTOMER], {
-    data: customer.planCurrency ? [{ status: 'active', items: [{ plan_id: 'pln_1' }], created_at: '2026-10-01T00:00:00Z' }] : [],
+    data: customer.planCurrency ? [{ status: 'active', plan_id: 'pln_1', created_at: '2026-10-01T00:00:00Z' }] : [],
   })
   client.setQueryData(['plans'], { data: customer.planCurrency ? [{ id: 'pln_1', currency: customer.planCurrency }] : [] })
   if (customer.failed === 'profile') fail(client, ['customer-billing-profile', CUSTOMER])

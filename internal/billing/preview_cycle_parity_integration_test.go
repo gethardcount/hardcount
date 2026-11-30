@@ -21,9 +21,9 @@ import (
 // the invoice's, line for line (type, description, quantity, amount).
 //
 // Before the fix the preview billed the FULL base fee for a calendar stub
-// (19/31 days → $120 shown, $73.55 billed), for a mid-period add and for each
-// side of a plan change, and rated usage of a meter added mid-period over the
-// whole period.
+// (19/31 days → $120 shown, $73.55 billed), for an item added mid-period and
+// for each side of a plan change, and rated usage of a meter added
+// mid-period over the whole period.
 
 func previewFingerprint(lineType, desc string, qty decimal.Decimal, amount int64) string {
 	return fmt.Sprintf("%s|%s|%s|%d", lineType, desc, qty.String(), amount)
@@ -54,15 +54,14 @@ type previewParityScenario struct {
 func previewParityScenarios() []previewParityScenario {
 	day := func(n int) time.Time { return parityPS.AddDate(0, 0, n) }
 	var out []previewParityScenario
-	// Every cycle-close shape of the ADR-101 corpus (mid-period add, split
-	// on one plan, plan change, removal, scheduled plan change, same-instant
-	// add and plan change) — the cancel shape bills through BillOnCancel, not
-	// a close.
+	// Every cycle-close shape of the ADR-101 corpus (a subscription split off
+	// from a mid-period add, a split on one plan, a plan change, a scheduled
+	// plan change, a plan change at the interval's start) — the cancel shape
+	// bills through BillOnCancel, not a close.
 	totals := map[string]int64{
-		"full-period": 3100, "creation-day-clamp": 2900, "mid-period-add": 3100 + 4200,
+		"full-period": 3100, "creation-day-clamp": 2900, "split-subscription-from-a-mid-period-add": 4200,
 		"split-on-one-plan": 3100, "plan-change-mid-period": 1200 + 5700,
-		"scheduled-plan-change-at-boundary": 3100, "remove-mid-period": 3100 + 3000,
-		"same-instant-add-and-plan-change": 3100 + 7500,
+		"scheduled-plan-change-at-boundary": 3100, "plan-change-at-the-interval-start": 9300,
 	}
 	for _, sc := range intervalCorpus() {
 		if sc.cancelDay > 0 {
@@ -91,7 +90,7 @@ func previewParityScenarios() []previewParityScenario {
 					CurrentBillingPeriodStart: &start,
 					CurrentBillingPeriodEnd:   &parityPE,
 					NextBillingAt:             &parityPE,
-					Items:                     []domain.SubscriptionItem{{PlanID: p.ID}},
+					PlanID:                    p.ID,
 				})
 				if err != nil {
 					t.Fatalf("create stub sub: %v", err)
@@ -100,11 +99,12 @@ func previewParityScenarios() []previewParityScenario {
 			},
 		},
 		previewParityScenario{
-			// A metered item an earlier release added on day 10: usage
-			// before the add belongs to no plan on this sub and is not
-			// billed; usage after is.
-			name:      "mid-period-add-with-usage",
-			wantTotal: 3100 + 4200 + 7*10,
+			// A subscription migration 00260 split off from a metered item
+			// an earlier release added on day 10: usage before the add
+			// belongs to no plan on this sub and is not billed; usage after
+			// is.
+			name:      "split-subscription-with-usage",
+			wantTotal: 4200 + 7*10,
 			build: func(t *testing.T, f *parityFixture) domain.Subscription {
 				meter, err := f.pricing.CreateMeter(f.ctx, f.tenantID, domain.Meter{
 					EventName: "pp_calls", Name: "Calls", Unit: "calls", Aggregation: "sum",
@@ -112,14 +112,12 @@ func previewParityScenarios() []previewParityScenario {
 				if err != nil {
 					t.Fatalf("create meter: %v", err)
 				}
-				pA := f.plan(t, "mu-a", 3100)
 				pB, _ := createPlanWithPrices(t, f.db, f.ctx, f.tenantID, domain.Plan{
 					Code: "mu-b", Name: "mu-b", Currency: "USD",
 					BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
 					BaseAmountCents: 6200, Status: domain.PlanActive,
 				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(10)}})
-				sub := f.activeSub(t, "sub-mu", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
-				testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, day(10))
+				sub := f.splitSub(t, "sub-mu", day(10), pB.ID)
 				us := usage.NewPostgresStore(f.db)
 				for _, ev := range []struct {
 					at  time.Time

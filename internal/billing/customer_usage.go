@@ -33,19 +33,18 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 // pins (ADR-130 §10). Nothing bills from this read. A subscription with no
 // current period is priced as if its period started at `from`.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
-	plans, err := e.itemPlans(ctx, sub)
+	plans, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	segsByItem, pins, err := e.estimateSegments(ctx, sub, from, to)
+	stretches, pins, err := e.estimateSegments(ctx, sub, from, to)
 	if err != nil {
 		return domain.RatedSubscription{}, fmt.Errorf("resolve segments: %w", err)
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return domain.RatedSubscription{}, err
 	}
 	src := e.prices()
-	stretches := planStretches(sub, segsByItem, from, to)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
 		return domain.RatedSubscription{}, err

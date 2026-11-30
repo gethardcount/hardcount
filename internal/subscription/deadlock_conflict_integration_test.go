@@ -35,8 +35,8 @@ import (
 // side it stops to break a deadlock.
 //
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler
-// (cancel) or from updateItem (update_item): the first answer is a 500, and
-// the same key replays it.
+// (cancel) or from schedulePlanChange (schedule_plan_change): the first
+// answer is a 500, and the same key replays it.
 
 // errDeadlockLost is the error Postgres gives the transaction it stops to
 // break a deadlock, wrapped as the writer that met it wraps it.
@@ -70,21 +70,21 @@ func (s *deadlockOnceStore) WithTenantTx(ctx context.Context, tenantID string, f
 	return s.PostgresStore.WithTenantTx(ctx, tenantID, fn)
 }
 
-// deadlockRig is an itemRaceRig whose store loses one deadlock, behind the
+// deadlockRig is a planRaceRig whose store loses one deadlock, behind the
 // idempotency middleware and the handler's own routes.
 type deadlockRig struct {
-	*itemRaceRig
+	*planRaceRig
 	store *deadlockOnceStore
 	srv   http.Handler
 }
 
 func newDeadlockRig(t *testing.T, db *postgres.DB, name string) *deadlockRig {
 	t.Helper()
-	r := newItemRaceRig(t, db, name)
+	r := newPlanRaceRig(t, db, name)
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	ds := &deadlockOnceStore{PostgresStore: r.store}
 	r.h.svc.store = ds
-	return &deadlockRig{itemRaceRig: r, store: ds, srv: requesttest.Root(middleware.Idempotency(db, nil)(r.h.Routes()))}
+	return &deadlockRig{planRaceRig: r, store: ds, srv: requesttest.Root(middleware.Idempotency(db, nil)(r.h.Routes()))}
 }
 
 // send serves one request at proNow with the Idempotency-Key key.
@@ -108,7 +108,7 @@ func (r *deadlockRig) send(t *testing.T, method, path, key string, body any) *ht
 // events counts the eventType outbox rows about the rig's subscription.
 func (r *deadlockRig) events(t *testing.T, eventType string) int {
 	t.Helper()
-	return len((&eventRig{itemRaceRig: r.itemRaceRig}).events(t, eventType, r.subID, ""))
+	return len((&eventRig{planRaceRig: r.planRaceRig}).events(t, eventType, r.subID))
 }
 
 // wantConcurrentChange checks the deadlock loser's answer: 409
@@ -172,24 +172,24 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 		}
 	})
 
-	t.Run("update_item", func(t *testing.T) {
+	t.Run("schedule_plan_change", func(t *testing.T) {
 		// A plan change from basic to pro, scheduled for the end of June.
-		r := newDeadlockRig(t, db, "Deadlock Item")
+		r := newDeadlockRig(t, db, "Deadlock Plan Change")
 		r.store.tx.Store(true)
-		path := "/" + r.subID + "/items/" + r.itemID
-		body := PlanChangeInput{NewPlanID: r.plans["pro"].ID}
+		path := "/" + r.subID + "/schedule-plan-change"
+		body := PlanChangeInput{PlanID: r.plans["pro"].ID}
 
-		wantConcurrentChange(t, r.send(t, http.MethodPatch, path, "idem-deadlock-item", body))
-		if it := r.item(t); it.PendingPlanID != "" {
-			t.Fatalf("after the lost change: plan %s scheduled, want none", it.PendingPlanID)
+		wantConcurrentChange(t, r.send(t, http.MethodPost, path, "idem-deadlock-plan", body))
+		if sub := r.sub(t, r.subID); sub.PendingPlanID != "" {
+			t.Fatalf("after the lost change: plan %s scheduled, want none", sub.PendingPlanID)
 		}
 		if n := r.events(t, domain.EventSubscriptionPendingChangeScheduled); n != 0 {
 			t.Fatalf("%d subscription.pending_change.scheduled rows after the lost change, want 0", n)
 		}
 
-		wantRanAgain(t, r.send(t, http.MethodPatch, path, "idem-deadlock-item", body), http.StatusOK)
-		if it := r.item(t); it.PendingPlanID != r.plans["pro"].ID {
-			t.Fatalf("after the resend: plan %q scheduled, want pro", it.PendingPlanID)
+		wantRanAgain(t, r.send(t, http.MethodPost, path, "idem-deadlock-plan", body), http.StatusOK)
+		if sub := r.sub(t, r.subID); sub.PendingPlanID != r.plans["pro"].ID {
+			t.Fatalf("after the resend: plan %q scheduled, want pro", sub.PendingPlanID)
 		}
 		if n := r.events(t, domain.EventSubscriptionPendingChangeScheduled); n != 1 {
 			t.Fatalf("%d subscription.pending_change.scheduled rows, want 1", n)

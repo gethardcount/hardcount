@@ -33,7 +33,7 @@ tags:
   - name: Pricing
     description: Meters, plans, prices and price overrides.
   - name: Subscriptions
-    description: Subscriptions, their items and cancellations.
+    description: Subscriptions, their plan changes and cancellations.
   - name: Usage
     description: Sending usage events and reading usage totals.
   - name: Invoices
@@ -1099,14 +1099,15 @@ components:
     Subscription:
       type: object
       description: |
-        A customer's subscription: the plans it bills (its `items`), its
-        status and its current billing period. Every route under
-        `/v1/subscriptions` that returns a subscription returns this
-        object, with its items.
+        A customer's subscription: the plan it bills, a plan change
+        scheduled for the end of the current period, its status and its
+        current billing period. Every route under `/v1/subscriptions` that
+        returns a subscription returns this object.
 
-        A subscription bills in one currency, the currency of its plans.
-        All its items share one billing interval and one base-fee timing.
-        Usage, and a base fee billed in arrears, are invoiced when a period
+        A subscription bills in one currency, the currency of its plan. A
+        customer who needs two plans has two subscriptions, which may not
+        bill the same meter. Usage, and a base fee billed in arrears, are
+        invoiced when a period
         ends. A base fee billed in advance is invoiced when its period
         starts: the first one in the same transaction that creates the
         subscription, each later one on the invoice that closes the period
@@ -1130,11 +1131,26 @@ components:
         customer_id:
           type: string
           description: The customer the subscription bills (`hc_cus_…`).
-        items:
-          type: array
-          description: The subscription's priced lines. Each item names its plan.
-          items:
-            $ref: "#/components/schemas/SubscriptionItem"
+        plan_id:
+          type: string
+          description: |
+            The plan the subscription bills now (`hc_pln_…`): its base fee
+            and its usage prices. A scheduled plan change shows in
+            `pending_plan_id` until it takes effect. Absent only on a
+            canceled subscription that an earlier release left with no plan.
+        pending_plan_id:
+          type: string
+          description: |
+            The plan the subscription moves to at
+            `pending_plan_effective_at` (`hc_pln_…`). Absent when no change
+            is scheduled.
+        pending_plan_effective_at:
+          type: string
+          format: date-time
+          description: |
+            When the scheduled plan change takes effect: the end of the
+            period in which it was scheduled. Absent when no change is
+            scheduled.
         status:
           type: string
           enum: [active, canceled]
@@ -1237,13 +1253,7 @@ components:
         code: acme-pro
         display_name: Acme Pro
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-        items:
-          - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-            tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-            subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-            plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-            created_at: "2026-10-01T09:12:44Z"
-            updated_at: "2026-10-01T09:12:44Z"
+        plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         status: active
         billing_time: calendar
         started_at: "2026-10-01T09:12:44Z"
@@ -4315,9 +4325,7 @@ components:
         subscriptions:
           type: array
           description: |
-            One entry per item of each active subscription. A
-            subscription with several plans appears once per plan, with the
-            same `id`.
+            One entry per active subscription, with its plan.
           items:
             type: object
             required: [id, plan_id, plan_name, currency, current_period_start, current_period_end]
@@ -4327,7 +4335,7 @@ components:
                 description: The subscription's ID.
               plan_id:
                 type: string
-                description: The plan of this item.
+                description: The subscription's plan.
               plan_name:
                 type: string
                 description: The plan's name.
@@ -4539,8 +4547,7 @@ components:
         active_subscriptions:
           type: array
           description: |
-            The customer's subscriptions with status `active`, up to 50,
-            with their items.
+            The customer's subscriptions with status `active`, up to 50.
           items:
             $ref: "#/components/schemas/Subscription"
         recent_invoices:
@@ -4589,13 +4596,7 @@ components:
             code: acme-pro
             display_name: Acme Pro
             customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-            items:
-              - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                created_at: "2026-10-01T00:00:00Z"
-                updated_at: "2026-10-01T00:00:00Z"
+            plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
             status: active
             billing_time: calendar
             started_at: "2026-10-01T00:00:00Z"
@@ -4838,88 +4839,6 @@ components:
         expires_at: "2027-01-01T00:00:00Z"
         created_at: "2026-10-01T09:00:00Z"
         grant_kind: promotional
-
-    SubscriptionItem:
-      type: object
-      required: [id, subscription_id, plan_id, created_at, updated_at]
-      description: |
-        One priced line of a subscription: one plan, whose base fee the item
-        is charged once each period.
-        Returned inside a subscription's `items`, and by the item routes.
-      properties:
-        id:
-          type: string
-          description: The item's ID (`hc_si_…`).
-        tenant_id:
-          type: string
-          description: The account the item belongs to.
-        subscription_id:
-          type: string
-          description: The subscription the item is on.
-        plan_id:
-          type: string
-          description: |
-            The plan the item bills now. A scheduled plan change shows in
-            `pending_plan_id` until it takes effect.
-        metadata:
-          type: object
-          additionalProperties: true
-          description: The item's stored metadata. Absent when empty.
-        pending_plan_id:
-          type: string
-          description: Plan the item moves to at `pending_plan_effective_at`. Absent when no change is scheduled.
-        pending_plan_effective_at:
-          type: string
-          format: date-time
-          description: |
-            When the scheduled plan change takes effect: the end of the
-            period in which it was scheduled. Absent when no change is
-            scheduled.
-        plan_changed_at:
-          type: string
-          format: date-time
-          description: When the item's plan last changed, at the end of the period a scheduled change took effect at. Absent until its first plan change.
-        created_at:
-          type: string
-          format: date-time
-          description: When the item was added.
-        updated_at:
-          type: string
-          format: date-time
-          description: When the item last changed.
-      example:
-        id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-        tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-        plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-        created_at: "2026-10-01T09:12:44Z"
-        updated_at: "2026-10-01T09:12:44Z"
-
-    SubscriptionItemChangeResult:
-      type: object
-      required: [item, effective_at]
-      description: |
-        What `PATCH /v1/subscriptions/{id}/items/{itemID}` did: the item,
-        which keeps its plan and carries the scheduled one, and when the
-        change takes effect.
-      properties:
-        item:
-          $ref: "#/components/schemas/SubscriptionItem"
-        effective_at:
-          type: string
-          format: date-time
-          description: When the change takes effect, the end of the current period.
-      example:
-        item:
-          id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-          tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-          subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-          plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-          pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
-          pending_plan_effective_at: "2026-11-01T00:00:00Z"
-          created_at: "2026-10-01T09:12:44Z"
-          updated_at: "2026-10-16T10:30:00Z"
-        effective_at: "2026-11-01T00:00:00Z"
 
     SubscriptionTimelineEvent:
       type: object
@@ -10391,13 +10310,7 @@ paths:
                     code: acme-pro
                     display_name: Acme Pro
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                    items:
-                      - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                        tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                        subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                        plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                        created_at: "2026-10-01T00:00:00Z"
-                        updated_at: "2026-10-01T00:00:00Z"
+                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T00:00:00Z"
@@ -14737,8 +14650,8 @@ paths:
             number of labels, so neither would win; the message names it. Add
             a label to make one more specific, or give a shared label another
             value. `meter_overlap`: the meter is new to a used plan, and a
-            customer on the plan already has it on another item, of the same
-            subscription or another one.
+            customer with a subscription on the plan already has it on
+            another of its subscriptions.
           content:
             application/json:
               schema:
@@ -14976,19 +14889,18 @@ paths:
       summary: Create a subscription
       operationId: createSubscription
       description: |
-        Creates a subscription that bills a customer for one or more plans.
-        It starts now, `active` from today: its first period starts today in
-        the account's billing time zone.
+        Creates a subscription that bills a customer for one plan. It starts
+        now, `active` from today: its first period starts today in the
+        account's billing time zone. A customer who needs two plans gets two
+        subscriptions.
 
-        All the plans must share one billing interval, one base-fee timing
-        (in advance or in arrears) and one currency. The currency must also
-        match the customer's billing profile and the customer's other
-        `active` subscriptions; canceled ones do not count. No two of the
-        plans may bill the same meter, and none may bill a meter that
-        another `active` subscription of the customer bills. The customer and the plans must
+        The plan's currency must match the customer's billing profile and
+        the customer's other `active` subscriptions; canceled ones do not
+        count. The plan may not bill a meter that another `active`
+        subscription of the customer bills. The customer and the plan must
         not be archived.
 
-        A subscription whose plans bill a non-zero base fee in advance is
+        A subscription whose plan bills a non-zero base fee in advance is
         saved together with its first invoice, in one database transaction:
         both are saved, or neither is. The invoice is then collected like
         any other invoice.
@@ -15002,7 +14914,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [code, display_name, customer_id, items]
+              required: [code, display_name, customer_id, plan_id]
               properties:
                 code:
                   type: string
@@ -15017,16 +14929,9 @@ paths:
                   description: |
                     The customer to bill (`hc_cus_…`), in this account and
                     mode.
-                items:
-                  type: array
-                  description: Plan items — a subscription bills one or more plans.
-                  items:
-                    type: object
-                    required: [plan_id]
-                    properties:
-                      plan_id:
-                        type: string
-                        description: A plan of this account (`hc_pln_…`). Each plan can appear once.
+                plan_id:
+                  type: string
+                  description: The plan to bill, a plan of this account and mode (`hc_pln_…`).
                 billing_time:
                   type: string
                   enum: [calendar, anniversary]
@@ -15036,8 +14941,7 @@ paths:
               code: acme-pro
               display_name: Acme Pro
               customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-              items:
-                - plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+              plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
               billing_time: calendar
       responses:
         "201":
@@ -15052,13 +14956,7 @@ paths:
                 code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
@@ -15091,11 +14989,10 @@ paths:
           description: |
             Code `already_exists` (`param: code`): another subscription in
             this account and mode has this `code`. Code `invalid_state`: the
-            customer or a plan is archived; a plan bills a meter that another
-            `active` subscription of the customer already bills; or the
-            plans' currency differs from each other, from the customer's
-            billing profile or from the customer's other `active`
-            subscriptions. Code `concurrent_change`: Postgres stopped the
+            customer or the plan is archived; the plan bills a meter that
+            another `active` subscription of the customer already bills; or
+            the plan's currency differs from the customer's billing profile
+            or from the customer's other `active` subscriptions. Code `concurrent_change`: Postgres stopped the
             create because of another
             change to the same records (it broke a deadlock, or ended a wait for
             a lock), so nothing was created; send the same request again, with
@@ -15116,15 +15013,12 @@ paths:
         "422":
           description: |
             A field failed validation (`param` names it): `code`,
-            `display_name`, `customer_id` or `items` missing; a `code` with
-            other characters; a repeated or unknown plan, plans with
-            different billing intervals or base-fee timings, or two plans
-            that bill the same meter (`param: items`).
+            `display_name`, `customer_id` or `plan_id` missing; a `code` with
+            other characters; an unknown plan (`param: plan_id`).
             Or the body has an unknown field (`param` names it; the body must
-            use only the fields listed here). `status`, `start_now` and an
-            item's `quantity` are such fields: a subscription always starts
-            when it is created, and each item is charged its plan's base fee
-            once.
+            use only the fields listed here). `items`, `status` and
+            `start_now` are such fields: a subscription bills one plan, and
+            always starts when it is created.
           content:
             application/json:
               schema:
@@ -15143,8 +15037,8 @@ paths:
       summary: List subscriptions
       operationId: listSubscriptions
       description: |
-        Lists the subscriptions of this account and mode, with their items,
-        newest first unless you sort otherwise. The filters combine.
+        Lists the subscriptions of this account and mode, newest first
+        unless you sort otherwise. The filters combine.
       parameters:
         - name: customer_id
           in: query
@@ -15153,7 +15047,7 @@ paths:
             type: string
         - name: plan_id
           in: query
-          description: Filter to subscriptions with an item on this plan that has not been removed.
+          description: Only the subscriptions on this plan now (`plan_id`; a scheduled change does not count).
           schema:
             type: string
         - name: status
@@ -15223,13 +15117,7 @@ paths:
                     code: acme-pro
                     display_name: Acme Pro
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                    items:
-                      - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                        tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                        subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                        plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                        created_at: "2026-10-01T09:12:44Z"
-                        updated_at: "2026-10-01T09:12:44Z"
+                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T09:12:44Z"
@@ -15346,13 +15234,7 @@ paths:
                   code: acme-pro
                   display_name: Acme Pro
                   customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                  items:
-                    - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                      tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                      subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                      plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                      created_at: "2026-10-01T09:12:44Z"
-                      updated_at: "2026-10-01T09:12:44Z"
+                  plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                   status: active
                   billing_time: calendar
                   started_at: "2026-10-01T09:12:44Z"
@@ -15423,7 +15305,7 @@ paths:
       tags: [Subscriptions]
       summary: Get a subscription
       operationId: getSubscription
-      description: Returns one subscription with its items.
+      description: Returns one subscription, with its plan and any scheduled plan change.
       parameters:
         - name: id
           in: path
@@ -15444,13 +15326,7 @@ paths:
                 code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
@@ -15529,13 +15405,7 @@ paths:
                 code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: canceled
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
@@ -15644,13 +15514,7 @@ paths:
                 code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
@@ -15749,13 +15613,7 @@ paths:
                 code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
@@ -15819,31 +15677,32 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/subscriptions/{id}/items/{itemID}:
-    patch:
+  /v1/subscriptions/{id}/schedule-plan-change:
+    post:
       tags: [Subscriptions]
-      summary: Schedule a plan change on a subscription item
-      operationId: updateSubscriptionItem
+      summary: Schedule a plan change
+      operationId: scheduleSubscriptionPlanChange
       description: |
-        Moves one item to another plan at the end of the current period.
-        The subscription must be `active`. A period that ended and is not
-        invoiced yet is billed first, so the change is scheduled for the end
-        of the period that is running.
+        Moves the subscription to another plan at the end of the current
+        period. The subscription must be `active`. A period that ended and
+        is not invoiced yet is billed first, so the change is scheduled for
+        the end of the period that is running.
 
-        The item keeps its plan until then, and shows the change in
+        The subscription keeps its plan until then, and shows the change in
         `pending_plan_id` and `pending_plan_effective_at`. When the period
-        ends, Hardcount bills it on the item's current plan, moves the item
+        ends, Hardcount bills it on the current plan, moves the subscription
         to the new plan and sends `subscription.pending_change.applied`.
         Cancel the change with
-        `DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change`. A
-        second change on the item replaces the first.
+        `DELETE /v1/subscriptions/{id}/scheduled-plan-change`. A second
+        change replaces the first.
 
-        A subscription's items do not change in the middle of a period. To
+        A subscription's plan does not change in the middle of a period. To
         move a customer to another plan now, cancel the subscription
         (`POST /v1/subscriptions/{id}/cancel`, which bills the usage so far)
         and create a new one.
 
-        Sends `subscription.pending_change.scheduled`.
+        Sends `subscription.pending_change.scheduled` and writes an audit
+        log entry.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: id
@@ -15852,64 +15711,53 @@ paths:
           description: The subscription's ID (`hc_sub_…`).
           schema:
             type: string
-        - name: itemID
-          in: path
-          required: true
-          description: The item's ID (`hc_si_…`), an item of this subscription.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [new_plan_id]
+              required: [plan_id]
               properties:
-                new_plan_id:
+                plan_id:
                   type: string
-                  description: The plan to move the item to at the end of the current period. Must differ from the current one and use the same base-fee billing timing (in advance or in arrears).
+                  description: The plan to move the subscription to at the end of the current period (`hc_pln_…`). Must differ from the current one and use the same base-fee billing timing (in advance or in arrears).
             example:
-              new_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
+              plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
       responses:
         "200":
-          description: The item, with the scheduled change, and when the change takes effect.
+          description: The subscription, with the scheduled change in `pending_plan_id` and `pending_plan_effective_at`.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SubscriptionItemChangeResult"
+                $ref: "#/components/schemas/Subscription"
               example:
-                item:
-                  id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                  tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                  subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                  plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
-                  pending_plan_effective_at: "2026-11-01T00:00:00Z"
-                  created_at: "2026-10-01T09:12:44Z"
-                  updated_at: "2026-10-16T10:30:00Z"
-                effective_at: "2026-11-01T00:00:00Z"
+                id: hc_sub_dauq502q3gpgqfoq5c2g
+                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                code: acme-pro
+                display_name: Acme Pro
+                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+                pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
+                pending_plan_effective_at: "2026-11-01T00:00:00Z"
+                status: active
+                billing_time: calendar
+                started_at: "2026-10-01T09:12:44Z"
+                cancel_at_period_end: false
+                current_billing_period_start: "2026-10-01T00:00:00Z"
+                current_billing_period_end: "2026-11-01T00:00:00Z"
+                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
+                next_billing_at: "2026-11-01T00:00:00Z"
+                created_at: "2026-10-01T09:12:44Z"
+                updated_at: "2026-10-16T10:30:00Z"
         "400":
-          description: The body is not valid JSON, or a field has a value of the wrong JSON type.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid JSON body
-                  request_id: req_dbjg652q3gpgqfoq5cd0
+          $ref: "#/components/responses/InvalidBody"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: |
-            No subscription with this ID in this account and mode (message
-            `subscription not found`), or the item is not on this
-            subscription (`subscription item not found`).
+          description: No subscription with this ID in this account and mode.
           content:
             application/json:
               schema:
@@ -15918,25 +15766,22 @@ paths:
                 error:
                   type: invalid_request_error
                   code: not_found
-                  message: subscription item not found
+                  message: subscription not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
             Code `invalid_state`: the subscription is not `active`, the new
             plan is archived, its meters (the meters it has a price for)
-            overlap another item of this subscription or another `active`
-            subscription of the customer, or its currency differs from the
-            item's current plan, the other items, the customer's billing
+            overlap another `active` subscription of the customer, or its
+            currency differs from the current plan's, the customer's billing
             profile or the customer's other `active` subscriptions. Code
-            `item_changed`: the subscription's items changed by another
-            request that finished first; read the subscription again and
-            retry. Code `unbilled_period`: a billing period ended and could
-            not be invoiced; retry billing first. Code `concurrent_change`:
+            `unbilled_period`: a billing period ended and could not be
+            invoiced; retry billing first. Code `concurrent_change`:
             Postgres stopped the change because of another change to the
             same records (it broke a deadlock, or ended a wait for a lock),
-            so the item is unchanged; send the same request again, with the
-            same `Idempotency-Key`. A period that had ended and was billed
-            first stays billed.
+            so the subscription is unchanged; send the same request again,
+            with the same `Idempotency-Key`. A period that had ended and was
+            billed first stays billed.
           content:
             application/json:
               schema:
@@ -15945,17 +15790,18 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: Items can only be changed on an active subscription. This one is canceled.
+                  message: The plan can only be changed on an active subscription. This one is canceled.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`: `new_plan_id` is missing
-            (`param: new_plan_id`); the new plan equals the current one or is
-            not found; or its billing timing or interval does not fit the
-            subscription.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here). `plan_id` and `immediate` are such fields.
+            Code `validation_error`: `plan_id` is missing
+            (`param: plan_id`); the new plan equals the current one or is
+            not found; or its base-fee timing differs from the current
+            plan's.
+            Also: the body has an unknown field (`param` names it; the
+            body must use only the fields listed here).
           content:
             application/json:
               schema:
@@ -15970,16 +15816,17 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/subscriptions/{id}/items/{itemID}/pending-change:
+  /v1/subscriptions/{id}/scheduled-plan-change:
     delete:
       tags: [Subscriptions]
       summary: Cancel a scheduled plan change
-      operationId: cancelSubscriptionItemPendingChange
+      operationId: cancelSubscriptionScheduledPlanChange
       description: |
-        Cancels the plan change scheduled on an item, sends the
+        Cancels the scheduled plan change, sends the
         `subscription.pending_change.canceled` webhook event and writes an
-        audit log entry. Calling it on an item with no scheduled change
-        returns the item unchanged, sends no event and records nothing.
+        audit log entry. Calling it on a subscription with no scheduled
+        change returns the subscription unchanged, sends no event and
+        records nothing.
 
         If the period has already ended, or the change took effect while the
         request ran, the request answers 409.
@@ -15990,24 +15837,28 @@ paths:
           description: The subscription's ID (`hc_sub_…`).
           schema:
             type: string
-        - name: itemID
-          in: path
-          required: true
-          description: The item's ID (`hc_si_…`), an item of this subscription.
-          schema:
-            type: string
       responses:
         "200":
-          description: The item with no pending plan change.
+          description: The subscription with no scheduled plan change.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SubscriptionItem"
+                $ref: "#/components/schemas/Subscription"
               example:
-                id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
+                id: hc_sub_dauq502q3gpgqfoq5c2g
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
+                code: acme-pro
+                display_name: Acme Pro
+                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+                status: active
+                billing_time: calendar
+                started_at: "2026-10-01T09:12:44Z"
+                cancel_at_period_end: false
+                current_billing_period_start: "2026-10-01T00:00:00Z"
+                current_billing_period_end: "2026-11-01T00:00:00Z"
+                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
+                next_billing_at: "2026-11-01T00:00:00Z"
                 created_at: "2026-10-01T09:12:44Z"
                 updated_at: "2026-10-18T13:05:00Z"
         "400":
@@ -16017,7 +15868,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: The item is not found or is not on this subscription.
+          description: No subscription with this ID in this account and mode.
           content:
             application/json:
               schema:
@@ -16026,7 +15877,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: not_found
-                  message: subscription item not found
+                  message: subscription not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
@@ -16057,9 +15908,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: unknown field "new_plan_id"
+                  message: unknown field "plan_id"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: new_plan_id
+                  param: plan_id
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -23683,8 +23534,8 @@ paths:
         Streams every subscription in the caller's mode, newest first,
         from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
         billing_time, started_at, canceled_at, current_billing_period_start,
-        current_billing_period_end, next_billing_at, plan_ids (plan IDs
-        joined with `|`), created_at.
+        current_billing_period_end, next_billing_at, plan_id (the
+        subscription's plan), created_at.
 
         Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work
         as in the customers export.

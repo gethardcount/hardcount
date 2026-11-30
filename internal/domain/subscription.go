@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -295,40 +294,13 @@ func AddBillingInterval(t time.Time, interval BillingInterval, loc *time.Locatio
 	return advanceAnchored(t, interval, loc, anchorDay)
 }
 
-// SubscriptionItem is a single priced line on a subscription. A subscription
-// holds one or more items; each item bills one plan and carries its own
-// pending-plan-change state so upgrades and downgrades can schedule
-// independently per line.
-type SubscriptionItem struct {
-	ID             string `json:"id"`
-	TenantID       string `json:"tenant_id,omitempty"`
-	SubscriptionID string `json:"subscription_id"`
-	PlanID         string `json:"plan_id"`
-	// Metadata is the item's stored JSON object. Nil when the object is
-	// empty, so the field is left out.
-	Metadata               json.RawMessage `json:"metadata,omitempty"`
-	PendingPlanID          string          `json:"pending_plan_id,omitempty"`
-	PendingPlanEffectiveAt *time.Time      `json:"pending_plan_effective_at,omitempty"`
-	// PlanChangedAt is when the item's plan last changed: the period
-	// boundary a scheduled plan change took effect at. Nil until its first
-	// plan change.
-	PlanChangedAt *time.Time `json:"plan_changed_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-}
-
-// ItemInterval is one row from billing_intervals (ADR-101): a
-// policy-applied billable lifetime slice [StartsAt, EndsAt) for one
-// (item, plan). EndsAt nil = still open. (Named ItemInterval
-// because BillingInterval is the monthly/yearly cadence enum.)
-type ItemInterval struct {
-	SubscriptionItemID string     `json:"subscription_item_id"`
-	PlanID             string     `json:"plan_id"`
-	StartsAt           time.Time  `json:"starts_at"`
-	EndsAt             *time.Time `json:"ends_at,omitempty"`
-	// ItemCreatedAt is the item's created_at: the instant an item added
-	// to the subscription was added (Subscription.PlanJoinedAt).
-	ItemCreatedAt time.Time `json:"-"`
+// PlanInterval is one row of billing_intervals (ADR-101): the plan that
+// covered the subscription over [StartsAt, EndsAt). EndsAt nil means the row
+// is still open. Within one subscription no two rows overlap.
+type PlanInterval struct {
+	PlanID   string     `json:"plan_id"`
+	StartsAt time.Time  `json:"starts_at"`
+	EndsAt   *time.Time `json:"ends_at,omitempty"`
 }
 
 // MeterCoverageEnd is an instant at which a subscription stopped covering a
@@ -342,15 +314,23 @@ type MeterCoverageEnd struct {
 }
 
 type Subscription struct {
-	ID          string                  `json:"id"`
-	TenantID    string                  `json:"tenant_id,omitempty"`
-	Code        string                  `json:"code"`
-	DisplayName string                  `json:"display_name"`
-	CustomerID  string                  `json:"customer_id"`
-	Status      SubscriptionStatus      `json:"status"`
-	BillingTime SubscriptionBillingTime `json:"billing_time"`
-	StartedAt   *time.Time              `json:"started_at,omitempty"`
-	CanceledAt  *time.Time              `json:"canceled_at,omitempty"`
+	ID          string `json:"id"`
+	TenantID    string `json:"tenant_id,omitempty"`
+	Code        string `json:"code"`
+	DisplayName string `json:"display_name"`
+	CustomerID  string `json:"customer_id"`
+	// PlanID is the plan the subscription bills now. It is empty only on a
+	// canceled subscription that an earlier release left with no plan.
+	PlanID string `json:"plan_id,omitempty"`
+	// PendingPlanID is the plan the subscription moves to at
+	// PendingPlanEffectiveAt, the end of the period in which the change was
+	// scheduled. Both are empty when no change is scheduled.
+	PendingPlanID          string                  `json:"pending_plan_id,omitempty"`
+	PendingPlanEffectiveAt *time.Time              `json:"pending_plan_effective_at,omitempty"`
+	Status                 SubscriptionStatus      `json:"status"`
+	BillingTime            SubscriptionBillingTime `json:"billing_time"`
+	StartedAt              *time.Time              `json:"started_at,omitempty"`
+	CanceledAt             *time.Time              `json:"canceled_at,omitempty"`
 	// CancelAtPeriodEnd is the scheduled cancel: the close of the current
 	// period cancels the subscription and skips the next period's in-advance
 	// base fee. Setting it false before that close undoes the schedule.
@@ -386,34 +366,6 @@ type Subscription struct {
 	BillingFailure *BillingFailure `json:"billing_failure,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
-
-	// Items is populated by store reads that hydrate the subscription with
-	// its current priced lines. Writes through Store.Create require a
-	// non-empty Items slice; runtime lookups (billing engine)
-	// iterate this. A subscription without items is not a valid state.
-	Items []SubscriptionItem `json:"items,omitempty"`
-}
-
-// PlanJoinedAt is the instant from which an item was on the plan of one
-// stretch of its life (ADR-130 §4 step 3, amended 2026-10-26): the latest of
-// from, where the stretch begins (a billing interval's start in the window
-// read, a swap onto the plan, or zero when unknown), the item's creation
-// when it was added after the subscription was created, and the
-// subscription's start. A billing interval opened by an add on a
-// period's first day starts at the period start (ADR-012), so the add's own
-// instant is the item's creation. Items created with the subscription share
-// its created_at.
-func (s Subscription) PlanJoinedAt(itemCreatedAt, from time.Time) time.Time {
-	at := from
-	// A subscription canceled before it ever started (a draft in earlier
-	// releases, or canceled by migration 00235) has no start.
-	if b := s.StartedAt; b != nil && b.After(at) {
-		at = *b
-	}
-	if itemCreatedAt.After(s.CreatedAt) && itemCreatedAt.After(at) {
-		at = itemCreatedAt
-	}
-	return at
 }
 
 // DeriveCancelEffectiveAt computes CancelEffectiveAt from the schedule flag

@@ -178,11 +178,11 @@ A subscription puts a customer on a plan.
 | `GET` | `/v1/customers/{id}` | Read a customer |
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
 | `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
-| `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its items |
-| `PATCH` | `/v1/subscriptions/{id}/items/{itemID}` | Move the item to another plan at the end of the current period. Takes `new_plan_id` only. |
-| `DELETE` | `/v1/subscriptions/{id}/items/{itemID}/pending-change` | Cancel the scheduled plan change |
+| `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |
 | `POST` | `/v1/subscriptions/{id}/schedule-cancel` | Cancel at the end of the current period. Takes no body. |
 | `DELETE` | `/v1/subscriptions/{id}/scheduled-cancel` | Remove a scheduled cancel |
+| `POST` | `/v1/subscriptions/{id}/schedule-plan-change` | Move the subscription to another plan at the end of the current period. Takes `plan_id` only. |
+| `DELETE` | `/v1/subscriptions/{id}/scheduled-plan-change` | Cancel the scheduled plan change |
 | `POST` | `/v1/subscriptions/{id}/cancel` | Cancel now |
 | `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |

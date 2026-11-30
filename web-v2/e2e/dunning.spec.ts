@@ -21,7 +21,7 @@ async function unpaidRun(): Promise<{ invoice: Invoice; run: DunningRun }> {
   })
   await api('POST', '/subscriptions', {
     code: `e2e-dun-${id}`, display_name: `E2E Dunning ${id}`, customer_id: customer.id,
-    items: [{ plan_id: plan.id }], billing_time: 'anniversary',
+    plan_id: plan.id, billing_time: 'anniversary',
   })
   const [invoice] = await invoicesFor(customer.id)
   expect(invoice, 'the subscription invoiced its first month').toBeTruthy()
