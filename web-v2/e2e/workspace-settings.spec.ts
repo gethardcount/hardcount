@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { api, uniq } from './fixtures/api'
+import { openedDialog } from './fixtures/dialog'
 import { createCustomer } from './fixtures/seed'
 
 // Signed-in pages wait for the account settings (GET /v1/settings), and a
@@ -117,7 +118,7 @@ function midnightIn(instant: string, timeZone: string): boolean {
 async function openGrantCredits(page: Page) {
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Grant credit' }).click()
-  return page.getByRole('dialog', { name: 'Grant credit' })
+  return openedDialog(page, 'Grant credit')
 }
 
 // The wait a signed-in page shows until the account settings load.
@@ -134,7 +135,7 @@ test('the Pricing page waits for the account settings, then Create plan uses the
 
   release()
   await page.getByRole('button', { name: 'Add Plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create plan' })
+  const dialog = await openedDialog(page, 'Create plan')
   const id = uniq()
   await dialog.getByText('Plan Name', { exact: true }).locator('..').getByRole('textbox').fill(`E2E EUR plan ${id}`)
   await dialog.getByLabel('Code', { exact: true }).fill(`e2e-eur-${id}`)

@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test'
 import { api } from './fixtures/api'
+import { openedDialog } from './fixtures/dialog'
 import { createCustomer } from './fixtures/seed'
 
 // The dashboard turns a picked day or time into an instant in the account's
@@ -60,7 +61,7 @@ function nextMidnightIn(day: string, timeZone: string): string {
 async function openGrantCredits(page: Page) {
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Grant credit' }).click()
-  return page.getByRole('dialog', { name: 'Grant credit' })
+  return openedDialog(page, 'Grant credit')
 }
 
 // Grants $20 from the open dialog and returns the expires_at it sent.

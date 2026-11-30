@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test'
 import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
+import { openedDialog } from './fixtures/dialog'
 import { billedCustomer, createCustomer, invoicesFor, type Invoice } from './fixtures/seed'
 
 // Invoices through the screen: issue one, settle it, correct it, close it.
@@ -134,7 +135,7 @@ async function issueFromCreditNotesPage(page: Page, customerName: string, invoic
   await page.getByRole('option', { name: new RegExp(customerName) }).click()
   await picker.getByRole('button', { name: new RegExp(invoiceNumber) }).click()
   await expect(picker).toBeHidden()
-  const dialog = page.getByRole('dialog', { name: 'Issue credit note' })
+  const dialog = await openedDialog(page, 'Issue credit note')
   await expect(dialog.getByText(invoiceNumber, { exact: true })).toBeVisible()
   return dialog
 }
@@ -161,7 +162,7 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
 
   // Save draft: one draft invoice holding the line as typed.
   await page.getByRole('button', { name: 'New invoice' }).click()
-  const composer = page.getByRole('dialog', { name: 'New invoice' })
+  const composer = await openedDialog(page, 'New invoice')
   await composer.getByPlaceholder('Implementation services').fill(`E2E onboarding ${id}`)
   await composer.getByPlaceholder('1', { exact: true }).fill('2')
   // The unit price is typed in dollars and sent in cents.
@@ -188,7 +189,7 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   await recent.click()
   await expect(page.getByRole('heading', { level: 1, name: number, exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Add line item' }).click()
-  const addLine = page.getByRole('dialog', { name: 'Add line item' })
+  const addLine = await openedDialog(page, 'Add line item')
   await addLine.getByLabel('Description').fill(`E2E support hours ${id}`)
   await addLine.getByLabel('Quantity').fill('3')
   await addLine.getByLabel(/^Unit price/).fill('40.00')
@@ -341,7 +342,7 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
 
   // A credit note on the unpaid invoice lowers its amount due by the note.
   await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const unpaidDialog = page.getByRole('dialog', { name: 'Issue credit note' })
+  const unpaidDialog = await openedDialog(page, 'Issue credit note')
   await unpaidDialog.getByLabel('Reason').fill('Billing error')
   await unpaidDialog.getByLabel(/^Amount/).fill('10.00')
   await unpaidDialog.getByRole('button', { name: 'Issue credit note' }).click()
@@ -394,7 +395,7 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
   // is no card to refund, and the whole note goes to the credit balance.
   await page.goto(`/invoices/${invoice.id}`)
   await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const paidDialog = page.getByRole('dialog', { name: 'Issue credit note' })
+  const paidDialog = await openedDialog(page, 'Issue credit note')
   await paidDialog.getByLabel('Reason').fill('Goodwill credit')
   await paidDialog.getByLabel(/^Amount/).fill(dollars(paid.amount_paid_cents))
   await expect(paidDialog.getByLabel(/^Refund to card/)).toBeDisabled()
@@ -564,7 +565,7 @@ test('issuing a credit note again after its answer was lost makes one note, from
   let drop = await dropNextAnswer(page, '/v1/credit-notes')
   await page.goto(`/invoices/${invoice.id}`)
   await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const fromInvoice = page.getByRole('dialog', { name: 'Issue credit note' })
+  const fromInvoice = await openedDialog(page, 'Issue credit note')
   await fromInvoice.getByLabel('Reason').fill('E2E lost answer')
   await fromInvoice.getByLabel(/^Amount/).fill('10.00')
   await issueButton(fromInvoice).click()
@@ -617,7 +618,7 @@ test('the customer page waits for the account settings, then New invoice uses th
 
   release()
   await page.getByRole('button', { name: 'New invoice' }).click()
-  const composer = page.getByRole('dialog', { name: 'New invoice' })
+  const composer = await openedDialog(page, 'New invoice')
   await composer.getByPlaceholder('Implementation services').fill(`E2E net 15 ${uniq()}`)
   await composer.getByLabel('Line 1 unit price in USD').fill('80')
   await expect(composer.getByLabel('Payment terms')).toContainText('Net 15')
@@ -649,7 +650,7 @@ test('New invoice: Save draft again after a lost answer makes one invoice, and t
   const description = `E2E lost answer ${uniq()}`
   const openNewInvoice = async () => {
     await page.getByRole('button', { name: 'New invoice' }).click()
-    const composer = page.getByRole('dialog', { name: 'New invoice' })
+    const composer = await openedDialog(page, 'New invoice')
     await composer.getByPlaceholder('Implementation services').fill(description)
     await composer.getByLabel('Line 1 unit price in USD').fill('500')
     return composer
@@ -704,7 +705,7 @@ test('Add line item: adding again after a lost answer adds the line once, and th
   const description = `E2E setup fee ${id}`
   const openAddLine = async () => {
     await page.getByRole('button', { name: 'Add line item' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Add line item' })
+    const dialog = await openedDialog(page, 'Add line item')
     await dialog.getByLabel('Description').fill(description)
     await dialog.getByLabel(/^Unit price/).fill('500.00')
     return dialog
