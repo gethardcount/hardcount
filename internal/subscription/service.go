@@ -96,7 +96,7 @@ type Service struct {
 	store Store
 	// clock is the server's clock: the router's clk, the one the engine
 	// bills by. Each entry point binds one time on ctx for its action, and
-	// every read below it gets that time:
+	// every clock read in that action returns it:
 	//   - a request: the API (api.bindRequestTime) reads the server's clock
 	//     once;
 	//   - the billing run: each subscription gets its own instant;
@@ -116,11 +116,10 @@ type Service struct {
 	// invoiceGrace is INVOICE_GRACE_PERIOD (ADR-120). Only dunning's final
 	// cancel waits for it; see SetInvoiceGrace.
 	invoiceGrace time.Duration
-	// audit writes the audit rows of a cancel and a billing retry.
-	// The service has no event dispatcher and sends no webhook itself. A
-	// writer's events are queued in its transaction by the store
-	// (PostgresStore.SetOutboxEnqueuer); the operator's own are sent by
-	// the handler.
+	// audit writes the audit rows of a cancel and a billing retry; the
+	// handler writes those of the operator's other writes. Every subscription
+	// event is queued in its write's transaction by the store
+	// (PostgresStore.SetOutboxEnqueuer); the handler sends none.
 	audit AuditLogger
 }
 
@@ -162,17 +161,18 @@ func (s *Service) SetSettingsReader(r SettingsReader) {
 
 // SetCustomerReader wires the customer fetcher used at sub-create time
 // to refuse a customer outside the caller's tenant and mode (live or test),
-// or an archived one.
-// When unwired (narrow unit tests), neither check runs. Production wires
-// the real customer store via wire.go.
+// or an archived one. When unwired (narrow unit tests), neither of the
+// service's checks runs; the store's createInTx still refuses both.
+// Production wires the real customer store via wire.go.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customers = r
 }
 
 // ProfileCurrencyReader reads a customer's billing profile, for the currency
-// pin (ADR-100). The profile's currency labels the customer's invoices before
-// any other currency, so a new plan must be in it. Nil-safe like the other
-// readers here; production wires the customer store via wire.go.
+// pin (ADR-100). An invoice takes the profile's currency when it has one,
+// else the plan's, and converts nothing, so a new plan must bill in the
+// profile's currency. Nil-safe like the other readers here; production wires
+// the customer store via wire.go.
 type ProfileCurrencyReader interface {
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
@@ -181,10 +181,12 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 	s.profiles = r
 }
 
-// SetPlanReader wires the plan fetcher used to read BillingInterval
-// at Create for yearly-aware period anchoring. Optional —
-// nil-safe; without it, the period helpers default to monthly math
-// (pre-Bug-#10 behavior). Production wires the pricing store via
+// SetPlanReader wires the plan reader. With it, Create reads the plan's
+// billing interval; Create and plan changes refuse an archived plan and run
+// the currency pin and the meter-overlap check; plan changes also run the
+// bill-timing check; the timeline names plans. Unwired (narrow unit tests),
+// the service skips all of those (the store's own meter check still runs)
+// and the first period is monthly. Production wires the pricing store via
 // wire.go.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r
@@ -195,18 +197,19 @@ func (s *Service) SetPlanMeterReader(r PlanMeterReader) {
 	s.planMeters = r
 }
 
-// SetBiller wires the billing engine for the in_advance first-invoice
-// path (ADR-031). Optional — without it, in_advance plans silently
-// behave like in_arrears until the next cycle close. Production wires
-// *billing.Engine via wire.go; unit tests can leave it unwired
-// because most don't exercise the day-1 invoice path.
+// SetBiller wires the billing engine that writes the day-1 invoice of a plan
+// billed in advance (ADR-031) and a cancel's final invoice. Without it,
+// Create bills nothing on day 1, so that first period's base fee is never
+// billed (the period close bills the next period in advance), and Cancel
+// writes no final invoice. Production wires *billing.Engine via wire.go;
+// only unit tests that do not bill leave it unwired.
 func (s *Service) SetBiller(b Biller) {
 	s.biller = b
 }
 
 // SetDueBiller wires the engine for RetryBilling and for Cancel's bill of an
 // ended period. Without it a retry still clears the failure record, and the
-// next billing run bills the subscription; a cancel after the period end is
+// next billing run attempts the subscription; a cancel after the period end is
 // refused until that run has billed the period.
 func (s *Service) SetDueBiller(b DueBiller) {
 	s.dueBiller = b
@@ -449,10 +452,9 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		cust, err := s.customers.Get(ctx, tenantID, input.CustomerID)
 		if errors.Is(err, errs.ErrNotFound) {
 			// Not found in the caller's tenant and mode (live or test) is not
-			// found. The foreign key on customer_id is on the id alone, and
-			// foreign-key checks skip row-level security. So the insert alone
-			// would accept another tenant's customer, or one from the other
-			// mode.
+			// found. The foreign key on customer_id would not refuse it:
+			// foreign-key checks skip row-level security. The store's
+			// createInTx reads the customer again under row-level security.
 			return domain.Subscription{}, errs.NotFound("customer")
 		}
 		if err != nil {
@@ -460,10 +462,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			// check below.
 			return domain.Subscription{}, fmt.Errorf("get customer: %w", err)
 		}
-		// Archived customer = no NEW subscriptions (ADR-067). Archive's
-		// contract is "hide + stop new business"; without this guard a
-		// direct API call quietly starts billing a customer the operator
-		// explicitly retired.
+		// Archived customer = no new subscriptions (ADR-067). The store
+		// refuses it again under the customer-rules lock (createInTx), which
+		// closes the race with an archive; this check answers first, before
+		// the plan reads and the meter check.
 		if cust.Status == domain.CustomerStatusArchived {
 			return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive the customer before creating a subscription")
 		}
@@ -849,8 +851,9 @@ func CancelOrigin(ctx context.Context) string {
 // so the write acts on the period that is running, as if the billing run had
 // gone first.
 //
-// The billing run closes a period on its first tick after the boundary (up to
-// an hour, longer after downtime or a failed attempt). Until then the row
+// The billing run closes a period on its first tick after the boundary plus
+// INVOICE_GRACE_PERIOD (default 1h, up to 72h; the tick is hourly, 5 minutes
+// in local), longer after downtime or a failed attempt. Until then the row
 // still describes the ended period, and a write in that gap would act on it:
 //   - a cancel scheduled "at period end" would cancel retroactively at the
 //     boundary;
@@ -885,10 +888,8 @@ func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string, gr
 		return sub, false, nil
 	}
 	// Bill the ended periods, log a failure, and read the row again. BillDue
-	// closes no period still inside its grace, so the check after it is the
-	// only one needed: a period still due at now, but not at now less the
-	// grace, waits. A period inside its grace on the first read is left as it
-	// was and answered the same way.
+	// leaves a period inside its grace open, so one check of the row read
+	// after it (insideInvoiceGrace) catches every such period.
 	if _, billErr := s.dueBiller.BillDue(ctx, tenantID, id, grace); billErr != nil {
 		slog.WarnContext(ctx, "billing the ended period before a subscription write failed",
 			"subscription_id", id, "tenant_id", tenantID, "error", billErr)
@@ -1207,7 +1208,8 @@ type RetryBillingResult struct {
 // billing_not_failing for a subscription that is still unbilled.
 //
 // If the process dies after the clear commits and before the bill, the
-// subscription is simply due and healthy, and the next billing run bills it.
+// subscription is simply due and healthy, and the next billing run attempts
+// it.
 func (s *Service) RetryBilling(ctx context.Context, tenantID, id string) (RetryBillingResult, error) {
 	sub, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {

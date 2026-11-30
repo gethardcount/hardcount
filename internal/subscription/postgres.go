@@ -537,12 +537,10 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 // cancel_at_period_end, on the caller's transaction. The period close
 // (billing.Engine) runs it as the first statement of its transaction, so the
 // final invoice it inserts afterwards commits or rolls back with the cancel
-// (ADR-115). It differs from CancelAtomicWithBill in three ways:
-//   - canceled_at is `at`, the instant the period close bills to, not the
-//     time its run started;
-//   - it clears cancel_at_period_end, so a later run does not try to cancel
-//     the subscription again;
-//   - it runs on the caller's transaction.
+// (ADR-115). It differs from CancelAtomicWithBill in two ways: canceled_at is
+// `at`, the period boundary the close bills to, not the time its run started;
+// and it runs on the caller's transaction. Both end in finishCancelTx, which
+// clears cancel_at_period_end and the pending plan change.
 //
 // The UPDATE matches only an active row whose period start and
 // next_billing_at still equal `expected`. So a period close planned from a
@@ -607,12 +605,12 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 
 // GetDueBilling returns up to limit active subscriptions, across every
 // tenant in ctx's livemode, that are due by dueBy and not in exclude, oldest
-// next_billing_at first. Only the billing leader may call it. It takes two
-// instants:
-//   - now is the run's anchored wall-clock instant. The billing-failure check
-//     (ADR-119) compares a failing subscription's next attempt against it, so
-//     its wait is not stretched by the invoice grace.
-//   - dueBy is now less the invoice grace (ADR-120). A row is due once its
+// next_billing_at first. Only the replica holding the billing lease
+// (leader.RoleBilling) may call it. It takes two instants:
+//   - now is the clock time the run read once at its start. The
+//     billing-failure check (ADR-119) compares a failing subscription's next
+//     attempt against it, so its wait is not stretched by the invoice grace.
+//   - dueBy is now less INVOICE_GRACE_PERIOD (ADR-120). A row is due once its
 //     due instant (domain.SubscriptionDueInstantSQL, the period end) is at or
 //     before dueBy. billSubscription checks the same instant: if this scan
 //     admitted a row that billSubscription then declined, the run would save
@@ -651,7 +649,8 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 	//     NULL, which would drop every row; the COALESCE prevents that. The
 	//     run's first page always passes nil.
 	//   - billing-failure check (ADR-119): skip a subscription whose saved
-	//     failure is parked, or whose next attempt is after now. It runs
+	//     failure is parked (no next attempt; it waits for an operator's
+	//     retry), or whose next attempt is after now. It runs
 	//     before the LIMIT, so failing subscriptions do not fill every
 	//     oldest-first page. GetDueBillingForTenant uses the same clause.
 	rows, err := tx.QueryContext(ctx, `
@@ -690,13 +689,16 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 //
 // FOR UPDATE SKIP LOCKED keeps a manual run and the scheduled run from
 // waiting on the same row during this read. It does not prevent double
-// billing: the locks are released when this read's transaction rolls back,
-// before billSubscription runs. idx_invoices_billing_period_dedup prevents
-// it: the run that loses the invoice insert gets 23505 and skips with
-// ErrAlreadyExists.
+// billing: these locks are released when this read's transaction rolls back,
+// before billSubscription runs. ClosePeriodTx prevents it: it is the first
+// statement of the period close's transaction, so the run that loses gets
+// ErrPeriodMoved before any invoice insert, writes nothing and reads again.
+// idx_invoices_billing_period_dedup is only a backstop; a 23505 from it
+// fails the attempt and is saved as a billing failure.
 //
-// now and dueBy: see GetDueBilling. A manual run waits out the invoice grace
-// too; otherwise one call would close every period still inside its grace.
+// now and dueBy: see GetDueBilling. A manual run also waits
+// INVOICE_GRACE_PERIOD after a period ends; otherwise one call would close
+// every period still inside that grace.
 func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -708,12 +710,10 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 		limit = 50
 	}
 
-	// No tenant_id or livemode filter: TxTenant sets app.tenant_id and
-	// app.livemode, and the RLS policy scopes the query to both. A WHERE
-	// filter would only repeat what the policy already enforces. exclude and
-	// its COALESCE work as in GetDueBilling. So does the billing-failure
-	// check: a manual run skips a waiting or parked subscription exactly as
-	// the scheduled run does (ADR-119).
+	// Select this tenant's due subscriptions, as GetDueBilling does. No
+	// tenant_id or livemode filter: TxTenant sets app.tenant_id and
+	// app.livemode, and the RLS policy scopes the query to both. exclude, its
+	// COALESCE and the billing-failure check work as in GetDueBilling (ADR-119).
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
@@ -753,7 +753,7 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // committed. It matches no row and writes nothing, and the engine rolls back
 // its transaction before any invoice exists.
 //
-// The billing anchor day is left as it is. tenantID is unused; it keeps the
+// billing_anchor_day is left as it is. tenantID is unused; it keeps the
 // signature of the store's other *Tx methods, and the tx carries the RLS
 // scope.
 func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
@@ -904,7 +904,8 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // The read comes after the lock, so it sees an archive or unarchive that
 // committed before the lock. ErrNotFound when RLS shows no such customer.
 //
-// Every subscription writer of a customer-scoped rule takes this lock:
+// Every subscription writer that a rule across the customer's subscriptions
+// checks (such as the meter-overlap check) takes this lock:
 //   - a create, after it reads the clock;
 //   - a plan change (LockForPlanChangeTx), right after it locks its
 //     subscription row.
@@ -928,9 +929,9 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 
 // refuseMeterOverlapTx runs the double-billing guard
 // (Service.rejectMeterOverlap) again on the write's transaction, after the
-// write: planID, which the write just put on subscription subID as its plan
-// or pending plan, must price no meter that another active subscription of
-// the customer prices on its plan or pending plan.
+// write: planID, which the write just put on subscription subID as its
+// plan_id or pending_plan_id (a scheduled change), must price no meter that
+// another active subscription of the customer prices on either of those.
 //
 // Against other subscription writers the check is complete: a create and a
 // plan change (LockForPlanChangeTx) both hold lockCustomerRulesTx from
@@ -943,9 +944,9 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 // the plan FOR KEY SHARE before this check. So a price that committed first
 // is read here, and a later one waits, then sees the subscription and
 // refuses the meter (pricing's 409 meter_overlap). A price write takes no
-// customer lock. So a price added to plan A, which the customer already has,
-// is not ordered with a create of that customer's subscription on plan B
-// (ADR-130 Risks).
+// customer lock, so one race is left (ADR-130 Risks): a price for meter M
+// added to plan A, which the customer is on, and a create of the customer's
+// subscription on plan B, which prices M, can both commit.
 func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, subID, planID string) error {
 	var meterID, code string
 	err := tx.QueryRowContext(ctx, `
@@ -974,10 +975,12 @@ func errMeterOverlap(code, meterID string) error {
 		code, meterID))
 }
 
-// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on tx,
-// then takes the customer-rules lock (lockCustomerRulesTx), and returns the
-// row as read under the row lock. The Store interface says why. tenantID
-// keys the customer-rules lock; the tx carries the RLS scope.
+// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on tx and
+// returns it as that select read it, then takes the customer-rules lock
+// (lockCustomerRulesTx) for the row's customer, so the plan-change checks
+// after it see every committed change to the row and to the customer's other
+// subscriptions (Store.LockForPlanChangeTx). tenantID keys the customer-rules
+// lock; the tx carries the RLS scope.
 func (s *PostgresStore) LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID string, subscriptionID string) (domain.Subscription, error) {
 	var sub domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `SELECT `+subCols+` FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, subscriptionID), &sub)
@@ -1111,8 +1114,9 @@ func (s *PostgresStore) ApplyDuePlanChange(ctx context.Context, tenantID, subscr
 	applied := err == nil
 	if applied {
 		// Move the billing interval to the new plan at gate, the period
-		// boundary the change was due at, also during a catch-up. gate is
-		// used as given, not snapped again (ADR-101).
+		// boundary the change was due at, also when one call closes several
+		// ended periods. gate is used as given, not rounded to the day again
+		// (ADR-101).
 		if err := intervalChangePlan(ctx, tx, subscriptionID, gate, newPlan); err != nil {
 			return AppliedPlanChange{}, err
 		}

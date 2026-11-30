@@ -141,8 +141,9 @@ type Store interface {
 	//   - the period or status moved: ErrPeriodMoved. Nothing was written,
 	//     and the caller plans again.
 	//
-	// It then closes the open billing interval at `at` (no later than the
-	// period end) before billFn runs.
+	// It then ends the subscription's open billing_intervals row (the one
+	// with no ends_at, ADR-101) at `at`, no later than the period end, before
+	// billFn runs.
 	//
 	// Every cancel writer (this and the period close's
 	// FireScheduledCancellationTx) stores and returns the canceled row
@@ -167,13 +168,14 @@ type Store interface {
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
 	// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on
-	// the caller's tx, then takes postgres.LockCustomerRulesTx, and returns
-	// the subscription as read after both locks. Every writer of the
-	// plan or the period takes the row lock first, so the answer holds every
+	// the caller's tx and returns it as that select read it, then takes
+	// postgres.LockCustomerRulesTx for the row's customer. Every writer of
+	// the plan or the period takes the row lock first, so the row holds every
 	// change committed before it, and a later change waits for the tx. The
-	// customer-rules lock does the same for the customer's other
-	// subscriptions and billing profile, so the plan-change checks after it
-	// see them all. ErrNotFound when the row is gone.
+	// customer-rules lock orders this tx with the customer's other
+	// subscription writers, so the meter check after it sees them all. The
+	// currency pin runs before the transaction and is not checked again under
+	// the lock. ErrNotFound when the row is gone.
 	LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
 
 	// WithTenantTx runs fn in one tenant-scoped transaction: commit when fn

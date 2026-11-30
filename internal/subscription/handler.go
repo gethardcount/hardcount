@@ -157,8 +157,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Send no subscription.created here: the store queues it in the create's
-	// transaction (PostgresStore.CreateWithBill).
+	// The store queued subscription.created in the create's transaction
+	// (PostgresStore.CreateWithBill); the handler sends no event.
 
 	h.respondSub(w, r, http.StatusCreated, sub)
 }
@@ -254,10 +254,11 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		// Answer 409 concurrent_change when the cancel returned ErrPeriodMoved
 		// or lost a deadlock or a lock wait. The client may send it again.
 		//
-		// ErrPeriodMoved means the subscription changed twice between pricing
-		// the final bill and writing the cancel, and nothing was written
-		// (ADR-139). Only this handler turns it into a 409: dunning, which
-		// cancels through the service, still gets ErrPeriodMoved.
+		// ErrPeriodMoved means nothing was written: the subscription changed
+		// on both attempts while the final bill was priced, or its period now
+		// starts after the request's instant (ADR-139). Only this handler
+		// turns it into a 409: dunning, which cancels through the service,
+		// still gets ErrPeriodMoved.
 		//
 		// Sending again is safe because the only thing either case commits
 		// first is an ended period's invoice. The period close bills a period
@@ -269,9 +270,9 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write no audit row and send no subscription.canceled here. Service.Cancel
-	// writes both in the cancel's transaction (ADR-090), so a cancel by
-	// dunning is recorded the same way.
+	// Service.Cancel wrote the audit row and queued subscription.canceled in
+	// the cancel's transaction (ADR-090), so a cancel by dunning is recorded
+	// the same way; the handler writes neither.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
@@ -309,8 +310,9 @@ func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
 		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, meta)
 	}
 
-	// Send no subscription.cancel_scheduled here: the store queues it in the
-	// schedule's transaction (PostgresStore.ScheduleCancellation).
+	// The store queued subscription.cancel_scheduled in the schedule's
+	// transaction (PostgresStore.ScheduleCancellation); the handler sends no
+	// event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
@@ -326,7 +328,8 @@ func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
 //     false;
 //   - failed again, and the failure was saved: billing_failure is set;
 //   - the attempt did not complete and nothing was saved: no
-//     billing_failure, still_due is true, and the next billing run bills it.
+//     billing_failure, still_due is true, and the next billing run attempts
+//     it.
 //
 // A 409 billing_not_failing means there is nothing to retry.
 func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
@@ -379,8 +382,8 @@ func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Send no subscription.cancel_cleared here: the store queues it in the
-	// clear's transaction (PostgresStore.ClearScheduledCancellation).
+	// The store queued subscription.cancel_cleared in the clear's transaction
+	// (PostgresStore.ClearScheduledCancellation); the handler sends no event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }
@@ -434,8 +437,8 @@ func (h *Handler) schedulePlanChange(w http.ResponseWriter, r *http.Request) {
 		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionPlanChange, "subscription", sub.ID, sub.Code, payload)
 	}
 
-	// Send no subscription.pending_change.scheduled here:
-	// Service.SchedulePlanChange queues it in the change's transaction.
+	// Service.SchedulePlanChange queued subscription.pending_change.scheduled
+	// in the change's transaction; the handler sends no event.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }

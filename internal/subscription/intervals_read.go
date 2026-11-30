@@ -30,10 +30,9 @@ func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscri
 // it priced from (ADR-139). Every interval writer locks that row first, so
 // the read sees every plan change committed before the lock.
 //
-// The rows are ordered by starts_at, then ends_at. Rows of one subscription
-// never overlap, so when two rows share a start, one of them is zero-width.
-// The zero-width row comes first: its ends_at equals the shared start, and
-// ends_at sorts NULLS LAST.
+// The rows are ordered by starts_at, then ends_at (NULL last). Rows of one
+// subscription never overlap, so two rows share a start only when one is
+// zero-width; its ends_at is that start, so it sorts first.
 func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT plan_id, starts_at, ends_at

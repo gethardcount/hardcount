@@ -45,10 +45,10 @@ const (
 	kindThresholdCrossed    = "subscription.spend_threshold_crossed"
 	kindProrationNotApplied = "subscription.proration_not_applied"
 	kindUsageBelowZero      = "subscription.usage_below_zero"
-	// kindChanged is the kind of the one fallback line, for an audit action
-	// that no case of describeSubscriptionAction, describeUpdate or
-	// describePlanChange words. TestActivityLines_NoFallback fails if an
-	// action that a writer emits reaches it.
+	// kindChanged is the kind of the fallback line (changedFallback) and of
+	// the legacy rows worded below with no kind of their own.
+	// TestActivityLines_NoFallback fails if an action a writer emits gets
+	// this kind.
 	kindChanged = "subscription.changed"
 )
 
@@ -61,18 +61,20 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 	case domain.AuditActionCreate:
 		l.Kind, l.Title = kindCreated, "Subscription created"
 	case domain.AuditActionActivate:
-		// Words the activate rows that earlier releases wrote when a draft
-		// subscription was activated. Nothing writes them now.
+		// Words the activate rows earlier releases wrote when a draft
+		// subscription was activated. No writer emits it now; the case stays
+		// because audit rows stored by those releases still carry it.
 		l.Kind, l.Title = kindActivated, "Subscription activated"
 	case domain.AuditActionCancel:
 		l.Kind, l.Title = kindCanceled, "Subscription canceled"
 		if why := cancelWhy(meta); why != "" {
 			l.Detail = append(l.Detail, activity.Text(why))
 		}
-		// Show "Prorated credit" on a cancel row with prorated_credit_cents.
-		// Only earlier releases wrote that field, when a cancel gave back the
-		// unused part of a fee billed in advance. The amount is on the credit
-		// note, so the line names the credit only.
+		// Show "Prorated credit" on a cancel row with prorated_credit_cents,
+		// written when a cancel gave back the unused part of a fee billed in
+		// advance. No writer sets it now; stored rows of earlier releases
+		// still carry it. The amount is on the credit note, so the line names
+		// the credit only.
 		if c, ok := metaInt(meta, "prorated_credit_cents"); ok && c > 0 {
 			l.Detail = append(l.Detail, activity.Text("Prorated credit"))
 		}
@@ -87,8 +89,9 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		}
 	case domain.AuditActionSubscriptionThresholdCrossed:
 		// Words the threshold-crossed rows of earlier releases, which invoiced
-		// early when spend crossed a threshold. Nothing writes them now. The
-		// invoice number is the one the row stored, shown as plain text.
+		// early when spend crossed a threshold. No writer emits it now; the
+		// case stays because audit rows stored by those releases still carry
+		// it. The invoice number is the one the row stored, as plain text.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		if num := metaString(meta, "invoice_number"); num != "" {
 			l.Detail = append(l.Detail, activity.Text("Invoice "+num+" issued early"))
@@ -102,14 +105,17 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		// Words the threshold-deferred rows of earlier releases with the
 		// crossed line's kind and title. Such a row means a threshold was
 		// crossed on a price that bills on peak usage, so nothing was invoiced
-		// early and the period close billed it. Nothing writes them now.
+		// early and the period close billed it. No writer emits it now; the
+		// case stays because audit rows stored by those releases still carry
+		// it.
 		l.Kind, l.Title = kindThresholdCrossed, "Spend threshold crossed"
 		l.Detail = append(l.Detail, activity.Text("Billed at the end of the cycle, because this price bills on peak usage"))
 	case domain.AuditActionSubscriptionProrationFailed:
 		// Words a proration-failed row as a warning. The detail names the
 		// plan, and the problem says what did not happen for the row's change
 		// type. The raw error stays in the audit entry. Only earlier releases,
-		// which changed items at once, wrote these rows.
+		// which changed items at once, wrote these rows. No writer emits them
+		// now; the case stays because those rows are still stored.
 		l.Kind, l.Title, l.Tone = kindProrationNotApplied, "Proration not applied", activity.ToneWarning
 		ct := domain.ItemChangeType(metaString(meta, "change_type"))
 		switch ct {
@@ -158,8 +164,9 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		}
 	case domain.SubAuditThresholdsSet:
 		// Words the thresholds-set rows of earlier releases, which had spend
-		// thresholds. Nothing writes them now. The amount shows as money in
-		// the currency the row stored, never as cents.
+		// thresholds. No writer emits it now; the case stays because audit
+		// rows stored by those releases still carry it. The amount shows as
+		// money in the currency the row stored, never as cents.
 		l.Kind, l.Title = kindThresholdsSet, "Spend thresholds set"
 		if amt, ok := metaInt(meta, "amount_gte"); ok && amt > 0 {
 			l.Detail = append(l.Detail, activity.Segment{activity.M(amt, metaString(meta, "currency")), activity.T(" usage total")})
@@ -169,27 +176,32 @@ func describeUpdate(meta map[string]any, lb lineLabels) activity.Line {
 		}
 	case domain.SubAuditThresholdsCleared:
 		// Words the thresholds-cleared rows of earlier releases, which had
-		// spend thresholds. Nothing writes them now.
+		// spend thresholds. No writer emits it now; the case stays because
+		// audit rows stored by those releases still carry it.
 		l.Kind, l.Title = kindThresholdsRemoved, "Spend thresholds removed"
 	case domain.SubAuditPendingPlanChangeCanceled:
 		l.Kind, l.Title = kindPlanChangeCanceled, "Scheduled plan change canceled"
 	case "trial_ended":
 		// This case and the next word the trial rows of earlier releases,
-		// which had trials. Nothing writes them now.
+		// which had trials. No writer emits them now; the cases stay because
+		// audit rows stored by those releases still carry them.
 		l.Kind, l.Title = kindChanged, "Trial ended"
 	case "trial_extended":
 		l.Kind, l.Title = kindChanged, "Trial extended"
 	case "collection_paused":
 		// This case and the next word the collection rows of earlier
-		// releases, which could pause collection. Nothing writes them now.
+		// releases, which could pause collection. No writer emits them now;
+		// the cases stay because audit rows stored by those releases still
+		// carry them.
 		l.Kind, l.Title = kindChanged, "Collection paused"
 	case "collection_resumed":
 		l.Kind, l.Title = kindChanged, "Collection resumed"
 	case "item_added":
 		// This case and the next word the item rows of earlier releases,
-		// which changed a subscription's items at once. Nothing writes them
-		// now. describePlanChange words those releases' at-once plan and
-		// quantity changes.
+		// which changed a subscription's items at once. No writer emits them
+		// now; the cases stay because audit rows stored by those releases
+		// still carry them. describePlanChange words those releases' at-once
+		// plan and quantity changes.
 		l.Kind, l.Title = kindChanged, "Item added"
 	case "item_removed":
 		l.Kind, l.Title = kindChanged, "Item removed"
@@ -206,7 +218,8 @@ func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 	case domain.SubAuditPlanChangeScheduled:
 		if immediate, _ := meta["immediate"].(bool); immediate {
 			// Words an at-once plan change. Only earlier releases, which
-			// changed plans at once, wrote these rows.
+			// changed plans at once, wrote these rows. No writer emits them
+			// now; the case stays because those rows are still stored.
 			l.Kind, l.Title = kindChanged, "Plan changed"
 			break
 		}
@@ -231,7 +244,8 @@ func describePlanChange(meta map[string]any, lb lineLabels) activity.Line {
 		}
 	case "item_quantity_changed":
 		// Words an at-once quantity change. Only earlier releases, which
-		// changed items at once, wrote these rows.
+		// changed items at once, wrote these rows. No writer emits them now;
+		// the case stays because those rows are still stored.
 		l.Kind, l.Title = kindChanged, "Quantity changed"
 	default:
 		return changedFallback("plan change action", a)
@@ -397,8 +411,8 @@ func legacyStatus(t activity.Tone) string {
 // actor from actor_name, and prints detail_timestamp after detail in the
 // account's timezone. So when the last segment holds a time part:
 //   - the time becomes detail_timestamp;
-//   - the words before it, less a trailing " (", end detail ("On" before
-//     the date);
+//   - the text before it, with a trailing " (" trimmed, is the last part of
+//     detail ("On" from "On <date>");
 //   - the parts after it, such as a closing ")", are left out.
 //
 // Segments are joined with " · ".
