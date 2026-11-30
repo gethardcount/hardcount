@@ -6,10 +6,19 @@ two shapes a file can take, and the rules CI checks before any database is
 involved.
 
 Hardcount applies migrations with [goose](https://github.com/pressly/goose).
-Migration 180 is the starting schema in one file,
-[`baseline/00180_baseline.sql`](../../internal/platform/migrate/baseline/00180_baseline.sql).
-It runs only on an empty database. New files go in
-`internal/platform/migrate/sql/` and start at `00181`.
+Migration 259 is the starting schema in one file,
+[`baseline/00259_baseline.sql`](../../internal/platform/migrate/baseline/00259_baseline.sql):
+the schema of release v0.11.0. It runs only on an empty database. New
+files go in `internal/platform/migrate/sql/` and start at `00260`.
+
+The baseline is renewed only at a released version, as the first change
+after that release, so that it describes a database someone can hold. A
+database from an earlier release upgrades to that release first: from
+before v0.11.0, to v0.11.0, then onward. Renewing it is a choice, made
+when the history of files no longer helps its reader. It is not a step of
+every release.
+[ADR-125](../adr/125-goose-migrations-from-one-v081-baseline.md#amendment-2026-11-30-the-baseline-is-renewed-at-v0110)
+records how it is made and proven.
 
 A database made by Velox, Hardcount's name before v0.9.0, is refused: see [Coming from Velox](../upgrades.md#coming-from-velox).
 
@@ -30,8 +39,8 @@ Step 3 needs the local Postgres from
    **You see:**
 
    ```text
-   Wrote internal/platform/migrate/sql/00181_add_invoice_purchase_order.sql
-   The highest number before it was 00180, in the baseline.
+   Wrote internal/platform/migrate/sql/00260_add_invoice_purchase_order.sql
+   The highest number before it was 00259, in the baseline.
    ```
 
    The number is one above the highest file in any worktree of your clone
@@ -65,7 +74,7 @@ Step 3 needs the local Postgres from
    replace the `TODO` lines, for example:
 
    ```text
-   lint_test.go:30: sql/00181_add_invoice_purchase_order.sql: the Up section has no statement
+   lint_test.go:30: sql/00260_add_invoice_purchase_order.sql: the Up section has no statement
    ```
 
 3. **Apply it to your local database, roll it back, and apply it again.**
@@ -84,28 +93,28 @@ Step 3 needs the local Postgres from
    ```text
    $ go run ./cmd/hardcount migrate status
    database:     empty
-   this release: 181 (hardcount dev)
+   this release: 260 (hardcount dev)
    state:        empty, 2 migrations to apply
-     00180 baseline
-     00181_add_invoice_purchase_order.sql
+     00259 baseline
+     00260_add_invoice_purchase_order.sql
    running now:  no
    next: take a backup, then run "hardcount migrate". A server started with RUN_MIGRATIONS_ON_BOOT=true runs it as it starts.
    $ go run ./cmd/hardcount migrate
-   2026/10/18 01:00:33 INFO migration applied migration="00180 baseline" version=180 duration_ms=493
-   2026/10/18 01:00:33 INFO migration applied migration=00181_add_invoice_purchase_order.sql version=181 duration_ms=4
-   2026/10/18 01:00:33 INFO migrations applied version=181 applied=2 duration_ms=507
-   applied 2 migrations: the database is at version 181
+   2026/11/30 07:42:55 INFO migration applied migration="00259 baseline" version=259 duration_ms=359
+   2026/11/30 07:42:55 INFO migration applied migration=00260_add_invoice_purchase_order.sql version=260 duration_ms=3
+   2026/11/30 07:42:55 INFO migrations applied version=260 applied=2 duration_ms=371
+   applied 2 migrations: the database is at version 260
    $ go run ./cmd/hardcount migrate rollback
-   rolled back to version 180
+   rolled back to version 259
    $ go run ./cmd/hardcount migrate
-   2026/10/18 01:00:33 INFO migration applied migration=00181_add_invoice_purchase_order.sql version=181 duration_ms=2
-   2026/10/18 01:00:33 INFO migrations applied version=181 applied=1 duration_ms=5
-   applied 1 migration: the database is at version 181
+   2026/11/30 07:42:55 INFO migration applied migration=00260_add_invoice_purchase_order.sql version=260 duration_ms=2
+   2026/11/30 07:42:55 INFO migrations applied version=260 applied=1 duration_ms=5
+   applied 1 migration: the database is at version 260
    ```
 
    `hardcount migrate rollback` undoes one migration at a time, and only when
    `APP_ENV` is `local` (the default when it is unset). It never goes below
-   180.
+   259.
 
 Then commit the file with the code that uses it. CI applies every migration
 to an empty database under three role setups, and checks that a second run
@@ -248,9 +257,9 @@ while Hardcount keeps serving: installs upgrade with their data in place.
   check that stops the upgrade. The `CHANGELOG.md` entry names what was
   removed. This changes with the first production install.
 
-**Never edit a file once it is merged.** A database that already ran it
-has recorded its number and never runs it again, so an edit reaches only
-new installs. Write a new file instead.
+**Never edit a file once it is merged, the baseline included.** A
+database that already ran it has recorded its number and never runs it
+again, so an edit reaches only new installs. Write a new file instead.
 
 ## What the checks enforce
 
@@ -261,7 +270,7 @@ new installs. Write a new file instead.
 | Rule | Why |
 |---|---|
 | The name is `NNNNN_name.sql`: five digits, an underscore, lowercase letters, digits and underscores, directly in `sql/` | goose skips many other names without a word, so the file would never run |
-| Numbers go up by one from `00181`, with no gap or duplicate | A file merged since your branch started shows up here as a duplicate when you rebase, so you renumber before merging |
+| Numbers go up by one from `00260`, with no gap or duplicate | A file merged since your branch started shows up here as a duplicate when you rebase, so you renumber before merging |
 | Exactly one `-- +goose Up` line, then one `-- +goose Down` line, each followed by at least one statement | The Down is what `hardcount migrate rollback` runs while you develop the file |
 | Annotations are only `Up`, `Down`, `StatementBegin`, `StatementEnd` and `NO TRANSACTION` | `ENVSUB` would make the SQL depend on the environment of whoever runs it |
 | Every statement ends with `;`, and a multi-line `$$` body sits between `StatementBegin` and `StatementEnd` | goose cuts statements at lines that end in `;` |

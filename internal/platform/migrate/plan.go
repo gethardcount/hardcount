@@ -16,8 +16,8 @@ import (
 type PlanState string
 
 const (
-	// PlanEmpty means goose has not recorded 180. Migration 180 runs the
-	// baseline, then the files after it.
+	// PlanEmpty means goose has not recorded the baseline, and there are
+	// no tables. Migration 259 runs the baseline, then the files after it.
 	PlanEmpty PlanState = "empty"
 	// PlanBehind means `hardcount migrate` would apply Plan.Pending.
 	PlanBehind PlanState = "behind"
@@ -27,7 +27,8 @@ const (
 	// ship.
 	PlanAhead PlanState = "ahead"
 	// PlanUnrecorded means there are tables, but goose has not recorded
-	// 180. `hardcount migrate` refuses it (ErrNoMigrationRecord).
+	// the baseline, 259. `hardcount migrate` refuses it
+	// (ErrNoMigrationRecord).
 	PlanUnrecorded PlanState = "no migration record"
 	// PlanVelox means a build of Velox made the database.
 	// `hardcount migrate` refuses it (ErrVeloxDatabase).
@@ -101,7 +102,7 @@ func readPlan(ctx context.Context, db *sql.DB, fsys fs.FS) (Plan, error) {
 	return p, err
 }
 
-// embeddedFiles lists migration 180 and the files after it, as goose
+// embeddedFiles lists the baseline and the files after it, as goose
 // collects them, in version order. It never touches the database.
 func embeddedFiles(db *sql.DB, fsys fs.FS) ([]PlanFile, error) {
 	p, err := newProvider(db, fsys, false)
@@ -120,7 +121,10 @@ func embeddedFiles(db *sql.DB, fsys fs.FS) ([]PlanFile, error) {
 }
 
 // planFor has no side effects. It combines the state with the shipped
-// files, which are in ascending version order.
+// files, which are in ascending version order. A version below the
+// baseline is not ahead: the baseline's schema already includes that
+// migration. A database that v0.11.0 migrated file by file keeps a row for
+// each of them, 180 to 258.
 func planFor(st state, files []PlanFile) Plan {
 	var p Plan
 	for _, f := range files {
@@ -134,7 +138,7 @@ func planFor(st state, files []PlanFile) Plan {
 		}
 	}
 	for _, v := range st.applied {
-		if !shipped[v] {
+		if v > baselineVersion && !shipped[v] {
 			p.Ahead = append(p.Ahead, PlanVersion{Version: v})
 		}
 	}
@@ -194,7 +198,8 @@ func FormatPlan(p Plan, release string) string {
 	case PlanEmpty:
 		row("database", "empty")
 	case PlanUnrecorded:
-		row("database", "tables, no migration record")
+		found, _ := noRecordAdvice(p.Database)
+		row("database", "tables, "+found)
 	case PlanVelox:
 		row("database", "made by Velox (new rows get vlx_ ids)")
 	default:
@@ -241,8 +246,8 @@ func FormatPlan(p Plan, release string) string {
 	case PlanAhead:
 		b.WriteString("next: this binary is older than the database; to go back, restore the backup taken before the upgrade\n")
 	case PlanUnrecorded:
-		b.WriteString("next: restore the backup together with its migration table, or use an empty database. " +
-			"Upgrading from Velox 0.8.x is not supported; install fresh. Steps: " + RunbookPath + "\n")
+		_, next := noRecordAdvice(p.Database)
+		b.WriteString("next: " + next + " Steps: " + RunbookPath + "\n")
 	case PlanVelox:
 		b.WriteString("next: install fresh on an empty database; Hardcount does not take over a Velox database. Steps: " +
 			VeloxRunbookPath + "\n")
