@@ -58,7 +58,7 @@ func TestEmitBaseSegmentLine_DenominatorFromPeriodAnchor(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			seg := baseSegment{start: tc.start, end: tc.start.Add(15 * 24 * time.Hour), quantity: 1}
+			seg := baseSegment{start: tc.start, end: tc.start.Add(15 * 24 * time.Hour)}
 			var lines []domain.InvoiceLineItem
 			var subtotal int64
 			if err := emitBaseSegmentLine(seg, tc.plan, domain.CyclePeriod{Start: tc.start, End: tc.end, BillingTime: tc.billingTime, Loc: ist, StoredAnchor: tc.stored}, "USD", &lines, &subtotal); err != nil {

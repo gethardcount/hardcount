@@ -135,7 +135,7 @@ func runScheduleCase(t *testing.T, tc scheduleCase) {
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-sched-diff", DisplayName: "Schedule Differential", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})

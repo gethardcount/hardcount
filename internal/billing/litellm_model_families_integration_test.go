@@ -90,7 +90,7 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-fam", DisplayName: "Families", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

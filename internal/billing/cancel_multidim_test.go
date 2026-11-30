@@ -33,7 +33,7 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "tokens",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "si_1", PlanID: "pln_tok", Quantity: 1,
+			ID: "si_1", PlanID: "pln_tok",
 		}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
@@ -127,7 +127,7 @@ func TestBillFinalOnImmediateCancel_SingleRuleMeterStillBilled(t *testing.T) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "si_1", PlanID: "pln_api", Quantity: 1,
+			ID: "si_1", PlanID: "pln_api",
 		}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
@@ -187,7 +187,7 @@ func TestBillFinalOnImmediateCancel_HonorsDueOnReceipt(t *testing.T) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "si_1", PlanID: "pln_api", Quantity: 1,
+			ID: "si_1", PlanID: "pln_api",
 		}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,

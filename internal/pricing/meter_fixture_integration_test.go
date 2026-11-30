@@ -87,8 +87,8 @@ func (f meterEditFixture) insertSub(t *testing.T, tx *sql.Tx, planID, status str
 		t.Fatal(fmt.Errorf("insert sub: %w", err))
 	}
 	if _, err := tx.ExecContext(f.ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 	`, postgres.NewID("hc_si"), f.tenantID, subID, planID, periodStart); err != nil {
 		t.Fatal(fmt.Errorf("insert item: %w", err))
 	}

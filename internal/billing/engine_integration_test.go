@@ -242,7 +242,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-e2e-001", DisplayName: "Pro Monthly",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
@@ -418,7 +418,7 @@ func TestBillTiming_InAdvance_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-advance-001", DisplayName: "Pro Advance Monthly",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

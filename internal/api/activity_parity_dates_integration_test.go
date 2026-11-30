@@ -98,7 +98,7 @@ func (r *datesRig) subWithItem(key, planID string) (string, string) {
 	customerID := flowStr(r.call("POST", "/v1/customers", flowReq{body: cust}).want(r.t, 201, key+": create customer").body, "id")
 	sub := r.call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "dates-" + key, "display_name": "Dates " + key, "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": planID, "quantity": 1}}, "billing_time": "anniversary",
+		"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
 	}}).want(r.t, 201, key+": create subscription").body
 	items, _ := sub["items"].([]any)
 	if len(items) != 1 {

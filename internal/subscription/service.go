@@ -546,8 +546,7 @@ func (s *Service) firstPlanInterval(ctx context.Context, tenantID string, items 
 // so the underlying UNIQUE (subscription_id, plan_id) never surfaces as a
 // mid-transaction conflict.
 type CreateItemInput struct {
-	PlanID   string `json:"plan_id"`
-	Quantity int64  `json:"quantity,omitempty"`
+	PlanID string `json:"plan_id"`
 }
 
 type CreateInput struct {
@@ -592,17 +591,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			return domain.Subscription{}, errs.Invalid("items", fmt.Sprintf("duplicate plan_id %q", in.PlanID))
 		}
 		seen[in.PlanID] = struct{}{}
-		qty := in.Quantity
-		if qty == 0 {
-			qty = 1
-		}
-		if qty < 1 {
-			return domain.Subscription{}, errs.Invalid(fmt.Sprintf("items[%d].quantity", i), "must be >= 1")
-		}
-		items = append(items, domain.SubscriptionItem{
-			PlanID:   in.PlanID,
-			Quantity: qty,
-		})
+		items = append(items, domain.SubscriptionItem{PlanID: in.PlanID})
 	}
 
 	billingTime := input.BillingTime
@@ -983,7 +972,7 @@ func errItemChanged() error {
 }
 
 // sameItems reports whether two reads of a subscription's live items hold
-// the same items on the same plans at the same quantities.
+// the same items on the same plans.
 func sameItems(a, b []domain.SubscriptionItem) bool {
 	if len(a) != len(b) {
 		return false
@@ -994,7 +983,7 @@ func sameItems(a, b []domain.SubscriptionItem) bool {
 	}
 	for _, it := range b {
 		was, ok := byID[it.ID]
-		if !ok || was.PlanID != it.PlanID || was.Quantity != it.Quantity {
+		if !ok || was.PlanID != it.PlanID {
 			return false
 		}
 	}
@@ -1002,7 +991,7 @@ func sameItems(a, b []domain.SubscriptionItem) bool {
 }
 
 // sameIntervals reports whether two reads of a subscription's billing
-// intervals hold the same rows on item, plan, quantity and start. Every write
+// intervals hold the same rows on item, plan and start. Every write
 // that alters what is billed writes a row, so it shows here even when the
 // live items read the same. ends_at is left out: a cancel's seal writes it on
 // its own transaction before it compares.
@@ -1012,15 +1001,14 @@ func sameIntervals(a, b []domain.ItemInterval) bool {
 	}
 	type key struct {
 		item, plan string
-		quantity   int64
 		start      int64
 	}
 	count := make(map[key]int, len(a))
 	for _, iv := range a {
-		count[key{iv.SubscriptionItemID, iv.PlanID, iv.Quantity, iv.StartsAt.UnixNano()}]++
+		count[key{iv.SubscriptionItemID, iv.PlanID, iv.StartsAt.UnixNano()}]++
 	}
 	for _, iv := range b {
-		k := key{iv.SubscriptionItemID, iv.PlanID, iv.Quantity, iv.StartsAt.UnixNano()}
+		k := key{iv.SubscriptionItemID, iv.PlanID, iv.StartsAt.UnixNano()}
 		if count[k] == 0 {
 			return false
 		}

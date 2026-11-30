@@ -22,8 +22,8 @@ import (
 //
 // Before the fix the preview billed the FULL base fee for a calendar stub
 // (19/31 days → $120 shown, $73.55 billed), for a mid-period add and for each
-// side of a quantity change, and rated usage of a meter added mid-period over
-// the whole period.
+// side of a plan change, and rated usage of a meter added mid-period over the
+// whole period.
 
 func previewFingerprint(lineType, desc string, qty decimal.Decimal, amount int64) string {
 	return fmt.Sprintf("%s|%s|%s|%d", lineType, desc, qty.String(), amount)
@@ -54,13 +54,13 @@ type previewParityScenario struct {
 func previewParityScenarios() []previewParityScenario {
 	day := func(n int) time.Time { return parityPS.AddDate(0, 0, n) }
 	var out []previewParityScenario
-	// Every cycle-close shape of the ADR-101 corpus (mid-period add,
-	// quantity change, plan change, removal, scheduled plan change,
-	// same-instant add and plan change) — the cancel shape bills through
-	// BillOnCancel, not a close.
+	// Every cycle-close shape of the ADR-101 corpus (mid-period add, split
+	// on one plan, plan change, removal, scheduled plan change, same-instant
+	// add and plan change) — the cancel shape bills through BillOnCancel, not
+	// a close.
 	totals := map[string]int64{
-		"full-period": 6200, "creation-day-clamp": 2900, "mid-period-add": 3100 + 4200,
-		"quantity-change": 800 + 11500, "plan-change-mid-period": 1200 + 5700,
+		"full-period": 3100, "creation-day-clamp": 2900, "mid-period-add": 3100 + 4200,
+		"split-on-one-plan": 3100, "plan-change-mid-period": 1200 + 5700,
 		"scheduled-plan-change-at-boundary": 3100, "remove-mid-period": 3100 + 3000,
 		"same-instant-add-and-plan-change": 3100 + 7500,
 	}
@@ -91,7 +91,7 @@ func previewParityScenarios() []previewParityScenario {
 					CurrentBillingPeriodStart: &start,
 					CurrentBillingPeriodEnd:   &parityPE,
 					NextBillingAt:             &parityPE,
-					Items:                     []domain.SubscriptionItem{{PlanID: p.ID, Quantity: 1}},
+					Items:                     []domain.SubscriptionItem{{PlanID: p.ID}},
 				})
 				if err != nil {
 					t.Fatalf("create stub sub: %v", err)
@@ -118,8 +118,8 @@ func previewParityScenarios() []previewParityScenario {
 					BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
 					BaseAmountCents: 6200, Status: domain.PlanActive,
 				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(10)}})
-				sub := f.activeSub(t, "sub-mu", parityPS, domain.SubscriptionItem{PlanID: pA.ID, Quantity: 1})
-				testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, 1, day(10))
+				sub := f.activeSub(t, "sub-mu", parityPS, domain.SubscriptionItem{PlanID: pA.ID})
+				testutil.EarlierReleaseItemAddition(t, f.ctx, f.db, f.tenantID, sub.ID, pB.ID, day(10))
 				us := usage.NewPostgresStore(f.db)
 				for _, ev := range []struct {
 					at  time.Time

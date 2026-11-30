@@ -32,7 +32,7 @@ func (s *PostgresStore) ListItemIntervals(ctx context.Context, tenantID, subscri
 // item change committed before the lock.
 func (s *PostgresStore) ListItemIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.ItemInterval, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT bi.subscription_item_id, bi.plan_id, bi.quantity, bi.starts_at, bi.ends_at, si.created_at
+		SELECT bi.subscription_item_id, bi.plan_id, bi.starts_at, bi.ends_at, si.created_at
 		FROM billing_intervals bi
 		LEFT JOIN subscription_items si ON si.id = bi.subscription_item_id
 		WHERE bi.subscription_id = $1
@@ -46,7 +46,7 @@ func (s *PostgresStore) ListItemIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 	for rows.Next() {
 		var iv domain.ItemInterval
 		var itemCreated *time.Time
-		if err := rows.Scan(&iv.SubscriptionItemID, &iv.PlanID, &iv.Quantity, &iv.StartsAt, &iv.EndsAt, &itemCreated); err != nil {
+		if err := rows.Scan(&iv.SubscriptionItemID, &iv.PlanID, &iv.StartsAt, &iv.EndsAt, &itemCreated); err != nil {
 			return nil, err
 		}
 		// The rater pins an added item's window at its creation (ADR-130

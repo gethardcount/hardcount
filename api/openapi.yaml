@@ -1244,7 +1244,6 @@ components:
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
             subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
             plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-            quantity: 1
             created_at: "2026-10-01T09:12:44Z"
             updated_at: "2026-10-01T09:12:44Z"
         status: active
@@ -2580,7 +2579,7 @@ components:
           type: string
           description: |
             The line's text as printed on the invoice. A base fee reads like
-            "Pro - base fee (qty 1)"; a usage line names the meter and its
+            "Pro - base fee"; a usage line names the meter and its
             unit, or the labels its price takes, like "Tokens (tokens)".
         quantity:
           type: string
@@ -3043,7 +3042,7 @@ components:
             invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
             line_type: base_fee
-            description: Pro - base fee (qty 1)
+            description: Pro - base fee
             quantity: "1"
             unit_amount_decimal: "4900"
             amount_cents: 4900
@@ -4578,7 +4577,6 @@ components:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                quantity: 1
                 created_at: "2026-10-01T00:00:00Z"
                 updated_at: "2026-10-01T00:00:00Z"
             status: active
@@ -4826,9 +4824,10 @@ components:
 
     SubscriptionItem:
       type: object
-      required: [id, subscription_id, plan_id, quantity, created_at, updated_at]
+      required: [id, subscription_id, plan_id, created_at, updated_at]
       description: |
-        One priced line of a subscription. It pairs a plan with a quantity.
+        One priced line of a subscription: one plan, whose base fee the item
+        is charged once each period.
         Returned inside a subscription's `items`, and by the item routes.
       properties:
         id:
@@ -4845,12 +4844,6 @@ components:
           description: |
             The plan the item bills now. A scheduled plan change shows in
             `pending_plan_id` until it takes effect.
-        quantity:
-          type: integer
-          format: int64
-          description: |
-            How many of the plan the item bills: the plan's base fee is
-            charged this many times. At least 1.
         metadata:
           type: object
           additionalProperties: true
@@ -4882,7 +4875,6 @@ components:
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
         subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-        quantity: 1
         created_at: "2026-10-01T09:12:44Z"
         updated_at: "2026-10-01T09:12:44Z"
 
@@ -4954,7 +4946,6 @@ components:
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
           subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
           plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-          quantity: 1
           pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
           pending_plan_effective_at: "2026-11-01T00:00:00Z"
           created_at: "2026-10-01T09:12:44Z"
@@ -8854,7 +8845,7 @@ components:
           due_at: "2026-12-01T00:05:00Z"
           billing_timezone: UTC
         line_items:
-          - description: Pro - base fee (qty 1)
+          - description: Pro - base fee
             quantity: "1"
             unit_amount_decimal: "4900"
             amount_cents: 4900
@@ -9286,7 +9277,7 @@ components:
         billing_period_end: "2026-11-01T00:00:00Z"
         lines:
           - line_type: base_fee
-            description: Pro - base fee (qty 1)
+            description: Pro - base fee
             currency: USD
             quantity: "1"
             unit_amount_cents: 4900
@@ -9344,7 +9335,7 @@ components:
           format: int64
           description: |
             Unit price in whole cents of the currency's minor unit. On a base
-            fee line it is the plan's base fee per unit; on a usage line it is
+            fee line, which bills one fee, it equals `amount_cents`; on a usage line it is
             `amount_cents` ÷ `quantity` rounded to a whole cent, so a sub-cent
             rate shows 0.
         amount_cents:
@@ -10448,7 +10439,6 @@ paths:
                         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                         subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                        quantity: 1
                         created_at: "2026-10-01T00:00:00Z"
                         updated_at: "2026-10-01T00:00:00Z"
                     status: active
@@ -11402,7 +11392,7 @@ paths:
                   due_at: "2026-12-01T00:05:00Z"
                   billing_timezone: UTC
                 line_items:
-                  - description: Pro - base fee (qty 1)
+                  - description: Pro - base fee
                     quantity: "1"
                     unit_amount_decimal: "4900"
                     amount_cents: 4900
@@ -15084,10 +15074,6 @@ paths:
                       plan_id:
                         type: string
                         description: A plan of this account (`hc_pln_…`). Each plan can appear once.
-                      quantity:
-                        type: integer
-                        default: 1
-                        description: How many of the plan to bill. At least 1; 0 or absent means 1.
                 billing_time:
                   type: string
                   enum: [calendar, anniversary]
@@ -15099,7 +15085,6 @@ paths:
               customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
               items:
                 - plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  quantity: 1
               billing_time: calendar
       responses:
         "201":
@@ -15119,7 +15104,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -15182,10 +15166,12 @@ paths:
             `display_name`, `customer_id` or `items` missing; a `code` with
             other characters; a repeated or unknown plan, plans with
             different billing intervals or base-fee timings, or two plans
-            that bill the same meter (`param: items`); a `quantity` below 1.
+            that bill the same meter (`param: items`).
             Or the body has an unknown field (`param` names it; the body must
-            use only the fields listed here). `status` and `start_now` are
-            such fields: a subscription always starts when it is created.
+            use only the fields listed here). `status`, `start_now` and an
+            item's `quantity` are such fields: a subscription always starts
+            when it is created, and each item is charged its plan's base fee
+            once.
           content:
             application/json:
               schema:
@@ -15289,7 +15275,6 @@ paths:
                         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                         subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                        quantity: 1
                         created_at: "2026-10-01T09:12:44Z"
                         updated_at: "2026-10-01T09:12:44Z"
                     status: active
@@ -15413,7 +15398,6 @@ paths:
                       tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                       subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                       plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                      quantity: 1
                       created_at: "2026-10-01T09:12:44Z"
                       updated_at: "2026-10-01T09:12:44Z"
                   status: active
@@ -15512,7 +15496,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -15598,7 +15581,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: canceled
@@ -15714,7 +15696,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -15820,7 +15801,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -15975,7 +15955,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -16088,7 +16067,6 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    quantity: 1
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 status: active
@@ -16204,7 +16182,6 @@ paths:
                   tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                   subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                   plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  quantity: 1
                   pending_plan_id: hc_pln_dajr5o2q3gpgqfoq5c3k
                   pending_plan_effective_at: "2026-11-01T00:00:00Z"
                   created_at: "2026-10-01T09:12:44Z"
@@ -16276,7 +16253,7 @@ paths:
             (`param: new_plan_id`); the new plan equals the current one or is
             not found; or its billing timing or interval does not fit the
             subscription.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here). `quantity` and `immediate` are such fields.
+            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here). `plan_id` and `immediate` are such fields.
           content:
             application/json:
               schema:
@@ -16329,7 +16306,6 @@ paths:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                quantity: 1
                 created_at: "2026-10-01T09:12:44Z"
                 updated_at: "2026-10-18T13:05:00Z"
         "400":
@@ -17945,7 +17921,7 @@ paths:
                 billing_period_end: "2026-11-01T00:00:00Z"
                 lines:
                   - line_type: base_fee
-                    description: Pro - base fee (qty 1)
+                    description: Pro - base fee
                     currency: USD
                     quantity: "1"
                     unit_amount_cents: 4900
@@ -18092,7 +18068,7 @@ paths:
                     invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     line_type: base_fee
-                    description: Pro - base fee (qty 1)
+                    description: Pro - base fee
                     quantity: "1"
                     unit_amount_decimal: "4900"
                     amount_cents: 4900

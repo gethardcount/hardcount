@@ -605,8 +605,8 @@ type InvoiceLineItem struct {
 	//
 	// It is nil on every line with no single configured rate, and those
 	// lines fall back to the effective rate:
-	//   - base_fee and proration lines, where the effective per-seat rate is
-	//     the true figure;
+	//   - base_fee and proration lines, where the effective rate is the true
+	//     figure;
 	//   - graduated and package usage, which is blended, with no single rate;
 	//   - add_on, discount and tax lines, whose whole-cent unit already
 	//     equals the nominal rate.

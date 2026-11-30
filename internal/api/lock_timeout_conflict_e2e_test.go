@@ -114,7 +114,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			body: func(r *lagRig) any {
 				return map[string]any{
 					"code": "lock-sub", "display_name": "Lock Sub", "customer_id": r.custID,
-					"items": []map[string]any{{"plan_id": r.planA, "quantity": 1}},
+					"items": []map[string]any{{"plan_id": r.planA}},
 				}
 			},
 			at: lagP0, want: http.StatusCreated,

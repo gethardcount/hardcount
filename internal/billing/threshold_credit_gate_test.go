@@ -25,7 +25,7 @@ func TestThresholdScan_CreditApplyFailure_FlagsAndSkipsCharge(t *testing.T) {
 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-		Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1", Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1"}},
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,
@@ -90,7 +90,7 @@ func TestThresholdScan_CreditsApplied_ChargesRemainder(t *testing.T) {
 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-		Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1", Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1"}},
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,

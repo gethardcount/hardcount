@@ -26,7 +26,7 @@ func TestCreate_RejectsArchivedCustomer(t *testing.T) {
 	}})
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		Code: "sub-arch", DisplayName: "S", CustomerID: "cus_1",
-		Items: []CreateItemInput{{PlanID: "pln_1", Quantity: 1}},
+		Items: []CreateItemInput{{PlanID: "pln_1"}},
 	})
 	if !errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("create for archived customer: err = %v, want InvalidState (409)", err)
@@ -43,7 +43,7 @@ func TestCreate_RejectsArchivedPlan(t *testing.T) {
 	}})
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		Code: "sub-planarch", DisplayName: "S", CustomerID: "cus_1",
-		Items: []CreateItemInput{{PlanID: "pln_arch", Quantity: 1}},
+		Items: []CreateItemInput{{PlanID: "pln_arch"}},
 	})
 	if !errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("create on archived plan: err = %v, want InvalidState (409)", err)
@@ -58,7 +58,7 @@ func TestCreate_RejectsArchivedPlan(t *testing.T) {
 	}})
 	if _, err := svc2.Create(context.Background(), "t1", CreateInput{
 		Code: "sub-ok", DisplayName: "S", CustomerID: "cus_1",
-		Items: []CreateItemInput{{PlanID: "pln_ok", Quantity: 1}},
+		Items: []CreateItemInput{{PlanID: "pln_ok"}},
 	}); errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("active plan tripped the archived guard: %v", err)
 	}

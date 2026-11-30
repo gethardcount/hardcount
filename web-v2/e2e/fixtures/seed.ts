@@ -47,7 +47,7 @@ export function createSubscription(customerId: string, planId: string): Promise<
     code: `e2e-sub-${id}`,
     display_name: `E2E Subscription ${id}`,
     customer_id: customerId,
-    items: [{ plan_id: planId, quantity: 1 }],
+    items: [{ plan_id: planId }],
     billing_time: 'anniversary',
   })
 }

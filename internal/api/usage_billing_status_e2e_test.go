@@ -284,7 +284,7 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
 	swapAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	testutil.EarlierReleaseItemChange(t, uwCtx(swapAt), r.db, r.tenantID, r.itemA, swapAt, r.planC, 1, "plan")
+	testutil.EarlierReleaseItemChange(t, uwCtx(swapAt), r.db, r.tenantID, r.itemA, swapAt, r.planC)
 
 	arrive := lagP0.AddDate(0, 0, 19)
 	out := r.postLabelled("calls", "before-swap", lagP0.AddDate(0, 0, 9), arrive, 8, nil)
@@ -314,7 +314,7 @@ func TestBillingStatus_RemovedItemStillBillsItsWindow(t *testing.T) {
 	planD := r.planPricing("plan_d", map[string]any{"meter_id": seats})
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "two-items", "display_name": "Two items", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": r.planA, "quantity": 1}, {"plan_id": planD, "quantity": 1}},
+		"items": []map[string]any{{"plan_id": r.planA}, {"plan_id": planD}},
 	}, http.StatusCreated)
 	r.subID = sub["id"].(string)
 	var itemD string

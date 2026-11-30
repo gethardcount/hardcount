@@ -33,8 +33,8 @@ func (s openPeriodsSubs) ListLiveByCustomer(context.Context, string, string) ([]
 // ListItemIntervals answers both items on their plans since the period start.
 func (s openPeriodsSubs) ListItemIntervals(context.Context, string, string) ([]domain.ItemInterval, error) {
 	return []domain.ItemInterval{
-		{SubscriptionItemID: "it_a", PlanID: "pln_a", Quantity: 1, StartsAt: s.start},
-		{SubscriptionItemID: "it_c", PlanID: "pln_c", Quantity: 1, StartsAt: s.start},
+		{SubscriptionItemID: "it_a", PlanID: "pln_a", StartsAt: s.start},
+		{SubscriptionItemID: "it_c", PlanID: "pln_c", StartsAt: s.start},
 	}, nil
 }
 
@@ -183,16 +183,16 @@ func (s joinedSubs) ListLiveByCustomer(context.Context, string, string) ([]domai
 func (s joinedSubs) ListItemIntervals(_ context.Context, _, subID string) ([]domain.ItemInterval, error) {
 	s.reads[subID]++
 	if subID != "sub_new" {
-		return []domain.ItemInterval{{SubscriptionItemID: "it_old", PlanID: "pln_old", Quantity: 1, StartsAt: s.start.AddDate(0, -2, 0)}}, nil
+		return []domain.ItemInterval{{SubscriptionItemID: "it_old", PlanID: "pln_old", StartsAt: s.start.AddDate(0, -2, 0)}}, nil
 	}
 	started, gone, added, back, swapped := s.times()
 	return []domain.ItemInterval{
-		{SubscriptionItemID: "it_start", PlanID: "pln_start", Quantity: 1, StartsAt: s.start, ItemCreatedAt: started},
-		{SubscriptionItemID: "it_added", PlanID: "pln_added", Quantity: 1, StartsAt: s.start, ItemCreatedAt: added},
-		{SubscriptionItemID: "it_swapped", PlanID: "pln_prev", Quantity: 1, StartsAt: s.start, EndsAt: &swapped, ItemCreatedAt: started},
-		{SubscriptionItemID: "it_swapped", PlanID: "pln_swapped", Quantity: 1, StartsAt: swapped, ItemCreatedAt: started},
-		{SubscriptionItemID: "it_gone", PlanID: "pln_back", Quantity: 1, StartsAt: s.start, EndsAt: &gone, ItemCreatedAt: started},
-		{SubscriptionItemID: "it_back", PlanID: "pln_back", Quantity: 1, StartsAt: s.start, ItemCreatedAt: back},
+		{SubscriptionItemID: "it_start", PlanID: "pln_start", StartsAt: s.start, ItemCreatedAt: started},
+		{SubscriptionItemID: "it_added", PlanID: "pln_added", StartsAt: s.start, ItemCreatedAt: added},
+		{SubscriptionItemID: "it_swapped", PlanID: "pln_prev", StartsAt: s.start, EndsAt: &swapped, ItemCreatedAt: started},
+		{SubscriptionItemID: "it_swapped", PlanID: "pln_swapped", StartsAt: swapped, ItemCreatedAt: started},
+		{SubscriptionItemID: "it_gone", PlanID: "pln_back", StartsAt: s.start, EndsAt: &gone, ItemCreatedAt: started},
+		{SubscriptionItemID: "it_back", PlanID: "pln_back", StartsAt: s.start, ItemCreatedAt: back},
 	}, nil
 }
 

@@ -324,20 +324,13 @@
       "kind": "subscription.proration_not_applied",
       "title": "Proration not applied",
       "problem": "The quantity changed, but the prorated difference was not billed or credited.",
-      "detail": [
-        [
-          {
-            "text": "3 → 5"
-          }
-        ]
-      ],
+      "detail": [],
       "tone": "warning",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
       "Proration not applied",
       "problem: The quantity changed, but the prorated difference was not billed or credited.",
-      "meta: 3 → 5",
       "tone: warning"
     ]
   },

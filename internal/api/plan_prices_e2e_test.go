@@ -154,7 +154,7 @@ func (r *ppRig) subscribe(at time.Time, customerID, planID string) (string, time
 	r.seq++
 	out := r.must(at, http.MethodPost, "/v1/subscriptions", map[string]any{
 		"code": fmt.Sprintf("pp-sub-%d", r.seq), "display_name": "PP", "customer_id": customerID, "billing_time": "anniversary",
-		"items": []map[string]any{{"plan_id": planID, "quantity": 1}},
+		"items": []map[string]any{{"plan_id": planID}},
 	}, http.StatusCreated)
 	start := ppTime(r.t, flowStr(out, "current_billing_period_start"))
 	end := ppTime(r.t, flowStr(out, "current_billing_period_end"))
@@ -828,7 +828,7 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 		t.Fatalf("items = %v", items)
 	}
 	testutil.EarlierReleaseItemChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
-		flowStr(items[0], "id"), swapAt.Add(time.Second), planB, 1, "plan")
+		flowStr(items[0], "id"), swapAt.Add(time.Second), planB)
 	after := swapAt.Add(time.Minute)
 	r.ingest(after.Add(time.Second), "pp-swap", "calls", 10, after, nil)
 

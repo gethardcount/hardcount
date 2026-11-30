@@ -137,7 +137,7 @@ func newPrebillRig(t *testing.T, name string, policy domain.DunningPolicy) *preb
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-prebill-void", DisplayName: "Prebill Void", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})

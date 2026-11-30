@@ -141,9 +141,9 @@ func TestPreview_UsageLinesInMeterIDOrder(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
 	mar5, mar10 := day(5), day(10)
 	subs.intervals = []domain.ItemInterval{
-		{PlanID: "pln_b", Quantity: 1, StartsAt: day(1), EndsAt: &mar5},
-		{PlanID: "pln_a", Quantity: 1, StartsAt: mar5, EndsAt: &mar10},
-		{PlanID: "pln_1", Quantity: 1, StartsAt: mar10},
+		{PlanID: "pln_b", StartsAt: day(1), EndsAt: &mar5},
+		{PlanID: "pln_a", StartsAt: mar5, EndsAt: &mar10},
+		{PlanID: "pln_1", StartsAt: mar10},
 	}
 	sub := subs.subs["sub_1"]
 	ctx := context.Background()

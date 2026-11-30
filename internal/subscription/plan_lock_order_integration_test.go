@@ -130,7 +130,7 @@ func (r *lockOrderRig) sub(t *testing.T, code string, status domain.Subscription
 		CurrentBillingPeriodStart: &lockOrderPS,
 		CurrentBillingPeriodEnd:   &lockOrderPE,
 		NextBillingAt:             &lockOrderPE,
-		Items:                     []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{PlanID: plan.ID}},
 	}
 	if status == domain.SubscriptionActive {
 		in.StartedAt = &lockOrderPS
@@ -216,7 +216,7 @@ var twoMeterWriters = []lockOrderWriter{
 				CurrentBillingPeriodStart: &lockOrderPS,
 				CurrentBillingPeriodEnd:   &lockOrderPE,
 				NextBillingAt:             &lockOrderPE,
-				Items:                     []domain.SubscriptionItem{{PlanID: hi.ID, Quantity: 1}, {PlanID: lo.ID, Quantity: 1}},
+				Items:                     []domain.SubscriptionItem{{PlanID: hi.ID}, {PlanID: lo.ID}},
 			})
 			return err
 		}
@@ -231,7 +231,7 @@ var twoMeterWriters = []lockOrderWriter{
 				BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
 				BaseAmountCents: 1000, Status: domain.PlanActive,
 			})
-			items = append(items, domain.SubscriptionItem{PlanID: base.ID, Quantity: 1})
+			items = append(items, domain.SubscriptionItem{PlanID: base.ID})
 		}
 		sub, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, domain.Subscription{
 			Code: "apply2-" + hi.Code, DisplayName: "apply2", CustomerID: r.custID,

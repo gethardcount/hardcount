@@ -412,8 +412,8 @@ func TestCreate(t *testing.T) {
 			Code: "sub-multi", DisplayName: "Bundle",
 			CustomerID: "cus_1",
 			Items: []CreateItemInput{
-				{PlanID: "pln_base", Quantity: 2},
-				{PlanID: "pln_addon", Quantity: 10},
+				{PlanID: "pln_base"},
+				{PlanID: "pln_addon"},
 			},
 		})
 		if err != nil {
@@ -442,8 +442,8 @@ func TestCreate(t *testing.T) {
 		if sub.BillingTime != domain.BillingTimeCalendar {
 			t.Errorf("got billing_time %q, want calendar", sub.BillingTime)
 		}
-		if len(sub.Items) != 1 || sub.Items[0].PlanID != "pln_1" || sub.Items[0].Quantity != 1 {
-			t.Errorf("items: got %+v, want single pln_1 qty=1", sub.Items)
+		if len(sub.Items) != 1 || sub.Items[0].PlanID != "pln_1" {
+			t.Errorf("items: got %+v, want single pln_1", sub.Items)
 		}
 	})
 
@@ -1530,7 +1530,7 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 			CustomerID:  "cus_pinned",
 			Status:      status,
 			Items: []domain.SubscriptionItem{
-				{PlanID: "pln_1", Quantity: 1},
+				{PlanID: "pln_1"},
 			},
 		}, nil)
 		if err != nil {

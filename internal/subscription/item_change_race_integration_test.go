@@ -84,8 +84,8 @@ func newItemRaceRig(t *testing.T, db *postgres.DB, name string) *itemRaceRig {
 		CurrentBillingPeriodEnd:   &proPeriodEnd,
 		NextBillingAt:             &proPeriodEnd,
 		Items: []domain.SubscriptionItem{
-			{PlanID: plans["basic"].ID, Quantity: 1},
-			{PlanID: plans["keeper"].ID, Quantity: 1},
+			{PlanID: plans["basic"].ID},
+			{PlanID: plans["keeper"].ID},
 		},
 	})
 	if err != nil {

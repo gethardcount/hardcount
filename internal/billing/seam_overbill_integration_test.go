@@ -100,7 +100,7 @@ func newSeamFixture(t *testing.T, zone string, billingTime domain.SubscriptionBi
 	f.custID = cust.ID
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-seam", DisplayName: "Seam", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status: domain.SubscriptionActive, BillingTime: billingTime,
 		StartedAt:                 &f.p0start,
 		CurrentBillingPeriodStart: &f.p0start, CurrentBillingPeriodEnd: &f.p0end,

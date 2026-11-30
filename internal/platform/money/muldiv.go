@@ -88,19 +88,6 @@ func Add(a, b int64) (int64, bool) {
 	return c, true
 }
 
-// Mul returns a × b for amounts of any sign. ok is false when the product
-// does not fit int64.
-func Mul(a, b int64) (int64, bool) {
-	if a == 0 || b == 0 {
-		return 0, true
-	}
-	c := a * b
-	if c/b != a || (a == -1 && b == math.MinInt64) || (b == -1 && a == math.MinInt64) {
-		return 0, false
-	}
-	return c, true
-}
-
 // abs64 is |a| as a uint64, which holds |MinInt64| too.
 func abs64(a int64) uint64 {
 	if a < 0 {

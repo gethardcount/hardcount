@@ -1182,7 +1182,6 @@ A subscription was created.
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1240,7 +1239,6 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1296,7 +1294,6 @@ the end of a period that has already ended sends it too, just before
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1352,7 +1349,6 @@ could not bill also sends it, and is refused with `unbilled_period`.
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1408,7 +1404,6 @@ A plan change for the next billing period was scheduled. The item's
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1466,7 +1461,6 @@ before the cancel reached it, the call answers 409 and sends nothing:
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1526,7 +1520,6 @@ means Hardcount builds its invoice and starts the next period.
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"
@@ -1594,7 +1587,6 @@ the period's usage so far, or a usage count on one item. "So far" ends one
           "pending_plan_effective_at": "2026-11-01T12:00:00Z",
           "pending_plan_id": "hc_pln_team",
           "plan_id": "hc_pln_pro",
-          "quantity": 3,
           "subscription_id": "hc_sub_golden",
           "tenant_id": "hc_ten_golden",
           "updated_at": "2026-10-01T12:00:00Z"

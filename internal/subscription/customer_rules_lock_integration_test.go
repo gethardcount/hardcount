@@ -90,7 +90,7 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 			CurrentBillingPeriodStart: &lockOrderPS,
 			CurrentBillingPeriodEnd:   &lockOrderPE,
 			NextBillingAt:             &lockOrderPE,
-			Items:                     []domain.SubscriptionItem{{PlanID: q.ID, Quantity: 1}},
+			Items:                     []domain.SubscriptionItem{{PlanID: q.ID}},
 		})
 	}()
 	// The create waits for the customer-rules lock the plan change holds,

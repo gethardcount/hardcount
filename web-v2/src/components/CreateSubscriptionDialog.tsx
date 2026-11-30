@@ -8,7 +8,6 @@ import { Loader2, Plus, Trash2 } from 'lucide-react'
 import { api, type Customer, type Plan, type Subscription } from '@/lib/api'
 import { applyApiError } from '@/lib/formErrors'
 import { hasUsableCard } from '@/lib/paymentReadiness'
-import { wholeUnits } from '@/lib/priceInput'
 import { toast } from 'sonner'
 
 import { CustomerCombobox } from '@/components/CustomerCombobox'
@@ -44,8 +43,6 @@ const schema = z.object({
   customer_id: z.string().min(1, 'Customer is required'),
   items: z.array(z.object({
     plan_id: z.string().min(1, 'Plan is required'),
-    // Digits only: Number("1e3") is a whole number, and parseInt then sent 1.
-    quantity: z.string().refine(v => wholeUnits(v) !== null, 'Quantity must be a whole number, 1 or more'),
   })).min(1, 'At least one item is required').refine(
     (items) => new Set(items.map(i => i.plan_id)).size === items.length,
     { message: 'Each plan can only appear once per subscription' },
@@ -60,7 +57,7 @@ function emptyDefaults(customerId: string): FormData {
     code: '',
     display_name: '',
     customer_id: customerId,
-    items: [{ plan_id: '', quantity: '1' }],
+    items: [{ plan_id: '' }],
     billing_time: 'calendar',
   }
 }
@@ -102,10 +99,7 @@ export function CreateSubscriptionDialog({
       code: data.code,
       display_name: data.display_name,
       customer_id: data.customer_id,
-      items: data.items.map(it => ({
-        plan_id: it.plan_id,
-        quantity: wholeUnits(it.quantity)!,
-      })),
+      items: data.items.map(it => ({ plan_id: it.plan_id })),
       billing_time: data.billing_time,
     }),
     onSuccess: (created) => {
@@ -204,7 +198,7 @@ export function CreateSubscriptionDialog({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => itemsArray.append({ plan_id: '', quantity: '1' })}
+                  onClick={() => itemsArray.append({ plan_id: '' })}
                 >
                   <Plus size={14} className="mr-1.5" />
                   Add item
@@ -230,18 +224,6 @@ export function CreateSubscriptionDialog({
                                 <option key={p.id} value={p.id}>{p.name}</option>
                               ))}
                             </select>
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name={`items.${idx}.quantity`}
-                      render={({ field }) => (
-                        <FormItem className="w-24">
-                          <FormControl>
-                            <Input type="number" min={1} placeholder="Qty" {...field} />
                           </FormControl>
                           <FormMessage />
                         </FormItem>

@@ -257,7 +257,7 @@ shipped with Hardcount.
        \"code\": \"stripe-e2e-smoke\",
        \"display_name\": \"Stripe E2E Smoke\",
        \"customer_id\": \"<hc_cus_...>\",
-       \"items\": [{\"plan_id\": \"$PLAN_ID\", \"quantity\": 1}],
+       \"items\": [{\"plan_id\": \"$PLAN_ID\"}],
        \"billing_time\": \"anniversary\"
      }"
    ```

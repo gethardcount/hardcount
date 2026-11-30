@@ -180,7 +180,7 @@ func TestThresholdInArrearsBase_LegacyFireWithBase_BilledOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, fireAt, thrID := keepAnchorFired(t)
 			r.exec(`INSERT INTO invoice_line_items (tenant_id, invoice_id, line_type, description, quantity, unit_amount_cents, amount_cents, total_amount_cents, currency)
-				SELECT tenant_id, id, 'base_fee', 'plan_p - base fee (qty 1)', 1, 3000, 3000, 3000, currency FROM invoices WHERE id = $1`, thrID)
+				SELECT tenant_id, id, 'base_fee', 'plan_p - base fee', 1, 3000, 3000, 3000, currency FROM invoices WHERE id = $1`, thrID)
 			tc.close(r, fireAt, thrID)
 			invs := r.invoices()
 			var base int64

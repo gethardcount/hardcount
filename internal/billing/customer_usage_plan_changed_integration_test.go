@@ -42,7 +42,7 @@ func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
 	}
 
 	lf.ingestUsage(t, lf.ctx, 20, 100) // 2000c of calls on the first plan
-	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, time.Now().UTC(), planB.ID, 1, "plan")
+	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, time.Now().UTC(), planB.ID)
 
 	customers := customer.NewPostgresStore(lf.db)
 	view := usage.NewCustomerUsageService(lf.usageSvc, customers, lf.subStore, lf.pricingSvc)

@@ -70,7 +70,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-concurrency", DisplayName: "Concurrency Sub",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
@@ -166,7 +166,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-race2", DisplayName: "Race2", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
@@ -242,7 +242,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	t.Run("hooked: scheduler commits under the manual run", func(t *testing.T) {
 		sub2, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code: "sub-race3", DisplayName: "Race3", CustomerID: cust.ID,
-			Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+			Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 		})
@@ -306,7 +306,7 @@ func TestRunCycleForTenant_BillsOnlyCallerLivemode(t *testing.T) {
 		}
 		sub, err := subStore.Create(modeCtx, tenantID, domain.Subscription{
 			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
-			Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+			Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 		})

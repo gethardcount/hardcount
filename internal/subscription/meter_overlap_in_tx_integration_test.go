@@ -70,7 +70,7 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				StartedAt:                 &lockOrderPS,
 				CurrentBillingPeriodStart: &lockOrderPS, CurrentBillingPeriodEnd: &lockOrderPE, NextBillingAt: &lockOrderPE,
-				Items: []domain.SubscriptionItem{{PlanID: planP.ID, Quantity: 1}},
+				Items: []domain.SubscriptionItem{{PlanID: planP.ID}},
 			})
 			return err
 		}},

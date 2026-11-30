@@ -87,7 +87,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			periodEnd := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 			sub, err := subs.Create(ctx, tenantID, domain.Subscription{
 				Code: "sub-incl", DisplayName: "Inclusive", CustomerID: cust.ID,
-				Items:  []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+				Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 			})

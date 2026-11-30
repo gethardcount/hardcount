@@ -174,9 +174,8 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 		return e.previewAsClose(ctx, sub, plans, periodStart, periodEnd, result)
 	}
 
-	// Base-fee lines from each subscription item's plan. Quantity here is
-	// the item's seat / count (always integer); we still expose it as a
-	// decimal for shape uniformity.
+	// Base-fee lines from each subscription item's plan, one fee per item:
+	// a line's quantity is 1 and its unit amount is its amount.
 	//
 	// in_advance items bill the FULL upcoming base (no proration —
 	// preview at cycle close, partial-period creation already settled
@@ -186,21 +185,17 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 		if plan.BaseAmountCents <= 0 {
 			continue
 		}
-		baseFee, err := baseFeeCents(plan, it.Quantity)
-		if err != nil {
-			return PreviewResult{}, fmt.Errorf("preview: %w", err)
-		}
-		desc := fmt.Sprintf("%s - base fee (qty %d)", plan.Name, it.Quantity)
+		desc := plan.Name + " - base fee"
 		if plan.BaseBillTiming == domain.BillInAdvance {
-			desc = fmt.Sprintf("%s - base fee (qty %d, in advance for upcoming period)", plan.Name, it.Quantity)
+			desc += " (in advance for upcoming period)"
 		}
 		result.Lines = append(result.Lines, PreviewLine{
 			LineType:        "base_fee",
 			Description:     desc,
 			Currency:        plan.Currency,
-			Quantity:        decimal.NewFromInt(it.Quantity),
+			Quantity:        decimal.NewFromInt(1),
 			UnitAmountCents: plan.BaseAmountCents,
-			AmountCents:     baseFee,
+			AmountCents:     plan.BaseAmountCents,
 			PlanID:          plan.ID,
 			BaseBillTiming:  plan.BaseBillTiming,
 		})

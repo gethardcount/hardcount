@@ -54,7 +54,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	}).want(t, 201, "create customer").body, "id")
 	sub := call("POST", "/v1/subscriptions", map[string]any{
 		"code": "removed-sub", "display_name": "Removed Routes Subscription", "customer_id": customerID,
-		"items":        []map[string]any{{"plan_id": planID, "quantity": 1}},
+		"items":        []map[string]any{{"plan_id": planID}},
 		"billing_time": "anniversary",
 	}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
@@ -216,7 +216,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		{
 			name:   "subscription add item",
 			method: "POST", path: "/v1/subscriptions/" + subID + "/items",
-			body:       map[string]any{"plan_id": planID, "quantity": 1},
+			body:       map[string]any{"plan_id": planID},
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
 		// Every finalized invoice is collected: nothing replaces pausing or

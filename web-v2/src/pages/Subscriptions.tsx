@@ -321,12 +321,10 @@ export default function SubscriptionsPage() {
                           const items = sub.items ?? []
                           if (items.length === 0) return '\u2014'
                           if (items.length === 1) {
-                            const name = plans.find(p => p.id === items[0].plan_id)?.name
-                            const qty = items[0].quantity
-                            return qty > 1 ? `${name || '\u2014'} × ${qty}` : (name || '\u2014')
+                            return plans.find(p => p.id === items[0].plan_id)?.name || '\u2014'
                           }
                           const title = items
-                            .map(it => `${plans.find(p => p.id === it.plan_id)?.name || it.plan_id}${it.quantity > 1 ? ` × ${it.quantity}` : ''}`)
+                            .map(it => plans.find(p => p.id === it.plan_id)?.name || it.plan_id)
                             .join(', ')
                           return <span title={title}>{items.length} items</span>
                         })()}

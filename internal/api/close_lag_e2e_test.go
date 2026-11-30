@@ -78,9 +78,9 @@ func newLagRigWith(t *testing.T, timing string, withAddOn bool, opts ...ServerOp
 func newLagRigGranted(t *testing.T, timing string, withAddOn bool, grantCents int64, opts ...ServerOption) *lagRig {
 	t.Helper()
 	r := newLagRigBare(t, timing, grantCents, opts...)
-	items := []map[string]any{{"plan_id": r.planA, "quantity": 1}}
+	items := []map[string]any{{"plan_id": r.planA}}
 	if withAddOn {
-		items = append(items, map[string]any{"plan_id": r.planC, "quantity": 1})
+		items = append(items, map[string]any{"plan_id": r.planC})
 	}
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "lag-sub", "display_name": "Lag Sub", "customer_id": r.custID, "items": items,

@@ -43,7 +43,7 @@ func (r *lagRig) createSub(at time.Time) {
 	r.t.Helper()
 	body := map[string]any{
 		"code": "tax-flag-sub", "display_name": "Tax Flag Sub", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": r.planA, "quantity": 1}},
+		"items": []map[string]any{{"plan_id": r.planA}},
 	}
 	sub := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)
 	r.subID = sub["id"].(string)

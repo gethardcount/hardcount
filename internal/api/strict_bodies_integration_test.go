@@ -255,7 +255,7 @@ func TestStrictBodies_PatchRefusesFieldsItCannotChange(t *testing.T) {
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	sub := create("POST", "/v1/subscriptions", map[string]any{
 		"code": "strict-sub", "display_name": "Strict Sub", "customer_id": cus,
-		"items": []map[string]any{{"plan_id": planID, "quantity": 1}}, "billing_time": "anniversary",
+		"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
 	})
 	subID := flowStr(sub, "id")
 	itemID := flowStr(flowList(sub, "items")[0], "id")

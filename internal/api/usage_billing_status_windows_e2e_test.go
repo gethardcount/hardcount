@@ -64,7 +64,7 @@ func TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan(t *testing.T) {
 	planY := r.planPricing("plan_y_all", map[string]any{"meter_id": tokens})
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "reach-back", "display_name": "Reach back", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": planX, "quantity": 1}, {"plan_id": r.planC, "quantity": 1}},
+		"items": []map[string]any{{"plan_id": planX}, {"plan_id": r.planC}},
 	}, http.StatusCreated)
 	r.subID = sub["id"].(string)
 	var itemX string
@@ -76,7 +76,7 @@ func TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan(t *testing.T) {
 	r.run(lagB.Add(2 * time.Hour))
 
 	testutil.EarlierReleaseItemRemoval(t, uwCtx(lagB), r.db, r.tenantID, itemX, lagB.Add(10*time.Hour))
-	itemY := testutil.EarlierReleaseItemAddition(t, uwCtx(lagB), r.db, r.tenantID, r.subID, planY, 1, lagB)
+	itemY := testutil.EarlierReleaseItemAddition(t, uwCtx(lagB), r.db, r.tenantID, r.subID, planY, lagB)
 	r.exec(`UPDATE subscription_items SET created_at = $1, updated_at = $1 WHERE id = $2`, lagB.Add(12*time.Hour), itemY)
 
 	arrive := lagB.Add(13 * time.Hour)

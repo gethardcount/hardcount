@@ -468,7 +468,6 @@ export default function SubscriptionDetailPage() {
                     {firstItemPlan.name}
                   </Link>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {items[0].quantity > 1 ? `${items[0].quantity} × ` : ''}
                     {formatCents(firstItemPlan.base_amount_cents, firstItemPlan.currency)}/{firstItemPlan.billing_interval === 'yearly' ? 'yr' : 'mo'}
                   </p>
                 </>
@@ -517,7 +516,6 @@ export default function SubscriptionDetailPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Plan</TableHead>
-                  <TableHead className="text-right">Quantity</TableHead>
                   <TableHead>Pending change</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -542,7 +540,6 @@ export default function SubscriptionDetailPage() {
                           <span className="text-sm text-foreground font-mono">{item.plan_id.slice(0, 8)}...</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-right text-sm font-medium">{item.quantity}</TableCell>
                       <TableCell>
                         {item.pending_plan_id ? (
                           <div className="flex items-center gap-2">

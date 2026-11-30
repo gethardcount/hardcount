@@ -68,7 +68,7 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-first-period", DisplayName: "First Period",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})

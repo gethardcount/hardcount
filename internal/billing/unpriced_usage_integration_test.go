@@ -118,14 +118,14 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *thresholdFixture, ext
 		t.Fatalf("insert sub: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, quantity, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, $5, $5)
+		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
 	`, itemID, f.tenantID, subID, planID, f.cycleStart); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, quantity, starts_at, source)
-		VALUES ($1, $2, $3, $4, 1, $5, 'create')
+		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, $5, 'create')
 	`, f.tenantID, subID, itemID, planID, f.cycleStart); err != nil {
 		t.Fatalf("insert interval: %v", err)
 	}

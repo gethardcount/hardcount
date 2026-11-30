@@ -20,7 +20,7 @@ func dueSubFixture(id string) domain.Subscription {
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	return domain.Subscription{
 		ID: id, TenantID: "t1", CustomerID: "cus_" + id,
-		Items:                     []domain.SubscriptionItem{{PlanID: "pln_1", Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{PlanID: "pln_1"}},
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,

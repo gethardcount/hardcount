@@ -20,7 +20,7 @@ var proratedOver = regexp.MustCompile(`prorated 1/(\d+) days`)
 func segmentDenominator(t *testing.T, ps, pe time.Time, interval domain.BillingInterval, bt domain.SubscriptionBillingTime, loc *time.Location, anchor int) int {
 	t.Helper()
 	plan := domain.Plan{Name: "Table", BaseAmountCents: 10000, BillingInterval: interval}
-	seg := baseSegment{start: ps, end: ps.Add(24 * time.Hour), quantity: 1}
+	seg := baseSegment{start: ps, end: ps.Add(24 * time.Hour)}
 	var lines []domain.InvoiceLineItem
 	var subtotal int64
 	if err := emitBaseSegmentLine(seg, plan, domain.CyclePeriod{Start: ps, End: pe, BillingTime: bt, Loc: loc, StoredAnchor: anchor}, "USD", &lines, &subtotal); err != nil {

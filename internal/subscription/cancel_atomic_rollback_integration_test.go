@@ -45,7 +45,7 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 		Code: "sub-cancel-rb", DisplayName: "Cancel RB", CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sub: %v", err)

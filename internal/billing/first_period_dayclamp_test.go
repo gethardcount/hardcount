@@ -48,7 +48,7 @@ func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 				Items: []domain.SubscriptionItem{{
-					ID: "it_1", PlanID: "pln_i1", Quantity: 1,
+					ID: "it_1", PlanID: "pln_i1",
 				}},
 				Status:      domain.SubscriptionActive,
 				BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 26,
@@ -60,7 +60,7 @@ func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 		// The interval the create opens for an item made at 21:05 IST: from
 		// the period start, the signup day's midnight.
 		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_i1", Quantity: 1, StartsAt: periodStart},
+			{SubscriptionItemID: "it_1", PlanID: "pln_i1", StartsAt: periodStart},
 		},
 	}
 
@@ -144,7 +144,7 @@ func TestBillFinalOnImmediateCancel_FirstPeriod_SameDayCancel(t *testing.T) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "same-day",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "it_1", PlanID: "pln_i1", Quantity: 1,
+			ID: "it_1", PlanID: "pln_i1",
 		}},
 		BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 26,
 		CurrentBillingPeriodStart: &periodStart,

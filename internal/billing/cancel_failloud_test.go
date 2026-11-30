@@ -24,7 +24,7 @@ func cancelFailLoudFixture() (domain.Subscription, *mockPricing, *mockUsage, *mo
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
 		Status: domain.SubscriptionCanceled,
 		Items: []domain.SubscriptionItem{{
-			ID: "si_1", PlanID: "pln_api", Quantity: 1,
+			ID: "si_1", PlanID: "pln_api",
 		}},
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
@@ -80,9 +80,9 @@ func TestBillFinalOnImmediateCancel_SegmentPlanLookupFailsLoud(t *testing.T) {
 	// found".
 	changeAt := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
 	subs := &mockSubs{intervals: []domain.ItemInterval{
-		{SubscriptionItemID: "si_1", PlanID: "pln_gone", Quantity: 1,
+		{SubscriptionItemID: "si_1", PlanID: "pln_gone",
 			StartsAt: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), EndsAt: &changeAt},
-		{SubscriptionItemID: "si_1", PlanID: "pln_api", Quantity: 1, StartsAt: changeAt},
+		{SubscriptionItemID: "si_1", PlanID: "pln_api", StartsAt: changeAt},
 	}}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 	engine.SetIntervalReader(subs)

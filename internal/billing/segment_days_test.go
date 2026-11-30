@@ -19,7 +19,7 @@ import (
 func TestEmitBaseSegmentLine_DaysAddUpToThePeriod(t *testing.T) {
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	plan := domain.Plan{Name: "Seats", BaseAmountCents: 3000, BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears}
+	plan := domain.Plan{Name: "Pro", BaseAmountCents: 3000, BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears}
 	day := 24 * time.Hour
 
 	cases := []struct {
@@ -47,13 +47,12 @@ func TestEmitBaseSegmentLine_DaysAddUpToThePeriod(t *testing.T) {
 			var subtotal, wantSubtotal int64
 			days := 0
 			for i := range len(bounds) - 1 {
-				qty := int64(i + 1)
-				seg := baseSegment{start: bounds[i], end: bounds[i+1], quantity: qty}
+				seg := baseSegment{start: bounds[i], end: bounds[i+1]}
 				if err := emitBaseSegmentLine(seg, plan, domain.CyclePeriod{Start: periodStart, End: periodEnd, BillingTime: domain.BillingTimeCalendar, Loc: time.UTC}, "USD", &lines, &subtotal); err != nil {
 					t.Fatalf("segment %d: %v", i, err)
 				}
 				days += tc.wantDays[i]
-				wantSubtotal += 3000 * qty * int64(tc.wantDays[i]) / 30
+				wantSubtotal += 3000 * int64(tc.wantDays[i]) / 30
 			}
 			if days != 30 {
 				t.Fatalf("test case days add up to %d, want 30", days)
@@ -91,7 +90,7 @@ func TestEmitBaseSegmentLine_OneChangeAddsUpToThePeriod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load location: %v", err)
 	}
-	plan := domain.Plan{Name: "Seats", BaseAmountCents: 3000, BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears}
+	plan := domain.Plan{Name: "Pro", BaseAmountCents: 3000, BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears}
 
 	cases := []struct {
 		name       string
@@ -99,24 +98,24 @@ func TestEmitBaseSegmentLine_OneChangeAddsUpToThePeriod(t *testing.T) {
 		start, end time.Time
 		change     time.Time
 		wantDays   []int // per segment; they add up to the period's days
-		wantCents  int64 // 3000c x 1 seat, then x 2, each prorated to the nearest cent
+		wantCents  int64 // 3000c prorated to the nearest cent, segment by segment
 	}{
 		// Rounded alone: 11 + 20 = 31 days of 30.
 		{"exact half day, UTC", time.UTC,
 			time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
-			time.Date(2026, 4, 11, 12, 0, 0, 0, time.UTC), []int{11, 19}, 1100 + 3800},
+			time.Date(2026, 4, 11, 12, 0, 0, 0, time.UTC), []int{11, 19}, 1100 + 1900},
 		// Spring forward on Mar 8. Rounded alone: 2 + 28 = 30 days of 31.
 		{"before the spring-forward change", ny,
 			time.Date(2026, 3, 1, 0, 0, 0, 0, ny), time.Date(2026, 4, 1, 0, 0, 0, 0, ny),
-			time.Date(2026, 3, 3, 11, 30, 0, 0, ny), []int{2, 29}, 194 + 5613},
+			time.Date(2026, 3, 3, 11, 30, 0, 0, ny), []int{2, 29}, 194 + 2806},
 		// Rounded alone: 19 + 11 = 30 days of 31.
 		{"after the spring-forward change", ny,
 			time.Date(2026, 3, 1, 0, 0, 0, 0, ny), time.Date(2026, 4, 1, 0, 0, 0, 0, ny),
-			time.Date(2026, 3, 20, 12, 30, 0, 0, ny), []int{19, 12}, 1839 + 2323},
+			time.Date(2026, 3, 20, 12, 30, 0, 0, ny), []int{19, 12}, 1839 + 1161},
 		// Fall back on Nov 1. Rounded alone: 10 + 21 = 31 days of 30.
 		{"after the fall-back change", ny,
 			time.Date(2026, 11, 1, 0, 0, 0, 0, ny), time.Date(2026, 12, 1, 0, 0, 0, 0, ny),
-			time.Date(2026, 11, 10, 11, 30, 0, 0, ny), []int{10, 20}, 1000 + 4000},
+			time.Date(2026, 11, 10, 11, 30, 0, 0, ny), []int{10, 20}, 1000 + 2000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,8 +126,8 @@ func TestEmitBaseSegmentLine_OneChangeAddsUpToThePeriod(t *testing.T) {
 			var lines []domain.InvoiceLineItem
 			var subtotal int64
 			segs := []baseSegment{
-				{start: tc.start, end: tc.change, quantity: 1},
-				{start: tc.change, end: tc.end, quantity: 2},
+				{start: tc.start, end: tc.change},
+				{start: tc.change, end: tc.end},
 			}
 			for i, seg := range segs {
 				if err := emitBaseSegmentLine(seg, plan, domain.CyclePeriod{Start: tc.start, End: tc.end, BillingTime: domain.BillingTimeCalendar, Loc: tc.loc}, "USD", &lines, &subtotal); err != nil {

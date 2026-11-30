@@ -51,7 +51,7 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	}}).want(t, 201, "create customer").body, "id")
 	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "sub-parity-real", "display_name": "Sub Parity real", "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": starter, "quantity": 1}}, "billing_time": "anniversary",
+		"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
 	items, _ := sub["items"].([]any)

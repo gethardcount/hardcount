@@ -89,7 +89,6 @@ func goldenSubscription() Subscription {
 			TenantID:               "hc_ten_golden",
 			SubscriptionID:         "hc_sub_golden",
 			PlanID:                 "hc_pln_pro",
-			Quantity:               3,
 			PendingPlanID:          "hc_pln_team",
 			PendingPlanEffectiveAt: at(31 * 24 * time.Hour),
 			CreatedAt:              goldenAt.Add(-30 * 24 * time.Hour),

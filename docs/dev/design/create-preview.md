@@ -99,7 +99,7 @@ Response `200`:
   "lines": [
     {
       "line_type": "base_fee",
-      "description": "AI API Pro - base fee (qty 1)",
+      "description": "AI API Pro - base fee",
       "currency": "USD",
       "quantity": "1",
       "unit_amount_cents": 0,

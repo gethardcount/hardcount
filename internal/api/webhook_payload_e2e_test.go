@@ -482,7 +482,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 
 	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "wp-sub", "display_name": "WP Sub", "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": starter, "quantity": 1}}, "billing_time": "anniversary",
+		"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
@@ -614,7 +614,7 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 	newSub := func(code string) map[string]any {
 		return call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"items": []map[string]any{{"plan_id": starter, "quantity": 1}}, "billing_time": "anniversary",
+			"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
 		}).want(t, 201, "create "+code).body
 	}
 	getSub := func(id string) map[string]any {
@@ -686,7 +686,7 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		}).want(t, 201, "create customer "+code).body, "id")
 		return flowStr(call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"items": []map[string]any{{"plan_id": planID, "quantity": 1}}, "billing_time": "anniversary",
+			"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
 		}).want(t, 201, "create "+code).body, "id")
 	}
 	getSub := func(id string) map[string]any {

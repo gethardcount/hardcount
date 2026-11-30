@@ -107,7 +107,7 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 
 	// --- expected amounts, derived from this test's inputs (issue #988) ---
 	//
-	// Inputs: one item, quantity 1 (the default), on a plan with
+	// Inputs: one item on a plan with
 	// base_amount_cents 5000, monthly, base_bill_timing omitted (pricing
 	// defaults it to in_arrears), no meters, no credit grant, and
 	// no tax setup on a freshly bootstrapped tenant.
@@ -136,7 +136,7 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 	// The doctor only checks total = subtotal + tax - discount, which a
 	// self-consistent wrong amount (e.g. a 31/28-prorated 5536) would pass.
 	const (
-		wantBaseCents     = int64(5000) // plan base_amount_cents × quantity 1
+		wantBaseCents     = int64(5000) // the plan's base_amount_cents
 		wantLines         = 1           // base fee only: no meters, no tax lines
 		wantDiscountCents = int64(0)
 		wantTaxCents      = int64(0)

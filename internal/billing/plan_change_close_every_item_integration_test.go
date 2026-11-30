@@ -90,7 +90,7 @@ func (f *everyItemFixture) sub(t *testing.T, code string, plans ...domain.Plan) 
 	t.Helper()
 	items := make([]domain.SubscriptionItem, 0, len(plans))
 	for _, p := range plans {
-		items = append(items, domain.SubscriptionItem{PlanID: p.ID, Quantity: 1})
+		items = append(items, domain.SubscriptionItem{PlanID: p.ID})
 	}
 	sub := f.activeSub(t, code, parityPS, items...)
 	itemOn := make(map[string]string, len(sub.Items))
@@ -284,8 +284,8 @@ func TestCycleClose_PlanChangeOnOneItem_BillsEveryItem_InAdvance(t *testing.T) {
 
 	subtotal, lines := f.closeLines(t, subID)
 	checkLines(t, subtotal, lines, 6000+1000+5*10+3*7,
-		"base_fee|p128-b - base fee (qty 1)|6000",
-		"base_fee|p128-c - base fee (qty 1)|1000",
+		"base_fee|p128-b - base fee|6000",
+		"base_fee|p128-c - base fee|1000",
 		"usage|calls|50",
 		"usage|seats|21",
 	)
@@ -309,8 +309,8 @@ func TestCycleClose_PlanChangeOnOneItem_BillsEveryItem_InArrears(t *testing.T) {
 
 	subtotal, lines := f.closeLines(t, subID)
 	checkLines(t, subtotal, lines, 3000+1000+5*10+3*7,
-		"base_fee|p128-a - base fee (qty 1)|3000",
-		"base_fee|p128-c - base fee (qty 1)|1000",
+		"base_fee|p128-a - base fee|3000",
+		"base_fee|p128-c - base fee|1000",
 		"usage|calls|50",
 		"usage|seats|21",
 	)
@@ -338,9 +338,9 @@ func TestCycleClose_PlanChangesOnTwoOfThreeItems_BillsEveryItem(t *testing.T) {
 
 	subtotal, lines := f.closeLines(t, subID)
 	checkLines(t, subtotal, lines, 6000+1500+500+5*10+3*7,
-		"base_fee|p128-b - base fee (qty 1)|6000",
-		"base_fee|p128-d - base fee (qty 1)|1500",
-		"base_fee|p128-e - base fee (qty 1)|500",
+		"base_fee|p128-b - base fee|6000",
+		"base_fee|p128-d - base fee|1500",
+		"base_fee|p128-e - base fee|500",
 		"usage|calls|50",
 		"usage|seats|21",
 	)
@@ -380,8 +380,8 @@ func TestCycleClose_ChangeCanceledBetweenReadAndSwap_RecordsSwappedItemsOnly(t *
 
 	subtotal, lines := f.closeLines(t, subID)
 	checkLines(t, subtotal, lines, 6000+1000+5*10+3*7,
-		"base_fee|p128-b - base fee (qty 1)|6000",
-		"base_fee|p128-c - base fee (qty 1)|1000",
+		"base_fee|p128-b - base fee|6000",
+		"base_fee|p128-c - base fee|1000",
 		"usage|calls|50",
 		"usage|seats|21",
 	)

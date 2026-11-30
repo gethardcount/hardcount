@@ -14,7 +14,8 @@
 import type { SubscriptionItemMetadata } from './subscriptionItemMetadata';
 
 /**
- * One priced line of a subscription. It pairs a plan with a quantity.
+ * One priced line of a subscription: one plan, whose base fee the item
+ * is charged once each period.
  * Returned inside a subscription's `items`, and by the item routes.
  */
 export interface SubscriptionItem {
@@ -29,11 +30,6 @@ export interface SubscriptionItem {
      * `pending_plan_id` until it takes effect.
      */
   plan_id: string;
-  /**
-     * How many of the plan the item bills: the plan's base fee is
-     * charged this many times. At least 1.
-     */
-  quantity: number;
   /** The item's stored metadata. Absent when empty. */
   metadata?: SubscriptionItemMetadata;
   /** Plan the item moves to at `pending_plan_effective_at`. Absent when no change is scheduled. */

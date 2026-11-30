@@ -31,15 +31,6 @@ func subCents(a, b int64) (int64, error) {
 	return addCents(a, -b)
 }
 
-// baseFeeCents is a plan's base fee for qty units: base × qty.
-func baseFeeCents(plan domain.Plan, qty int64) (int64, error) {
-	fee, ok := money.Mul(plan.BaseAmountCents, qty)
-	if !ok {
-		return 0, fmt.Errorf("base fee of plan %s × quantity %d: %w", plan.ID, qty, domain.ErrAmountOverflow)
-	}
-	return fee, nil
-}
-
 // prorateCents is fee × days / cycleDays rounded half to even
 // (money.RoundHalfToEven's rounding), the product worked in 128 bits.
 // cycleDays > 0.

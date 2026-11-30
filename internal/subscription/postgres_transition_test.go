@@ -135,7 +135,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)

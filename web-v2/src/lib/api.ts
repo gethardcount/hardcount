@@ -227,7 +227,7 @@ export const api = {
   // Subscriptions
   listSubscriptions: (params?: string) =>
     apiRequest<{ data: Subscription[]; total: number }>('GET', `/subscriptions${params ? '?' + params : ''}`),
-  createSubscription: (data: { code: string; display_name: string; customer_id: string; items: { plan_id: string; quantity?: number }[]; billing_time?: string }) =>
+  createSubscription: (data: { code: string; display_name: string; customer_id: string; items: { plan_id: string }[]; billing_time?: string }) =>
     apiRequest<Subscription>('POST', '/subscriptions', data),
 
   // Pricing
@@ -667,7 +667,6 @@ export interface SubscriptionItem {
   id: string
   subscription_id: string
   plan_id: string
-  quantity: number
   pending_plan_id?: string
   pending_plan_effective_at?: string
   // plan_changed_at is when the item's plan last changed: the end of the

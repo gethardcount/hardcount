@@ -149,7 +149,8 @@ test("a top-up's send reads as its link and its void as withdrawing it; an invoi
 // it (credit rows record theirs since ADR-129); a row that records none is
 // shown without a symbol rather than with a guessed one.
 // A plan change is scheduled for the period's end. Rows written by earlier
-// releases, which changed items at once, keep their words.
+// releases, which changed items at once, keep their words, and no quantity
+// they carry shows.
 test('a scheduled plan change reads as scheduled; earlier releases\' item rows keep their words', () => {
   const item = (metadata: Record<string, unknown>) =>
     describeAction(entry({ action: 'subscription.item_updated', resource_type: 'subscription', resource_label: 'acme-pro', metadata }))
@@ -158,7 +159,7 @@ test('a scheduled plan change reads as scheduled; earlier releases\' item rows k
   assert.equal(item({ action: 'item_plan_changed', immediate: true, proration_amount_cents: 1200 }), 'Changed plan for acme-pro')
   assert.equal(item({ action: 'item_quantity_changed', quantity: 3 }), 'Changed quantity for acme-pro')
   const update = (action: string) =>
-    describeAction(entry({ action: 'update', resource_type: 'subscription', resource_label: 'acme-pro', metadata: { action } }))
+    describeAction(entry({ action: 'update', resource_type: 'subscription', resource_label: 'acme-pro', metadata: { action, quantity: 3 } }))
   assert.equal(update('item_added'), 'Added item to acme-pro')
   assert.equal(update('item_removed'), 'Removed item from acme-pro')
 })

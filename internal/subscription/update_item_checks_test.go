@@ -92,7 +92,7 @@ func TestUpdateItem_CanceledSubscription_Refused(t *testing.T) {
 		Code: "canceled", DisplayName: "Canceled", CustomerID: "cus_1",
 		Status: domain.SubscriptionCanceled, BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 20,
 		CanceledAt: &canceledAt, CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,
-		Items: []domain.SubscriptionItem{{PlanID: "plan_seats", Quantity: 1}},
+		Items: []domain.SubscriptionItem{{PlanID: "plan_team"}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("seed subscription: %v", err)

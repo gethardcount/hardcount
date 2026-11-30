@@ -115,7 +115,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 			Code:                      fmt.Sprintf("sub-failover-%03d", i),
 			DisplayName:               fmt.Sprintf("Failover %03d", i),
 			CustomerID:                cust.ID,
-			Items:                     []domain.SubscriptionItem{{PlanID: plan.ID, Quantity: 1}},
+			Items:                     []domain.SubscriptionItem{{PlanID: plan.ID}},
 			Status:                    domain.SubscriptionActive,
 			BillingTime:               domain.BillingTimeCalendar,
 			StartedAt:                 &periodStart,
@@ -381,7 +381,7 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 	sub, err := subStore.Create(ctx, seed.tenantID, domain.Subscription{
 		Code: "sub-failover-failing", DisplayName: "Failover failing",
 		CustomerID:                healthy.CustomerID,
-		Items:                     []domain.SubscriptionItem{{PlanID: healthy.Items[0].PlanID, Quantity: 1}},
+		Items:                     []domain.SubscriptionItem{{PlanID: healthy.Items[0].PlanID}},
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		StartedAt:                 &start,

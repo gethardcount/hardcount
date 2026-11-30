@@ -112,7 +112,7 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 			"display_name": "E2E Subscription",
 			"customer_id":  customerID,
 			"items": []map[string]any{
-				{"plan_id": planID, "quantity": 1},
+				{"plan_id": planID},
 			},
 		})
 		assertStatus(t, resp, 201)

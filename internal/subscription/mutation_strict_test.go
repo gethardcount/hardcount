@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,8 +64,24 @@ func TestUpdateItem_ImmediateAndQuantityRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if it := sub.Items[0]; it.PlanID != "plan_1" || it.Quantity != 1 || it.PendingPlanID != "" {
-		t.Errorf("item = plan %s, quantity %d, pending %q; want plan_1, 1, nothing scheduled", it.PlanID, it.Quantity, it.PendingPlanID)
+	if it := sub.Items[0]; it.PlanID != "plan_1" || it.PendingPlanID != "" {
+		t.Errorf("item = plan %s, pending %q; want plan_1, nothing scheduled", it.PlanID, it.PendingPlanID)
+	}
+}
+
+// TestCreate_ItemQuantityRefused: an item has no quantity, so a create body
+// that sends one is refused with a 422 naming it, whatever its value, and no
+// subscription is made.
+func TestCreate_ItemQuantityRefused(t *testing.T) {
+	store := newMemStore()
+	h := NewHandler(NewService(store, nil))
+	const body = `{"code":"seq","display_name":"Seq","customer_id":"cus_1","items":[{"plan_id":"plan_1","quantity":%d}]}`
+	runUnknownFieldCases(t, h.Routes(), []struct{ method, path, body, param string }{
+		{http.MethodPost, "/", fmt.Sprintf(body, 1), "quantity"},
+		{http.MethodPost, "/", fmt.Sprintf(body, 3), "quantity"},
+	})
+	if n := len(store.subs); n != 0 {
+		t.Errorf("%d subscriptions saved, want none", n)
 	}
 }
 

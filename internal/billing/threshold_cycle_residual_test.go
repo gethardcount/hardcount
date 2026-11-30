@@ -29,7 +29,7 @@ func residualHarness(thresholds *domain.BillingThresholds) (*mockSubs, *mockUsag
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1", Quantity: 1}},
+				Items:                     []domain.SubscriptionItem{{ID: "subitem_1", PlanID: "pln_1"}},
 				Status:                    domain.SubscriptionActive,
 				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
@@ -91,7 +91,7 @@ func seedThresholdInvoiceLines(inv *mockInvoices, status domain.InvoiceStatus, w
 		subtotal += 4900
 		inv.lineItems = append(inv.lineItems, domain.InvoiceLineItem{
 			ID: "li_thr_base", InvoiceID: "inv_thr", TenantID: "t1", LineType: domain.LineTypeBaseFee,
-			Description: "Pro Plan - base fee (qty 1)", Quantity: 1, UnitAmountCents: 4900,
+			Description: "Pro Plan - base fee", Quantity: 1, UnitAmountCents: 4900,
 			AmountCents: 4900, TotalAmountCents: 4900, Currency: "USD",
 		})
 	}

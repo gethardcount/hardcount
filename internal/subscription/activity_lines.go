@@ -107,7 +107,8 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		l.Detail = append(l.Detail, activity.Text("Billed at the end of the cycle, because this price bills on peak usage"))
 	case domain.AuditActionSubscriptionProrationFailed:
 		// B10: what did not happen, per change type. The raw error stays in
-		// the audit entry.
+		// the audit entry. Only earlier releases, which changed items at
+		// once, wrote these rows.
 		l.Kind, l.Title, l.Tone = kindProrationNotApplied, "Proration not applied", activity.ToneWarning
 		ct := domain.ItemChangeType(metaString(meta, "change_type"))
 		switch ct {
@@ -118,10 +119,6 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		case domain.ItemChangeTypePlan:
 			if p := planArrow(meta, lb); p != "" {
 				l.Detail = append(l.Detail, activity.Text(p))
-			}
-		case domain.ItemChangeTypeQuantity:
-			if q := quantityArrow(meta, "old_quantity", "new_quantity"); q != "" {
-				l.Detail = append(l.Detail, activity.Text(q))
 			}
 		}
 		l.Problem = prorationNotAppliedProblem(ct)
@@ -214,7 +211,7 @@ func describeItemUpdated(meta map[string]any, lb lineLabels) activity.Line {
 			when = arrow + " at renewal"
 		case newPlan != "":
 			// Rows written before the old plan was recorded on a scheduled
-			// change name only the new one, as "To 5" does for a quantity.
+			// change name only the new one.
 			when = "To " + lb.plan(newPlan) + " at renewal"
 		}
 		if t, ok := metaTime(meta, "effective_at"); ok {
@@ -295,16 +292,6 @@ func planArrow(meta map[string]any, lb lineLabels) string {
 		return ""
 	}
 	return lb.plan(oldPlan) + " → " + lb.plan(newPlan)
-}
-
-// quantityArrow is "3 → 5"; empty when the old quantity is unknown.
-func quantityArrow(meta map[string]any, oldKey, newKey string) string {
-	o, okOld := metaInt(meta, oldKey)
-	n, okNew := metaInt(meta, newKey)
-	if !okOld || !okNew || o <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d → %d", o, n)
 }
 
 // belowZeroMeters names each meter of a net-negative usage row with its
