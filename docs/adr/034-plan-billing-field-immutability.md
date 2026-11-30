@@ -6,6 +6,8 @@
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Built in PR-4 (#1386): the `meter_ids` lock is gone, because a plan's meters are the meters it has prices for, and a base fee can be set to 0. The `base_amount_cents` lock stays: PR-7, which would have made a base edit apply from each subscriber's next period, was cut on 2026-10-27 (ADR-130 section 5). The `base_bill_timing` lock stays, and holds once any subscription has ever used the plan, not only while a live one does (built in PR-4).
 
+**Amended 2026-11-30:** the base-fee lock uses ADR-130's definition of a used plan (section 5), as `base_bill_timing` does, read under the plan's row lock. Canceled subscriptions, scheduled plan changes and plans a subscription left count too.
+
 ## Summary
 
 A plan's base price (`base_amount_cents`), `base_bill_timing` and meter set can change only while no live subscription (any status except `canceled` or `archived`) uses the plan. After that, such an edit is refused with a message to create a new plan, because subscriptions read the plan at billing time and would be billed differently mid-cycle. Name, description, `tax_code` and status stay editable. Hardcount does not version plans or copy them onto each subscription. Status: active.

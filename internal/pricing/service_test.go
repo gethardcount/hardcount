@@ -270,27 +270,15 @@ func TestUpdatePlan(t *testing.T) {
 	}
 }
 
-// fakePlanUsage is a stub SubscriptionPlanUsageReader that returns a fixed
-// live-sub count for any plan (ADR-034).
-type fakePlanUsage struct {
-	count int
-	err   error
-}
-
-func (f *fakePlanUsage) CountLiveSubsByPlan(_ context.Context, _, _ string) (int, error) {
-	return f.count, f.err
-}
-
 // TestUpdatePlan_EditRules is ADR-130 §5 for the plan's own fields: the base
-// fee is fixed while a live subscription uses the plan (ADR-034, until PR-7),
-// base_bill_timing is fixed once the plan is used, in_advance at a base of 0
-// is refused, and name, description, tax_code and status change at once.
+// fee and base_bill_timing are fixed once the plan is used, in_advance at a
+// base of 0 is refused, and name, description, tax_code and status change at
+// once.
 func TestUpdatePlan_EditRules(t *testing.T) {
 	ctx := context.Background()
-	setup := func(liveCount int, used bool, base int64, timing domain.BillTiming) (*Service, domain.Plan) {
+	setup := func(used bool, base int64, timing domain.BillTiming) (*Service, domain.Plan) {
 		store := newMemStore()
 		svc := NewService(store)
-		svc.SetSubscriptionPlanUsageReader(&fakePlanUsage{count: liveCount})
 		p, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
 			Code: "guard", Name: "Guard", Currency: "USD", BillingInterval: domain.BillingMonthly,
 			BaseAmountCents: base, BaseBillTiming: timing,
@@ -303,8 +291,8 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 	}
 	base := func(v int64) *int64 { return &v }
 
-	t.Run("never used, no live subscriptions: base fee and timing change", func(t *testing.T) {
-		svc, p := setup(0, false, 4900, domain.BillInArrears)
+	t.Run("never used: base fee and timing change", func(t *testing.T) {
+		svc, p := setup(false, 4900, domain.BillInArrears)
 		updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900), BaseBillTiming: domain.BillInAdvance})
 		if err != nil {
 			t.Fatalf("expected allowed: %v", err)
@@ -313,26 +301,19 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 			t.Errorf("got %+v", updated)
 		}
 	})
-	t.Run("live subscriptions: the base fee is fixed", func(t *testing.T) {
-		svc, p := setup(1, true, 4900, domain.BillInArrears)
+	t.Run("used: the base fee is fixed", func(t *testing.T) {
+		svc, p := setup(true, 4900, domain.BillInArrears)
 		_, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900)})
-		want := "1 subscription uses this plan, so its base fee is fixed. Create a new plan with the new fee instead."
-		if err == nil || err.Error() != want || errs.Field(err) != "plan" {
-			t.Fatalf("got %v, want %q on plan", err, want)
+		want := "A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead."
+		if err == nil || err.Error() != want || errs.Field(err) != "base_amount_cents" {
+			t.Fatalf("got %v on %q, want %q on base_amount_cents", err, errs.Field(err), want)
 		}
-		svc, p = setup(3, true, 4900, domain.BillInArrears)
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900)}); err == nil || !strings.HasPrefix(err.Error(), "3 subscriptions use this plan,") {
-			t.Errorf("the refusal gives the count in plain words: %v", err)
-		}
-	})
-	t.Run("live subscriptions: the same base fee passes", func(t *testing.T) {
-		svc, p := setup(1, true, 4900, domain.BillInArrears)
 		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(4900)}); err != nil {
-			t.Errorf("no-op base fee: %v", err)
+			t.Errorf("the base fee it has: %v", err)
 		}
 	})
 	t.Run("used: base_bill_timing is fixed", func(t *testing.T) {
-		svc, p := setup(0, true, 4900, domain.BillInArrears)
+		svc, p := setup(true, 4900, domain.BillInArrears)
 		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseBillTiming: domain.BillInAdvance}); errs.Field(err) != "base_bill_timing" {
 			t.Fatalf("got %v, want a refusal on base_bill_timing", err)
 		}
@@ -341,32 +322,17 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 		}
 	})
 	t.Run("in_advance at a base of 0 is refused", func(t *testing.T) {
-		svc, p := setup(0, false, 4900, domain.BillInAdvance)
+		svc, p := setup(false, 4900, domain.BillInAdvance)
 		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0)}); errs.Field(err) != "base_amount_cents" {
 			t.Fatalf("base to 0 on an in_advance plan: %v, want a refusal on base_amount_cents", err)
 		}
-		svc, p = setup(0, false, 0, "")
+		svc, p = setup(false, 0, "")
 		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseBillTiming: domain.BillInAdvance}); errs.Field(err) != "base_bill_timing" {
 			t.Fatalf("in_advance on a base-0 plan: %v, want a refusal on base_bill_timing", err)
 		}
 	})
-	// A used in_advance plan has a fixed timing, so its base fee cannot go to
-	// 0, even with no live subscription left. The refusal used to say "set
-	// base_bill_timing to in_arrears", which the timing lock then refused.
-	t.Run("used in_advance plan: the refusal of a base of 0 points at a new plan", func(t *testing.T) {
-		svc, p := setup(0, true, 4900, domain.BillInAdvance)
-		want := "This plan bills its base fee in_advance, and a subscription has used it, so the base fee must stay above 0. To charge no base fee, create a new plan that bills in_arrears."
-		_, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0)})
-		if err == nil || err.Error() != want || errs.Field(err) != "base_amount_cents" {
-			t.Fatalf("got %v on %q, want %q on base_amount_cents", err, errs.Field(err), want)
-		}
-		// Asking for in_arrears as well is the timing change the lock refuses.
-		_, err = svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0), BaseBillTiming: domain.BillInArrears})
-		if errs.Field(err) != "base_bill_timing" {
-			t.Fatalf("got %v, want the timing refusal on base_bill_timing", err)
-		}
-		// A plan no subscription has used still gets the timing advice: it works there.
-		svc, p = setup(0, false, 4900, domain.BillInAdvance)
+	t.Run("never used in_advance plan: a base of 0 advises in_arrears", func(t *testing.T) {
+		svc, p := setup(false, 4900, domain.BillInAdvance)
 		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0)}); err == nil || !strings.Contains(err.Error(), "set base_bill_timing to in_arrears") {
 			t.Fatalf("unused plan: got %v, want the advice to set base_bill_timing to in_arrears", err)
 		}
@@ -375,7 +341,7 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 		}
 	})
 	t.Run("live subscriptions: display fields change at once", func(t *testing.T) {
-		svc, p := setup(3, true, 4900, domain.BillInArrears)
+		svc, p := setup(true, 4900, domain.BillInArrears)
 		desc, tax := "New description", "txcd_10000000"
 		updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, TaxCode: &tax, Status: "archived"})
 		if err != nil {
@@ -383,15 +349,6 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 		}
 		if updated.Name != "Renamed" || updated.Description != desc || updated.TaxCode != tax || updated.Status != domain.PlanArchived {
 			t.Errorf("got %+v", updated)
-		}
-	})
-	t.Run("LiveSubscriptionCount is the count the lock uses", func(t *testing.T) {
-		svc, p := setup(3, true, 4900, domain.BillInArrears)
-		if n, err := svc.LiveSubscriptionCount(ctx, "tenant1", p.ID); err != nil || n != 3 {
-			t.Fatalf("LiveSubscriptionCount = %d, %v; want 3", n, err)
-		}
-		if n, err := NewService(newMemStore()).LiveSubscriptionCount(ctx, "tenant1", p.ID); err != nil || n != 0 {
-			t.Fatalf("no reader wired: got %d, %v; want 0", n, err)
 		}
 	})
 }

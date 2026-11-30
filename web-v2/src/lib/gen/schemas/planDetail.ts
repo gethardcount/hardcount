@@ -22,16 +22,12 @@ export type PlanDetail = Plan & {
   /**
      * Whether a subscription has ever used the plan (canceled ones
      * and scheduled plan changes included). On a plan no one has
-     * used, a price change applies at once. On a used plan, it
+     * used, a price change applies at once, and `base_amount_cents`
+     * and `base_bill_timing` can change. On a used plan they are
+     * fixed, and a price change
      * applies from each subscriber's next billing period. A
      * subscriber who first joins the plan in a period after the
      * change gets it from the moment they join.
      */
   used: boolean;
-  /**
-     * Subscriptions on this plan that are not canceled. While it
-     * is above 0, `base_amount_cents` cannot change (see Update
-     * plan). Always 0 on the answer to a create.
-     */
-  live_subscription_count: number;
 };

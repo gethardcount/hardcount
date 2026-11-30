@@ -30,7 +30,7 @@ import {
 
 import { Loader2, Lock, Pencil } from 'lucide-react'
 import { NoticeRow } from '@/components/NoticeRow'
-import { PLAN_LOCKED_TITLE, planLockedSentence } from '@/lib/pricingCopy'
+import { PLAN_LOCKED_TITLE, PLAN_LOCKED_SENTENCE } from '@/lib/pricingCopy'
 import { editPlanBaseFee } from '@/lib/planBaseFee'
 import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import { PlanPricesCard } from '@/components/PlanPricesCard'
@@ -120,11 +120,7 @@ export default function PlanDetailPage() {
     subscriptions.filter(s => s.status === 'active'),
   [subscriptions])
 
-  // The server's count of subscriptions that keep the base fee fixed. This
-  // page's own 'active' filter sees only the first 100 subscriptions it
-  // loads.
-  const liveSubscriptions = plan?.live_subscription_count ?? 0
-  const locked = liveSubscriptions > 0
+  const locked = plan?.used ?? false
 
   const loading = isLoading
 
@@ -182,7 +178,7 @@ export default function PlanDetailPage() {
             </Link>
           }
         >
-          {planLockedSentence(liveSubscriptions)}
+          {PLAN_LOCKED_SENTENCE}
         </NoticeRow>
       )}
 
@@ -296,7 +292,6 @@ export default function PlanDetailPage() {
       {showEdit && (
         <EditPlanDialog
           plan={plan}
-          liveSubscriptions={liveSubscriptions}
           onClose={() => setShowEdit(false)}
           onSaved={() => {
             setShowEdit(false)
@@ -310,10 +305,10 @@ export default function PlanDetailPage() {
   )
 }
 
-function EditPlanDialog({ plan, liveSubscriptions, onClose, onSaved }: {
-  plan: PlanDetail; liveSubscriptions: number; onClose: () => void; onSaved: () => void
+function EditPlanDialog({ plan, onClose, onSaved }: {
+  plan: PlanDetail; onClose: () => void; onSaved: () => void
 }) {
-  const locked = liveSubscriptions > 0
+  const locked = plan.used
   const [basePrice, setBasePrice] = useState((plan.base_amount_cents / 100).toFixed(2))
   const [status, setStatus] = useState(plan.status)
   const [billTiming, setBillTiming] = useState<'in_arrears' | 'in_advance'>(plan.base_bill_timing ?? 'in_arrears')
@@ -343,7 +338,7 @@ function EditPlanDialog({ plan, liveSubscriptions, onClose, onSaved }: {
     timing !== (plan.base_bill_timing ?? 'in_arrears')
 
   const onSubmit = handleSubmit(async (data) => {
-    if (fee.baseError || baseCents === null) return
+    if (baseCents === null) return
     try {
       await api.updatePlan(plan.id, {
         name: data.name,
@@ -383,7 +378,7 @@ function EditPlanDialog({ plan, liveSubscriptions, onClose, onSaved }: {
 
           {locked && (
             <Callout icon={Lock} title={PLAN_LOCKED_TITLE}>
-              {planLockedSentence(liveSubscriptions)}
+              {PLAN_LOCKED_SENTENCE}
             </Callout>
           )}
 
@@ -397,10 +392,10 @@ function EditPlanDialog({ plan, liveSubscriptions, onClose, onSaved }: {
               onChange={e => setBasePrice(e.target.value)}
               placeholder="49.00"
               disabled={locked}
-              aria-invalid={baseInputError || fee.baseError ? true : undefined}
+              aria-invalid={baseInputError ? true : undefined}
             />
             <p className="text-xs text-muted-foreground">{fee.baseHint}</p>
-            {(baseInputError ?? fee.baseError) && <p className="text-xs text-destructive">{baseInputError ?? fee.baseError}</p>}
+            {baseInputError && <p className="text-xs text-destructive">{baseInputError}</p>}
           </div>
 
           <div className="space-y-2">
@@ -435,7 +430,7 @@ function EditPlanDialog({ plan, liveSubscriptions, onClose, onSaved }: {
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={isSubmitting || !hasChanges || fee.baseError !== null || baseInputError !== null}>
+            <Button type="submit" disabled={isSubmitting || !hasChanges || baseInputError !== null}>
               {isSubmitting ? (
                 <><Loader2 size={14} className="animate-spin mr-2" />Saving...</>
               ) : hasChanges ? 'Save' : 'No changes'}

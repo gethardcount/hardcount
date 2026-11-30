@@ -251,13 +251,11 @@ type PlanResponse struct {
 }
 
 // PlanDetailResponse is one plan as POST, GET and PATCH /v1/plans/{id}
-// answer it. It adds whether the plan was ever used, which decides when a
-// price edit applies (ADR-130 §5), and the number of live subscriptions that
-// keep its base fee fixed (ADR-034).
+// answer it. It adds whether the plan was ever used (ADR-130 §5): its base fee
+// and billing timing are then fixed, and a price edit waits a period.
 type PlanDetailResponse struct {
 	PlanResponse
-	Used                  bool `json:"used"`
-	LiveSubscriptionCount int  `json:"live_subscription_count"`
+	Used bool `json:"used"`
 }
 
 func pricesOrEmpty(p []domain.PlanPrice) []domain.PlanPrice {
@@ -349,13 +347,7 @@ func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int
 		slog.ErrorContext(r.Context(), "get plan: used", "error", err)
 		return
 	}
-	live, err := h.svc.LiveSubscriptionCount(r.Context(), tenantID, plan.ID)
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "get plan: live subscriptions", "error", err)
-		return
-	}
-	respond.JSON(w, r, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used, LiveSubscriptionCount: live})
+	respond.JSON(w, r, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used})
 }
 
 func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {

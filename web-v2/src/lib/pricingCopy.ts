@@ -1,21 +1,11 @@
 // Words for the plan, meter and price pages that depend on state. Plain
 // functions so the unit tests can check each version.
 
-// "1 subscription uses" / "3 subscriptions use".
-function subscriptionsUse(n: number): string {
-  return n === 1 ? '1 subscription uses' : `${n.toLocaleString('en-US')} subscriptions use`
-}
+export const PLAN_LOCKED_TITLE = 'Base fee fixed'
 
-export const PLAN_LOCKED_TITLE = 'Plan in use'
-
-// The plan lock (ADR-034): the server refuses a base fee change while any
-// subscription that is not canceled uses the plan (pricing.Service.UpdatePlan).
-// `liveSubscriptions` is the server's own count of those (GET /v1/plans/{id}
-// live_subscription_count), so the page and the refusal agree. Same sentence
-// as the refusal.
-export function planLockedSentence(liveSubscriptions: number): string {
-  return `${subscriptionsUse(liveSubscriptions)} this plan, so its base fee is fixed. Create a new plan with the new fee instead.`
-}
+// The server's refusal of a base fee change on a plan a subscription has used
+// (pricing.Service.UpdatePlan), said before the operator edits.
+export const PLAN_LOCKED_SENTENCE = 'A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead.'
 
 // When a change to a plan's usage prices applies (ADR-130 §5), said before
 // the operator saves.

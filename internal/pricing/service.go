@@ -22,16 +22,6 @@ type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SubscriptionPlanUsageReader counts subscriptions referencing a plan.
-// UpdatePlan uses it to keep the base fee fixed while live subscriptions use
-// the plan (ADR-034). Narrow shape; the concrete query lives in
-// *subscription.PostgresStore.
-//
-// "Live" = any sub that may still bill: every status but canceled.
-type SubscriptionPlanUsageReader interface {
-	CountLiveSubsByPlan(ctx context.Context, tenantID, planID string) (int, error)
-}
-
 // CustomerReader fetches a customer by id on a tenant- and mode-scoped
 // transaction. Implemented by *customer.PostgresStore, wired in wire.go.
 type CustomerReader interface {
@@ -39,10 +29,9 @@ type CustomerReader interface {
 }
 
 type Service struct {
-	store        Store
-	subPlanUsage SubscriptionPlanUsageReader
-	auditLogger  AuditEmitter
-	customers    CustomerReader
+	store       Store
+	auditLogger AuditEmitter
+	customers   CustomerReader
 }
 
 func NewService(store Store) *Service {
@@ -59,14 +48,6 @@ func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 // SetCustomerReader wires the customer read CreateOverride runs before
 // writing. When unwired (narrow unit tests) the read is skipped.
 func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
-
-// SetSubscriptionPlanUsageReader wires the live-sub counter UpdatePlan uses
-// to keep the base fee fixed (ADR-034). Optional — when unwired (narrow unit
-// tests) the base fee is editable. Production wires
-// *subscription.PostgresStore via wire.go.
-func (s *Service) SetSubscriptionPlanUsageReader(r SubscriptionPlanUsageReader) {
-	s.subPlanUsage = r
-}
 
 // ---------------------------------------------------------------------------
 // Meters
@@ -418,17 +399,6 @@ func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan
 	return s.store.GetPlan(ctx, tenantID, id)
 }
 
-// LiveSubscriptionCount is how many subscriptions keep the plan's base fee
-// fixed (ADR-034): every status but canceled. The plan page reads it to
-// disable the base fee input the server would refuse, so the page and the
-// refusal agree on one number. Zero when no subscription reader is wired.
-func (s *Service) LiveSubscriptionCount(ctx context.Context, tenantID, planID string) (int, error) {
-	if s.subPlanUsage == nil {
-		return 0, nil
-	}
-	return s.subPlanUsage.CountLiveSubsByPlan(ctx, tenantID, planID)
-}
-
 // PlanUsed reports whether any subscription ever used the plan: then a price
 // write applies from each subscriber's next period (ADR-130 §5).
 func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
@@ -460,11 +430,9 @@ type UpdatePlanInput struct {
 
 // UpdatePlan patches a plan (ADR-130 §5):
 //   - name, description, tax_code and status change at once;
-//   - the base fee is fixed while a live subscription uses the plan
-//     (ADR-034; it becomes a next-period edit if PR-7 ships);
-//   - base_bill_timing is fixed once the plan is used;
-//   - in_advance with a base of 0 is refused (ADR-130 §14), so a used
-//     in_advance plan keeps a base fee above 0.
+//   - the base fee and base_bill_timing are fixed once the plan is used
+//     (planUsedSQL): an ended period on it may not be billed yet;
+//   - in_advance with a base of 0 is refused (ADR-130 §14).
 func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
 	if input.BaseBillTiming != "" && !input.BaseBillTiming.IsValid() {
 		return domain.Plan{}, errs.Invalid("base_bill_timing", "must be in_advance or in_arrears")
@@ -489,35 +457,17 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 	}
 
-	existing, err := s.store.GetPlan(ctx, tenantID, id)
-	if err != nil {
-		return domain.Plan{}, err
-	}
-	// Base fee lock (ADR-034): a change to it would change what every live
-	// subscriber is billed at their next close. Counted before the write;
-	// the guard below re-checks the fee it locked against the one counted.
-	baseChanged := input.BaseAmountCents != nil && *input.BaseAmountCents != existing.BaseAmountCents
-	if baseChanged && s.subPlanUsage != nil {
-		count, err := s.subPlanUsage.CountLiveSubsByPlan(ctx, tenantID, existing.ID)
-		if err != nil {
-			return domain.Plan{}, fmt.Errorf("check sub usage: %w", err)
-		}
-		if count > 0 {
-			return domain.Plan{}, errs.Invalid("plan", planInUseMessage(count))
-		}
-	}
-
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan, used bool) (domain.Plan, error) {
-		if p.BaseAmountCents != existing.BaseAmountCents {
-			return domain.Plan{}, errs.InvalidState("This plan changed while the request was running. Refresh the page and try again.")
-		}
 		if name := strings.TrimSpace(input.Name); name != "" {
 			p.Name = name
 		}
 		if input.Description != nil {
 			p.Description = strings.TrimSpace(*input.Description)
 		}
-		if input.BaseAmountCents != nil {
+		if input.BaseAmountCents != nil && *input.BaseAmountCents != p.BaseAmountCents {
+			if used {
+				return domain.Plan{}, errs.Invalid("base_amount_cents", "A subscription has used this plan, so its base fee is fixed. Create a new plan with the new fee instead.")
+			}
 			p.BaseAmountCents = *input.BaseAmountCents
 		}
 		if input.BaseBillTiming != "" && input.BaseBillTiming != p.BaseBillTiming {
@@ -531,11 +481,6 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 			if input.BaseAmountCents != nil {
 				field = "base_amount_cents"
 			}
-			// A used plan's timing is fixed (above), so advice to change it
-			// would be refused too.
-			if used {
-				return domain.Plan{}, errs.Invalid(field, "This plan bills its base fee in_advance, and a subscription has used it, so the base fee must stay above 0. To charge no base fee, create a new plan that bills in_arrears.")
-			}
 			return domain.Plan{}, errs.Invalid(field, "A plan with no base fee must bill in_arrears: set base_bill_timing to in_arrears, or keep a base fee above 0.")
 		}
 		if input.Status != "" {
@@ -546,22 +491,6 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 		return p, nil
 	})
-}
-
-// planInUseMessage is the refusal for a base fee change on a plan that live
-// subscriptions use (ADR-034). It names the count, not the field: the caller
-// knows what it sent.
-func planInUseMessage(liveSubs int) string {
-	return fmt.Sprintf("%s this plan, so its base fee is fixed. "+
-		"Create a new plan with the new fee instead.", subscriptionsUse(liveSubs))
-}
-
-// subscriptionsUse reads "1 subscription uses" or "3 subscriptions use".
-func subscriptionsUse(n int) string {
-	if n == 1 {
-		return "1 subscription uses"
-	}
-	return fmt.Sprintf("%d subscriptions use", n)
 }
 
 // ErrNotFoundAs maps a store not-found to the named resource's 404.

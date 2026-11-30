@@ -801,23 +801,19 @@ components:
       allOf:
         - $ref: "#/components/schemas/Plan"
         - type: object
-          required: [prices, used, live_subscription_count]
+          required: [prices, used]
           properties:
             used:
               type: boolean
               description: |
                 Whether a subscription has ever used the plan (canceled ones
                 and scheduled plan changes included). On a plan no one has
-                used, a price change applies at once. On a used plan, it
+                used, a price change applies at once, and `base_amount_cents`
+                and `base_bill_timing` can change. On a used plan they are
+                fixed, and a price change
                 applies from each subscriber's next billing period. A
                 subscriber who first joins the plan in a period after the
                 change gets it from the moment they join.
-            live_subscription_count:
-              type: integer
-              description: |
-                Subscriptions on this plan that are not canceled. While it
-                is above 0, `base_amount_cents` cannot change (see Update
-                plan). Always 0 on the answer to a create.
       example:
         id: hc_pln_dajr5o2q3gpgqfoq5c1g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -843,7 +839,6 @@ components:
             created_at: "2026-09-15T09:05:00Z"
             updated_at: "2026-09-15T09:05:00Z"
         used: true
-        live_subscription_count: 1
         created_at: "2026-09-15T09:05:00Z"
         updated_at: "2026-09-15T09:05:00Z"
 
@@ -14117,7 +14112,6 @@ paths:
                 created_at: "2026-09-15T09:05:00Z"
                 updated_at: "2026-09-15T09:05:00Z"
                 used: false
-                live_subscription_count: 0
         "400":
           $ref: "#/components/responses/InvalidBody"
         "401":
@@ -14275,7 +14269,6 @@ paths:
                 created_at: "2026-09-15T09:05:00Z"
                 updated_at: "2026-09-15T09:05:00Z"
                 used: true
-                live_subscription_count: 1
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -14304,11 +14297,9 @@ paths:
         `billing_interval` cannot be changed: sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
-        `base_amount_cents` cannot change while a subscription that is not
-        canceled uses the plan (`live_subscription_count` on Get plan): create
-        a new plan instead. It can be set to 0. `base_bill_timing` cannot
-        change once a subscription has used the plan (`used`). A plan with no
-        base fee must be `in_arrears`. `name`, `description`, `tax_code` and
+        `base_amount_cents` and `base_bill_timing` cannot change once a
+        subscription has used the plan (`used` on Get plan): create a new
+        plan instead. A plan with no base fee must be `in_arrears`. `name`, `description`, `tax_code` and
         `status` change at once. The change is written to the audit log.
       operationId: updatePlan
       parameters:
@@ -14395,7 +14386,6 @@ paths:
                 updated_at: "2026-10-20T08:45:00Z"
                 tax_code: txcd_10103001
                 used: true
-                live_subscription_count: 1
         "400":
           description: |
             `invalid_request`: the body is not valid JSON.

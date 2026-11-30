@@ -302,7 +302,7 @@ names it.
 | What | Never-used plan | Used plan |
 |---|---|---|
 | Usage price add, edit, remove | Applies at once. The price keeps one version, from the beginning of time; the write replaces every earlier version and its clock stamps. Every other price of the plan keeps only its latest version, also from the beginning of time, with no clock stamps. *(Clock stamps removed 2026-11-24, section 7.)* | Applies from each subscriber's next period. The write appends a version that takes effect when it commits (section 7); a removal appends a tombstone and ends the price's overrides (section 6). No period already open changes, except one that starts while the write is saving (section 7). A subscription that starts later the same day gets it from its second period, and one that moves to the plan mid-period gets it from its next period (Risks). *Amended 2026-10-26 (section 4): a subscription that first joins the plan in a period after the write, by starting on it, a swap onto it or an added item, gets it in that period.* |
-| Base fee | Editable. | Refused while a live subscription uses the plan (ADR-034). To change it, create a new plan and move subscribers to it. |
+| Base fee | Editable. | Locked. To change it, create a new plan and move subscribers to it. *Amended 2026-11-30: it was refused only while a live subscription used the plan (ADR-034), but an ended period can still be unbilled when no live subscription is on the plan.* |
 | `base_bill_timing` | Editable, but not to `in_advance` at a base of 0 (section 14). | Locked. |
 | `code`, `currency`, `billing_interval` | Fixed. | Fixed. |
 | `name`, `description`, `tax_code`, `status` | At once. | At once. |
