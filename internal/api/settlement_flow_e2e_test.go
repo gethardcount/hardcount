@@ -2,13 +2,19 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/customer"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/crypto"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -292,5 +298,219 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 	}
 	if u := stripe.unexpected(); len(u) != 0 {
 		t.Errorf("unexpected Stripe calls: %v", u)
+	}
+}
+
+// webhookSettles is an account with Stripe connected whose invoices Stripe's
+// webhooks settle, over HTTP, with the check for bounced addresses on.
+type webhookSettles struct {
+	t        *testing.T
+	db       *postgres.DB
+	ts       *httptest.Server
+	tenantID string
+	endpoint string
+	call     func(method, path string, req flowReq) flowResp
+	n        int
+}
+
+const webhookSettlesSecret = "whsec_webhook_settles"
+
+func newWebhookSettles(t *testing.T) *webhookSettles {
+	t.Helper()
+	t.Setenv("HARDCOUNT_EMAIL_BIDX_KEY", strings.Repeat("ab", 32))
+	db := testutil.SetupTestDB(t)
+	r := &webhookSettles{t: t, db: db, ts: httptest.NewServer(NewServer(db, clock.Real(), nil))}
+	t.Cleanup(r.ts.Close)
+	r.tenantID = testutil.CreateTestTenant(t, db, "Webhook Settles Co")
+	key := createAPIKeyWithMode(t, db, r.tenantID, false)
+	r.call = func(method, path string, req flowReq) flowResp {
+		t.Helper()
+		req.bearer = key
+		return flowDo(t, r.ts, method, path, req)
+	}
+	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(r.tenantID, false), tenantstripe.UpsertInput{
+		TenantID: r.tenantID, Livemode: false, SecretKey: "sk_test_webhook_settles", PublishableKey: "pk_test_webhook_settles",
+	}); err != nil {
+		t.Fatalf("connect stripe: %v", err)
+	}
+	creds := r.call("PATCH", "/v1/settings/stripe/test/webhook", flowReq{body: map[string]any{"webhook_secret": webhookSettlesSecret}}).want(t, 200, "set webhook secret").body
+	r.endpoint = r.ts.URL + "/v1/webhooks/stripe/" + flowStr(creds, "id")
+	installStripeStub(t)
+	return r
+}
+
+// invoice is a finalized invoice for 4500 of a new customer with the address.
+func (r *webhookSettles) invoice(email string) (invoiceID, customerID string) {
+	r.t.Helper()
+	r.n++
+	customerID = flowStr(r.call("POST", "/v1/customers", flowReq{body: map[string]any{
+		"external_id": fmt.Sprintf("webhook-settles-%d", r.n), "display_name": "Webhook Settles", "email": email,
+	}}).want(r.t, 201, "create customer").body, "id")
+	invoiceID = flowStr(r.call("POST", "/v1/invoices", flowReq{body: map[string]any{
+		"customer_id": customerID, "line_items": []map[string]any{{"description": "Card payment", "quantity": 1, "unit_amount_cents": 4500}},
+	}}).want(r.t, 201, "create invoice").body, "id")
+	r.call("POST", "/v1/invoices/"+invoiceID+"/finalize", flowReq{}).want(r.t, 200, "finalize")
+	return invoiceID, customerID
+}
+
+// event is Stripe's signed event for the invoice's payment, as a call that
+// posts it and may run on any goroutine.
+func (r *webhookSettles) event(eventType, invoiceID, customerID string) func() (int, error) {
+	r.t.Helper()
+	object := map[string]any{
+		"id": "pi_" + invoiceID, "object": "payment_intent", "amount": 4500, "currency": "usd", "customer": "cus_webhook_settles", "status": "succeeded",
+		"metadata": map[string]any{"hardcount_tenant_id": r.tenantID, "hardcount_invoice_id": invoiceID, "hardcount_customer_id": customerID},
+	}
+	if eventType == "payment_intent.payment_failed" {
+		object["status"] = "requires_payment_method"
+		object["last_payment_error"] = map[string]any{"message": "Your card was declined."}
+	}
+	payload, signature := signedStripeEvent(r.t, webhookSettlesSecret, map[string]any{
+		"id": "evt_" + invoiceID, "object": "event", "type": eventType, "created": time.Now().Unix(), "livemode": false,
+		"data": map[string]any{"object": object},
+	})
+	return func() (int, error) {
+		req, err := http.NewRequest(http.MethodPost, r.endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Stripe-Signature", signature)
+		res, err := r.ts.Client().Do(req)
+		if err != nil {
+			return 0, err
+		}
+		return res.StatusCode, res.Body.Close()
+	}
+}
+
+func (r *webhookSettles) emails(emailType, email string) int {
+	r.t.Helper()
+	return flowCount(r.t, r.db, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2 AND payload->>'to' = $3`, r.tenantID, emailType, email)
+}
+
+// TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections: as many payment results
+// at once as the pool has connections are all recorded. Each holds one
+// connection, with its invoice locked, while it writes its email; if each
+// asked for a second one, none would finish and none would give its own up.
+func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
+	const settles = 4
+	for _, tc := range []struct{ eventType, emailType string }{
+		{"payment_intent.succeeded", "payment_receipt"},
+		{"payment_intent.payment_failed", "payment_failed"},
+	} {
+		t.Run(tc.eventType, func(t *testing.T) {
+			r := newWebhookSettles(t)
+			admin := testutil.AdminPool(t)
+			var invoices []string
+			var events []func() (int, error)
+			for i := range settles {
+				id, custID := r.invoice(fmt.Sprintf("ap%d@settle-pool.test", i))
+				invoices = append(invoices, id)
+				events = append(events, r.event(tc.eventType, id, custID))
+			}
+
+			// Hold every invoice until each event waits for its own: each
+			// then has a connection, and the pool has none left.
+			held := hold(t, admin, `SELECT 1 FROM invoices WHERE id = ANY($1) FOR UPDATE`, invoices)
+			r.db.Pool.SetMaxOpenConns(settles)
+			type answer struct {
+				code int
+				err  error
+			}
+			answers := make(chan answer, settles)
+			for _, post := range events {
+				go func() {
+					code, err := post()
+					answers <- answer{code, err}
+				}()
+			}
+			testutil.WaitForLockWaiters(t, context.Background(), admin, "FROM invoices", settles)
+			held.release()
+			for i := range settles {
+				select {
+				case a := <-answers:
+					if a.err != nil || a.code != http.StatusOK {
+						t.Errorf("event answered %d, %v, want 200", a.code, a.err)
+					}
+				case <-time.After(10 * time.Second):
+					// Free the waiters, so the server can close: each ping
+					// hands them the connection it used.
+					r.db.Pool.SetMaxOpenConns(0)
+					for range settles {
+						_ = r.db.Pool.Ping()
+					}
+					t.Fatalf("%d of %d events answered in 10 s", i, settles)
+				}
+			}
+			for i := range settles {
+				if n := r.emails(tc.emailType, fmt.Sprintf("ap%d@settle-pool.test", i)); n != 1 {
+					t.Errorf("customer %d: %d %s emails, want 1", i, n, tc.emailType)
+				}
+			}
+		})
+	}
+}
+
+// TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt: a payment is recorded
+// and its receipt is not queued when the customer's address bounced, or
+// another customer of the account shares it and complained. A bounce of the
+// same address in another account, or in the other mode, stops nothing.
+func TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt(t *testing.T) {
+	r := newWebhookSettles(t)
+	otherTenant := testutil.CreateTestTenant(t, r.db, "Another Co")
+	customers := customer.NewPostgresStore(r.db)
+	blinder, err := crypto.NewBlinder(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	customers.SetBlinder(blinder)
+	bounce := func(tenantID string, live bool, custID string) {
+		t.Helper()
+		if err := customers.MarkEmailBounced(postgres.WithLivemode(context.Background(), live), tenantID, custID, "mailbox gone"); err != nil {
+			t.Fatalf("bounce: %v", err)
+		}
+	}
+	another := func(tenantID string, live bool, email string) string {
+		t.Helper()
+		c, err := customers.Create(postgres.WithLivemode(context.Background(), live), tenantID, domain.Customer{ExternalID: "another-" + email, DisplayName: "Another", Email: email})
+		if err != nil {
+			t.Fatalf("create customer: %v", err)
+		}
+		return c.ID
+	}
+	for _, tc := range []struct {
+		name     string
+		suppress func(email, custID string)
+		receipts int
+	}{
+		{"nothing-bounced", func(string, string) {}, 1},
+		{"its-own-address-bounced", func(_, custID string) { bounce(r.tenantID, false, custID) }, 0},
+		{"shared-address-complained", func(email, _ string) {
+			if err := customers.MarkEmailComplained(postgres.WithLivemode(context.Background(), false), r.tenantID, another(r.tenantID, false, email), "spam"); err != nil {
+				t.Fatalf("complain: %v", err)
+			}
+		}, 0},
+		{"shared-address-bounced-on-an-archived-customer", func(email, _ string) {
+			other := another(r.tenantID, false, email)
+			bounce(r.tenantID, false, other)
+			r.call("PATCH", "/v1/customers/"+other, flowReq{body: map[string]any{"status": "archived"}}).want(t, 200, "archive")
+		}, 1},
+		{"bounced-in-another-account", func(email, _ string) { bounce(otherTenant, false, another(otherTenant, false, email)) }, 1},
+		{"bounced-in-the-other-mode", func(email, _ string) { bounce(r.tenantID, true, another(r.tenantID, true, email)) }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			email := tc.name + "@bounced.test"
+			id, custID := r.invoice(email)
+			tc.suppress(email, custID)
+			if code, err := r.event("payment_intent.succeeded", id, custID)(); err != nil || code != http.StatusOK {
+				t.Fatalf("event: %d, %v, want 200", code, err)
+			}
+			if inv := flowObj(r.call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice"); flowStr(inv, "status") != "paid" {
+				t.Errorf("invoice is %s, want paid", flowStr(inv, "status"))
+			}
+			if n := r.emails("payment_receipt", email); n != tc.receipts {
+				t.Errorf("%d receipts, want %d", n, tc.receipts)
+			}
+		})
 	}
 }

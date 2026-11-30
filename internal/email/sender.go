@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"html/template"
@@ -131,6 +132,10 @@ type BounceReporter interface {
 // blocks every outbound send if the lookup ever flakes.
 type RecipientSuppressionChecker interface {
 	IsSuppressed(ctx context.Context, tenantID, email string) (suppressed bool, reason string, err error)
+	// IsSuppressedTx is IsSuppressed on the caller's transaction, for an email
+	// enqueued on one: a read on another connection would wait for the pool
+	// while the transaction holds its locks and its connection.
+	IsSuppressedTx(ctx context.Context, tx *sql.Tx, tenantID, email string) (suppressed bool, reason string, err error)
 }
 
 // NewSender creates an email sender from environment variables. When

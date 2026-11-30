@@ -612,6 +612,33 @@ func (s *PostgresStore) FindByEmailBlindIndex(ctx context.Context, blind string,
 	return out, tx.Commit()
 }
 
+// SuppressedEmail is SuppressedEmailTx on a transaction of its own.
+func (s *PostgresStore) SuppressedEmail(ctx context.Context, tenantID, blind string) (domain.CustomerEmailStatus, string, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return "", "", err
+	}
+	defer postgres.Rollback(tx)
+	return s.SuppressedEmailTx(ctx, tx, tenantID, blind)
+}
+
+// SuppressedEmailTx returns the email status and bounce reason of an active
+// customer of tenantID whose address has the blind index and bounced or
+// complained, or "" when there is none. tx is the tenant's (TxTenant), so
+// row-level security limits it to tx's mode.
+func (s *PostgresStore) SuppressedEmailTx(ctx context.Context, tx *sql.Tx, tenantID, blind string) (status domain.CustomerEmailStatus, reason string, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT email_status, COALESCE(email_bounce_reason, '') FROM customers
+		WHERE tenant_id = $1 AND email_bidx = $2 AND status = 'active'
+		  AND email_status IN ('bounced', 'complained')
+		ORDER BY id
+		LIMIT 1`, tenantID, blind).Scan((*string)(&status), &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return status, reason, err
+}
+
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.Customer, int, error) {
 	if strings.TrimSpace(filter.Search) != "" {
 		return s.listSearch(ctx, filter)

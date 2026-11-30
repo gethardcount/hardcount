@@ -1235,43 +1235,49 @@ func (a *bounceReporterAdapter) suppress(ctx context.Context, tenantID, email, r
 // email.OutboxSender ask it before every send. So a bounced address does not
 // get retry after retry that ends in the dead-letter queue (DLQ).
 //
-// It returns the first matching customer's email_status. When several
-// customers share the email (rare) and any one is suppressed, the address
-// counts as suppressed for that tenant. Suppressing one valid send is better
-// than mailing a dead address again and again.
+// A customer that bounced or complained suppresses its address for the whole
+// account in that mode, also when another customer shares it: suppressing one
+// valid send is better than mailing a dead address again and again.
 type suppressionCheckerAdapter struct {
 	blinder *crypto.Blinder
 	store   *customer.PostgresStore
 }
 
 func (a *suppressionCheckerAdapter) IsSuppressed(ctx context.Context, tenantID, emailAddr string) (bool, string, error) {
-	if a == nil || a.store == nil || a.blinder == nil || emailAddr == "" || tenantID == "" {
-		return false, "", nil
-	}
-	blind := a.blinder.Blind(emailAddr)
+	blind := a.blind(tenantID, emailAddr)
 	if blind == "" {
 		return false, "", nil
 	}
-	matches, err := a.store.FindByEmailBlindIndex(ctx, blind, 10)
-	if err != nil {
+	status, reason, err := a.store.SuppressedEmail(ctx, tenantID, blind)
+	return suppressedReason(status, reason, err)
+}
+
+func (a *suppressionCheckerAdapter) IsSuppressedTx(ctx context.Context, tx *sql.Tx, tenantID, emailAddr string) (bool, string, error) {
+	blind := a.blind(tenantID, emailAddr)
+	if blind == "" {
+		return false, "", nil
+	}
+	status, reason, err := a.store.SuppressedEmailTx(ctx, tx, tenantID, blind)
+	return suppressedReason(status, reason, err)
+}
+
+// blind is the address's blind index, or "" when there is nothing to look up.
+func (a *suppressionCheckerAdapter) blind(tenantID, emailAddr string) string {
+	if a == nil || a.store == nil || a.blinder == nil || emailAddr == "" || tenantID == "" {
+		return ""
+	}
+	return a.blinder.Blind(emailAddr)
+}
+
+func suppressedReason(status domain.CustomerEmailStatus, reason string, err error) (bool, string, error) {
+	switch {
+	case err != nil || status == "":
 		return false, "", err
+	case status == domain.EmailStatusBounced:
+		return true, "bounced: " + reason, nil
+	default:
+		return true, "complained", nil
 	}
-	for _, m := range matches {
-		if m.TenantID != tenantID {
-			continue
-		}
-		c, err := a.store.Get(ctx, tenantID, m.CustomerID)
-		if err != nil {
-			continue
-		}
-		switch c.EmailStatus {
-		case domain.EmailStatusBounced:
-			return true, "bounced: " + c.EmailBounceReason, nil
-		case domain.EmailStatusComplained:
-			return true, "complained", nil
-		}
-	}
-	return false, "", nil
 }
 
 // stripeCustomerEnsurer finds or creates the Stripe customer for a Hardcount
