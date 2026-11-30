@@ -9,11 +9,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// ListPlanIntervals reads the subscription's full billing_intervals history,
-// the one record of which plan covered which stretch of time (ADR-101).
-// Deliberately unwindowed: the billing reader clips in Go, and its
-// missing-interval check must tell "no rows overlap this window" (a
-// legitimate zero) from "no rows at all" (a writer bug).
+// ListPlanIntervals reads every billing_intervals row of the subscription,
+// the one record of which plan covered which stretch of time (ADR-101). It
+// reads no time window on purpose. The billing reader clips the rows to its
+// window in Go, and its missing-interval check must tell two cases apart:
+//   - no rows overlap the window: a legitimate zero;
+//   - no rows at all: a writer bug.
 func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -24,14 +25,14 @@ func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscri
 }
 
 // ListPlanIntervalsTx is ListPlanIntervals on the caller's transaction. A
-// cancel reads the rows on its transaction, after its compare-and-set locked
-// the subscription row, and compares them with the rows it priced from
-// (ADR-139). Every interval writer locks that row first, so the read sees
-// every plan change committed before the lock.
+// cancel reads the rows on its transaction, after its compare-and-set on the
+// PeriodSnapshot locked the subscription row, and compares them with the rows
+// it priced from (ADR-139). Every interval writer locks that row first, so
+// the read sees every plan change committed before the lock.
 //
-// The rows come in start order. Rows of one subscription never overlap, so a
-// row that shares its start with another is the zero-width one, and it comes
-// first (ends_at sorts NULLS LAST).
+// The rows are ordered by starts_at, then ends_at (NULL last). Rows of one
+// subscription never overlap, so two rows share a start only when one is
+// zero-width; its ends_at is that start, so it sorts first.
 func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT plan_id, starts_at, ends_at
@@ -54,13 +55,13 @@ func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 	return intervals, rows.Err()
 }
 
-// ListCustomerMeterCoverageEnds returns the instants in the open window
-// (from, to) at which the customer's subscriptions other than excludeSubID
-// stopped covering each meter. The billing engine starts a subscription's
-// usage window for a meter no earlier than the latest of them (ADR-012
-// amendment 2026-10-22): usage is aggregated per customer and meter, so a
-// subscription whose period was backdated to midnight would otherwise bill
-// the usage another subscription already billed that day.
+// ListCustomerMeterCoverageEnds returns each meter and instant, in the open
+// window (from, to), at which one of the customer's subscriptions other than
+// excludeSubID stopped covering that meter. For each meter, the billing
+// engine starts a subscription's usage window at the latest of these
+// instants or later (ADR-012 amendment). Usage is aggregated per customer and
+// meter, so without this, a subscription whose period was backdated to
+// midnight would bill the usage another subscription already billed that day.
 //
 // The source is billing_intervals of the other subscriptions that ended in
 // the window, with a plan's meters every meter it has ever priced, as in
