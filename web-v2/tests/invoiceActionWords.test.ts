@@ -3,7 +3,7 @@
 // other invoice keeps "public link".
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { invoiceActionWords } from '../src/lib/invoiceDocument.ts'
+import { invoiceActionWords, menuOffersLink } from '../src/lib/invoiceDocument.ts'
 
 test('an unpaid top-up says payment link, with the notice words', () => {
   const w = invoiceActionWords({ status: 'draft', billing_reason: 'topup' })
@@ -28,4 +28,16 @@ test('a paid top-up and an ordinary invoice keep public link', () => {
       recordPayment: 'Record offline payment',
     })
   }
+})
+
+// The menu never contradicts the notice: on an unpaid top-up it offers the
+// payment link only when the server's notice does (the page can take a card,
+// and email works for Email). Other invoices keep their own rules.
+test('an unpaid top-up offers the link in the menu only when its notice does', () => {
+  const topup = (codes: string[] | null) => ({ status: 'draft', billing_reason: 'topup', attention: codes ? { actions: codes.map(code => ({ code })) } : null })
+  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['copy_payment_link', 'send_reminder', 'record_payment']), c)), [true, true])
+  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['copy_payment_link', 'record_payment']), c)), [true, false])
+  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['record_payment']), c)), [false, false])
+  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(null), c)), [false, false])
+  assert.equal(menuOffersLink({ status: 'finalized', billing_reason: 'manual', attention: null }, 'copy_payment_link'), true)
 })

@@ -33,25 +33,24 @@ export function unpricedLine(m: UnpricedMeter): string {
 }
 
 // The quantity line under a meter's name on the cost dashboard. The meter's
-// total_quantity counts only billed usage (usage with no price stays out of
+// total_quantity counts only priced usage (usage with no price stays out of
 // the totals so they match the invoice), so a meter whose usage all matched no
-// price used to read "0 tokens · 0 rules" right under a notice saying 12,400
-// tokens were not billed. Say both numbers, in the notice's words:
+// price would read "0 tokens" right under a notice about 12,400 tokens. Say
+// both numbers. "Priced", never "billed": in the open period nothing is
+// invoiced yet.
 //   "12,400 tokens"
 //   "12,400 tokens · 3 prices"
-//   "0 tokens billed · 12,400 tokens not billed · no price matched"
+//   "0 tokens priced · 12,400 tokens with no price"
 export function meterQuantityLine(m: {
   unit: string
   total_quantity: string
   prices: { no_price?: boolean; quantity: string }[]
 }): string {
   const qty = (n: number) => `${n.toLocaleString('en-US', { maximumFractionDigits: 4 })}${m.unit ? ` ${m.unit}` : ''}`
-  const billed = Number(m.total_quantity)
-  const notBilled = m.prices.filter(r => r.no_price).reduce((sum, r) => sum + Number(r.quantity), 0)
+  const priced = Number(m.total_quantity)
+  const noPrice = m.prices.filter(r => r.no_price).reduce((sum, r) => sum + Number(r.quantity), 0)
   const prices = m.prices.filter(r => !r.no_price).length
-  const parts = notBilled > 0 ? [`${qty(billed)} billed`, `${qty(notBilled)} not billed`] : [qty(billed)]
-  if (notBilled > 0 || prices > 1) {
-    parts.push(prices === 0 ? 'no price matched' : `${prices} price${prices === 1 ? '' : 's'}`)
-  }
+  const parts = noPrice > 0 ? [`${qty(priced)} priced`, `${qty(noPrice)} with no price`] : [qty(priced)]
+  if (prices > 1 || (noPrice > 0 && prices > 0)) parts.push(`${prices} price${prices === 1 ? '' : 's'}`)
   return parts.join(' · ')
 }

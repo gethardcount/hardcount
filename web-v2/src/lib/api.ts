@@ -1,4 +1,6 @@
 import { setLastRequestId } from './lastRequestId'
+import type { AttentionAction } from './gen/schemas/attentionAction'
+import type { AttentionReason } from './gen/schemas/attentionReason'
 import { reportUnauthorized } from './sessionEnd'
 import { getCurrencySymbol } from './money'
 import { parseRetryAfter } from './rateLimitRetry'
@@ -185,7 +187,7 @@ const LIST_PAGE_MAX = 100
 // listAll reads every page of a list route. A picker, a lookup map or a
 // table that shows the whole set needs every row: one page would silently
 // drop the rest.
-async function listAll<T>(path: string, query?: Record<string, string>): Promise<ListPage<T>> {
+export async function listAll<T>(path: string, query?: Record<string, string>): Promise<ListPage<T>> {
   const data: T[] = []
   for (let offset = 0; ; offset += LIST_PAGE_MAX) {
     const qs = new URLSearchParams(query)
@@ -753,43 +755,7 @@ export interface Subscription {
 // mirror the Go domain.Attention struct one-for-one.
 export type AttentionSeverity = 'info' | 'warning' | 'critical'
 
-export type AttentionReason =
-  | 'tax_calculation_failed'
-  | 'tax_location_required'
-  | 'payment_failed'
-  | 'payment_unconfirmed'
-  // payment_anomaly was shipped to the Go enum and the OpenAPI spec (ADR-068)
-  // but never added here — this hand-maintained mirror had silently drifted
-  // from the contract it claims to mirror one-for-one.
-  | 'payment_anomaly'
-  | 'payment_processing'
-  | 'payment_scheduled'
-  | 'awaiting_payment'
-  | 'no_payment_method'
-  | 'dunning_exhausted'
-  | 'dispute_lost'
-  | 'dispute_open'
-  | 'dispute_won_after_loss'
-  | 'refunded_in_stripe'
-  | 'amount_below_minimum'
-
-export type AttentionAction =
-  | 'edit_billing_profile'
-  | 'retry_tax'
-  | 'retry_payment'
-  | 'wait_provider'
-  | 'rotate_api_key'
-  | 'reconcile_payment'
-  | 'review_registration'
-  | 'charge_now'
-  | 'send_reminder'
-  | 'add_payment_method'
-  | 'update_payment_method'
-  | 'connect_tax_provider'
-  | 'void_invoice'
-  | 'record_dispute_loss'
-  | 'record_stripe_refund'
-
+// The attention codes are the generated types: one list, the spec's.
 export interface AttentionActionItem {
   code: AttentionAction
   label?: string

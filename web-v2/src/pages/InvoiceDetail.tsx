@@ -31,7 +31,7 @@ import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
 import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
-import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
+import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { useNowResolver } from '@/hooks/useNow'
@@ -643,8 +643,9 @@ export default function InvoiceDetailPage() {
   // the hosted page shows no Pay button). Offering it is discovery-by-failure.
   // An unpaid top-up is the one draft that is sent: its email is its pay link.
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
-  const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null
-  const showCopyLink = !!invoice.public_token && sendable
+  // An unpaid top-up's menu offers the payment link only when its notice does.
+  const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
+  const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
   // offer (same request, its own words), and it has no PDF until it is paid.
   const unpaidTopup = isUnpaidTopup(invoice)
@@ -832,7 +833,7 @@ export default function InvoiceDetailPage() {
                   {words.copyLink}
                 </DropdownMenuItem>
               )}
-              {invoice.public_token && sendable && invoice.status !== 'paid' && (
+              {showCopyLink && invoice.status !== 'paid' && (
                 <DropdownMenuItem onClick={() => setShowRotatePublicTokenConfirm(true)} disabled={acting}>
                   <RotateCw size={14} className="mr-2" />
                   {words.rotateLink}
@@ -1097,6 +1098,7 @@ export default function InvoiceDetailPage() {
               )}
             </>
           ) : undefined}
+          acting={acting}
           retrying={retryTaxMutation.isPending}
           charging={collectMutation.isPending}
           sending={resendSetupLinkMutation.isPending}

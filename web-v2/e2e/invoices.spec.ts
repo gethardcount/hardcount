@@ -413,8 +413,9 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
   await expect(back.getByRole('listitem').filter({ hasText: `Credit note ${paidNote!.credit_note_number}` }))
     .toContainText(`${usd(paidNote!.credit_amount_cents)} added to your account credit`)
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
-  await expect(figure(credits, 'Balance')).toContainText(usd(balance))
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
+  // The balance is beside the credit left, which takes off any usage not invoiced yet.
+  await expect(credits.getByText(`Balance ${usd(balance)} · Usage not invoiced`)).toBeVisible()
 })
 
 test('closing an unpaid invoice: void gives back the credit it used, a write-off closes it, and the payment page says so', async ({ page }) => {
@@ -448,8 +449,8 @@ test('closing an unpaid invoice: void gives back the credit it used, a write-off
   await page.keyboard.press('Escape')
 
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
-  await expect(figure(credits, 'Balance')).toContainText(usd(returned))
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
+  await expect(credits.getByText(`Balance ${usd(returned)} · Usage not invoiced`)).toBeVisible()
 
   await page.goto(`/invoice/${voided.public_token}`)
   await expect(page.getByText(`Voided on ${day(voided.voided_at!, voided.billing_timezone)} — this invoice is no longer owed.`)).toBeVisible()

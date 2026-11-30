@@ -62,7 +62,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
 
   return (
     <Section
-      title="Credits"
+      title="Credit"
       description="Prepaid balance applied to this customer's invoices before payment is collected."
       actions={
         !readOnly && (
@@ -110,6 +110,14 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
                   </div>
                 )
               })}
+            </div>
+          )}
+          {balance.isError && !live.isError && (
+            // The live read answered but the settled one failed: where the
+            // credit went (granted, used by invoices) is not known.
+            <div className="mt-2 flex items-center gap-2">
+              <p className="text-xs text-muted-foreground" title="Couldn't load where the credit went">—</p>
+              <Button variant="outline" size="xs" onClick={() => balance.refetch()}>Retry</Button>
             </div>
           )}
           {figure?.note && (

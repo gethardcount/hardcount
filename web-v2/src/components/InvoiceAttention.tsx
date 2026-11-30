@@ -35,6 +35,7 @@ export function InvoiceAttention({
   onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
+  acting,
   retrying,
   charging,
   sending,
@@ -53,6 +54,9 @@ export function InvoiceAttention({
   // calls (offered on an unpaid top-up).
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
+  // True while the page runs an action: the notice's buttons wait, as the
+  // menu's do.
+  acting?: boolean
   retrying?: boolean
   charging?: boolean
   sending?: boolean
@@ -96,7 +100,8 @@ export function InvoiceAttention({
         </span>
       }
       actions={genericActions(att.actions).length > 0 || extraActions ? (
-        <>
+        // A disabled fieldset disables every button inside it.
+        <fieldset disabled={acting} className="contents">
           {genericActions(att.actions).map((action, idx) => (
             <ActionButton
               key={action.code}
@@ -119,7 +124,7 @@ export function InvoiceAttention({
           {/* att.doc_url is not rendered: the pages it points at are not
               published yet, so a "Learn more" button would open a dead
               link. Restore the button when they exist. */}
-        </>
+        </fieldset>
       ) : undefined}
       // Details (ADR-025): Hardcount's own framing (att.detail) as plain text,
       // then the support code. The code used to sit on screen in grey mono

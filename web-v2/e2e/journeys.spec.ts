@@ -168,12 +168,12 @@ test('create a subscription for a customer', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create subscription' })
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
   // It asks for the plan, not a name or a code: it takes the plan's name, and
   // its code is the customer's external ID and the plan's code.
   await expect(dialog.getByLabel('Code')).toHaveCount(0)
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
-  await dialog.getByRole('button', { name: 'Create subscription' }).click()
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
   await expect(dialog).toBeHidden()
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
@@ -196,9 +196,9 @@ test('a new subscription starts now and bills its first month', async ({ page })
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create subscription' })
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
-  await dialog.getByRole('button', { name: 'Create subscription' }).click()
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
   await expect(dialog).toBeHidden()
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
@@ -522,7 +522,7 @@ test('grant credit and see the balance', async ({ page }) => {
 test('sell credit, decide later, and land on the unpaid top-up', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Sell credit' }).click()
   const dialog = page.getByRole('dialog', { name: 'Sell credit' })
   await dialog.getByLabel(/^What the customer pays/).fill('90.00')
@@ -544,18 +544,25 @@ test('sell credit, decide later, and land on the unpaid top-up', async ({ page }
   await expect(menu.getByRole('menuitem', { name: /PDF/ })).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: 'Record a payment' })).toBeVisible()
   await page.keyboard.press('Escape')
-  // No Stripe in this mode: the notice says the payment page can't take a
-  // card and offers only Record a payment, the menu's own action.
-  await expect(page.getByText("Stripe isn't connected in this mode, so the payment page can't take a card.")).toBeVisible()
+
+  const id = new URL(page.url()).pathname.split('/').pop()!
+  const { invoice, line_items } = await api<{
+    invoice: Invoice & { billing_reason: string; attention?: { reason: string; message: string; actions?: { code: string; label?: string }[] } }
+    line_items: { commit_granted_cents?: number }[]
+  }>('GET', `/invoices/${id}`)
+  // The notice is the server's: which reason the page can't take a card for
+  // depends on how the server runs (no Stripe here; no hosted page address in
+  // CI), so the page is checked against what the server says. With no Stripe
+  // in any setup, the payment link is never offered, and Record a payment,
+  // the menu's own action, always is.
+  const att = invoice.attention!
+  expect(att.reason).toBe('topup_awaiting_payment')
+  expect(att.actions?.map(a => a.code)).toEqual(['record_payment'])
+  await expect(page.getByText(att.message.split('\n')[0], { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Copy payment link' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Record a payment' }).click()
   await expect(page.getByRole('dialog', { name: 'Record a payment' })).toBeVisible()
 
-  const id = new URL(page.url()).pathname.split('/').pop()!
-  const { invoice, line_items } = await api<{
-    invoice: Invoice & { billing_reason: string }
-    line_items: { commit_granted_cents?: number }[]
-  }>('GET', `/invoices/${id}`)
   expect(invoice).toMatchObject({ status: 'draft', billing_reason: 'topup', invoice_number: '', amount_due_cents: 9000 })
   expect(line_items.map(l => l.commit_granted_cents)).toEqual([10000])
 })
@@ -679,17 +686,25 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
   const balance = page.getByRole('link', { name: /Credit left/ })
   const newInvoice = page.getByRole('button', { name: 'New invoice' })
   await expect(newInvoice).toBeDisabled()
-  // The credit figure comes from the live read, which names its currency.
+  // The credit figure comes from the live read, which names the currency of
+  // the plan's subscription: euros while the plan list is still held.
+  await expect(balance).toContainText('€0.00')
   await expect(balance).not.toContainText('$')
   release()
 
-  await expect(balance).toContainText('€0.00')
   await newInvoice.click()
   await expect(page.getByRole('dialog').getByLabel('Currency')).toContainText('EUR')
   // The plan fixes the currency: the server refuses any other (409), so the
   // picker is fixed and says why.
   await expect(page.getByRole('dialog').getByLabel('Currency')).toBeDisabled()
   await expect(page.getByRole('dialog').getByText('This customer is billed in EUR (subscription plan), so the invoice is too.')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // A customer with no credit and no usage reads zero in the account's
+  // currency, once it is known.
+  const bare = await createCustomer()
+  await page.goto(`/customers/${bare.id}`)
+  await expect(page.getByRole('link', { name: /Credit left/ })).toContainText('$0.00')
 })
 
 test("Margin shows no margin without a provider cost, and each model's margin with one", async ({ page }) => {
@@ -813,7 +828,7 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
 test('grant credit from the customer page', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await expect(credits.getByText('No credits granted yet.')).toBeVisible()
   await credits.getByRole('button', { name: 'Grant credit' }).click()
   const dialog = page.getByRole('dialog', { name: 'Grant credit' })
@@ -1390,7 +1405,7 @@ test('a promotional grant explains commit and promotional credit', async ({ page
   const customer = await createCustomer()
   await api('POST', '/credits/grant', { customer_id: customer.id, currency: 'USD', amount_cents: 1000, description: 'E2E promo credit', grant_kind: 'promotional' })
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await expect(credits.getByRole('row').filter({ hasText: 'E2E promo credit' })).toBeVisible()
   await expect(credits.getByText('Bought credit was paid for with a top-up. Promotional credit is free and is used up first.')).toBeVisible()
 })

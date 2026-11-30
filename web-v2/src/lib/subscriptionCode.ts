@@ -2,6 +2,8 @@
 // plan" asks only for the plan and the billing cycle. The server still
 // requires both, and a code is unique in the account and mode.
 import { ApiError } from './api.ts'
+import { firstTryUnanswered, outcomeUnknown } from './errorCopy.ts'
+import type { CreateSubscriptionBody } from './gen/schemas/createSubscriptionBody.ts'
 
 // newSubscriptionNames: the display name is the plan's name. The code is the
 // customer's external ID and the plan's code, joined by a hyphen; each run of
@@ -27,7 +29,48 @@ export function firstFreeCode(base: string, taken: readonly string[]): string {
 }
 
 // isTakenCodeError: the create's 409 for a code another subscription took
-// after the dashboard chose it. Any other refusal is shown as it is.
+// after the dashboard read the codes: someone put this customer on this plan
+// at that moment.
 export function isTakenCodeError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.code === 'already_exists' && err.field === 'code'
+}
+
+export type CodeChoice = { kind: 'code'; code: string } | { kind: 'already_on_plan' }
+
+// chooseSubscriptionCode picks the code from the subscriptions whose code
+// contains base. A subscription of this customer, not canceled, on base or a
+// numbered base-N means the customer is already on the plan: no second one,
+// since a plan with no meters passes the server's overlap check and would
+// bill its fee twice. Otherwise every holder is canceled or another
+// customer's (two external IDs can clean to one string), and the first free
+// code is used.
+export function chooseSubscriptionCode(
+  base: string,
+  holders: readonly { code: string; customer_id: string; status: string }[],
+  customerId: string,
+): CodeChoice {
+  const ours = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(-\\d+)?$`)
+  if (holders.some(h => h.customer_id === customerId && h.status !== 'canceled' && ours.test(h.code))) {
+    return { kind: 'already_on_plan' }
+  }
+  return { kind: 'code', code: firstFreeCode(base, holders.map(h => h.code)) }
+}
+
+export function alreadyOnPlanSentence(customerName: string, planName: string): string {
+  return `${customerName} is already on ${planName}. Cancel that subscription first, or choose another plan.`
+}
+
+// One code and one Idempotency-Key per opening of the dialog. An answer that
+// could not be read (no answer, a bare 5xx, or the first try still running)
+// keeps the attempt: the next press resends its key and body, and the server
+// replays the first answer instead of creating again. A taken code blocks
+// creating until the dialog reopens. Any other answer that was read drops the
+// attempt, so the next press reads the codes again under a new key.
+export interface CreateAttempt { key: string; body: CreateSubscriptionBody }
+export interface PressState { attempt: CreateAttempt | null; blocked: boolean }
+
+export function afterAnswer(state: PressState, err: unknown): PressState {
+  if (outcomeUnknown(err) || firstTryUnanswered(err)) return state
+  if (isTakenCodeError(err)) return { attempt: null, blocked: true }
+  return { attempt: null, blocked: false }
 }

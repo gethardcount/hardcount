@@ -121,9 +121,16 @@ export default function ApiKeysPage() {
   // The setup step's link opens Create API key on Usage only.
   const [searchParams, setSearchParams] = useSearchParams()
   const linkKeyType = createKeyFromLink(searchParams)
-  const [showCreate, setShowCreate] = useState(linkKeyType !== null)
-  // Once used, the link's query goes, so a reload or a later click starts on the default.
-  const closeLink = () => { if (linkKeyType) setSearchParams(p => { p.delete('create'); return p }, { replace: true }) }
+  // The open dialog's starting key type, or null while it is closed.
+  const [createType, setCreateType] = useState<APIKeyKeyType | null>(null)
+  // Every arrival of the link opens the dialog on its type, also when the
+  // page is already open; the query then goes, so a reload or Back does not
+  // open it again.
+  useEffect(() => {
+    if (!linkKeyType) return
+    setCreateType(linkKeyType)
+    setSearchParams(p => { p.delete('create'); return p }, { replace: true })
+  }, [linkKeyType, setSearchParams])
   const [rotateTarget, setRotateTarget] = useState<APIKey | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<APIKey | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -251,7 +258,7 @@ export default function ApiKeysPage() {
           <p className="text-sm text-muted-foreground mt-1">Keys your server uses to call the Hardcount API{activeKeys.length > 0 ? ` · ${activeKeys.length} active` : ''}</p>
           {pricesNext && <NextStep to="/pricing" className="mt-2">set your prices</NextStep>}
         </div>
-        <Button size="sm" onClick={() => setShowCreate(true)}>
+        <Button size="sm" onClick={() => setCreateType('secret')}>
           <Plus size={16} className="mr-2" />
           Create API key
         </Button>
@@ -284,7 +291,7 @@ export default function ApiKeysPage() {
               icon={Key}
               title="No API keys yet"
               description="Create an API key to start using the Hardcount API from your server."
-              action={{ label: 'Create API key', icon: Plus, onClick: () => setShowCreate(true) }}
+              action={{ label: 'Create API key', icon: Plus, onClick: () => setCreateType('secret') }}
             />
           </CardContent>
         </Card>
@@ -309,7 +316,7 @@ export default function ApiKeysPage() {
                     <TableRow className={ROW}>
                       <TableCell colSpan={7} className="whitespace-normal text-sm text-muted-foreground">
                         No active keys.{' '}
-                        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setShowCreate(true)}>Create API key</Button>
+                        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setCreateType('secret')}>Create API key</Button>
                       </TableCell>
                     </TableRow>
                   )}
@@ -341,13 +348,14 @@ export default function ApiKeysPage() {
         </>
       )}
 
-      {showCreate && (
+      {createType && (
         <CreateKeyDialog
-          initialKeyType={linkKeyType ?? undefined}
-          onClose={() => { setShowCreate(false); closeLink() }}
+          // A new starting type (the link while the dialog is open) starts it afresh.
+          key={createType}
+          initialKeyType={createType}
+          onClose={() => setCreateType(null)}
           onCreated={(rawKey, key) => {
-            setShowCreate(false)
-            closeLink()
+            setCreateType(null)
             showNewKey('API key created', rawKey, key.key_type)
           }}
         />

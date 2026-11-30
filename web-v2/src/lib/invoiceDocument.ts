@@ -171,6 +171,21 @@ export function invoiceActionWords(inv: { status?: string | null; billing_reason
 }
 
 /**
+ * Whether the invoice page's menu offers the payment link's action (code
+ * copy_payment_link or send_reminder). On an unpaid top-up, only when its
+ * server notice does: the notice knows whether the payment page can take a
+ * card and whether email works, and the menu must not contradict it. Any
+ * other invoice keeps the page's own rules (true here).
+ */
+export function menuOffersLink(
+  inv: { status?: string | null; billing_reason?: string | null; attention?: { actions?: { code: string }[] | null } | null },
+  code: string,
+): boolean {
+  if (!isUnpaidTopup(inv)) return true
+  return (inv.attention?.actions ?? []).some(a => a.code === code)
+}
+
+/**
  * Whether the invoice has a PDF: every invoice but a top-up its payment never
  * issued, an unpaid one or one withdrawn. The server refuses that PDF too.
  */

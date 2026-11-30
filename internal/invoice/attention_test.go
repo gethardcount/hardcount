@@ -2007,7 +2007,7 @@ func unpaidTopup() domain.Invoice {
 
 // An unpaid top-up says what to do next, and offers only what can work on
 // this server and mode: the payment link needs the hosted page, its token and
-// Stripe; emailing it also needs SMTP. Record a payment always works.
+// Stripe; emailing it also needs SMTP. Record a payment is offered in each.
 func TestTopupAwaitingPaymentAttention(t *testing.T) {
 	const offLine = "This server can't send email, so copy the link and send it yourself."
 	noToken := unpaidTopup()
@@ -2079,5 +2079,18 @@ func TestTopupAwaitingPaymentAttention_OnlyWhileNothingIsCharged(t *testing.T) {
 		if att := classifyInvoiceAttention(inv, connected); att != nil && att.Reason == domain.AttentionReasonTopupAwaitingPayment {
 			t.Errorf("%s: got the top-up awaiting-payment notice", name)
 		}
+	}
+}
+
+// While the customer has a top-up's payment page open, no charge can start
+// and nothing may be recorded beside it: the page-open notice shows, with no
+// action, whatever the server can send.
+func TestTopupAwaitingPaymentAttention_PageOpenComesFirst(t *testing.T) {
+	att := classifyInvoiceAttention(unpaidTopup(), attentionContext{StripeConnected: true, PaymentPageOpen: true})
+	if att == nil || att.Code != "payment.page_open" {
+		t.Fatalf("got %+v, want the payment.page_open notice", att)
+	}
+	if len(att.Actions) != 0 {
+		t.Errorf("actions = %v, want none", actionCodes(att))
 	}
 }

@@ -1275,13 +1275,13 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
-	// A live hosted payment page holds every Hardcount charge (ADR-068). Only a
-	// finalized, unpaid invoice can have one that matters. A read error leaves
-	// it false: the banner then offers Retry, which a live page refuses with a
-	// clear message.
+	// A live hosted payment page holds every Hardcount charge (ADR-068). Only an
+	// unpaid invoice open for payment (finalized, or an unpaid top-up) can have
+	// one that matters. A read error leaves it false: the banner then offers
+	// Retry, which a live page refuses with a clear message.
 	if s.paymentPages != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.Status == domain.InvoiceFinalized &&
+			if inv.OpenForPayment() &&
 				(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
 				return inv.ID
 			}

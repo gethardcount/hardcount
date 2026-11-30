@@ -115,7 +115,7 @@ function midnightIn(instant: string, timeZone: string): boolean {
 
 // Opens Grant credit on the customer's page, which is open.
 async function openGrantCredits(page: Page) {
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Grant credit' }).click()
   return page.getByRole('dialog', { name: 'Grant credit' })
 }

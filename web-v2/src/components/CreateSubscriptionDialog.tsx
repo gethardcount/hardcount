@@ -1,16 +1,17 @@
-import { useEffect, useRef } from 'react'
-import { useForm, useFieldArray } from 'react-hook-form'
+import { useEffect, useState } from 'react'
+import { useForm, useFieldArray, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
 import { Loader2, Plus, Trash2 } from 'lucide-react'
 
-import type { Customer, Plan } from '@/lib/api'
-import { createSubscription, getCustomer, listCustomerPaymentMethods, listSubscriptions } from '@/lib/gen/queries.gen'
+import { listAll, type Customer, type Plan } from '@/lib/api'
+import { createSubscription, getCustomer, listCustomerPaymentMethods } from '@/lib/gen/queries.gen'
 import type { Subscription } from '@/lib/gen/schemas/subscription'
 import { applyApiError } from '@/lib/formErrors'
 import { hasUsableCard } from '@/lib/paymentReadiness'
-import { firstFreeCode, isTakenCodeError, newSubscriptionNames } from '@/lib/subscriptionCode'
+import { billingCycleChoice } from '@/lib/subscriptionCopy'
+import { afterAnswer, alreadyOnPlanSentence, chooseSubscriptionCode, isTakenCodeError, newSubscriptionNames, type PressState } from '@/lib/subscriptionCode'
 import { toast } from 'sonner'
 
 import { CustomerCombobox } from '@/components/CustomerCombobox'
@@ -33,6 +34,10 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+
+// AlreadyOnPlan is the refusal before the create: the customer has a
+// subscription on this plan that is not canceled.
+class AlreadyOnPlan extends Error {}
 
 // One create-subscription form for every entry point, with the parent ID
 // pre-filled. It asks for the customer, the plans and the billing cycle;
@@ -90,34 +95,51 @@ export function CreateSubscriptionDialog({
     else if (lockedCustomer) form.setValue('customer_id', lockedCustomer.id)
   }, [open, lockedCustomer, form])
 
-  // The code the last submit sent, for the taken-code message.
-  const sentCode = useRef('')
+  // One code and one Idempotency-Key per opening (lib/subscriptionCode). An
+  // answer that could not be read keeps the attempt, so the next press
+  // replays it; closing the dialog drops it. onPlan is the sentence for a
+  // customer already on the plan.
+  const fresh: PressState = { attempt: null, blocked: false }
+  const [press, setPress] = useState<PressState>(fresh)
+  const [onPlan, setOnPlan] = useState('')
+  const close = (next: boolean) => {
+    if (!next) { setPress(fresh); setOnPlan('') }
+    onOpenChange(next)
+  }
 
   // The subscription takes the first plan's name. Its code comes from the
-  // customer's external ID and that plan's code, the next free one in the
-  // account and mode: every code containing it is read first, all pages.
+  // customer's external ID and that plan's code: every subscription whose
+  // code contains it is read first, all pages, and a customer already on the
+  // plan is not put on it again.
   const mutation = useMutation({
     mutationFn: async (data: FormData) => {
-      const plan = plans.find(p => p.id === data.items[0].plan_id)
-      if (!plan) throw new Error('Choose a plan from the list.')
-      const customer = lockedCustomer ?? await getCustomer(data.customer_id)
-      const names = newSubscriptionNames(customer, plan)
-      const taken: string[] = []
-      for (let total = Infinity; taken.length < total;) {
-        const page = await listSubscriptions({ search: names.code, limit: 100, offset: taken.length })
-        taken.push(...page.data.map(sub => sub.code))
-        total = page.data.length === 0 ? taken.length : page.total
+      let attempt = press.attempt
+      if (!attempt) {
+        const plan = plans.find(p => p.id === data.items[0].plan_id)
+        if (!plan) throw new Error('Choose a plan from the list.')
+        const customer = lockedCustomer ?? await getCustomer(data.customer_id)
+        const names = newSubscriptionNames(customer, plan)
+        const sentence = alreadyOnPlanSentence(customer.display_name, plan.name)
+        setOnPlan(sentence)
+        const holders = await listAll<{ code: string; customer_id: string; status: string }>('/subscriptions', { search: names.code })
+        const choice = chooseSubscriptionCode(names.code, holders.data, data.customer_id)
+        if (choice.kind === 'already_on_plan') throw new AlreadyOnPlan(sentence)
+        attempt = {
+          key: crypto.randomUUID(),
+          body: {
+            code: choice.code,
+            display_name: names.display_name,
+            customer_id: data.customer_id,
+            items: data.items.map(it => ({ plan_id: it.plan_id })),
+            billing_time: data.billing_time,
+          },
+        }
+        setPress({ attempt, blocked: false })
       }
-      sentCode.current = firstFreeCode(names.code, taken)
-      return createSubscription({
-        code: sentCode.current,
-        display_name: names.display_name,
-        customer_id: data.customer_id,
-        items: data.items.map(it => ({ plan_id: it.plan_id })),
-        billing_time: data.billing_time,
-      })
+      return createSubscription(attempt.body, { headers: { 'Idempotency-Key': attempt.key } })
     },
     onSuccess: (created) => {
+      setPress(fresh)
       onCreated(created)
       // No card on file: warn, and never block the create. Without a card
       // no invoice is collected automatically.
@@ -131,28 +153,30 @@ export function CreateSubscriptionDialog({
         })
         .catch(() => { /* best-effort nudge — never block on the check */ })
     },
-    // A code taken between the read and the create (another create at the
-    // same moment) is said plainly; pressing again reads the codes again.
-    // Every other refusal is shown as the server gives it.
+    // Already on the plan, read before the create or as its 409 on the code:
+    // said plainly, and after the 409 nothing is created until the dialog
+    // reopens. Every other answer is shown as the server gives it.
     onError: (err) => {
-      if (isTakenCodeError(err)) {
-        form.setError('root', {
-          type: 'server',
-          message: `Another subscription took the code "${sentCode.current}" just now. Press Create subscription again to use the next free code.`,
-        })
+      setPress(prev => afterAnswer(prev, err))
+      if (err instanceof AlreadyOnPlan || isTakenCodeError(err)) {
+        form.setError('root', { type: 'server', message: err instanceof AlreadyOnPlan ? err.message : onPlan })
         return
       }
       applyApiError(form, err, ['customer_id', 'items', 'billing_time'])
     },
   })
 
+  // The billing cycle's words follow the first plan's interval.
+  const firstPlanId = useWatch({ control: form.control, name: 'items.0.plan_id' })
+  const cycle = billingCycleChoice(plans.find(p => p.id === firstPlanId)?.billing_interval)
+
   const onSubmit = form.handleSubmit((data) => mutation.mutate(data))
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Create subscription</DialogTitle>
+          <DialogTitle>Put on a plan</DialogTitle>
           <DialogDescription>
             Put a customer on a plan. It starts now and takes the plan&apos;s name.
           </DialogDescription>
@@ -271,42 +295,48 @@ export function CreateSubscriptionDialog({
             {/* Billing config */}
             <Separator />
             <div className="grid grid-cols-2 gap-4">
-              <FormField
-                control={form.control}
-                name="billing_time"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Billing cycle</FormLabel>
-                    <FormControl>
-                      <select
-                        value={field.value}
-                        onChange={field.onChange}
-                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                      >
-                        <option value="calendar">Calendar (month start)</option>
-                        <option value="anniversary">Anniversary (sub start)</option>
-                      </select>
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
+              {cycle.kind === 'fixed' ? (
+                <div className="space-y-2">
+                  <FormLabel>Billing cycle</FormLabel>
+                  <p className="text-sm text-muted-foreground">{cycle.sentence}</p>
+                </div>
+              ) : (
+                <FormField
+                  control={form.control}
+                  name="billing_time"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Billing cycle</FormLabel>
+                      <FormControl>
+                        <select
+                          value={field.value}
+                          onChange={field.onChange}
+                          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          {cycle.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              )}
             </div>
 
             {form.formState.errors.root?.message && (
               <p role="alert" className="text-sm text-destructive">{form.formState.errors.root.message}</p>
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" onClick={() => close(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={mutation.isPending}>
+              <Button type="submit" disabled={mutation.isPending || press.blocked}>
                 {mutation.isPending ? (
                   <>
                     <Loader2 size={14} className="animate-spin mr-2" />
-                    Creating...
+                    Putting on the plan…
                   </>
                 ) : (
-                  'Create subscription'
+                  'Put on a plan'
                 )}
               </Button>
             </DialogFooter>

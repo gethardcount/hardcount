@@ -50,9 +50,10 @@ type attentionContext struct {
 	//
 	// The no-payment-method notices read it too (ADR-060 amendment
 	// 2026-10-30): without Stripe no card can be added online, so they say
-	// the invoice is emailed instead of a setup link. Unlike the other
-	// fields, its zero value (false) is not the old behaviour: it selects
-	// the no-Stripe copy. The invoice service reads it for every page; a
+	// the invoice is emailed instead of a setup link. The unpaid top-up
+	// notice reads it as well: without Stripe its payment page can't take a
+	// card, so it offers no payment link. Unlike the other fields, its zero
+	// value (false) is not the old behaviour: it selects the no-Stripe copy. The invoice service reads it for every page; a
 	// read error leaves it false (logged), display only.
 	StripeConnected bool
 
@@ -77,8 +78,9 @@ type attentionContext struct {
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
 	// hosted invoice page offers no Pay button (Stripe would have no page to
 	// send the customer back to), and invoice emails carry no payment link. The
-	// payment-failure notices then stop sending the operator to that page.
-	// Zero value (false) means the page takes payment.
+	// payment-failure notices then stop sending the operator to that page,
+	// and the unpaid top-up notice offers no payment link. Zero value (false)
+	// means the page takes payment.
 	HostedPayOff bool
 
 	// SetupLinkCopyOff is true when this server has no CUSTOMER_PORTAL_URL:
@@ -88,11 +90,12 @@ type attentionContext struct {
 	SetupLinkCopyOff bool
 
 	// InvoiceEmailOff is true when this server cannot send email at all (SMTP
-	// is not set up). Read only by the no-payment-method notices while Stripe
-	// is not connected (StripeConnected false): the collector then emails the
+	// is not set up). Read by the no-payment-method notices while Stripe is
+	// not connected (StripeConnected false): the collector then emails the
 	// customer the invoice instead of a setup link (ADR-060 amendment
-	// 2026-10-30), and refuses without SMTP. Zero value (false) means sending
-	// works.
+	// 2026-10-30), and refuses without SMTP. Read by the unpaid top-up notice
+	// too, which then offers no Email payment link. Zero value (false) means
+	// sending works.
 	InvoiceEmailOff bool
 
 	// Now is wall-clock now, used only to age the in-flight payment banner
@@ -108,7 +111,7 @@ type attentionContext struct {
 	// (HostedCheckoutLiveSQL). While it holds, every Hardcount charge refuses to
 	// start (ADR-068 "one payer at a time"), so a banner offering Retry would
 	// offer a button that is refused. The invoice service reads it for
-	// finalized, unpaid invoices only.
+	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
 	PaymentPageOpen bool
 
 	// RetryBlockingDeclineCode is set when dunning retries skip the
@@ -291,7 +294,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// is open no Hardcount charge can start, so their banners' Retry / Charge now
 	// would be refused, and a dunning retry date reads as overdue when it is
 	// held.
-	case inv.Status == domain.InvoiceFinalized && atc.PaymentPageOpen:
+	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
@@ -813,7 +816,9 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 // BelowStripeMinimum leaves to finalized invoices), then, in the order the
 // send refuses (topupSendRefusal), the hosted page's address, the top-up's
 // link token and Stripe in this mode; emailing the link also needs SMTP.
-// Record a payment always works.
+// Record a payment is offered in every case: this notice shows only while
+// nothing is charged and no payment page is open (the page-open notice comes
+// first), when nothing holds a recorded payment back.
 func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.CreatedAt
 	att := &domain.Attention{
