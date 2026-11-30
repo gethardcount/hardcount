@@ -23,6 +23,7 @@ const MONEY_KEYS: readonly (readonly unknown[])[] = [
   ['dashboard-overview', '30d'],
   ['customer-overview', 'cus_1'],
   ['customer-balance', 'cus_1'],
+  ['/v1/credits/balance/cus_1/live'], // customer page, credit left
   ['credits'],
   ['credit-notes'],
 ]

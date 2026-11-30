@@ -56,20 +56,20 @@ function nextMidnightIn(day: string, timeZone: string): string {
   return new Date(utcMidnight - offsetMs).toISOString()
 }
 
-// Opens Grant credits on the customer's page.
+// Opens Grant credit on the customer's page.
 async function openGrantCredits(page: Page) {
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
-  await credits.getByRole('button', { name: 'Grant credits' }).click()
-  return page.getByRole('dialog', { name: 'Grant credits' })
+  await credits.getByRole('button', { name: 'Grant credit' }).click()
+  return page.getByRole('dialog', { name: 'Grant credit' })
 }
 
 // Grants $20 from the open dialog and returns the expires_at it sent.
 async function grantAndReadExpiry(page: Page, dialog: Locator): Promise<string | undefined> {
   await dialog.getByLabel(/^Amount/).fill('20.00')
   await dialog.getByLabel('Description').fill('E2E zone credit')
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
   const granting = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/credits/grant')
-  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credits' }).click()
+  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credit' }).click()
   const res = await granting
   expect(res.status()).toBe(201)
   return (res.request().postDataJSON() as { expires_at?: string }).expires_at

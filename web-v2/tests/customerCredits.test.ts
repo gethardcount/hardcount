@@ -10,7 +10,7 @@ const NOW = Date.parse('2026-10-16T12:00:00Z')
 test('a fully used grant still shows in the totals', () => {
   assert.equal(
     creditTotalsLine({ balance_cents: 0, total_granted: 50000, total_used: 50000, total_expired: 0 }, 'USD'),
-    'Granted $500.00 · Used $500.00',
+    'Granted $500.00 · Used by invoices $500.00',
   )
   assert.equal(creditTotalsLine({ balance_cents: 0, total_granted: 0, total_used: 0, total_expired: 0 }, 'USD'), null)
 })
@@ -18,7 +18,7 @@ test('a fully used grant still shows in the totals', () => {
 test('expired credit is named, in the customer currency', () => {
   assert.equal(
     creditTotalsLine({ balance_cents: 1000, total_granted: 5000, total_used: 2000, total_expired: 2000 }, 'EUR'),
-    'Granted €50.00 · Used €20.00 · Expired €20.00',
+    'Granted €50.00 · Used by invoices €20.00 · Expired €20.00',
   )
 })
 
@@ -27,11 +27,11 @@ test('taken-back and deducted credit are named, so the totals add up to granted'
   // Without that part the line left $60 unexplained.
   assert.equal(
     creditTotalsLine({ balance_cents: 0, total_granted: 10000, total_used: 4000, total_expired: 0, total_retired: 6000, total_deducted: 0 }, 'USD'),
-    'Granted $100.00 · Used $40.00 · Taken back $60.00',
+    'Granted $100.00 · Used by invoices $40.00 · Taken back $60.00',
   )
   assert.equal(
     creditTotalsLine({ balance_cents: 2000, total_granted: 15000, total_used: 3000, total_expired: 1000, total_retired: 0, total_deducted: 9000 }, 'USD'),
-    'Granted $150.00 · Used $30.00 · Expired $10.00 · Deducted $90.00',
+    'Granted $150.00 · Used by invoices $30.00 · Expired $10.00 · Deducted $90.00',
   )
 })
 

@@ -306,6 +306,8 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
 		return classifyAmountBelowMinimum(inv)
+	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending:
+		return classifyTopupAwaitingPayment(inv, atc)
 	// Before payment_scheduled: "no card" is the reason to act on, not the
 	// next tick's retry, which skips again until a card is added.
 	case queuedWithNoCard(inv, atc.HasPaymentMethod):
@@ -803,6 +805,53 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 		Since: &since,
 		DueBy: inv.DueAt,
 	}
+}
+
+// classifyTopupAwaitingPayment is the notice on a top-up nobody has paid,
+// with nothing charged. It offers what can work here. A card payment needs
+// an amount Stripe accepts (a top-up can carry the below-minimum stamp, which
+// BelowStripeMinimum leaves to finalized invoices), then, in the order the
+// send refuses (topupSendRefusal), the hosted page's address, the top-up's
+// link token and Stripe in this mode; emailing the link also needs SMTP.
+// Record a payment always works.
+func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *domain.Attention {
+	since := inv.CreatedAt
+	att := &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonTopupAwaitingPayment,
+		Since:    &since,
+	}
+	record := domain.AttentionActionItem{Code: domain.AttentionActionRecordPayment, Label: "Record a payment"}
+	switch {
+	case inv.BelowMinimumAt != nil:
+		att.Code = "topup.below_minimum"
+		att.Message = "Stripe refused this amount as below its minimum charge, so it can't be paid by card."
+		att.Detail = "Record a payment you received, or withdraw the top-up and sell a larger one."
+	case atc.HostedPayOff:
+		att.Code = "topup.payment_page_off"
+		att.Message = "This server has no payment page address, so the customer can't pay this top-up online."
+		att.Detail = "Record a payment you received. To send the payment link, set HOSTED_INVOICE_BASE_URL to your hosted invoice page's address and restart."
+	case inv.PublicToken == "":
+		att.Code = "topup.payment_link_missing"
+		att.Message = "This top-up's payment link can't be built, so the customer can't pay it online."
+		att.Detail = "Record a payment you received, or withdraw the top-up and create another."
+	case !atc.StripeConnected:
+		att.Code = "topup.stripe_not_connected"
+		att.Message = "Stripe isn't connected in this mode, so the payment page can't take a card."
+		att.Detail = "Record a payment you received. To take a card, connect Stripe under Settings, then send the payment link."
+	default:
+		att.Code = "topup.awaiting_payment"
+		att.Message = "Nothing is charged until the customer pays: send them the payment link, or record a payment you received."
+		att.Detail = "The customer pays by card on the payment page, and the credit is added when the payment goes through."
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionCopyPaymentLink, Label: "Copy payment link"}}
+		if atc.InvoiceEmailOff {
+			att.Message += "\nThis server can't send email, so copy the link and send it yourself."
+		} else {
+			att.Actions = append(att.Actions, domain.AttentionActionItem{Code: domain.AttentionActionSendReminder, Label: "Email payment link"})
+		}
+	}
+	att.Actions = append(att.Actions, record)
+	return att
 }
 
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose

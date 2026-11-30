@@ -8,6 +8,7 @@ import { api, formatCents, formatCentsBare, formatDate, type Customer } from '@/
 import { creditExpiryLabel } from '@/lib/dates'
 import { creditTotalsLine, grantState, grantTakenBackLine, grantUsedCents, ledgerEntryLabel, ledgerEntryTitle, splitGrants } from '@/lib/customerCredits'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
+import { useCustomerCreditFigure } from '@/hooks/useCustomerCreditFigure'
 import { useNowFor } from '@/hooks/useNow'
 import { Section } from '@/components/page/Section'
 import { Badge } from '@/components/ui/badge'
@@ -16,11 +17,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { CreditDialog } from '@/pages/Credits'
 import { SellCreditDialog } from '@/components/SellCreditDialog'
 
-// CustomerCreditsSection is the customer page's credit picture: the balance
-// in each currency with where that credit went (granted, used, expired,
-// taken back, deducted); every grant, including the finished ones behind a
+// CustomerCreditsSection is the customer page's credit picture: the credit
+// left after this period's usage in each currency, with the balance and the
+// usage not invoiced yet (lib/liveCredit), and where the credit went
+// (granted, used by invoices, expired, taken back, deducted); every grant, including the finished ones behind a
 // toggle; the latest ledger entries; Sell credit (a top-up the customer
-// pays) and Grant credits (credit with no payment).
+// pays) and Grant credit (credit with no payment).
 // A grant that was fully applied to an invoice used to leave no trace here.
 // Every amount is shown in its own currency (ADR-129); `currency` is only
 // the customer's billing currency, the default of the grant dialog.
@@ -38,12 +40,10 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
   const [grantOpen, setGrantOpen] = useState(false)
   const [sellOpen, setSellOpen] = useState(false)
 
-  // Same key as the page's balance stat, so one request serves both. No zero
-  // fallback: a balance that failed to load shows a dash with Retry.
-  const balance = useQuery({
-    queryKey: ['customer-balance', customerId],
-    queryFn: () => api.getBalance(customerId),
-  })
+  // The same reads as the page's top figure, so one request of each serves
+  // both. No zero fallback: a balance that failed to load shows a dash with
+  // Retry.
+  const { figure, live, settled: balance } = useCustomerCreditFigure(customerId)
   const grants = useQuery({
     queryKey: ['credit-grants', customerId, 'all'],
     queryFn: () => api.listCreditGrants(customerId, true),
@@ -56,8 +56,8 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
 
   const split = splitGrants(grants.data?.grants ?? [], now)
   const shown = showFinished ? [...split.active, ...split.finished] : split.active
-  // One balance per currency, ordered by currency; never added together.
-  const balances = [...(balance.data?.data ?? [])].sort((a, b) => a.currency.localeCompare(b.currency))
+  // Where each currency's credit went, from the settled balance.
+  const totalsBy = new Map((balance.data?.data ?? []).map(b => [b.currency, b]))
   const remaining = new Map((grants.data?.remaining_by_currency ?? []).map(r => [r.currency, r]))
 
   return (
@@ -68,46 +68,54 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
         !readOnly && (
           <>
             <Button size="sm" onClick={() => setSellOpen(true)}>Sell credit</Button>
-            <Button variant="outline" size="sm" onClick={() => setGrantOpen(true)}>Grant credits</Button>
+            <Button variant="outline" size="sm" onClick={() => setGrantOpen(true)}>Grant credit</Button>
           </>
         )
       }
     >
       <div className="space-y-5">
         <div>
-          <p className="text-xs text-muted-foreground">Balance</p>
-          {balance.isError ? (
+          <p className="text-xs text-muted-foreground">{figure?.label ?? 'Credit left'}</p>
+          {live.isError && balance.isError ? (
             <div className="mt-1 flex items-center gap-2">
               <p className="text-xl font-semibold" title="Couldn't load the credit balance">—</p>
-              <Button variant="outline" size="xs" onClick={() => balance.refetch()}>Retry</Button>
+              <Button variant="outline" size="xs" onClick={() => { void live.refetch(); void balance.refetch() }}>Retry</Button>
             </div>
-          ) : !balance.data ? (
+          ) : !figure ? (
             <p className="mt-1 text-xl font-semibold tabular-nums">—</p>
-          ) : balances.length === 0 ? (
+          ) : figure.figures.length === 0 ? (
             <p className="mt-1 text-xl font-semibold tabular-nums">{currency ? formatCents(0, currency) : formatCentsBare(0)}</p>
           ) : (
             // One block per currency: credit pays only invoices in its own
             // currency and is never converted.
             <div className="mt-1 flex flex-wrap gap-x-8 gap-y-3">
-              {balances.map(b => {
-                const totals = creditTotalsLine(b, b.currency)
-                const r = remaining.get(b.currency)
+              {figure.figures.map(f => {
+                const t = totalsBy.get(f.currency)
+                const totals = t ? creditTotalsLine(t, f.currency) : null
+                const r = remaining.get(f.currency)
                 return (
-                  <div key={b.currency} className="min-w-0">
-                    <p className="text-xl font-semibold tabular-nums">{formatCents(b.balance_cents, b.currency)}</p>
+                  <div key={f.currency} className="min-w-0">
+                    <p className="text-xl font-semibold tabular-nums">{formatCents(f.cents, f.currency)}</p>
+                    {f.line && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{f.line}</p>}
                     {totals && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{totals}</p>}
                     {r && (r.commit_remaining_cents > 0 || r.promotional_remaining_cents > 0) && (
-                      // Kind split: money-backed commit must not read as one
-                      // number with free promotional credit.
+                      // Kind split of the balance: money-backed commit must not
+                      // read as one number with free promotional credit.
                       <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                        {r.commit_remaining_cents > 0 && <>Bought {formatCents(r.commit_remaining_cents, b.currency)}</>}
+                        {r.commit_remaining_cents > 0 && <>Bought {formatCents(r.commit_remaining_cents, f.currency)}</>}
                         {r.commit_remaining_cents > 0 && r.promotional_remaining_cents > 0 && ' · '}
-                        {r.promotional_remaining_cents > 0 && <>Promotional {formatCents(r.promotional_remaining_cents, b.currency)}</>}
+                        {r.promotional_remaining_cents > 0 && <>Promotional {formatCents(r.promotional_remaining_cents, f.currency)}</>}
                       </p>
                     )}
                   </div>
                 )
               })}
+            </div>
+          )}
+          {figure?.note && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p className="text-xs text-muted-foreground">{figure.note}</p>
+              <Button variant="outline" size="xs" onClick={() => live.refetch()}>Retry</Button>
             </div>
           )}
         </div>
@@ -225,7 +233,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
           onOpenChange={setGrantOpen}
           onDone={() => {
             setGrantOpen(false)
-            toast.success('Credits granted')
+            toast.success('Credit granted')
             invalidateMoneySurfaces(qc, { customerId })
           }}
         />

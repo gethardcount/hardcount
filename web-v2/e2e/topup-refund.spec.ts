@@ -55,7 +55,7 @@ test('refund a top-up paid outside Stripe: all of its credit, returned another w
   expect(balance.balance_cents).toBe(0)
   await page.goto(`/customers/${customer.id}`)
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
-  await expect(credits.getByText('Granted $100.00 · Used $0.00 · Taken back $100.00')).toBeVisible()
+  await expect(credits.getByText('Granted $100.00 · Used by invoices $0.00 · Taken back $100.00')).toBeVisible()
   await credits.getByRole('button', { name: 'Show 1 finished grant' }).click()
   const bought = credits.getByRole('row').filter({ hasText: 'Bought' })
   await expect(bought.getByText('Taken back', { exact: true })).toBeVisible()

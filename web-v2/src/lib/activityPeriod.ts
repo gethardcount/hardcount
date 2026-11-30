@@ -32,6 +32,13 @@ export function activityCyclePeriodLabel(
 // it says nothing.
 export const USAGE_ESTIMATE_NOTE = "Estimate at each subscription's current prices. Canceled subscriptions are not counted. Past invoices may differ."
 
+// activityTotalLabel heads the Activity card's total. The Cycle total is this
+// period's usage, which no invoice has billed yet, so it is never called
+// billed; a chosen window (7d, 30d, 90d) is usage priced at today's prices.
+export function activityTotalLabel(period: { source: string }): string {
+  return period.source === 'current_billing_cycle' ? 'Usage this period' : 'Usage in this window'
+}
+
 export function usageEstimateNote(period: { source: string }): string | null {
   return period.source === 'explicit' ? USAGE_ESTIMATE_NOTE : null
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ChevronDown, Key, MoreHorizontal, Plus, RotateCw, Shield } from 'lucide-react'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -13,7 +14,7 @@ import type { APIKey } from '@/lib/gen/schemas/aPIKey'
 import type { APIKeyKeyType } from '@/lib/gen/schemas/aPIKeyKeyType'
 import { APIKeyStatus } from '@/lib/gen/schemas/aPIKeyStatus'
 import type { StatusDisplay } from '@/lib/statusLabels'
-import { isGatewayKey } from '@/lib/setupSteps'
+import { createKeyFromLink, isGatewayKey } from '@/lib/setupSteps'
 import { cn } from '@/lib/utils'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { CreateKeyDialog } from '@/components/apikeys/CreateKeyDialog'
@@ -117,7 +118,12 @@ function revokeSentence(key: APIKey): string {
 export default function ApiKeysPage() {
   usePageTitle('API keys')
   const tenantTZ = useTenantTimezone()
-  const [showCreate, setShowCreate] = useState(false)
+  // The setup step's link opens Create API key on Usage only.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkKeyType = createKeyFromLink(searchParams)
+  const [showCreate, setShowCreate] = useState(linkKeyType !== null)
+  // Once used, the link's query goes, so a reload or a later click starts on the default.
+  const closeLink = () => { if (linkKeyType) setSearchParams(p => { p.delete('create'); return p }, { replace: true }) }
   const [rotateTarget, setRotateTarget] = useState<APIKey | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<APIKey | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -337,9 +343,11 @@ export default function ApiKeysPage() {
 
       {showCreate && (
         <CreateKeyDialog
-          onClose={() => setShowCreate(false)}
+          initialKeyType={linkKeyType ?? undefined}
+          onClose={() => { setShowCreate(false); closeLink() }}
           onCreated={(rawKey, key) => {
             setShowCreate(false)
+            closeLink()
             showNewKey('API key created', rawKey, key.key_type)
           }}
         />
@@ -360,12 +368,13 @@ export default function ApiKeysPage() {
         <ShowOnceSecretDialog title={newKey.title} label="New key" secret={newKey.rawKey} onDone={() => setNewKey(null)}>
           {newKey.note && <p className="text-sm text-muted-foreground">{newKey.note}</p>}
           <TryIt rawKey={newKey.rawKey} />
-          {/* Words, not a link: a link here would leave the page before the
-              key is copied, which this dialog exists to prevent. The page
-              offers the link once the dialog is closed. */}
+          {/* Pricing opens in a new tab: leaving this page would lose a key
+              not copied yet, which this dialog exists to prevent. */}
           {newKey.keyType === 'ingest' && stepLeft('prices') && (
             <p className="text-sm text-muted-foreground">
-              Next: set your prices, under Pricing.
+              Next: set your prices, under{' '}
+              <Link to="/pricing" target="_blank" rel="noopener" className="text-primary underline-offset-2 hover:underline">Pricing</Link>{' '}
+              (it opens in a new tab, so this key stays here).
             </p>
           )}
         </ShowOnceSecretDialog>

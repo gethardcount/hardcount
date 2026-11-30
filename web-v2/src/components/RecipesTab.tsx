@@ -98,13 +98,7 @@ function RecipeCard({ recipe, onConfigure }: { recipe: RecipeListItem; onConfigu
     <Card className={installed ? 'ring-primary/40' : ''}>
       <CardContent className="p-5">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm text-foreground">{recipe.key}</span>
-              <span className="text-xs text-muted-foreground">v{recipe.version}</span>
-            </div>
-            <h3 className="text-base font-semibold text-foreground mt-1">{recipe.name}</h3>
-          </div>
+          <h3 className="text-base font-semibold text-foreground">{recipe.name}</h3>
           {installed && (
             <Badge variant="success" className="shrink-0">
               <CheckCircle2 size={12} className="mr-1" />
@@ -265,10 +259,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
         {/* Preview */}
         {preview && (
           <div className="rounded-lg border border-input p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-foreground">Preview</p>
-              <span className="text-xs text-muted-foreground">v{preview.version}</span>
-            </div>
+            <p className="text-sm font-medium text-foreground">Preview</p>
 
             {preview.warnings.length > 0 && (
               <div className="rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3">

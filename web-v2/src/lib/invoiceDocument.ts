@@ -159,6 +159,18 @@ export function isUnpaidTopup(inv: { status?: string | null; billing_reason?: st
 }
 
 /**
+ * The invoice page's words for its link and payment actions. An unpaid
+ * top-up's link is how the customer pays, so it is the payment link, and
+ * its menu uses the words of its notice (the server's topup_awaiting_payment
+ * actions), which call the same page actions.
+ */
+export function invoiceActionWords(inv: { status?: string | null; billing_reason?: string | null }) {
+  return isUnpaidTopup(inv)
+    ? { link: 'payment link', Link: 'Payment link', copyLink: 'Copy payment link', rotateLink: 'Rotate payment link', emailLink: 'Email payment link', recordPayment: 'Record a payment' }
+    : { link: 'public link', Link: 'Public link', copyLink: 'Copy public link', rotateLink: 'Rotate public link', emailLink: 'Email invoice', recordPayment: 'Record offline payment' }
+}
+
+/**
  * Whether the invoice has a PDF: every invoice but a top-up its payment never
  * issued, an unpaid one or one withdrawn. The server refuses that PDF too.
  */

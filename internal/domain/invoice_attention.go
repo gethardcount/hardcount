@@ -97,6 +97,14 @@ const (
 	// triggers the charge (Charge now) or sends a reminder.
 	AttentionReasonAwaitingPayment AttentionReason = "awaiting_payment"
 
+	// AttentionReasonTopupAwaitingPayment: a top-up nobody has paid yet,
+	// with nothing charged (payment_status pending). Nothing collects it on
+	// its own: the customer pays on its payment page, or the operator charges
+	// a saved card or records a payment received another way. The notice
+	// offers only what can work on this server and mode: no payment link
+	// without Stripe or without the hosted page, and no email without SMTP.
+	AttentionReasonTopupAwaitingPayment AttentionReason = "topup_awaiting_payment"
+
 	// AttentionReasonNoPaymentMethod: invoice is finalized and unpaid,
 	// and the customer has no PaymentSetup ready. The invoice IS queued
 	// (auto_charge_pending) — the sweep re-resolves the payment setup
@@ -225,6 +233,13 @@ const (
 	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
 	// with stripe_refund_id). Its TargetID is the refund's Stripe id.
 	AttentionActionRecordStripeRefund AttentionAction = "record_stripe_refund"
+	// AttentionActionCopyPaymentLink copies the invoice's payment page
+	// address (the hosted invoice page, from its public token) for the
+	// operator to send themselves.
+	AttentionActionCopyPaymentLink AttentionAction = "copy_payment_link"
+	// AttentionActionRecordPayment records a payment received outside
+	// Hardcount (POST /v1/invoices/{id}/record-payment).
+	AttentionActionRecordPayment AttentionAction = "record_payment"
 )
 
 // AttentionActionItem is one entry in Attention.Actions. Frontend
