@@ -1037,8 +1037,9 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// on file.
 	inv, err = h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
 	if err != nil {
-		// The credit step re-reads the amount due under the invoice's row
-		// lock, so a resent Collect applies no credit twice.
+		// Release the hold and answer 503: no charge was sent. Collect sent
+		// again applies no credit twice, because ApplyCreditBalance re-reads
+		// the amount due under the invoice's row lock.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
 		respond.FromError(w, r, collectUnavailable(err), "credit")
 		return
@@ -1120,7 +1121,6 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		// reason or "Payment provider rejected the request" instead
 		// of raw Stripe SDK strings (idempotency conflicts, etc.).
 		//
-		//
 		// Answer 503 when the charge stopped before its first request to
 		// Stripe: no card can have been charged, so Collect may be sent
 		// again. Any other error keeps its own answer, because a request may
@@ -1182,12 +1182,13 @@ func collectRefusal(inv domain.Invoice) error {
 }
 
 // errNoAmountDue is the 409 for an invoice with nothing due that Collect did
-// not mark paid. Either credit covered it after Collect read it, and Collect
-// sent again marks it paid; or SettleZeroDueWithoutClaim refused it, because
-// its tax is pending or a payment is processing.
-func errNoAmountDue() error {
-	return errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
-}
+// not mark paid. One of two things happened:
+//
+//   - credit covered the invoice after Collect read it. Collect sent again
+//     marks it paid;
+//   - SettleZeroDueWithoutClaim refused to mark it paid, because its tax is
+//     pending or a payment is processing.
+var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 
 // refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
 // hold. It reads the hold and the invoice again to say why:
@@ -1220,7 +1221,7 @@ func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID,
 		return
 	}
 	if current.AmountDueCents <= 0 {
-		respond.FromError(w, r, errNoAmountDue(), "invoice")
+		respond.FromError(w, r, errNoAmountDue, "invoice")
 		return
 	}
 	respond.ConflictCoded(w, r, "", "payment_in_progress", "a payment for this invoice is already in progress (a charge, or the customer paying on the payment page) or it is no longer chargeable — refresh and retry later")
@@ -1278,7 +1279,7 @@ func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tena
 			respond.ConflictCoded(w, r, "", "payment_in_flight", domain.ChargeHoldRefusalMessage)
 			return
 		}
-		respond.FromError(w, r, errNoAmountDue(), "invoice")
+		respond.FromError(w, r, errNoAmountDue, "invoice")
 		return
 	}
 	h.resolveDunningRecovered(r.Context(), tenantID, id)
