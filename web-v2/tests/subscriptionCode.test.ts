@@ -4,7 +4,7 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { ApiError } from '../src/lib/api.ts'
-import { afterAnswer, alreadyOnPlanSentence, chooseSubscriptionCode, firstFreeCode, isTakenCodeError, newSubscriptionNames } from '../src/lib/subscriptionCode.ts'
+import { afterAnswer, alreadyOnPlanSentence, attemptHeld, chooseSubscriptionCode, firstFreeCode, HELD_ATTEMPT_LINE, isTakenCodeError, newSubscriptionNames } from '../src/lib/subscriptionCode.ts'
 
 const plan = { code: 'ai-api', name: 'AI API' }
 
@@ -77,4 +77,14 @@ test('a code taken after the read blocks creating until the dialog reopens', () 
 
 test('any other answer that was read starts fresh: a new key and a new read', () => {
   assert.deepEqual(afterAnswer({ attempt, blocked: false }, new ApiError('archived', 409, { code: 'invalid_state', method: 'POST' })), { attempt: null, blocked: false })
+})
+
+// While an attempt is held after a lost answer, the form is locked, so a
+// press can only resend the first try: it never sends a plan picked after.
+test('a held attempt locks the form and says that pressing again checks the first try', () => {
+  const lost = afterAnswer({ attempt, blocked: false }, new ApiError('no answer', 0, { method: 'POST' }))
+  assert.equal(attemptHeld(lost, false), true)
+  assert.equal(attemptHeld(lost, true), false) // the resend is running
+  assert.equal(attemptHeld({ attempt: null, blocked: false }, false), false)
+  assert.equal(HELD_ATTEMPT_LINE, "The first try may have gone through. Press Put on a plan again to check it: it won't be done twice. Closing starts over.")
 })

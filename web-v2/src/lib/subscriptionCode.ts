@@ -74,3 +74,13 @@ export function afterAnswer(state: PressState, err: unknown): PressState {
   if (isTakenCodeError(err)) return { attempt: null, blocked: true }
   return { attempt: null, blocked: false }
 }
+
+// attemptHeld reports whether the dialog holds a try whose answer was lost,
+// with no resend running. The dialog then disables its fields, because a
+// press resends that try's body, whatever the fields show. HELD_ATTEMPT_LINE
+// is the line the dialog shows meanwhile.
+export function attemptHeld(state: PressState, pending: boolean): boolean {
+  return state.attempt !== null && !pending
+}
+
+export const HELD_ATTEMPT_LINE = "The first try may have gone through. Press Put on a plan again to check it: it won't be done twice. Closing starts over."

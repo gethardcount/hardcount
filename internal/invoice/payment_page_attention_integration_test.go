@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gethardcount/hardcount/internal/customer"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -12,8 +14,9 @@ import (
 
 // The invoice page's banner reads the live payment page through the same
 // HostedCheckoutLiveSQL rule the charge claims refuse on: open page → the
-// page-open banner (no Retry); page lapsed → the normal banner again. Real
-// store, real service read path.
+// page-open banner (no Retry); page lapsed → the normal banner again. An
+// unpaid top-up with an open payment page gets the same page-open banner.
+// Real store, real service read path.
 func TestGet_PaymentPageOpenBanner_RealStore(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -73,5 +76,50 @@ func TestGet_PaymentPageOpenBanner_RealStore(t *testing.T) {
 	}
 	if got.Attention != nil && got.Attention.Code == "payment.page_open" {
 		t.Fatalf("page lapsed: still showing the page-open banner")
+	}
+
+	// An unpaid top-up with its payment page open: the page-open banner, not
+	// the top-up's own notice with Record a payment.
+	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_topup_page", DisplayName: "Top-up page"})
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	credit := int64(5000)
+	topup, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		CustomerID: cust.ID, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
+		BillingReason: domain.BillingReasonTopup, Currency: "USD",
+		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+	}, []domain.InvoiceLineItem{{
+		LineType: domain.LineTypeAddOn, Description: "Prepaid credit", Quantity: 1,
+		UnitAmountCents: 5000, AmountCents: 5000, TotalAmountCents: 5000, CommitGrantedCents: &credit,
+	}})
+	if err != nil {
+		t.Fatalf("create top-up: %v", err)
+	}
+	got, err = svc.Get(ctx, tenantID, topup.ID)
+	if err != nil {
+		t.Fatalf("get top-up: %v", err)
+	}
+	if got.Attention == nil || got.Attention.Reason != domain.AttentionReasonTopupAwaitingPayment {
+		t.Fatalf("top-up, no page: attention = %+v, want its own awaiting-payment notice", got.Attention)
+	}
+	tx, err = db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, amount_cents, currency, status)
+		VALUES ($1, $2, $3, false, 5000, 'USD', 'open')`, postgres.NewID("hc_cks"), tenantID, topup.ID); err != nil {
+		t.Fatalf("insert top-up session: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	got, err = svc.Get(ctx, tenantID, topup.ID)
+	if err != nil {
+		t.Fatalf("get top-up: %v", err)
+	}
+	if got.Attention == nil || got.Attention.Code != "payment.page_open" || len(got.Attention.Actions) != 0 {
+		t.Fatalf("top-up, page open: attention = %+v, want payment.page_open with no actions", got.Attention)
 	}
 }

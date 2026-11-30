@@ -11,7 +11,7 @@ import type { Subscription } from '@/lib/gen/schemas/subscription'
 import { applyApiError } from '@/lib/formErrors'
 import { hasUsableCard } from '@/lib/paymentReadiness'
 import { billingCycleChoice } from '@/lib/subscriptionCopy'
-import { afterAnswer, alreadyOnPlanSentence, chooseSubscriptionCode, isTakenCodeError, newSubscriptionNames, type PressState } from '@/lib/subscriptionCode'
+import { afterAnswer, alreadyOnPlanSentence, attemptHeld, chooseSubscriptionCode, HELD_ATTEMPT_LINE, isTakenCodeError, newSubscriptionNames, type PressState } from '@/lib/subscriptionCode'
 import { toast } from 'sonner'
 
 import { CustomerCombobox } from '@/components/CustomerCombobox'
@@ -166,6 +166,8 @@ export function CreateSubscriptionDialog({
     },
   })
 
+  const held = attemptHeld(press, mutation.isPending)
+
   // The billing cycle's words follow the first plan's interval.
   const firstPlanId = useWatch({ control: form.control, name: 'items.0.plan_id' })
   const cycle = billingCycleChoice(plans.find(p => p.id === firstPlanId)?.billing_interval)
@@ -183,145 +185,151 @@ export function CreateSubscriptionDialog({
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={onSubmit} noValidate className="space-y-5">
-            {!lockedCustomer && (
-              <FormField
-                control={form.control}
-                name="customer_id"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Customer</FormLabel>
-                    <FormControl>
-                      {/* Server-searched picker (P11): the old native select
-                          rendered from the page's display-ref customer list —
-                          customers with no existing subscription (or past the
-                          50-row page) were absent, so their FIRST subscription
-                          was uncreatable from the dashboard. */}
-                      <CustomerCombobox
-                        value={field.value}
-                        onChange={field.onChange}
-                        placeholder="Search customers..."
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
+            {/* The fields are disabled while a try runs, and while a try with
+                a lost answer is held: a press resends that try, not what the
+                fields show. */}
+            <fieldset disabled={held || mutation.isPending} className="space-y-5">
+              {!lockedCustomer && (
+                <FormField
+                  control={form.control}
+                  name="customer_id"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Customer</FormLabel>
+                      <FormControl>
+                        {/* Server-searched picker (P11): the old native select
+                            rendered from the page's display-ref customer list —
+                            customers with no existing subscription (or past the
+                            50-row page) were absent, so their FIRST subscription
+                            was uncreatable from the dashboard. */}
+                        <CustomerCombobox
+                          value={field.value}
+                          onChange={field.onChange}
+                          placeholder="Search customers..."
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
-            {/* Items — dynamic array. Backend rejects duplicate plan_ids
-                so we mirror that in zod. */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <FormLabel>Plans</FormLabel>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => itemsArray.append({ plan_id: '' })}
-                >
-                  <Plus size={14} className="mr-1.5" />
-                  Add item
-                </Button>
-              </div>
+              {/* Items — dynamic array. Backend rejects duplicate plan_ids
+                  so we mirror that in zod. */}
               <div className="space-y-2">
-                {itemsArray.fields.map((field, idx) => (
-                  <div key={field.id} className="flex items-start gap-2">
-                    <FormField
-                      control={form.control}
-                      name={`items.${idx}.plan_id`}
-                      render={({ field }) => (
-                        <FormItem className="flex-1">
-                          <FormControl>
-                            <select
-                              aria-label="Plan"
-                              value={field.value}
-                              onChange={field.onChange}
-                              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            >
-                              <option value="">Select plan...</option>
-                              {plans.map(p => (
-                                <option key={p.id} value={p.id}>{p.name}</option>
-                              ))}
-                            </select>
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    {itemsArray.fields.length <= 1 ? (
-                      <Tooltip>
-                        <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-9 px-2 text-muted-foreground hover:text-destructive"
-                            disabled
-                          >
-                            <Trash2 size={14} />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>A subscription requires at least one item.</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
+                <div className="flex items-center justify-between">
+                  <FormLabel>Plans</FormLabel>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => itemsArray.append({ plan_id: '' })}
+                  >
+                    <Plus size={14} className="mr-1.5" />
+                    Add item
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  {itemsArray.fields.map((field, idx) => (
+                    <div key={field.id} className="flex items-start gap-2">
+                      <FormField
+                        control={form.control}
+                        name={`items.${idx}.plan_id`}
+                        render={({ field }) => (
+                          <FormItem className="flex-1">
+                            <FormControl>
+                              <select
+                                aria-label="Plan"
+                                value={field.value}
+                                onChange={field.onChange}
+                                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              >
+                                <option value="">Select plan...</option>
+                                {plans.map(p => (
+                                  <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                              </select>
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      {itemsArray.fields.length <= 1 ? (
+                        <Tooltip>
+                          <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
                             <Button
                               type="button"
                               size="sm"
                               variant="ghost"
                               className="h-9 px-2 text-muted-foreground hover:text-destructive"
-                              onClick={() => itemsArray.remove(idx)}
-                            />
-                          }
-                        >
-                          <Trash2 size={14} />
-                        </TooltipTrigger>
-                        <TooltipContent>Remove</TooltipContent>
-                      </Tooltip>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {form.formState.errors.items?.root && (
-                <p className="text-xs text-destructive">{form.formState.errors.items.root.message}</p>
-              )}
-              {form.formState.errors.items?.message && (
-                <p className="text-xs text-destructive">{form.formState.errors.items.message}</p>
-              )}
-            </div>
-
-            {/* Billing config */}
-            <Separator />
-            <div className="grid grid-cols-2 gap-4">
-              {cycle.kind === 'fixed' ? (
-                <div className="space-y-2">
-                  <FormLabel>Billing cycle</FormLabel>
-                  <p className="text-sm text-muted-foreground">{cycle.sentence}</p>
+                              disabled
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>A subscription requires at least one item.</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-9 px-2 text-muted-foreground hover:text-destructive"
+                                onClick={() => itemsArray.remove(idx)}
+                              />
+                            }
+                          >
+                            <Trash2 size={14} />
+                          </TooltipTrigger>
+                          <TooltipContent>Remove</TooltipContent>
+                        </Tooltip>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <FormField
-                  control={form.control}
-                  name="billing_time"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Billing cycle</FormLabel>
-                      <FormControl>
-                        <select
-                          value={field.value}
-                          onChange={field.onChange}
-                          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        >
-                          {cycle.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              )}
-            </div>
+                {form.formState.errors.items?.root && (
+                  <p className="text-xs text-destructive">{form.formState.errors.items.root.message}</p>
+                )}
+                {form.formState.errors.items?.message && (
+                  <p className="text-xs text-destructive">{form.formState.errors.items.message}</p>
+                )}
+              </div>
 
+              {/* Billing config */}
+              <Separator />
+              <div className="grid grid-cols-2 gap-4">
+                {cycle.kind === 'fixed' ? (
+                  <div className="space-y-2">
+                    <FormLabel>Billing cycle</FormLabel>
+                    <p className="text-sm text-muted-foreground">{cycle.sentence}</p>
+                  </div>
+                ) : (
+                  <FormField
+                    control={form.control}
+                    name="billing_time"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Billing cycle</FormLabel>
+                        <FormControl>
+                          <select
+                            value={field.value}
+                            onChange={field.onChange}
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          >
+                            {cycle.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                )}
+              </div>
+
+            </fieldset>
+            {held && <p role="status" className="text-sm text-muted-foreground">{HELD_ATTEMPT_LINE}</p>}
             {form.formState.errors.root?.message && (
               <p role="alert" className="text-sm text-destructive">{form.formState.errors.root.message}</p>
             )}
