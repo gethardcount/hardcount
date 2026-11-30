@@ -146,8 +146,10 @@ func TestRecordTaxRetryAttempt_CountsOnlyAPendingDraft(t *testing.T) {
 	}
 	pending := seed("P129-CNT-1", domain.InvoiceDraft, domain.InvoiceTaxPending)
 	okDraft := seed("P129-CNT-2", domain.InvoiceDraft, domain.InvoiceTaxOK)
-	finalized := seed("P129-CNT-3", domain.InvoiceFinalized, domain.InvoiceTaxPending)
-	for _, id := range []string{pending, okDraft, finalized} {
+	// No write makes a finalized invoice with tax pending, so voided stands
+	// for "not a draft".
+	voided := seed("P129-CNT-3", domain.InvoiceVoided, domain.InvoiceTaxPending)
+	for _, id := range []string{pending, okDraft, voided} {
 		if err := r.store.RecordTaxRetryAttempt(r.ctx, r.tenantID, id, &next); err != nil {
 			t.Fatalf("RecordTaxRetryAttempt(%s): %v", id, err)
 		}
@@ -156,7 +158,7 @@ func TestRecordTaxRetryAttempt_CountsOnlyAPendingDraft(t *testing.T) {
 		id        string
 		wantCount int
 		wantNext  bool
-	}{{pending, 1, true}, {okDraft, 0, false}, {finalized, 0, false}} {
+	}{{pending, 1, true}, {okDraft, 0, false}, {voided, 0, false}} {
 		got, err := r.store.Get(r.ctx, r.tenantID, c.id)
 		if err != nil {
 			t.Fatal(err)

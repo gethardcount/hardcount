@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -29,22 +30,35 @@ func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, t
 	return nil
 }
 
-// bornFinalizedTx queues invoice.finalized for an invoice inserted already
-// finalized: a cycle close, a first invoice, a cancel's final invoice. A
-// draft queues nothing here: it is sent when the draft is finalized
+// bornFinalizedTx is the last step of every invoice insert. It refuses a
+// finalized, paid or uncollectible invoice whose tax is not ok (requireTaxOK),
+// and queues invoice.finalized for a finalized one: a cycle close, a first
+// invoice, a cancel's final invoice. A draft queues it when it is finalized
 // (finalizedTx).
 func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
+	switch inv.Status {
+	case domain.InvoiceFinalized, domain.InvoicePaid, domain.InvoiceUncollectible:
+		if err := requireTaxOK(inv); err != nil {
+			return err
+		}
+	}
 	if inv.Status != domain.InvoiceFinalized {
 		return nil
 	}
 	return s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoiceFinalized, inv, nil)
 }
 
-// finalizedTx is the last step of every write that takes a draft out of
-// draft. It gives the invoice its hosted-page token if it has none, then
-// queues invoice.finalized with the row as tx leaves it, and returns that
-// row.
+// finalizedTx is the last step of every write that finalizes a draft. It
+// refuses an invoice whose tax is not ok (requireTaxOK). Otherwise it gives
+// the invoice a hosted-page token if it has none, queues invoice.finalized,
+// and returns the row as tx leaves it.
+//
+// Pass inv as tx read it after updating the row: from then on tx holds the
+// row lock a tax write needs (UpdateTaxAtomic), so inv's tax is final.
 func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (domain.Invoice, error) {
+	if err := requireTaxOK(inv); err != nil {
+		return domain.Invoice{}, err
+	}
 	inv, err := s.mintPublicTokenTx(ctx, tx, inv)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -53,6 +67,30 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 		return domain.Invoice{}, err
 	}
 	return inv, nil
+}
+
+// requireTaxOK refuses inv, with a 409, unless its tax is ok. Every write that
+// finalizes a draft or inserts an invoice past draft calls it. The message
+// says who acts next:
+//
+//   - the automatic retry, for an error it retries with tries left;
+//   - the operator, by retrying the tax, when the tries are used up;
+//   - the operator, by fixing the cause, for any other error.
+func requireTaxOK(inv domain.Invoice) error {
+	if inv.TaxStatus == domain.InvoiceTaxOK {
+		return nil
+	}
+	code := inv.TaxErrorCode
+	if code == "" {
+		code = "unknown"
+	}
+	switch {
+	case domain.TaxErrorCodeRetryable(code) && inv.TaxRetryCount < domain.MaxTaxRetryAttempts:
+		return errs.InvalidState("tax calculation pending — automatic retry in progress, finalize blocked")
+	case domain.TaxErrorCodeRetryable(code):
+		return errs.InvalidState("tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked")
+	}
+	return errs.InvalidState("tax calculation pending — operator action required (" + code + "), finalize blocked")
 }
 
 // mintPublicTokenTx stores a hosted-page token for inv on tx when it has

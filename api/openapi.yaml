@@ -18750,10 +18750,8 @@ paths:
             Code `payment_in_progress`: another payment is under way, on the
             hosted page for example. Code `no_amount_due`: the invoice has
             nothing due and was not marked paid: credit covered it while the
-            request ran, its tax is not worked out, or a payment is
-            processing. Send Collect again; if it answers the same, read the
-            invoice. Code `invalid_state`: credit covered the invoice,
-            but it cannot be marked paid while its tax is not worked out.
+            request ran, or a payment is processing. Send Collect again; if
+            it answers the same, read the invoice.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
             Stripe (within about an hour). Code `amount_below_minimum`: the amount is below Stripe's minimum
@@ -20649,10 +20647,12 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            The invoice cannot be finalized now, and nothing changed. Code
+            The invoice cannot be finalized now, and its status did not
+            change. Code
             `invalid_state`: it is not a draft, or its tax is still pending
-            (the message says whether Hardcount retries it or you must act),
-            or it is a top-up, which its payment issues: "A top-up is issued
+            (the failed calculation is saved on the draft, and the message
+            says whether Hardcount retries it or you must act), or it is a
+            top-up, which its payment issues: "A top-up is issued
             when it is paid: collect it, send it, or record a payment."
             Code `tax_calculation_expired`: its Stripe Tax calculation
             expires within 1 hour or has expired, and its tax was never

@@ -725,6 +725,12 @@ func (s *Stripe) sendCharge(ctx context.Context, tenantID string, inv domain.Inv
 // hardcount_purpose metadata, which Stripe sees and the idempotency key carries;
 // trigger is the attempt row's trigger_source, which only Hardcount sees.
 func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID, purpose string, trigger domain.ChargeAttemptTrigger) (domain.Invoice, error) {
+	// notSent frees the hold and returns err, for a refusal before anything
+	// is sent to Stripe.
+	notSent := func(why string, err error) (domain.Invoice, error) {
+		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, why)
+		return domain.Invoice{}, err
+	}
 	// Finalized, or an unpaid top-up (ADR-113: nothing initiates money against
 	// a written-off invoice). This belt gate is not redundant with the claims: every claim
 	// reads BEFORE the handler re-reads the invoice, so a MarkUncollectible
@@ -736,17 +742,17 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// hold, so a write-off that lands after the hold lapsed (a charger stalled
 	// past five minutes) still reaches here; keep the gate.
 	if !inv.OpenForPayment() {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
+		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
 	}
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
 		purpose, description = piPurposeTopup, "Prepaid credit"
 	}
 	if inv.AmountDueCents <= 0 {
-		return domain.Invoice{}, fmt.Errorf("invoice has no amount due")
+		return notSent("no amount due", fmt.Errorf("invoice has no amount due"))
 	}
 	if stripeCustomerID == "" {
-		return domain.Invoice{}, fmt.Errorf("stripe customer ID is required")
+		return notSent("no Stripe customer", fmt.Errorf("stripe customer ID is required"))
 	}
 	// The exact card to charge is resolved upstream from Hardcount's
 	// payment_methods table and passed in explicitly — the charge never
@@ -754,11 +760,11 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// (the charge gates require a default PM before reaching here); fail
 	// loud rather than letting Stripe pick a card.
 	if stripePaymentMethodID == "" {
-		return domain.Invoice{}, fmt.Errorf("stripe payment method ID is required")
+		return notSent("no payment method", fmt.Errorf("stripe payment method ID is required"))
 	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
-		return domain.Invoice{}, err
+		return notSent("no mode", err)
 	}
 
 	// Seed tenantID on ctx so the per-tenant Stripe client resolver
@@ -1219,9 +1225,8 @@ func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, te
 }
 
 // releaseUnsentHold frees the hold of a charge that provably sent nothing to
-// Stripe (the re-check refused, the breaker was open, the credentials could
-// not be read, the key was refused), so the invoice does not wait for the stale-hold sweep. The
-// store runs the release even after the caller's context has ended. A failed
+// Stripe, so the invoice does not wait for the stale-hold sweep. The store
+// runs the release even after the caller's context has ended. A failed
 // release leaves a stale hold, which the stale-hold sweep clears.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
