@@ -1,6 +1,6 @@
 # ADR-088: Customer credit balance applies to every invoice when it is collected, card charged the remainder
 
-**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19)
+**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19; amended 2026-11-30: no threshold invoice is made, see the [amendment](#amendment-2026-11-30-no-threshold-invoice))
 **Context:** ADR-087 recorded credit-apply presence as a per-site product
 decision (census D2, trap R1) rather than a refactor side-effect. This ADR is
 that decision, grounded in a 103-agent adversarially-verified survey of
@@ -8,6 +8,8 @@ primary vendor docs (Stripe, Chargebee, Lago, Orb, Metronome — all claims
 3-0 verified, 2026-07-11).
 
 ## Summary
+
+**Amended 2026-11-30:** billing thresholds are removed (migration 00259), so no threshold fire makes an invoice. Credit applies to every invoice that is still made, as below. The rest is kept as the record of what was decided.
 
 A customer's credit balance applies automatically to every invoice: cycle close, threshold fires, a subscription's first invoice, the final invoice on cancel, and one-off manual invoices. The card is charged only what is left, and an invoice the balance fully covers is marked paid with no charge. There is no per-invoice or per-type opt-out, which matches Stripe, and no vendor surveyed skips a subscription's first or final invoice.
 
@@ -142,3 +144,12 @@ still miss credit applied on a later attempt. The payload field has none of
 these costs. With it, and with the docs saying what `amount_due_cents` means
 there, a receiver knows the figure is before credit and reads the invoice for
 what is still owed.
+
+## Amendment 2026-11-30: no threshold invoice
+
+Billing thresholds are removed (migration 00259). The threshold fire, one
+of the invoice sites named in the Summary and the Decision, and its
+in-place credit block are gone. Credit still applies, when the invoice is
+collected, to the invoices that remain: the period close, a subscription's
+first invoice, the final invoice of a cancel and one-off invoices. A
+`threshold` invoice still in your records is collected like any other.

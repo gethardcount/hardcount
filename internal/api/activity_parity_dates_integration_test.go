@@ -126,9 +126,8 @@ func (r *datesRig) finalizeRowMeta(invoiceID string) map[string]any {
 // invoice Hardcount created already finalized says so (born_finalized: true), so
 // the "Invoice finalized" line can say why the invoice exists. Writers: the
 // day-1 invoice, the cycle close and the final invoice of an immediate
-// cancel. The spend threshold's
-// row is checked in internal/billing; a draft finalized by the operator or by
-// the tax retry never carries the flag (internal/invoice).
+// cancel. A draft finalized by the operator or by the tax retry never carries
+// the flag (internal/invoice).
 func TestActivityDates_BornFinalized(t *testing.T) {
 	frozen := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	wall := clock.NewFake(frozen)

@@ -11,8 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Every decimal a request sends (a usage quantity, a rate, a provider cost, a
-// usage threshold) is read with ParseDecimal or ParseDecimalString and checked
+// Every decimal a request sends (a usage quantity, a rate, a provider cost)
+// is read with ParseDecimal or ParseDecimalString and checked
 // with CheckDecimal. So each field's limits are stated once, and they hold at
 // every entry point.
 
@@ -25,8 +25,7 @@ type DecimalLimits struct {
 }
 
 var (
-	// QuantityLimits fit the NUMERIC(38,12) quantity columns: usage
-	// quantities and item usage thresholds.
+	// QuantityLimits fit the NUMERIC(38,12) usage quantity columns.
 	QuantityLimits = DecimalLimits{IntDigits: 26, Scale: 12}
 	// rateLimits bound a price amount in cents: a per-unit rate, a tier
 	// rate or a package amount. A rate under 10^18 cents prices one unit

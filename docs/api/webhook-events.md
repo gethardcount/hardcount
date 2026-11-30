@@ -1162,10 +1162,6 @@ A subscription was created.
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1219,10 +1215,6 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
   "data": {
     "canceled_by": "schedule",
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1274,10 +1266,6 @@ the end of a period that has already ended sends it too, just before
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1329,10 +1317,6 @@ could not bill also sends it, and is refused with `unbilled_period`.
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1384,10 +1368,6 @@ A plan change for the next billing period was scheduled. The item's
   "data": {
     "item_id": "hc_si_golden",
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1441,10 +1421,6 @@ before the cancel reached it, the call answers 409 and sends nothing:
   "data": {
     "item_id": "hc_si_golden",
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1500,10 +1476,6 @@ means Hardcount builds its invoice and starts the next period.
     "item_id": "hc_si_golden",
     "old_plan_id": "hc_pln_basic",
     "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
       "billing_time": "calendar",
       "cancel_at_period_end": false,
       "code": "acme-pro",
@@ -1533,73 +1505,6 @@ means Hardcount builds its invoice and starts the next period.
     }
   },
   "event_type": "subscription.pending_change.applied",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `subscription.threshold_crossed`
-
-Usage crossed a spend threshold, so an invoice was made early. A spend
-threshold (the subscription's `billing_thresholds`) is a money amount for
-the period's usage so far, or a usage count on one item. "So far" ends one
-`INVOICE_GRACE_PERIOD` before the invoice was made.
-
-- `invoice_id`: the invoice made early.
-- `running_subtotal`: the spend compared with the threshold, in cents.
-- `crossed_amount`: whether the money-amount threshold was crossed.
-- `crossed_item_id`: the item whose usage-count threshold was crossed,
-  empty if none.
-
-**Also in `data`:** `invoice_id`, `running_subtotal`, `crossed_amount`,
-`crossed_item_id`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "crossed_amount": true,
-    "crossed_item_id": "",
-    "invoice_id": "hc_inv_golden",
-    "running_subtotal": 50100,
-    "subscription": {
-      "billing_thresholds": {
-        "amount_gte": 50000,
-        "item_thresholds": []
-      },
-      "billing_time": "calendar",
-      "cancel_at_period_end": false,
-      "code": "acme-pro",
-      "created_at": "2026-09-01T12:00:00Z",
-      "current_billing_period_end": "2026-11-01T12:00:00Z",
-      "current_billing_period_start": "2026-10-01T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "display_name": "Acme Pro",
-      "id": "hc_sub_golden",
-      "items": [
-        {
-          "created_at": "2026-09-01T12:00:00Z",
-          "id": "hc_si_golden",
-          "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-          "pending_plan_id": "hc_pln_team",
-          "plan_id": "hc_pln_pro",
-          "subscription_id": "hc_sub_golden",
-          "tenant_id": "hc_ten_golden",
-          "updated_at": "2026-10-01T12:00:00Z"
-        }
-      ],
-      "next_billing_at": "2026-11-01T12:00:00Z",
-      "started_at": "2026-09-01T12:00:00Z",
-      "status": "active",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    }
-  },
-  "event_type": "subscription.threshold_crossed",
   "id": "hc_whevt_golden"
 }
 ```

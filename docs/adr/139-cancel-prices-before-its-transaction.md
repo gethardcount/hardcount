@@ -1,9 +1,11 @@
 # ADR-139: A cancel prices before its transaction, then proves the plan on it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned)
+**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark))
 
 ## Summary
+
+**Amended 2026-11-30:** billing thresholds are removed (migration 00259). The cancel neither reads nor re-reads a threshold watermark, and a second move is returned as `ErrPeriodMoved`, the new name of `ErrWatermarkMoved`. The rest is kept as the record of what was decided.
 
 An immediate cancel, a scheduled mid-period cancel and dunning's cancel now price their final invoice and plan their relief with no transaction open: the usage reads, the tax call (a network call for a Stripe Tax tenant) and the reads of the funding invoices all run first. Then one transaction writes the plan. Its first statement is a compare-and-set on the period the plan was priced from. Next it compares the items and the billing-interval rows with the ones planned, and reads the threshold watermark again. If anything moved, nothing is written and the cancel plans again once; a second move is returned as `ErrWatermarkMoved`, which the cancel API answers `409` `concurrent_change`. Before, the pricing ran inside the transaction, so a slow tax call held the subscription row and a pool connection for its whole length. The cross-interval plan swap still prices inside its transaction (P1-23 PR-2).
 
@@ -96,3 +98,16 @@ and plan (`sameItems`), and the billing-interval rows on item, plan and start
 (`sameIntervals`). Both checks stay, as neither implies the other: a removed
 item only ends its interval, which `sameIntervals` leaves out, and an item
 added then removed leaves the live items as they were.
+
+## Amendment 2026-11-30: no threshold watermark
+
+Billing thresholds are removed (migration 00259), so no invoice bills part
+of an open period. The cancel's plan no longer reads the threshold
+watermark, and its transaction no longer reads it again `FOR KEY SHARE`:
+the table row "Threshold watermark" and the watermark steps in the
+amendments of 2026-11-29 are gone. The transaction takes the subscription
+row (the compare-and-set), then the tenant's invoice number row. The
+compare-and-set and the comparisons of the items and the billing-interval
+rows stay. `ErrWatermarkMoved` is renamed `ErrPeriodMoved`, and the cancel
+API still answers it with `409` `concurrent_change`. The risk of the
+teardown deadlock at the watermark re-read goes with the re-read.

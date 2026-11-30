@@ -121,19 +121,6 @@ func blipHandler(t *testing.T) (*Handler, *blipOnceStore, string, string) {
 
 func proCtx() context.Context { return clock.WithEffectiveNow(context.Background(), proNow) }
 
-// The thresholds currency guard: a sub read error used to skip it.
-func TestSetBillingThresholds_SubReadErrorFails(t *testing.T) {
-	h, store, subID, _ := blipHandler(t)
-	store.failGet = true
-	body, _ := json.Marshal(BillingThresholdsInput{AmountGTE: 5000})
-	req := withTenantRoute(httptest.NewRequestWithContext(proCtx(), http.MethodPut, "/subscriptions/"+subID+"/billing-thresholds", bytes.NewReader(body)), "t1", map[string]string{"id": subID})
-	rr := httptest.NewRecorder()
-	h.setBillingThresholds(rr, req)
-	if rr.Code < 500 {
-		t.Fatalf("status = %d, want 5xx on a read error. body=%s", rr.Code, rr.Body.String())
-	}
-}
-
 // Plan change: a subscription read error fails the change with nothing
 // scheduled.
 func TestUpdateItem_SubReadErrorFailsWithNothingChanged(t *testing.T) {

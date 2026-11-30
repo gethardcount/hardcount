@@ -32,9 +32,8 @@ const (
 // SubscriptionCycle is the invoice the cycle scan emits at the end of a
 // natural period. SubscriptionCreate is the prorated first invoice when a
 // subscription starts mid-cycle. Manual is a standalone invoice an operator
-// creates. Threshold is the early invoice that the threshold scan tick
-// finalizes (see BillingThresholds). Topup is a draft that sells prepaid
-// credit: its one line is a commit line, and it is issued when it is paid.
+// creates. Topup is a draft that sells prepaid credit: its one line is a
+// commit line, and it is issued when it is paid.
 type InvoiceBillingReason string
 
 const (
@@ -52,8 +51,11 @@ const (
 	// them out of the period's one-invoice slot.
 	BillingReasonSubscriptionUpdate InvoiceBillingReason = "subscription_update"
 	BillingReasonManual             InvoiceBillingReason = "manual"
-	BillingReasonThreshold          InvoiceBillingReason = "threshold"
-	BillingReasonTopup              InvoiceBillingReason = "topup"
+	// BillingReasonThreshold is the invoice an earlier release issued in the
+	// middle of a period when a subscription's spend threshold was crossed.
+	// Nothing writes it now; the invoices that carry it keep it.
+	BillingReasonThreshold InvoiceBillingReason = "threshold"
+	BillingReasonTopup     InvoiceBillingReason = "topup"
 )
 
 // InvoicePaymentStatus is the state of collecting an invoice's payment.
@@ -239,8 +241,8 @@ const (
 // InvoiceFinalizationStatus returns the Status an invoice the engine makes
 // is stamped with at creation: a draft while its tax is pending, finalized
 // otherwise. Every engine invoice writer (the period close, the first-day
-// invoice, the cancel's final invoice and the threshold fire) reads it, so
-// the rule cannot drift between them.
+// invoice and the cancel's final invoice) reads it, so the rule cannot drift
+// between them.
 //
 // A finalized invoice implies its amounts are correct. With tax deferred,
 // TotalAmountCents is the subtotal plus zero tax, which is wrong at
@@ -464,10 +466,7 @@ type Invoice struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 
 	// BillingReason classifies the trigger that produced this invoice. It is
-	// stamped at creation and never changed. Invoices from a threshold
-	// (BillingReasonThreshold) are in the partial unique index on (tenant,
-	// subscription, billing_period_start), so a repeated threshold scan tick
-	// is idempotent under retry.
+	// stamped at creation and never changed.
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
 }
 

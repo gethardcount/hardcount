@@ -391,7 +391,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
 	dunningH.SetEventLiner(invoiceH)
 	subH.SetAuditLogger(auditLogger)
-	subH.SetInvoiceLabeler(&subscriptionInvoiceLabelAdapter{store: invoiceStore})
 	creditNoteH.SetAuditLogger(auditLogger)
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
@@ -424,7 +423,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// Usage reads through the server's clock: the request's instant when ctx
 	// carries one, else a read of that clock.
 	usageSvc.SetClock(clk)
-	usageSvc.SetOpenPeriodReader(usageOpenPeriods{subs: subStore, pricing: pricingStore, thresholds: invoiceStore})
+	usageSvc.SetOpenPeriodReader(usageOpenPeriods{subs: subStore, pricing: pricingStore})
 	subH.SetTenantLocator(engine)
 	subSvc.SetBiller(engine)
 	subSvc.SetDueBiller(engine)

@@ -406,8 +406,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/subscriptions"}:                                       needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
 	{"POST", "/v1/subscriptions"}:                                      needs(subscriptionWrite).withAudit(explicit("subscription.Handler.create (Log)")),
 	{"GET", "/v1/subscriptions/{id}"}:                                  needs(subscriptionRead),
-	{"PUT", "/v1/subscriptions/{id}/billing-thresholds"}:               needs(subscriptionWrite).withAudit(explicit("subscription.Handler.setBillingThresholds (Log)")),
-	{"DELETE", "/v1/subscriptions/{id}/billing-thresholds"}:            needs(subscriptionWrite).withAudit(explicit("subscription.Handler.clearBillingThresholds (Log)")),
 	{"POST", "/v1/subscriptions/{id}/cancel"}:                          needs(subscriptionWrite).withAudit(explicit("subscription.Service.Cancel (LogInTx)")),
 	{"PATCH", "/v1/subscriptions/{id}/items/{itemID}"}:                 needs(subscriptionWrite).withAudit(explicit("subscription.Handler.updateItem (Log)")),
 	{"DELETE", "/v1/subscriptions/{id}/items/{itemID}/pending-change"}: needs(subscriptionWrite).withAudit(explicit("subscription.Handler.cancelPendingItemChange (Log)")),

@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route))
 
 ## Summary
 
@@ -177,3 +177,11 @@ changes no invoice that exists
 so it makes neither that read nor that void, and the code is gone. A cancel
 that loses a deadlock or an ended lock wait still answers `409`
 `concurrent_change`.
+
+## Amendment 2026-11-30: no threshold invoice read and no billing-thresholds route
+
+Billing thresholds are removed (migration 00259). In D2, a cancel or a
+period close no longer reads a threshold invoice after it holds the
+subscription. `PUT /v1/subscriptions/{id}/billing-thresholds`, listed in
+decision 5 among the routes left out, is removed and answers `404`. This
+changes none of the routes that answer `409` `concurrent_change`.

@@ -1,7 +1,6 @@
 package billing_test
 
 import (
-	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -12,9 +11,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -177,39 +173,5 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 				t.Fatalf("preview totals %+v, invoice subtotal %d, want %d", pv.Totals, inv.SubtotalCents, sc.wantTotal)
 			}
 		})
-	}
-}
-
-// A threshold fire bills the current period so far, on the plan the item
-// holds now: a change scheduled for the period end is not due yet. Guards
-// the other side of A5 — the scheduled plan applies only in the estimate of
-// the close (previewCycle), never in the flat window the fire persists.
-func TestThresholdScan_IgnoresPlanChangeScheduledForPeriodEnd(t *testing.T) {
-	f := newThresholdFixture(t, "Threshold Pending Plan")
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	next, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_thresh_next", Name: "Next Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseAmountCents: 5000, BaseBillTiming: domain.BillInArrears,
-	})
-	if err != nil {
-		t.Fatalf("create next plan: %v", err)
-	}
-	if _, err := subscriptiontest.SchedulePlanChange(ctx, f.subStore, f.tenantID, f.itemID, next.ID, f.cycleEnd); err != nil {
-		t.Fatalf("schedule change: %v", err)
-	}
-	f.ingestUsage(t, ctx, 100, 10) // 1000c on the current plan's meter
-	if _, err := f.subSvc.SetBillingThresholds(ctx, f.tenantID, f.subID, subscription.BillingThresholdsInput{AmountGTE: 500}); err != nil {
-		t.Fatalf("set threshold: %v", err)
-	}
-	if fired, errs := f.engine.ScanThresholds(ctx, 50); len(errs) > 0 || fired != 1 {
-		t.Fatalf("scan: fired %d, errs %v; want one fire", fired, errs)
-	}
-	invs := f.listInvoices(t, ctx)
-	if len(invs) != 1 {
-		t.Fatalf("%d invoices, want one threshold invoice", len(invs))
-	}
-	if invs[0].SubtotalCents != 1000 {
-		t.Fatalf("threshold invoice subtotal %d, want 1000 (the current plan's usage, no base of the scheduled plan)", invs[0].SubtotalCents)
 	}
 }

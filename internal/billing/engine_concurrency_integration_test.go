@@ -133,7 +133,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 // RunCycleForTenant and the wall-clock scheduler's RunCycle racing the SAME due
 // sub+period must still produce exactly one invoice. Since ADR-115 the guard is
 // the period CAS at the head of the closer tx, not the invoice index: the loser
-// observes subscription.ErrWatermarkMoved and writes nothing — it never reaches
+// observes subscription.ErrPeriodMoved and writes nothing — it never reaches
 // the index. The scheduler legs carry a live billing lease (their fetch is
 // fenced, ADR-114); the manual legs are unfenced on purpose.
 //
@@ -263,7 +263,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 			t.Fatalf("manual run after losing the CAS: gen=%d failures=%v, want 0 and none", g, failures)
 		}
 		if moved := subs.moved.Load() - movedBefore; moved != 1 {
-			t.Fatalf("loser observed ErrWatermarkMoved %d time(s), want exactly 1", moved)
+			t.Fatalf("loser observed ErrPeriodMoved %d time(s), want exactly 1", moved)
 		}
 		if n := invs.alreadyExists.Load() - existsBefore; n != 0 {
 			t.Fatalf("loser reached the invoice index %d time(s), want 0", n)

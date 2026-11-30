@@ -337,38 +337,11 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 	}
 }
 
-// After a spend-threshold invoice (reset_billing_cycle=false) the close
-// prices usage from that invoice's end, so the -40 is the net of
-// [Apr 10, May 1), not of the whole period. The row names that window for
-// each meter: it is the range of events that netted below zero.
-func TestCycleClose_AfterThresholdFire_NetNegativeRowNamesItsWindow(t *testing.T) {
-	_, usage, _, invoices, engine := residualHarness(&domain.BillingThresholds{AmountGTE: 100000})
-	seedThresholdInvoice(invoices, domain.InvoiceFinalized)
-	aud := &fakeEngineAudit{}
-	engine.SetAuditLogger(aud)
-	fireEnd := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	usage.perInterval[mockIntervalKey("mtr_api", fireEnd, periodEnd)] = -40
-
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("RunCycle errors: %v", errs)
-	}
-	rows := netNegativeRows(t, aud)
-	if len(rows) != 1 {
-		t.Fatalf("%s rows = %d, want 1", netNegativeAction, len(rows))
-	}
-	if got := noteMeters(t, rows[0]); got["mtr_api"] != "-40" {
-		t.Errorf("meters = %v, want mtr_api: -40", got)
-	}
-	wantNoteWindow(t, rows[0], "mtr_api", fireEnd, periodEnd)
-}
-
-// The cancel after a threshold invoice prices [fire end, cancel). The row
-// names that window.
-func TestBillFinalOnImmediateCancel_AfterThresholdFire_NetNegativeRow(t *testing.T) {
+// The cancel prices [period start, cancel), not the whole period. The row
+// names that window: it is the range of events that netted below zero.
+func TestBillFinalOnImmediateCancel_NetNegativeRowNamesItsWindow(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	fireEnd := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	cancelAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "neg",
@@ -395,16 +368,11 @@ func TestBillFinalOnImmediateCancel_AfterThresholdFire_NetNegativeRow(t *testing
 	usage := &mockUsage{
 		totals: map[string]int64{"mtr_storage": 150},
 		perInterval: map[string]int64{
-			mockIntervalKey("mtr_storage", fireEnd, cancelAt): 30,
-			mockIntervalKey("mtr_api", fireEnd, cancelAt):     -40,
+			mockIntervalKey("mtr_storage", periodStart, cancelAt): 30,
+			mockIntervalKey("mtr_api", periodStart, cancelAt):     -40,
 		},
 	}
-	invoices := &mockInvoices{invoices: []domain.Invoice{{
-		ID: "inv_thr", TenantID: "t1", CustomerID: "cus_1", SubscriptionID: "sub_1",
-		InvoiceNumber: "HC-THR-1", BillingReason: domain.BillingReasonThreshold,
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentSucceeded,
-		BillingPeriodStart: periodStart, BillingPeriodEnd: fireEnd,
-	}}}
+	invoices := &mockInvoices{}
 	engine := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{sub.ID: sub}}, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 	aud := &fakeEngineAudit{}
 	engine.SetAuditLogger(aud)
@@ -419,7 +387,7 @@ func TestBillFinalOnImmediateCancel_AfterThresholdFire_NetNegativeRow(t *testing
 	if got := noteMeters(t, rows[0]); got["mtr_api"] != "-40" {
 		t.Errorf("meters = %v, want mtr_api: -40", got)
 	}
-	wantNoteWindow(t, rows[0], "mtr_api", fireEnd, cancelAt)
+	wantNoteWindow(t, rows[0], "mtr_api", periodStart, cancelAt)
 }
 
 // A meter below zero in two windows (a mid-period plan change) is one entry:

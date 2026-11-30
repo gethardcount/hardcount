@@ -40,27 +40,21 @@ func TestUsageFloors_Start(t *testing.T) {
 	}
 }
 
-// meterUsageIntervals applies the floors to the clamped AND the full map: the
-// full map carries deferred max/last buckets (ADR-066 §4), and another
-// subscription's usage is nobody's in those either. The watermark clamps only
-// the clamped map.
-func TestMeterUsageIntervals_FloorsBothMaps_WatermarkOnlyClamped(t *testing.T) {
+// meterUsageIntervals opens each window at its meter's floor: another
+// subscription's usage is nobody's here.
+func TestMeterUsageIntervals_WindowOpensAtTheFloor(t *testing.T) {
 	d := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	pe := d.AddDate(0, 1, 0)
 	coverageEnd := d.Add(18 * time.Hour)
 	floors := usageFloors{coverageEnds: map[string][]time.Time{"m": {coverageEnd}}}
-	wm := d.Add(21 * time.Hour)
 	sub := domain.Subscription{Items: []domain.SubscriptionItem{{ID: "it", PlanID: "p"}}}
 	plans := map[string][]string{"p": {"m"}}
 	m := planMeter{planID: "p", meterID: "m"}
 	segs := map[string][]baseSegment{"it": {{start: d, end: pe, planID: "p"}}}
 
-	clamped, full := meterUsageIntervals(planStretches(sub, segs, d, pe), plans, &wm, floors)
-	if got := clamped[m]; len(got) != 1 || !got[0].start.Equal(wm) || !got[0].end.Equal(pe) {
-		t.Errorf("clamped = %v, want [[watermark, period end)]", got)
-	}
-	if got := full[m]; len(got) != 1 || !got[0].start.Equal(coverageEnd) || !got[0].end.Equal(pe) {
-		t.Errorf("full = %v, want [[coverage end, period end)]: the deferred max bucket must not reach another subscription's usage", got)
+	windows := meterUsageIntervals(planStretches(sub, segs, d, pe), plans, floors)
+	if got := windows[m]; len(got) != 1 || !got[0].start.Equal(coverageEnd) || !got[0].end.Equal(pe) {
+		t.Errorf("windows = %v, want [[coverage end, period end)]: the window must not reach another subscription's usage", got)
 	}
 }
 

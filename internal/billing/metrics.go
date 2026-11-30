@@ -16,7 +16,7 @@ var (
 	invoicesGenerated = promauto.NewCounter(
 		prometheus.CounterOpts{
 			Name: "hardcount_invoices_generated_total",
-			Help: "Invoices built by the scheduled billing run's period closes, both modes, including a close that ends a subscription canceled at its period end. Not counted: spend-threshold invoices, cancels that take effect at once, POST /v1/billing/run and invoices created through the API.",
+			Help: "Invoices built by the scheduled billing run's period closes, both modes, including a close that ends a subscription canceled at its period end. Not counted: cancels that take effect at once, POST /v1/billing/run and invoices created through the API.",
 		},
 	)
 
@@ -80,7 +80,7 @@ var (
 	usageUnpricedQuantity = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_usage_unpriced_quantity_total",
-			Help: "Usage quantity that matched no price of its subscription's plan, and so was left off an invoice (period close, cancel final invoice or spend-threshold invoice), by mode. The WARN \"usage matched no price of its plan\" names the meter's id and event name. Bill it with a one-off invoice; add a price to the plan so later invoices include it.",
+			Help: "Usage quantity that matched no price of its subscription's plan, and so was left off an invoice (period close or cancel final invoice), by mode. The WARN \"usage matched no price of its plan\" names the meter's id and event name. Bill it with a one-off invoice; add a price to the plan so later invoices include it.",
 		},
 		[]string{"mode"},
 	)

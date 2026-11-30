@@ -12,7 +12,6 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { BillingFailure } from './billingFailure';
-import type { SubscriptionBillingThresholds } from './subscriptionBillingThresholds';
 import type { SubscriptionBillingTime } from './subscriptionBillingTime';
 import type { SubscriptionItem } from './subscriptionItem';
 import type { SubscriptionStatus } from './subscriptionStatus';
@@ -91,7 +90,6 @@ export interface Subscription {
      * when no cancel is scheduled.
      */
   cancel_effective_at?: string;
-  billing_thresholds?: SubscriptionBillingThresholds;
   /**
      * Start of the current billing period, the beginning of a day in
      * your account's billing time zone. On a canceled subscription it

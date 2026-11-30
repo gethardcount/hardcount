@@ -6,10 +6,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
-import { api, formatCents, formatCentsBare, formatDate, formatDateTime, type Subscription, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
+import { api, formatCents, formatDate, formatDateTime, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
 import { formatCivilDate, formatCivilPeriod } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
-import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 import { Combobox, type ComboboxOption } from '@/components/Combobox'
 import { Callout } from '@/components/Callout'
 import { NoticeRow } from '@/components/NoticeRow'
@@ -32,7 +31,6 @@ import { LoadError } from '@/components/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog'
@@ -52,15 +50,6 @@ import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 
-// trimDecimal strips trailing zeros from a fractional decimal string while
-// leaving integers untouched ("1000.000000000000" → "1000", "3.140" → "3.14",
-// "1000" → "1000"). Backend usage_gte arrives as a NUMERIC(38,12) string per
-// ADR-005; surface it without the bookkeeping zeros.
-function trimDecimal(s: string): string {
-  if (!s.includes('.')) return s
-  return s.replace(/0+$/, '').replace(/\.$/, '')
-}
-
 type ItemDialogState = { kind: 'change-plan'; item: SubscriptionItem } | null
 
 export default function SubscriptionDetailPage() {
@@ -75,7 +64,6 @@ export default function SubscriptionDetailPage() {
   // doesn't escalate. Operator picks "immediately" deliberately.
   const [cancelMode, setCancelMode] = useState<'period_end' | 'immediately'>('period_end')
   const [itemDialog, setItemDialog] = useState<ItemDialogState>(null)
-  const [showThresholdsDialog, setShowThresholdsDialog] = useState(false)
   const [setupLinkOpen, setSetupLinkOpen] = useState(false)
 
   const { data: sub, isLoading, error: loadError, refetch } = useQuery({
@@ -583,49 +571,6 @@ export default function SubscriptionDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Spend Thresholds */}
-      <Card className="mt-6">
-        <CardHeader className="flex flex-row items-start justify-between space-y-0">
-          <div className="space-y-1">
-            <CardTitle className="text-sm">Spend thresholds</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Invoices usage early when this period's usage total, or an item's usage, reaches a set level. Checked by the hourly billing run. Usage is not stopped.
-            </p>
-          </div>
-          {sub.status !== 'canceled' && (
-            <Button size="sm" variant="outline" onClick={() => setShowThresholdsDialog(true)}>
-              {sub.billing_thresholds ? 'Edit' : 'Set thresholds'}
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className={sub.billing_thresholds ? 'p-0' : undefined}>
-          {sub.billing_thresholds ? (
-            <div className="divide-y divide-border">
-              {sub.billing_thresholds.amount_gte != null && (
-                <div className="flex items-center justify-between px-6 py-3">
-                  <span className="text-sm text-muted-foreground w-40 shrink-0">Usage total</span>
-                  <span className="text-sm text-foreground">
-                    {firstItemPlan ? formatCents(sub.billing_thresholds.amount_gte, firstItemPlan.currency) : formatCentsBare(sub.billing_thresholds.amount_gte)}
-                  </span>
-                </div>
-              )}
-              {sub.billing_thresholds.item_thresholds.map(t => {
-                const ti = items.find(i => i.id === t.subscription_item_id)
-                const tp = ti ? planById(ti.plan_id) : undefined
-                return (
-                  <div key={t.subscription_item_id} className="flex items-center justify-between px-6 py-3">
-                    <span className="text-sm text-muted-foreground w-40 shrink-0">{tp?.name || t.subscription_item_id}</span>
-                    <span className="text-sm text-foreground">&ge; {trimDecimal(t.usage_gte)} units</span>
-                  </div>
-                )
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">No spend thresholds. Invoices are issued only on the regular billing schedule.</p>
-          )}
-        </CardContent>
-      </Card>
-
       {/* Properties */}
       <Card className="mt-6">
         <CardHeader>
@@ -1009,17 +954,6 @@ export default function SubscriptionDetailPage() {
           customerEmail={customer?.email}
         />
       )}
-
-      {/* Edit Billing Thresholds */}
-      {showThresholdsDialog && (
-        <EditBillingThresholdsDialog
-          subscription={sub}
-          items={items}
-          planById={planById}
-          onClose={() => setShowThresholdsDialog(false)}
-          onSaved={(title) => { setShowThresholdsDialog(false); invalidateAll(); toast.success(title) }}
-        />
-      )}
     </>
   )
 }
@@ -1131,177 +1065,6 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, pe
                 <><Loader2 size={14} className="animate-spin mr-2" />Scheduling...</>
               ) : 'Schedule change'}
             </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// EditBillingThresholdsDialog sets or clears the billing thresholds. The
-// PUT body is replace-all: any per-item row not in the submitted list is
-// deleted by the store, so we always send the full set the operator sees.
-// amount_gte is captured in major units in the input and converted to integer
-// cents on submit; usage_gte is a decimal-string per ADR-005.
-function EditBillingThresholdsDialog({ subscription, items, planById, onClose, onSaved }: {
-  subscription: Subscription
-  items: SubscriptionItem[]
-  planById: (planID: string) => Plan | undefined
-  onClose: () => void
-  onSaved: (title: string) => void
-}) {
-  const existing = subscription.billing_thresholds
-  const subCurrency = items[0] ? planById(items[0].plan_id)?.currency : undefined
-
-  const [amountStr, setAmountStr] = useState(
-    existing?.amount_gte != null ? (existing.amount_gte / 100).toFixed(2) : ''
-  )
-  const [perItem, setPerItem] = useState<Record<string, string>>(() => {
-    const out: Record<string, string> = {}
-    for (const t of existing?.item_thresholds ?? []) {
-      out[t.subscription_item_id] = trimDecimal(t.usage_gte)
-    }
-    return out
-  })
-  const [submitting, setSubmitting] = useState(false)
-  const [amountError, setAmountError] = useState('')
-  const [itemErrors, setItemErrors] = useState<Record<string, string>>({})
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const body: { amount_gte?: number; item_thresholds?: { subscription_item_id: string; usage_gte: string }[] } = {}
-
-    // Each box is read exactly or refused under it: Math.round(Number(x) *
-    // 100) turned "10.005" into $10.01.
-    let amtErr = ''
-    if (amountStr.trim() !== '') {
-      const cents = dollarsToWholeCents(amountStr)
-      if (cents === null) amtErr = amountInputError(amountStr, '1000.00', true)
-      else if (cents === 0) amtErr = 'The usage total must be more than zero.'
-      else body.amount_gte = cents
-    }
-
-    const itemThresholds: { subscription_item_id: string; usage_gte: string }[] = []
-    const itemErrs: Record<string, string> = {}
-    for (const item of items) {
-      const raw = (perItem[item.id] ?? '').trim()
-      if (raw === '') continue
-      if (!/^\d+(\.\d+)?$/.test(raw) || Number(raw) <= 0) {
-        itemErrs[item.id] = 'Enter a number more than 0, for example 1000 or 0.5.'
-        continue
-      }
-      itemThresholds.push({ subscription_item_id: item.id, usage_gte: raw })
-    }
-    setAmountError(amtErr)
-    setItemErrors(itemErrs)
-    if (amtErr || Object.keys(itemErrs).length > 0) return
-    if (itemThresholds.length > 0) {
-      body.item_thresholds = itemThresholds
-    }
-
-    if (body.amount_gte == null && (body.item_thresholds == null || body.item_thresholds.length === 0)) {
-      toast.error('Set a usage total or at least one item threshold')
-      return
-    }
-
-    setSubmitting(true)
-    try {
-      await api.setSubscriptionBillingThresholds(subscription.id, body)
-      onSaved('Spend thresholds saved')
-    } catch (err) {
-      showApiError(err, 'Failed to save thresholds')
-      setSubmitting(false)
-    }
-  }
-
-  const handleClear = async () => {
-    setSubmitting(true)
-    try {
-      await api.clearSubscriptionBillingThresholds(subscription.id)
-      onSaved('Spend thresholds cleared')
-    } catch (err) {
-      showApiError(err, 'Failed to clear thresholds')
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open && !submitting) onClose() }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{existing ? 'Edit spend thresholds' : 'Set spend thresholds'}</DialogTitle>
-          <DialogDescription>
-            When this period's usage total, or an item's usage, reaches a level you set, that usage is invoiced early, at the first billing run once the invoice grace period (1 hour unless your server sets it) has passed. The period keeps running. The base fee is billed as it would be with no threshold, and the period's next invoice bills the rest of the usage. Usage is not stopped. Set at least one level.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          <div className="space-y-2">
-            <Label htmlFor="amount-gte">Usage total{subCurrency ? ` (${subCurrency.toUpperCase()})` : ''}</Label>
-            <Input
-              id="amount-gte"
-              type="text"
-              inputMode="decimal"
-              placeholder="e.g. 1000.00"
-              value={amountStr}
-              aria-invalid={amountError ? true : undefined}
-              onChange={(e) => { setAmountStr(e.target.value); setAmountError('') }}
-            />
-            {amountError && <p className="text-xs text-destructive">{amountError}</p>}
-            <p className="text-xs text-muted-foreground">
-              Usage is invoiced early when the period's usage reaches this amount. The base fee is not counted. Leave blank for none.
-            </p>
-          </div>
-
-          {items.length > 0 && (
-            <div className="space-y-2">
-              <Label>Item thresholds</Label>
-              <div className="rounded-md border divide-y divide-border">
-                {items.map(item => {
-                  const plan = planById(item.plan_id)
-                  return (
-                    <div key={item.id} className="px-3 py-2">
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm text-foreground flex-1 truncate">{plan?.name || item.id}</span>
-                        <Input
-                          type="text"
-                          inputMode="decimal"
-                          placeholder="leave blank for none"
-                          aria-label={`Threshold for ${plan?.name || 'item'}`}
-                          aria-invalid={itemErrors[item.id] ? true : undefined}
-                          className="w-40 h-8 text-sm"
-                          value={perItem[item.id] ?? ''}
-                          onChange={(e) => {
-                            setPerItem(prev => ({ ...prev, [item.id]: e.target.value }))
-                            setItemErrors(prev => ({ ...prev, [item.id]: '' }))
-                          }}
-                        />
-                        <span className="text-xs text-muted-foreground w-10 shrink-0">units</span>
-                      </div>
-                      {itemErrors[item.id] && <p className="text-xs text-destructive mt-1 text-right">{itemErrors[item.id]}</p>}
-                    </div>
-                  )
-                })}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                An invoice is issued early when an item's usage in the period reaches its level. Decimals are allowed.
-              </p>
-            </div>
-          )}
-
-          <DialogFooter className="gap-2 sm:justify-between">
-            {existing ? (
-              <Button type="button" variant="destructive" onClick={handleClear} disabled={submitting}>
-                Clear thresholds
-              </Button>
-            ) : <span />}
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>Cancel</Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? (
-                  <><Loader2 size={14} className="animate-spin mr-2" />Saving...</>
-                ) : 'Save'}
-              </Button>
-            </div>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -43,12 +43,6 @@ func (s openPeriodsSubs) ListCustomerMeterCoverageEnds(context.Context, string, 
 	return nil, nil
 }
 
-type noWatermarks struct{}
-
-func (noWatermarks) ThresholdWatermarks(context.Context, string, string, time.Time, time.Time) (*time.Time, *time.Time, error) {
-	return nil, nil, nil
-}
-
 // countingPricing counts the reads of plan prices. pln_a prices mtr_a from
 // the period start on and mtr_a2 from its end; pln_b prices mtr_b for model
 // x only; pln_c prices mtr_c.
@@ -99,9 +93,8 @@ func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 	reads := 0
 	var pins []string
 	a := usageOpenPeriods{
-		subs:       openPeriodsSubs{start: start, end: end},
-		pricing:    countingPricing{end: end, reads: &reads, pins: &pins},
-		thresholds: noWatermarks{},
+		subs:    openPeriodsSubs{start: start, end: end},
+		pricing: countingPricing{end: end, reads: &reads, pins: &pins},
 	}
 	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
 	if err != nil {
@@ -233,7 +226,7 @@ func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 	end := start.AddDate(0, 1, 0)
 	rec := pinRecorder{end: end, pins: map[string]time.Time{}}
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
-	a := usageOpenPeriods{subs: subs, pricing: rec, thresholds: noWatermarks{}}
+	a := usageOpenPeriods{subs: subs, pricing: rec}
 	if _, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open"); err != nil {
 		t.Fatalf("OpenPeriods: %v", err)
 	}
@@ -269,7 +262,7 @@ func TestUsageOpenPeriods_StretchesAreTheClosesStretches(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
-	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}, thresholds: noWatermarks{}}
+	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
 	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
 	if err != nil {
 		t.Fatalf("OpenPeriods: %v", err)
@@ -327,7 +320,7 @@ func TestUsageOpenPeriods_WindowsAreTheClosesWindows(t *testing.T) {
 	end := start.AddDate(0, 1, 0)
 	covered := start.Add(17 * time.Hour)
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}, coverage: []domain.MeterCoverageEnd{{MeterID: "mtr_pln_start", EndsAt: covered}}}
-	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}, thresholds: noWatermarks{}}
+	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
 	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
 	if err != nil {
 		t.Fatalf("OpenPeriods: %v", err)

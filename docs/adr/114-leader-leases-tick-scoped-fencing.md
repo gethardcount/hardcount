@@ -7,6 +7,7 @@
 **Amended:** 2026-10-19 (a panic stops one step, not the tick; a panicked tick waits one full interval).
 **Amended:** 2026-11-05 (`invoice.finalized` is queued in the transaction that inserts the invoice).
 **Amended:** 2026-11-08 (the boundary plan apply returns every live item, and its audit rows follow the swapped items).
+**Amended:** 2026-11-30 (billing thresholds are removed: the billing tick has no threshold scan, fire or `subscription.threshold_crossed` event; see the [amendment](#amendment-2026-11-30-no-threshold-scan-in-the-billing-tick)).
 **Partly superseded:** by [ADR-115](115-one-closer-for-the-billing-period.md) on 2026-08-30 (the billing-period watermark compare-and-swap).
 **Amends:** ADR-006 (background scheduler; the leader gate it assumed), ADR-072 (transport lease model — unchanged, now composed with a leader fence), ADR-073 (boot contract — `VerifyAdvisoryLockTopology` retired)
 **Plan of record:** [docs/dev/records/ha-readiness-2026-07-06.md](../dev/records/ha-readiness-2026-07-06.md) (2026-08-30 header) · velox-ops `ha-program-2026-08-30.md`
@@ -472,3 +473,13 @@ to the clock row (`SaveAdvanceSummary`, `CompleteAdvance`, `MarkFailed`)
 also prove the fence. Like the billing role, some of its phase work runs on
 detached contexts that can outlive a deposed tick; the per-row guards that
 cover a billing takeover cover it the same way.
+
+## Amendment 2026-11-30: no threshold scan in the billing tick
+
+Billing thresholds are removed (migration 00259). The billing tick no
+longer runs `ScanThresholds`, so these parts of the effect table and its
+amendments are gone: the threshold fire in the `invoice.finalized` row and
+in the amendment of 2026-11-05, the `subscription.threshold_crossed` row
+and its part of the amendment of 2026-11-08, and `fireThreshold` in the
+period-write row. The threshold scans named in the amendment of 2026-10-19
+are gone too. The guards of the effects that remain are unchanged.

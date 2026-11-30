@@ -22,12 +22,14 @@ const (
 	// AuditActionSubscriptionPendingChangeApplied: a scheduled plan change
 	// took effect at the period boundary.
 	AuditActionSubscriptionPendingChangeApplied = "subscription.pending_change_applied"
-	// AuditActionSubscriptionThresholdCrossed: spend crossed a threshold and
-	// an invoice was issued early.
+	// AuditActionSubscriptionThresholdCrossed: an earlier release issued an
+	// invoice early because spend crossed the subscription's threshold.
+	// Nothing writes it now. Rows that earlier versions wrote still render.
 	AuditActionSubscriptionThresholdCrossed = "subscription.threshold_crossed"
-	// AuditActionSubscriptionThresholdDeferred: spend crossed a threshold,
-	// but the price bills on peak usage, so the usage is billed at cycle
-	// close.
+	// AuditActionSubscriptionThresholdDeferred: an earlier release found
+	// spend over the threshold, but the price billed on peak usage, so the
+	// usage was billed at the period's close. Nothing writes it now. Rows
+	// that earlier versions wrote still render.
 	AuditActionSubscriptionThresholdDeferred = "subscription.threshold_deferred"
 	// AuditActionSubscriptionProrationFailed: an item change was made, but
 	// its prorated charge or credit was not. Nothing writes it now. Rows
@@ -42,9 +44,12 @@ const (
 // AuditActionUpdate, AuditActionCancel or AuditActionSubscriptionItemUpdated
 // row did.
 const (
-	SubAuditCancelScheduled           = "cancel_scheduled"
-	SubAuditCancelCleared             = "cancel_cleared"
-	SubAuditBillingRetried            = "billing_retried"
+	SubAuditCancelScheduled = "cancel_scheduled"
+	SubAuditCancelCleared   = "cancel_cleared"
+	SubAuditBillingRetried  = "billing_retried"
+	// SubAuditThresholdsSet and SubAuditThresholdsCleared ride rows an
+	// earlier release wrote when a spend threshold was set or removed.
+	// Nothing writes them now.
 	SubAuditThresholdsSet             = "billing_thresholds_set"
 	SubAuditThresholdsCleared         = "billing_thresholds_cleared"
 	SubAuditPendingPlanChangeCanceled = "cancel_pending_item_plan_change"

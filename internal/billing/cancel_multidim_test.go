@@ -17,9 +17,8 @@ import (
 // rules (the AI `tokens` shape — one rule per {model, token_type}, meter
 // RatingRuleVersionID empty) was silently skipped by the cancel bill's
 // single-rule-only usage loop, so a mid-period immediate cancel emitted NO
-// invoice for all token usage. The cycle path, preview, and the threshold
-// scan all carry the AggregateClaims fork; this asserts the cancel
-// path now does too.
+// invoice for all token usage. The cycle path and the preview carry the
+// AggregateClaims fork; this asserts the cancel path does too.
 //
 // Numbers: 1,000,000 input tokens @ $3.00/M + 500,000 output tokens @
 // $15.00/M = $3.00 + $7.50 = $10.50 the customer would otherwise consume

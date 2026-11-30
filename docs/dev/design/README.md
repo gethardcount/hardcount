@@ -11,7 +11,6 @@ Come here for the reasoning behind a feature. The user docs start at
 
 | Design | What was decided | Shipped | Current docs |
 |---|---|---|---|
-| [Billing thresholds](billing-thresholds.md) | Invoice a subscription early when its spend or usage reaches a cap you set. | v0.1.0, [#29](https://github.com/gethardcount/hardcount/pull/29) | [Feature list](../../features.md#subscriptions-and-invoices); ADR-065, ADR-066 |
 | [CC on billing emails](cc-emails.md) | Copy up to 10 more addresses on invoice, receipt, payment and credit-note emails. | v0.2.0, [#393](https://github.com/gethardcount/hardcount/pull/393) | No guide yet: [ADR-082](../../adr/082-email-recipient-semantics.md), [API reference](../../../api/openapi.yaml) |
 | [Create-preview endpoint](create-preview.md) | Show a customer's next invoice before it is made. | v0.1.0, [#28](https://github.com/gethardcount/hardcount/pull/28) | [Feature list](../../features.md#subscriptions-and-invoices); no ADR, the code is the record |
 | [Customer usage endpoint](customer-usage.md) | One call returns what a customer used and what it costs. | v0.1.0, [#26](https://github.com/gethardcount/hardcount/pull/26) | [The Hardcount API](../../api-surface.md#usage); no ADR, the code is the record |

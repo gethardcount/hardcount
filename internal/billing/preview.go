@@ -36,20 +36,11 @@ type PreviewLine struct {
 	UnitAmountCents int64             `json:"unit_amount_cents"`
 	AmountCents     int64             `json:"amount_cents"`
 	PricingMode     string            `json:"pricing_mode,omitempty"`
-	// Aggregation is the line's meter's aggregation (sum, count, max,
-	// last), which every price of the meter bills under (ADR-130 §2).
-	// Internal-only (json:"-"): the threshold scan classifies non-additive
-	// buckets with it (ADR-066 §4); the public create_preview wire is
-	// unchanged.
-	Aggregation string `json:"-"`
 	// PlanID is the line's plan, internal-only (json:"-"): a base_fee line's,
 	// or the plan whose prices priced a usage line's window. BaseBillTiming
 	// is a base_fee line's timing.
 	PlanID         string            `json:"-"`
 	BaseBillTiming domain.BillTiming `json:"-"`
-	// windowStart and windowEnd are a usage line's window: the threshold
-	// fire stamps them on its invoice line.
-	windowStart, windowEnd time.Time
 	// NominalUnitAmountDecimal carries the per_unit configured rate
 	// (decimal cents) from the OVERRIDE-APPLIED rule, internal-only (json:"-")
 	// so an overage invoice line built from this preview shows the clean
@@ -82,22 +73,12 @@ type PreviewResult struct {
 	Totals             []PreviewTotal `json:"totals"`
 	Warnings           []string       `json:"warnings"`
 	GeneratedAt        time.Time      `json:"generated_at"`
-
-	// leftOut is each meter bucket priced at nothing (no price matched it,
-	// or it was below zero), for the threshold fire (not part of the API
-	// response).
-	leftOut []leftOutBucket
-	// floors are the usage floors the flat window's usage was rated under,
-	// for the threshold fire: it stamps each usage line with its meter's
-	// window start and counts item thresholds over the same windows.
-	floors usageFloors
 }
 
 // previewCycle estimates the invoice the cycle close will issue for the
 // subscription's CURRENT period. It is what the operator surfaces show (the
 // subscription page and create_preview's default window), so it mirrors the
-// close rather than the threshold scan: base fees come from the close's own
-// closeBaseFeeLines (a calendar stub, or a part of the period an earlier
+// close: base fees come from the close's own closeBaseFeeLines (a calendar stub, or a part of the period an earlier
 // release's item change left, prorates exactly as the invoice will), and
 // usage is rated over
 // the same per-meter windows the close bills (meterUsageIntervals). Before
@@ -114,10 +95,9 @@ func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (Pre
 }
 
 // previewWithWindow is the explicit-period variant, used by the
-// create_preview service when the caller passes a custom window. The
-// threshold fire rates the close's own windows instead (readThresholdUsage).
-// Both variants converge in previewWindow so the per-line composition stays
-// in one place.
+// create_preview service when the caller passes a custom window. Both
+// variants converge in previewWindow so the per-line composition stays in
+// one place.
 func (e *Engine) previewWithWindow(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time) (PreviewResult, error) {
 	return e.previewWindow(ctx, sub, periodStart, periodEnd, false)
 }
@@ -231,22 +211,12 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	result.floors = floors
-	clamped, _ := meterUsageIntervals(stretches, planMeters, nil, floors)
-	var windows []rateWindow
-	for _, k := range sortedPlanMeters(clamped) {
-		for _, iv := range mergeUsageIntervals(clamped[k]) {
-			windows = append(windows, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv, pass: passEvery})
-		}
-	}
-	// No ladder: each window is priced on its own.
-	usageLines, warnings, leftOut, err := e.ratePreviewUsage(ctx, sub, src, windows, pins, nil, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters, floors), pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 	result.Lines = append(result.Lines, usageLines...)
 	result.Warnings = append(result.Warnings, warnings...)
-	result.leftOut = append(result.leftOut, leftOut...)
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil &&
 		(periodStart.Before(*sub.CurrentBillingPeriodStart) || periodEnd.After(*sub.CurrentBillingPeriodEnd)) {
 		result.Warnings = append(result.Warnings,
@@ -262,11 +232,9 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 // previewAsClose is previewCycle's composition: the lines the cycle close
 // would build for [periodStart, periodEnd] from the usage recorded so far.
 // It reads the same inputs the close reads — billing_intervals segments,
-// the threshold watermark, the invoice currency, the tenant zone — and
-// shares the base-fee math (closeBaseFeeLines) and the usage windows
-// (meterUsageIntervals) with buildLineItems. What it does not replicate is
-// named in a warning: the deferred max/last buckets after a threshold fire
-// (watermark warning).
+// the invoice currency, the tenant zone — and shares the base-fee math
+// (closeBaseFeeLines) and the usage windows (meterUsageIntervals) with
+// buildLineItems.
 func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
 	loc, err := e.tenantLocation(ctx, sub.TenantID)
 	if err != nil {
@@ -277,10 +245,6 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 		return PreviewResult{}, err
 	}
 	src := e.prices()
-	wm, err := e.loadThresholdWatermark(ctx, sub.TenantID, sub.ID, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, err
-	}
 	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
@@ -303,7 +267,7 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	// The close runs at periodEnd; a scheduled cancel firing there skips
 	// the upcoming in_advance base.
 	terminal := shouldFireScheduledCancel(sub, periodEnd, periodEnd)
-	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, currency, loc, terminal, wm.billedBase())
+	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, currency, loc, terminal)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
@@ -321,9 +285,8 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	}
 
 	// Usage: each (plan, meter) over the windows the plan was on the
-	// subscription, from its usage floor, clamped to the threshold watermark
-	// — the close's meterUsageIntervals, each plan priced at its pin of the
-	// period (pinsOf).
+	// subscription, from its usage floor — the close's meterUsageIntervals,
+	// each plan priced at its pin of the period (pinsOf).
 	stretches := planStretches(sub, segsByItem, periodStart, periodEnd)
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
@@ -334,15 +297,7 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	meterIntervals, _ := meterUsageIntervals(stretches, planMeters, wm.billedThrough, floors)
-	var windows []rateWindow
-	for _, k := range sortedPlanMeters(meterIntervals) {
-		for _, iv := range mergeUsageIntervals(meterIntervals[k]) {
-			windows = append(windows, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv, pass: passEvery})
-		}
-	}
-	// The tier ladder continues from a threshold fire, as in the close.
-	usageLines, warnings, leftOut, err := e.ratePreviewUsage(ctx, sub, src, windows, pins, newUsageLadder(wm), plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters, floors), pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -351,13 +306,6 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	}
 	result.Lines = append(result.Lines, usageLines...)
 	result.Warnings = append(result.Warnings, warnings...)
-	result.leftOut = append(result.leftOut, leftOut...)
-
-	if wm.billedThrough != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf(
-			"A spend-threshold invoice already billed this period through %s; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.",
-			wm.billedThrough.In(loc).Format("Jan 2, 2006 15:04 MST")))
-	}
 
 	if result.Totals, err = computePreviewTotals(result.Lines); err != nil {
 		return PreviewResult{}, err

@@ -119,10 +119,10 @@ a deadlock or an ended lock wait answers `500` `internal_error`, which an
 `Idempotency-Key` stores ([Idempotency](idempotency.md)).
 
 A cancel prices its final invoice before it writes anything. When the
-subscription changes in that time (a billing period closes, or a
-spend-threshold invoice is issued or voided), the cancel writes nothing and
-prices once more on its own. If the subscription changes again, the cancel
-answers `concurrent_change` and the subscription is not canceled.
+subscription changes in that time, for example because its billing period
+closes, the cancel writes nothing and prices once more on its own. If the
+subscription changes again, the cancel answers `concurrent_change` and the
+subscription is not canceled.
 
 After `concurrent_change`, a step that the request saved on its own before
 Postgres stopped it stays done. The routes not listed here save nothing
@@ -197,7 +197,6 @@ These guard against a record being written twice, mostly by Hardcount's own
 billing run. A request rarely gets one. Do not retry; read the invoice or
 the credit ledger, and report it if the state looks wrong:
 `invoice_number_taken`, `invoice_billing_period_taken`,
-`invoice_threshold_cycle_taken`,
 `invoice_public_token_collision`, `invoice_unique_violation`,
 `credit_note_source_taken`,
 `credit_reversal_source_taken`,

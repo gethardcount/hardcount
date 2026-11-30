@@ -13,10 +13,9 @@ import (
 )
 
 // TestMutationRoutes_UnknownFieldRefused: the subscription mutation routes
-// dropped an unknown key silently, so a typo changed money:
-// `"reset_billing_cycles"` on PUT /billing-thresholds saved the default. Each
-// route now refuses the key with a 422 naming it, before the service runs
-// (the handler has no subscription to act on).
+// dropped an unknown key silently, so a typo changed money. Each route now
+// refuses the key with a 422 naming it, before the service runs (the handler
+// has no subscription to act on).
 func TestMutationRoutes_UnknownFieldRefused(t *testing.T) {
 	h := NewHandler(NewService(newMemStore(), nil))
 	srv := h.Routes()
@@ -25,24 +24,9 @@ func TestMutationRoutes_UnknownFieldRefused(t *testing.T) {
 		method, path, body, param string
 	}{
 		{http.MethodPatch, "/sub_1/items/item_1", `{"new_plan_id":"plan_2","immediately":true}`, "immediately"},
-		{http.MethodPut, "/sub_1/billing-thresholds", `{"amount_gte":5000,"reset_billing_cycles":false}`, "reset_billing_cycles"},
-		{http.MethodPut, "/sub_1/billing-thresholds", `{"item_thresholds":[{"subscription_item_id":"item_1","usage":"10"}]}`, "usage"},
 		{http.MethodPost, "/sub_1/schedule-cancel", `{"cancel_at_period_end":true}`, "cancel_at_period_end"},
 	}
 	runUnknownFieldCases(t, srv, cases)
-}
-
-// TestSetBillingThresholds_ResetBillingCycleRemoved: a spend threshold
-// always keeps the billing period (2026-10-23). reset_billing_cycle is gone
-// from the body, so either value is refused with a 422 naming it, and
-// nothing is saved: true no longer starts a new period at the fire, and
-// false is the only behavior left, which needs no field.
-func TestSetBillingThresholds_ResetBillingCycleRemoved(t *testing.T) {
-	h := NewHandler(NewService(newMemStore(), nil))
-	runUnknownFieldCases(t, h.Routes(), []struct{ method, path, body, param string }{
-		{http.MethodPut, "/sub_1/billing-thresholds", `{"amount_gte":5000,"reset_billing_cycle":true}`, "reset_billing_cycle"},
-		{http.MethodPut, "/sub_1/billing-thresholds", `{"amount_gte":5000,"reset_billing_cycle":false}`, "reset_billing_cycle"},
-	})
 }
 
 // TestUpdateItem_ImmediateAndQuantityRefused: an item changes only by a plan

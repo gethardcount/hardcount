@@ -297,18 +297,6 @@ func TestRecoveryWarnsOnOfflinePayment(t *testing.T) {
 		}
 	})
 
-	t.Run("a written-off threshold invoice says nothing", func(t *testing.T) {
-		// A written-off threshold invoice keeps its window billed (ADR-066
-		// amendment 2026-10-23): no later invoice bills that usage again, so
-		// a payment on it settles the window once. The old
-		// recovery_superseded warning said the opposite.
-		i := writtenOff()
-		i.BillingReason = BillingReasonThreshold
-		if w := RecoveryWarnsOnOfflinePayment(i); w != nil {
-			t.Fatalf("warned on a written-off threshold invoice: %+v — its usage is billed nowhere else", w)
-		}
-	})
-
 	t.Run("ordinary written-off invoice says nothing", func(t *testing.T) {
 		if w := RecoveryWarnsOnOfflinePayment(writtenOff()); w != nil {
 			t.Fatalf("warned on a clean recovery: %+v — a warning on every offline payment is a warning nobody reads", w)

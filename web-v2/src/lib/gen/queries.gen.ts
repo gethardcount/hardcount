@@ -223,7 +223,6 @@ import type {
   SendInvoiceBody,
   SendTestEmail200,
   SetStripeWebhookSecretBody,
-  SetSubscriptionBillingThresholdsBody,
   StripeConnection,
   StripeConnectionForbiddenResponse,
   Subscription,
@@ -6517,167 +6516,6 @@ export const useClearSubscriptionScheduledCancel = <TError = InvalidBodyResponse
       return useMutation(getClearSubscriptionScheduledCancelMutationOptions(options), queryClient);
     }
 
-export const getSetSubscriptionBillingThresholdsUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/billing-thresholds`
-}
-
-/**
- * Sets the spend thresholds (`billing_thresholds`): limits that make Hardcount invoice before
- * the period ends. A threshold bills sooner; it does not cap or
- * block usage. Set `amount_gte`, `item_thresholds`, or both. The
- * first threshold reached triggers the invoice.
- *
- * The threshold invoice bills the period's usage so far, and no base
- * fee. "So far" ends one `INVOICE_GRACE_PERIOD` before the invoice is
- * built (its `billing_period_end`), so usage that arrives late is
- * still billed. The period keeps its dates, the base fee is billed as
- * it would be with no threshold, and the period's next invoice bills
- * the rest of the usage.
- * `reset_billing_cycle`, which started a new period at the threshold
- * invoice, was removed; a body that sends it is refused with 422.
- *
- * Each call replaces the whole configuration. Item thresholds left
- * out of the body are removed.
- * @summary Set spend thresholds
- */
-export const setSubscriptionBillingThresholds = async (id: string,
-    setSubscriptionBillingThresholdsBody: SetSubscriptionBillingThresholdsBody, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getSetSubscriptionBillingThresholdsUrl(id),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(setSubscriptionBillingThresholdsBody)
-  }
-);}
-
-
-
-
-
-export const getSetSubscriptionBillingThresholdsMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>, TError,{id: string;data: SetSubscriptionBillingThresholdsBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>, TError,{id: string;data: SetSubscriptionBillingThresholdsBody}, TContext> => {
-
-const mutationKey = ['setSubscriptionBillingThresholds'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>, {id: string;data: SetSubscriptionBillingThresholdsBody}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  setSubscriptionBillingThresholds(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SetSubscriptionBillingThresholdsMutationResult = NonNullable<Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>>
-    export type SetSubscriptionBillingThresholdsMutationBody = SetSubscriptionBillingThresholdsBody
-    export type SetSubscriptionBillingThresholdsMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Set spend thresholds
- */
-export const useSetSubscriptionBillingThresholds = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>, TError,{id: string;data: SetSubscriptionBillingThresholdsBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof setSubscriptionBillingThresholds>>,
-        TError,
-        {id: string;data: SetSubscriptionBillingThresholdsBody},
-        TContext
-      > => {
-      return useMutation(getSetSubscriptionBillingThresholdsMutationOptions(options), queryClient);
-    }
-
-export const getClearSubscriptionBillingThresholdsUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/billing-thresholds`
-}
-
-/**
- * Removes all spend thresholds. Calling it on a subscription with
- * no thresholds returns the subscription unchanged.
- * @summary Clear spend thresholds
- */
-export const clearSubscriptionBillingThresholds = async (id: string, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getClearSubscriptionBillingThresholdsUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getClearSubscriptionBillingThresholdsMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['clearSubscriptionBillingThresholds'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  clearSubscriptionBillingThresholds(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ClearSubscriptionBillingThresholdsMutationResult = NonNullable<Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>>
-
-    export type ClearSubscriptionBillingThresholdsMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Clear spend thresholds
- */
-export const useClearSubscriptionBillingThresholds = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof clearSubscriptionBillingThresholds>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getClearSubscriptionBillingThresholdsMutationOptions(options), queryClient);
-    }
-
 export const getUpdateSubscriptionItemUrl = (id: string,
     itemID: string,) => {
 
@@ -8431,12 +8269,6 @@ export const getVoidInvoiceUrl = (id: string,) => {
  * the tax provider, and resolves any active dunning run with
  * `invoice_voided`.
  *
- * A spend-threshold invoice (`billing_reason = threshold`) that is
- * voided before its period's invoice is built gives its charges back:
- * that invoice bills them too. Voided after that, its charges are
- * billed on no invoice; bill them with a one-off invoice if they
- * should be charged.
- *
  * A paid invoice cannot be voided: issue a credit note instead. The
  * route takes no body.
  * @summary Void an invoice
@@ -8601,10 +8433,6 @@ export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
  * Resolves any active dunning run with `invoice_not_collectible`, so
  * payment retries stop. Fires the `invoice.marked_uncollectible`
  * webhook event.
- *
- * A written-off spend-threshold invoice keeps its charges billed: no
- * later invoice bills them again unless the invoice is then voided.
- * `POST /v1/invoices/{id}/void` says when a void gives them back.
  *
  * Asks Stripe to expire any Checkout session still open for the
  * invoice. If Stripe refuses or cannot be reached, the session stays

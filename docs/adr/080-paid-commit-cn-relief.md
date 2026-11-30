@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted
+Status: Accepted (amended 2026-11-30: a threshold invoice no longer blocks relief, see the [amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief))
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -217,3 +217,14 @@ refund at face (over-refund); charging consumption at face under-refunds.
   before the transaction. When it cannot be read, a refund is flagged
   `credit_note_not_written` and a dispute is recorded with no note; a
   Critical notice says why, and the linked create or record-loss writes it.
+
+## Amendment 2026-11-30: only a period invoice blocks relief
+
+Billing thresholds are removed (migration 00259). The amendment of
+2026-11-25 refuses relief while "an issued period or threshold invoice" is
+still to draw on the grant. `domain.CreditDrawPendingInvoiceSQL` follows
+the expiry rule, and only a period close's invoice (`subscription_cycle`)
+now draws as of its issue
+([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue)).
+So only such an invoice refuses relief. A `threshold` invoice still in your
+records does not.

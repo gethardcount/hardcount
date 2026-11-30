@@ -264,8 +264,8 @@ customer again straight after a top-up and update your cache.
 
 - Every credit grant, adjustment and expiry.
 - Every invoice that has already drawn on the credit.
-- The metered usage of the current period that no invoice has billed yet,
-  priced with the same rules the invoice will use.
+- The metered usage of the current period, priced with the same rules the
+  invoice will use.
 - Each subscription counted over its own billing period, when a customer has
   more than one.
 
@@ -296,10 +296,10 @@ has left, because these are not subtracted:
   until its expiry date. If the period's invoice is issued after that date,
   the invoice cannot draw on it.
 - **An invoice made while the read runs.** The read takes the balance and
-  the usage in separate steps. When a period closes, or a spend threshold
-  invoices, in between, one answer can take the balance from before that
-  invoice drew on it and the usage from after it, so the invoice's usage is
-  counted in neither. The next read is right again.
+  the usage in separate steps. When a period closes in between, one answer
+  can take the balance from before that invoice drew on it and the usage
+  from after it, so the invoice's usage is counted in neither. The next read
+  is right again.
 
 It can read lower than the truth in one case:
 
@@ -316,19 +316,6 @@ priced, so it does not lower the figure.
 
 If these gaps matter for your product, stop serving a little above zero
 rather than at zero.
-
-<details>
-<summary><strong>Edge cases</strong></summary>
-
-One case is handled so that nothing is counted twice:
-
-- **A spend threshold invoiced part of the period early.** A spend
-  threshold is a limit that makes Hardcount invoice usage before the period
-  ends. That usage has
-  been paid for from credit already, so only the usage since that invoice is
-  counted.
-
-</details>
 
 ## Do not use the credit webhooks for this
 

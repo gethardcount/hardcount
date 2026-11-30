@@ -38,7 +38,7 @@ Each lettered class is one way a billing change goes wrong, with an example. Mos
 
 A charge key built from `updated_at` moved on an unrelated write and started a second payment.
 
-1. **Does every money write have a stored key that makes a repeat collide?** An API request has the `Idempotency-Key` header. Engine, scheduler and webhook work has none, so it uses a unique index on its cause (`idx_invoices_threshold_unique_per_cycle`) or item 5's `UPDATE`.
+1. **Does every money write have a stored key that makes a repeat collide?** An API request has the `Idempotency-Key` header. Engine, scheduler and webhook work has none, so it uses a unique index on its cause (`idx_invoices_billing_period_dedup`, one live invoice per subscription and billing period) or item 5's `UPDATE`.
 2. **Is each Stripe [idempotency key](../glossary.md#pricing-and-usage) built from stored ids, the attempt and the purpose?** Never a random value or a stand-in such as `updated_at`, which every writer of the row changes. Use a counter that only the attempt moves, like `invoices.charge_attempt_seq` ([ADR-105](../adr/105-charge-idempotency-key-seed.md), [ADR-137](../adr/137-charge-stamps-invoice-before-confirming.md)). Copy: `internal/payment/stripe.go:ChargeIdempotencyKey`.
 
 ### B. Half saved
@@ -73,7 +73,7 @@ A panic on one row stopped billing and dunning for every tenant.
 
 A credit read one invoice for a period that had two.
 
-11. **Does an effect that covers a set read the whole set?** No `LIMIT 1`, no single-row lookup, and no status filter that drops a paid, void or uncollectible sibling. Several invoices can bill one period, such as a spend-threshold invoice and the period's close: an effect over the period reads every one of them. A question about every row ("does any subscription bill in another currency?") is one query with no page limit.
+11. **Does an effect that covers a set read the whole set?** No `LIMIT 1`, no single-row lookup, and no status filter that drops a paid, void or uncollectible sibling. Several credit notes can lower one invoice: an effect over the invoice, such as what is left to refund, reads every one of them. A question about every row ("does any subscription bill in another currency?") is one query with no page limit.
 
 ### G. Never ends
 
@@ -104,7 +104,7 @@ An invoice paid from credits as it was finalized got a `paid_at` a moment after 
 
 A race or a crash between two writes always gets an automated test. A money rule gets one unless an existing test covers the same pattern. Write the tests whose items your change touches. [How we test](../testing.md) has the layers and the hand checks.
 
-1. **Collision (items 1, 4).** Run the change twice, together and in turn. Assert one effect, the error code (`invoice_billing_period_taken`) and an unchanged second run. Copy: `internal/billing/engine_idempotency_integration_test.go:TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod`, `internal/billing/threshold_scan_integration_test.go:TestThresholdScan_Idempotent`.
+1. **Collision (items 1, 4).** Run the change twice, together and in turn. Assert one effect, the error code (`invoice_billing_period_taken`) and an unchanged second run. Copy: `internal/billing/engine_idempotency_integration_test.go:TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod`, `internal/billing/engine_concurrency_integration_test.go:TestConcurrentBilling_ExactlyOneInvoice`.
 2. **Real Postgres (items 3, 13).** Make a transaction's second write fail and assert the first is gone. For tenant isolation, write as two tenants and read as one with no `WHERE`: it must see only its own rows. Copy: `internal/platform/postgres/rls_isolation_test.go`.
 3. **A fake that races (items 5, 7).** A concurrent-resolver fake commits the competing change at the external call, or between the read and the write. Assert by count that the winner fired once and the loser changed nothing. Copy: `resolvingCanceler` and `resolvingRetrier` in `internal/dunning/resolve_on_settle_test.go`.
 4. **Break it once.** Remove the `WHERE` condition, the rows-changed check, the re-read or the line the fix added, and watch a test fail. A line no test misses is not proven.

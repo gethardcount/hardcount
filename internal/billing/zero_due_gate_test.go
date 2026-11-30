@@ -15,9 +15,9 @@ import (
 // setupZeroCycleEngine: a due sub on a free-rated plan ($0 base + $0/call
 // with usage) so cycle close emits a $0 invoice with zero-priced usage lines
 // (the engine's zero-amount line convention).
-func setupZeroCycleEngine(t *testing.T) (*Engine, *thresholdMockSubs, *mockInvoices) {
+func setupZeroCycleEngine(t *testing.T) (*Engine, *mockSubs, *mockInvoices) {
 	t.Helper()
-	engine, subs, invoices := setupThresholdEngine(nil, 1000)
+	engine, subs, invoices := setupMeteredEngine(1000)
 	engine.clock = clock.NewFake(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) // == next_billing_at
 	engine.SetDunningResolver(&recordingDunningResolver{})                    // $0 auto-paid settle resolves dunning (required post-#442)
 	mp := engine.pricing.(*mockPricing)
@@ -29,8 +29,7 @@ func setupZeroCycleEngine(t *testing.T) (*Engine, *thresholdMockSubs, *mockInvoi
 }
 
 // TestBillOnePeriod_ZeroTotal_AutoPaid is T12 for the CYCLE writer: a $0
-// cycle-close invoice (free-rated usage) must be auto-marked paid, exactly
-// like the threshold writer — pre-fix the `totalWithTax > 0` conjunct
+// cycle-close invoice (free-rated usage) must be auto-marked paid — pre-fix the `totalWithTax > 0` conjunct
 // stranded it payment_pending forever (never charged: amount_due=0 skips the
 // charge arm; never paid; permanently "awaiting payment"). Mutation seam:
 // restore the conjunct in billOnePeriod's gate and this fails.

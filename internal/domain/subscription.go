@@ -3,8 +3,6 @@ package domain
 import (
 	"encoding/json"
 	"time"
-
-	"github.com/shopspring/decimal"
 )
 
 type SubscriptionStatus string
@@ -297,38 +295,6 @@ func AddBillingInterval(t time.Time, interval BillingInterval, loc *time.Locatio
 	return advanceAnchored(t, interval, loc, anchorDay)
 }
 
-// SubscriptionItemThreshold is one configured per-item usage cap on a
-// subscription. UsageGTE is decimal because meter quantities can be
-// fractional (cached-token ratios, GPU-hours) and we want round-trip
-// precision in the wire contract; Postgres column is NUMERIC(38,12).
-type SubscriptionItemThreshold struct {
-	SubscriptionItemID string          `json:"subscription_item_id"`
-	UsageGTE           decimal.Decimal `json:"usage_gte"`
-}
-
-// BillingThresholds is the early-invoice configuration (Stripe's billing
-// thresholds). It bills sooner; it does not cap or stop usage. Two
-// independent threshold types:
-//
-//   - AmountGTE: the running cycle subtotal (cents) at which the engine
-//     fires an early finalize. Currency is the subscription's own
-//     currency; multi-currency subs are rejected at PATCH time.
-//
-//   - ItemThresholds: per-subscription-item quantity caps. When any
-//     item's running cycle quantity crosses its UsageGTE, the engine
-//     fires the same early finalize.
-//
-// Either alone or both. First to fire wins.
-//
-// A fire always keeps the billing period (Stripe's default): the threshold
-// invoice bills the period's usage so far, the period's next invoice bills
-// the rest of the usage, and the base fee is billed as with no threshold. Starting a new period at the fire
-// (reset_billing_cycle) was removed on 2026-10-23.
-type BillingThresholds struct {
-	AmountGTE      int64                       `json:"amount_gte,omitempty"`
-	ItemThresholds []SubscriptionItemThreshold `json:"item_thresholds"`
-}
-
 // SubscriptionItem is a single priced line on a subscription. A subscription
 // holds one or more items; each item bills one plan and carries its own
 // pending-plan-change state so upgrades and downgrades can schedule
@@ -393,15 +359,9 @@ type Subscription struct {
 	// subscription cancel?": current_billing_period_end while
 	// CancelAtPeriodEnd is set, nil otherwise. Set by DeriveCancelEffectiveAt;
 	// never persisted.
-	CancelEffectiveAt *time.Time `json:"cancel_effective_at,omitempty"`
-	// BillingThresholds holds the early-invoice (billing threshold) config. When
-	// non-nil, the threshold scan tick computes the in-cycle running
-	// totals and fires an early finalize once any configured cap is
-	// crossed. Nil means no threshold; the cycle scan is the only
-	// invoice-emitting path.
-	BillingThresholds         *BillingThresholds `json:"billing_thresholds,omitempty"`
-	CurrentBillingPeriodStart *time.Time         `json:"current_billing_period_start,omitempty"`
-	CurrentBillingPeriodEnd   *time.Time         `json:"current_billing_period_end,omitempty"`
+	CancelEffectiveAt         *time.Time `json:"cancel_effective_at,omitempty"`
+	CurrentBillingPeriodStart *time.Time `json:"current_billing_period_start,omitempty"`
+	CurrentBillingPeriodEnd   *time.Time `json:"current_billing_period_end,omitempty"`
 	// CurrentBillingPeriodDisplay is the human period string with the INCLUSIVE
 	// last covered day ("Jun 1, 2028 – Jun 30, 2028"), rendered date-only in the
 	// org's billing timezone (ADR-077) — the exact analogue of

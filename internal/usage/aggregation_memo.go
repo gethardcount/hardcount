@@ -24,9 +24,8 @@ import (
 // store through different interfaces, so the shared result rides on ctx
 // rather than being passed between them.
 //
-// The readers' windows differ in two cases, and each then runs its own scan:
-// after a threshold invoice (the live figure reads only the window since the
-// invoice) and for a second subscription on a different cycle.
+// The readers' windows differ for a second subscription on a different
+// cycle, and each then runs its own scan.
 //
 // Never put one on a ctx that outlives a request: a memoized result does not
 // see usage that arrives later.

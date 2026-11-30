@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
@@ -27,99 +24,13 @@ func TestCloser_FailureNamesTheSameMeterEveryRun(t *testing.T) {
 	sub := subs.subs["sub_1"]
 	ps, pe := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 	for i := 0; i < 16; i++ {
-		_, _, _, err := engine.buildLineItems(context.Background(), sub, pe, ps, pe, clonePlans(pricing.plans), "USD", time.UTC, unpricedUsage{}, netNegativeUsage{})
+		_, _, err := engine.buildLineItems(context.Background(), sub, pe, ps, pe, clonePlans(pricing.plans), "USD", time.UTC, unpricedUsage{}, netNegativeUsage{})
 		if err == nil || !strings.Contains(err.Error(), "for meter mtr_api price prc_api:") {
 			t.Fatalf("run %d: close err = %v, want the first meter by id (mtr_api) named", i, err)
 		}
 		_, _, err = engine.unbilledUsageCents(context.Background(), sub)
 		if err == nil || !strings.Contains(err.Error(), "rate meter mtr_api ") {
 			t.Fatalf("run %d: live balance err = %v, want the first meter by id (mtr_api) named", i, err)
-		}
-	}
-}
-
-// fireAt10 is a threshold invoice for setupEngine's period that billed
-// through March 10: 700 API calls and 50 GB.
-func fireAt10() thresholdWatermark {
-	start, t := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
-	line := func(meterID, priceID string, qty, amt int64) domain.InvoiceLineItem {
-		return domain.InvoiceLineItem{LineType: domain.LineTypeUsage, MeterID: meterID, PriceID: priceID,
-			Quantity: qty, QuantityDecimal: decimal.NewFromInt(qty), AmountCents: amt,
-			BillingPeriodStart: &start, BillingPeriodEnd: &t}
-	}
-	return thresholdWatermark{billedThrough: &t, lines: []domain.InvoiceLineItem{
-		line("mtr_api", "prc_api", 700, 7000),
-		line("mtr_storage", "prc_storage", 50, 2500),
-	}}
-}
-
-// Each price's tiers continue from what the threshold invoice billed for that
-// price, not for another one. setupEngine's two meters each have one
-// catch-all price; storage is made graduated here.
-func TestCancelAfterFire_EachMeterContinuesItsOwnTiers(t *testing.T) {
-	engine, subs, usage, pricing, _ := setupEngine()
-	pricing.prices["pln_1"][1] = priceOf("prc_storage", "mtr_storage", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-		{UpTo: new(int64(100)), UnitAmountCents: decimal.NewFromInt(50)},
-		{UpTo: nil, UnitAmountCents: decimal.NewFromInt(20)},
-	}})
-	sub := subs.subs["sub_1"]
-	ps := *sub.CurrentBillingPeriodStart
-	wm := fireAt10()
-	canceledAt := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
-	usage.perInterval = map[string]int64{
-		mockIntervalKey("mtr_api", *wm.billedThrough, canceledAt):     600,
-		mockIntervalKey("mtr_storage", *wm.billedThrough, canceledAt): 100,
-	}
-	lines, _, err := engine.buildCancelLineItems(context.Background(), sub, wm, clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{})
-	if err != nil {
-		t.Fatalf("cancel lines: %v", err)
-	}
-	got := map[string]int64{}
-	for _, l := range lines {
-		if l.LineType == domain.LineTypeUsage {
-			got[l.MeterID] += l.AmountCents
-		}
-	}
-	// API: 700 billed, 600 more = 300 at 10¢ + 300 at 5¢. Storage: 50
-	// billed, 100 more = 50 at 50¢ + 50 at 20¢.
-	if got["mtr_api"] != 4500 || got["mtr_storage"] != 3500 {
-		t.Errorf("usage amounts = %v, want mtr_api 4500 and mtr_storage 3500 (each meter continuing its own tiers)", got)
-	}
-}
-
-// readLog is a usage fake that records the windows of every whole-invoice
-// read (AggregateForBillingPeriodByAgg).
-type readLog struct {
-	*mockUsage
-	mu   sync.Mutex
-	from []time.Time
-}
-
-func (r *readLog) AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	r.mu.Lock()
-	r.from = append(r.from, from)
-	r.mu.Unlock()
-	return r.mockUsage.AggregateForBillingPeriodByAgg(ctx, tenantID, customerID, meters, from, to)
-}
-
-// After a threshold invoice, a closer reads a meter priced by one catch-all
-// price over the whole period only when the invoice deferred it (a max or last
-// meter). An additive meter's full-window pass prices nothing, so it reads
-// nothing: that read scans the period's pre-fire usage, and a failure on it
-// failed a close that had nothing to bill from it.
-func TestCloserAfterFire_AdditiveMeterSkipsTheFullWindowRead(t *testing.T) {
-	engine, subs, usage, pricing, _ := setupEngine()
-	reads := &readLog{mockUsage: usage}
-	engine.usage = reads
-	sub := subs.subs["sub_1"]
-	ps := *sub.CurrentBillingPeriodStart
-	canceledAt := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
-	if _, _, err := engine.buildCancelLineItems(context.Background(), sub, fireAt10(), clonePlans(pricing.plans), "USD", ps, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{}); err != nil {
-		t.Fatalf("cancel lines: %v", err)
-	}
-	for _, from := range reads.from {
-		if from.Equal(ps) {
-			t.Fatalf("reads started at %v; want none from the period start (no meter is deferred)", reads.from)
 		}
 	}
 }

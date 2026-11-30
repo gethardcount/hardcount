@@ -28,12 +28,11 @@ import (
 // period end, released before that period's invoice (the grace), is in a
 // period not invoiced yet when the subscription continues, and is not
 // checked against prices (review round 3 on #1390); it is outside when the
-// subscription ends at the period end. A sum row before a paid threshold
-// invoice's end is outside; before an unpaid one's, pending.
+// subscription ends at the period end.
 func TestCountReleased(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	fire := start.AddDate(0, 0, 19)
+	mid := start.AddDate(0, 0, 19)
 	plans := map[string]PriceSet{
 		"pln_tokens":   everyEvent("mtr_tokens"),
 		"pln_seats":    everyEvent("mtr_seats"),
@@ -57,33 +56,25 @@ func TestCountReleased(t *testing.T) {
 	rows := []ReleasedUsage{
 		at(start.Add(-time.Hour)),     // the invoiced period before: outside
 		at(start),                     // period start is inside [start, end)
-		at(fire.Add(-time.Hour)),      // before a threshold fire's end
+		at(mid),                       // mid-period
 		at(end.Add(-time.Nanosecond)), // last instant inside
 		at(end),                       // end is exclusive: the next period's
 	}
-	sum := map[string]MeterBuckets{"mtr_tokens": {Additive: true}}
-	type sub struct {
-		s  domain.Subscription
-		wm ThresholdWatermark
-	}
 	cases := []struct {
 		name string
-		subs []sub
+		subs []domain.Subscription
 		rows []ReleasedUsage
 		want ReleaseResult
 	}{
-		{"active, plan prices the meter", []sub{{s: active}}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
+		{"active, plan prices the meter", []domain.Subscription{active}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
 		// Review finding (#1151): a plan without the meter used to count
 		// these as "will be invoiced".
-		{"active, plan does not price the meter", []sub{{s: seatsOnly}}, rows, ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
-		{"two subscriptions, one prices it", []sub{{s: seatsOnly}, {s: active}}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
-		{"active, cancels at the period end", []sub{{s: ending}}, rows, ReleaseResult{InOpenPeriod: 3, OutsideOpenPeriod: 2}},
-		// Review finding 3 on #1350: the release ignored the watermark.
-		{"threshold invoice unpaid", []sub{{active, ThresholdWatermark{BilledThrough: &fire}}}, rows, ReleaseResult{InOpenPeriod: 2, PendingThresholdInvoice: 2, OutsideOpenPeriod: 1}},
-		{"threshold invoice paid", []sub{{active, ThresholdWatermark{BilledThrough: &fire, PaidThrough: &fire}}}, rows, ReleaseResult{InOpenPeriod: 2, OutsideOpenPeriod: 3}},
+		{"active, plan does not price the meter", []domain.Subscription{seatsOnly}, rows, ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
+		{"two subscriptions, one prices it", []domain.Subscription{seatsOnly, active}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
+		{"active, cancels at the period end", []domain.Subscription{ending}, rows, ReleaseResult{InOpenPeriod: 3, OutsideOpenPeriod: 2}},
 		// Design G9: released rows no price takes were in_open_period.
-		{"no price takes the rows", []sub{{s: labelled}}, rows, ReleaseResult{NoPrice: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
-		{"a price takes the rows", []sub{{s: labelled}}, func() []ReleasedUsage {
+		{"no price takes the rows", []domain.Subscription{labelled}, rows, ReleaseResult{NoPrice: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
+		{"a price takes the rows", []domain.Subscription{labelled}, func() []ReleasedUsage {
 			out := slices.Clone(rows)
 			for i := range out {
 				out[i].Labels = map[string]any{"model": "a"}
@@ -91,34 +82,34 @@ func TestCountReleased(t *testing.T) {
 			return out
 		}(), ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
 		{"no subscription", nil, rows, ReleaseResult{OutsideOpenPeriod: 5}},
-		{"canceled only", []sub{{s: canceled}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
-		{"no period", []sub{{s: domain.Subscription{Status: domain.SubscriptionActive, Items: active.Items}}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
+		{"canceled only", []domain.Subscription{canceled}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
+		{"no period", []domain.Subscription{{Status: domain.SubscriptionActive, Items: active.Items}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
 	}
 	for _, tc := range cases {
 		var periods []OpenPeriod
 		for _, s := range tc.subs {
 			var stretches []Stretch
 			windows := map[string][]Window{}
-			for _, it := range s.s.Items {
+			for _, it := range s.Items {
 				stretches = append(stretches, Stretch{PlanID: it.PlanID, From: start, To: end})
 				for m := range plans[it.PlanID].ByMeter {
 					windows[m] = append(windows[m], Window{PlanID: it.PlanID, From: start, To: end})
 				}
 			}
-			if p, ok := OpenPeriodOf(s.s, stretches, windows, plans, &started, s.wm); ok {
+			if p, ok := OpenPeriodOf(s, stretches, windows, plans, &started); ok {
 				periods = append(periods, p)
 			}
 		}
 		var got ReleaseResult
-		countReleased(&got, tc.rows, periods, sum)
+		countReleased(&got, tc.rows, periods)
 		if got != tc.want {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 	// A plan the caller could not supply prices nothing.
-	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, &started, ThresholdWatermark{})
+	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, &started)
 	var got ReleaseResult
-	countReleased(&got, rows, []OpenPeriod{p}, sum)
+	countReleased(&got, rows, []OpenPeriod{p})
 	if got != (ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
 		t.Errorf("no plans: %+v, want not_on_plan 3, the row after the end not checked, the invoiced row outside", got)
 	}
@@ -149,7 +140,7 @@ func (h *heldMemStore) ReleaseHeld(context.Context, string, ReleaseHeldInput, fu
 func (h *heldMemStore) DiscardHeld(context.Context, string, string, string, func(*sql.Tx, int) error) (int, error) {
 	return 0, nil
 }
-func (h *heldMemStore) IngestCallResolvingHeld(_ context.Context, _ string, call StoreCall, after func(*sql.Tx, CallResult) error) (CallResult, error) {
+func (h *heldMemStore) IngestCallResolvingHeld(_ context.Context, _ string, call StoreCall) (CallResult, error) {
 	evs := call.Events
 	if h.callLegacy {
 		evs = call.Legacy
@@ -160,13 +151,7 @@ func (h *heldMemStore) IngestCallResolvingHeld(_ context.Context, _ string, call
 			written = append(written, i)
 		}
 	}
-	res := CallResult{Inserted: len(written), Deduplicated: len(evs) - len(written), Legacy: h.callLegacy, Written: written}
-	if after != nil {
-		if err := after(nil, res); err != nil {
-			return CallResult{}, err
-		}
-	}
-	return res, nil
+	return CallResult{Inserted: len(written), Deduplicated: len(evs) - len(written), Legacy: h.callLegacy, Written: written}, nil
 }
 func (h *heldMemStore) HoldCall(_ context.Context, _ string, call HeldCall) (CallResult, error) {
 	h.held = append(h.held, call.Events...)

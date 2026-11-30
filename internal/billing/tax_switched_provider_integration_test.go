@@ -66,9 +66,9 @@ func (d *reversalDouble) reversals() int {
 // switchedTenant is a tenant that taxed an invoice with Stripe Tax, recorded
 // its tax transaction, and has since switched its tax provider to now. The
 // engine is the real one, behind the real resolver and Stripe Tax provider.
-func switchedTenant(t *testing.T, name, now string) (f *thresholdFixture, ctx context.Context, svc *invoice.Service, stripeTax *reversalDouble, invoiceID string) {
+func switchedTenant(t *testing.T, name, now string) (f *meteredFixture, ctx context.Context, svc *invoice.Service, stripeTax *reversalDouble, invoiceID string) {
 	t.Helper()
-	f = newThresholdFixture(t, name)
+	f = newMeteredFixture(t, name)
 	ctx = postgres.WithLivemode(context.Background(), false)
 	stripeTax = newReversalDouble(t)
 	f.engine.SetTaxProviderResolver(tax.NewResolver(stripeTax))
@@ -101,7 +101,7 @@ func switchedTenant(t *testing.T, name, now string) (f *thresholdFixture, ctx co
 	return f, ctx, svc, stripeTax, inv.ID
 }
 
-func pendingTaxReversal(t *testing.T, f *thresholdFixture, ctx context.Context, invoiceID string) bool {
+func pendingTaxReversal(t *testing.T, f *meteredFixture, ctx context.Context, invoiceID string) bool {
 	t.Helper()
 	pending, err := f.invStore.ListPendingTaxReversal(ctx, 500, false)
 	if err != nil {

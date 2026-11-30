@@ -434,9 +434,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
 			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
 		}, 404, "subscription not found", 201},
-		{"billing thresholds [subscription_item_id]", "PUT", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/billing-thresholds" }, func(_, f scopeRefs) any {
-			return map[string]any{"item_thresholds": []map[string]any{{"subscription_item_id": f.activeItem, "usage_gte": "100"}}}
-		}, 422, "", 200},
 		{"subscription item update [path item]", "PATCH", func(o, f scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items/" + f.item }, func(o, _ scopeRefs) any {
 			return map[string]any{"new_plan_id": o.plan2}
 		}, 404, "", 0},
@@ -445,10 +442,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}, none, 404, "", 0},
 		{"subscription schedule cancel [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-cancel", sub), none, 404, "", 0},
 		{"subscription scheduled cancel clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-cancel", sub), none, 404, "", 0},
-		{"subscription billing thresholds [path subscription]", "PUT", at("/v1/subscriptions/%s/billing-thresholds", sub), func(_, _ scopeRefs) any {
-			return map[string]any{"amount_gte": 1000}
-		}, 404, "", 0},
-		{"subscription billing thresholds clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/billing-thresholds", sub), none, 404, "", 0},
 		{"subscription retry billing [path subscription]", "POST", at("/v1/subscriptions/%s/retry-billing", sub), none, 404, "", 0},
 		{"subscription cancel [path subscription]", "POST", at("/v1/subscriptions/%s/cancel", sub), none, 404, "", 200},
 

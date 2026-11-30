@@ -3,7 +3,6 @@ package subscription
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -56,9 +55,6 @@ type Handler struct {
 	svc         *Service
 	tzLocator   TenantLocator
 	auditLogger auditRecorder
-	// invoiceLabels names the invoices activity rows link to (ADR-128).
-	// Optional: unset, rows name no invoice by link.
-	invoiceLabels InvoiceLabeler
 }
 
 func NewHandler(svc *Service) *Handler {
@@ -130,11 +126,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/schedule-cancel", h.scheduleCancel)
 	r.Delete("/{id}/scheduled-cancel", h.clearScheduledCancel)
 	r.Post("/{id}/retry-billing", h.retryBilling)
-
-	// Billing thresholds — early-invoice (billing threshold) config. PUT writes the full
-	// (amount, reset, items) triple; DELETE clears it. Idempotent.
-	r.Put("/{id}/billing-thresholds", h.setBillingThresholds)
-	r.Delete("/{id}/billing-thresholds", h.clearBillingThresholds)
 
 	// An item's plan changes at the end of the period: PATCH schedules the
 	// change, and DELETE .../pending-change cancels it.
@@ -272,7 +263,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		// may be sent again, as may a cancel that lost a deadlock or a lock
 		// wait: the only thing either commits first is an ended period's
 		// invoice, which the period CAS never bills twice (ADR-136).
-		if errors.Is(err, ErrWatermarkMoved) {
+		if errors.Is(err, ErrPeriodMoved) {
 			err = respond.ConcurrentChange()
 		}
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
@@ -353,117 +344,6 @@ func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
 		"invoices_generated": res.InvoicesGenerated,
 		"still_due":          res.StillDue,
 	})
-}
-
-// setBillingThresholds writes the early-invoice (billing threshold) config onto a
-// subscription. Body shape:
-//
-//	{
-//	  "amount_gte": 50000,                    // optional, integer cents
-//	  "item_thresholds": [                    // optional, always-array
-//	    {"subscription_item_id": "si_xxx", "usage_gte": "1000"}
-//	  ]
-//	}
-//
-// At least one of amount_gte or item_thresholds must be supplied. Returns
-// 422 on validation failure (terminal sub, unknown item id, negative
-// usage_gte, multi-currency item set, an unknown field such as the removed
-// reset_billing_cycle, etc). A fire always keeps the billing period.
-//
-// Replaces the full set on every call: the per-item rows for any item not
-// in the new slice are deleted by the store.
-func (h *Handler) setBillingThresholds(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var input BillingThresholdsInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	// Multi-currency check: read the sub's items, fetch each item's plan, and
-	// reject when the set spans more than one currency. A threshold expressed in cents only makes sense against a
-	// single-currency line set. The one currency rides the audit row, so the
-	// activity line can show the amount as money (ADR-128, B9).
-	var thresholdCurrency string
-	if h.svc.plans != nil {
-		// A read error fails the request: skipping it would let a cents
-		// threshold onto a mixed-currency sub.
-		sub, gerr := h.svc.Get(r.Context(), tenantID, id)
-		if gerr != nil {
-			respond.FromError(w, r, gerr, "subscription")
-			return
-		}
-		if len(sub.Items) > 0 {
-			seen := make(map[string]struct{}, 2)
-			for _, it := range sub.Items {
-				p, perr := h.svc.plans.GetPlan(r.Context(), tenantID, it.PlanID)
-				if perr != nil {
-					respond.FromError(w, r, fmt.Errorf("get plan %s: %w", it.PlanID, perr), "plan")
-					return
-				}
-				if p.Currency != "" {
-					seen[p.Currency] = struct{}{}
-				}
-			}
-			if len(seen) > 1 {
-				respond.ValidationField(w, r, "billing_thresholds",
-					"billing thresholds are not supported on multi-currency subscriptions")
-				return
-			}
-			for c := range seen {
-				thresholdCurrency = c
-			}
-		}
-	}
-
-	sub, err := h.svc.SetBillingThresholds(r.Context(), tenantID, id, input)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	if h.auditLogger != nil {
-		meta := map[string]any{
-			"action":               domain.SubAuditThresholdsSet,
-			"customer_id":          sub.CustomerID,
-			"amount_gte":           input.AmountGTE,
-			"item_threshold_count": len(input.ItemThresholds),
-		}
-		if thresholdCurrency != "" {
-			meta["currency"] = thresholdCurrency
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, meta)
-	}
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
-// clearBillingThresholds removes any threshold configuration on a
-// subscription. Idempotent — clearing on a sub that has no threshold returns
-// 200 with the unchanged subscription. Returns 404 only when the
-// subscription itself doesn't exist.
-func (h *Handler) clearBillingThresholds(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	sub, err := h.svc.ClearBillingThresholds(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, map[string]any{
-			"action":      domain.SubAuditThresholdsCleared,
-			"customer_id": sub.CustomerID,
-		})
-	}
-
-	h.respondSub(w, r, http.StatusOK, sub)
 }
 
 // clearScheduledCancel removes any prior schedule. The store queues
@@ -686,45 +566,13 @@ func planLabel(planID string, planNames map[string]string) string {
 	return planID
 }
 
-// plural returns "s" for n != 1, else "". Tiny helper to avoid the
-// "1 thresholds" / "2 threshold" pluralization mistake.
+// plural returns "s" for n != 1, else "", so a count reads "1 day" and
+// "2 days".
 func plural(n int) string {
 	if n == 1 {
 		return ""
 	}
 	return "s"
-}
-
-// InvoiceLabeler names an invoice a subscription activity row links to: a
-// spend threshold's early invoice (ADR-128 rule 8). An error (the invoice no longer
-// exists, or could not be read) leaves the row's invoice as plain text.
-type InvoiceLabeler interface {
-	InvoiceNumber(ctx context.Context, tenantID, invoiceID string) (string, error)
-}
-
-// SetInvoiceLabeler wires the invoice numbers the timeline's links show.
-// Unset, rows name no invoice by link.
-func (h *Handler) SetInvoiceLabeler(l InvoiceLabeler) { h.invoiceLabels = l }
-
-// invoiceNumbers looks up the number of every invoice the entries name, once
-// each. An invoice that cannot be read is left out, so its row links nothing.
-func (h *Handler) invoiceNumbers(ctx context.Context, tenantID string, entries []domain.AuditEntry) map[string]string {
-	out := map[string]string{}
-	if h.invoiceLabels == nil {
-		return out
-	}
-	tried := map[string]bool{}
-	for _, e := range entries {
-		id := metaString(e.Metadata, "invoice_id")
-		if id == "" || tried[id] {
-			continue
-		}
-		tried[id] = true
-		if num, err := h.invoiceLabels.InvoiceNumber(ctx, tenantID, id); err == nil && num != "" {
-			out[id] = num
-		}
-	}
-	return out
 }
 
 func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
@@ -799,7 +647,7 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			labels := lineLabels{plans: planNames, invoices: h.invoiceNumbers(r.Context(), tenantID, entries)}
+			labels := lineLabels{plans: planNames}
 			for _, e := range entries {
 				line := describeSubscriptionAction(e.Action, e.Metadata, labels)
 				ev := TimelineEvent{

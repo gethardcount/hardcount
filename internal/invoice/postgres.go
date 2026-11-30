@@ -176,7 +176,6 @@ const (
 	idxInvoicesBillingPeriodDedup  = "idx_invoices_billing_period_dedup"
 	idxInvoicesInvoiceNumberUnique = "invoices_tenant_id_livemode_invoice_number_key"
 	idxInvoicesPublicTokenUnique   = "idx_invoices_public_token_hash"
-	idxInvoicesThresholdPerCycle   = "idx_invoices_threshold_unique_per_cycle"
 )
 
 // mapInvoiceUniqueViolation routes a Postgres unique-violation error to
@@ -213,9 +212,6 @@ func mapInvoiceUniqueViolation(err error, inv domain.Invoice) error {
 		// row (would expose another invoice via the duplicate URL).
 		return errs.AlreadyExists("public_token",
 			"public token collision — regenerate").WithCode("invoice_public_token_collision")
-	case idxInvoicesThresholdPerCycle:
-		return errs.AlreadyExists("threshold_cycle",
-			"threshold invoice already exists for this subscription cycle").WithCode(errs.CodeInvoiceThresholdCycleTaken)
 	}
 	// Unknown constraint — surface the constraint name in the message
 	// so the operator + logs identify what fired, instead of squashing
@@ -1202,10 +1198,7 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// An unpaid top-up is the one draft that may be paid: its line, tax and
 	// credit validity were decided when it was created, and this payment
 	// issues it (issueAndPayTopupLockedTx).
-	// FOR NO KEY UPDATE serializes with every other writer of the row and
-	// leaves a period closer's FOR KEY SHARE watermark read free
-	// (GetLatestThresholdInvoiceForCycleTx): a payment does not move the
-	// watermark, so the closer need not wait for it.
+	// FOR NO KEY UPDATE serializes with every other writer of the row.
 	var status, taxStatus string
 	var reason sql.NullString
 	var amountDue int64
@@ -2467,7 +2460,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		}
 		return domain.Invoice{}, err
 	}
-	// Born issued (cycle close, threshold, cancel final, day-1):
+	// Born issued (cycle close, cancel final, day-1):
 	// copy the parties in this same transaction (ADR-109).
 	if inv.Status != domain.InvoiceDraft {
 		if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
@@ -4003,171 +3996,6 @@ func (s *PostgresStore) GetByPublicToken(ctx context.Context, token string) (dom
 		return domain.Invoice{}, false, err
 	}
 	return inv, livemode, nil
-}
-
-// thresholdBillsWindow is the one predicate for "this threshold invoice
-// billed its window": every status but voided (ADR-066 amendment
-// 2026-10-23). A write-off ends collection, not the sale (ADR-111, ADR-113),
-// and a written-off invoice can still be paid (an offline payment, a card
-// charge that settles late), so its window stays billed: no later invoice
-// bills it again. Only a void, which can never be paid, reopens it. Every
-// watermark read below uses this constant, so the closers (cycle close and
-// its in-tx re-read, immediate cancel), the operator preview, the live
-// balance and the after_close classifier cannot disagree. Unqualified on purpose: every
-// query that uses it reads one table.
-const thresholdBillsWindow = `status <> 'voided'`
-
-// thresholdAnyStatus is the fire-once probe's status predicate: none.
-const thresholdAnyStatus = `TRUE`
-
-// ThresholdWatermarks returns two instants for the subscription's cycle
-// [periodStart, periodEnd), over the period's threshold invoices. Usage
-// ingest reads them before it writes an event (usage.ThresholdWatermark):
-//
-//   - billedThrough is the closers' watermark: the latest
-//     billing_period_end of a threshold invoice that still bills its window
-//     (thresholdBillsWindow: not voided; a written-off one counts). Nil when
-//     none.
-//   - paidThrough is the latest billing_period_end of a paid one. Nil when
-//     none. It never passes billedThrough, and it never falls back: a paid
-//     invoice can be neither voided nor written off (updateStatusInTx's
-//     allowed sources), so the close's watermark stays at or past it.
-//
-// billedThrough falls back only on a void, and a void is final: the cycle
-// has one threshold invoice (idx_invoices_threshold_unique_per_cycle), so
-// nothing raises it again in that cycle.
-func (s *PostgresStore) ThresholdWatermarks(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (billedThrough, paidThrough *time.Time, err error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	var billed, paid sql.NullTime
-	err = tx.QueryRowContext(ctx, `
-		SELECT MAX(billing_period_end) FILTER (WHERE `+thresholdBillsWindow+`),
-		       MAX(billing_period_end) FILTER (WHERE status = 'paid')
-		FROM invoices
-		WHERE subscription_id = $1
-		  AND billing_reason = 'threshold'
-		  AND billing_period_start >= $2
-		  AND billing_period_start < $3
-	`, subscriptionID, periodStart, periodEnd).Scan(&billed, &paid)
-	if err != nil {
-		return nil, nil, err
-	}
-	if billed.Valid {
-		billedThrough = &billed.Time
-	}
-	if paid.Valid {
-		paidThrough = &paid.Time
-	}
-	return billedThrough, paidThrough, nil
-}
-
-// GetLatestThresholdInvoiceForCycle returns the newest threshold-fired
-// invoice for the cycle window [periodStart, periodEnd) that still bills its
-// window (thresholdBillsWindow: not voided; a written-off one counts). It is
-// the "billed through" watermark of every closer: usage before its
-// billing_period_end landed on it, so the closer bills only the residual
-// window; without it a threshold fire's window would be billed twice. A fire
-// bills no base fee, so the invoice existing says nothing about the base:
-// only one made before that change carries a base line, and the closers skip
-// the base on that line alone (billing.thresholdWatermark.billedBase).
-// Window-scoped by
-// billing_period_start so the watermark generalizes to several fires per
-// cycle. errs.ErrNotFound when the cycle has no such invoice.
-func (s *PostgresStore) GetLatestThresholdInvoiceForCycle(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	if subscriptionID == "" {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-	return s.thresholdInvoiceForCycleTx(ctx, tx, subscriptionID, periodStart, periodEnd, thresholdBillsWindow, "")
-}
-
-// GetLatestThresholdInvoiceForCycleTx is GetLatestThresholdInvoiceForCycle
-// on the caller's tx, holding the invoice row FOR KEY SHARE until that tx
-// ends. Its callers are the period's closers (the cycle close's in-tx
-// re-read, ADR-115; the immediate cancel), and each calls it after its tx
-// locked the subscription row.
-//
-// Under READ COMMITTED a statement issued after the closer's row-lock wait
-// sees every threshold fire that committed before it took the lock, so the
-// closer can prove the watermark it built its lines against is still the
-// watermark, and roll back if a fire landed in between. The lock does the
-// same for a void (ADR-066 amendment 2026-10-23). A void locks the invoice
-// FOR UPDATE (UpdateStatusWithReversalPrior), which conflicts with this
-// lock. A void that holds the row when the read runs is waited for: the row
-// is re-checked after it commits, a voided row no longer matches, and the
-// closer bills the reopened window. A void that arrives after the read waits
-// for the closer's commit, so it lands after the period's invoice and the
-// window is forgiven. Without the lock that void could commit first and
-// still find its window billed nowhere.
-//
-// FOR KEY SHARE, not FOR SHARE: the paid flips (markPaidReportingTransition,
-// the credit note's LockForCreditNoteTx, SettleZeroDue) lock the invoice FOR
-// NO KEY UPDATE, which this lock does not wait for and does not block. Only
-// a void changes the watermark, so a payment need not wait for the closer,
-// nor the closer for it. Every writer that locks the invoice FOR UPDATE (void, write-off, charge
-// claims, payment failures, draft edits, disputes) takes no subscription
-// lock in that transaction, except the cancel's own prebill void, which
-// already holds it.
-//
-// tenantID is accepted for symmetry with the store's other *Tx methods; RLS
-// scoping rides the tx's tenant binding.
-func (s *PostgresStore) GetLatestThresholdInvoiceForCycleTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	if subscriptionID == "" {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	return s.thresholdInvoiceForCycleTx(ctx, tx, subscriptionID, periodStart, periodEnd, thresholdBillsWindow, "FOR KEY SHARE")
-}
-
-// GetThresholdInvoiceForCycleAnyStatus is the fire-once probe's read: the
-// cycle window's newest threshold invoice in ANY status. The partial unique
-// index idx_invoices_threshold_unique_per_cycle keeps one threshold invoice
-// per (subscription, billing_period_start) whatever its status, so a voided
-// or written-off fire still holds the cycle's one slot and no later fire can
-// insert. Probing with the watermark predicate instead re-evaluated the
-// crossing every tick after a void (and, before 2026-10-23, after a
-// write-off), running a paid tax calculation before the index refused the
-// insert. Never a watermark: a voided row billed nothing.
-func (s *PostgresStore) GetThresholdInvoiceForCycleAnyStatus(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error) {
-	if subscriptionID == "" {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-	return s.thresholdInvoiceForCycleTx(ctx, tx, subscriptionID, periodStart, periodEnd, thresholdAnyStatus, "")
-}
-
-// thresholdInvoiceForCycleTx reads the newest threshold invoice whose
-// billing_period_start falls in [periodStart, periodEnd) and that matches
-// statusPredicate, with lockClause ("" or "FOR KEY SHARE") on the row it
-// returns. Both are this file's constants, never caller input.
-func (s *PostgresStore) thresholdInvoiceForCycleTx(ctx context.Context, tx *sql.Tx, subscriptionID string, periodStart, periodEnd time.Time, statusPredicate, lockClause string) (domain.Invoice, error) {
-	var inv domain.Invoice
-	err := tx.QueryRowContext(ctx, `
-		SELECT `+invCols+` FROM invoices i
-		WHERE i.subscription_id = $1
-		  AND i.billing_reason = 'threshold'
-		  AND `+statusPredicate+`
-		  AND i.billing_period_start >= $2
-		  AND i.billing_period_start < $3
-		ORDER BY i.billing_period_end DESC
-		LIMIT 1
-		`+lockClause+`
-	`, subscriptionID, periodStart, periodEnd).Scan(s.scanInvDest(&inv)...)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	return inv, err
 }
 
 // invoiceAmountShown is the invoice's amount as the Invoices list's "Amount"

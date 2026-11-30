@@ -12,13 +12,11 @@ import (
 // subscription's usage through the rater (ADR-130 §10), so the customer page
 // prices usage the way the invoice does.
 
-// RateCurrentPeriod rates the subscription's whole current period as its
-// close would bill it if no threshold invoice had billed part of it: its
-// plan windows, usage floors and tier ladder (rateCurrentPeriod). Usage a
-// threshold invoice already billed is counted: this is the period's usage,
-// not what is left to bill (the live balance's unbilled usage).
+// RateCurrentPeriod rates the subscription's current period as its close
+// would bill it now: its plan windows and usage floors (rateCurrentPeriod),
+// the figure the live balance's unbilled usage is built from.
 func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription) (domain.RatedSubscription, error) {
-	cp, err := e.rateCurrentPeriod(ctx, sub, wholePeriod)
+	cp, err := e.rateCurrentPeriod(ctx, sub)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
@@ -56,13 +54,6 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	clamped, _ := meterUsageIntervals(stretches, planMeters, nil, floors)
-	var windows []rateWindow
-	for _, k := range sortedPlanMeters(clamped) {
-		for _, iv := range mergeUsageIntervals(clamped[k]) {
-			windows = append(windows, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv, pass: passEvery})
-		}
-	}
 	r := rater{
 		prices: src,
 		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
@@ -73,7 +64,7 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 		tenantID:   sub.TenantID,
 		customerID: sub.CustomerID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, windows, nil)
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters, floors)))
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}

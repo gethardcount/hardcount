@@ -72,15 +72,6 @@ hand, can bill it.
 - Usage on a canceled subscription is not flagged `after_close`, even for
   a period that was invoiced: it counts as `outside_subscription`. The
   steps below find it too.
-- A spend-threshold invoice bills a period's usage early, up to one
-  `INVOICE_GRACE_PERIOD` before it is built (its `billing_period_end`), and
-  the period's own invoice then bills only the usage stamped from that
-  instant on. Usage stamped before it but arriving after the
-  spend-threshold invoice is built is on neither.
-  While that invoice is not paid (open or written off), such usage is not
-  flagged, so the counter misses it
-  ([Spend thresholds](../../concepts/invoices.md#spend-thresholds-an-invoice-made-early)).
-  The steps below find it too.
 
 **Check:** `METRICS_TOKEN` is the token your server asks for on `/metrics`
 ([Settings](../../settings.md)). On Docker Compose, Hardcount's log is
@@ -101,8 +92,6 @@ rows of `PLAN`, this subscription's plan.
    - the period's own invoice: the one built when the period ended. For a
      plan whose base fee is billed in advance (at the start of each
      period), it carries the next period's dates;
-   - any spend-threshold invoice of the period (`billing_reason`
-     `threshold`);
    - any one-off invoice (`billing_reason` `manual`) that step 4 made for
      this period: its memo starts `Late usage for` and the period's invoice
      number. Keep also one you know billed this usage. Never keep one made
@@ -110,9 +99,10 @@ rows of `PLAN`, this subscription's plan.
      [usage with no price](usage-with-no-price.md): that usage is not part
      of the step 3 total.
 
-   Note also any voided spend-threshold invoice of the period: step 3
-   needs it. If step 4 made a draft before, finalize that draft (step 5)
-   rather than make another.
+   If step 4 made a draft before, finalize that draft (step 5) rather than
+   make another. If the period also has an invoice with `billing_reason`
+   `threshold`, voided or not, see
+   [A period with a `threshold` invoice](#a-period-with-a-threshold-invoice).
 
    ```bash
    CUSTOMER=<customer id>
@@ -124,19 +114,16 @@ rows of `PLAN`, this subscription's plan.
    If the period's own invoice is not there, read the subscription with the
    check in [The invoice is not built yet](#the-invoice-is-not-built-yet):
    - **Its current period still holds the usage:** the invoice is not
-     built yet. Stop, and come back once it is. It bills this usage,
-     except usage stamped before a spend-threshold invoice of the period
-     that is not voided.
+     built yet. Stop, and come back once it is. It bills this usage.
    - **Its current period starts after the usage:** the period ended with
      nothing to bill, so it has no invoice. Go on. Step 3 takes the
      period's start and end, and step 4 takes the subscription ID as
      `INVOICE`, the period's start as `NUMBER` and the plan's currency.
 
-2. **Save the usage lines of the period's own and spend-threshold
-   invoices:**
+2. **Save the usage lines of the period's own invoice:**
 
    ```bash
-   for INV in <the invoice ids>; do
+   for INV in <its id>; do
      curl -sS "$API/v1/invoices/$INV" -H "Authorization: Bearer $KEY" \
        | jq -c '.line_items[] | select(.line_type == "usage")
            | {price_id, quantity, amount_cents, total_amount_cents, billing_period_start, billing_period_end}'
@@ -149,15 +136,6 @@ rows of `PLAN`, this subscription's plan.
    - If the invoices have no usage line: use the dates of the period's own
      invoice. For a plan billed in advance, use those of the invoice built
      one period earlier instead: they are this period's.
-   - If a spend-threshold invoice of the period was voided after the
-     period's own invoice was built (its `voided_at` is later than that
-     invoice's `created_at`), its usage is billed nowhere. Set `FROM` to
-     the voided invoice's `billing_period_start`, the period start: its
-     usage is then part of the difference below. If you voided it to
-     forgive that usage, also subtract its usage lines from the total:
-     their `amount_cents`, or their `total_amount_cents` when `INCLUSIVE`
-     (below) is `true`. Read them with `GET /v1/invoices/<its id>`, not
-     with the step 2 loop, which would replace `lines.ndjson`.
 
    The usage call prices the window at the plan's prices and the
    customer's overrides as they are now, not as they were then. So first
@@ -267,10 +245,35 @@ rows of `PLAN`, this subscription's plan.
 **To stop it happening again:** if a pipeline often delivers later than
 the grace, raise `INVOICE_GRACE_PERIOD` above its worst delay (a duration
 such as `3h`, at most `72h`) and restart. Every period-end invoice then
-comes that much later, and so does every spend-threshold invoice.
+comes that much later.
 
 **Verify:** step 1's list shows the one-off invoice, `finalized` or `paid`,
 with its memo.
+
+### A period with a `threshold` invoice
+
+An invoice with `billing_reason` `threshold` billed part of a period's
+usage before the period ended. Hardcount does not make one; one in your
+records comes from a release before migration 00259
+([upgrade note](../../upgrades.md#migration-00259-billing-thresholds-are-removed)).
+How the steps above treat it depends on what the period's own invoice
+billed:
+
+- **The whole period,** when that invoice was built after your upgrade to
+  migration 00259, or after the `threshold` invoice was voided. Leave the
+  `threshold` invoice out of steps 1 to 3.
+- **Part of it,** in every other case: for a sum or count meter, only the
+  usage stamped from the `threshold` invoice's `billing_period_end` on.
+  - If the `threshold` invoice is not voided, step 1 keeps it, and step 2
+    saves its usage lines too: add its id to the loop.
+  - If it was voided after the period's own invoice was built (its
+    `voided_at` is later than that invoice's `created_at`), its usage is
+    billed nowhere. In step 3, set `FROM` to its `billing_period_start`,
+    the period start: its usage is then part of the difference. If you
+    voided it to forgive that usage, also subtract its usage lines from the
+    total: their `amount_cents`, or their `total_amount_cents` when
+    `INCLUSIVE` is `true`. Read them with `GET /v1/invoices/<its id>`, not
+    with the step 2 loop, which would replace `lines.ndjson`.
 
 ## Other things the grace delays
 
@@ -285,11 +288,7 @@ with its memo.
   plan. `subscription.canceled` is sent then, with `canceled_at` at the
   period's end.
 - **The subscription's period.** During the grace the subscription still
-  shows the ended period. Spend thresholds and the current credit balance
-  do not count the new period's usage until the invoice is built.
-- **A spend-threshold invoice.** It bills usage up to one grace before it is
-  built, so it comes at least one grace after the usage that crossed the
-  threshold. A crossing within the last grace of a period makes no
-  threshold invoice; the period's own invoice bills it.
+  shows the ended period. The current credit balance does not count the
+  new period's usage until the invoice is built.
 
 Related: [ADR-120](../../adr/120-invoice-grace-period-for-late-usage.md).

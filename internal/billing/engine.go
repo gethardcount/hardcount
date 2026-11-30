@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -81,9 +80,6 @@ type Engine struct {
 	// invoiceGrace is INVOICE_GRACE_PERIOD (ADR-120): how long after a period
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
-	// deferredThresholdNotes dedups the crossed-but-deferred loudness
-	// artifact to once per (sub, period) — see noteThresholdDeferred.
-	deferredThresholdNotes sync.Map
 
 	// ADR-101 segment-source seam (intervals_reader.go): the snapshot
 	// reader, the boot-frozen mode (off|shadow|on), and the parity
@@ -125,8 +121,8 @@ func (e *Engine) SetAuditLogger(a AuditWriter) {
 func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 
 // finalizeAuditEntry builds the finalize audit row for an invoice the engine
-// created already-finalized (cycle close, subscription create, cancel-final,
-// threshold), or returns ok=false for a draft.
+// created already-finalized (cycle close, subscription create, cancel-final),
+// or returns ok=false for a draft.
 //
 // Drafts (tax pending) are skipped: they finalize later,
 // and invoice.Service.finalizeHook writes the row on that finalize's
@@ -249,7 +245,7 @@ type DunningStarter interface {
 }
 
 // DunningResolver resolves an active dunning run when an invoice settles via a
-// BACKGROUND path — a credit-cover sweep or threshold-close that MarkPaids the
+// BACKGROUND path — a credit-cover sweep or a period close that MarkPaids the
 // invoice WITHOUT going through the invoice handler (which is the only place that
 // resolved dunning before this). Without it, a paid invoice keeps an active
 // dunning run: a stale red badge, and — worse — on the run's next due tick
@@ -328,11 +324,9 @@ type SubscriptionReader interface {
 	// tx, so a CAS miss rolls back before any invoice exists.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 	// ClosePeriodTx is THE period writer: one UPDATE that row-locks the
-	// subscription and proves `expected` (status, period start, watermark),
-	// then re-stamps the period. subscription.ErrWatermarkMoved when the
-	// snapshot is stale — the caller wrote nothing. The threshold fire calls
-	// it verify-only (same values) to take the lock and prove the
-	// snapshot before inserting.
+	// subscription and proves `expected` (status, period start,
+	// next_billing_at), then re-stamps the period. subscription.ErrPeriodMoved
+	// when the snapshot is stale — the caller wrote nothing.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 	// ApplyDuePendingItemPlansAtomic swaps plan_id ← pending_plan_id for every
 	// item on the subscription whose pending_plan_effective_at <= now, in one
@@ -345,33 +339,15 @@ type SubscriptionReader interface {
 	// appliedAt.
 	ApplyDuePendingItemPlansAtomic(ctx context.Context, tenantID, subscriptionID string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error)
 
-	// EnqueueEventTx queues eventType for the subscription on the caller's
-	// tx, carrying the subscription as tx reads it, and extra beside it. The
-	// threshold fire queues subscription.threshold_crossed with it on the
-	// fire's transaction, so the event commits with the fire.
-	EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error
-
 	// FireScheduledCancellationTx is the terminal cycle close (ADR-115): on
 	// the closer's tx it flips a sub flagged cancel_at_period_end to
 	// canceled, CAS-ing on `expected` as well as status='active',
 	// seals its intervals and enqueues subscription.canceled; the final
 	// invoice is inserted on the same tx. The `at` argument is the close's
-	// instant, written as canceled_at. subscription.ErrWatermarkMoved covers
+	// instant, written as canceled_at. subscription.ErrPeriodMoved covers
 	// both "period moved" and "already terminated" — the closer's snapshot is
 	// stale either way.
 	FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error)
-
-	// ListWithThresholds returns active subscriptions in the given
-	// livemode partition that have at least one billing threshold configured
-	// (amount or per-item). Drives the threshold scan tick — each row is
-	// rated against its current partial-cycle running totals to decide
-	// whether to fire an early finalize. Hydrated with Items and
-	// BillingThresholds so the scan doesn't issue per-sub follow-up reads.
-	// afterID is the drain cursor: only subs with id > afterID are returned
-	// (ORDER BY id), "" starts from the beginning. ScanThresholds pages with
-	// it until a short batch so the WHOLE candidate set is scanned every tick
-	// — a plain LIMIT would silently disable spend caps past the first batch.
-	ListWithThresholds(ctx context.Context, livemode bool, afterID string, limit int) ([]domain.Subscription, error)
 }
 
 // UsageAggregator reads a customer's usage of a meter over a window, as
@@ -397,8 +373,8 @@ type PricingReader interface {
 	// PlanPricesAt is the ONE price resolution every rating path shares
 	// (ADR-130 §4): the plan's prices that take part at `at`, the plan's pin
 	// of the period being priced, each with its version in force then, in
-	// claim order. Close, cancel, threshold fire, preview and live balance
-	// agree by construction, and an edit saved mid-close cannot mix versions
+	// claim order. Close, cancel, preview and live balance agree by
+	// construction, and an edit saved mid-close cannot mix versions
 	// inside one invoice.
 	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
 	// GetOverrideAt resolves the customer's negotiated price in force at
@@ -417,25 +393,6 @@ type InvoiceWriter interface {
 	// atomically with the change.
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	// GetLatestThresholdInvoiceForCycle returns the threshold watermark: the
-	// newest threshold-fired invoice whose billing_period_start falls inside
-	// [periodStart, periodEnd) and that still bills its window — any status
-	// but voided; a written-off one keeps its window billed (ADR-066
-	// amendment 2026-10-23). errs.ErrNotFound when there is none.
-	GetLatestThresholdInvoiceForCycle(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error)
-	// GetThresholdInvoiceForCycleAnyStatus is the fire-once probe's read: the
-	// same window in ANY status, since the cycle's one threshold slot
-	// (idx_invoices_threshold_unique_per_cycle) is held whatever the status.
-	// The full row lets the probe also HEAL a crash between invoice-create
-	// and the $0/credited MarkPaid (ADR-066). Never a watermark.
-	GetThresholdInvoiceForCycleAnyStatus(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error)
-	// GetLatestThresholdInvoiceForCycleTx is the same read on the closer's tx
-	// (ADR-115): issued after the row-lock CAS it sees every fire that
-	// committed before the lock, so the closer proves the watermark it built
-	// its lines against is still the watermark — or rolls back. It holds the
-	// threshold invoice FOR KEY SHARE until the tx ends, so a void after the
-	// read lands after the closer's commit; a payment does not wait for it.
-	GetLatestThresholdInvoiceForCycleTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
 	// SetNoPMNotifiedAt stamps the send-once marker for the no-PM setup-link
@@ -783,7 +740,7 @@ func (e *Engine) SetDunningStarter(d DunningStarter) {
 }
 
 // SetDunningResolver wires the resolver that closes an active dunning run when an
-// invoice settles via a background path (credit-cover sweep / threshold close).
+// invoice settles via a background path (credit-cover sweep / period close).
 // See the DunningResolver doc-comment.
 func (e *Engine) SetDunningResolver(d DunningResolver) {
 	e.dunningResolver = d
@@ -937,48 +894,28 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 // so a meter is billed only for the time a plan pricing it was on the
 // subscription, and each stretch by its own plan (ADR-130 §9): a plan change,
 // or an item an earlier release added or removed in the middle of the
-// period, splits it. Every closer that bills a period's usage by segment
-// calls this: the period close (buildLineItems), the immediate cancel
-// (buildCancelLineItems), the threshold invoice (readThresholdUsage), the
-// previews, the live credit read (unbilledUsageCents) and customer usage.
+// period, splits it. Every reader that bills or rates a period's usage by
+// segment calls this: the period close (buildLineItems), the immediate cancel
+// (buildCancelLineItems), the previews, the live credit read and customer
+// usage (rateCurrentPeriod), and usage ingest (PeriodPlan.UsageWindows).
 //
-// floors moves each window's start first (usageFloors.start), in both maps:
-// another subscription's usage is nobody's here, whatever the bucket.
-//
-// TWO maps (ADR-066 §4): clamped carries the watermark-CLAMPED windows that
-// additive (sum/count) buckets bill from; usage in
-// [periodStart, billedThrough) already landed on the mid-cycle threshold
-// invoice. full carries the UNCLAMPED windows: non-additive (max/last)
-// buckets that the fire deliberately deferred (no line on the watermark
-// invoice) must aggregate over the full window, because clamping a max to
-// the residual window drops a pre-fire peak (partial-window mis-bill), and
-// splitting it double-bills. With no watermark full is empty and only
-// clamped is used.
+// floors moves each window's start first (usageFloors.start): another
+// subscription's usage is nobody's here.
 //
 // A meter's usage at one instant is in one window (oneWindowPerInstant).
 // Intervals are not merged; callers run mergeUsageIntervals.
-func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string, billedThrough *time.Time, floors usageFloors) (clamped, full map[planMeter][]usageInterval) {
-	var clampedParts, fullParts []stretchWindow
+func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string, floors usageFloors) map[planMeter][]usageInterval {
+	var parts []stretchWindow
 	for _, st := range stretches {
 		for _, mid := range planMeters[st.planID] {
-			k := planMeter{planID: st.planID, meterID: mid}
 			s := floors.start(mid, st.start, st.end)
-			if billedThrough != nil && st.end.After(s) {
-				fullParts = append(fullParts, stretchWindow{key: k, st: st, iv: usageInterval{s, st.end}})
-			}
-			// Clamp to the threshold watermark. Intervals fully inside the
-			// billed window drop out entirely. Nil watermark = no threshold
-			// invoice this period = no clamp.
-			if billedThrough != nil && s.Before(*billedThrough) {
-				s = *billedThrough
-			}
 			if !st.end.After(s) {
 				continue
 			}
-			clampedParts = append(clampedParts, stretchWindow{key: k, st: st, iv: usageInterval{s, st.end}})
+			parts = append(parts, stretchWindow{key: planMeter{planID: st.planID, meterID: mid}, st: st, iv: usageInterval{s, st.end}})
 		}
 	}
-	return oneWindowPerInstant(clampedParts), oneWindowPerInstant(fullParts)
+	return oneWindowPerInstant(parts)
 }
 
 // stretchWindow is one stretch's window for one meter, before
@@ -1110,8 +1047,8 @@ func emitBaseSegmentLine(seg baseSegment, plan domain.Plan, period domain.CycleP
 }
 
 // errPeriodMoved: billOnePeriod wrote NOTHING because its snapshot went stale —
-// another closer (a threshold fire, a cancel, a sibling close) committed
-// between this close's read and its write (ADR-115).
+// another closer (a cancel, a sibling close) committed between this close's
+// read and its write (ADR-115).
 // billSubscription re-reads once and re-plans; a second miss leaves the sub
 // to the next fetch.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
@@ -1131,27 +1068,19 @@ type periodCloseOutcome struct {
 //     stale snapshot fails here and never reaches an insert; a closer that
 //     blocks on another closer's lock re-evaluates the CAS against the row
 //     that closer committed.
-//  2. threshold-watermark re-read on this tx: the fire the lines were built
-//     against (builtAgainst) must still be the newest fire for the period —
-//     nil vs nil, or the same instant. A reset=false fire that committed
-//     between buildLineItems and this tx does not move the period (the CAS
-//     passes) but has already billed part of the window; this compare is
-//     what catches it. So does a void that committed in between. The read
-//     holds the threshold invoice FOR KEY SHARE, so a later void waits for
-//     this commit (a payment does not).
-//  3. NextInvoiceNumberTx — after the CAS, so a lost race burns no number.
-//  4. CreateInvoiceWithLineItemsTx + emitFinalizeAuditTx (ADR-090 shared fate).
-//  5. the subscription.net_negative_usage row for belowZero, when any usage
+//  2. NextInvoiceNumberTx — after the CAS, so a lost race burns no number.
+//  3. CreateInvoiceWithLineItemsTx + emitFinalizeAuditTx (ADR-090 shared fate).
+//  4. the subscription.net_negative_usage row for belowZero, when any usage
 //     was below zero (net_negative.go), with or without an invoice.
 //
-// Steps 3-4 run only when lines != nil (an empty close advances without an
+// Steps 2-3 run only when lines != nil (an empty close advances without an
 // invoice). No network I/O inside: tax ran before, CommitTax / credits /
 // charge run after. The invoice store queues the invoice's invoice.finalized
-// on this tx. Error contract: subscription.ErrWatermarkMoved
+// on this tx. Error contract: subscription.ErrPeriodMoved
 // → errPeriodMoved (nothing written); anything else, a unique violation
 // included, is an error and nothing is written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
-	periodStart, periodEnd, nextStart, nextEnd, now time.Time, builtAgainst *time.Time,
+	periodStart, periodEnd, nextStart, nextEnd, now time.Time,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (periodCloseOutcome, error) {
 	var out periodCloseOutcome
 	err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
@@ -1163,23 +1092,6 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 			out.canceled = &canceled
 		} else if err := e.subs.ClosePeriodTx(ctx, tx, sub.TenantID, sub.ID, expected, nextStart, nextEnd, nextEnd); err != nil {
 			return err
-		}
-
-		// FOR KEY SHARE on the threshold invoice until this tx ends: a void that
-		// arrives after this read waits for the commit and lands after the
-		// period's invoice (the window is forgiven); one that holds the row
-		// now is waited for and seen.
-		var current *time.Time
-		wm, err := e.invoices.GetLatestThresholdInvoiceForCycleTx(ctx, tx, sub.TenantID, sub.ID, periodStart, periodEnd)
-		switch {
-		case err == nil:
-			end := wm.BillingPeriodEnd
-			current = &end
-		case !errors.Is(err, errs.ErrNotFound):
-			return fmt.Errorf("re-read threshold watermark: %w", err)
-		}
-		if !sameInstant(current, builtAgainst) {
-			return subscription.ErrWatermarkMoved
 		}
 
 		if lines == nil {
@@ -1205,21 +1117,13 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		out.inv = created
 		return nil
 	})
-	if errors.Is(err, subscription.ErrWatermarkMoved) {
+	if errors.Is(err, subscription.ErrPeriodMoved) {
 		slog.InfoContext(ctx, "billing period moved under this close — nothing written; re-reading",
 			"subscription_id", sub.ID, "tenant_id", sub.TenantID,
 			"period_start", periodStart, "period_end", periodEnd)
 		return periodCloseOutcome{}, errPeriodMoved
 	}
 	return out, err
-}
-
-// sameInstant compares two optional instants (nil == nil; otherwise Equal).
-func sameInstant(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return a.Equal(*b)
 }
 
 // afterScheduledCancel runs the post-commit legs of the terminal close: the
@@ -2231,16 +2135,15 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 
 // buildLineItems computes the invoice line items and subtotal for one
 // billing period: per-item base-fee segments (from the billing intervals) plus
-// per-meter usage charges (priced by the one rater, rate.go),
-// honoring thresholds already billed this cycle and scheduled-cancel
-// terminal-cycle skips. Extracted whole from
+// per-meter usage charges (priced by the one rater, rate.go), honoring
+// scheduled-cancel terminal-cycle skips. Extracted whole from
 // billOnePeriod (behavior-preserving) to separate the pricing
 // computation from the billing-cycle orchestration; it remains large
 // and is the next candidate for further decomposition. Usage left
 // unpriced is added to unpriced, which the caller records once the close
 // commits. Usage below zero bills 0 and is added to belowZero, which the
 // caller writes on the closer tx (net_negative.go).
-func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, now, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, *time.Time, error) {
+func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, now, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
@@ -2257,28 +2160,6 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// through.)
 	terminalCycleClose := shouldFireScheduledCancel(sub, periodEnd, now)
 
-	// Threshold-fired invoice for THIS cycle: when fireThreshold ran
-	// mid-cycle (the period keeps its anchor), that invoice already billed
-	// (and typically charged) usage through its billing_period_end. It bills
-	// no base fee: the close bills the period's base as if no fire happened
-	// (a fire made before that change carried the full in_arrears base, and
-	// wm.billedBase skips it here). Without this watermark the cycle close
-	// re-billed the usage from periodStart — every threshold cycle
-	// double-charged. Keyed on the invoice (ground truth), not the
-	// mutable BillingThresholds config, so an operator removing
-	// thresholds mid-cycle doesn't resurrect the double-bill.
-	// errs.ErrNotFound = no threshold fire = zero behavior change; any
-	// other error aborts this sub's cycle (billing blind here risks a
-	// double charge — feedback_no_silent_fallbacks). The instant is
-	// returned to the caller: commitPeriodClose re-reads it on the closer
-	// tx and refuses to commit lines built against a different watermark
-	// (ADR-115 — a fire landing between here and the commit).
-	wm, err := e.loadThresholdWatermark(ctx, sub.TenantID, sub.ID, periodStart, periodEnd)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	thresholdBilledThrough := wm.billedThrough
-
 	// ADR-101 segment source: billing_intervals — policy-applied item
 	// lifetimes recorded at write time; the read is a dumb
 	// interval×window intersection (Phase 4 removed the fact-log
@@ -2290,12 +2171,12 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// full-period line.
 	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("resolve segments: %w", err)
+		return nil, 0, fmt.Errorf("resolve segments: %w", err)
 	}
 	// Hydrate any plans referenced only by an interval segment (items
 	// removed mid-period, pre-swap plans not on current items).
 	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
 	// Every meter the invoice bills: the meters each plan of the period
 	// prices at its pin of the period (pinsOf), the current items' plans and
@@ -2307,24 +2188,24 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
 	meters, err := e.readMeters(ctx, sub.TenantID, planMeters)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
 
 	// Base-fee lines: segment-aware for in_arrears, one upcoming-period
 	// line for in_advance. closeBaseFeeLines is shared with the operator
 	// preview (previewCycle) so the estimate and the invoice cannot drift.
-	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose, wm.billedBase())
+	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
 	for _, bl := range baseLines {
 		lineItems = append(lineItems, bl.line)
 		if subtotal, err = addCents(subtotal, bl.line.AmountCents); err != nil {
-			return nil, 0, nil, fmt.Errorf("invoice subtotal: %w", err)
+			return nil, 0, fmt.Errorf("invoice subtotal: %w", err)
 		}
 	}
 
@@ -2341,26 +2222,23 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// closer and the live credit read so they cannot drift).
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
-	meterIntervals, meterIntervalsFull := meterUsageIntervals(stretches, planMeters, thresholdBilledThrough, floors)
+	meterIntervals := meterUsageIntervals(stretches, planMeters, floors)
 
 	// Usage is read once per window (one read covers every meter for a
 	// window; a meter with several prices reads its buckets per window) and
-	// priced by the one rater (rate.go): the clamped pass, then after a
-	// threshold invoice the full-window pass for the buckets it deferred,
-	// with one tier ladder per price continuing from that invoice (P21,
-	// ADR-066 amendment).
+	// priced by the one rater (rate.go).
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{}, meterIntervals, meterIntervalsFull, wm, pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{}, meterIntervals, pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, err
 	}
 	lineItems = append(lineItems, usageLines...)
 	if subtotal, err = addCents(subtotal, usageSubtotal); err != nil {
-		return nil, 0, nil, fmt.Errorf("invoice subtotal: %w", err)
+		return nil, 0, fmt.Errorf("invoice subtotal: %w", err)
 	}
-	return lineItems, subtotal, thresholdBilledThrough, nil
+	return lineItems, subtotal, nil
 }
 
 // billOnePeriod generates an invoice for ONE billing period of a
@@ -2434,9 +2312,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
 
-	// ADR-115: the snapshot every write below proves. A threshold fire,
-	// cancel or sibling close that commits from here on makes this close's
-	// CAS miss and nothing written.
+	// ADR-115: the snapshot every write below proves. A cancel or sibling
+	// close that commits from here on makes this close's CAS miss and
+	// nothing written.
 	expected := subscription.SnapshotOf(sub)
 
 	// Gather pricing inputs for this period (plans, currency); buildLineItems
@@ -2455,11 +2333,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	}
 
 	// Build the invoice line items (base fees + usage) for this period.
-	// thresholdBilledThrough is the threshold watermark the lines were built
-	// against; commitPeriodClose re-reads it on the closer tx.
 	unpriced := unpricedUsage{}
 	belowZero := netNegativeUsage{}
-	lineItems, subtotal, thresholdBilledThrough, err := e.buildLineItems(ctx, sub, now, periodStart, periodEnd, plans, invoiceCurrency, billingLoc, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, now, periodStart, periodEnd, plans, invoiceCurrency, billingLoc, unpriced, belowZero)
 	if err != nil {
 		return false, err
 	}
@@ -2489,7 +2365,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// anchor moves forward — the absence of an invoice doesn't mean the
 	// period didn't pass. No invoice number is consumed.
 	if subtotal == 0 && len(lineItems) == 0 {
-		out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, thresholdBilledThrough, domain.Invoice{}, nil, belowZero)
+		out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, domain.Invoice{}, nil, belowZero)
 		if errors.Is(err, errPeriodMoved) {
 			return false, err
 		}
@@ -2602,7 +2478,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		NetPaymentTermDays: netDays,
 		BillingReason:      domain.BillingReasonSubscriptionCycle,
 	}
-	out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, thresholdBilledThrough, invoiceRow, lineItems, belowZero)
+	out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, invoiceRow, lineItems, belowZero)
 	if errors.Is(err, errPeriodMoved) {
 		return false, err
 	}
@@ -2920,8 +2796,8 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 // PlanCancelBill prices a cancel's final invoice, with no transaction open
 // (ADR-139). sub is the row the cancel read; at is the cancel instant, which
 // becomes canceled_at. The plan is priced from sub as canceled at at. It
-// reads the threshold watermark, the lines and their usage, and calls the
-// tax provider: a network call for a Stripe Tax tenant.
+// reads the lines and their usage, and calls the tax provider: a network
+// call for a Stripe Tax tenant.
 //
 // It refuses (InvalidState, code unbilled_period) a cancel at or after
 // current_period_end: that period ended unbilled, and no billing run bills a
@@ -2929,8 +2805,11 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 //
 // The writer it returns writes the plan on the caller's transaction, after
 // the caller's compare-and-set has proved the period and its own checks have
-// proved the items (see writePlanned). inv is empty when there is nothing to
-// bill. The write applies no credits: after commit the caller runs
+// proved the items: the tenant's invoice number row, the insert, the finalize
+// audit row and the usage-below-zero row (writeFinalOnCancel). Nothing it
+// does calls a provider or reads off tx. The cancel takes no credit-note
+// lock, so it never waits for one while holding the number row. inv is empty
+// when there is nothing to bill. The write applies no credits: after commit the caller runs
 // afterCommit, then FinalizeOnCreateInvoice, which collects the invoice.
 // afterCommit counts the usage the invoice left unpriced (#981), which a
 // cancel that rolls back and runs again must not count twice (ADR-119).
@@ -2951,49 +2830,12 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 		return nil, fmt.Errorf("final-on-cancel invoice: %w", err)
 	}
 	return func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
-		inv, err := e.writePlanned(ctx, tx, locked, final)
+		inv, err := e.writeFinalOnCancel(ctx, tx, locked, final)
 		if err != nil {
-			return domain.Invoice{}, nil, err
+			return domain.Invoice{}, nil, fmt.Errorf("final-on-cancel invoice: %w", err)
 		}
 		return inv, func() { unpriced.record(live) }, nil
 	}, nil
-}
-
-// writePlanned writes a planned final invoice on tx, the cancel's
-// transaction, after its compare-and-set (ADR-139). locked is the row that
-// statement returned. In this order:
-//  1. The threshold watermark, read again on tx and held FOR KEY SHARE. A
-//     fire or a void that committed since the plan read it answers
-//     subscription.ErrWatermarkMoved, and nothing is written. A void that
-//     comes after this read waits for the commit, and the window it covered
-//     is forgiven (ADR-066 amendment 2026-10-23).
-//  2. The final invoice: the tenant's invoice number row, the insert, the
-//     finalize audit row and the usage-below-zero row.
-//
-// This is the period close's order (commitPeriodClose): the subscription row,
-// the threshold invoice, then the number row. The cancel takes no credit-note
-// lock, so it never waits for one while holding the number row. Nothing here
-// calls a provider or reads off tx.
-func (e *Engine) writePlanned(ctx context.Context, tx *sql.Tx, locked domain.Subscription, final finalOnCancel) (domain.Invoice, error) {
-	if final.watermarkRead {
-		var current *time.Time
-		wm, err := e.invoices.GetLatestThresholdInvoiceForCycleTx(ctx, tx, locked.TenantID, locked.ID, final.periodStart, final.periodEnd)
-		switch {
-		case err == nil:
-			end := wm.BillingPeriodEnd
-			current = &end
-		case !errors.Is(err, errs.ErrNotFound):
-			return domain.Invoice{}, fmt.Errorf("final-on-cancel invoice: re-read threshold watermark: %w", err)
-		}
-		if !sameInstant(current, final.builtAgainst) {
-			return domain.Invoice{}, subscription.ErrWatermarkMoved
-		}
-	}
-	inv, err := e.writeFinalOnCancel(ctx, tx, locked, final)
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("final-on-cancel invoice: %w", err)
-	}
-	return inv, nil
 }
 
 // startFinalOnCancelSpan starts the trace span for planning a cancel's final
@@ -3013,15 +2855,13 @@ const cancelUsageSuffix = " - canceled mid-period"
 
 // buildCancelLineItems computes the final invoice's line items and
 // subtotal for an immediate mid-period cancel: segment-aware in_arrears
-// base fees over the partial period [periodStart, canceledAt] (skipped
-// entirely when a threshold fire already billed the unprorated base)
-// plus segment-aware usage, honoring the threshold watermark's
-// clamped/full dual-window protocol. It holds the pricing computation
+// base fees over the partial period [periodStart, canceledAt] plus
+// segment-aware usage. It holds the pricing computation
 // apart from the cancel-invoice orchestration in priceFinalOnCancel; it is
 // the cancel-path analog of buildLineItems and shares its segment model.
 // Usage left unpriced is added to unpriced, and usage below zero to
 // belowZero, as in buildLineItems.
-func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, wm thresholdWatermark, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	// Build base lines: segment-aware in_arrears billing over the
 	// partial period [periodStart, canceledAt]. in_advance items are
 	// explicitly skipped — their base for the just-canceled period
@@ -3069,44 +2909,38 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	}
 	cancelPeriod := domain.CyclePeriod{Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay}
 
-	// The in_arrears base is billed here, prorated to the cancel, whether or
-	// not a threshold fired: a fire bills usage only. A fire made before that
-	// change carried the full base (wm.billedBase), so it is skipped then —
-	// the same skip billOnePeriod applies.
-	if !wm.billedBase() {
-		// Pass 1: items currently on the sub at cancel time.
-		for _, it := range sub.Items {
-			plan := plans[it.PlanID]
-			if plan.BaseBillTiming == domain.BillInAdvance {
+	// Pass 1: items currently on the sub at cancel time.
+	for _, it := range sub.Items {
+		plan := plans[it.PlanID]
+		if plan.BaseBillTiming == domain.BillInAdvance {
+			continue
+		}
+		segments := segsByItem[it.ID]
+		for _, seg := range segments {
+			segPlan, ok := plans[seg.planID]
+			if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
 				continue
 			}
-			segments := segsByItem[it.ID]
-			for _, seg := range segments {
-				segPlan, ok := plans[seg.planID]
-				if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
-					continue
-				}
-				if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
-					return nil, 0, err
-				}
+			if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
+				return nil, 0, err
 			}
 		}
+	}
 
-		// Pass 2: items removed between periodStart and canceledAt (in the
-		// segment map but not on sub.Items now). Bill their pre-remove
-		// segments at the respective plans' rates.
-		for itemID, segments := range segsByItem {
-			if _, stillPresent := itemsByID[itemID]; stillPresent {
+	// Pass 2: items removed between periodStart and canceledAt (in the
+	// segment map but not on sub.Items now). Bill their pre-remove
+	// segments at the respective plans' rates.
+	for itemID, segments := range segsByItem {
+		if _, stillPresent := itemsByID[itemID]; stillPresent {
+			continue
+		}
+		for _, seg := range segments {
+			segPlan, ok := plans[seg.planID]
+			if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
 				continue
 			}
-			for _, seg := range segments {
-				segPlan, ok := plans[seg.planID]
-				if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
-					continue
-				}
-				if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
-					return nil, 0, err
-				}
+			if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
+				return nil, 0, err
 			}
 		}
 	}
@@ -3130,19 +2964,18 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 
 	// Segment-aware usage billing over the partial period
 	// [periodStart, canceledAt]: the period close's own window builder
-	// (meterUsageIntervals), ended at the cancel instant, with the dual
-	// clamped/full maps of the threshold watermark protocol (ADR-066 §4) and
-	// the usage floors.
+	// (meterUsageIntervals), ended at the cancel instant, with the usage
+	// floors.
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, canceledAt)
 	if err != nil {
 		return nil, 0, err
 	}
-	meterIntervals, meterIntervalsFull := meterUsageIntervals(stretches, planMeters, wm.billedThrough, floors)
+	meterIntervals := meterUsageIntervals(stretches, planMeters, floors)
 
 	// The lines read usage through reads, once per window, and are priced by
-	// the one rater, with the same passes and ladder as the period close.
+	// the one rater, as at the period close.
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{cancel: true}, meterIntervals, meterIntervalsFull, wm, pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{cancel: true}, meterIntervals, pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -3170,15 +3003,8 @@ const (
 // finalOnCancel is a cancel's final invoice as priceFinalOnCancel priced it:
 // what writeFinalOnCancel needs, with nothing written yet.
 type finalOnCancel struct {
-	kind finalOnCancelKind
-	// watermarkRead is set once the threshold watermark was read, and
-	// builtAgainst is the instant it gave (nil: no fire this period).
-	// writePlanned reads it again on the cancel's transaction over
-	// [periodStart, periodEnd) and requires the same instant.
-	watermarkRead   bool
-	builtAgainst    *time.Time
+	kind            finalOnCancelKind
 	periodStart     time.Time
-	periodEnd       time.Time
 	canceledAt      time.Time
 	billingLoc      *time.Location
 	netDays         int
@@ -3191,11 +3017,11 @@ type finalOnCancel struct {
 }
 
 // priceFinalOnCancel runs the guards of a cancel's final invoice and prices
-// it: the threshold watermark, the lines and the tax. sub is the row as the
-// cancel will write it (status canceled, canceled_at set). It writes nothing,
-// takes no lock and runs on no transaction: PlanCancelBill calls it before
-// the cancel opens one. It refuses (InvalidState, code unbilled_period) a
-// cancel at or after current_period_end.
+// it: the lines and the tax. sub is the row as the cancel will write it
+// (status canceled, canceled_at set). It writes nothing, takes no lock and
+// runs on no transaction: PlanCancelBill calls it before the cancel opens
+// one. It refuses (InvalidState, code unbilled_period) a cancel at or after
+// current_period_end.
 func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription, unpriced unpricedUsage) (finalOnCancel, error) {
 	p := finalOnCancel{}
 
@@ -3232,29 +3058,6 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 			WithCode("unbilled_period")
 	}
 
-	// Threshold watermark (ADR-066 §4/§5): the immediate cancel is the
-	// period's SECOND closer, and pre-fix it ignored the fire entirely — a
-	// threshold fire followed by an immediate cancel re-billed
-	// the pre-fire sum usage (already on the fire invoice, typically
-	// already charged). Shared protocol with billOnePeriod: additive buckets
-	// clamped to the residual window, deferred non-additive buckets billed
-	// full-window exactly once. The in_arrears base is prorated to the cancel
-	// as with no fire (a fire bills no base), except behind a fire made
-	// before that change, which billed it in full.
-	//
-	// Read before the cancel's transaction. writePlanned reads it again on
-	// that transaction, after the compare-and-set, and holds the threshold
-	// invoice FOR KEY SHARE until the commit. A fire or a void that commits
-	// in between is seen there, and the cancel is priced again. A void after
-	// that read lands after the final invoice and the window is forgiven
-	// (ADR-066 amendment 2026-10-23).
-	wm, err := e.loadThresholdWatermark(ctx, sub.TenantID, sub.ID, periodStart, periodEnd)
-	if err != nil {
-		return finalOnCancel{}, err
-	}
-	p.watermarkRead, p.builtAgainst = true, wm.billedThrough
-	p.periodStart, p.periodEnd = periodStart, periodEnd
-
 	// Resolve plans for every item — needed for in_arrears proration
 	// math, currency resolution, and usage-meter discovery.
 	plans := make(map[string]domain.Plan, len(sub.Items))
@@ -3275,15 +3078,14 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// Invoice currency — actual precedence (see billOnePeriod's note;
 	// ADR-100): profile > first item's plan > settings (dead branch) >
 	// "USD". Same order as billOnePeriod and BillOnCreate.
-	invoiceCurrency := plans[sub.Items[0].PlanID].Currency
-	invoiceCurrency, err = e.invoiceCurrency(ctx, sub, invoiceCurrency)
+	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plans[sub.Items[0].PlanID].Currency)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
 
 	// Compute the final invoice's line items over the partial cancel
-	// period [periodStart, canceledAt]: segment-aware in_arrears base
-	// (skipped when a threshold fire already billed it) plus usage.
+	// period [periodStart, canceledAt]: segment-aware in_arrears base plus
+	// usage.
 	// Settings are read once, before lines and tax: one zone for the whole
 	// invoice, and a read failure leaves no orphan tax_calculations row.
 	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
@@ -3299,7 +3101,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// caller to count after its commit, because the cancel's transaction can
 	// still roll back.
 	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, wm, plans, invoiceCurrency, periodStart, canceledAt, billingLoc, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, plans, invoiceCurrency, periodStart, canceledAt, billingLoc, unpriced, belowZero)
 	if err != nil {
 		return finalOnCancel{}, err
 	}

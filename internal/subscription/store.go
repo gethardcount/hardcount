@@ -48,8 +48,8 @@ type AppliedPlanChange struct {
 }
 
 // PeriodSnapshot is the period state a writer derived its inputs from — the
-// status, period start and watermark it read before building an invoice or
-// computing a new period. Every period-closing write proves it in the WHERE
+// status, period start and next_billing_at it read before building an
+// invoice or computing a new period. Every period-closing write proves it in the WHERE
 // of its FIRST statement (ADR-115), so two writers planning from the same
 // period can never both commit.
 type PeriodSnapshot struct {
@@ -63,12 +63,12 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, Next: sub.NextBillingAt, Status: sub.Status}
 }
 
-// ErrWatermarkMoved: the row's period or status no longer matches the
-// caller's PeriodSnapshot — another closer (a cycle close, a threshold fire,
-// a cancel) committed first. Everything derived from that snapshot is stale;
+// ErrPeriodMoved: the row's period or status no longer matches the
+// caller's PeriodSnapshot — another closer (a cycle close, a cancel)
+// committed first. Everything derived from that snapshot is stale;
 // the caller wrote nothing, rolls back and re-reads. The snapshot, not
 // monotonicity, is the guard (ADR-115).
-var ErrWatermarkMoved = errors.New("subscription: billing period moved under the caller's snapshot")
+var ErrPeriodMoved = errors.New("subscription: billing period moved under the caller's snapshot")
 
 // BillingFailureWrite is one counted billing failure for
 // PostgresStore.RecordBillingFailure (ADR-119).
@@ -118,12 +118,12 @@ type Store interface {
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
 
 	// ClosePeriodTx is THE period writer (ADR-115): one UPDATE that row-locks
-	// the subscription and proves `expected` (status, period start, watermark)
-	// in the same statement, then re-stamps the period boundaries and
-	// next_billing_at. Every closer — cycle close, threshold fire
-	// (verify-only) — runs it as the FIRST statement of its tx, so nothing
-	// derived from a stale snapshot can commit.
-	// 0 rows → ErrWatermarkMoved (ErrNotFound if the row is gone).
+	// the subscription and proves `expected` (status, period start,
+	// next_billing_at) in the same statement, then re-stamps the period
+	// boundaries and next_billing_at. The cycle close runs it as the FIRST
+	// statement of its tx, so nothing derived from a stale snapshot can
+	// commit.
+	// 0 rows → ErrPeriodMoved (ErrNotFound if the row is gone).
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
 	// CancelAtomicWithBill cancels the subscription at `at` AND runs billFn
@@ -136,7 +136,7 @@ type Store interface {
 	// matches only an active row that still holds
 	// `expected` (status, period start, next_billing_at), the row the caller
 	// planned the bill from. 0 rows → ErrNotFound (row gone), InvalidState
-	// "already terminated" (canceled), or ErrWatermarkMoved (the period or
+	// "already terminated" (canceled), or ErrPeriodMoved (the period or
 	// status moved; nothing was written and the caller plans again). It then
 	// seals every open billing interval at `at` before billFn runs.
 	//
@@ -161,21 +161,6 @@ type Store interface {
 	// ClearScheduledCancellation clears cancel_at_period_end. A row without
 	// it returns ErrNoScheduledCancel and is not written.
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
-
-	// SetBillingThresholds writes the (amount_gte, item_thresholds) pair onto
-	// the row in one transaction. Replaces the full item_thresholds
-	// set — the per-item rows for any item not in the new slice are deleted.
-	// Rejects a canceled row since a threshold on a terminated sub
-	// has no meaning. The service layer is responsible for validating that
-	// every subscription_item_id in t.ItemThresholds belongs to this
-	// subscription.
-	SetBillingThresholds(ctx context.Context, tenantID, id string, t domain.BillingThresholds) (domain.Subscription, error)
-
-	// ClearBillingThresholds nulls the amount_gte column and deletes every
-	// row in subscription_item_thresholds for this subscription. Idempotent
-	// — clearing on a sub that has no threshold returns the unchanged
-	// subscription.
-	ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
 	// ---- Subscription items ----
 	//

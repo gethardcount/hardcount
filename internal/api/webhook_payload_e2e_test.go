@@ -486,7 +486,22 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
-	checkEventResource(t, "subscription.created", events.next("create", domain.EventSubscriptionCreated)[domain.EventSubscriptionCreated], getSub(subID))
+	created, createdSub := events.next("create", domain.EventSubscriptionCreated)[domain.EventSubscriptionCreated], getSub(subID)
+	checkEventResource(t, "subscription.created", created, createdSub)
+	// Migration 00259 removed spend thresholds: neither the subscription nor
+	// its event carries billing_thresholds, and their two routes answer 404
+	// and queue nothing.
+	if v, ok := createdSub["billing_thresholds"]; ok {
+		t.Errorf("GET subscription carries billing_thresholds: %v", v)
+	}
+	if v, ok := created.Data["subscription"].(map[string]any)["billing_thresholds"]; ok {
+		t.Errorf("subscription.created carries billing_thresholds: %v", v)
+	}
+	call("PUT", base+"/billing-thresholds", flowReq{body: map[string]any{"amount_gte": 50000}}).want(t, 404, "set spend thresholds")
+	call("DELETE", base+"/billing-thresholds", flowReq{}).want(t, 404, "clear spend thresholds")
+	if extra := events.next("spend threshold routes"); len(extra) != 0 {
+		t.Errorf("the spend threshold routes queued %v, want none", extra)
+	}
 
 	ev := step("schedule cancel", domain.EventSubscriptionCancelScheduled, "POST", base+"/schedule-cancel", nil, 200)
 	checkEventResource(t, "subscription.cancel_scheduled", ev, getSub(subID))

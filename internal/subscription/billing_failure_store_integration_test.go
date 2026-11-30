@@ -189,16 +189,8 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 		}, false},
 
 		// --- keep: the same work is still due ---
-		{"ClosePeriodTx verify-only (same values)", parked(bfRow{nextBilling: due}, due), func(id string) error {
+		{"ClosePeriodTx re-stamping the same period", parked(bfRow{nextBilling: due}, due), func(id string) error {
 			return closeTo(id, due.Add(-30*day), due)
-		}, true},
-		{"SetBillingThresholds", parked(bfRow{nextBilling: due}, due), func(id string) error {
-			_, err := s.store.SetBillingThresholds(s.ctx, s.tenantID, id, domain.BillingThresholds{AmountGTE: 5000})
-			return err
-		}, true},
-		{"ClearBillingThresholds", parked(bfRow{nextBilling: due}, due), func(id string) error {
-			_, err := s.store.ClearBillingThresholds(s.ctx, s.tenantID, id)
-			return err
 		}, true},
 		{"ScheduleCancellation at period end on a failing close", parked(bfRow{nextBilling: due}, due), func(id string) error {
 			_, err := s.store.ScheduleCancellation(s.ctx, s.tenantID, id)

@@ -44,9 +44,9 @@ type callSpy struct {
 	events []domain.UsageEvent
 }
 
-func (c *callSpy) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall, after func(*sql.Tx, CallResult) error) (CallResult, error) {
+func (c *callSpy) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
 	c.events = append(c.events, call.Events...)
-	return c.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call, after)
+	return c.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
 }
 
 // Every ingest entry runs on the instant bound above the service, as the API
