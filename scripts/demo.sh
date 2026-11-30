@@ -218,12 +218,12 @@ green "✓ So far this month: $(echo "$PREVIEW_CENTS" | jq -r "$USD"'usd'), one 
 
 step "10. Your margin: what the usage earns you against what the provider charged you (only you see this)"
 MARGIN=$(req GET "/v1/customers/$CUST_ID/margin?from=$NOW")
-echo "$MARGIN" | jq -r "$USD"'"  billed  \(.revenue_cents | usd)\n  cost    \(.cost_cents | usd_cents)\n  margin  \((.margin_bps // 0) | pct1)"'
-# Per model: billed, cost, and the margin on that model. The server works
+echo "$MARGIN" | jq -r "$USD"'"  usage   \(.revenue_cents | usd)\n  cost    \(.cost_cents | usd_cents)\n  margin  \((.margin_bps // 0) | pct1)"'
+# Per model: usage, cost, and the margin on that model. The server works
 # each model's margin out with the same formula as the total.
-echo "$MARGIN" | jq -r "$USD"'.by_model | sort_by(.model) | .[] | "    \(.model): cost \(.cost_cents | usd_cents)" + (if .attributed then "  billed \((.revenue_cents // 0) | usd)" else "" end) + (if .margin_bps != null then "  margin \(.margin_bps | pct1)" else "" end)'
+echo "$MARGIN" | jq -r "$USD"'.by_model | sort_by(.model) | .[] | "    \(.model): cost \(.cost_cents | usd_cents)" + (if .attributed then "  usage \((.revenue_cents // 0) | usd)" else "" end) + (if .margin_bps != null then "  margin \(.margin_bps | pct1)" else "" end)'
 # The cost follows from this script's own inputs (the token counts in step 6
-# and the rates in step 5), and the billed amount must match the preview.
+# and the rates in step 5), and the usage must match the preview.
 echo "$MARGIN" | jq -e '.cost_cents == "275.75"' >/dev/null \
   || { echo "✗ provider cost is $(echo "$MARGIN" | jq '.cost_cents') cents, expected 275.75"; exit 1; }
 echo "$MARGIN" | jq -e '([.by_model[] | {(.model): .cost_cents}] | add) == {"claude-sonnet-4.5": "127.75", "claude-haiku-4.5": "148"}' >/dev/null \
@@ -231,8 +231,8 @@ echo "$MARGIN" | jq -e '([.by_model[] | {(.model): .cost_cents}] | add) == {"cla
 echo "$MARGIN" | jq -e '[.by_model[] | select(.margin_bps == null)] | length == 0' >/dev/null \
   || { echo "✗ a model has no margin: $(echo "$MARGIN" | jq -c '[.by_model[] | {model, margin_bps}]')"; exit 1; }
 echo "$MARGIN" | jq -e --argjson s "$PREVIEW_CENTS" '.revenue_cents == $s' >/dev/null \
-  || { echo "✗ margin says billed $(echo "$MARGIN" | jq '.revenue_cents') cents but the invoice so far is $PREVIEW_CENTS"; exit 1; }
-green "✓ Checked: the cost matches your rates and usage, and the billed amount matches the invoice so far"
+  || { echo "✗ margin says the usage is $(echo "$MARGIN" | jq '.revenue_cents') cents but the invoice so far is $PREVIEW_CENTS"; exit 1; }
+green "✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far"
 
 step "11. Issue the invoice now, paid from ACME Corp's credit"
 # A subscription's invoice is issued when its month ends. ACME Corp is a

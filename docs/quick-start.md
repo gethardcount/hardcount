@@ -201,12 +201,12 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
     **You see:**
 
     ```text
-      billed  $5.73
+      usage   $5.73
       cost    $2.76
       margin  51.9%
-        claude-haiku-4.5: cost $1.48  billed $1.85  margin 20.0%
-        claude-sonnet-4.5: cost $1.28  billed $3.88  margin 67.1%
-    ✓ Checked: the cost matches your rates and usage, and the billed amount matches the invoice so far
+        claude-haiku-4.5: cost $1.48  usage $1.85  margin 20.0%
+        claude-sonnet-4.5: cost $1.28  usage $3.88  margin 67.1%
+    ✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far
     ```
 
 11. **Issue the invoice now, paid from the credit.** A subscription's
