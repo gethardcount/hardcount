@@ -1,7 +1,7 @@
--- The subscriptions on a plan: the plan filter of the subscription list,
--- the count of live subscriptions on a plan, and the check a plan delete
--- runs for the foreign key 00260 added. It replaces subscription_items'
--- index on the same columns, which went with that table.
+-- The subscriptions on a plan in one account and mode, for the plan filter of
+-- the subscription list and the count of live subscriptions on a plan. It
+-- replaces subscription_items' index on the same columns, which went with
+-- that table.
 -- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = 0;

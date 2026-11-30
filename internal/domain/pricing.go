@@ -546,10 +546,11 @@ type RatedUsage struct {
 	BelowZero bool
 }
 
-// RatedSubscription is a subscription's usage rated over a window: each
-// bucket, every meter its plans price over the window, with usage or not,
-// and every plan a row names, as the rater read it. A plan the subscription
-// swapped away from in the window is among them, not on its items.
+// RatedSubscription is a subscription's usage rated over a window, as the
+// rater read it: each bucket, every meter a plan of the window prices (with
+// usage or not), and each plan of the window by id. The plans are the
+// subscription's own and any other a billing interval in the window names,
+// such as a plan an earlier release changed it away from.
 type RatedSubscription struct {
 	Usage    []RatedUsage
 	MeterIDs []string

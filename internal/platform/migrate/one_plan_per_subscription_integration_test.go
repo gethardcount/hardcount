@@ -20,7 +20,8 @@ const onePlanVersion = 260
 
 // onePlanSeed is every shape of data v0.11.0's schema can hold for
 // subscription items, written with raw SQL because no release since writes
-// items. All live mode unless named, for tenant ten_op:
+// items. All live mode unless named, for tenant ten_op, each open period
+// Nov 1 to Dec 1:
 //   - sub_one: one live item and one interval row, with a plan change
 //     scheduled at the period's end, as every v0.11.0 flow leaves it.
 //   - sub_multi: three live items. si_m1 and si_m2 were created with the
@@ -28,11 +29,19 @@ const onePlanVersion = 260
 //     was added on Nov 10 at noon. si_mr was removed on Nov 5, its row
 //     overlapping si_m1's. A canceled sub_taken holds the code "multi-2".
 //   - sub_seq: one item an earlier release moved from pln_d to pln_c on
-//     Nov 15: two rows, one after the other.
+//     Nov 15: two rows, one after the other. si_sx's row (Oct 20 to Nov 20)
+//     overlaps both and ends after the first: the kept item's rows stay.
 //   - sub_hist: its live item si_h was added on Nov 1 after si_h1 and si_h2
-//     were removed then; those two overlapped each other, not si_h.
+//     were removed then; those two overlapped each other, not si_h, and end
+//     together, so the higher row id stays.
+//   - sub_late: si_l1's row lies in closed periods (Aug 1 to Oct 15); si_l2,
+//     created after it, has a row overlapping it that reaches into the open
+//     period (Sep 1 to Nov 10); the live si_l was added on Nov 10. The row
+//     that reaches further forward stays, so its days stay billed.
 //   - sub_gone: canceled, both items removed (si_g2 last), their rows
 //     overlapping.
+//   - sub_cxl: canceled, two live items, each with a scheduled change: no
+//     canceled subscription keeps one.
 //   - sub_none: canceled before it started, with no item row.
 //   - sub_test (test mode): two live items, created together.
 const onePlanSeed = `
@@ -51,8 +60,11 @@ INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, statu
  ('sub_taken', 'ten_op', 'multi-2', 'Taken', 'cus_2', 'canceled', '2026-08-01Z', '2026-08-01Z', '2026-09-01Z', '2026-09-01Z', '2026-08-01Z', false),
  ('sub_seq', 'ten_op', 'seq', 'Seq', 'cus_1', 'active', '2026-08-01Z', '2026-11-01Z', '2026-12-01Z', '2026-12-01Z', '2026-08-01Z', false),
  ('sub_hist', 'ten_op', 'hist', 'Hist', 'cus_3', 'active', '2026-08-01Z', '2026-11-01Z', '2026-12-01Z', '2026-12-01Z', '2026-08-01Z', false),
- ('sub_gone', 'ten_op', 'gone', 'Gone', 'cus_1', 'canceled', '2026-06-01Z', '2026-07-01Z', '2026-08-01Z', '2026-08-01Z', '2026-06-01Z', false);
+ ('sub_late', 'ten_op', 'late', 'Late', 'cus_3', 'active', '2026-08-01Z', '2026-11-01Z', '2026-12-01Z', '2026-12-01Z', '2026-08-01Z', false),
+ ('sub_gone', 'ten_op', 'gone', 'Gone', 'cus_1', 'canceled', '2026-06-01Z', '2026-07-01Z', '2026-08-01Z', '2026-08-01Z', '2026-06-01Z', false),
+ ('sub_cxl', 'ten_op', 'cxl', 'Cxl', 'cus_1', 'canceled', '2026-08-01Z', '2026-08-01Z', '2026-09-01Z', '2026-09-01Z', '2026-08-01Z', false);
 UPDATE subscriptions SET canceled_at = '2026-07-10Z' WHERE id = 'sub_gone';
+UPDATE subscriptions SET canceled_at = '2026-08-20Z' WHERE id = 'sub_cxl';
 INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status, canceled_at, created_at) VALUES
  ('sub_none', 'ten_op', 'none', 'None', 'cus_1', 'canceled', '2026-06-01Z', '2026-06-01Z');
 
@@ -64,11 +76,17 @@ INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, pending
  ('si_mr', 'ten_op', 'sub_multi', 'pln_d', NULL, NULL, '2026-09-01 08:00Z', '2026-11-05Z'),
  ('si_taken', 'ten_op', 'sub_taken', 'pln_b', NULL, NULL, '2026-08-01Z', NULL),
  ('si_seq', 'ten_op', 'sub_seq', 'pln_c', NULL, NULL, '2026-08-01Z', NULL),
+ ('si_sx', 'ten_op', 'sub_seq', 'pln_a', NULL, NULL, '2026-10-20Z', '2026-11-20Z'),
  ('si_h1', 'ten_op', 'sub_hist', 'pln_a', NULL, NULL, '2026-08-01Z', '2026-11-01Z'),
  ('si_h2', 'ten_op', 'sub_hist', 'pln_b', NULL, NULL, '2026-08-01Z', '2026-11-01Z'),
  ('si_h', 'ten_op', 'sub_hist', 'pln_c', NULL, NULL, '2026-11-01 09:00Z', NULL),
+ ('si_l1', 'ten_op', 'sub_late', 'pln_a', NULL, NULL, '2026-08-01Z', '2026-10-15Z'),
+ ('si_l2', 'ten_op', 'sub_late', 'pln_b', NULL, NULL, '2026-09-01Z', '2026-11-10Z'),
+ ('si_l', 'ten_op', 'sub_late', 'pln_c', NULL, NULL, '2026-11-10Z', NULL),
  ('si_g1', 'ten_op', 'sub_gone', 'pln_a', NULL, NULL, '2026-06-01Z', '2026-07-05Z'),
- ('si_g2', 'ten_op', 'sub_gone', 'pln_b', NULL, NULL, '2026-06-01Z', '2026-07-08Z');
+ ('si_g2', 'ten_op', 'sub_gone', 'pln_b', NULL, NULL, '2026-06-01Z', '2026-07-08Z'),
+ ('si_c1', 'ten_op', 'sub_cxl', 'pln_a', 'pln_b', '2026-09-01Z', '2026-08-01Z', NULL),
+ ('si_c2', 'ten_op', 'sub_cxl', 'pln_c', 'pln_d', '2026-09-01Z', '2026-08-01Z', NULL);
 UPDATE subscription_items SET plan_changed_at = '2026-11-15Z' WHERE id = 'si_seq';
 
 INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, ends_at, source) VALUES
@@ -80,11 +98,18 @@ INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id,
  ('ten_op', 'sub_taken', 'si_taken', 'pln_b', '2026-08-01Z', '2026-08-20Z', 'create'),
  ('ten_op', 'sub_seq', 'si_seq', 'pln_d', '2026-08-01Z', '2026-11-15Z', 'create'),
  ('ten_op', 'sub_seq', 'si_seq', 'pln_c', '2026-11-15Z', NULL, 'plan'),
- ('ten_op', 'sub_hist', 'si_h1', 'pln_a', '2026-08-01Z', '2026-11-01Z', 'create'),
- ('ten_op', 'sub_hist', 'si_h2', 'pln_b', '2026-08-01Z', '2026-11-01Z', 'create'),
+ ('ten_op', 'sub_seq', 'si_sx', 'pln_a', '2026-10-20Z', '2026-11-20Z', 'add'),
  ('ten_op', 'sub_hist', 'si_h', 'pln_c', '2026-11-01 09:00Z', NULL, 'add'),
+ ('ten_op', 'sub_late', 'si_l1', 'pln_a', '2026-08-01Z', '2026-10-15Z', 'create'),
+ ('ten_op', 'sub_late', 'si_l2', 'pln_b', '2026-09-01Z', '2026-11-10Z', 'add'),
+ ('ten_op', 'sub_late', 'si_l', 'pln_c', '2026-11-10Z', NULL, 'add'),
  ('ten_op', 'sub_gone', 'si_g1', 'pln_a', '2026-06-01Z', '2026-07-05Z', 'create'),
- ('ten_op', 'sub_gone', 'si_g2', 'pln_b', '2026-06-01Z', '2026-07-08Z', 'create');
+ ('ten_op', 'sub_gone', 'si_g2', 'pln_b', '2026-06-01Z', '2026-07-08Z', 'create'),
+ ('ten_op', 'sub_cxl', 'si_c1', 'pln_a', '2026-08-01Z', '2026-08-20Z', 'create'),
+ ('ten_op', 'sub_cxl', 'si_c2', 'pln_c', '2026-08-01Z', '2026-08-20Z', 'create');
+INSERT INTO billing_intervals (id, tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, ends_at, source) VALUES
+ ('hc_biv_h1', 'ten_op', 'sub_hist', 'si_h1', 'pln_a', '2026-08-01Z', '2026-11-01Z', 'create'),
+ ('hc_biv_h2', 'ten_op', 'sub_hist', 'si_h2', 'pln_b', '2026-08-01Z', '2026-11-01Z', 'create');
 
 SELECT set_config('app.livemode', 'off', true);
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('cus_t', 'ten_op', 'ct', 'CT');
@@ -101,7 +126,7 @@ INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id,
 // The split subscriptions' ids are new, so a row names a subscription by its
 // code and mode.
 const (
-	onePlanSubs = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, s.status, s.customer_id,
+	onePlanSubs = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, s.display_name, s.status, s.customer_id,
 		coalesce(s.plan_id, '-'), coalesce(s.pending_plan_id, '-'), coalesce(to_char(s.pending_plan_effective_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), '-'),
 		coalesce(to_char(s.started_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), '-'), to_char(s.created_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'),
 		coalesce(to_char(s.current_billing_period_start AT TIME ZONE 'UTC', 'MM-DD'), '-'), coalesce(to_char(s.next_billing_at AT TIME ZONE 'UTC', 'MM-DD'), '-'),
@@ -115,28 +140,42 @@ const (
 // wantOnePlanSubs is every subscription after the Up. si_m2's code
 // "multi-2" is taken, so its subscription is "multi-si_m2"; si_m3's started
 // when the item was added, after sub_multi's start; both keep sub_multi's
-// period, next billing instant and scheduled cancel. sub_gone takes the plan
-// of si_g2, removed last; sub_none, with no item, takes none. The test-mode
-// split takes "multi-2", free in test mode.
-const wantOnePlanSubs = `gone | t | canceled | cus_1 | pln_b | - | - | 06-01 00:00 | 06-01 00:00 | 07-01 | 08-01 | f
-hist | t | active | cus_3 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
-multi | t | active | cus_2 | pln_a | - | - | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
-multi-2 | t | canceled | cus_2 | pln_b | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
-multi-3 | t | active | cus_2 | pln_c | - | - | 11-10 12:00 | 11-10 12:00 | 11-01 | 12-01 | t
-multi-si_m2 | t | active | cus_2 | pln_b | pln_d | 12-01 00:00 | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
-none | t | canceled | cus_1 | - | - | - | - | 06-01 00:00 | - | - | f
-one | t | active | cus_1 | pln_a | pln_b | 12-01 00:00 | 10-05 10:00 | 10-05 10:00 | 11-01 | 12-01 | f
-seq | t | active | cus_1 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
-multi | f | active | cus_t | pln_a | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f
-multi-2 | f | active | cus_t | pln_b | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f`
+// period, next billing instant and scheduled cancel. Each split is named
+// after its plan (A to D), and the original keeps its name. sub_gone takes
+// the plan of si_g2, removed last; sub_none, with no item, takes none.
+// sub_cxl and cxl-2 are canceled, so neither keeps its item's scheduled
+// change. The test-mode split takes "multi-2", free in test mode.
+const wantOnePlanSubs = `cxl | t | Cxl | canceled | cus_1 | pln_a | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+cxl-2 | t | C | canceled | cus_1 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+gone | t | Gone | canceled | cus_1 | pln_b | - | - | 06-01 00:00 | 06-01 00:00 | 07-01 | 08-01 | f
+hist | t | Hist | active | cus_3 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+late | t | Late | active | cus_3 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+multi | t | Multi | active | cus_2 | pln_a | - | - | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
+multi-2 | t | Taken | canceled | cus_2 | pln_b | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+multi-3 | t | C | active | cus_2 | pln_c | - | - | 11-10 12:00 | 11-10 12:00 | 11-01 | 12-01 | t
+multi-si_m2 | t | B | active | cus_2 | pln_b | pln_d | 12-01 00:00 | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
+none | t | None | canceled | cus_1 | - | - | - | - | 06-01 00:00 | - | - | f
+one | t | One | active | cus_1 | pln_a | pln_b | 12-01 00:00 | 10-05 10:00 | 10-05 10:00 | 11-01 | 12-01 | f
+seq | t | Seq | active | cus_1 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+multi | f | Test | active | cus_t | pln_a | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f
+multi-2 | f | B | active | cus_t | pln_b | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f`
 
-// wantOnePlanRows is every billing interval after the Up. Deleted: si_mr's
-// row (it overlaps si_m1's), si_h2's (it overlaps si_h1's, which stays: it
-// ends when si_h's starts) and si_g1's (it overlaps si_g2's). sub_seq keeps
-// both of its rows.
-const wantOnePlanRows = `gone | t | pln_b | 06-01 00:00 | 07-08 00:00
-hist | t | pln_a | 08-01 00:00 | 11-01 00:00
+// wantOnePlanRows is every billing interval after the Up. Deleted:
+//   - si_mr's row: it overlaps si_m1's, the kept item's;
+//   - si_sx's row: it overlaps both of si_seq's, which stay though the first
+//     ends before it;
+//   - si_h1's row: it overlaps si_h2's, which ends with it and has the
+//     higher id (si_h2's stays, as it ends when si_h's starts);
+//   - si_l1's row: it overlaps si_l2's, which ends later and stays though
+//     si_l2 was created after si_l1;
+//   - si_g1's row: it overlaps si_g2's, the kept item's.
+const wantOnePlanRows = `cxl | t | pln_a | 08-01 00:00 | 08-20 00:00
+cxl-2 | t | pln_c | 08-01 00:00 | 08-20 00:00
+gone | t | pln_b | 06-01 00:00 | 07-08 00:00
+hist | t | pln_b | 08-01 00:00 | 11-01 00:00
 hist | t | pln_c | 11-01 09:00 | open
+late | t | pln_b | 09-01 00:00 | 11-10 00:00
+late | t | pln_c | 11-10 00:00 | open
 multi | t | pln_a | 09-01 00:00 | open
 multi-2 | t | pln_b | 08-01 00:00 | 08-20 00:00
 multi-3 | t | pln_c | 11-10 12:00 | open
@@ -149,13 +188,15 @@ multi-2 | f | pln_b | 11-01 00:00 | open`
 
 // TestOnePlanPerSubscription_UpAndDown proves what 00260 to 00262 do to each
 // shape of item data v0.11.0's schema holds (onePlanSeed):
-//   - a subscription takes the plan and scheduled change of its oldest live
-//     item; each other live item becomes a subscription of its own, with the
-//     item's plan, scheduled change and interval rows, the original's
-//     customer, period, next billing instant and scheduled cancel, a start
-//     no earlier than the item's creation, and a unique code;
-//   - a removed item's row that overlaps a row that stays is deleted, and
-//     rows one after the other stay;
+//   - a subscription takes the plan of its oldest live item; each other live
+//     item becomes a subscription of its own, named after its plan, with the
+//     item's plan and interval rows, the original's customer, period, next
+//     billing instant and scheduled cancel, a start no earlier than the
+//     item's creation, and a unique code;
+//   - only an active subscription keeps its item's scheduled change;
+//   - a removed item's row is deleted when it overlaps a row of the kept
+//     item or a removed row that ends later, and rows one after the other
+//     stay;
 //   - a canceled subscription with no live item takes the plan of the item
 //     removed last, one with no item row none;
 //   - nothing is written to the audit log, the outbox or the invoices;
@@ -164,15 +205,22 @@ multi-2 | f | pln_b | 11-01 00:00 | open`
 //     refuses an active subscription with no plan and two overlapping rows
 //     of one subscription.
 //
-// The engine then closes the period of multi-3, the subscription made from
-// si_m3, which v0.11.0 billed on sub_multi's invoice: one base-fee line for
-// the item's 20 of 30 days, "C - base fee (prorated 20/30 days)", 2000 of
-// 3000 cents. The Down brings the items back, one per subscription with a
-// plan, and the Up runs again on what it leaves.
+// The engine then closes two periods:
+//   - multi-3's, the subscription made from si_m3, which v0.11.0 billed on
+//     sub_multi's invoice: one base-fee line for the item's 20 of 30 days,
+//     2000 of 3000 cents;
+//   - sub_late's, which keeps si_l2's row: si_l2's plan for Nov 1 to Nov 10
+//     (9 of 30 days, 600 of 2000 cents), then si_l's plan for the 21 days
+//     left (2100 of 3000 cents).
+//
+// The Down brings the items back, one per subscription with a plan, and the
+// Up runs again on what it leaves.
 //
 // Mutation: an Up that drops the other live items instead of splitting them
 // loses multi-3 and multi-si_m2; one that keeps the overlapping removed
-// rows fails its own exclusion constraint.
+// rows fails its own exclusion constraint; one that ranks removed rows by
+// their item's creation keeps si_l1's row and deletes si_l2's, and sub_late's
+// close loses the 600.
 func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_test_one_plan")
 	ctx := context.Background()
@@ -232,10 +280,19 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	}
 	// The subscription's id is the migration's own, so it goes into the query
 	// as is.
-	got := onePlanScalar[string](t, db, `SELECT string_agg(concat_ws(' | ', l.line_type, l.description, l.quantity, l.amount_cents), E'\n' ORDER BY l.id)
-		FROM invoice_line_items l JOIN invoices i ON i.id = l.invoice_id WHERE i.subscription_id = '`+split+`'`)
-	if want := "base_fee | C - base fee (prorated 20/30 days) | 1 | 2000"; got != want {
+	const billed = `SELECT string_agg(concat_ws(' | ', l.line_type, l.description, l.quantity, l.amount_cents), E'\n' ORDER BY l.description)
+		FROM invoice_line_items l JOIN invoices i ON i.id = l.invoice_id WHERE i.subscription_id = `
+	if got, want := onePlanScalar[string](t, db, billed+"'"+split+"'"), "base_fee | C - base fee (prorated 20/30 days) | 1 | 2000"; got != want {
 		t.Errorf("multi-3's close billed:\n%s\nwant:\n%s", got, want)
+	}
+
+	// The engine closes sub_late's period with si_l2's row in it.
+	if n, err := srv.BillingEngine.BillDueNow(at, "ten_op", "sub_late"); err != nil || n != 1 {
+		t.Fatalf("close sub_late's period: %d invoices, %v; want 1", n, err)
+	}
+	wantLate := "base_fee | B - base fee (prorated 9/30 days) | 1 | 600\nbase_fee | C - base fee (prorated 21/30 days) | 1 | 2100"
+	if got := onePlanScalar[string](t, db, billed+"'sub_late'"); got != wantLate {
+		t.Errorf("sub_late's close billed:\n%s\nwant:\n%s", got, wantLate)
 	}
 
 	if _, err := down(ctx, dsn, migrationFiles(), onePlanVersion-1); err != nil {
@@ -244,8 +301,11 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	const items = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, i.plan_id, coalesce(i.pending_plan_id, '-'),
 		(SELECT count(*) FROM billing_intervals b WHERE b.subscription_item_id = i.id)), E'\n' ORDER BY s.livemode DESC, s.code)
 		FROM subscription_items i JOIN subscriptions s ON s.id = i.subscription_id WHERE i.deleted_at IS NULL`
-	const wantItems = `gone | t | pln_b | - | 1
+	const wantItems = `cxl | t | pln_a | - | 1
+cxl-2 | t | pln_c | - | 1
+gone | t | pln_b | - | 1
 hist | t | pln_c | - | 2
+late | t | pln_c | - | 2
 multi | t | pln_a | - | 1
 multi-2 | t | pln_b | - | 1
 multi-3 | t | pln_c | - | 1
@@ -265,8 +325,11 @@ multi-2 | f | pln_b | - | 1`
 		t.Fatalf("Up again: %v", err)
 	}
 	const plans = `SELECT string_agg(concat_ws(' | ', code, livemode, coalesce(plan_id, '-'), coalesce(pending_plan_id, '-')), E'\n' ORDER BY livemode DESC, code) FROM subscriptions`
-	const wantPlans = `gone | t | pln_b | -
+	const wantPlans = `cxl | t | pln_a | -
+cxl-2 | t | pln_c | -
+gone | t | pln_b | -
 hist | t | pln_c | -
+late | t | pln_c | -
 multi | t | pln_a | -
 multi-2 | t | pln_b | -
 multi-3 | t | pln_c | -

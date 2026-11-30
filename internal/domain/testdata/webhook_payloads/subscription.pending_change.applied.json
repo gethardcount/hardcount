@@ -12,8 +12,6 @@
     "display_name": "Acme Pro",
     "id": "hc_sub_golden",
     "next_billing_at": "2026-11-01T12:00:00Z",
-    "pending_plan_effective_at": "2026-11-01T12:00:00Z",
-    "pending_plan_id": "hc_pln_team",
     "plan_id": "hc_pln_pro",
     "started_at": "2026-09-01T12:00:00Z",
     "status": "active",

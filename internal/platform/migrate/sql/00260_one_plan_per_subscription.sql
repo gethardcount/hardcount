@@ -1,32 +1,33 @@
 -- +goose Up
 -- A subscription holds one plan. The plan and its scheduled change move from
 -- subscription_items to the subscription, and billing_intervals, the record of
--- which plan covered which stretch of time, is kept per subscription. The file
--- is one transaction. In the order it runs:
+-- which plan covered which stretch of time, is kept per subscription. In the
+-- order the file runs:
 -- 1. subscriptions gains plan_id, pending_plan_id and
 --    pending_plan_effective_at.
 -- 2. Each live item but a subscription's oldest (by created_at, then id)
---    becomes a subscription of its own, so it bills what it billed: the same
---    customer, status, billing time, anchor, period, next billing instant and
---    scheduled cancel, started when the item was created if that is later
---    than the subscription's start (the instant its prices are read at in
---    its first period), with the item's plan, scheduled change and
---    billing_intervals rows. Its code is the original's with "-2", "-3", ...
---    (the item's place by created_at), or with the item's id when another
---    subscription already has that code. Its billing failure record starts
---    empty. No event and no audit row is written.
--- 3. Every other subscription takes the plan and scheduled change of its
---    oldest live item. A canceled one with no live item (00254 left some)
---    takes the plan of the item removed last; one with no item row at all
---    keeps no plan.
--- 4. A row of a removed item is deleted when, on its subscription, it
---    overlaps a row of the item whose plan the subscription took, or a row
---    that stays of a removed item created before it. Rows that never overlap
---    stay: a period an earlier release changed in the middle keeps its parts.
--- 5. billing_intervals loses subscription_item_id, and its two exclusion
+--    becomes a subscription of its own, so it bills what it billed: the
+--    original's customer, status, billing time, anchor, period, next billing
+--    instant and scheduled cancel, with the item's plan and billing_intervals
+--    rows. Its display_name is its plan's name, and its start is the item's
+--    creation when that is later than the original's start (the instant its
+--    prices are read at in its first period). Its code is the original's with
+--    "-2", "-3", ... (the item's place by created_at), or with the item's id
+--    when another subscription already has that code. Its billing failure
+--    record starts empty. No event and no audit row is written.
+-- 3. Every other subscription takes the plan of its oldest live item. A
+--    canceled one with no live item (00254 left some) takes the plan of the
+--    item removed last; one with no item row at all keeps no plan.
+-- 4. Only an active subscription, split or not, keeps its item's scheduled
+--    plan change.
+-- 5. A row of a removed item is deleted when it overlaps a row of the item
+--    the subscription took its plan from, or of another removed item that
+--    ends later. Rows that never overlap stay: a period an earlier release
+--    changed in the middle keeps its parts.
+-- 6. billing_intervals loses subscription_item_id, and its two exclusion
 --    constraints (no overlap, one open row) hold per subscription.
--- 6. subscription_items goes, with its trigger and the trigger's function.
--- 7. The new columns get their foreign keys and CHECKs NOT VALID; 00261
+-- 7. subscription_items goes, with its trigger and the trigger's function.
+-- 8. The new columns get their foreign keys and CHECKs NOT VALID; 00261
 --    validates them.
 --
 -- Every table here forces row-level security, so the bypass is turned on to
@@ -34,7 +35,7 @@
 -- because the set_livemode trigger stamps each new row's mode from
 -- app.livemode.
 --
--- hardcount:blocking-ddl-ok: billing_intervals' exclusion constraints cannot be added NOT VALID, so adding them checks every row while writes to billing_intervals wait; the table holds a few rows per subscription
+-- hardcount:blocking-ddl-ok: the file holds an ACCESS EXCLUSIVE lock until it commits, on subscriptions from its first ALTER and on billing_intervals from its first ALTER of that table, so reads and writes of both wait for it; the upgrade runs with every copy of v0.11.0 stopped
 SET LOCAL app.bypass_rls = 'on';
 
 ALTER TABLE subscriptions ADD COLUMN plan_id text;
@@ -65,14 +66,18 @@ INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, statu
     started_at, canceled_at, cancel_at_period_end,
     current_billing_period_start, current_billing_period_end, next_billing_at, billing_anchor_day,
     plan_id, pending_plan_id, pending_plan_effective_at, created_at, updated_at)
-SELECT sp.id, s.tenant_id, sp.code, s.display_name, s.customer_id, s.status, s.billing_time,
+SELECT sp.id, s.tenant_id, sp.code, pl.name, s.customer_id, s.status, s.billing_time,
     CASE WHEN s.started_at IS NOT NULL THEN GREATEST(s.started_at, i.created_at) END,
     s.canceled_at, s.cancel_at_period_end,
     s.current_billing_period_start, s.current_billing_period_end, s.next_billing_at, s.billing_anchor_day,
-    i.plan_id, i.pending_plan_id, i.pending_plan_effective_at, i.created_at, now()
+    i.plan_id,
+    CASE WHEN s.status = 'active' THEN i.pending_plan_id END,
+    CASE WHEN s.status = 'active' THEN i.pending_plan_effective_at END,
+    i.created_at, now()
 FROM subscription_splits sp
 JOIN subscriptions s ON s.id = sp.from_id
 JOIN subscription_items i ON i.id = sp.item_id
+JOIN plans pl ON pl.id = i.plan_id
 WHERE s.livemode;
 
 SET LOCAL app.livemode = 'off';
@@ -80,14 +85,18 @@ INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, statu
     started_at, canceled_at, cancel_at_period_end,
     current_billing_period_start, current_billing_period_end, next_billing_at, billing_anchor_day,
     plan_id, pending_plan_id, pending_plan_effective_at, created_at, updated_at)
-SELECT sp.id, s.tenant_id, sp.code, s.display_name, s.customer_id, s.status, s.billing_time,
+SELECT sp.id, s.tenant_id, sp.code, pl.name, s.customer_id, s.status, s.billing_time,
     CASE WHEN s.started_at IS NOT NULL THEN GREATEST(s.started_at, i.created_at) END,
     s.canceled_at, s.cancel_at_period_end,
     s.current_billing_period_start, s.current_billing_period_end, s.next_billing_at, s.billing_anchor_day,
-    i.plan_id, i.pending_plan_id, i.pending_plan_effective_at, i.created_at, now()
+    i.plan_id,
+    CASE WHEN s.status = 'active' THEN i.pending_plan_id END,
+    CASE WHEN s.status = 'active' THEN i.pending_plan_effective_at END,
+    i.created_at, now()
 FROM subscription_splits sp
 JOIN subscriptions s ON s.id = sp.from_id
 JOIN subscription_items i ON i.id = sp.item_id
+JOIN plans pl ON pl.id = i.plan_id
 WHERE NOT s.livemode;
 
 UPDATE billing_intervals bi
@@ -107,48 +116,38 @@ ORDER BY subscription_id, deleted_at IS NOT NULL,
 
 UPDATE subscriptions s
 SET plan_id = p.plan_id,
-    pending_plan_id = CASE WHEN p.live THEN p.pending_plan_id END,
-    pending_plan_effective_at = CASE WHEN p.live THEN p.pending_plan_effective_at END
+    pending_plan_id = CASE WHEN s.status = 'active' THEN p.pending_plan_id END,
+    pending_plan_effective_at = CASE WHEN s.status = 'active' THEN p.pending_plan_effective_at END
 FROM subscription_plan_items p
 WHERE s.id = p.subscription_id
   AND (p.live OR s.status = 'canceled');
 
--- Each item whose rows stay on its subscription, ranked: 0 for the item the
--- subscription took its plan from, then the removed items by created_at and
--- id. A row is deleted when it overlaps a row of a lower rank that stays;
--- ranks run in order, so a row deleted at one rank keeps nothing out at the
--- next.
-CREATE TEMP TABLE subscription_item_ranks ON COMMIT DROP AS
-SELECT i.id AS item_id,
-       CASE WHEN i.id = p.item_id THEN 0
-            ELSE row_number() OVER (PARTITION BY i.subscription_id, i.id = p.item_id ORDER BY i.created_at, i.id)
-       END AS rank
-FROM subscription_items i
-JOIN subscription_plan_items p ON p.subscription_id = i.subscription_id
-WHERE i.deleted_at IS NOT NULL OR i.id = p.item_id;
-
--- +goose StatementBegin
-DO $$
-DECLARE
-    r bigint;
-BEGIN
-    FOR r IN SELECT DISTINCT rank FROM subscription_item_ranks WHERE rank > 0 ORDER BY rank LOOP
-        DELETE FROM billing_intervals bi
-        USING subscription_item_ranks ir
-        WHERE ir.item_id = bi.subscription_item_id
-          AND ir.rank = r
-          AND EXISTS (
-              SELECT 1
-              FROM billing_intervals k
-              JOIN subscription_item_ranks kr ON kr.item_id = k.subscription_item_id
-              WHERE k.subscription_id = bi.subscription_id
-                AND kr.rank < r
-                AND tstzrange(k.starts_at, COALESCE(k.ends_at, 'infinity'))
-                    && tstzrange(bi.starts_at, COALESCE(bi.ends_at, 'infinity')));
-    END LOOP;
-END
-$$;
--- +goose StatementEnd
+-- Delete a removed item's row that overlaps, on its subscription:
+--   - a row of p.item_id, the item the subscription took its plan from; or
+--   - a row of another removed item that ends later (an open row ends last,
+--     and equal ends go by row id).
+-- So p.item_id's rows stay, and of two overlapping removed rows the one that
+-- reaches further forward stays. Rows of the split items have moved to their
+-- own subscriptions and take no part. The statement sees every row as it was
+-- before it ran, so of three removed rows that each overlap only the next, it
+-- deletes the first two.
+DELETE FROM billing_intervals bi
+USING subscription_items i, subscription_plan_items p
+WHERE i.id = bi.subscription_item_id
+  AND p.subscription_id = bi.subscription_id
+  AND i.deleted_at IS NOT NULL
+  AND i.id <> p.item_id
+  AND EXISTS (
+      SELECT 1
+      FROM billing_intervals k
+      JOIN subscription_items ki ON ki.id = k.subscription_item_id
+      WHERE k.subscription_id = bi.subscription_id
+        AND ki.id <> i.id
+        AND tstzrange(k.starts_at, COALESCE(k.ends_at, 'infinity'))
+            && tstzrange(bi.starts_at, COALESCE(bi.ends_at, 'infinity'))
+        AND (ki.id = p.item_id
+             OR (ki.deleted_at IS NOT NULL
+                 AND (COALESCE(k.ends_at, 'infinity'), k.id) > (COALESCE(bi.ends_at, 'infinity'), bi.id))));
 
 ALTER TABLE billing_intervals DROP CONSTRAINT billing_intervals_no_overlap;
 ALTER TABLE billing_intervals DROP CONSTRAINT billing_intervals_one_open;

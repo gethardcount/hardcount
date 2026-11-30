@@ -72,8 +72,6 @@ func goldenSubscription() Subscription {
 		DisplayName:                 "Acme Pro",
 		CustomerID:                  "hc_cus_golden",
 		PlanID:                      "hc_pln_pro",
-		PendingPlanID:               "hc_pln_team",
-		PendingPlanEffectiveAt:      at(31 * 24 * time.Hour),
 		Status:                      SubscriptionActive,
 		BillingTime:                 BillingTimeCalendar,
 		StartedAt:                   at(-30 * 24 * time.Hour),
@@ -183,8 +181,12 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	case EventPaymentMethodUpdated:
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_customer_id": "cus_golden"})
 	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared,
-		EventSubscriptionPendingChangeScheduled, EventSubscriptionPendingChangeCanceled:
+		EventSubscriptionPendingChangeCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), nil)
+	case EventSubscriptionPendingChangeScheduled:
+		sub := goldenSubscription()
+		sub.PendingPlanID, sub.PendingPlanEffectiveAt = "hc_pln_team", at(31*24*time.Hour)
+		return SubscriptionWebhookData(sub, nil)
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "schedule"})
 	case EventSubscriptionPendingChangeApplied:
