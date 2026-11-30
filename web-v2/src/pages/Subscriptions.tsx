@@ -203,7 +203,7 @@ export default function SubscriptionsPage() {
           )}
           <Button size="sm" onClick={() => setShowCreate(true)}>
             <Plus size={16} className="mr-2" />
-            Add subscription
+            Put on a plan
           </Button>
         </div>
       </div>
@@ -251,9 +251,9 @@ export default function SubscriptionsPage() {
               <EmptyState
                 icon={Repeat}
                 title="No subscriptions yet"
-                description="Create a subscription to start billing a customer."
+                description="Put a customer on a plan to start billing them."
                 action={{
-                  label: 'Add subscription',
+                  label: 'Put on a plan',
                   icon: Plus,
                   onClick: () => setShowCreate(true),
                 }}

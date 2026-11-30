@@ -621,7 +621,7 @@ export default function CustomerDetailPage() {
                   {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
                   <CardTitle className="text-sm">Subscriptions{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
                   {/* With none yet, "Put on a plan" below is the one button. */}
-                  {!isArchived && allSubs?.length !== 0 && <Button size="sm" onClick={() => setShowCreateSub(true)}>Create subscription</Button>}
+                  {!isArchived && allSubs?.length !== 0 && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
                 </div>
               </CardHeader>
               <CardContent className="p-0">
@@ -1031,7 +1031,7 @@ export default function CustomerDetailPage() {
         />
       )}
 
-      {/* Create subscription Dialog — shared with the Subscriptions
+      {/* Put on a plan dialog — shared with the Subscriptions
           page; locked to this customer so the picker is hidden and
           the customer_id is pre-filled. */}
       {plans && customer && (

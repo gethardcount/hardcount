@@ -159,8 +159,8 @@ test('create a customer: it opens on their page, which offers a plan first', asy
   await expect(page).toHaveURL(new RegExp(`/customers/${found.data[0].id}$`))
   await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
   // No subscription yet: putting them on a plan is the one way offered.
+  await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Put on a plan' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Create subscription' })).toHaveCount(0)
 })
 
 test('create a subscription for a customer', async ({ page }) => {
@@ -982,6 +982,22 @@ test('a new account: Home welcomes the operator with the setup list open, in ord
   await expect(welcome).toContainText("Hardcount prices your gateway's usage")
   await welcome.getByRole('button', { name: 'Show setup checklist' }).click()
   await expect(list).toBeVisible()
+})
+
+// The setup checklist's "Make a key" opens Create API key on Usage only,
+// also when the API keys page is already open, and leaves a clean address.
+test('Make a key, clicked on the open API keys page, opens Create API key on Usage only', async ({ page }) => {
+  // The key list answers empty, so the checklist still offers "Make a key".
+  await page.route(url => url.pathname === '/v1/api-keys', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { data: [], total: 0 } })
+    : route.fallback())
+  await page.goto('/api-keys')
+  await expect(page.getByRole('heading', { level: 1, name: 'API keys', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /^Setup: / }).click()
+  await page.getByRole('link', { name: 'Make a key' }).click()
+  const dialog = page.getByRole('dialog', { name: /Create API key/ })
+  await expect(dialog.getByRole('radio', { name: /^Usage only/ })).toHaveAttribute('aria-checked', 'true')
+  await expect(page).toHaveURL(/\/api-keys$/)
 })
 
 test('on this computer, the Stripe webhook step gives the Stripe CLI command, not a URL to add in Stripe', async ({ page }) => {
