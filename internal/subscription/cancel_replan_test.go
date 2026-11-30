@@ -150,6 +150,28 @@ func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
 	}
 }
 
+// sameItems compares the live items on id and plan.
+func TestSameItems(t *testing.T) {
+	item := func(id, plan string) domain.SubscriptionItem {
+		return domain.SubscriptionItem{ID: id, PlanID: plan}
+	}
+	base := []domain.SubscriptionItem{item("si_1", "pln_1"), item("si_2", "pln_2")}
+	for _, c := range []struct {
+		name  string
+		other []domain.SubscriptionItem
+		same  bool
+	}{
+		{"identical, in another order", []domain.SubscriptionItem{item("si_2", "pln_2"), item("si_1", "pln_1")}, true},
+		{"plan changed", []domain.SubscriptionItem{item("si_1", "pln_3"), item("si_2", "pln_2")}, false},
+		{"item replaced", []domain.SubscriptionItem{item("si_1", "pln_1"), item("si_3", "pln_2")}, false},
+		{"item removed", []domain.SubscriptionItem{item("si_1", "pln_1")}, false},
+	} {
+		if got := sameItems(base, c.other); got != c.same {
+			t.Errorf("%s: sameItems = %v, want %v", c.name, got, c.same)
+		}
+	}
+}
+
 // sameIntervals compares rows on item, plan and start, and ignores
 // ends_at, which the cancel's own seal writes before it compares.
 func TestSameIntervals(t *testing.T) {
