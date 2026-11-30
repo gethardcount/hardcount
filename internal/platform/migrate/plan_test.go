@@ -95,7 +95,27 @@ next: take a backup, then run "hardcount migrate". A server started with RUN_MIG
 this release: 261 (hardcount v0.9.1)
 state:        no migration record, hardcount migrate will not run
 running now:  no
-next: a database from a Hardcount release before v0.11.0 upgrades to v0.11.0 first, then to this release. Otherwise, restore the backup together with its migration table, or use an empty database. Upgrading from Velox 0.8.x is not supported; install fresh. Steps: docs/ops/runbook/migration-failed-midway.md
+next: restore the backup together with its migration table, or use an empty database. Upgrading from Velox 0.8.x is not supported; install fresh. Steps: docs/ops/runbook/migration-failed-midway.md
+`,
+		},
+		{
+			name: "a record from a release before v0.11.0",
+			plan: Plan{State: PlanUnrecorded, Database: 237, Latest: 261},
+			want: `database:     tables, a record that stops at migration 237, from a Hardcount release before v0.11.0
+this release: 261 (hardcount v0.9.1)
+state:        no migration record, hardcount migrate will not run
+running now:  no
+next: upgrade it to v0.11.0 first, then to this release. Steps: docs/ops/runbook/migration-failed-midway.md
+`,
+		},
+		{
+			name: "a record from a newer release",
+			plan: Plan{State: PlanUnrecorded, Database: 300, Latest: 261},
+			want: `database:     tables, a record at migration 300, above this release's: a newer release made it
+this release: 261 (hardcount v0.9.1)
+state:        no migration record, hardcount migrate will not run
+running now:  no
+next: run the release that made it, or restore the backup taken before the upgrade. Steps: docs/ops/runbook/migration-failed-midway.md
 `,
 		},
 		{

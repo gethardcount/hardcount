@@ -33,7 +33,7 @@ func CheckSchemaReady(db *sql.DB) error {
 	p := planFor(st, files)
 	switch p.State {
 	case PlanUnrecorded:
-		return ErrNoMigrationRecord
+		return noRecordError(p.Database)
 	case PlanVelox:
 		return ErrVeloxDatabase
 	case PlanEmpty, PlanBehind:

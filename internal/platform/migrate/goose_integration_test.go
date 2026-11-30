@@ -222,9 +222,9 @@ func TestUpFailedFileLeavesNothing(t *testing.T) {
 }
 
 // A baseline that fails partway leaves nothing: not the tables before the
-// failing statement, and no row 259. The baseline is hand-edited source,
-// and an edit that commits partway would leave tables goose has no record
-// of, which every later command refuses. Mutation: a COMMIT after
+// failing statement, and no row 259. A baseline that committed partway
+// would leave tables goose has no record of, which every later command
+// refuses. Mutation: a COMMIT after
 // CREATE TABLE public.tenants in the baseline; tenants then stays.
 func TestUpFailedBaselineLeavesNothing(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_migrate_baseline_fails")
@@ -621,29 +621,43 @@ func TestDatabaseAtTheBaselineAppliesOnlyLaterFiles(t *testing.T) {
 // from a release before v0.11.0, a Velox 0.8.x database, or a backup
 // restored without its migration table. This release does not upgrade it.
 // Status says so, the boot check refuses, and Up refuses before it takes
-// the lock or creates anything; goose's own table included. The message
-// names v0.11.0 as the release to upgrade to first. Mutations: drop the
+// the lock or creates anything; goose's own table included. Status and the
+// message say what the record holds: for a release before v0.11.0, where it
+// stops and that v0.11.0 comes first; for a newer release, that it is
+// newer; otherwise that there is none. Mutations: drop the
 // refusal from decide (status then says "empty", and Up runs the baseline,
 // which fails and leaves goose_db_version behind), or decide on any goose
 // row instead of 259 (the database before v0.11.0 then reads as behind,
 // and Up runs the baseline over its tables).
 func TestTablesWithoutRecordAreRefused(t *testing.T) {
 	ctx := context.Background()
+	const (
+		noRecord = "tables, no migration record"
+		noneNext = "restore the backup together with its migration table, or use an empty database. Upgrading from Velox 0.8.x is not supported; install fresh."
+	)
 	for i, tc := range []struct {
 		name  string
 		build func(t *testing.T, db *sql.DB)
+		// found is status's database line; next is what the message and
+		// status tell the operator to do.
+		found, next string
 	}{
 		{"a release before v0.11.0: goose rows 180 to 258", func(t *testing.T, db *sql.DB) {
 			replaceGooseRecord(t, db, v0110Record()[:79]...)
-		}},
-		{"Velox 0.8.x database", buildV08},
+		}, "tables, a record that stops at migration 258, from a Hardcount release before v0.11.0",
+			"upgrade it to v0.11.0 first, then to this release."},
+		{"a newer release whose baseline this one does not ship: goose row 300", func(t *testing.T, db *sql.DB) {
+			replaceGooseRecord(t, db, 300)
+		}, "tables, a record at migration 300, above this release's: a newer release made it",
+			"run the release that made it, or restore the backup taken before the upgrade."},
+		{"Velox 0.8.x database", buildV08, noRecord, noneNext},
 		{"restored without its migration table", func(t *testing.T, db *sql.DB) {
 			mustExec(t, db, `DROP TABLE public.goose_db_version`)
-		}},
+		}, noRecord, noneNext},
 		{"goose table with only row 0, left by an earlier attempt", func(t *testing.T, db *sql.DB) {
 			buildV08(t, db)
 			recordGoose(t, db)
-		}},
+		}, noRecord, noneNext},
 		// v0.8.x created its tables unqualified, so an install could keep
 		// them in the admin user's own schema, which Postgres's default
 		// search_path ("$user", public) lists before public. public is
@@ -660,7 +674,7 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 			if tableExists(t, db, "public.tenants") || !tableExists(t, db, "tenants") {
 				t.Fatal("setup: tenants should be outside public, on the search_path")
 			}
-		}},
+		}, noRecord, noneNext},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn, db := scratchDB(t, "hardcount_migrate_unrecorded_"+string(rune('a'+i)))
@@ -684,7 +698,8 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 				t.Errorf("status: state %q with %d pending, want %q and none", p.State, len(p.Pending), PlanUnrecorded)
 			}
 			out := FormatPlan(p, "v0.9.1")
-			if !strings.Contains(out, "tables, no migration record") || strings.Contains(out, `run "hardcount migrate"`) {
+			if !strings.Contains(out, "database:     "+tc.found+"\n") || !strings.Contains(out, "next: "+tc.next) ||
+				strings.Contains(out, `run "hardcount migrate"`) {
 				t.Errorf("status output:\n%s", out)
 			}
 
@@ -697,8 +712,8 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 			if !errors.Is(err, ErrNoMigrationRecord) || errors.As(err, &fe) {
 				t.Errorf("Up: want a refusal before any migration runs, got %v", err)
 			} else {
-				for _, want := range []string{"has tables but no migration record", "Nothing was changed",
-					"before v0.11.0 upgrades to v0.11.0 first", "Upgrading from Velox 0.8.x is not supported", RunbookPath} {
+				for _, want := range []string{"has tables but no record of migration 259", "Nothing was changed",
+					"Found: " + strings.TrimPrefix(tc.found, "tables, "), "To go on: " + tc.next, RunbookPath} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("Up's message lacks %q: %v", want, err)
 					}

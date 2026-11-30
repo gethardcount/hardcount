@@ -23,10 +23,11 @@ func Down(dsn string) (int64, error) {
 
 // down rolls back one step when to < 0, or every migration above to.
 //
-// One step is every migration above the second-highest applied version,
-// not goose's Down. Down looks up the migration of every applied row, and
-// a database v0.11.0 migrated file by file keeps rows below the baseline
-// that no file ships, so Down would fail on them.
+// One step rolls back to the second-highest applied version with goose's
+// Provider.DownTo, not its Provider.Down. Provider.Down looks up the
+// migration file of every applied row. A database that v0.11.0 migrated
+// file by file keeps rows below the baseline, which no file ships, so
+// Provider.Down would fail on them.
 func down(ctx context.Context, dsn string, fsys fs.FS, to int64) (int64, error) {
 	db, err := openPool(dsn)
 	if err != nil {
@@ -40,7 +41,7 @@ func down(ctx context.Context, dsn string, fsys fs.FS, to int64) (int64, error) 
 	}
 	switch decide(st) {
 	case actRefuse:
-		return 0, ErrNoMigrationRecord
+		return 0, noRecordError(st.gooseVersion())
 	case actRefuseVelox:
 		return 0, ErrVeloxDatabase
 	case actBaseline:

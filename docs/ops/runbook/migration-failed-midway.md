@@ -135,19 +135,32 @@ the INVALID index goes away and is built again.
 **Symptom:** `hardcount migrate`, or Hardcount at start-up, stops with:
 
 ```
-this database has tables but no migration record from v0.11.0 or later (goose_db_version has no row for 259), so this release cannot upgrade it. Nothing was changed. ...
+this database has tables but no record of migration 259, this release's starting schema (goose_db_version has no row for it), so this release cannot upgrade it. Nothing was changed. Found: ... To go on: ...
 ```
 
 `hardcount migrate status` prints
 `state:        no migration record, hardcount migrate will not run`.
 
+"Found" in the message, and the `database:` line of the status, say which
+case it is:
+
+| Found | What it means | To go on |
+|---|---|---|
+| `a record that stops at migration N, from a Hardcount release before v0.11.0` | The database is from an earlier release | Upgrade it to v0.11.0 first, then to this release ([how](../../upgrades.md#coming-from-a-release-before-v0110)) |
+| `a record at migration N, above this release's` | A newer release made the database | Run the release that made it, or restore the backup taken before the upgrade |
+| `no migration record` | The tables came without their migration table | The steps below |
+
 **Why:** the database has a `tenants` table but no row 259 in
 `goose_db_version`, the migration record. Every release after v0.11.0
 starts from v0.11.0's schema, migration 259, so it cannot tell how to
-upgrade these tables, and it changes nothing. This happens when the
-database is from a Hardcount release before v0.11.0, when a backup was
-restored without its migration table, when the record was dropped by
-hand, or when the database is from Velox 0.8.x, Hardcount's old name.
+upgrade these tables, and it changes nothing. This happens when:
+
+- the database is from a Hardcount release before v0.11.0;
+- a newer release made the database;
+- a backup was restored without its migration table;
+- the record was dropped by hand;
+- the database is from Velox 0.8.x, Hardcount's old name.
+
 Hardcount looks for a `tenants` table in `public` and in every schema on
 the connecting user's `search_path`, so Velox 0.8.x tables kept in the
 admin user's own schema count too.

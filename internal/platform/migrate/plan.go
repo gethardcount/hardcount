@@ -122,8 +122,9 @@ func embeddedFiles(db *sql.DB, fsys fs.FS) ([]PlanFile, error) {
 
 // planFor has no side effects. It combines the state with the shipped
 // files, which are in ascending version order. A version below the
-// baseline is not ahead: the baseline holds it. A database that v0.11.0
-// migrated file by file keeps a row for each, 180 to 259.
+// baseline is not ahead: the baseline's schema already includes that
+// migration. A database that v0.11.0 migrated file by file keeps a row for
+// each of them, 180 to 258.
 func planFor(st state, files []PlanFile) Plan {
 	var p Plan
 	for _, f := range files {
@@ -197,7 +198,8 @@ func FormatPlan(p Plan, release string) string {
 	case PlanEmpty:
 		row("database", "empty")
 	case PlanUnrecorded:
-		row("database", "tables, no migration record")
+		found, _ := noRecordAdvice(p.Database)
+		row("database", "tables, "+found)
 	case PlanVelox:
 		row("database", "made by Velox (new rows get vlx_ ids)")
 	default:
@@ -244,9 +246,8 @@ func FormatPlan(p Plan, release string) string {
 	case PlanAhead:
 		b.WriteString("next: this binary is older than the database; to go back, restore the backup taken before the upgrade\n")
 	case PlanUnrecorded:
-		b.WriteString("next: a database from a Hardcount release before v0.11.0 upgrades to v0.11.0 first, then to this release. " +
-			"Otherwise, restore the backup together with its migration table, or use an empty database. " +
-			"Upgrading from Velox 0.8.x is not supported; install fresh. Steps: " + RunbookPath + "\n")
+		_, next := noRecordAdvice(p.Database)
+		b.WriteString("next: " + next + " Steps: " + RunbookPath + "\n")
 	case PlanVelox:
 		b.WriteString("next: install fresh on an empty database; Hardcount does not take over a Velox database. Steps: " +
 			VeloxRunbookPath + "\n")

@@ -192,7 +192,7 @@ func upReport(ctx context.Context, dsn string, fsys fs.FS) (UpSummary, error) {
 	// goose_db_version first thing.
 	switch decide(st) {
 	case actRefuse:
-		return UpSummary{}, ErrNoMigrationRecord
+		return UpSummary{}, noRecordError(st.gooseVersion())
 	case actRefuseVelox:
 		return UpSummary{}, ErrVeloxDatabase
 	}
