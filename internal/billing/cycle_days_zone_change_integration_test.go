@@ -62,7 +62,7 @@ func newZoneChangeRig(t *testing.T) *zoneChangeRig {
 	}
 	r.sub, err = r.subs.Create(r.ctx, r.tenantID, domain.Subscription{
 		Code: "sub-zc", DisplayName: "ZC", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
 		StartedAt: &zcStart, CurrentBillingPeriodStart: &zcStart, CurrentBillingPeriodEnd: &zcEnd,
 	})

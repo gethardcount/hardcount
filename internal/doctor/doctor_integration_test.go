@@ -79,6 +79,7 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 	}
 	mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email)
 		VALUES ('cus_doc1', $1, 'doc1', 'Doc', '')`, tenantID)
+	mustExec(`INSERT INTO plans (id, tenant_id, code, name) VALUES ('pln_doc1', $1, 'doc1', 'Doc')`, tenantID)
 	// paid/succeeded with amount_due != 0 and paid_at NULL — violates both
 	// invoice_paid_settled_coherence and invoice_due_conservation.
 	mustExec(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, payment_status,
@@ -111,9 +112,9 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 	//             other-price exemption is one subscription's).
 	p0, t1, p1 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	seedSub := func(id string) {
-		mustExec(`INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status, billing_time,
+		mustExec(`INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 				current_billing_period_start, current_billing_period_end, next_billing_at)
-			VALUES ($1, $2, $1, $1, 'cus_doc1', 'active', 'anniversary', $3, $4, $4)`, id, tenantID, p1, p1.AddDate(0, 1, 0))
+			VALUES ($1, $2, $1, $1, 'cus_doc1', 'pln_doc1', 'active', 'anniversary', $3, $4, $4)`, id, tenantID, p1, p1.AddDate(0, 1, 0))
 	}
 	seedInvoice := func(id, subID, reason string, start, end time.Time) {
 		mustExec(`INSERT INTO invoices (id, tenant_id, customer_id, subscription_id, invoice_number, status, payment_status,

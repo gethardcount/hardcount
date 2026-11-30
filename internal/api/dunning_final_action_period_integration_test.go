@@ -28,7 +28,7 @@ func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T
 	wall := clock.NewFake(start)
 	r := newDatesRigOn(t, "Dunning ReDrive After Renewal", wall)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	subID, _ := r.subWithItem("redrive", r.planID)
+	subID := r.subOnPlan("redrive", r.planID)
 	dayOneID := flowStr(r.dayOne(subID), "id")
 
 	subs := subscription.NewPostgresStore(r.db)
@@ -103,7 +103,7 @@ func TestDunningFinalAction_TheFinalInvoiceIsIssuedAtTheCancel(t *testing.T) {
 		"code": "dates-arrears", "name": "Dates Arrears", "currency": "USD", "billing_interval": "monthly",
 		"base_amount_cents": 3000, "base_bill_timing": "in_arrears",
 	}}).want(t, 201, "create arrears plan").body, "id")
-	subID, _ := r.subWithItem("final-invoice", planID)
+	subID := r.subOnPlan("final-invoice", planID)
 
 	subs := subscription.NewPostgresStore(r.db)
 	sub, err := subs.Get(ctx, r.tenantID, subID)

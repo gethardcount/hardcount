@@ -3,8 +3,10 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -208,4 +210,44 @@ func fingerprint(t *testing.T, db *sql.DB) string {
 		}
 	}
 	return rels.String + "|" + sm.String + "|" + goose.String
+}
+
+// filesBefore is the embedded migration set without version v and later.
+func filesBefore(t *testing.T, v int64) fstest.MapFS {
+	t.Helper()
+	all := migrationFiles()
+	out := fstest.MapFS{}
+	entries, err := fs.ReadDir(all, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		n, err := strconv.ParseInt(e.Name()[:min(5, len(e.Name()))], 10, 64)
+		if err != nil || n >= v {
+			continue
+		}
+		data, err := fs.ReadFile(all, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = &fstest.MapFile{Data: data}
+	}
+	return out
+}
+
+// withBypass runs fn in a live-mode transaction with row-level security
+// bypassed, and commits when fn returns nil.
+func withBypass(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SELECT set_config('app.bypass_rls', 'on', true), set_config('app.livemode', 'on', true)`); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

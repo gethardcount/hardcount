@@ -56,7 +56,7 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 		Code: "sub-cancel-audit-" + suffix, DisplayName: "Cancel Audit " + suffix, CustomerID: cust.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
-		Items: []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 	})
 	if err != nil {
 		t.Fatalf("create sub: %v", err)

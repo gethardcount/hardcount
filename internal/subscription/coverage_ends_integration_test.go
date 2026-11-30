@@ -16,9 +16,10 @@ import (
 // ListCustomerMeterCoverageEnds is the fact the usage window's floor is built
 // from (ADR-012 amendment 2026-10-22): where the customer's OTHER
 // subscriptions stopped covering each meter inside a window. Every row below
-// is written by a real writer (create, cancel), or is a row an earlier
-// release's change in the middle of a period left (remove, plan change, add);
-// the query has to tell the endings that count from those that do not.
+// is written by a real writer (create, cancel, the close's fire of a
+// scheduled cancel), or is a row an earlier release's plan change in the
+// middle of a period left; the query has to tell the endings that count from
+// those that do not.
 func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -39,12 +40,18 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	store := NewPostgresStore(db)
 	day := func(n int) time.Time { return ivPS.Add(time.Duration(n) * 24 * time.Hour) }
 	at := func(n int) context.Context { return clock.WithEffectiveNow(ctx, day(n)) }
-	items := func(planIDs ...string) []domain.SubscriptionItem {
-		var out []domain.SubscriptionItem
-		for _, id := range planIDs {
-			out = append(out, domain.SubscriptionItem{PlanID: id})
+	fire := func(subID string, n int) {
+		t.Helper()
+		fresh, err := store.Get(ctx, tenantID, subID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
 		}
-		return out
+		if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+			_, err := store.FireScheduledCancellationTx(ctx, tx, tenantID, subID, SnapshotOf(fresh), day(n))
+			return err
+		}); err != nil {
+			t.Fatalf("fire the cancel of %s: %v", subID, err)
+		}
 	}
 	cancel := func(subID string, n int) {
 		t.Helper()
@@ -54,28 +61,29 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	}
 
 	// The subscription asking: its own ends never count.
-	self := ivActiveSub(t, store, ctx, tenantID, cust, "cov-self", items(planM))
+	self := ivActiveSub(t, store, ctx, tenantID, cust, "cov-self", planM)
 	cancel(self.ID, 5)
 
-	// Counted: an earlier release's item removal (day 3), an immediate cancel
-	// (day 7), an earlier release's plan change away from the meter (day 9).
-	rm := ivActiveSub(t, store, ctx, tenantID, cust, "cov-rm", items(planM, planNone))
-	testutil.EarlierReleaseItemRemoval(t, ctx, db, tenantID, rm.Items[0].ID, day(3))
-	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", items(planM))
+	// Counted: a scheduled cancel the close fires (day 3), an immediate
+	// cancel (day 7), an earlier release's plan change away from the meter
+	// (day 9).
+	fired := ivActiveSub(t, store, ctx, tenantID, cust, "cov-fired", planM)
+	fire(fired.ID, 3)
+	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", planM)
 	cancel(cxl.ID, 7)
-	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", items(planM))
-	testutil.EarlierReleaseItemChange(t, ctx, db, tenantID, moved.Items[0].ID, day(9), planN)
+	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", planM)
+	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, moved.ID, day(9), planN)
 
 	// Not counted: a still-open interval; a subscription canceled before it
 	// ever started (it covered nothing); another customer's cancel; a cancel past
 	// the period end (sealed AT the period end, the window's bound); a
-	// zero-width row (an item an earlier release added on day 10, under a
-	// cancel backdated to day 8).
-	ivActiveSub(t, store, ctx, tenantID, cust, "cov-open", items(planO))
+	// zero-width row (an earlier release's plan change onto the meter on day
+	// 10, under a cancel backdated to day 8).
+	ivActiveSub(t, store, ctx, tenantID, cust, "cov-open", planO)
 	// A subscription canceled before it ever started (a draft in earlier
 	// releases, or canceled by migration 00235) has no start, no period and
 	// no billing interval. No writer makes one, so it is set by hand.
-	draft := ivActiveSub(t, store, ctx, tenantID, cust, "cov-draft", items(planM))
+	draft := ivActiveSub(t, store, ctx, tenantID, cust, "cov-draft", planM)
 	if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM billing_intervals WHERE subscription_id = $1`, draft.ID); err != nil {
 			return err
@@ -89,22 +97,13 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("cancel it before it started: %v", err)
 	}
-	other := ivActiveSub(t, store, ctx, tenantID, otherCust, "cov-other", items(planM))
+	other := ivActiveSub(t, store, ctx, tenantID, otherCust, "cov-other", planM)
 	cancel(other.ID, 6)
-	late := ivActiveSub(t, store, ctx, tenantID, cust, "cov-late", items(planM))
+	late := ivActiveSub(t, store, ctx, tenantID, cust, "cov-late", planM)
 	cancel(late.ID, 40)
-	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", items(planNone))
-	testutil.EarlierReleaseItemAddition(t, ctx, db, tenantID, zw.ID, planM, day(10))
-	fresh, err := store.Get(ctx, tenantID, zw.ID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		_, err := store.FireScheduledCancellationTx(ctx, tx, tenantID, zw.ID, SnapshotOf(fresh), day(8))
-		return err
-	}); err != nil {
-		t.Fatalf("backdated cancel: %v", err)
-	}
+	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", planNone)
+	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, zw.ID, day(10), planM)
+	fire(zw.ID, 8)
 
 	read := func(from, to time.Time) []string {
 		t.Helper()

@@ -225,7 +225,7 @@ func usageFixture(rated domain.RatedSubscription) (*CustomerUsageService, *fakeR
 	subs := &fakeSubLister{subs: []domain.Subscription{{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,
-		Items: []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_1"}},
+		PlanID: "pln_1",
 	}}}
 	pricing := &fakePricingReader{
 		plans:  map[string]domain.Plan{"pln_1": {ID: "pln_1", Name: "Pro", Currency: "USD"}},
@@ -395,9 +395,9 @@ func containsField(res CustomerUsageResult, needle string) bool {
 }
 
 // A row can name a plan the subscription swapped away from this period: the
-// close still bills it. Its plan comes from the rater, not the items, so the
-// meter has the plan's currency and counts in the totals; the no_price
-// warning names that plan. A row naming a plan nobody returned fails loud
+// close still bills it. Its plan comes from the rater, not the
+// subscription's current plan, so the meter has the plan's currency and
+// counts in the totals; the no_price warning names that plan. A row naming a plan nobody returned fails loud
 // rather than drop the meter from the totals.
 func TestCustomerUsage_RowOnAPlanSwappedAway(t *testing.T) {
 	old := domain.Plan{ID: "pln_old", Name: "Old", Currency: "USD"}

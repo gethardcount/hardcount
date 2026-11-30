@@ -15,7 +15,7 @@ const plans = [
 
 test('a customer on a EUR plan with no profile and no invoice is shown in EUR', () => {
   const c = resolveCustomerCurrency({
-    subscriptions: [{ status: 'active', items: [{ plan_id: 'pln_eur' }] }],
+    subscriptions: [{ status: 'active', plan_id: 'pln_eur' }],
     plans,
     billingProfileCurrency: null,
     invoices: [],
@@ -28,7 +28,7 @@ test('the billing profile wins over the live plan, as on the invoice', () => {
   // engine.invoiceCurrency draws the invoice in the profile's currency
   // first (ADR-100), so the page must too.
   const c = resolveCustomerCurrency({
-    subscriptions: [{ status: 'active', items: [{ plan_id: 'pln_eur' }] }],
+    subscriptions: [{ status: 'active', plan_id: 'pln_eur' }],
     plans,
     billingProfileCurrency: 'usd',
     invoices: [{ currency: 'GBP', created_at: '2026-10-01T00:00:00Z' }],
@@ -39,7 +39,7 @@ test('the billing profile wins over the live plan, as on the invoice', () => {
 
 test('the live plan wins over the invoices', () => {
   const c = resolveCustomerCurrency({
-    subscriptions: [{ status: 'active', items: [{ plan_id: 'pln_eur' }] }],
+    subscriptions: [{ status: 'active', plan_id: 'pln_eur' }],
     plans,
     invoices: [{ currency: 'USD', created_at: '2026-10-01T00:00:00Z' }],
     workspaceDefault: 'USD',
@@ -49,7 +49,7 @@ test('the live plan wins over the invoices', () => {
 
 test('a canceled subscription does not set the currency', () => {
   const c = resolveCustomerCurrency({
-    subscriptions: [{ status: 'canceled', items: [{ plan_id: 'pln_eur' }] }],
+    subscriptions: [{ status: 'canceled', plan_id: 'pln_eur' }],
     plans,
     billingProfileCurrency: '',
     invoices: [],
@@ -61,8 +61,8 @@ test('a canceled subscription does not set the currency', () => {
 test('two live subscriptions: the one whose period started last decides', () => {
   const c = resolveCustomerCurrency({
     subscriptions: [
-      { status: 'active', items: [{ plan_id: 'pln_usd' }], current_billing_period_start: '2026-09-01T00:00:00Z' },
-      { status: 'active', items: [{ plan_id: 'pln_gbp' }], current_billing_period_start: '2026-10-01T00:00:00Z' },
+      { status: 'active', plan_id: 'pln_usd', current_billing_period_start: '2026-09-01T00:00:00Z' },
+      { status: 'active', plan_id: 'pln_gbp', current_billing_period_start: '2026-10-01T00:00:00Z' },
     ],
     plans,
     workspaceDefault: 'USD',
@@ -90,7 +90,7 @@ test('no live subscription: billing profile, then the newest invoice, then the w
 
 test('a plan the page has not loaded falls through instead of guessing', () => {
   const c = resolveCustomerCurrency({
-    subscriptions: [{ status: 'active', items: [{ plan_id: 'pln_unknown' }] }],
+    subscriptions: [{ status: 'active', plan_id: 'pln_unknown' }],
     plans,
     invoices: [{ currency: 'eur', created_at: '2026-10-01T00:00:00Z' }],
     workspaceDefault: 'USD',
@@ -117,7 +117,7 @@ test('without the workspace default, only a customer with a currency of their ow
   assert.deepEqual(settledCustomerCurrency([ok], () => ({ billingProfileCurrency: 'eur', workspaceDefault: undefined })),
     { currency: 'EUR', source: 'billing_profile' })
   assert.deepEqual(settledCustomerCurrency([ok], () => ({
-    subscriptions: [{ status: 'active', items: [{ plan_id: 'pln_eur' }] }], plans, workspaceDefault: undefined,
+    subscriptions: [{ status: 'active', plan_id: 'pln_eur' }], plans, workspaceDefault: undefined,
   })), { currency: 'EUR', source: 'subscription' })
   assert.deepEqual(settledCustomerCurrency([ok], () => ({ invoices: [{ currency: 'gbp' }], workspaceDefault: undefined })),
     { currency: 'GBP', source: 'invoice' })

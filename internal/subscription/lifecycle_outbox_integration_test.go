@@ -89,7 +89,7 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
 			CurrentBillingPeriodStart: bivPS(time.Now().UTC()),
 			CurrentBillingPeriodEnd:   bivPE(time.Now().UTC()),
-			Items:                     []domain.SubscriptionItem{{PlanID: plan.ID}},
+			PlanID:                    plan.ID,
 		}
 		created, err := store.Create(ctx, tenantID, s)
 		if err != nil {

@@ -13,8 +13,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 )
 
 // Amounts this large (near 9.2 × 10^18 cents, about $92 quadrillion) are not
@@ -240,42 +238,6 @@ func TestCheckedMath_UsageSumPastInt64(t *testing.T) {
 	}
 	if invs := lf.listInvoices(t, lf.ctx); generated != 0 || len(invs) != 0 {
 		t.Errorf("close made %d invoices (%d listed), want none", generated, len(invs))
-	}
-}
-
-// The day-1 in_advance invoice adds its base lines before it checks for a
-// zero subtotal. Here 35 in_advance items each bill a base that fits int64
-// cents, and their sum does not: the invoice is refused, not skipped as if
-// there were nothing to bill.
-func TestCheckedMath_OnCreateSubtotalPastInt64(t *testing.T) {
-	lf := newLiveFixture(t, "Checked On Create", 0)
-	const base = 290_000_000_000_000_000 // × 31 days fits int64
-	lf.exec(t, `UPDATE plans SET base_bill_timing = 'in_advance', base_amount_cents = $1 WHERE id = $2`, base, lf.planID)
-	for i := range 34 {
-		p, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-			Code: fmt.Sprintf("pln_big_%d", i), Name: fmt.Sprintf("Big %d", i), Currency: "USD",
-			BillingInterval: domain.BillingMonthly, BaseAmountCents: base, BaseBillTiming: domain.BillInAdvance,
-		})
-		if err != nil {
-			t.Fatalf("create plan %d: %v", i, err)
-		}
-		itemID := postgres.NewID("hc_si")
-		lf.exec(t, `INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at, livemode)
-			VALUES ($1, $2, $3, $4, '{}'::jsonb, now(), now(), false)`, itemID, lf.tenantID, lf.subID, p.ID)
-	}
-	sub, err := lf.subStore.Get(lf.ctx, lf.tenantID, lf.subID)
-	if err != nil {
-		t.Fatalf("get sub: %v", err)
-	}
-	if len(sub.Items) != 35 {
-		t.Fatalf("subscription has %d items, want 35", len(sub.Items))
-	}
-	inv, err := lf.engine.BillOnCreate(lf.ctx, sub)
-	if !errors.Is(err, domain.ErrAmountOverflow) {
-		t.Errorf("BillOnCreate err = %v (invoice %q, total %d), want ErrAmountOverflow", err, inv.ID, inv.TotalAmountCents)
-	}
-	if invs := lf.listInvoices(t, lf.ctx); len(invs) != 0 {
-		t.Errorf("%d invoices, want none", len(invs))
 	}
 }
 

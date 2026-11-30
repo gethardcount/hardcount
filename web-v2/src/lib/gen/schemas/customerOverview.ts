@@ -23,10 +23,7 @@ import type { Subscription } from './subscription';
 export interface CustomerOverview {
   /** The customer the overview is about. */
   customer_id: string;
-  /**
-     * The customer's subscriptions with status `active`, up to 50,
-     * with their items.
-     */
+  /** The customer's subscriptions with status `active`, up to 50. */
   active_subscriptions: Subscription[];
   /** The 5 newest invoices. */
   recent_invoices: Invoice[];

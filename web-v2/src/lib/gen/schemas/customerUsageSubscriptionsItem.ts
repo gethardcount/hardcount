@@ -15,7 +15,7 @@
 export type CustomerUsageSubscriptionsItem = {
   /** The subscription's ID. */
   id: string;
-  /** The plan of this item. */
+  /** The subscription's plan. */
   plan_id: string;
   /** The plan's name. */
   plan_name: string;

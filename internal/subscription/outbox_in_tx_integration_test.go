@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -82,21 +81,21 @@ func (s *stopAfterCommit) Query(context.Context, string, audit.QueryFilter) ([]d
 	return nil, 0, nil
 }
 
-// eventRig is an itemRaceRig whose webhook events are wired as the router
+// eventRig is a planRaceRig whose webhook events are wired as the router
 // wires them.
 type eventRig struct {
-	*itemRaceRig
+	*planRaceRig
 	stopper *stopAfterCommit
 }
 
 func newEventRig(t *testing.T, db *postgres.DB, name string) *eventRig {
 	t.Helper()
-	r := newItemRaceRig(t, db, name)
+	r := newPlanRaceRig(t, db, name)
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	stopper := &stopAfterCommit{}
 	r.h.SetAuditLogger(stopper)
 	r.h.svc.SetAuditLogger(stopper)
-	return &eventRig{itemRaceRig: r, stopper: stopper}
+	return &eventRig{planRaceRig: r, stopper: stopper}
 }
 
 // handlerCall is one handler method.
@@ -136,9 +135,8 @@ func (r *eventRig) serve(t *testing.T, ctx context.Context, handle handlerCall, 
 }
 
 // events returns the data of the tenant's eventType outbox rows about
-// subscription subID (and item itemID, when set), read under its row-level
-// security.
-func (r *eventRig) events(t *testing.T, eventType, subID, itemID string) []map[string]any {
+// subscription subID, read under its row-level security.
+func (r *eventRig) events(t *testing.T, eventType, subID string) []map[string]any {
 	t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
 	if err != nil {
@@ -161,7 +159,7 @@ func (r *eventRig) events(t *testing.T, eventType, subID, itemID string) []map[s
 			t.Fatalf("decode outbox payload: %v", err)
 		}
 		sub, _ := data[domain.WebhookResourceSubscription].(map[string]any)
-		if sub["id"] != subID || (itemID != "" && data["item_id"] != itemID) {
+		if sub["id"] != subID {
 			continue
 		}
 		out = append(out, data)
@@ -172,13 +170,12 @@ func (r *eventRig) events(t *testing.T, eventType, subID, itemID string) []map[s
 	return out
 }
 
-// checkOneEvent checks that exactly one eventType row is queued for subID
-// (and extra's item_id), and that it carries the subscription as GET returns
-// it now, with extra beside it.
+// checkOneEvent checks that exactly one eventType row is queued for subID,
+// and that it carries the subscription as GET returns it now, with extra
+// beside it and nothing else: no item_id, and no items in the subscription.
 func (r *eventRig) checkOneEvent(t *testing.T, eventType, subID string, extra map[string]any) {
 	t.Helper()
-	itemID, _ := extra["item_id"].(string)
-	got := r.events(t, eventType, subID, itemID)
+	got := r.events(t, eventType, subID)
 	switch {
 	case len(got) == 0:
 		t.Errorf("0 %s rows, want 1: the change committed, so its event must be saved with it", eventType)
@@ -187,9 +184,7 @@ func (r *eventRig) checkOneEvent(t *testing.T, eventType, subID string, extra ma
 		t.Errorf("%d %s rows, want 1: one change sends one event", len(got), eventType)
 		return
 	}
-	if err := domain.CheckWebhookData(eventType, got[0]); err != nil {
-		t.Error(err)
-	}
+	eventSubscription(t, eventType, got[0])
 	sub, err := r.store.Get(r.ctx, r.tenantID, subID)
 	if err != nil {
 		t.Fatalf("get subscription: %v", err)
@@ -240,42 +235,42 @@ func TestPlanChangeEvent_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newEventRig(t, db, "Outbox Plan Change Ends")
 
-	checkStatus(t, "schedule plan change", r.call(t, proNow, (*Handler).updateItem, PlanChangeInput{NewPlanID: r.plans["meter-a"].ID}, "id", r.subID, "itemID", r.keeperID), http.StatusOK)
-	r.checkOneEvent(t, domain.EventSubscriptionPendingChangeScheduled, r.subID, map[string]any{"item_id": r.keeperID})
+	checkStatus(t, "schedule plan change", r.call(t, proNow, (*Handler).schedulePlanChange, PlanChangeInput{PlanID: r.plans["meter-a"].ID}, "id", r.subID), http.StatusOK)
+	r.checkOneEvent(t, domain.EventSubscriptionPendingChangeScheduled, r.subID, nil)
 }
 
-// cancelPending sends DELETE /v1/subscriptions/{id}/items/{itemID}/pending-change
-// at proNow, with a context nothing ends early.
-func (r *eventRig) cancelPending(t *testing.T, h *Handler, itemID string) *httptest.ResponseRecorder {
+// cancelPending sends DELETE /v1/subscriptions/{id}/scheduled-plan-change at
+// proNow, with a context nothing ends early.
+func (r *eventRig) cancelPending(t *testing.T, h *Handler) *httptest.ResponseRecorder {
 	t.Helper()
 	ctx := clock.WithEffectiveNow(auth.WithTenantID(r.ctx, r.tenantID), proNow)
 	saved := r.h
 	r.h = h
 	defer func() { r.h = saved }()
-	return r.serve(t, ctx, (*Handler).cancelPendingItemChange, nil, "id", r.subID, "itemID", itemID)
+	return r.serve(t, ctx, (*Handler).cancelScheduledPlanChange, nil, "id", r.subID)
 }
 
-// schedulePro schedules the rig's basic item onto the pro plan at the period
-// end.
+// schedulePro schedules the rig's basic subscription onto the pro plan at
+// the period end.
 func (r *eventRig) schedulePro(t *testing.T) {
 	t.Helper()
 	ctx := clock.WithEffectiveNow(r.ctx, proNow)
-	if _, err := schedulePending(ctx, r.store, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
+	if _, err := schedulePending(ctx, r.store, r.tenantID, r.subID, r.plans["pro"].ID, proPeriodEnd); err != nil {
 		t.Fatalf("schedule the plan change: %v", err)
 	}
 }
 
-// applyFirst is the subscription store, except that ClearItemPendingPlan
-// first runs apply: a concurrent writer that commits between the service's
-// read of the item and the clear (playbook test 3).
+// applyFirst is the subscription store, except that ClearPendingPlan first
+// runs apply: a concurrent writer that commits between the service's read of
+// the subscription and the clear (playbook test 3).
 type applyFirst struct {
 	*PostgresStore
 	apply func()
 }
 
-func (s *applyFirst) ClearItemPendingPlan(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error) {
+func (s *applyFirst) ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error) {
 	s.apply()
-	return s.PostgresStore.ClearItemPendingPlan(ctx, tenantID, itemID)
+	return s.PostgresStore.ClearPendingPlan(ctx, tenantID, subscriptionID)
 }
 
 // checkCancelAudits checks that the handler wrote want audit rows for a
@@ -288,18 +283,18 @@ func (r *eventRig) checkCancelAudits(t *testing.T, want int, why string) {
 	}
 }
 
-// TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled:
+// TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled:
 // subscription.pending_change.canceled says a scheduled plan change was
 // canceled, so it is sent once for each change that really was, and never
 // for a cancel that changed nothing. The audit row, which the activity
 // timeline shows, follows the same rule.
-func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
+func TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
 	t.Run("nothing scheduled", func(t *testing.T) {
 		r := newEventRig(t, db, "Outbox Pending Nothing")
-		checkStatus(t, "cancel", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
-		if got := r.events(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, r.itemID); len(got) != 0 {
+		checkStatus(t, "cancel", r.cancelPending(t, r.h), http.StatusOK)
+		if got := r.events(t, domain.EventSubscriptionPendingChangeCanceled, r.subID); len(got) != 0 {
 			t.Errorf("%d pending_change.canceled rows, want 0: nothing was scheduled", len(got))
 		}
 		r.checkCancelAudits(t, 0, "nothing was scheduled")
@@ -308,9 +303,9 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 	t.Run("canceled twice", func(t *testing.T) {
 		r := newEventRig(t, db, "Outbox Pending Twice")
 		r.schedulePro(t)
-		checkStatus(t, "cancel", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
-		checkStatus(t, "cancel again", r.cancelPending(t, r.h, r.itemID), http.StatusOK)
-		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, map[string]any{"item_id": r.itemID})
+		checkStatus(t, "cancel", r.cancelPending(t, r.h), http.StatusOK)
+		checkStatus(t, "cancel again", r.cancelPending(t, r.h), http.StatusOK)
+		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, nil)
 		r.checkCancelAudits(t, 1, "the second cancel found nothing scheduled")
 	})
 
@@ -330,7 +325,7 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 				postgres.Rollback(tx)
 			}
 		}()
-		if _, err := r.store.LockForItemChangeTx(r.ctx, tx, r.tenantID, r.subID); err != nil {
+		if _, err := r.store.LockForPlanChangeTx(r.ctx, tx, r.tenantID, r.subID); err != nil {
 			t.Fatalf("lock subscription: %v", err)
 		}
 		out := make([]*httptest.ResponseRecorder, 2)
@@ -340,7 +335,7 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				ctx := clock.WithEffectiveNow(auth.WithTenantID(r.ctx, r.tenantID), proNow)
-				out[i] = r.serve(t, ctx, (*Handler).cancelPendingItemChange, nil, "id", r.subID, "itemID", r.itemID)
+				out[i] = r.serve(t, ctx, (*Handler).cancelScheduledPlanChange, nil, "id", r.subID)
 			}()
 		}
 		testutil.WaitForLockWaiters(t, r.ctx, testutil.AdminPool(t), "subscription", len(out))
@@ -352,7 +347,7 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 		for i, rr := range out {
 			checkStatus(t, "cancel "+string(rune('A'+i)), rr, http.StatusOK)
 		}
-		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, map[string]any{"item_id": r.itemID})
+		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, nil)
 		r.checkCancelAudits(t, 1, "one change was canceled, and the losing cancel found nothing scheduled")
 	})
 
@@ -360,15 +355,15 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 		r := newEventRig(t, db, "Outbox Pending Applied First")
 		r.schedulePro(t)
 		// The billing run applies the change at the period end, between the
-		// cancel's read of the item and its clear.
+		// cancel's read of the subscription and its clear.
 		racing := &applyFirst{PostgresStore: r.store, apply: func() {
-			if _, err := r.store.ApplyDuePendingItemPlansAtomic(r.ctx, r.tenantID, r.subID, proPeriodEnd, proPeriodEnd); err != nil {
+			if _, err := r.store.ApplyDuePlanChange(r.ctx, r.tenantID, r.subID, proPeriodEnd, proPeriodEnd); err != nil {
 				t.Errorf("apply the change: %v", err)
 			}
 		}}
 		svc := NewService(racing, nil)
 		svc.SetPlanReader(r.h.svc.plans)
-		rr := r.cancelPending(t, NewHandler(svc), r.itemID)
+		rr := r.cancelPending(t, NewHandler(svc))
 		checkStatus(t, "cancel", rr, http.StatusConflict)
 		var body struct {
 			Error struct {
@@ -378,66 +373,59 @@ func TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled(t *testing.T) {
 		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Error.Code != "invalid_state" {
 			t.Errorf("error %s, want code invalid_state", rr.Body.String())
 		}
-		if got := r.events(t, domain.EventSubscriptionPendingChangeCanceled, r.subID, r.itemID); len(got) != 0 {
+		if got := r.events(t, domain.EventSubscriptionPendingChangeCanceled, r.subID); len(got) != 0 {
 			t.Errorf("%d pending_change.canceled rows, want 0: the change took effect, nothing was canceled", len(got))
 		}
 		r.checkOneEvent(t, domain.EventSubscriptionPendingChangeApplied, r.subID, map[string]any{
-			"item_id": r.itemID, "old_plan_id": r.plans["basic"].ID, "applied_at": proPeriodEnd,
+			"old_plan_id": r.plans["basic"].ID, "applied_at": proPeriodEnd,
 		})
 	})
 }
 
-// TestApplyDuePlanChanges_OneEventPerSwappedItem: the period-end apply of
-// scheduled plan changes queues one subscription.pending_change.applied for
-// each item it swaps, naming the plan that item left. An item whose change
-// is not due yet gets none. Every row of the subscription is counted,
-// whatever its item, so an event for an item that did not change fails too.
-func TestApplyDuePlanChanges_OneEventPerSwappedItem(t *testing.T) {
+// TestApplyDuePlanChange_OneEventPerApply: the period-end apply of a
+// scheduled plan change queues one subscription.pending_change.applied for
+// the subscription, naming the plan it left. A change not due yet is not
+// applied and sends nothing, and an apply that finds nothing due (a stale
+// caller, a second run) sends nothing either.
+func TestApplyDuePlanChange_OneEventPerApply(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
 	for _, tc := range []struct {
-		name     string
-		keeperAt time.Time // when the keeper item's change takes effect
-		both     bool      // the keeper's change is due at proPeriodEnd too
+		name string
+		due  time.Time // when the change takes effect
+		want int       // pending_change.applied rows after two applies
 	}{
-		{"one of two changes due", proPeriodEnd.AddDate(0, 1, 0), false},
-		{"both changes due", proPeriodEnd, true},
+		{"change due", proPeriodEnd, 1},
+		{"change not due yet", proPeriodEnd.AddDate(0, 1, 0), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newEventRig(t, db, "Outbox Applied "+tc.name)
 			ctx := clock.WithEffectiveNow(r.ctx, proNow)
-			if _, err := schedulePending(ctx, r.store, r.tenantID, r.itemID, r.plans["pro"].ID, proPeriodEnd); err != nil {
-				t.Fatalf("schedule the basic item's change: %v", err)
-			}
-			if _, err := schedulePending(ctx, r.store, r.tenantID, r.keeperID, r.plans["meter-a"].ID, tc.keeperAt); err != nil {
-				t.Fatalf("schedule the keeper item's change: %v", err)
-			}
-			left := map[string]string{r.itemID: r.plans["basic"].ID} // swapped item → the plan it left
-			if tc.both {
-				left[r.keeperID] = r.plans["keeper"].ID
+			if _, err := schedulePending(ctx, r.store, r.tenantID, r.subID, r.plans["pro"].ID, tc.due); err != nil {
+				t.Fatalf("schedule the change: %v", err)
 			}
 
-			applied, err := r.store.ApplyDuePendingItemPlansAtomic(r.ctx, r.tenantID, r.subID, proPeriodEnd, proPeriodEnd)
+			applied, err := r.store.ApplyDuePlanChange(r.ctx, r.tenantID, r.subID, proPeriodEnd, proPeriodEnd)
 			if err != nil {
 				t.Fatalf("apply: %v", err)
 			}
-			swapped := map[string]string{}
-			for _, ch := range applied.Swapped {
-				swapped[ch.ItemID] = ch.OldPlanID
+			wantPlan, wantLeft := r.plans["basic"].ID, ""
+			if tc.want == 1 {
+				wantPlan, wantLeft = r.plans["pro"].ID, r.plans["basic"].ID
 			}
-			if !maps.Equal(swapped, left) {
-				t.Errorf("apply reports the swaps %v (item → plan it left), want %v", swapped, left)
+			if applied.Subscription.PlanID != wantPlan || applied.OldPlanID != wantLeft {
+				t.Errorf("apply = on %q, left %q; want on %q, left %q", applied.Subscription.PlanID, applied.OldPlanID, wantPlan, wantLeft)
 			}
-			if len(applied.Items) != 2 {
-				t.Errorf("apply returned %d items, want the subscription's 2 live items, swapped or not", len(applied.Items))
+			if _, err := r.store.ApplyDuePlanChange(r.ctx, r.tenantID, r.subID, proPeriodEnd, proPeriodEnd); err != nil {
+				t.Fatalf("apply again: %v", err)
 			}
 
-			if got := r.events(t, domain.EventSubscriptionPendingChangeApplied, r.subID, ""); len(got) != len(left) {
-				t.Errorf("%d pending_change.applied rows for the subscription, want %d: one for each swapped item, none for another item", len(got), len(left))
+			if got := r.events(t, domain.EventSubscriptionPendingChangeApplied, r.subID); len(got) != tc.want {
+				t.Errorf("%d pending_change.applied rows for the subscription, want %d", len(got), tc.want)
 			}
-			for itemID, oldPlan := range left {
+			if tc.want == 1 {
 				r.checkOneEvent(t, domain.EventSubscriptionPendingChangeApplied, r.subID, map[string]any{
-					"item_id": itemID, "old_plan_id": oldPlan, "applied_at": proPeriodEnd,
+					"old_plan_id": r.plans["basic"].ID, "applied_at": proPeriodEnd,
 				})
 			}
 		})
@@ -470,14 +458,14 @@ func TestPlanChangeEvent_RollsBackWithItsChange(t *testing.T) {
 	svc := NewService(failAfterEnqueue{PostgresStore: r.store, err: errLater}, nil)
 	svc.SetPlanReader(r.h.svc.plans)
 
-	_, err := svc.SchedulePlanChange(ctx, r.tenantID, r.subID, r.itemID, PlanChangeInput{NewPlanID: r.plans["pro"].ID})
+	_, err := svc.SchedulePlanChange(ctx, r.tenantID, r.subID, PlanChangeInput{PlanID: r.plans["pro"].ID})
 	if !errors.Is(err, errLater) {
 		t.Fatalf("plan change: %v, want the later write's error", err)
 	}
-	if got := r.events(t, domain.EventSubscriptionPendingChangeScheduled, r.subID, r.itemID); len(got) != 0 {
+	if got := r.events(t, domain.EventSubscriptionPendingChangeScheduled, r.subID); len(got) != 0 {
 		t.Errorf("%d pending_change.scheduled rows, want 0: the change rolled back", len(got))
 	}
-	if it := r.item(t); it.PendingPlanID != "" {
-		t.Errorf("plan %s scheduled, want none: the change rolled back", it.PendingPlanID)
+	if sub := r.sub(t, r.subID); sub.PendingPlanID != "" {
+		t.Errorf("plan %s scheduled, want none: the change rolled back", sub.PendingPlanID)
 	}
 }

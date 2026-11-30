@@ -21,8 +21,8 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister returns the customer's subscriptions hydrated with
-// their items so we can collect the meter union across subscribed plans.
+// SubscriptionLister returns the customer's subscriptions, so we can collect
+// the meter union across their plans.
 type SubscriptionLister interface {
 	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
 }
@@ -238,9 +238,9 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		rows     []domain.RatedUsage
 		meterIDs []string
 		seen     = map[string]bool{}
-		// rowPlans are the plans the rated rows name: the items' plans and
-		// every plan the rater read, such as one a subscription swapped
-		// away from this period, whose usage the close still bills.
+		// rowPlans are the plans the rated rows name: the subscriptions'
+		// plans and every plan the rater read, such as one a subscription
+		// changed away from this period, whose usage the close still bills.
 		rowPlans = maps.Clone(plansByID)
 		// reads are the windows the chart reads: the explicit window for
 		// every meter, or each subscription's current period for its own
@@ -425,20 +425,18 @@ func resolvePeriod(period CustomerUsagePeriod, subs []domain.Subscription) (time
 	return *primary.CurrentBillingPeriodStart, *primary.CurrentBillingPeriodEnd, "current_billing_cycle", nil
 }
 
-// readPlans reads each distinct plan of the subscriptions' items once.
+// readPlans reads each distinct plan of the subscriptions once.
 func (s *CustomerUsageService) readPlans(ctx context.Context, tenantID string, subs []domain.Subscription) (map[string]domain.Plan, error) {
 	plans := map[string]domain.Plan{}
 	for _, sub := range subs {
-		for _, item := range sub.Items {
-			if _, ok := plans[item.PlanID]; ok {
-				continue
-			}
-			plan, err := s.pricing.GetPlan(ctx, tenantID, item.PlanID)
-			if err != nil {
-				return nil, fmt.Errorf("get plan %q: %w", item.PlanID, err)
-			}
-			plans[plan.ID] = plan
+		if _, ok := plans[sub.PlanID]; ok {
+			continue
 		}
+		plan, err := s.pricing.GetPlan(ctx, tenantID, sub.PlanID)
+		if err != nil {
+			return nil, fmt.Errorf("get plan %q: %w", sub.PlanID, err)
+		}
+		plans[plan.ID] = plan
 	}
 	return plans, nil
 }
@@ -554,33 +552,30 @@ func filterActiveSubs(subs []domain.Subscription) []domain.Subscription {
 	return out
 }
 
-// buildSubscriptionSummaries flattens (sub, item) into one summary entry
-// per item. A multi-item subscription emits one entry per priced line so
-// the dashboard can render "Plan A + Plan B" correctly.
+// buildSubscriptionSummaries is one summary entry per subscription, with
+// its plan.
 func buildSubscriptionSummaries(subs []domain.Subscription, plansByID map[string]domain.Plan) []CustomerUsageSubscription {
 	out := make([]CustomerUsageSubscription, 0, len(subs))
 	for _, sub := range subs {
-		for _, item := range sub.Items {
-			plan, ok := plansByID[item.PlanID]
-			if !ok {
-				continue
-			}
-			start, end := time.Time{}, time.Time{}
-			if sub.CurrentBillingPeriodStart != nil {
-				start = *sub.CurrentBillingPeriodStart
-			}
-			if sub.CurrentBillingPeriodEnd != nil {
-				end = *sub.CurrentBillingPeriodEnd
-			}
-			out = append(out, CustomerUsageSubscription{
-				ID:                 sub.ID,
-				PlanID:             plan.ID,
-				PlanName:           plan.Name,
-				Currency:           plan.Currency,
-				CurrentPeriodStart: start,
-				CurrentPeriodEnd:   end,
-			})
+		plan, ok := plansByID[sub.PlanID]
+		if !ok {
+			continue
 		}
+		start, end := time.Time{}, time.Time{}
+		if sub.CurrentBillingPeriodStart != nil {
+			start = *sub.CurrentBillingPeriodStart
+		}
+		if sub.CurrentBillingPeriodEnd != nil {
+			end = *sub.CurrentBillingPeriodEnd
+		}
+		out = append(out, CustomerUsageSubscription{
+			ID:                 sub.ID,
+			PlanID:             plan.ID,
+			PlanName:           plan.Name,
+			Currency:           plan.Currency,
+			CurrentPeriodStart: start,
+			CurrentPeriodEnd:   end,
+		})
 	}
 	return out
 }

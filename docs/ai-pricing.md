@@ -202,8 +202,8 @@ plan in that period. So:
   (`effective: next_period`). The period already open keeps the prices it
   started with.
 - A new subscription that starts on the plan after a change pays it from
-  its start, and an item moved onto the plan by a scheduled change pays the
-  prices as they are when the change takes effect.
+  its start, and a subscription moved onto the plan by a scheduled change
+  pays the prices as they are when the change takes effect.
 
   So a subscription that starts later on the day of a change follows the
   change from its first period. It pays the new rate, bills a price added
@@ -228,8 +228,8 @@ count until it is released. Every price of the meter bills under it.
 
 ## Usage on a yearly plan
 
-All items of a subscription bill on the same billing period. So on a
-yearly plan, usage is billed once a year, on the invoice at the end of the
+A subscription bills its plan's usage on the plan's billing period. So on
+a yearly plan, usage is billed once a year, on the invoice at the end of the
 year.
 
 To bill usage every month beside a yearly fee, give the customer two

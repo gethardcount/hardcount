@@ -21,7 +21,7 @@ func TestCreateRoute_RunsOnTheRequestsInstant(t *testing.T) {
 	h := NewHandler(NewService(newMemStore(), srv))
 	audits := &capturingAudit{}
 	h.SetAuditLogger(audits)
-	body := `{"code":"sub-time","display_name":"Time","customer_id":"cus_1","items":[{"plan_id":"pln_1"}]}`
+	body := `{"code":"sub-time","display_name":"Time","customer_id":"cus_1","plan_id":"pln_1"}`
 	req := httptest.NewRequest("POST", "/", strings.NewReader(body))
 	ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), past)
 	req = req.WithContext(auth.WithTenantID(ctx, "t1"))

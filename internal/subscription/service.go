@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,8 +60,8 @@ type Biller interface {
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
 	// BillOnCreateTx inserts the day-1 in_advance invoice of sub, the row the
 	// create just wrote, on the caller's tx (no finalize), issued at sub's
-	// started_at. ok=false means there was nothing to bill (no in_advance
-	// items / zero subtotal). Used by create.
+	// started_at. ok=false means there was nothing to bill (a plan billed in
+	// arrears, or a zero base fee). Used by create.
 	BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (domain.Invoice, bool, error)
 	// FinalizeOnCreateInvoice runs the post-commit external steps (tax
 	// commit, auto-charge) for an invoice inserted via BillOnCreateTx or a
@@ -269,116 +270,38 @@ func firstPeriodFromStart(at time.Time, billingTime domain.SubscriptionBillingTi
 	return ps, pe, anchorDay
 }
 
-// rejectMixedItemIntervals validates that every item's plan shares
-// the same BillingInterval AND the same BaseBillTiming. Returns
-// errs.Invalid("items", ...) on mismatch.
-//
-//   - Interval mix: Stripe / Lago / Chargebee all reject mixed
-//     intervals on a single sub because the period anchor is per-sub
-//     and a monthly + yearly mix has no coherent cycle.
-//   - Bill-timing mix: in_arrears and in_advance carry different
-//     invoice-shape semantics (close elapsed vs open upcoming) and
-//     mixing them on the same sub would emit inconsistent lines on the
-//     same invoice. Hardcount's hybrid invoice shape assumes a uniform
-//     bill_timing across items.
-//
-// Empty BillingInterval defaults to monthly; empty BaseBillTiming
-// defaults to in_arrears — matching the engine's lenient defaults so
-// pre-ADR-031 plans validate cleanly.
-//
-// Plan-fetch errors (RLS gap / deleted plan) surface as
-// errs.Invalid so the operator gets a clean 400 instead of a 500.
-func (s *Service) rejectMixedItemIntervals(ctx context.Context, tenantID string, items []domain.SubscriptionItem) error {
-	if len(items) < 2 {
-		return nil
-	}
-	first, err := s.plans.GetPlan(ctx, tenantID, items[0].PlanID)
+// readNewPlan reads the plan a create or a plan change puts the subscription
+// on, and refuses an archived one: an archived plan takes no new business
+// (ADR-067), though it keeps billing the subscriptions already on it. A plan
+// that cannot be read is refused as not found, naming plan_id.
+func (s *Service) readNewPlan(ctx context.Context, tenantID, planID string) (domain.Plan, error) {
+	plan, err := s.plans.GetPlan(ctx, tenantID, planID)
 	if err != nil {
-		return errs.Invalid("items", fmt.Sprintf("plan %q not found", items[0].PlanID))
+		return domain.Plan{}, errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", planID))
 	}
-	firstInterval := first.BillingInterval
-	if firstInterval == "" {
-		firstInterval = domain.BillingMonthly
+	if plan.Status == domain.PlanArchived {
+		return domain.Plan{}, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", planID))
 	}
-	firstTiming := first.BaseBillTiming
-	if firstTiming == "" {
-		firstTiming = domain.BillInArrears
-	}
-	for _, it := range items[1:] {
-		plan, err := s.plans.GetPlan(ctx, tenantID, it.PlanID)
-		if err != nil {
-			return errs.Invalid("items", fmt.Sprintf("plan %q not found", it.PlanID))
-		}
-		otherInterval := plan.BillingInterval
-		if otherInterval == "" {
-			otherInterval = domain.BillingMonthly
-		}
-		if otherInterval != firstInterval {
-			return errs.Invalid("items", fmt.Sprintf(
-				"all items must share the same billing interval (plan %q is %s, plan %q is %s)",
-				items[0].PlanID, firstInterval, it.PlanID, otherInterval))
-		}
-		otherTiming := plan.BaseBillTiming
-		if otherTiming == "" {
-			otherTiming = domain.BillInArrears
-		}
-		if otherTiming != firstTiming {
-			return errs.Invalid("items", fmt.Sprintf(
-				"all items must share the same bill_timing (plan %q is %s, plan %q is %s)",
-				items[0].PlanID, firstTiming, it.PlanID, otherTiming))
-		}
-	}
-	return nil
+	return plan, nil
 }
 
-// rejectArchivedPlans refuses plans that are archived, for Create, the write
-// that puts new business on a plan (ADR-067). An archived plan keeps billing
-// the items already on it (archive is not cancel); it only takes no new ones.
-// A plan change keeps its own check on the plan it has already read
-// (checkPlanChange). Callers check s.plans != nil.
-func (s *Service) rejectArchivedPlans(ctx context.Context, tenantID string, planIDs []string) error {
-	for _, pid := range planIDs {
-		plan, err := s.plans.GetPlan(ctx, tenantID, pid)
-		if err != nil {
-			return errs.Invalid("items", fmt.Sprintf("plan %q not found", pid))
-		}
-		if plan.Status == domain.PlanArchived {
-			return errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", pid))
-		}
-	}
-	return nil
-}
-
-// guardPlanChangeCurrency assembles the currency-pin inputs for a plan
-// change: the incoming plan, the sub's OTHER items' plans, and the outgoing
-// plan of the changed item, which is the currency the subscription bills in
-// until the change applies, so a single-item sub cannot change currency at
-// the boundary either.
-func (s *Service) guardPlanChangeCurrency(ctx context.Context, tenantID string, sub domain.Subscription, subscriptionID, itemID, newPlanID string) error {
-	pin := []string{newPlanID}
-	outgoing := ""
-	for _, it := range sub.Items {
-		if it.ID == itemID {
-			outgoing = it.PlanID
-			continue
-		}
-		pin = append(pin, it.PlanID)
-	}
-	return s.rejectCurrencyMismatch(ctx, tenantID, sub.CustomerID, subscriptionID, pin, outgoing)
-}
-
-// rejectCurrencyMismatch is the ADR-100 customer currency pin, enforced at
-// every write that binds a plan to a subscription (create, plan change).
-// The invoice engine attaches rule-computed cents to ONE currency
-// label without conversion, so every currency source in a customer's billing
-// must agree: the candidate plans among themselves, the outgoing plan on a
-// plan change (the subscription's currency until it applies), the customer's
-// billing-profile currency (highest-precedence invoice label, so a mismatch
-// relabels plan prices), and the customer's other non-terminal subs (a
-// customer is billed in one currency; manual invoices take it too, and a
-// credit pays only invoices in its own currency, ADR-129). Skipped when
-// PlanReader isn't wired (narrow unit tests), mirroring every sibling guard.
-func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customerID, excludeSubID string, planIDs []string, outgoingPlanID string) error {
+// rejectCurrencyMismatch enforces the ADR-100 customer currency pin at every
+// write that binds a plan to a subscription (create, plan change). The
+// invoice engine labels rule-computed cents with one currency and converts
+// nothing, so these must agree:
+//
+//   - planID, the plan the write binds;
+//   - outgoingPlanID on a plan change, the plan the subscription bills in
+//     until the change applies;
+//   - the customer's billing-profile currency, which labels the invoice
+//     first, so a mismatch would relabel plan prices;
+//   - the customer's other active subscriptions: a customer is billed in one
+//     currency, manual invoices take it too, and a credit pays only invoices
+//     in its own currency (ADR-129).
+//
+// Skipped when PlanReader isn't wired (narrow unit tests), like every guard
+// here.
+func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customerID, excludeSubID, planID, outgoingPlanID string) error {
 	if s.plans == nil {
 		return nil
 	}
@@ -390,26 +313,20 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 			return fmt.Errorf("currency pin: outgoing plan %q: %w", outgoingPlanID, err)
 		}
 		target = strings.ToUpper(strings.TrimSpace(op.Currency))
-		describe = fmt.Sprintf("the item's current plan %q (%s)", op.Code, target)
+		describe = fmt.Sprintf("the subscription's current plan %q (%s)", op.Code, target)
 	}
-	for _, pid := range planIDs {
-		plan, err := s.plans.GetPlan(ctx, tenantID, pid)
-		if err != nil {
-			return errs.Invalid("items", fmt.Sprintf("plan %q not found", pid))
-		}
-		cur := strings.ToUpper(strings.TrimSpace(plan.Currency))
-		if cur == "" {
-			continue
-		}
-		if target == "" {
-			target, describe = cur, fmt.Sprintf("plan %q (%s)", plan.Code, cur)
-			continue
-		}
-		if cur != target {
-			return errs.InvalidState(fmt.Sprintf(
-				"plan %q is in %s but %s is in %s — a subscription bills in one currency; pick same-currency plans or use a separate customer",
-				plan.Code, cur, describe, target))
-		}
+	plan, err := s.plans.GetPlan(ctx, tenantID, planID)
+	if err != nil {
+		return errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", planID))
+	}
+	switch cur := strings.ToUpper(strings.TrimSpace(plan.Currency)); {
+	case cur == "":
+	case target == "":
+		target = cur
+	case cur != target:
+		return errs.InvalidState(fmt.Sprintf(
+			"plan %q is in %s but %s is in %s — a subscription bills in one currency; pick a %s plan or use a separate customer",
+			plan.Code, cur, describe, target, target))
 	}
 	if target == "" {
 		return nil
@@ -446,8 +363,7 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 }
 
 // rejectMeterOverlap is the double-billing guard: no two live (active)
-// subscriptions of a customer may bill the same meter,
-// and no two items on one subscription may either. Usage aggregation is
+// subscriptions of a customer may bill the same meter. Usage aggregation is
 // customer+meter scoped with NO subscription filter (engine.go
 // AggregateForBillingPeriodByAgg), so overlapping meter sets would invoice
 // the same usage once per subscription — silent double-billing. Migration
@@ -455,105 +371,34 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 // "application policy"; this is that policy, scoped to the actual money
 // invariant (disjoint-meter subs stay allowed).
 //
-// planIDs is the incoming plan set (all items on Create; the new plan on a
-// plan change). currentSubID is the sub being changed ("" on Create — it
-// doesn't exist yet) and only steers the error message: a same-sub conflict
-// means "this sub already has an item on that meter". excludeItemID skips
-// the item whose plan changes so its outgoing plan's meters don't
-// self-conflict ("" for creates). Skipped when PlanReader isn't wired
-// (narrow unit tests) — mirrors every sibling guard.
-func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, currentSubID, excludeItemID string, planIDs []string) error {
+// planID is the plan the write binds (the plan of a create, the new plan of
+// a plan change), already read by the caller. excludeSubID is the
+// subscription being changed ("" on Create), so its own plan and pending
+// plan do not conflict with the new plan. Skipped when PlanReader or
+// PlanMeterReader isn't wired (narrow unit tests), like every guard here.
+func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, excludeSubID, planID string) error {
 	if s.plans == nil || s.planMeters == nil {
 		return nil
 	}
-	meterPlan := make(map[string]string) // meter id → first candidate plan billing it
-	meters := make([]string, 0, len(planIDs))
-	for _, pid := range planIDs {
-		if _, err := s.plans.GetPlan(ctx, tenantID, pid); err != nil {
-			return errs.Invalid("items", fmt.Sprintf("plan %q not found", pid))
-		}
-		planMeters, err := s.planMeters.PlanMeterIDs(ctx, tenantID, pid)
-		if err != nil {
-			return fmt.Errorf("read the meters of plan %s: %w", pid, err)
-		}
-		for _, m := range planMeters {
-			if prev, dup := meterPlan[m]; dup {
-				if prev == pid {
-					continue // same plan listing a meter twice — harmless
-				}
-				return errs.Invalid("items", fmt.Sprintf(
-					"plans %q and %q both bill meter %s — usage would be invoiced twice; keep one of them", prev, pid, m))
-			}
-			meterPlan[m] = pid
-			meters = append(meters, m)
-		}
+	meters, err := s.planMeters.PlanMeterIDs(ctx, tenantID, planID)
+	if err != nil {
+		return fmt.Errorf("read the meters of plan %s: %w", planID, err)
 	}
-	if len(meters) == 0 {
-		return nil
-	}
-	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeItemID, meters)
+	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, meters)
 	if err != nil {
 		return err
 	}
 	if len(conflicts) == 0 {
 		return nil
 	}
-	c := conflicts[0]
-	if c.SubscriptionID == currentSubID {
-		return errs.InvalidState(fmt.Sprintf(
-			"this subscription already has an item billing meter %s — usage would be invoiced twice; pick a plan that does not bill it",
-			c.MeterID))
-	}
-	return errs.InvalidState(fmt.Sprintf(
-		"subscription %q already bills meter %s for this customer — usage would be invoiced twice; cancel that subscription first, or price both plans as items on one subscription",
-		c.SubscriptionCode, c.MeterID))
-}
-
-// firstPlanInterval returns the BillingInterval to use for period
-// anchoring on a sub: the first item's plan's, read via PlanReader. A plan
-// that cannot be read, or has no interval, is an error, and the caller stops
-// before it writes anything (#1449). It used to anchor the period as monthly,
-// so a yearly plan got a one-month first period, billed as a month, after a
-// database blip. Without a PlanReader (narrow unit tests; production always
-// wires the pricing store) and without items, the anchor is monthly.
-//
-// Stripe / Lago reject mixed intervals on the same sub. Hardcount should
-// too eventually; for now the first-item-wins approach is consistent
-// with how plans / currencies are resolved elsewhere (engine.go's
-// firstPlanCurrency pattern).
-func (s *Service) firstPlanInterval(ctx context.Context, tenantID string, items []domain.SubscriptionItem) (domain.BillingInterval, error) {
-	if s.plans == nil || len(items) == 0 {
-		return domain.BillingMonthly, nil
-	}
-	plan, err := s.plans.GetPlan(ctx, tenantID, items[0].PlanID)
-	if errors.Is(err, errs.ErrNotFound) {
-		// An item's plan cannot be deleted (ON DELETE RESTRICT), so a
-		// missing one is a fault on this side: a 500, not a 404 that would
-		// name the subscription.
-		return "", fmt.Errorf("plan %s of the subscription's first item could not be found", items[0].PlanID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read plan %s for the billing period: %w", items[0].PlanID, err)
-	}
-	if plan.BillingInterval == "" {
-		return "", fmt.Errorf("plan %s has no billing interval", items[0].PlanID)
-	}
-	return plan.BillingInterval, nil
-}
-
-// CreateItemInput is a single priced line the caller wants on a new
-// subscription. At least one item is required; duplicate plan_ids are rejected
-// so the underlying UNIQUE (subscription_id, plan_id) never surfaces as a
-// mid-transaction conflict.
-type CreateItemInput struct {
-	PlanID string `json:"plan_id"`
+	return errMeterOverlap(conflicts[0].SubscriptionCode, conflicts[0].MeterID)
 }
 
 type CreateInput struct {
 	Code        string                         `json:"code"`
 	DisplayName string                         `json:"display_name"`
 	CustomerID  string                         `json:"customer_id"`
-	Items       []CreateItemInput              `json:"items"`
+	PlanID      string                         `json:"plan_id"`
 	BillingTime domain.SubscriptionBillingTime `json:"billing_time"`
 }
 
@@ -577,21 +422,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	if input.CustomerID == "" {
 		return domain.Subscription{}, errs.Required("customer_id")
 	}
-	if len(input.Items) == 0 {
-		return domain.Subscription{}, errs.Required("items")
-	}
-
-	seen := make(map[string]struct{}, len(input.Items))
-	items := make([]domain.SubscriptionItem, 0, len(input.Items))
-	for i, in := range input.Items {
-		if in.PlanID == "" {
-			return domain.Subscription{}, errs.Required(fmt.Sprintf("items[%d].plan_id", i))
-		}
-		if _, dup := seen[in.PlanID]; dup {
-			return domain.Subscription{}, errs.Invalid("items", fmt.Sprintf("duplicate plan_id %q", in.PlanID))
-		}
-		seen[in.PlanID] = struct{}{}
-		items = append(items, domain.SubscriptionItem{PlanID: in.PlanID})
+	if input.PlanID == "" {
+		return domain.Subscription{}, errs.Required("plan_id")
 	}
 
 	billingTime := input.BillingTime
@@ -600,16 +432,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	}
 	if billingTime != domain.BillingTimeCalendar && billingTime != domain.BillingTimeAnniversary {
 		return domain.Subscription{}, errs.Invalid("billing_time", "must be calendar or anniversary")
-	}
-	// Reject mixed billing intervals across items (Stripe / Lago parity).
-	// All items on a sub must share an interval — the period anchor is
-	// per-sub, so a monthly + yearly mix has no coherent cycle. Skipped
-	// when PlanReader isn't wired (narrow unit tests) or when there's
-	// only one item.
-	if s.plans != nil && len(items) > 1 {
-		if err := s.rejectMixedItemIntervals(ctx, tenantID, items); err != nil {
-			return domain.Subscription{}, err
-		}
 	}
 
 	// Skipped when the customer reader isn't wired (narrow unit-test path).
@@ -636,24 +458,24 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		}
 	}
 
-	planIDs := make([]string, 0, len(items))
-	for _, it := range items {
-		planIDs = append(planIDs, it.PlanID)
-	}
-	// Archived plans accept no new subscriptions (ADR-067; same enforcement
-	// seam as the archived-customer guard). Pre-fix an archived plan
-	// remained fully subscribable via the API — archive only hid it from
-	// the picker. Skipped when PlanReader isn't wired (narrow unit tests).
+	// The plan's billing interval anchors the first period, and readNewPlan
+	// refuses an archived plan (ADR-067). Skipped when PlanReader isn't wired
+	// (narrow unit tests): the period is then monthly.
+	interval := domain.BillingMonthly
 	if s.plans != nil {
-		if err := s.rejectArchivedPlans(ctx, tenantID, planIDs); err != nil {
+		plan, err := s.readNewPlan(ctx, tenantID, input.PlanID)
+		if err != nil {
 			return domain.Subscription{}, err
 		}
+		if plan.BillingInterval == "" {
+			return domain.Subscription{}, fmt.Errorf("plan %s has no billing interval", plan.ID)
+		}
+		interval = plan.BillingInterval
 
-		// Double-billing guard: the new sub's meters must be disjoint from
-		// every other live sub of this customer (and from each other). This
-		// is the early refusal; the store checks again on the create's
-		// transaction, under the customer-rules lock.
-		if err := s.rejectMeterOverlap(ctx, tenantID, input.CustomerID, "", "", planIDs); err != nil {
+		// Double-billing guard: the plan's meters must be disjoint from those
+		// of the customer's other active subscriptions. The store checks
+		// again on the create's transaction, under the customer-rules lock.
+		if err := s.rejectMeterOverlap(ctx, tenantID, input.CustomerID, "", input.PlanID); err != nil {
 			return domain.Subscription{}, err
 		}
 	}
@@ -676,10 +498,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return domain.Subscription{}, err
 	}
 
-	interval, err := s.firstPlanInterval(ctx, tenantID, items)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
 	periodStart, periodEnd, billingAnchorDay := firstPeriodFromStart(now, billingTime, interval, loc)
 
 	// ADR-031: in_advance plans get a day-1 invoice covering the upcoming
@@ -703,15 +521,15 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		CurrentBillingPeriodEnd:   &periodEnd,
 		NextBillingAt:             &periodEnd,
 		BillingAnchorDay:          billingAnchorDay,
-		Items:                     items,
+		PlanID:                    input.PlanID,
 	}, func(tx *sql.Tx, created domain.Subscription) error {
-		// Currency pin (ADR-100): the new sub's plans must agree with each
-		// other, the profile currency, and the customer's other live subs.
+		// Currency pin (ADR-100): the plan must agree with the profile
+		// currency and the customer's other active subscriptions.
 		// It runs here, on the create's transaction after the store took
 		// the customer-rules lock. Every writer of those inputs (a create,
 		// a profile write) holds that lock until it commits, so these reads
 		// on other connections see each of them.
-		if err := s.rejectCurrencyMismatch(ctx, tenantID, created.CustomerID, created.ID, planIDs, ""); err != nil {
+		if err := s.rejectCurrencyMismatch(ctx, tenantID, created.CustomerID, created.ID, created.PlanID, ""); err != nil {
 			return err
 		}
 		if s.biller == nil {
@@ -747,97 +565,62 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 	return s.store.List(ctx, filter)
 }
 
-// ---- Items ----
+// ---- Plan changes ----
 
-// PlanChangeInput schedules a plan change on one item: the item moves to
-// NewPlanID at the end of the current period.
+// PlanChangeInput schedules a plan change: the subscription moves to PlanID
+// at the end of the current period.
 type PlanChangeInput struct {
-	NewPlanID string `json:"new_plan_id"`
+	PlanID string `json:"plan_id"`
 }
 
-// ScheduledPlanChange is the plan change SchedulePlanChange wrote: the item,
-// which keeps its plan until the change takes effect and carries the pending
-// one, and EffectiveAt, the end of the period it was scheduled in.
-type ScheduledPlanChange struct {
-	Item        domain.SubscriptionItem `json:"item"`
-	EffectiveAt time.Time               `json:"effective_at"`
+// errNotActive refuses a plan change on a subscription that is not active.
+func errNotActive(status domain.SubscriptionStatus) error {
+	return errs.InvalidState(fmt.Sprintf("The plan can only be changed on an active subscription. This one is %s.", status))
 }
 
-// checkPlanChange runs the checks of a plan change before its transaction,
-// on reads outside it, and returns the item they ran on.
-//
-// The plan checks gate the change before it takes effect at the next cycle
-// boundary: a change onto an archived plan, a meter another subscription
-// bills, another currency or another bill timing is refused now.
-func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID, itemID string, input PlanChangeInput) (domain.SubscriptionItem, error) {
-	if input.NewPlanID == "" {
-		return domain.SubscriptionItem{}, errs.Required("new_plan_id")
+// checkPlanChange runs a plan change's checks on reads outside its
+// transaction. A change onto an archived plan, a meter another subscription
+// bills, another currency or another bill timing is refused now, not at the
+// period boundary where it would take effect.
+func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID string, input PlanChangeInput) error {
+	if input.PlanID == "" {
+		return errs.Required("plan_id")
 	}
 	sub, err := s.store.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// An item of another subscription is not found here, so a request cannot
-	// change an item through a subscription it did not name (RLS already
-	// keeps other tenants out).
-	item, ok := findItem(sub.Items, itemID)
-	if !ok {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
+		return err
 	}
 	if sub.Status != domain.SubscriptionActive {
-		return domain.SubscriptionItem{}, errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
+		return errNotActive(sub.Status)
 	}
-
-	if input.NewPlanID == item.PlanID {
-		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", "new plan is the same as current plan")
+	if input.PlanID == sub.PlanID {
+		return errs.Invalid("plan_id", "new plan is the same as current plan")
 	}
 	// Skipped when PlanReader isn't wired (narrow unit tests).
 	if s.plans == nil {
-		return item, nil
+		return nil
 	}
-	currentPlan, perr := s.plans.GetPlan(ctx, tenantID, item.PlanID)
-	if perr != nil {
-		return domain.SubscriptionItem{}, errs.Invalid("items", fmt.Sprintf("plan %q not found", item.PlanID))
-	}
-	newPlan, perr := s.plans.GetPlan(ctx, tenantID, input.NewPlanID)
-	if perr != nil {
-		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", fmt.Sprintf("plan %q not found", input.NewPlanID))
+	currentPlan, err := s.plans.GetPlan(ctx, tenantID, sub.PlanID)
+	if err != nil {
+		return fmt.Errorf("read the subscription's plan %s: %w", sub.PlanID, err)
 	}
 	// Moving onto an archived plan is new business on a retired price
-	// (ADR-067) — same guard as subscription.Create. Existing items
-	// already on an archived plan keep billing (archive ≠ cancel).
-	if newPlan.Status == domain.PlanArchived {
-		return domain.SubscriptionItem{}, errs.InvalidState(fmt.Sprintf("plan %q is archived — pick an active plan", input.NewPlanID))
+	// (ADR-067), as on Create.
+	newPlan, err := s.readNewPlan(ctx, tenantID, input.PlanID)
+	if err != nil {
+		return err
 	}
-	// Double-billing guard: the new plan's meters must be disjoint from
-	// every live sub of the customer and this sub's OTHER items. The
-	// changed item is excluded — its outgoing plan stops billing when the
-	// new one starts.
-	if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, subscriptionID, itemID, []string{input.NewPlanID}); err != nil {
-		return domain.SubscriptionItem{}, err
+	// Double-billing guard: the new plan's meters must be disjoint from those
+	// of the customer's other active subscriptions. The subscription itself
+	// is excluded: its current plan stops billing when the new one starts.
+	if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, sub.ID, input.PlanID); err != nil {
+		return err
 	}
-	// Currency pin (ADR-100): a plan change may not change the currency the
-	// subscription bills in, and the sub's other items + profile + other
-	// subs must stay coherent. Outgoing plan resolved via the changed item.
-	if err := s.guardPlanChangeCurrency(ctx, tenantID, sub, subscriptionID, itemID, input.NewPlanID); err != nil {
-		return domain.SubscriptionItem{}, err
-	}
-	// Mixed-interval guard: the engine's hybrid invoice and the per-sub
-	// period anchor assume one interval and one bill timing across items.
-	// Without it, a plan change on one item of several would re-anchor the
-	// whole sub to that item's new interval and bill the unchanged items
-	// over the wrong period (e.g. a monthly item billed a full base over a
-	// yearly period — an overcharge).
-	hypothetical := make([]domain.SubscriptionItem, 0, len(sub.Items))
-	for _, existing := range sub.Items {
-		if existing.ID == itemID {
-			hypothetical = append(hypothetical, domain.SubscriptionItem{PlanID: input.NewPlanID})
-		} else {
-			hypothetical = append(hypothetical, existing)
-		}
-	}
-	if err := s.rejectMixedItemIntervals(ctx, tenantID, hypothetical); err != nil {
-		return domain.SubscriptionItem{}, err
+	// Currency pin (ADR-100): the new plan must bill in the subscription's
+	// currency, the profile's, and that of the customer's other active
+	// subscriptions.
+	if err := s.rejectCurrencyMismatch(ctx, tenantID, sub.CustomerID, sub.ID, input.PlanID, sub.PlanID); err != nil {
+		return err
 	}
 	// Both legs default to in_arrears for pre-ADR-031 plans, matching the
 	// engine's lenient defaults.
@@ -852,42 +635,37 @@ func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID,
 	// A plan change across bill timings (in_advance ↔ in_arrears) is
 	// unsupported — no industry peer documents it as an in-place change
 	// (2026-05-21 verification). The operator cancels and starts a new
-	// subscription on the target plan. The multi-item check above cannot
-	// catch it on a single-item subscription, so it is checked here.
+	// subscription on the target plan. A change to another billing interval
+	// is allowed: the close that applies it starts the next period on the
+	// new plan's interval.
 	if currentTiming != newTiming {
-		return domain.SubscriptionItem{}, errs.Invalid("new_plan_id", fmt.Sprintf(
+		return errs.Invalid("plan_id", fmt.Sprintf(
 			"bill_timing change is not supported on plan-swap (current %s, new %s); cancel the subscription and start a new one with the target plan",
 			currentTiming, newTiming))
 	}
-	return item, nil
+	return nil
 }
 
-// SchedulePlanChange schedules the item's move to input.NewPlanID for the end
-// of the current period, in a transaction of its own. The checks
-// (checkPlanChange) read the item and the subscription before it. The write
-// then runs from the state read under the subscription row lock (#1270), and
-// queues subscription.pending_change.scheduled on the same transaction. The
-// close of the period applies the change (ApplyDuePendingItemPlansAtomic),
-// and a later schedule on the item replaces this one.
-//
-// A change that committed in between is seen under the lock, not
-// overwritten: a plan change whose checks ran on another plan (bill timing,
-// interval, meters, currency) is refused with item_changed rather than
-// written unchecked, and its meter check runs again against the other items
-// as they are now.
-func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscriptionID, itemID string, input PlanChangeInput) (ScheduledPlanChange, error) {
-	checked, err := s.checkPlanChange(ctx, tenantID, subscriptionID, itemID, input)
-	if err != nil {
-		return ScheduledPlanChange{}, err
+// SchedulePlanChange schedules the subscription's move to input.PlanID at
+// the end of the current period, and returns the subscription as written.
+// checkPlanChange runs first, outside the transaction. Then, under the
+// subscription row lock (#1270), the meter check runs again, since a
+// subscription of the customer created or changed since may bill a meter of
+// the new plan, and the write queues subscription.pending_change.scheduled
+// in the same transaction. The period's close applies the change
+// (ApplyDuePlanChange); a later schedule replaces it.
+func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscriptionID string, input PlanChangeInput) (domain.Subscription, error) {
+	if err := s.checkPlanChange(ctx, tenantID, subscriptionID, input); err != nil {
+		return domain.Subscription{}, err
 	}
-	var res ScheduledPlanChange
-	err = s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		sub, item, err := s.lockItemForChange(ctx, tx, tenantID, subscriptionID, checked.ID)
+	var res domain.Subscription
+	err := s.store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+		sub, err := s.store.LockForPlanChangeTx(ctx, tx, tenantID, subscriptionID)
 		if err != nil {
 			return err
 		}
 		if sub.Status != domain.SubscriptionActive {
-			return errs.InvalidState(fmt.Sprintf("Items can only be changed on an active subscription. This one is %s.", sub.Status))
+			return errNotActive(sub.Status)
 		}
 		// Read after the lock, so the change is stamped after any change that
 		// committed before it.
@@ -897,18 +675,10 @@ func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscription
 		if domain.BillingDueAt(sub, now) {
 			return errUnbilledPeriod()
 		}
-		if input.NewPlanID == item.PlanID {
-			return errs.Invalid("new_plan_id", "new plan is the same as current plan")
+		if input.PlanID == sub.PlanID {
+			return errs.Invalid("plan_id", "new plan is the same as current plan")
 		}
-		if item.PlanID != checked.PlanID {
-			return errItemChanged()
-		}
-		// The meter check before the lock read the subscription's other items
-		// as they were then. A plan change scheduled on another item since
-		// may bill a meter the new plan bills; run it again now that no
-		// change to these items can commit. It refuses only a change that
-		// conflicts.
-		if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, subscriptionID, item.ID, []string{input.NewPlanID}); err != nil {
+		if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, sub.ID, input.PlanID); err != nil {
 			return err
 		}
 		// The change takes effect when the period found under the lock ends.
@@ -916,105 +686,31 @@ func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscription
 		if sub.CurrentBillingPeriodEnd != nil {
 			effectiveAt = *sub.CurrentBillingPeriodEnd
 		}
-		updated, err := s.store.SetItemPendingPlanTx(ctx, tx, tenantID, item.ID, input.NewPlanID, effectiveAt)
+		updated, err := s.store.SetPendingPlanTx(ctx, tx, tenantID, sub.ID, input.PlanID, effectiveAt)
 		if err != nil {
 			return err
 		}
 		// An intent for the next period, not a change to this one. The
 		// billing run sends subscription.pending_change.applied when it
 		// applies it.
-		if err := s.enqueueItemEventTx(ctx, tx, tenantID, subscriptionID, domain.EventSubscriptionPendingChangeScheduled, updated.ID); err != nil {
+		if err := s.store.EnqueueEventTx(ctx, tx, tenantID, sub.ID, domain.EventSubscriptionPendingChangeScheduled, nil); err != nil {
 			return err
 		}
-		res = ScheduledPlanChange{Item: updated, EffectiveAt: effectiveAt}
+		res = updated
 		return nil
 	})
 	return res, err
 }
 
-// enqueueItemEventTx queues an item event on the change's tx (ADR-040). It
-// carries the subscription as tx reads it after the change, so the event
-// shows what GET returns after the commit, and item_id naming the item.
-func (s *Service) enqueueItemEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType, itemID string) error {
-	return s.store.EnqueueEventTx(ctx, tx, tenantID, subscriptionID, eventType, map[string]any{"item_id": itemID})
-}
-
-// lockItemForChange locks the subscription row on tx and returns the
-// subscription and the item as they stand under that lock (#1270).
-// ErrNotFound when the item was removed, or is not on this subscription.
-func (s *Service) lockItemForChange(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, itemID string) (domain.Subscription, domain.SubscriptionItem, error) {
-	sub, err := s.store.LockForItemChangeTx(ctx, tx, tenantID, subscriptionID)
-	if err != nil {
-		return domain.Subscription{}, domain.SubscriptionItem{}, err
-	}
-	item, ok := findItem(sub.Items, itemID)
-	if !ok {
-		return domain.Subscription{}, domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	return sub, item, nil
-}
-
-// findItem returns the live item itemID among items.
-func findItem(items []domain.SubscriptionItem, itemID string) (domain.SubscriptionItem, bool) {
-	for _, it := range items {
-		if it.ID == itemID {
-			return it, true
-		}
-	}
-	return domain.SubscriptionItem{}, false
-}
-
-// errItemChanged refuses a change whose checks were computed from items that
-// another change replaced before this one took the subscription row lock
-// (#1270).
-func errItemChanged() error {
-	return errs.InvalidState("The subscription's items changed while this request was running. Refresh the page and try again.").WithCode("item_changed")
-}
-
-// sameItems reports whether two reads of a subscription's live items hold
-// the same items on the same plans.
-func sameItems(a, b []domain.SubscriptionItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	byID := make(map[string]domain.SubscriptionItem, len(a))
-	for _, it := range a {
-		byID[it.ID] = it
-	}
-	for _, it := range b {
-		was, ok := byID[it.ID]
-		if !ok || was.PlanID != it.PlanID {
-			return false
-		}
-	}
-	return true
-}
-
 // sameIntervals reports whether two reads of a subscription's billing
-// intervals hold the same rows on item, plan and start. Every write
-// that alters what is billed writes a row, so it shows here even when the
-// live items read the same. ends_at is left out: a cancel's seal writes it on
-// its own transaction before it compares.
-func sameIntervals(a, b []domain.ItemInterval) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	type key struct {
-		item, plan string
-		start      int64
-	}
-	count := make(map[key]int, len(a))
-	for _, iv := range a {
-		count[key{iv.SubscriptionItemID, iv.PlanID, iv.StartsAt.UnixNano()}]++
-	}
-	for _, iv := range b {
-		k := key{iv.SubscriptionItemID, iv.PlanID, iv.StartsAt.UnixNano()}
-		if count[k] == 0 {
-			return false
-		}
-		count[k]--
-	}
-	return true
+// intervals, each in start order (ListPlanIntervals), hold the same rows on
+// plan and start. An applied plan change writes a row, so it shows here.
+// ends_at is left out: a cancel writes it on its own transaction before it
+// compares.
+func sameIntervals(a, b []domain.PlanInterval) bool {
+	return slices.EqualFunc(a, b, func(x, y domain.PlanInterval) bool {
+		return x.PlanID == y.PlanID && x.StartsAt.Equal(y.StartsAt)
+	})
 }
 
 // collectFinalInvoice runs the post-commit legs of a committed cancel's final
@@ -1038,63 +734,57 @@ func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscripti
 	s.biller.FinalizeOnCreateInvoice(ctx, sub, inv)
 }
 
-// CancelPendingItemChange clears a scheduled plan change on a single item.
+// CancelPendingPlanChange clears the subscription's scheduled plan change.
 // canceled is true only when this call cleared the change. The store then
 // queues subscription.pending_change.canceled in the clear's transaction
-// (Store.ClearItemPendingPlan), and the caller writes its audit row.
+// (Store.ClearPendingPlan), and the caller writes its audit row.
 // Idempotent: with nothing scheduled, or a change another cancel cleared
-// first, it returns the unchanged item with canceled false, and nothing is
-// written or queued.
-func (s *Service) CancelPendingItemChange(ctx context.Context, tenantID, subscriptionID, itemID string) (item domain.SubscriptionItem, canceled bool, err error) {
-	item, err = s.store.GetItem(ctx, tenantID, itemID)
+// first, it returns the unchanged subscription with canceled false, and
+// nothing is written or queued.
+func (s *Service) CancelPendingPlanChange(ctx context.Context, tenantID, subscriptionID string) (sub domain.Subscription, canceled bool, err error) {
+	before, err := s.store.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		return domain.SubscriptionItem{}, false, err
+		return domain.Subscription{}, false, err
 	}
-	if item.SubscriptionID != subscriptionID {
-		return domain.SubscriptionItem{}, false, errs.ErrNotFound
-	}
-	if item.PendingPlanID == "" {
-		return item, false, nil
+	if before.PendingPlanID == "" {
+		return before, false, nil
 	}
 	// A pending change due at a boundary that has passed has taken effect,
 	// even if the billing run has not closed the period yet: the close runs
 	// first and applies it, and the cancel is then refused rather than
 	// reported as a cancel.
-	if _, err := s.CloseEndedPeriodFirst(ctx, tenantID, subscriptionID); err != nil {
-		return domain.SubscriptionItem{}, false, err
-	}
-	after, err := s.store.GetItem(ctx, tenantID, itemID)
+	after, err := s.CloseEndedPeriodFirst(ctx, tenantID, subscriptionID)
 	if err != nil {
-		return domain.SubscriptionItem{}, false, err
+		return domain.Subscription{}, false, err
 	}
 	if after.PendingPlanID == "" {
-		after, err = pendingChangeGone(item, after)
+		after, err = pendingChangeGone(before, after)
 		return after, false, err
 	}
-	cleared, err := s.store.ClearItemPendingPlan(ctx, tenantID, itemID)
+	cleared, err := s.store.ClearPendingPlan(ctx, tenantID, subscriptionID)
 	if err == nil {
 		return cleared, true, nil
 	}
 	if !errors.Is(err, ErrNoPendingChange) {
-		return domain.SubscriptionItem{}, false, err
+		return domain.Subscription{}, false, err
 	}
-	// Another cancel, or the boundary apply, committed between the read
+	// Another cancel, or ApplyDuePlanChange, committed between the read
 	// above and the clear's lock.
-	after, err = s.store.GetItem(ctx, tenantID, itemID)
+	after, err = s.store.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		return domain.SubscriptionItem{}, false, err
+		return domain.Subscription{}, false, err
 	}
-	after, err = pendingChangeGone(item, after)
+	after, err = pendingChangeGone(before, after)
 	return after, false, err
 }
 
-// pendingChangeGone answers a cancel of the change item had scheduled when
-// after, a later read of the item, has none: it took effect (the item is on
+// pendingChangeGone answers a cancel when before had a change scheduled and
+// after, a later read, has none: either the change took effect (after is on
 // the scheduled plan) and the cancel is refused, or another cancel cleared
 // it and after is returned unchanged.
-func pendingChangeGone(item, after domain.SubscriptionItem) (domain.SubscriptionItem, error) {
-	if after.PlanID == item.PendingPlanID {
-		return domain.SubscriptionItem{}, errs.InvalidState("the pending plan change already took effect when the billing period ended")
+func pendingChangeGone(before, after domain.Subscription) (domain.Subscription, error) {
+	if after.PlanID == before.PendingPlanID {
+		return domain.Subscription{}, errs.InvalidState("the pending plan change already took effect when the billing period ended")
 	}
 	return after, nil
 }
@@ -1253,7 +943,7 @@ func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id 
 //
 // The final invoice is priced before the cancel's transaction (ADR-139).
 // When the subscription changes in between twice in a row (its period or its
-// items), the cancel writes nothing and returns ErrPeriodMoved; the handler
+// plan), the cancel writes nothing and returns ErrPeriodMoved; the handler
 // answers 409 concurrent_change. An ended period that an attempt closed
 // first stays billed.
 func (s *Service) Cancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
@@ -1273,10 +963,11 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 
 // cancelAttempts is how many times a cancel plans its bill. The bill is
 // priced before the cancel's transaction (ADR-139), and what it read can
-// change before that transaction locks the row: a period close, or a change
-// to the items. The cancel then wrote nothing, so it plans again from the new
-// row. A second change answers ErrPeriodMoved: a subscription two writers
-// keep changing is not this call's to win by looping.
+// change before that transaction locks the row: a period close, which can
+// also apply a scheduled plan change. The cancel then wrote nothing, so it
+// plans again from the new row. A second change answers ErrPeriodMoved: a
+// subscription two writers keep changing is not this call's to win by
+// looping.
 const cancelAttempts = 2
 
 // cancel runs cancelOnce up to cancelAttempts times, each on the caller's
@@ -1308,7 +999,7 @@ func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 // plan returned. write is nil when no biller is wired.
 type plannedCancel struct {
 	sub       domain.Subscription
-	intervals []domain.ItemInterval
+	intervals []domain.PlanInterval
 	write     BillWriter
 }
 
@@ -1319,7 +1010,7 @@ func (s *Service) planCancel(ctx context.Context, tenantID string, sub domain.Su
 	if s.biller == nil {
 		return pc, nil
 	}
-	intervals, err := s.store.ListItemIntervals(ctx, tenantID, sub.ID)
+	intervals, err := s.store.ListPlanIntervals(ctx, tenantID, sub.ID)
 	if err != nil {
 		return plannedCancel{}, fmt.Errorf("read billing intervals: %w", err)
 	}
@@ -1332,20 +1023,16 @@ func (s *Service) planCancel(ctx context.Context, tenantID string, sub domain.Su
 }
 
 // writeTx runs on the cancel's transaction, after its compare-and-set proved
-// the period (ADR-139). Every item writer locks the subscription row first,
-// so with the row held it proves the items: the live items read on tx
-// (locked.Items) must be the ones planned (sameItems), and the
-// billing-interval rows read on tx must be the ones read before the plan
-// (sameIntervals). Either change answers ErrPeriodMoved, and nothing is
-// written. Then the writer writes the plan.
+// the period (ADR-139). Every writer of the plan locks the subscription row
+// first, so with the row held writeTx proves the plan too: the billing
+// intervals read on tx must match those the bill was priced from
+// (sameIntervals), or it answers ErrPeriodMoved and writes nothing. Then it
+// runs pc.write.
 func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
 		return domain.Invoice{}, func() {}, nil
 	}
-	if !sameItems(locked.Items, pc.sub.Items) {
-		return domain.Invoice{}, nil, ErrPeriodMoved
-	}
-	onTx, err := store.ListItemIntervalsTx(ctx, tx, locked.ID)
+	onTx, err := store.ListPlanIntervalsTx(ctx, tx, locked.ID)
 	if err != nil {
 		return domain.Invoice{}, nil, fmt.Errorf("read billing intervals on the cancel's transaction: %w", err)
 	}
@@ -1430,7 +1117,7 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string, grace tim
 			ResourceLabel: c.Code,
 			Metadata: map[string]any{
 				"customer_id": c.CustomerID,
-				"plan_ids":    planIDsFromItems(c.Items),
+				"plan_id":     c.PlanID,
 				"canceled_by": cancelActorLabel(ctx),
 			},
 		}); auditErr != nil {

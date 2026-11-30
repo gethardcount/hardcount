@@ -482,7 +482,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 
 	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "wp-sub", "display_name": "WP Sub", "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
+		"plan_id": starter, "billing_time": "anniversary",
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
@@ -516,19 +516,30 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 		t.Errorf("clear scheduled cancel again queued %v, want none", extra)
 	}
 
-	items, _ := sub["items"].([]any)
-	itemID := flowStr(items[0].(map[string]any), "id")
-	ev = step("schedule plan change", domain.EventSubscriptionPendingChangeScheduled, "PATCH", base+"/items/"+itemID, map[string]any{"new_plan_id": pro}, 200)
-	checkEventResource(t, "subscription.pending_change.scheduled", ev, getSub(subID))
-	if ev.Data["item_id"] != itemID {
-		t.Errorf("subscription.pending_change.scheduled item_id = %v, want %s", ev.Data["item_id"], itemID)
+	// The subscription carries its plan and the scheduled change, and no
+	// items; the pending_change events carry the subscription alone.
+	ev = step("schedule plan change", domain.EventSubscriptionPendingChangeScheduled, "POST", base+"/schedule-plan-change", map[string]any{"plan_id": pro}, 200)
+	scheduled := getSub(subID)
+	checkEventResource(t, "subscription.pending_change.scheduled", ev, scheduled)
+	if flowStr(scheduled, "plan_id") != starter || flowStr(scheduled, "pending_plan_id") != pro || flowStr(scheduled, "pending_plan_effective_at") != flowStr(scheduled, "current_billing_period_end") {
+		t.Errorf("GET subscription after the schedule: plan_id %v, pending_plan_id %v, pending_plan_effective_at %v; want %s, %s and the period end %v",
+			scheduled["plan_id"], scheduled["pending_plan_id"], scheduled["pending_plan_effective_at"], starter, pro, scheduled["current_billing_period_end"])
 	}
-	ev = step("cancel plan change", domain.EventSubscriptionPendingChangeCanceled, "DELETE", base+"/items/"+itemID+"/pending-change", nil, 200)
+	if v, ok := scheduled["items"]; ok {
+		t.Errorf("GET subscription carries items: %v", v)
+	}
+	if len(ev.Data) != 1 {
+		t.Errorf("subscription.pending_change.scheduled data keys = %v, want the subscription alone", ev.Data)
+	}
+	ev = step("cancel plan change", domain.EventSubscriptionPendingChangeCanceled, "DELETE", base+"/scheduled-plan-change", nil, 200)
 	checkEventResource(t, "subscription.pending_change.canceled", ev, getSub(subID))
+	if len(ev.Data) != 1 {
+		t.Errorf("subscription.pending_change.canceled data keys = %v, want the subscription alone", ev.Data)
+	}
 
 	// A plan change still scheduled at the cancel: the cancel clears it, and
 	// the event shows the subscription without it, as the API does.
-	step("schedule plan change before cancel", domain.EventSubscriptionPendingChangeScheduled, "PATCH", base+"/items/"+itemID, map[string]any{"new_plan_id": pro}, 200)
+	step("schedule plan change before cancel", domain.EventSubscriptionPendingChangeScheduled, "POST", base+"/schedule-plan-change", map[string]any{"plan_id": pro}, 200)
 	call("POST", base+"/cancel", flowReq{body: map[string]any{}}).want(t, 200, "cancel")
 	got := events.next("cancel", domain.EventSubscriptionCanceled)
 	ev = got[domain.EventSubscriptionCanceled]
@@ -628,7 +639,7 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 	newSub := func(code string) map[string]any {
 		return call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
+			"plan_id": starter, "billing_time": "anniversary",
 		}).want(t, 201, "create "+code).body
 	}
 	getSub := func(id string) map[string]any {
@@ -636,9 +647,8 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 		return call("GET", "/v1/subscriptions/"+id, nil).want(t, 200, "get subscription").body
 	}
 	changing := newSub("wps-change")
-	changeItem := flowStr(changing["items"].([]any)[0].(map[string]any), "id")
-	call("PATCH", "/v1/subscriptions/"+flowStr(changing, "id")+"/items/"+changeItem,
-		map[string]any{"new_plan_id": pro}).want(t, 200, "schedule plan change")
+	call("POST", "/v1/subscriptions/"+flowStr(changing, "id")+"/schedule-plan-change",
+		map[string]any{"plan_id": pro}).want(t, 200, "schedule plan change")
 	ending := newSub("wps-ending")
 	call("POST", "/v1/subscriptions/"+flowStr(ending, "id")+"/schedule-cancel", nil).want(t, 200, "schedule cancel")
 	events.next("setup")
@@ -652,9 +662,11 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 	// the next period: the event shows the period that just ended.
 	checkEventResource(t, "subscription.pending_change.applied", ev, getSub(flowStr(changing, "id")),
 		"current_billing_period_start", "current_billing_period_end", "next_billing_at", "updated_at")
-	if ev.Data["item_id"] != changeItem || ev.Data["old_plan_id"] != starter || flowStr(ev.Data, "applied_at") == "" {
-		t.Errorf("subscription.pending_change.applied extras = %v / %v / %v, want %s / %s / a time",
-			ev.Data["item_id"], ev.Data["old_plan_id"], ev.Data["applied_at"], changeItem, starter)
+	if _, ok := ev.Data["item_id"]; ok || ev.Data["old_plan_id"] != starter || flowStr(ev.Data, "applied_at") == "" {
+		t.Errorf("subscription.pending_change.applied extras = %v, want old_plan_id %s, applied_at a time and no item_id", ev.Data, starter)
+	}
+	if applied := flowObj(ev.Data, "subscription"); flowStr(applied, "plan_id") != pro || flowStr(applied, "pending_plan_id") != "" {
+		t.Errorf("subscription.pending_change.applied subscription plan_id %v, pending_plan_id %v; want %s and none", applied["plan_id"], applied["pending_plan_id"], pro)
 	}
 	ev = got[domain.EventSubscriptionCanceled]
 	checkEventResource(t, "subscription.canceled (schedule)", ev, getSub(flowStr(ending, "id")))
@@ -700,7 +712,7 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		}).want(t, 201, "create customer "+code).body, "id")
 		return flowStr(call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
+			"plan_id": planID, "billing_time": "anniversary",
 		}).want(t, 201, "create "+code).body, "id")
 	}
 	getSub := func(id string) map[string]any {

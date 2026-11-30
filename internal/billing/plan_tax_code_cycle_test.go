@@ -49,7 +49,7 @@ func TestCycleClose_BaseLineCarriesPlanTaxCode(t *testing.T) {
 				subs: map[string]domain.Subscription{
 					"sub_1": {
 						ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-						Items:  []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_1"}},
+						PlanID: "pln_1",
 						Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 						CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 						NextBillingAt: &nextBilling,

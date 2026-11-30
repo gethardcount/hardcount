@@ -21,30 +21,21 @@ type SubPlanCurrency struct {
 // subscription.cancel_cleared must not be sent.
 var ErrNoScheduledCancel = errors.New("subscription: no cancel is scheduled")
 
-// ErrNoPendingChange is returned by ClearItemPendingPlan when the item has
-// no plan change scheduled under the subscription row lock: another cancel
-// cleared it, or the boundary apply made it the item's plan. The clear
-// changed nothing, so subscription.pending_change.canceled must not be sent,
-// and no audit row is written.
+// ErrNoPendingChange is returned by ClearPendingPlan when the subscription
+// has no plan change scheduled under its row lock: another ClearPendingPlan
+// cleared it, or ApplyDuePlanChange made it the subscription's plan. The
+// clear changed nothing, so subscription.pending_change.canceled must not be
+// sent, and no audit row is written.
 var ErrNoPendingChange = errors.New("subscription: no plan change is scheduled")
 
-// AppliedPlanChanges is what ApplyDuePendingItemPlansAtomic committed.
-type AppliedPlanChanges struct {
-	// Items is every live item of the subscription, read on the swap's
-	// transaction after the swap: the items the period close bills.
-	Items []domain.SubscriptionItem
-	// Swapped has one entry per item whose scheduled change the swap applied,
-	// and none for an item whose change was canceled before the swap.
-	Swapped []AppliedPlanChange
-}
-
-// AppliedPlanChange is one item's scheduled plan change, applied.
+// AppliedPlanChange is what ApplyDuePlanChange committed.
 type AppliedPlanChange struct {
-	ItemID string
-	// OldPlanID is the plan the item left, read under the subscription row
-	// lock.
+	// Subscription is the subscription as ApplyDuePlanChange's transaction
+	// read it after its write: the plan the period close bills.
+	Subscription domain.Subscription
+	// OldPlanID is the plan the subscription left, read under its row lock.
+	// Empty when no change was due, as when it was canceled first.
 	OldPlanID string
-	NewPlanID string
 }
 
 // PeriodSnapshot is the period state a writer derived its inputs from — the
@@ -69,7 +60,7 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 //   - the row's period or status no longer matches the caller's
 //     PeriodSnapshot: another closer (a cycle close, a cancel) committed
 //     first;
-//   - a cancel finds the items or billing intervals changed since it priced
+//   - a cancel finds the plan or billing intervals changed since it priced
 //     its final invoice;
 //   - a cancel finds the period now starts after the cancel's instant.
 //
@@ -101,10 +92,10 @@ type Store interface {
 	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
 
 	// CustomerSubPlanCurrencies backs the ADR-100 customer currency pin:
-	// distinct plan currencies (incl. pending plan changes) across the customer's
-	// non-terminal subs, excluding excludeSubID ("" = none).
+	// distinct plan currencies (incl. pending plan changes) across the
+	// customer's active subs, excluding excludeSubID ("" = none).
 	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error)
-	// CreateWithBill writes the subscription + items AND runs billFn (the day-1
+	// CreateWithBill writes the subscription AND runs billFn (the day-1
 	// in_advance invoice insert) in the SAME transaction, so a billing failure
 	// rolls the create back rather than silently dropping the first-period base
 	// fee (the cycle scheduler skips the just-elapsed in_advance segment, so a
@@ -116,10 +107,6 @@ type Store interface {
 	// currency check there too.
 	CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
-	// Get and List hydrate the returned subscriptions with their current
-	// items via a second query. Callers that need the items should rely on
-	// sub.Items directly — a subscription without items is not a valid state
-	// and indicates a hydration bug.
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
 
@@ -148,16 +135,16 @@ type Store interface {
 	//
 	// Every cancel writer (this and the period close's
 	// FireScheduledCancellationTx) stores and returns the canceled row
-	// with no cancel schedule and no pending plan change on its items
+	// with no cancel schedule and no pending plan change
 	// (retireLiveOnlyStateTx).
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
-	// ListItemIntervals reads the subscription's full billing-interval
-	// history in a transaction of its own; ListItemIntervalsTx reads it on
+	// ListPlanIntervals reads the subscription's full billing-interval
+	// history in a transaction of its own; ListPlanIntervalsTx reads it on
 	// the caller's. A cancel reads it before it plans and again on its
 	// transaction, and requires the same rows (ADR-139).
-	ListItemIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.ItemInterval, error)
-	ListItemIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.ItemInterval, error)
+	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
+	ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error)
 
 	// ScheduleCancellation sets cancel_at_period_end on an active row: the
 	// close of the current period cancels it. A row that is no longer active
@@ -168,62 +155,47 @@ type Store interface {
 	// it returns ErrNoScheduledCancel and is not written.
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
-	// ---- Subscription items ----
-	//
-	// Every write to subscription_items locks the subscription row first
-	// (#1270), so item writers wait for each other and for the period
-	// closers. A plan change takes the customer-rules lock next
-	// (LockForItemChangeTx). A write that references more than one plan
-	// takes them after that, in ascending id, before any other row (D08
-	// §4.21).
-
-	// LockForItemChangeTx locks the subscription row on the caller's tx, then
-	// takes the customer-rules lock (postgres.LockCustomerRulesTx), and
-	// returns the subscription with its live items, read after both locks
-	// (#1270). Because every item write takes the same row lock first, a
-	// change that committed before the lock was granted is in what this
-	// returns, and a change that starts later waits for the caller's tx to
-	// end. The customer-rules lock does the same for the customer's other
-	// subscriptions and its billing profile, so the plan-change checks after
-	// it are complete. ErrNotFound when the row is gone.
-	LockForItemChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
+	// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on
+	// the caller's tx, then takes postgres.LockCustomerRulesTx, and returns
+	// the subscription as read after both locks (#1270). Every writer of the
+	// plan or the period takes the row lock first, so the answer holds every
+	// change committed before it, and a later change waits for the tx. The
+	// customer-rules lock does the same for the customer's other
+	// subscriptions and billing profile, so the plan-change checks after it
+	// see them all. ErrNotFound when the row is gone.
+	LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
 
 	// WithTenantTx runs fn in one tenant-scoped transaction: commit when fn
 	// returns nil, rollback otherwise. A plan change runs here, so it takes
 	// the lock and runs its checks under it.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 
-	// GetItem returns a single item by ID, scoped to its parent subscription
-	// (callers verify the item belongs to the expected subscription before
-	// changing it).
-	GetItem(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error)
+	// SetPendingPlanTx schedules a plan change on the subscription, on the
+	// caller's tx, which already holds the row (LockForPlanChangeTx), and
+	// returns the row as written. It checks the meter overlap again on the
+	// write (refuseMeterOverlapTx).
+	SetPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error)
 
-	// SetItemPendingPlanTx schedules a plan change on an item, on the
-	// caller's tx.
-	SetItemPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, itemID, pendingPlanID string, effectiveAt time.Time) (domain.SubscriptionItem, error)
-
-	// ClearItemPendingPlan cancels the scheduled plan change on an item and
-	// queues subscription.pending_change.canceled in the same transaction.
-	// An item with no change scheduled under the subscription row lock
-	// returns ErrNoPendingChange and is not written.
-	ClearItemPendingPlan(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error)
+	// ClearPendingPlan cancels the subscription's scheduled plan change and
+	// queues subscription.pending_change.canceled in the same transaction. A
+	// subscription with no change scheduled under its row lock returns
+	// ErrNoPendingChange and is not written.
+	ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error)
 
 	// EnqueueEventTx queues eventType for the subscription on the caller's
-	// tx, carrying the subscription with its items as tx reads it, and extra
-	// beside it (ADR-040, ADR-131). A plan change calls it after its last
-	// write to the subscription, so the event commits or rolls back with the
-	// change. An error fails the change.
+	// tx, carrying the subscription as tx reads it, and extra beside it
+	// (ADR-040, ADR-131). A plan change calls it after its last write to the
+	// subscription, so the event commits or rolls back with the change. An
+	// error fails the change.
 	EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error
 
-	// FindMeterConflicts returns, for each candidate meter, the live
-	// (active) subscriptions of the customer whose
-	// items' plans already bill that meter — including scheduled
-	// pending_plan_id changes, which will start billing at the next cycle
-	// boundary. excludeItemID skips one item (the item whose plan changes;
-	// "" for creates). Backs the double-billing guard: usage
-	// aggregation is customer+meter scoped with no subscription filter,
-	// so two live subs sharing a meter would each invoice the same usage.
-	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeItemID string, meterIDs []string) ([]MeterConflict, error)
+	// FindMeterConflicts returns, for each meter in meterIDs, the active
+	// subscriptions of the customer other than excludeSubID ("" for a
+	// create) whose plan_id or pending_plan_id bills that meter. It backs the
+	// double-billing guard: usage is summed per customer and meter with no
+	// subscription filter, so two active subscriptions on one meter would
+	// each invoice the same usage.
+	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID string, meterIDs []string) ([]MeterConflict, error)
 }
 
 // MeterConflict names one meter that a live subscription of the customer
@@ -241,7 +213,7 @@ const ListBillingFailing = "failing"
 type ListFilter struct {
 	TenantID   string
 	CustomerID string
-	PlanID     string // Joins subscription_items to filter by item plan
+	PlanID     string // The subscription's plan
 	Status     string
 	// Billing "failing" keeps only subscriptions with a live billing-failure
 	// record, retrying or parked (ADR-119). Empty = no filter. The handler

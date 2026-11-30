@@ -1544,7 +1544,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
   })
   await api('POST', '/subscriptions', {
     code: `noprice-${id}`, display_name: `No price ${id}`, customer_id: customer.id,
-    items: [{ plan_id: plan.id }],
+    plan_id: plan.id,
   })
 
   await page.goto('/usage')

@@ -119,7 +119,7 @@ follows.
   and [the decision](adr/122-hold-and-release-usage-for-unknown-customers.md)
 - **plan**: A price package you sell: a currency, a billing interval
   (monthly or yearly), an optional fixed base fee, and its usage prices. Its meters
-  are the meters it has a price for. A subscription has one or more items, each one plan.
+  are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
   built-in ones are `anthropic_style`, `openai_style` and
@@ -135,8 +135,8 @@ follows.
 
 ## Subscriptions and invoices
 
-- **subscription**: A customer's agreement to pay for one or more plans,
-  period after period. It holds items, each one plan. Its
+- **subscription**: A customer's agreement to pay for one plan, period
+  after period. A customer who needs two plans has two subscriptions. Its
   status is active or canceled.
   [More](concepts/subscriptions.md)
 - **billing period**: The dates one subscription invoice covers. The start
@@ -169,9 +169,11 @@ follows.
   billing period. A short first period is prorated when billed, and a
   cancel inside a period bills a fee billed in arrears for the days used.
   A fee billed in advance is not prorated at a cancel: the cancel keeps it.
-  A subscription's items do not change in the middle of a period, so
-  nothing else is prorated. A period that an earlier release changed in the
-  middle is still billed part by part when it closes.
+  A subscription's plan changes only at the end of a period, so nothing
+  else is prorated. A period in which an earlier release moved the plan is
+  still billed part by part when it closes; one in which it added or removed
+  an item is billed as its [upgrade note](upgrades.md#migration-00260-a-subscription-holds-one-plan)
+  says.
   [More](concepts/subscriptions.md#cancel), and
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where

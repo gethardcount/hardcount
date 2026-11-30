@@ -66,7 +66,7 @@ func (f meterEditFixture) plan(t *testing.T, code string, meterIDs ...string) do
 }
 
 // insertSub writes a customer, a subscription with the given status whose
-// current period started at periodStart, and one item on planID, on tx.
+// current period started at periodStart, on planID, on tx.
 func (f meterEditFixture) insertSub(t *testing.T, tx *sql.Tx, planID, status string, periodStart time.Time) string {
 	t.Helper()
 	custID := postgres.NewID("hc_cus")
@@ -79,18 +79,12 @@ func (f meterEditFixture) insertSub(t *testing.T, tx *sql.Tx, planID, status str
 	subID := postgres.NewID("hc_sub")
 	if _, err := tx.ExecContext(f.ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, status, billing_time, plan_id,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $3, $4, $5, 'anniversary', $6, $7, $7, $6, $6)
-	`, subID, f.tenantID, "code_"+subID, custID, status, periodStart, periodStart.AddDate(0, 1, 0)); err != nil {
+		) VALUES ($1, $2, $3, $3, $4, $5, 'anniversary', $8, $6, $7, $7, $6, $6)
+	`, subID, f.tenantID, "code_"+subID, custID, status, periodStart, periodStart.AddDate(0, 1, 0), planID); err != nil {
 		t.Fatal(fmt.Errorf("insert sub: %w", err))
-	}
-	if _, err := tx.ExecContext(f.ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
-	`, postgres.NewID("hc_si"), f.tenantID, subID, planID, periodStart); err != nil {
-		t.Fatal(fmt.Errorf("insert item: %w", err))
 	}
 	return subID
 }

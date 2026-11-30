@@ -17,9 +17,9 @@ import (
 )
 
 // A5 (2026-10-21 sweep): a plan change scheduled for the period end applies
-// at the start of that period's close (applyDueScheduledPlanChanges), so the
+// at the start of that period's close (applyDueScheduledPlanChange), so the
 // close bills the upcoming in_advance base on the NEW plan. The preview read
-// the items as they are now and showed the old plan's price.
+// the plan as it is now and showed the old plan's price.
 //
 // Each scenario previews mid-period, closes the period, and compares the
 // preview with the issued invoice: every line (type, description, quantity,
@@ -64,8 +64,8 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 			meter := callsMeter(t, f)
 			proPlan := mkPlan(t, f, pro, 9900, domain.BillingMonthly, timing, meter.ID)
 			basicPlan := mkPlan(t, f, basic, 2900, domain.BillingMonthly, timing)
-			sub := f.activeSub(t, "sub-"+pro, parityPS, domain.SubscriptionItem{PlanID: proPlan.ID})
-			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, basicPlan.ID, parityPE); err != nil {
+			sub := f.activeSub(t, "sub-"+pro, parityPS, proPlan.ID)
+			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.ID, basicPlan.ID, parityPE); err != nil {
 				t.Fatalf("schedule change: %v", err)
 			}
 			return sub, parityPS.AddDate(0, 0, 25), parityPE.Add(time.Nanosecond)
@@ -76,8 +76,8 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 		name      string
 		build     func(t *testing.T, f *parityFixture) (sub domain.Subscription, previewAt, closeAt time.Time)
 		wantTotal int64
-		// wantPlans is what plan_name names: the plan the item holds at the
-		// close and the plan the elapsed period stays on.
+		// wantPlans is what plan_name names: the plan the subscription holds
+		// at the close and the plan the elapsed period stays on.
 		wantPlans []string
 	}
 	scenarios := []scenario{
@@ -114,12 +114,12 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 					Code: "sub-a5-ym", DisplayName: "sub-a5-ym", CustomerID: f.custID,
 					Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, BillingAnchorDay: 13,
 					StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
-					Items: []domain.SubscriptionItem{{PlanID: yearly.ID}},
+					PlanID: yearly.ID,
 				})
 				if err != nil {
 					t.Fatalf("create sub: %v", err)
 				}
-				if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.Items[0].ID, monthly.ID, pe); err != nil {
+				if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.ID, monthly.ID, pe); err != nil {
 					t.Fatalf("schedule change: %v", err)
 				}
 				return sub, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), pe.Add(time.Nanosecond)

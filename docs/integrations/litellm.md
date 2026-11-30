@@ -80,7 +80,7 @@ CUSTOMER_ID=$(jq -n --arg ref "$CUSTOMER_REF" \
     -d @- | jq -r .id)
 jq -n --arg ref "$CUSTOMER_REF" --arg cus "$CUSTOMER_ID" --arg plan "$PLAN_ID" \
     '{code: ($ref + "-ai-api"), display_name: "ACME Corp AI API",
-      customer_id: $cus, items: [{plan_id: $plan}],
+      customer_id: $cus, plan_id: $plan,
       billing_time: "anniversary"}' \
   | curl -s -X POST "$HARDCOUNT/v1/subscriptions" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \

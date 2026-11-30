@@ -49,7 +49,7 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 
 	resp = doPost(t, ts, "/v1/subscriptions", auth, map[string]any{
 		"code": "month-end-sub", "display_name": "Month End Sub", "customer_id": custID,
-		"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
+		"plan_id": planID, "billing_time": "anniversary",
 	})
 	assertStatus(t, resp, 201)
 	subID := readJSON(t, resp)["id"].(string)

@@ -20,19 +20,20 @@ var custLockAt = lockOrderPS.Add(9 * 24 * time.Hour)
 // TestCustomerLock_MeterWritersSerialize: a plan change that puts a meter on
 // one of a customer's subscriptions and a create of another subscription on
 // the same meter, at the same moment, never both commit. Usage is summed per
-// customer and meter, so two live items on one meter bill its usage twice
-// every period; a plan a change schedules counts as billing the meter.
+// customer and meter, so two live subscriptions on one meter bill its usage
+// twice every period; a plan a change schedules counts as billing the meter.
 //
-// The test holds the item's row, so the plan change stops at its write,
-// after it took its locks and ran its checks. The racer is a create on
-// another plan that bills the same meter. Neither sees the other's
-// uncommitted item in its meter check unless something orders them: the
-// customer-rules lock, which the plan change takes in LockForItemChangeTx and
-// the create takes before its insert. The create then waits, reads the
+// The test holds the plan the change schedules FOR UPDATE, as a price write
+// does, so the plan change stops at its write (whose foreign-key check takes
+// that plan), after it took its locks and ran its checks. The racer is a
+// create on another plan that bills the same meter. Neither sees the other's
+// uncommitted write in its meter check unless something orders them: the
+// customer-rules lock, which the plan change takes in LockForPlanChangeTx
+// and the create takes before its insert. The create then waits, reads the
 // committed change and is refused.
 //
-// Mutation-verify: drop the lock from LockForItemChangeTx, or from createInTx
-// → the test ends with two live items on the meter.
+// Mutation-verify: drop the lock from LockForPlanChangeTx, or from createInTx
+// → the test ends with two live subscriptions on the meter.
 func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 	r := newLockOrderRig(t)
 	svc := NewService(r.store, clock.NewFake(custLockAt))
@@ -53,9 +54,9 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 	q := plan("custlock-q", meterID)
 	first := r.sub(t, "custlock-first", domain.SubscriptionActive, base)
 
-	// The test's hold on the item row: the plan change takes the
-	// subscription row and the customer-rules lock, runs its checks and then
-	// waits here to write the item.
+	// The test's hold on plan p: the plan change takes the subscription row
+	// and the customer-rules lock, runs its checks and then waits here to
+	// write the scheduled plan.
 	hold, err := r.admin.BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
@@ -68,16 +69,16 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 		}
 	}
 	defer release()
-	if _, err := hold.ExecContext(r.ctx, `SELECT 1 FROM subscription_items WHERE id = $1 FOR UPDATE`, first.Items[0].ID); err != nil {
-		t.Fatalf("hold the item row: %v", err)
+	if _, err := hold.ExecContext(r.ctx, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, p.ID); err != nil {
+		t.Fatalf("hold the plan row: %v", err)
 	}
 
 	writeDone := make(chan error, 1)
 	go func() {
-		_, err := svc.SchedulePlanChange(ctx, r.tenantID, first.ID, first.Items[0].ID, PlanChangeInput{NewPlanID: p.ID})
+		_, err := svc.SchedulePlanChange(ctx, r.tenantID, first.ID, PlanChangeInput{PlanID: p.ID})
 		writeDone <- err
 	}()
-	testutil.WaitForLockWaiter(t, r.ctx, r.admin, "subscription_items")
+	testutil.WaitForLockWaiter(t, r.ctx, r.admin, "SET pending_plan_id")
 
 	racerDone := make(chan struct{})
 	var racerErr error
@@ -90,7 +91,7 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 			CurrentBillingPeriodStart: &lockOrderPS,
 			CurrentBillingPeriodEnd:   &lockOrderPE,
 			NextBillingAt:             &lockOrderPE,
-			Items:                     []domain.SubscriptionItem{{PlanID: q.ID}},
+			PlanID:                    q.ID,
 		})
 	}()
 	// The create waits for the customer-rules lock the plan change holds,
@@ -110,8 +111,8 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 		t.Fatal("the create never finished")
 	}
 
-	if n := liveItemsOnMeter(t, r, meterID); n != 1 {
-		t.Fatalf("%d live items bill meter %s for the customer, want 1: the plan change (err=%v) and the create (err=%v) both passed the meter check, so its usage is billed %d times", n, meterID, writeErr, racerErr, n)
+	if n := liveSubsOnMeter(t, r, meterID); n != 1 {
+		t.Fatalf("%d live subscriptions bill meter %s for the customer, want 1: the plan change (err=%v) and the create (err=%v) both passed the meter check, so its usage is billed %d times", n, meterID, writeErr, racerErr, n)
 	}
 	if writeErr != nil {
 		t.Fatalf("the plan change, which held the lock first: %v", writeErr)
@@ -121,18 +122,16 @@ func TestCustomerLock_MeterWritersSerialize(t *testing.T) {
 	}
 }
 
-// liveItemsOnMeter counts the customer's live subscription items whose plan
-// or pending plan bills meterID: the claims the meter check counts.
-func liveItemsOnMeter(t *testing.T, r *lockOrderRig, meterID string) int {
+// liveSubsOnMeter counts the customer's active subscriptions whose plan or
+// pending plan bills meterID: the claims the meter check counts.
+func liveSubsOnMeter(t *testing.T, r *lockOrderRig, meterID string) int {
 	t.Helper()
 	var n int
 	if err := r.admin.QueryRowContext(context.Background(), `
-		SELECT count(DISTINCT i.id) FROM subscription_items i
-		JOIN subscriptions s ON s.id = i.subscription_id
-		JOIN plan_prices pp ON pp.plan_id = i.plan_id OR pp.plan_id = i.pending_plan_id
-		WHERE s.customer_id = $1 AND s.status = 'active'
-		  AND i.deleted_at IS NULL AND pp.meter_id = $2`, r.custID, meterID).Scan(&n); err != nil {
-		t.Fatalf("count items on meter %s: %v", meterID, err)
+		SELECT count(DISTINCT s.id) FROM subscriptions s
+		JOIN plan_prices pp ON pp.plan_id = s.plan_id OR pp.plan_id = s.pending_plan_id
+		WHERE s.customer_id = $1 AND s.status = 'active' AND pp.meter_id = $2`, r.custID, meterID).Scan(&n); err != nil {
+		t.Fatalf("count subscriptions on meter %s: %v", meterID, err)
 	}
 	return n
 }

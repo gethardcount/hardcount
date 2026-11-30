@@ -40,19 +40,19 @@ var (
 	proNow         = time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC) // 15 of 30 days remain
 )
 
-// seedSubWithItem creates an active subscription on `initialPlan` with a
-// 30-day period centered on now. For a test that needs fixed instants, use
-// seedSubWithItemAt with the pro* window above.
-func seedSubWithItem(t *testing.T, store *memStore, tenantID, custID, initialPlan string) (string, string) {
+// seedSub creates an active subscription on `initialPlan` with a 30-day
+// period centered on now, and returns its id. For a test that needs fixed
+// instants, use seedSubAt with the pro* window above.
+func seedSub(t *testing.T, store *memStore, tenantID, custID, initialPlan string) string {
 	t.Helper()
 	now := time.Now().UTC()
-	return seedSubWithItemAt(t, store, tenantID, custID, initialPlan, now.Add(-15*24*time.Hour), now.Add(15*24*time.Hour))
+	return seedSubAt(t, store, tenantID, custID, initialPlan, now.Add(-15*24*time.Hour), now.Add(15*24*time.Hour))
 }
 
-// seedSubWithItemAt is seedSubWithItem with an explicit billing period. Pair
-// with a ctx bound to a fixed instant inside [periodStart, periodEnd] via
+// seedSubAt is seedSub with an explicit billing period. Pair with a ctx
+// bound to a fixed instant inside [periodStart, periodEnd] via
 // clock.WithEffectiveNow.
-func seedSubWithItemAt(t *testing.T, store *memStore, tenantID, custID, initialPlan string, periodStart, periodEnd time.Time) (string, string) {
+func seedSubAt(t *testing.T, store *memStore, tenantID, custID, initialPlan string, periodStart, periodEnd time.Time) string {
 	t.Helper()
 	sub, err := store.CreateWithBill(context.Background(), tenantID, domain.Subscription{
 		Code:        fmt.Sprintf("sub-%d", len(store.subs)+1),
@@ -61,22 +61,25 @@ func seedSubWithItemAt(t *testing.T, store *memStore, tenantID, custID, initialP
 		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
-		Items:                     []domain.SubscriptionItem{{PlanID: initialPlan}},
+		PlanID:                    initialPlan,
 	}, nil)
 	if err != nil {
 		t.Fatalf("seed subscription: %v", err)
 	}
-	return sub.ID, sub.Items[0].ID
+	return sub.ID
 }
 
-// updateItemURL builds the route URL for the per-item PATCH handler and wires
-// the chi context with {id, itemID} params so chi.URLParam resolves them.
-func updateItemURL(ctx context.Context, subID, itemID string, body []byte) *http.Request {
-	url := fmt.Sprintf("/subscriptions/%s/items/%s", subID, itemID)
-	req := httptest.NewRequest(http.MethodPatch, url, bytes.NewReader(body))
+// planChangeRequest builds a request for the schedule-plan-change handler
+// (POST, with body) or the scheduled-plan-change one (DELETE, body nil),
+// with the chi context's {id} param so chi.URLParam resolves it.
+func planChangeRequest(ctx context.Context, method, subID string, body []byte) *http.Request {
+	path := "/subscriptions/" + subID + "/schedule-plan-change"
+	if method == http.MethodDelete {
+		path = "/subscriptions/" + subID + "/scheduled-plan-change"
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", subID)
-	rctx.URLParams.Add("itemID", itemID)
 	return req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
 }
 
@@ -87,8 +90,8 @@ func updateItemURL(ctx context.Context, subID, itemID string, body []byte) *http
 // ---------------------------------------------------------------------------
 // Handler tests for each mutating subscription route. Every subscription
 // event is queued in the transaction of its change: the store's writers
-// queue the lifecycle events, and the service queues the item events through
-// Store.EnqueueEventTx, which the memStore records. The real-Postgres tests
+// queue the lifecycle events, and the service queues the plan change's event
+// through Store.EnqueueEventTx, which the memStore records. The real-Postgres tests
 // (outbox_in_tx_integration_test.go, lifecycle_outbox_integration_test.go)
 // check that each event commits with its change.
 // ---------------------------------------------------------------------------
@@ -104,7 +107,7 @@ func TestHandler_Cancel_CancelsTheSubscription(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	svc := NewService(store, nil)
 	h := NewHandler(svc)
 
@@ -132,12 +135,12 @@ func TestHandler_Cancel_CancelsTheSubscription(t *testing.T) {
 	// writer, proven by lifecycle_outbox_integration_test.go.
 }
 
-func TestHandler_UpdateItem_ScheduledPlanChangeQueuesPendingChangeScheduled(t *testing.T) {
+func TestHandler_SchedulePlanChange_QueuesPendingChangeScheduled(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 
 	store := newMemStore()
-	subID, itemID := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	svc := NewService(store, nil)
 
 	plans := &plansMock{plans: map[string]domain.Plan{
@@ -147,10 +150,9 @@ func TestHandler_UpdateItem_ScheduledPlanChangeQueuesPendingChangeScheduled(t *t
 	svc.SetPlanReader(plans)
 	h := NewHandler(svc)
 
-	body, _ := json.Marshal(PlanChangeInput{NewPlanID: "plan_new"})
-	req := updateItemURL(auth.WithTenantID(ctx, tenantID), subID, itemID, body)
+	body, _ := json.Marshal(PlanChangeInput{PlanID: "plan_new"})
 	rr := httptest.NewRecorder()
-	h.updateItem(rr, req)
+	h.schedulePlanChange(rr, planChangeRequest(auth.WithTenantID(ctx, tenantID), http.MethodPost, subID, body))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
 	}
@@ -159,26 +161,27 @@ func TestHandler_UpdateItem_ScheduledPlanChangeQueuesPendingChangeScheduled(t *t
 	if !ok {
 		t.Fatalf("expected %s, got types=%v", domain.EventSubscriptionPendingChangeScheduled, eventTypes(store.events))
 	}
-	if item := eventItem(t, ev.eventType, ev.payload, itemID); item["pending_plan_id"] != "plan_new" {
-		t.Errorf("pending_plan_id: got %v, want plan_new", item["pending_plan_id"])
+	if sub := eventSubscription(t, ev.eventType, ev.payload); sub["plan_id"] != "plan_old" || sub["pending_plan_id"] != "plan_new" {
+		t.Errorf("plan_id, pending_plan_id: got %v, %v; want plan_old, plan_new", sub["plan_id"], sub["pending_plan_id"])
 	}
-	// No other event is queued: the intent is observable, but the item has
+	// No other event is queued: the intent is observable, but the plan has
 	// not changed yet.
 	if got := eventTypes(store.events); len(got) != 1 {
 		t.Errorf("events queued: %v, want only %s", got, domain.EventSubscriptionPendingChangeScheduled)
 	}
 }
 
-// TestHandler_CancelPendingItemChange_ClearsTheChange: canceling a scheduled
-// plan change clears it from the item. The store queues
-// subscription.pending_change.canceled in the clear's transaction, only when
-// it canceled a change (TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled).
-func TestHandler_CancelPendingItemChange_ClearsTheChange(t *testing.T) {
+// TestHandler_CancelScheduledPlanChange_ClearsTheChange: canceling a
+// scheduled plan change clears it from the subscription, and the answer is
+// the subscription. The store queues subscription.pending_change.canceled in
+// the clear's transaction, only when it canceled a change
+// (TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled).
+func TestHandler_CancelScheduledPlanChange_ClearsTheChange(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 
 	store := newMemStore()
-	subID, itemID := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	svc := NewService(store, nil)
 
 	plans := &plansMock{plans: map[string]domain.Plan{
@@ -188,35 +191,25 @@ func TestHandler_CancelPendingItemChange_ClearsTheChange(t *testing.T) {
 
 	svc.SetPlanReader(plans)
 
-	// Stage a scheduled change first so CancelPendingItemChange has something
-	// to clear, through the service, so the scheduled fields land on the item
-	// row.
-	if _, err := svc.SchedulePlanChange(ctx, tenantID, subID, itemID, PlanChangeInput{NewPlanID: "plan_new"}); err != nil {
+	// Stage a scheduled change first, through the service, so the cancel
+	// has something to clear.
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subID, PlanChangeInput{PlanID: "plan_new"}); err != nil {
 		t.Fatalf("stage scheduled change: %v", err)
 	}
 
 	h := NewHandler(svc)
-
-	req := httptest.NewRequest(http.MethodDelete, "/subscriptions/"+subID+"/items/"+itemID+"/pending-change", nil)
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", subID)
-	rctx.URLParams.Add("itemID", itemID)
-	req = req.WithContext(auth.WithTenantID(
-		context.WithValue(ctx, chi.RouteCtxKey, rctx),
-		tenantID,
-	))
 	rr := httptest.NewRecorder()
-	h.cancelPendingItemChange(rr, req)
+	h.cancelScheduledPlanChange(rr, planChangeRequest(auth.WithTenantID(ctx, tenantID), http.MethodDelete, subID, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
 	}
 
-	var got domain.SubscriptionItem
+	var got domain.Subscription
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if got.ID != itemID || got.PlanID != "plan_old" || got.PendingPlanID != "" || got.PendingPlanEffectiveAt != nil {
-		t.Errorf("item %+v, want %s on plan_old with no change scheduled", got, itemID)
+	if got.ID != subID || got.PlanID != "plan_old" || got.PendingPlanID != "" || got.PendingPlanEffectiveAt != nil {
+		t.Errorf("subscription %+v, want %s on plan_old with no change scheduled", got, subID)
 	}
 }
 
@@ -239,7 +232,7 @@ func TestHandler_ScheduleCancel_SetsTheSchedule(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	svc := NewService(store, nil)
 	h := NewHandler(svc)
 
@@ -276,7 +269,7 @@ func TestHandler_ScheduleCancel_RefusesABody(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	h := NewHandler(NewService(store, nil))
 
 	for _, tc := range []struct{ body, param string }{
@@ -322,7 +315,7 @@ func TestHandler_ClearScheduledCancel_ClearsTheSchedule(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 	svc := NewService(store, nil)
 	if _, err := svc.ScheduleCancel(ctx, tenantID, subID); err != nil {
 		t.Fatalf("seed schedule: %v", err)
@@ -353,34 +346,29 @@ func TestHandler_ClearScheduledCancel_ClearsTheSchedule(t *testing.T) {
 
 // TestHandler_NothingToUndo_WritesNoAudit: clearing a cancel that is not
 // scheduled, or canceling a plan change that is not scheduled, answers 200
-// with the subscription (or the item) and changes nothing. So it writes no
+// with the subscription and changes nothing. So it writes no
 // audit entry. The store writes nothing either, so it queues no
 // subscription.cancel_cleared or .pending_change.canceled
 // (TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued,
-// TestCancelPendingItemChange_EventOnlyWhenAChangeIsCanceled).
+// TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled).
 func TestHandler_NothingToUndo_WritesNoAudit(t *testing.T) {
 	cases := []struct {
 		name string
 		path string // after /subscriptions/{id}
-		item bool   // the route names the item and answers with it
 		call func(h *Handler, w http.ResponseWriter, r *http.Request)
 	}{
-		{"clear scheduled cancel, none scheduled", "/scheduled-cancel", false, (*Handler).clearScheduledCancel},
-		{"cancel plan change, none scheduled", "/items/{itemID}/pending-change", true, (*Handler).cancelPendingItemChange},
+		{"clear scheduled cancel, none scheduled", "/scheduled-cancel", (*Handler).clearScheduledCancel},
+		{"cancel plan change, none scheduled", "/scheduled-plan-change", (*Handler).cancelScheduledPlanChange},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			tenantID := "t1"
 			store := newMemStore()
-			subID, itemID := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+			subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 			before, err := store.Get(ctx, tenantID, subID)
 			if err != nil {
 				t.Fatalf("get: %v", err)
-			}
-			wantID, wantUpdated := subID, before.UpdatedAt
-			if tc.item {
-				wantID, wantUpdated = itemID, before.Items[0].UpdatedAt
 			}
 
 			audits := &capturingAudit{}
@@ -390,9 +378,6 @@ func TestHandler_NothingToUndo_WritesNoAudit(t *testing.T) {
 			req := httptest.NewRequest(http.MethodDelete, "/subscriptions/"+subID+tc.path, nil)
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("id", subID)
-			if tc.item {
-				rctx.URLParams.Add("itemID", itemID)
-			}
 			req = req.WithContext(auth.WithTenantID(
 				context.WithValue(ctx, chi.RouteCtxKey, rctx),
 				tenantID,
@@ -409,8 +394,8 @@ func TestHandler_NothingToUndo_WritesNoAudit(t *testing.T) {
 			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			if got.ID != wantID || !got.UpdatedAt.Equal(wantUpdated) {
-				t.Errorf("response: id %s updated_at %v, want %s unchanged at %v", got.ID, got.UpdatedAt, wantID, wantUpdated)
+			if got.ID != subID || !got.UpdatedAt.Equal(before.UpdatedAt) {
+				t.Errorf("response: id %s updated_at %v, want %s unchanged at %v", got.ID, got.UpdatedAt, subID, before.UpdatedAt)
 			}
 			if len(audits.entries) != 0 {
 				t.Errorf("audit entries %v, want none", audits.actions())
@@ -419,23 +404,20 @@ func TestHandler_NothingToUndo_WritesNoAudit(t *testing.T) {
 	}
 }
 
-// eventItem checks an item event against the payload rule (ADR-131) and
-// returns the item it names from the subscription it carries.
-func eventItem(t *testing.T, eventType string, data map[string]any, itemID string) map[string]any {
+// eventSubscription checks a subscription event against the payload rule
+// (ADR-131) and returns the subscription it carries. The subscription holds
+// one plan, so neither the event nor the subscription names an item.
+func eventSubscription(t *testing.T, eventType string, data map[string]any) map[string]any {
 	t.Helper()
 	if err := domain.CheckWebhookData(eventType, data); err != nil {
 		t.Fatal(err)
 	}
-	if data["item_id"] != itemID {
-		t.Fatalf("item_id: got %v, want %q", data["item_id"], itemID)
+	if _, ok := data["item_id"]; ok {
+		t.Errorf("%s carries item_id %v, want none", eventType, data["item_id"])
 	}
 	sub := data[domain.WebhookResourceSubscription].(map[string]any)
-	items, _ := sub["items"].([]any)
-	for _, it := range items {
-		if m := it.(map[string]any); m["id"] == itemID {
-			return m
-		}
+	if _, ok := sub["items"]; ok {
+		t.Errorf("%s's subscription carries items %v, want none", eventType, sub["items"])
 	}
-	t.Fatalf("item %s is not in the subscription's items: %v", itemID, items)
-	return nil
+	return sub
 }

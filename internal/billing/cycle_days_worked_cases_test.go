@@ -40,7 +40,7 @@ func TestCycleDays_WorkedCases_InArrearsClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var lines []domain.InvoiceLineItem
 			var subtotal int64
-			for _, seg := range []baseSegment{{start: tc.start, end: tc.split}, {start: tc.split, end: tc.end}} {
+			for _, seg := range []planStretch{{start: tc.start, end: tc.split}, {start: tc.split, end: tc.end}} {
 				if err := emitBaseSegmentLine(seg, plan, domain.CyclePeriod{Start: tc.start, End: tc.end, BillingTime: domain.BillingTimeAnniversary, Loc: time.UTC, StoredAnchor: tc.anchor}, "USD", &lines, &subtotal); err != nil {
 					t.Fatalf("emitBaseSegmentLine: %v", err)
 				}
@@ -77,7 +77,7 @@ func TestCycleDays_WorkedCases_InAdvanceClose(t *testing.T) {
 	// 1-day period on anchor 1. Before: one month from Jan 31 by AddDate, 31
 	// days, 1/31 = 323. Now one month from the 31st, clamped: 1/28.
 	sub := domain.Subscription{TenantID: "t1", BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 1,
-		Items: []domain.SubscriptionItem{{ID: "it1", PlanID: "pln"}}}
+		PlanID: "pln"}
 	lines, err := closeBaseFeeLines(sub, nil, plans, utcAt(2027, 1, 1, 0, 0), utcAt(2027, 1, 31, 18, 30), "USD", time.UTC, false)
 	if err != nil {
 		t.Fatalf("closeBaseFeeLines: %v", err)

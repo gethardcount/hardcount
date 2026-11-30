@@ -9,7 +9,7 @@
 > - **2026-10-26:** preview lines no longer carry `rating_rule_version_id` or `rule_key` ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) PR-4, [#1386](https://github.com/gethardcount/hardcount/pull/1386)). A usage line names its plan price with `price_id` and the events it takes with `dimension_match`; the response example below still shows the old fields.
 
 > **This is a design document from 2026-04-26**, written alongside the build of `POST /v1/invoices/create_preview` (later corrected 2026-08-23 for 422 error statuses). No ADR decided this endpoint; the shipped code (`internal/billing/preview.go`, `preview_create.go`) and this doc are the record.
-> Later decisions that changed how the preview prices: [ADR-045](../../adr/045-decimal-per-unit-pricing-rates.md) (decimal per-unit rates), [ADR-054](../../adr/054-effective-unit-price-decimal-display.md) (full-precision per-unit price on lines), [ADR-070](../../adr/070-price-change-semantics.md) (prices at the rule version and customer override in force when the period opened; a failed price or override lookup aborts the preview instead of falling back to list price), the 2026-10-16 change that made the default-window preview mirror the cycle close (`previewCycle`: base fees prorate for a short first period and per segment after mid-period changes, and usage is rated over the windows the close bills; an explicit `period` keeps the flat estimate and its mid-period warning), and the 2026-10-22 change that made that preview apply a plan change scheduled for the period end, as the close does (an in-advance base bills the new plan's price and period; an explicit `period` still bills the plan the item holds now).
+> Later decisions that changed how the preview prices: [ADR-045](../../adr/045-decimal-per-unit-pricing-rates.md) (decimal per-unit rates), [ADR-054](../../adr/054-effective-unit-price-decimal-display.md) (full-precision per-unit price on lines), [ADR-070](../../adr/070-price-change-semantics.md) (prices at the rule version and customer override in force when the period opened; a failed price or override lookup aborts the preview instead of falling back to list price), the 2026-10-16 change that made the default-window preview mirror the cycle close (`previewCycle`: base fees prorate for a short first period and per segment after mid-period changes, and usage is rated over the windows the close bills; an explicit `period` keeps the flat estimate and its mid-period warning), and the 2026-10-22 change that made that preview apply a plan change scheduled for the period end, as the close does (an in-advance base bills the new plan's price and period; an explicit `period` still bills the plan the subscription holds now).
 
 > **Status:** Shipped (2026-04-26) — `POST /v1/invoices/create_preview`
 > **Owner:** Track A (the backend workstream)
@@ -40,7 +40,7 @@ The dashboard's "projected bill" line in `web-v2/src/components/CostDashboard.ts
 ## Non-goals (deferred)
 
 - **Inline `invoice_items` additions / one-off line adjustments.** Stripe's `create_preview` accepts an `invoice_items` array so a caller can model "preview my bill if I also added this $50 charge". Useful, but it's a separable surface — defer to v2 once a real consumer asks. The current dashboard projected-bill line doesn't need it.
-- **Plan-change override semantics.** Stripe lets the caller pass `subscription_items` to model "preview my bill if I switched plans". The Week 5c plan-change confirmation dialog will need this; punt to that work so we don't merge a half-shape that the dialog rebuilds anyway.
+- **Plan-change override semantics.** Stripe lets the caller pass the subscription's prices to model "preview my bill if I switched plans". The Week 5c plan-change confirmation dialog will need this; punt to that work so we don't merge a half-shape that the dialog rebuilds anyway.
 - **Coupon / credit application preview.** Engine.Preview today doesn't apply discounts or credits; we keep that boundary in v1. The cycle scan's discount and credit application is its own pass; reproducing it here invites drift between two implementations of "what's the bill". Open question 4 covers a v2 rev that applies them server-side once customer-usage exposes a shared apply-discount-to-line-set helper.
 - **Tax preview.** Same rationale — tax calculation depends on the tenant's provider config and the customer's billing profile; reproducing the path is real work and the dashboard projected-bill line doesn't need it. Defer to v2 with a `taxes_enabled` flag if a real consumer asks.
 - **Past-period replay.** v1 always previews the current cycle. Closed cycles are served by `GET /v1/invoices/{id}` (the canonical historical record). No double-implementation here.
@@ -49,7 +49,7 @@ The dashboard's "projected bill" line in `web-v2/src/components/CostDashboard.ts
 
 This endpoint is **composition over invention**. The hard work already exists:
 
-- `internal/billing/preview.go::Engine.Preview(ctx, sub) (PreviewResult, error)` — existing in-memory preview. Walks subscription items, fetches plans, emits `base_fee` lines per item plus per-meter usage lines. Currently uses `usage.AggregateForBillingPeriod` (not multi-dim aware) — this slice swaps it.
+- `internal/billing/preview.go::Engine.Preview(ctx, sub) (PreviewResult, error)` — existing in-memory preview. Reads the subscription's plan, emits its `base_fee` line plus per-meter usage lines. Currently uses `usage.AggregateForBillingPeriod` (not multi-dim aware) — this slice swaps it.
 - `internal/usage/service.go::Service.AggregateByPricingRules(ctx, tenantID, customerID, meterID, defaultMode, from, to)` — the priority+claim LATERAL JOIN across 5 aggregation modes. Already shipped, already used by the cycle scan and customer-usage.
 - `internal/pricing/service.go::Service.{GetPlan, GetMeter, GetRatingRule, ListMeterPricingRulesByMeter}` — the read surface for plan/meter/rule resolution. Same surface customer-usage composes against.
 - `internal/customer/store.go::Store.Get(ctx, tenantID, id)` — RLS-safe customer lookup. 404s for cross-tenant IDs.
@@ -180,12 +180,9 @@ func (s *PreviewService) CreatePreview(
 
     var lines []PreviewLine
 
-    // Base-fee lines from each subscription item's plan.
-    for _, item := range sub.Items {
-        plan := plansByID[item.PlanID]
-        if plan.BaseAmountCents > 0 {
-            lines = append(lines, baseFeeLine(plan, item))
-        }
+    // The base-fee line of the subscription's plan.
+    if plan := plansByID[sub.PlanID]; plan.BaseAmountCents > 0 {
+        lines = append(lines, baseFeeLine(plan))
     }
 
     // Usage lines per (meter, rule).
@@ -256,7 +253,7 @@ Note: the existing `Engine.Preview` exposed `Quantity int64` and the `descriptio
 
 ## Open questions
 
-1. **Should the request body accept inline `subscription_items` to model "preview if I changed this sub's plan to X"?** Stripe does. **Proposal: no for v1.** The Week 5c plan-change confirmation dialog will need this, and it'll model the change with explicit fields rather than the subscription-shaped overlay (which carries its own validation problem). Defer there.
+1. **Should the request body accept an inline plan to model "preview if I changed this sub's plan to X"?** Stripe does. **Proposal: no for v1.** The Week 5c plan-change confirmation dialog will need this, and it'll model the change with explicit fields rather than the subscription-shaped overlay (which carries its own validation problem). Defer there.
 2. **Should the response shape mirror the persisted `domain.Invoice` byte-for-byte?** **Proposal: no — keep `PreviewResult` separate.** The persisted invoice has fields that are nonsense for a preview (`status`, `payment_status`, `amount_paid_cents`, etc.); reusing it would force every preview consumer to ignore half the type. The shape we ship is the cost-dashboard-shaped subset; it's small enough to enumerate and aligns with customer-usage's idiom.
 3. **Should `lines[]` be one line per `(meter, rule)` pair, or one line per meter with rules nested inside?** **Proposal: flat one-line-per-rule.** Matches Stripe's flat `lines.data` and matches the cycle scan's `invoice_line_items` (one row per rule's roll-up). Nested would be cleaner for multi-rule meters but inconsistent with the canonical invoice shape, and the dashboard already groups by `meter_id` client-side for the customer-usage view.
 4. **Should the preview apply customer credits + coupon discounts?** The cycle scan does, so a true "what will my next invoice look like" view should too. **Proposal: defer to v2.** Reproducing the apply-credit + apply-coupon paths server-side is real work and risks drift; v1 ships subtotal-only, with a clear note in the changelog that credits and coupons aren't reflected. Real consumers (the cost dashboard's projected-bill line) only need subtotal today.

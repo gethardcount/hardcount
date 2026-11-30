@@ -51,18 +51,13 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	}}).want(t, 201, "create customer").body, "id")
 	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "sub-parity-real", "display_name": "Sub Parity real", "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": starter}}, "billing_time": "anniversary",
+		"plan_id": starter, "billing_time": "anniversary",
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
-	items, _ := sub["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("subscription has %d items, want 1", len(items))
-	}
-	itemID := flowStr(items[0].(map[string]any), "id")
 	base := "/v1/subscriptions/" + subID
 
-	call("PATCH", base+"/items/"+itemID, flowReq{body: map[string]any{"new_plan_id": basic}}).want(t, 200, "schedule plan change")
-	call("DELETE", base+"/items/"+itemID+"/pending-change", flowReq{}).want(t, 200, "cancel scheduled plan change")
+	call("POST", base+"/schedule-plan-change", flowReq{body: map[string]any{"plan_id": basic}}).want(t, 200, "schedule plan change")
+	call("DELETE", base+"/scheduled-plan-change", flowReq{}).want(t, 200, "cancel scheduled plan change")
 	call("POST", base+"/schedule-cancel", flowReq{}).want(t, 200, "schedule cancel")
 	call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "undo scheduled cancel")
 

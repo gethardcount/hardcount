@@ -45,7 +45,6 @@ type meteredFixture struct {
 	customerID string
 	planID     string
 	subID      string
-	itemID     string
 	meterID    string
 	priceID    string
 	cycleStart time.Time
@@ -140,15 +139,15 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 		cycleStart: cycleStart,
 		cycleEnd:   cycleEnd,
 	}
-	f.subID, f.itemID = f.insertSubscription(t, ctx, cust.ID, "code-metered")
+	f.subID = f.insertSubscription(t, ctx, cust.ID, "code-metered")
 	return f
 }
 
 // insertSubscription inserts an active subscription on the fixture's plan for
-// customerID, mid-cycle, and returns its id and its item's id.
-func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, customerID, code string) (subID, itemID string) {
+// customerID, mid-cycle, and returns its id.
+func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, customerID, code string) string {
 	t.Helper()
-	subID, itemID = postgres.NewID("hc_sub"), postgres.NewID("hc_si")
+	subID := postgres.NewID("hc_sub")
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
 	if err != nil {
 		t.Fatalf("begin sub tx: %v", err)
@@ -158,35 +157,28 @@ func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, c
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			started_at, current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'active', 'anniversary', $6, $6, $7, $7, $8, $8)
-	`, subID, f.tenantID, code, "Metered Sub", customerID, f.cycleStart, f.cycleEnd, now)
+		) VALUES ($1, $2, $3, $4, $5, $6, 'active', 'anniversary', $7, $7, $8, $8, $9, $9)
+	`, subID, f.tenantID, code, "Metered Sub", customerID, f.planID, f.cycleStart, f.cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}
 
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
-	`, itemID, f.tenantID, subID, f.planID, now)
-	if err != nil {
-		t.Fatalf("insert sub item: %v", err)
-	}
 	// Raw-SQL fixture bypasses the ADR-101 interval writer — mirror it:
-	// the item's billable lifetime opens at the cycle start.
+	// the subscription's billable interval opens at the cycle start.
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
-		VALUES ($1, $2, $3, $4, $5, 'create')
-	`, f.tenantID, subID, itemID, f.planID, f.cycleStart)
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, 'create')
+	`, f.tenantID, subID, f.planID, f.cycleStart)
 	if err != nil {
 		t.Fatalf("insert billing interval: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit sub: %v", err)
 	}
-	return subID, itemID
+	return subID
 }
 
 // ingestUsage seeds N events spread evenly over the first 60 minutes of the
@@ -248,16 +240,15 @@ type failableSubAdapter struct {
 	// afterTx runs as each transaction returns, committed or not: the seam
 	// where a crash or a cancelled request lands right after the commit.
 	afterTx func()
-	// afterApply runs as ApplyDuePendingItemPlansAtomic returns: the same
-	// seam for the scheduled plan changes a close applies in a transaction
-	// of their own.
+	// afterApply runs as ApplyDuePlanChange returns: the same seam for the
+	// scheduled plan change a close applies in a transaction of its own.
 	afterApply func()
 	// moved counts ClosePeriodTx calls that lost the ADR-115 CAS.
 	moved atomic.Int32
 }
 
-func (a *failableSubAdapter) ApplyDuePendingItemPlansAtomic(ctx context.Context, tenantID, id string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error) {
-	applied, err := a.subStoreAdapter.ApplyDuePendingItemPlansAtomic(ctx, tenantID, id, now, appliedAt)
+func (a *failableSubAdapter) ApplyDuePlanChange(ctx context.Context, tenantID, id string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error) {
+	applied, err := a.subStoreAdapter.ApplyDuePlanChange(ctx, tenantID, id, gate, appliedAt)
 	if a.afterApply != nil {
 		a.afterApply()
 	}

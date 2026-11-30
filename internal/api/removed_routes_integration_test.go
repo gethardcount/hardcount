@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -54,11 +52,18 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	}).want(t, 201, "create customer").body, "id")
 	sub := call("POST", "/v1/subscriptions", map[string]any{
 		"code": "removed-sub", "display_name": "Removed Routes Subscription", "customer_id": customerID,
-		"items":        []map[string]any{{"plan_id": planID}},
+		"plan_id":      planID,
 		"billing_time": "anniversary",
 	}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
-	itemID := flowStr(flowList(sub, "items")[0], "id")
+	// A second plan to schedule a change onto, and an item id: a
+	// subscription has no items, so no id names one.
+	otherPlanID := flowStr(call("POST", "/v1/plans", map[string]any{
+		"code": "removed-plan-2", "name": "Removed Plan 2", "currency": "USD",
+		"billing_interval": "monthly", "base_amount_cents": 2000,
+		"base_bill_timing": "in_arrears", "prices": []map[string]any{},
+	}).want(t, 201, "create the second plan").body, "id")
+	const itemID = "hc_si_3f9c0e2a1b4d5c6e7f8a9b0c"
 	// A dunning policy, so finalizing an invoice with no card opens a run.
 	call("PUT", "/v1/dunning/policy", map[string]any{
 		"final_subscription_action": "cancel", "final_invoice_action": "none",
@@ -219,6 +224,25 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			body:       map[string]any{"plan_id": planID},
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
+		// A subscription holds one plan: its plan change is scheduled and
+		// canceled on the subscription, and no item is removed.
+		{
+			name:   "subscription item plan change",
+			method: "PATCH", path: "/v1/subscriptions/" + subID + "/items/" + itemID,
+			body:       map[string]any{"new_plan_id": otherPlanID},
+			keptMethod: "POST", kept: "/v1/subscriptions/" + subID + "/schedule-plan-change",
+			keptBody: map[string]any{"plan_id": otherPlanID},
+		},
+		{
+			name:   "subscription item pending change cancel",
+			method: "DELETE", path: "/v1/subscriptions/" + subID + "/items/" + itemID + "/pending-change",
+			keptMethod: "DELETE", kept: "/v1/subscriptions/" + subID + "/scheduled-plan-change",
+		},
+		{
+			name:   "subscription remove item",
+			method: "DELETE", path: "/v1/subscriptions/" + subID + "/items/" + itemID,
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
 		// Every finalized invoice is collected: nothing replaces pausing or
 		// resuming a subscription's collection. The kept call reads the
 		// subscription.
@@ -254,24 +278,11 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		})
 	}
 
-	// An item is no longer removed. Its path still takes PATCH, the plan
-	// change, so the router answers DELETE with 405 and names PATCH.
-	itemPath := "/v1/subscriptions/" + subID + "/items/" + itemID
-	req, err := http.NewRequest(http.MethodDelete, ts.URL+itemPath, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatalf("DELETE %s: %v", itemPath, err)
-	}
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusMethodNotAllowed || !slices.Contains(strings.Split(res.Header.Get("Allow"), ", "), http.MethodPatch) {
-		t.Errorf("DELETE %s = %d (Allow %q), want 405 naming PATCH: removing an item was removed", itemPath, res.StatusCode, res.Header.Get("Allow"))
-	}
-	if items := flowList(call("GET", "/v1/subscriptions/"+subID, nil).want(t, 200, "read subscription").body, "items"); len(items) != 1 {
-		t.Errorf("subscription has %d items after the refused DELETE, want 1", len(items))
+	// The kept plan-change calls scheduled a change and canceled it: the
+	// subscription is still on its plan, with nothing scheduled.
+	read := call("GET", "/v1/subscriptions/"+subID, nil).want(t, 200, "read subscription").body
+	if flowStr(read, "plan_id") != planID || flowStr(read, "pending_plan_id") != "" {
+		t.Errorf("subscription plan_id=%q pending_plan_id=%q, want %q and none", flowStr(read, "plan_id"), flowStr(read, "pending_plan_id"), planID)
 	}
 
 	// A customer is no longer assigned a dunning policy: the field is one the

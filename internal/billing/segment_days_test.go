@@ -47,7 +47,7 @@ func TestEmitBaseSegmentLine_DaysAddUpToThePeriod(t *testing.T) {
 			var subtotal, wantSubtotal int64
 			days := 0
 			for i := range len(bounds) - 1 {
-				seg := baseSegment{start: bounds[i], end: bounds[i+1]}
+				seg := planStretch{start: bounds[i], end: bounds[i+1]}
 				if err := emitBaseSegmentLine(seg, plan, domain.CyclePeriod{Start: periodStart, End: periodEnd, BillingTime: domain.BillingTimeCalendar, Loc: time.UTC}, "USD", &lines, &subtotal); err != nil {
 					t.Fatalf("segment %d: %v", i, err)
 				}
@@ -125,7 +125,7 @@ func TestEmitBaseSegmentLine_OneChangeAddsUpToThePeriod(t *testing.T) {
 			}
 			var lines []domain.InvoiceLineItem
 			var subtotal int64
-			segs := []baseSegment{
+			segs := []planStretch{
 				{start: tc.start, end: tc.change},
 				{start: tc.change, end: tc.end},
 			}

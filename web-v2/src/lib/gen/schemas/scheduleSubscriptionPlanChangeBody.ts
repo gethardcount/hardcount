@@ -12,7 +12,7 @@
  * OpenAPI spec version: 2026-04-07
  */
 
-export type CreateSubscriptionBodyItemsItem = {
-  /** A plan of this account (`hc_pln_…`). Each plan can appear once. */
+export type ScheduleSubscriptionPlanChangeBody = {
+  /** The plan to move the subscription to at the end of the current period (`hc_pln_…`). Must differ from the current one and use the same base-fee billing timing (in advance or in arrears). */
   plan_id: string;
 };

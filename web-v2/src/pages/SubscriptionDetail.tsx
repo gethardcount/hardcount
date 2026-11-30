@@ -6,7 +6,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
-import { api, formatCents, formatDate, formatDateTime, type SubscriptionItem, type Plan, type ItemChangeResult } from '@/lib/api'
+import { api, formatCents, formatDate, formatDateTime, type Plan, type Subscription } from '@/lib/api'
+import { cancelSubscriptionScheduledPlanChange } from '@/lib/gen/queries.gen'
 import { formatCivilDate, formatCivilPeriod } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
 import { Combobox, type ComboboxOption } from '@/components/Combobox'
@@ -50,8 +51,6 @@ import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 
-type ItemDialogState = { kind: 'change-plan'; item: SubscriptionItem } | null
-
 export default function SubscriptionDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -63,7 +62,7 @@ export default function SubscriptionDetailPage() {
   // / GitHub all default to the safer choice on destructive flows so a misclick
   // doesn't escalate. Operator picks "immediately" deliberately.
   const [cancelMode, setCancelMode] = useState<'period_end' | 'immediately'>('period_end')
-  const [itemDialog, setItemDialog] = useState<ItemDialogState>(null)
+  const [changePlanOpen, setChangePlanOpen] = useState(false)
   const [setupLinkOpen, setSetupLinkOpen] = useState(false)
 
   const { data: sub, isLoading, error: loadError, refetch } = useQuery({
@@ -97,7 +96,6 @@ export default function SubscriptionDetailPage() {
   })
 
   const planById = (planID: string): Plan | undefined => plansData?.find(p => p.id === planID)
-  const items = sub?.items ?? []
 
   const { data: invoices } = useQuery({
     queryKey: ['subscription-invoices', id],
@@ -105,9 +103,9 @@ export default function SubscriptionDetailPage() {
     enabled: !!id,
   })
 
-  // Only a subscription with a current period and items has a next invoice
+  // Only a subscription with a current period and a plan has a next invoice
   // to preview, so the page asks only for those.
-  const previewable = !!sub && !!sub.current_billing_period_start && !!sub.current_billing_period_end && (sub.items?.length ?? 0) > 0
+  const previewable = !!sub && !!sub.current_billing_period_start && !!sub.current_billing_period_end && !!sub.plan_id
   const { data: preview, error: previewError, refetch: refetchPreview, isFetching: previewFetching } = useQuery({
     queryKey: ['subscription-preview', id],
     queryFn: () => api.createInvoicePreview({ customer_id: sub!.customer_id, subscription_id: id! }),
@@ -203,7 +201,7 @@ export default function SubscriptionDetailPage() {
   })
 
   const cancelPendingMutation = useMutation({
-    mutationFn: (itemID: string) => api.cancelPendingItemChange(id!, itemID),
+    mutationFn: () => cancelSubscriptionScheduledPlanChange(id!),
     onSuccess: () => { invalidateAll(); toast.success('Pending plan change canceled') },
     onError: (err) => { invalidateAll(); showApiError(err, 'Failed to cancel pending change') },
   })
@@ -232,7 +230,7 @@ export default function SubscriptionDetailPage() {
     return <p className="text-sm text-muted-foreground py-16 text-center">Subscription not found</p>
   }
 
-  const firstItemPlan = items[0] ? planById(items[0].plan_id) : undefined
+  const plan = sub.plan_id ? planById(sub.plan_id) : undefined
 
   // Every date below comes from one helper: the last covered day reads
   // "through Nov 15", the boundary after it "Renews/Cancels Nov 16", and a
@@ -447,20 +445,18 @@ export default function SubscriptionDetailPage() {
               )}
             </div>
             <div className="flex-1 min-w-0 px-6 py-4">
-              <p className="text-sm text-muted-foreground">Items</p>
-              {items.length === 0 ? (
-                <p className="text-lg font-semibold text-foreground mt-1">—</p>
-              ) : items.length === 1 && firstItemPlan ? (
+              <p className="text-sm text-muted-foreground">Plan</p>
+              {plan ? (
                 <>
-                  <Link to={`/plans/${firstItemPlan.id}`} className="text-lg font-semibold text-primary hover:underline mt-1 block">
-                    {firstItemPlan.name}
+                  <Link to={`/plans/${plan.id}`} className="text-lg font-semibold text-primary hover:underline mt-1 block">
+                    {plan.name}
                   </Link>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {formatCents(firstItemPlan.base_amount_cents, firstItemPlan.currency)}/{firstItemPlan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+                    {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
                   </p>
                 </>
               ) : (
-                <p className="text-lg font-semibold text-foreground mt-1">{items.length} items</p>
+                <p className="text-lg font-semibold text-foreground mt-1">{sub.plan_id ? `${sub.plan_id.slice(0, 8)}...` : '—'}</p>
               )}
             </div>
             <div className="flex-1 min-w-0 px-6 py-4">
@@ -487,86 +483,24 @@ export default function SubscriptionDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Items */}
+      {/* Plan */}
       <Card className="mt-6">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-sm">Items ({items.length})</CardTitle>
-          </div>
+          <CardTitle className="text-sm">Plan</CardTitle>
         </CardHeader>
-        <CardContent className="p-0">
-          {items.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-8">
-              This subscription has no items
+        <CardContent>
+          {!sub.plan_id ? (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              This subscription has no plan
             </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Plan</TableHead>
-                  <TableHead>Pending change</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map(item => {
-                  const itemPlan = planById(item.plan_id)
-                  const pendingPlan = item.pending_plan_id ? planById(item.pending_plan_id) : undefined
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell>
-                        {itemPlan ? (
-                          <div>
-                            <Link to={`/plans/${itemPlan.id}`} className="text-sm font-medium text-primary hover:underline">
-                              {itemPlan.name}
-                            </Link>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              {formatCents(itemPlan.base_amount_cents, itemPlan.currency)}/{itemPlan.billing_interval === 'yearly' ? 'yr' : 'mo'}
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="text-sm text-foreground font-mono">{item.plan_id.slice(0, 8)}...</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {item.pending_plan_id ? (
-                          <div className="flex items-center gap-2">
-                            <Badge variant="outline">
-                              → {pendingPlan?.name || item.pending_plan_id.slice(0, 8) + '...'}
-                            </Badge>
-                            {item.pending_plan_effective_at && (
-                              <span className="text-xs text-muted-foreground">
-                                {formatDate(item.pending_plan_effective_at)}
-                              </span>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs"
-                              disabled={cancelPendingMutation.isPending}
-                              onClick={() => cancelPendingMutation.mutate(item.id)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {sub.status === 'active' && (
-                          <div className="flex items-center gap-2 justify-end">
-                            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setItemDialog({ kind: 'change-plan', item })}>
-                              Change plan
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+            <PlanRow
+              sub={sub}
+              plan={planById(sub.plan_id)}
+              pendingPlan={sub.pending_plan_id ? planById(sub.pending_plan_id) : undefined}
+              cancelPending={cancelPendingMutation}
+              onChangePlan={() => setChangePlanOpen(true)}
+            />
           )}
         </CardContent>
       </Card>
@@ -643,8 +577,8 @@ export default function SubscriptionDetailPage() {
           charge (found in the FLOW B14 walk: canceled sub advertising $490). */}
       {sub.status !== 'canceled' && (() => {
         const view = previewable
-          ? previewView(preview, previewError, firstItemPlan?.currency ?? 'USD')
-          : { kind: 'none' as const, message: 'This subscription has no items, so it has no next invoice.' }
+          ? previewView(preview, previewError, plan?.currency ?? 'USD')
+          : { kind: 'none' as const, message: 'This subscription has no plan, so it has no next invoice.' }
         return (
           <Card className="mt-6">
             <CardHeader>
@@ -925,20 +859,19 @@ export default function SubscriptionDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Change Item Plan */}
-      {itemDialog?.kind === 'change-plan' && plansData && (
-        <ChangeItemPlanDialog
+      {/* Change plan */}
+      {changePlanOpen && plansData && sub.plan_id && (
+        <ChangePlanDialog
           subscriptionID={sub.id}
-          item={itemDialog.item}
+          currentPlanID={sub.plan_id}
           plans={plansData}
-          existingPlanIDs={items.map(i => i.plan_id)}
           periodEndLabel={sub.current_billing_period_end ? formatDate(sub.current_billing_period_end) : undefined}
-          onClose={() => setItemDialog(null)}
+          onClose={() => setChangePlanOpen(false)}
           onFailed={invalidateAll}
           onChanged={(res) => {
-            setItemDialog(null)
+            setChangePlanOpen(false)
             invalidateAll()
-            const t = planChangeToast(res.item.pending_plan_effective_at ? formatDate(res.item.pending_plan_effective_at) : undefined)
+            const t = planChangeToast(res.pending_plan_effective_at ? formatDate(res.pending_plan_effective_at) : undefined)
             toast.success(t.title, { description: t.description })
           }}
         />
@@ -975,16 +908,71 @@ function planComboboxOptions(plans: Plan[]): ComboboxOption[] {
     .map(p => ({ value: p.id, label: planOptionLabel(p), keywords: [p.code, p.name] }))
 }
 
-// ChangeItemPlanDialog schedules an item's plan change: the server stamps
-// pending_plan_id, and the change applies at the end of the current period.
-function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, periodEndLabel, onClose, onChanged, onFailed }: {
+// PlanRow shows the subscription's plan, its scheduled change with a button
+// that cancels the change, and Change plan while the subscription is active.
+// It is one row that wraps, so every button stays on screen on a phone.
+function PlanRow({ sub, plan, pendingPlan, cancelPending, onChangePlan }: {
+  sub: Subscription
+  plan: Plan | undefined
+  pendingPlan: Plan | undefined
+  cancelPending: { isPending: boolean; mutate: () => void }
+  onChangePlan: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      {plan ? (
+        <div>
+          <Link to={`/plans/${plan.id}`} className="text-sm font-medium text-primary hover:underline">
+            {plan.name}
+          </Link>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+          </p>
+        </div>
+      ) : (
+        <span className="text-sm text-foreground font-mono">{sub.plan_id?.slice(0, 8)}...</span>
+      )}
+      {sub.pending_plan_id && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">Scheduled change</span>
+          <Badge variant="outline">
+            → {pendingPlan?.name || sub.pending_plan_id.slice(0, 8) + '...'}
+          </Badge>
+          {sub.pending_plan_effective_at && (
+            <span className="text-xs text-muted-foreground">
+              {formatDate(sub.pending_plan_effective_at)}
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs"
+            disabled={cancelPending.isPending}
+            onClick={() => cancelPending.mutate()}
+          >
+            Cancel change
+          </Button>
+        </div>
+      )}
+      {sub.status === 'active' && (
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onChangePlan}>
+          Change plan
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// ChangePlanDialog schedules the subscription's plan change: the server
+// stamps pending_plan_id, and the change applies at the end of the current
+// period.
+function ChangePlanDialog({ subscriptionID, currentPlanID, plans, periodEndLabel, onClose, onChanged, onFailed }: {
   subscriptionID: string
-  item: SubscriptionItem
+  currentPlanID: string
   plans: Plan[]
-  existingPlanIDs: string[]
   periodEndLabel: string | undefined
   onClose: () => void
-  onChanged: (res: ItemChangeResult) => void
+  onChanged: (res: Subscription) => void
   onFailed: () => void
 }) {
   const [selectedPlan, setSelectedPlan] = useState('')
@@ -994,16 +982,13 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, pe
   // the operator unsure what happened.
   const [idemKey] = useState(() => crypto.randomUUID())
 
-  // Candidates: active plans that aren't the current item's plan and that
-  // aren't already attached to another item on this subscription (the backend
-  // rejects the duplicate with 409). Bill-timing must match the current plan
-  // — the backend 422s an advance↔arrears change (Zuora-shape rejection; the
-  // operator path is cancel + recreate) — so cross-timing options are noise.
-  // A change to another interval (monthly ↔ yearly) stays: it is supported.
-  const currentPlan = plans.find(p => p.id === item.plan_id)
-  const candidatePlans = plans.filter(
-    p => p.status === 'active' && p.id !== item.plan_id && !existingPlanIDs.includes(p.id),
-  )
+  // Candidates: active plans other than the current one. Bill-timing must
+  // match the current plan — the backend 422s an advance↔arrears change
+  // (Zuora-shape rejection; the operator path is cancel + recreate) — so
+  // cross-timing options are noise. A change to another interval
+  // (monthly ↔ yearly) stays: it is supported.
+  const currentPlan = plans.find(p => p.id === currentPlanID)
+  const candidatePlans = plans.filter(p => p.status === 'active' && p.id !== currentPlanID)
   const availablePlans = currentPlan
     ? candidatePlans.filter(p => p.base_bill_timing === currentPlan.base_bill_timing)
     : candidatePlans
@@ -1014,7 +999,7 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, pe
     if (!selectedPlan) return
     setSubmitting(true)
     try {
-      const res = await api.updateSubscriptionItem(subscriptionID, item.id, { new_plan_id: selectedPlan }, idemKey)
+      const res = await api.schedulePlanChange(subscriptionID, { plan_id: selectedPlan }, idemKey)
       onChanged(res)
     } catch (err) {
       onFailed()
@@ -1035,7 +1020,7 @@ function ChangeItemPlanDialog({ subscriptionID, item, plans, existingPlanIDs, pe
           <div>
             <p className="text-sm text-muted-foreground">Current plan</p>
             <p className="text-sm font-semibold text-foreground mt-0.5">
-              {currentPlan?.name || item.plan_id}
+              {currentPlan?.name || currentPlanID}
             </p>
           </div>
 

@@ -1,6 +1,6 @@
 # ADR-115: One closer for the billing period
 
-**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period); amended 2026-11-29: the plan swap and the item writers that changed items in the middle of a period are removed, see the [amendment](#amendment-2026-11-29-no-period-writer-changes-items); amended 2026-11-30: billing thresholds are removed, so no threshold fire writes a period and no closer re-reads a threshold watermark, see the [amendment](#amendment-2026-11-30-no-threshold-fire-and-no-watermark-re-read))
+**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period); amended 2026-11-29: the plan swap and the item writers that changed items in the middle of a period are removed, see the [amendment](#amendment-2026-11-29-no-period-writer-changes-items); amended 2026-11-30: billing thresholds are removed, so no threshold fire writes a period and no closer re-reads a threshold watermark, see the [amendment](#amendment-2026-11-30-no-threshold-fire-and-no-watermark-re-read); amended 2026-11-30 (later): a subscription holds one plan, so the plan writers take the row first, see the [amendment](#amendment-2026-11-30-the-plan-writers-take-the-row-first))
 **Supersedes:** the watermark compare-and-swap of ADR-114 PR-B (`AdvanceBillingCycle`) and the never-shipped monotonic guard [ADR-114, "Fencing boundary"](114-leader-leases-tick-scoped-fencing.md#fencing-boundary-the-five-claim-funnels) named; extends ADR-066's fire+re-anchor atomicity to every period writer.
 **Related:** ADR-065 (threshold scan boundary / fire-once), ADR-066 (threshold watermark protocol), ADR-114 (leader leases; `POST /v1/billing/run` stays unfenced).
 
@@ -405,3 +405,21 @@ order are gone. The compare-and-set itself is unchanged. Its sentinel
 `ErrWatermarkMoved` is renamed `ErrPeriodMoved`, with the same meaning: the
 period moved under the writer's snapshot. The threshold slot's index and its
 code `invoice_threshold_cycle_taken` are dropped.
+
+## Amendment 2026-11-30: the plan writers take the row first
+
+A subscription holds one plan, in place of items (migration 00260). The
+writers of the 2026-10-18 amendment are now the writers of the plan and its
+scheduled change: the create, scheduling and canceling a plan change, and
+the close's apply of the change due at its boundary. Each takes the
+subscription row first. A plan change takes it in `LockForPlanChangeTx`,
+with the customer-rules lock next, and checks the period and the meter
+overlap again under it. The apply's first statement locks the row and
+applies the change only if it is still due. Each writer then references one
+plan, whose foreign-key check takes it `FOR KEY SHARE`, so no writer orders
+several plans and `lockPlansTx` is gone. The code `item_changed` is gone:
+the plan changes only when a close applies a scheduled change. A plan change
+that finds the period ended under the lock is refused (`unbilled_period`).
+One whose checks read the plan before a close applied a change keeps them:
+the bill timing and currency it checked on the earlier plan were checked
+against that plan's successor when the successor was scheduled.

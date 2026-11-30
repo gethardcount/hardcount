@@ -22,9 +22,12 @@ import (
 // the one-live-sub-per-customer index deferring enforcement to "application
 // policy" that never existed until this guard.
 //
-// Only a real DB proves the conflict scan: it unnests plans.meter_ids JSONB
-// across the customer's live items (including pending_plan_id), which the
-// in-memory fake stubs out.
+// Only a real DB proves the conflict scan: it joins the meters of the
+// customer's other live subscriptions' plans (pending_plan_id included),
+// which the in-memory fake stubs out. A subscription never conflicts with
+// itself: a plan change onto a plan that bills a meter its current plan
+// bills is allowed, since the current plan stops billing when the new one
+// starts.
 func TestMeterOverlapGuard(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -57,14 +60,10 @@ func TestMeterOverlapGuard(t *testing.T) {
 	svc.SetPlanReader(pricingStore)
 	svc.SetPlanMeterReader(pricingStore)
 
-	create := func(code string, planIDs ...string) (domain.Subscription, error) {
-		items := make([]CreateItemInput, 0, len(planIDs))
-		for _, pid := range planIDs {
-			items = append(items, CreateItemInput{PlanID: pid})
-		}
+	create := func(code, planID string) (domain.Subscription, error) {
 		return svc.Create(ctx, tenantID, CreateInput{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			Items: items, BillingTime: domain.BillingTimeAnniversary,
+			PlanID: planID, BillingTime: domain.BillingTimeAnniversary,
 		})
 	}
 	wantConflict := func(err error, wantSub string) {
@@ -96,14 +95,10 @@ func TestMeterOverlapGuard(t *testing.T) {
 		wantConflict(err, "guard-sub-a")
 	}
 
-	// Intra-create block: one request with two plans sharing a meter.
-	if _, err := create("guard-sub-both", planTokB.ID, planTokC.ID); err == nil {
-		t.Fatal("two items sharing a meter in one create must be rejected")
-	} else {
-		var de *errs.DomainError
-		if !errors.As(err, &de) || de.Kind != errs.ErrValidation {
-			t.Fatalf("want validation error for intra-create overlap, got: %v", err)
-		}
+	// A subscription never conflicts with itself: subA may schedule a move
+	// onto another plan that bills the meter its own plan bills.
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subA.ID, PlanChangeInput{PlanID: planTokC.ID}); err != nil {
+		t.Fatalf("plan change onto a meter the subscription itself bills must be allowed: %v", err)
 	}
 
 	// Disjoint meters stay allowed — the guard scopes to the money
@@ -120,16 +115,7 @@ func TestMeterOverlapGuard(t *testing.T) {
 
 	// Plan change block: a scheduled change onto the tokens meter would
 	// start double-billing at the next cycle boundary.
-	var seatsItemID string
-	for _, it := range subC.Items {
-		if it.PlanID == planSeats.ID {
-			seatsItemID = it.ID
-		}
-	}
-	if seatsItemID == "" {
-		t.Fatal("subC seats item not found")
-	}
-	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, seatsItemID, PlanChangeInput{NewPlanID: planTokB.ID}); err == nil {
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, PlanChangeInput{PlanID: planTokB.ID}); err == nil {
 		t.Fatal("plan change onto an already-billed meter must be rejected")
 	} else {
 		wantConflict(err, "guard-sub-a")
@@ -146,12 +132,12 @@ func TestMeterOverlapGuard(t *testing.T) {
 	}
 	_ = subD
 
-	// Pending plans count as billed: schedule subC's seats item onto a
-	// fresh meter, then try to create a sub on that meter — the scheduled
-	// change already claims it for the next boundary.
+	// Pending plans count as billed: schedule subC onto a fresh meter, then
+	// try to create a sub on that meter — the scheduled change already
+	// claims it for the next boundary.
 	planSeatsV2 := newPlan("guard-seats-v2", []string{"mtr_guard_seats_v2"})
 	planSeatsV2Dup := newPlan("guard-seats-v2-dup", []string{"mtr_guard_seats_v2"})
-	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, seatsItemID, PlanChangeInput{NewPlanID: planSeatsV2.ID}); err != nil {
+	if _, err := svc.SchedulePlanChange(ctx, tenantID, subC.ID, PlanChangeInput{PlanID: planSeatsV2.ID}); err != nil {
 		t.Fatalf("plan change onto a free meter must be allowed: %v", err)
 	}
 	if _, err := create("guard-sub-e", planSeatsV2Dup.ID); err == nil {

@@ -19,9 +19,9 @@ import (
 // public cost dashboard's projected total and the margin report read the
 // same rated rows, so each counts that usage in the plan's currency. The
 // meter's currency comes from the plan the rater read for the row, not from
-// the current items' plans.
+// the subscriptions' current plans.
 //
-// Mutation: take the meter's currency from the current items' plans only,
+// Mutation: take the meter's currency from the subscriptions' current plans,
 // and the meter has currency "", its 2000c leave the totals and the
 // projected total, and the margin report names no revenue currency.
 func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
@@ -42,7 +42,7 @@ func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
 	}
 
 	lf.ingestUsage(t, lf.ctx, 20, 100) // 2000c of calls on the first plan
-	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, time.Now().UTC(), planB.ID)
+	testutil.EarlierReleasePlanChange(t, lf.ctx, lf.db, lf.tenantID, lf.subID, time.Now().UTC(), planB.ID)
 
 	customers := customer.NewPostgresStore(lf.db)
 	view := usage.NewCustomerUsageService(lf.usageSvc, customers, lf.subStore, lf.pricingSvc)

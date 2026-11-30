@@ -92,7 +92,7 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 		{"subscription create", "/v1/subscriptions", "subscriptions", func(id, suffix string) map[string]any {
 			return map[string]any{
 				"code": "scope-sub-" + suffix, "display_name": "Scope Sub", "customer_id": id,
-				"items": []map[string]any{{"plan_id": planID}},
+				"plan_id": planID,
 			}
 		}},
 	}
@@ -136,14 +136,14 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 // set the caller must not be able to reference.
 type scopeRefs struct {
 	cus, ext, price, meter, meterKey, plan, plan2, plan3 string
-	sub, item, activeSub, activeItem                     string
+	sub, activeSub                                       string
 	draftInv, finalInv, creditNote                       string
 	override, hook, rate, apiKey                         string
 }
 
 func (r scopeRefs) ids() []string {
 	return []string{
-		r.cus, r.ext, r.price, r.meter, r.meterKey, r.plan, r.plan2, r.plan3, r.sub, r.item, r.activeSub, r.activeItem,
+		r.cus, r.ext, r.price, r.meter, r.meterKey, r.plan, r.plan2, r.plan3, r.sub, r.activeSub,
 		r.draftInv, r.finalInv, r.creditNote, r.override, r.hook, r.rate, r.apiKey,
 	}
 }
@@ -244,14 +244,14 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		r.plan3 = id(plan(tag+"-plan3", 3000, nil))
 		r.cus = id(create("POST", "/v1/customers", map[string]any{"external_id": r.ext, "display_name": tag}))
 		sub := create("POST", "/v1/subscriptions", map[string]any{
-			"code": tag + "-sub", "display_name": "sub", "customer_id": r.cus, "items": []map[string]any{{"plan_id": r.plan}},
+			"code": tag + "-sub", "display_name": "sub", "customer_id": r.cus, "plan_id": r.plan,
 		})
-		r.sub, r.item = id(sub), id(sub["items"].([]any)[0].(map[string]any))
+		r.sub = id(sub)
 		cus2 := id(create("POST", "/v1/customers", map[string]any{"external_id": tag + "_cus2", "display_name": tag}))
 		sub = create("POST", "/v1/subscriptions", map[string]any{
-			"code": tag + "-active", "display_name": "sub", "customer_id": cus2, "items": []map[string]any{{"plan_id": r.plan}},
+			"code": tag + "-active", "display_name": "sub", "customer_id": cus2, "plan_id": r.plan,
 		})
-		r.activeSub, r.activeItem = id(sub), id(sub["items"].([]any)[0].(map[string]any))
+		r.activeSub = id(sub)
 		// The policy comes first: finalizing an unpaid invoice starts a
 		// dunning run only when the tenant has one.
 		create("PUT", "/v1/dunning/policy", map[string]any{"final_subscription_action": "cancel", "final_invoice_action": "none", "enabled": true, "retry_days": []int{3, 3}})
@@ -281,7 +281,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"unknown id", scopeRefs{
 			cus: "hc_cus_missing", ext: "missing_cus", price: "hc_prc_missing", meter: "hc_mtr_missing", meterKey: "missing_meter",
 			plan: "hc_pln_missing", plan2: "hc_pln_missing2", plan3: "hc_pln_missing3",
-			sub: "hc_sub_missing", item: "hc_si_missing", activeSub: "hc_sub_missing2", activeItem: "hc_si_missing2",
+			sub: "hc_sub_missing", activeSub: "hc_sub_missing2",
 			draftInv: "hc_inv_missing", finalInv: "hc_inv_missing2", creditNote: "hc_cn_missing",
 			override: "hc_cpo_missing", hook: "hc_whe_missing", rate: "hc_pcr_missing", apiKey: "hc_key_missing",
 		}},
@@ -424,22 +424,20 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 
 		// --- plan id ---
 		{"subscription create [plan_id]", "POST", fixed("/v1/subscriptions"), func(o, f scopeRefs) any {
-			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cus, "items": []map[string]any{{"plan_id": f.plan2}}}
+			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cus, "plan_id": f.plan2}
 		}, 422, "", 201},
-		{"subscription item plan change scheduled [new_plan_id]", "PATCH", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/items/" + o.activeItem }, func(_, f scopeRefs) any {
-			return map[string]any{"new_plan_id": f.plan2}
+		{"subscription plan change scheduled [plan_id]", "POST", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/schedule-plan-change" }, func(_, f scopeRefs) any {
+			return map[string]any{"plan_id": f.plan2}
 		}, 422, "", 200},
 
-		// --- subscription and subscription item ids ---
+		// --- subscription ids ---
 		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
 			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
 		}, 404, "subscription not found", 201},
-		{"subscription item update [path item]", "PATCH", func(o, f scopeRefs) string { return "/v1/subscriptions/" + o.sub + "/items/" + f.item }, func(o, _ scopeRefs) any {
-			return map[string]any{"new_plan_id": o.plan2}
+		{"subscription plan change schedule [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-plan-change", sub), func(o, _ scopeRefs) any {
+			return map[string]any{"plan_id": o.plan2}
 		}, 404, "", 0},
-		{"subscription item pending change cancel [path item]", "DELETE", func(o, f scopeRefs) string {
-			return "/v1/subscriptions/" + o.sub + "/items/" + f.item + "/pending-change"
-		}, none, 404, "", 0},
+		{"subscription scheduled plan change clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-plan-change", sub), none, 404, "", 0},
 		{"subscription schedule cancel [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-cancel", sub), none, 404, "", 0},
 		{"subscription scheduled cancel clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-cancel", sub), none, 404, "", 0},
 		{"subscription retry billing [path subscription]", "POST", at("/v1/subscriptions/%s/retry-billing", sub), none, 404, "", 0},

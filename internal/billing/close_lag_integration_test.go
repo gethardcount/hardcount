@@ -180,11 +180,11 @@ func TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx(t *testing.T) {
 	}
 	r.f.subSvc.SetPlanReader(r.f.pricingSvc)
 
-	_, err = r.f.subSvc.SchedulePlanChange(r.at(p1.Add(2*time.Hour)), r.f.tenantID, r.f.subID, r.f.itemID,
-		subscription.PlanChangeInput{NewPlanID: next.ID})
+	_, err = r.f.subSvc.SchedulePlanChange(r.at(p1.Add(2*time.Hour)), r.f.tenantID, r.f.subID,
+		subscription.PlanChangeInput{PlanID: next.ID})
 	wantWriteRefusedUnbilled(t, err)
-	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.Items[0].PlanID != r.f.planID || sub.Items[0].PendingPlanID != "" {
+	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.PlanID != r.f.planID || sub.PendingPlanID != "" {
 		t.Fatalf("after the refusal: period start=%v plan=%s pending=%q, want [P0, P1) on the first plan with nothing scheduled",
-			sub.CurrentBillingPeriodStart, sub.Items[0].PlanID, sub.Items[0].PendingPlanID)
+			sub.CurrentBillingPeriodStart, sub.PlanID, sub.PendingPlanID)
 	}
 }

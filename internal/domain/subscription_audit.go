@@ -15,10 +15,11 @@ package domain
 // AuditActionCancel and AuditActionUpdate. AuditActionActivate has no writer:
 // only rows written by earlier releases carry it.
 const (
-	// AuditActionSubscriptionItemUpdated: a plan change was scheduled on an
-	// item (metadata "action" SubAuditItemPlanChanged). Rows earlier releases
-	// wrote also record a plan or quantity changed at once.
-	AuditActionSubscriptionItemUpdated = "subscription.item_updated"
+	// AuditActionSubscriptionPlanChange: a plan change was scheduled
+	// (metadata "action" SubAuditPlanChangeScheduled). Stored rows keep the
+	// wire string, and rows earlier releases wrote under it can also record a
+	// plan or quantity changed at once.
+	AuditActionSubscriptionPlanChange = "subscription.item_updated"
 	// AuditActionSubscriptionPendingChangeApplied: a scheduled plan change
 	// took effect at the period boundary.
 	AuditActionSubscriptionPendingChangeApplied = "subscription.pending_change_applied"
@@ -41,7 +42,7 @@ const (
 )
 
 // Values of a subscription audit row's metadata "action", which says what an
-// AuditActionUpdate, AuditActionCancel or AuditActionSubscriptionItemUpdated
+// AuditActionUpdate, AuditActionCancel or AuditActionSubscriptionPlanChange
 // row did.
 const (
 	SubAuditCancelScheduled = "cancel_scheduled"
@@ -53,7 +54,7 @@ const (
 	SubAuditThresholdsSet             = "billing_thresholds_set"
 	SubAuditThresholdsCleared         = "billing_thresholds_cleared"
 	SubAuditPendingPlanChangeCanceled = "cancel_pending_item_plan_change"
-	// SubAuditItemPlanChanged rides an AuditActionSubscriptionItemUpdated
+	// SubAuditPlanChangeScheduled rides an AuditActionSubscriptionPlanChange
 	// row.
-	SubAuditItemPlanChanged = "item_plan_changed"
+	SubAuditPlanChangeScheduled = "item_plan_changed"
 )

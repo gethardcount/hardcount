@@ -1,7 +1,7 @@
 # ADR-139: A cancel prices before its transaction, then proves the plan on it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark))
+**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark); amended 2026-11-30 (later): the cancel proves the billing intervals, see the [amendment](#amendment-2026-11-30-the-cancel-proves-the-billing-intervals))
 
 ## Summary
 
@@ -111,3 +111,12 @@ compare-and-set and the comparisons of the items and the billing-interval
 rows stay. `ErrWatermarkMoved` is renamed `ErrPeriodMoved`, and the cancel
 API still answers it with `409` `concurrent_change`. The risk of the
 teardown deadlock at the watermark re-read goes with the re-read.
+
+## Amendment 2026-11-30: the cancel proves the billing intervals
+
+A subscription holds one plan, in place of items (migration 00260). The
+cancel's transaction compares the billing-interval rows on plan and start
+(`sameIntervals`); the comparison of the live items (`sameItems`) is gone.
+The plan changes only when the close applies a scheduled change at a period
+boundary, and that apply ends the open row and opens a new one, so a changed
+plan shows in the rows. A cancel seals the subscription's one open row.

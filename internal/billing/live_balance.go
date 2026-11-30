@@ -19,8 +19,8 @@ type CreditBalanceReader interface {
 	SpendableBalance(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
-// CustomerSubscriptionLister lists a customer's subscriptions, hydrated with
-// their items. Implemented by *subscription.PostgresStore.
+// CustomerSubscriptionLister lists a customer's subscriptions. Implemented by
+// *subscription.PostgresStore.
 type CustomerSubscriptionLister interface {
 	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
 }
@@ -156,8 +156,8 @@ func (e *Engine) billableSubscriptions(ctx context.Context, tenantID, customerID
 // this subscription's current period: the priced buckets of
 // rateCurrentPeriod.
 //
-// It also returns the currency of the subscription's first item's plan, the
-// input Engine.invoiceCurrency takes to name the close invoice's currency.
+// It also returns the currency of the subscription's plan, the input
+// Engine.invoiceCurrency takes to name the close invoice's currency.
 func (e *Engine) unbilledUsageCents(ctx context.Context, sub domain.Subscription) (int64, string, error) {
 	cp, err := e.rateCurrentPeriod(ctx, sub)
 	if err != nil {
@@ -203,19 +203,18 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	}
 	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 
-	plans, err := e.itemPlans(ctx, sub)
+	plans, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
+	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return currentPeriod{}, fmt.Errorf("resolve segments: %w", err)
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return currentPeriod{}, err
 	}
 	src := e.prices()
-	stretches := planStretches(sub, segsByItem, periodStart, periodEnd)
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
@@ -243,25 +242,22 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	out := currentPeriod{buckets: buckets, plans: plans, meterIDs: meterSet(planMeters)}
-	if len(sub.Items) > 0 {
-		out.planCurrency = plans[sub.Items[0].PlanID].Currency
-	}
-	return out, nil
+	return currentPeriod{buckets: buckets, plans: plans, planCurrency: plans[sub.PlanID].Currency, meterIDs: meterSet(planMeters)}, nil
 }
 
-// itemPlans reads the plan of each of sub's items.
-func (e *Engine) itemPlans(ctx context.Context, sub domain.Subscription) (map[string]domain.Plan, error) {
-	plans := make(map[string]domain.Plan, len(sub.Items))
-	for _, it := range sub.Items {
-		if _, ok := plans[it.PlanID]; ok || it.PlanID == "" {
-			continue
-		}
-		plan, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return nil, fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		plans[it.PlanID] = plan
+// subscriptionPlan reads sub's plan into a new plan map, which a rating
+// fills with the plans only a stretch carries (hydrateSegmentPlans). A
+// subscription with no plan (canceled before any was set) gives an empty
+// map.
+func (e *Engine) subscriptionPlan(ctx context.Context, sub domain.Subscription) (map[string]domain.Plan, error) {
+	plans := map[string]domain.Plan{}
+	if sub.PlanID == "" {
+		return plans, nil
 	}
+	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
+	if err != nil {
+		return nil, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
+	}
+	plans[sub.PlanID] = plan
 	return plans, nil
 }

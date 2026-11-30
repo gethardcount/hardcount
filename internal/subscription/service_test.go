@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +19,13 @@ import (
 
 // memStore is an in-memory Store implementation used across the subscription
 // package's unit tests. It does not enforce every invariant the postgres store
-// does — it covers just the behaviour the service layer depends on (item CRUD,
-// atomic transitions, and pending-item bookkeeping).
+// does — it covers just the behaviour the service layer depends on (atomic
+// transitions and the scheduled plan change).
 type memStore struct {
-	subs  map[string]domain.Subscription
-	items map[string]domain.SubscriptionItem
-	// events records each EnqueueEventTx call: the item events the service
-	// queues on the change's tx. The store's own writers queue the
-	// lifecycle events, which the real-Postgres tests check.
+	subs map[string]domain.Subscription
+	// events records each EnqueueEventTx call: the events the service queues
+	// on the change's tx. The store's own writers queue the lifecycle
+	// events, which the real-Postgres tests check.
 	events []capturedEvent
 }
 
@@ -54,10 +52,7 @@ func (m *memStore) firstEvent(eventType string) (capturedEvent, bool) {
 }
 
 func newMemStore() *memStore {
-	return &memStore{
-		subs:  make(map[string]domain.Subscription),
-		items: make(map[string]domain.SubscriptionItem),
-	}
+	return &memStore{subs: make(map[string]domain.Subscription)}
 }
 
 func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscription) (domain.Subscription, error) {
@@ -71,18 +66,6 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	now := clock.Now(ctx)
 	s.CreatedAt = now
 	s.UpdatedAt = now
-
-	hydrated := make([]domain.SubscriptionItem, 0, len(s.Items))
-	for i, it := range s.Items {
-		it.ID = fmt.Sprintf("%s_item_%d", s.ID, i+1)
-		it.SubscriptionID = s.ID
-		it.TenantID = tenantID
-		it.CreatedAt = now
-		it.UpdatedAt = now
-		m.items[it.ID] = it
-		hydrated = append(hydrated, it)
-	}
-	s.Items = hydrated
 	m.subs[s.ID] = s
 	return s, nil
 }
@@ -95,11 +78,8 @@ func (m *memStore) CreateWithBill(ctx context.Context, tenantID string, s domain
 	if billFn != nil {
 		if err := billFn(nil, created); err != nil {
 			// Simulate the tx rollback: the real store does not persist the
-			// subscription (or its items) when billFn fails.
+			// subscription when billFn fails.
 			delete(m.subs, created.ID)
-			for _, it := range created.Items {
-				delete(m.items, it.ID)
-			}
 			return domain.Subscription{}, err
 		}
 	}
@@ -111,7 +91,6 @@ func (m *memStore) Get(ctx context.Context, tenantID, id string) (domain.Subscri
 	if !ok || s.TenantID != tenantID {
 		return domain.Subscription{}, errs.ErrNotFound
 	}
-	s.Items = m.hydrateItems(s.ID)
 	return s, nil
 }
 
@@ -145,7 +124,6 @@ func (m *memStore) List(ctx context.Context, filter ListFilter) ([]domain.Subscr
 		if filter.Status != "" && string(s.Status) != filter.Status {
 			continue
 		}
-		s.Items = m.hydrateItems(s.ID)
 		result = append(result, s)
 	}
 	return result, len(result), nil
@@ -156,7 +134,6 @@ func (m *memStore) Update(ctx context.Context, tenantID string, s domain.Subscri
 	if !ok || cur.TenantID != tenantID {
 		return domain.Subscription{}, errs.ErrNotFound
 	}
-	s.Items = cur.Items
 	s.UpdatedAt = clock.Now(ctx)
 	m.subs[s.ID] = s
 	return s, nil
@@ -206,35 +183,28 @@ func (m *memStore) cancelAtomic(tenantID, id string, expected PeriodSnapshot, at
 	s.CanceledAt = &at
 	s.UpdatedAt = at
 	m.subs[id] = s
-	s.Items = m.hydrateItems(id)
 	return s, nil
 }
 
 // The memory store keeps no billing intervals: both reads find none, so a
 // cancel's interval check always passes here.
-func (m *memStore) ListItemIntervals(context.Context, string, string) ([]domain.ItemInterval, error) {
+func (m *memStore) ListPlanIntervals(context.Context, string, string) ([]domain.PlanInterval, error) {
 	return nil, nil
 }
 
-func (m *memStore) ListItemIntervalsTx(context.Context, *sql.Tx, string) ([]domain.ItemInterval, error) {
+func (m *memStore) ListPlanIntervalsTx(context.Context, *sql.Tx, string) ([]domain.PlanInterval, error) {
 	return nil, nil
 }
 
 // retireLiveOnlyState mirrors the store's retireLiveOnlyStateTx: the last
-// write of every cancel writer clears the schedule and the items' pending
-// plan changes.
+// write of every cancel writer clears the schedule and the pending plan
+// change.
 func (m *memStore) retireLiveOnlyState(id string) domain.Subscription {
 	s := m.subs[id]
 	s.CancelAtPeriodEnd = false
+	s.PendingPlanID = ""
+	s.PendingPlanEffectiveAt = nil
 	m.subs[id] = s
-	for itemID, it := range m.items {
-		if it.SubscriptionID == id && it.PendingPlanID != "" {
-			it.PendingPlanID = ""
-			it.PendingPlanEffectiveAt = nil
-			m.items[itemID] = it
-		}
-	}
-	s.Items = m.hydrateItems(id)
 	return s
 }
 
@@ -270,7 +240,6 @@ func (m *memStore) ScheduleCancellation(ctx context.Context, tenantID, id string
 	s.CancelAtPeriodEnd = true
 	s.UpdatedAt = clock.Now(ctx)
 	m.subs[id] = s
-	s.Items = m.hydrateItems(id)
 	return s, nil
 }
 
@@ -285,14 +254,13 @@ func (m *memStore) ClearScheduledCancellation(ctx context.Context, tenantID, id 
 	s.CancelAtPeriodEnd = false
 	s.UpdatedAt = clock.Now(ctx)
 	m.subs[id] = s
-	s.Items = m.hydrateItems(id)
 	return s, nil
 }
 
-// LockForItemChangeTx: the in-memory store has no locks or transactions, so
+// LockForPlanChangeTx: the in-memory store has no locks or transactions, so
 // it returns the subscription as Get does. The lock is proven against real
-// Postgres in item_change_race_integration_test.go.
-func (m *memStore) LockForItemChangeTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error) {
+// Postgres in plan_change_race_integration_test.go.
+func (m *memStore) LockForPlanChangeTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error) {
 	return m.Get(ctx, tenantID, subscriptionID)
 }
 
@@ -300,73 +268,46 @@ func (m *memStore) LockForItemChangeTx(ctx context.Context, _ *sql.Tx, tenantID,
 // When fn fails, the rows it wrote are restored, as the real store's
 // rollback does, so a test can see that a failed change left nothing behind.
 func (m *memStore) WithTenantTx(_ context.Context, _ string, fn func(tx *sql.Tx) error) error {
-	subs, items := maps.Clone(m.subs), maps.Clone(m.items)
+	subs := maps.Clone(m.subs)
 	if err := fn(nil); err != nil {
-		m.subs, m.items = subs, items
+		m.subs = subs
 		return err
 	}
 	return nil
 }
 
-func (m *memStore) GetItem(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error) {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
-	}
-	return it, nil
-}
-
 // FindMeterConflicts: the in-memory fake reports no conflicts — the
-// double-billing guard's SQL (live-sub join + meter_ids unnest) is proven
-// against real Postgres in meter_overlap_guard_integration_test.go.
+// double-billing guard's SQL is proven against real Postgres in
+// meter_overlap_guard_integration_test.go.
 func (m *memStore) FindMeterConflicts(context.Context, string, string, string, []string) ([]MeterConflict, error) {
 	return nil, nil
 }
 
-func (m *memStore) SetItemPendingPlanTx(ctx context.Context, _ *sql.Tx, tenantID, itemID, pendingPlanID string, effectiveAt time.Time) (domain.SubscriptionItem, error) {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
+func (m *memStore) SetPendingPlanTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error) {
+	s, ok := m.subs[subscriptionID]
+	if !ok || s.TenantID != tenantID {
+		return domain.Subscription{}, errs.ErrNotFound
 	}
-	it.PendingPlanID = pendingPlanID
-	it.PendingPlanEffectiveAt = &effectiveAt
-	it.UpdatedAt = clock.Now(ctx)
-	m.items[itemID] = it
-	return it, nil
+	s.PendingPlanID = pendingPlanID
+	s.PendingPlanEffectiveAt = &effectiveAt
+	s.UpdatedAt = clock.Now(ctx)
+	m.subs[subscriptionID] = s
+	return s, nil
 }
 
-func (m *memStore) ClearItemPendingPlan(ctx context.Context, tenantID, itemID string) (domain.SubscriptionItem, error) {
-	it, ok := m.items[itemID]
-	if !ok || it.TenantID != tenantID {
-		return domain.SubscriptionItem{}, errs.ErrNotFound
+func (m *memStore) ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error) {
+	s, ok := m.subs[subscriptionID]
+	if !ok || s.TenantID != tenantID {
+		return domain.Subscription{}, errs.ErrNotFound
 	}
-	if it.PendingPlanID == "" {
-		return domain.SubscriptionItem{}, ErrNoPendingChange
+	if s.PendingPlanID == "" {
+		return domain.Subscription{}, ErrNoPendingChange
 	}
-	it.PendingPlanID = ""
-	it.PendingPlanEffectiveAt = nil
-	it.UpdatedAt = clock.Now(ctx)
-	m.items[itemID] = it
-	return it, nil
-}
-
-// hydrateItems returns a subscription's items in the real store's order
-// (created_at, then id), so a check that walks them answers the same way
-// on every run.
-func (m *memStore) hydrateItems(subID string) []domain.SubscriptionItem {
-	var out []domain.SubscriptionItem
-	for _, it := range m.items {
-		if it.SubscriptionID == subID {
-			out = append(out, it)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].CreatedAt.Before(out[j].CreatedAt)
-		}
-		return out[i].ID < out[j].ID
-	})
-	return out
+	s.PendingPlanID = ""
+	s.PendingPlanEffectiveAt = nil
+	s.UpdatedAt = clock.Now(ctx)
+	m.subs[subscriptionID] = s
+	return s, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -377,28 +318,11 @@ func TestCreate(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	ctx := context.Background()
 
-	t.Run("multiple items", func(t *testing.T) {
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "sub-multi", DisplayName: "Bundle",
-			CustomerID: "cus_1",
-			Items: []CreateItemInput{
-				{PlanID: "pln_base"},
-				{PlanID: "pln_addon"},
-			},
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(sub.Items) != 2 {
-			t.Fatalf("items count: got %d, want 2", len(sub.Items))
-		}
-	})
-
 	t.Run("starts now by default", func(t *testing.T) {
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "sub-002", DisplayName: "Active",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -412,20 +336,18 @@ func TestCreate(t *testing.T) {
 		if sub.BillingTime != domain.BillingTimeCalendar {
 			t.Errorf("got billing_time %q, want calendar", sub.BillingTime)
 		}
-		if len(sub.Items) != 1 || sub.Items[0].PlanID != "pln_1" {
-			t.Errorf("items: got %+v, want single pln_1", sub.Items)
+		if sub.PlanID != "pln_1" {
+			t.Errorf("plan_id: got %q, want pln_1", sub.PlanID)
 		}
 	})
 
 	t.Run("validation errors", func(t *testing.T) {
 		cases := []CreateInput{
-			{DisplayName: "x", CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}}},                                   // missing code
-			{Code: "x", CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}}},                                          // missing display_name
-			{Code: "x", DisplayName: "x", Items: []CreateItemInput{{PlanID: "p"}}},                                         // missing customer_id
-			{Code: "x", DisplayName: "x", CustomerID: "c"},                                                                 // missing items
-			{Code: "x", DisplayName: "x", CustomerID: "c", Items: []CreateItemInput{{}}},                                   // item missing plan_id
-			{Code: "x", DisplayName: "x", CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}, {PlanID: "p"}}},         // duplicate plan
-			{Code: "x", DisplayName: "x", CustomerID: "c", Items: []CreateItemInput{{PlanID: "p"}}, BillingTime: "weekly"}, // invalid billing_time
+			{DisplayName: "x", CustomerID: "c", PlanID: "p"},                                   // missing code
+			{Code: "x", CustomerID: "c", PlanID: "p"},                                          // missing display_name
+			{Code: "x", DisplayName: "x", PlanID: "p"},                                         // missing customer_id
+			{Code: "x", DisplayName: "x", CustomerID: "c"},                                     // missing plan_id
+			{Code: "x", DisplayName: "x", CustomerID: "c", PlanID: "p", BillingTime: "weekly"}, // invalid billing_time
 		}
 		for _, input := range cases {
 			_, err := svc.Create(ctx, "t1", input)
@@ -442,7 +364,7 @@ func TestCreate(t *testing.T) {
 		_, err := svcWithBiller.Create(ctx, "t1", CreateInput{
 			Code: "sub-bill-active", DisplayName: "Active",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err != nil {
 			t.Fatalf("unexpected: %v", err)
@@ -465,7 +387,7 @@ func TestCreate(t *testing.T) {
 		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
 			Code: "sub-cancel-mid", DisplayName: "Mid-period cancel",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -492,7 +414,7 @@ func TestCreate(t *testing.T) {
 		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
 			Code: "sub-cancel-final-err", DisplayName: "Final errpath",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -526,7 +448,7 @@ func TestCreate(t *testing.T) {
 		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
 			Code: "sub-cancel-errpath", DisplayName: "Error on cancel",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -563,7 +485,7 @@ func TestCreate(t *testing.T) {
 		_, err := svcWithBiller.Create(ctx, "t1", CreateInput{
 			Code: "sub-bill-err", DisplayName: "Error path",
 			CustomerID: "cus_1",
-			Items:      []CreateItemInput{{PlanID: "pln_1"}},
+			PlanID:     "pln_1",
 		})
 		if err == nil {
 			t.Fatal("a day-1 billing failure must fail Create (atomic), not orphan a sub with no first-period invoice")
@@ -741,7 +663,7 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	sub, err := svc.Create(ctx, "t1", CreateInput{
 		Code: "sub-snap-calendar", DisplayName: "Snap Calendar",
 		CustomerID: "cus_1",
-		Items:      []CreateItemInput{{PlanID: "pln_1"}},
+		PlanID:     "pln_1",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -761,7 +683,7 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	sub, err = svc.Create(ctx, "t1", CreateInput{
 		Code: "sub-snap-anniversary", DisplayName: "Snap Anniversary",
 		CustomerID:  "cus_1",
-		Items:       []CreateItemInput{{PlanID: "pln_1"}},
+		PlanID:      "pln_1",
 		BillingTime: domain.BillingTimeAnniversary,
 	})
 	if err != nil {
@@ -782,7 +704,7 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	subUTC, err := svcUTC.Create(ctx, "t1", CreateInput{
 		Code: "sub-snap-utc", DisplayName: "Snap UTC",
 		CustomerID: "cus_1",
-		Items:      []CreateItemInput{{PlanID: "pln_1"}},
+		PlanID:     "pln_1",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -801,7 +723,7 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 
 	sub, _ := svc.Create(ctx, "t1", CreateInput{
 		Code: "sub-act", DisplayName: "Test", CustomerID: "c",
-		Items: []CreateItemInput{{PlanID: "p"}},
+		PlanID: "p",
 	})
 
 	t.Run("cancel active", func(t *testing.T) {
@@ -822,17 +744,17 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 	})
 }
 
-// TestSchedulePlanChange locks in that a plan change records pending fields
-// at the billing period boundary and leaves the active plan_id untouched.
+// TestSchedulePlanChange locks in that a plan change records the pending
+// fields at the billing period boundary and leaves plan_id untouched.
 // Cancel-pending, a later schedule replacing the pending one and a body with
-// no new plan are exercised too.
+// no plan are exercised too.
 func TestSchedulePlanChange(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	ctx := context.Background()
 
 	sub, _ := svc.Create(ctx, "t1", CreateInput{
 		Code: "sub-sched", DisplayName: "Test", CustomerID: "c",
-		Items: []CreateItemInput{{PlanID: "plan_old"}},
+		PlanID: "plan_old",
 	})
 
 	store := svc.store.(*memStore)
@@ -843,32 +765,27 @@ func TestSchedulePlanChange(t *testing.T) {
 	s.CurrentBillingPeriodEnd = &end
 	store.subs[sub.ID] = s
 
-	itemID := sub.Items[0].ID
-
 	t.Run("records pending, leaves plan_id untouched", func(t *testing.T) {
-		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_new"})
+		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_new"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if result.Item.PlanID != "plan_old" {
-			t.Errorf("plan_id must not change on scheduled: got %q, want plan_old", result.Item.PlanID)
+		if result.PlanID != "plan_old" {
+			t.Errorf("plan_id must not change on scheduled: got %q, want plan_old", result.PlanID)
 		}
-		if result.Item.PendingPlanID != "plan_new" {
-			t.Errorf("pending_plan_id: got %q, want plan_new", result.Item.PendingPlanID)
+		if result.PendingPlanID != "plan_new" {
+			t.Errorf("pending_plan_id: got %q, want plan_new", result.PendingPlanID)
 		}
-		if result.Item.PendingPlanEffectiveAt == nil {
+		if result.PendingPlanEffectiveAt == nil {
 			t.Fatal("pending_plan_effective_at must be set")
 		}
-		if !result.Item.PendingPlanEffectiveAt.Equal(end) {
-			t.Errorf("pending_plan_effective_at: got %v, want period end %v", *result.Item.PendingPlanEffectiveAt, end)
-		}
-		if !result.EffectiveAt.Equal(end) {
-			t.Errorf("response effective_at: got %v, want %v", result.EffectiveAt, end)
+		if !result.PendingPlanEffectiveAt.Equal(end) {
+			t.Errorf("pending_plan_effective_at: got %v, want period end %v", *result.PendingPlanEffectiveAt, end)
 		}
 	})
 
 	t.Run("cancel pending clears scheduled change", func(t *testing.T) {
-		updated, canceled, err := svc.CancelPendingItemChange(ctx, "t1", sub.ID, itemID)
+		updated, canceled, err := svc.CancelPendingPlanChange(ctx, "t1", sub.ID)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -887,7 +804,7 @@ func TestSchedulePlanChange(t *testing.T) {
 	})
 
 	t.Run("cancel with no pending is no-op", func(t *testing.T) {
-		updated, canceled, err := svc.CancelPendingItemChange(ctx, "t1", sub.ID, itemID)
+		updated, canceled, err := svc.CancelPendingPlanChange(ctx, "t1", sub.ID)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -900,22 +817,22 @@ func TestSchedulePlanChange(t *testing.T) {
 	})
 
 	t.Run("a later schedule replaces the pending one", func(t *testing.T) {
-		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_first"}); err != nil {
+		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_first"}); err != nil {
 			t.Fatalf("schedule: %v", err)
 		}
-		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{NewPlanID: "plan_second"})
+		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_second"})
 		if err != nil {
 			t.Fatalf("schedule again: %v", err)
 		}
-		if result.Item.PlanID != "plan_old" || result.Item.PendingPlanID != "plan_second" {
-			t.Errorf("item = plan %q pending %q, want plan_old with plan_second pending", result.Item.PlanID, result.Item.PendingPlanID)
+		if result.PlanID != "plan_old" || result.PendingPlanID != "plan_second" {
+			t.Errorf("subscription = plan %q pending %q, want plan_old with plan_second pending", result.PlanID, result.PendingPlanID)
 		}
 	})
 
-	t.Run("no new plan is refused naming new_plan_id", func(t *testing.T) {
-		_, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, itemID, PlanChangeInput{})
-		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "new_plan_id" {
-			t.Errorf("err = %v, want a validation error on new_plan_id", err)
+	t.Run("no plan is refused naming plan_id", func(t *testing.T) {
+		_, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{})
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "plan_id" {
+			t.Errorf("err = %v, want a validation error on plan_id", err)
 		}
 	})
 }
@@ -932,7 +849,7 @@ func TestScheduleCancel(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		sub, _ := svc.Create(context.Background(), "t1", CreateInput{
 			Code: "sub-sched", DisplayName: "Test", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p"}},
+			PlanID: "p",
 		})
 		stored, _ := svc.Get(context.Background(), "t1", sub.ID)
 		stored.CurrentBillingPeriodStart = &periodStart
@@ -1008,7 +925,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(onBoundary))
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p"}},
+			PlanID:      "p",
 			BillingTime: domain.BillingTimeCalendar,
 		})
 		if err != nil {
@@ -1028,7 +945,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p"}},
+			PlanID:      "p",
 			BillingTime: domain.BillingTimeCalendar,
 		})
 		if err != nil {
@@ -1051,7 +968,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p"}},
+			PlanID:      "p",
 			BillingTime: domain.BillingTimeAnniversary,
 		})
 		if err != nil {
@@ -1076,7 +993,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		}})
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p"}},
+			PlanID:      "p",
 			BillingTime: domain.BillingTimeAnniversary,
 		})
 		if err != nil {
@@ -1092,93 +1009,27 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("Create rejects mixed monthly + yearly items (Stripe parity)", func(t *testing.T) {
-		// Stripe / Lago / Chargebee all reject mixed intervals on the
-		// same sub because the period anchor is per-sub and a monthly +
-		// yearly mix has no coherent cycle. Hardcount should too.
+	t.Run("SchedulePlanChange allows a plan change to another billing interval", func(t *testing.T) {
+		// The close that applies the change starts the next period on the
+		// new plan's interval, so monthly → yearly is a plain change.
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_monthly": {ID: "p_monthly", BillingInterval: domain.BillingMonthly},
-			"p_yearly":  {ID: "p_yearly", BillingInterval: domain.BillingYearly},
-		}})
-		_, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{
-				{PlanID: "p_monthly"},
-				{PlanID: "p_yearly"},
-			},
-		})
-		if err == nil {
-			t.Fatal("expected error for mixed monthly + yearly items")
-		}
-	})
-
-	t.Run("Create allows multiple items with same interval", func(t *testing.T) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p1": {ID: "p1", BillingInterval: domain.BillingMonthly},
-			"p2": {ID: "p2", BillingInterval: domain.BillingMonthly},
-		}})
-		_, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p1"}, {PlanID: "p2"}},
-		})
-		if err != nil {
-			t.Errorf("expected success for matching-interval items: %v", err)
-		}
-	})
-
-	t.Run("SchedulePlanChange rejects a plan change that would mix intervals on a multi-item sub", func(t *testing.T) {
-		// On a multi-item sub, moving ONE item's plan to a different
-		// interval would create a mix. Reject. A single-item plan change
-		// (e.g. its only item moves monthly → yearly) is NOT covered by
-		// this guard — that's a clean interval change, not a mix, and
-		// other platforms permit it.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_monthly_a": {ID: "p_monthly_a", BillingInterval: domain.BillingMonthly},
-			"p_monthly_b": {ID: "p_monthly_b", BillingInterval: domain.BillingMonthly},
-			"p_yearly":    {ID: "p_yearly", BillingInterval: domain.BillingYearly},
+			"p_monthly": {ID: "p_monthly", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
+			"p_yearly":  {ID: "p_yearly", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInArrears},
 		}})
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p_monthly_a"}, {PlanID: "p_monthly_b"}},
+			PlanID: "p_monthly",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		// A plan change to yearly while the OTHER item stays monthly is
-		// rejected at request time (Stripe parity — you can't queue a
-		// state that would be invalid when it lands).
-		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_yearly"})
-		if err == nil {
-			t.Error("expected error on scheduled plan-change that would mix intervals")
+		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_yearly"}); err != nil {
+			t.Errorf("monthly → yearly change should succeed, got: %v", err)
 		}
 	})
 
-	t.Run("Create rejects mixed in_arrears + in_advance items", func(t *testing.T) {
-		// Bill-timing mix on the same sub would emit inconsistent
-		// invoice lines (arrears-close + advance-open under different
-		// rules). Hardcount's hybrid invoice shape assumes a uniform
-		// bill_timing across items, so reject at request time.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_arrears": {ID: "p_arrears", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-			"p_advance": {ID: "p_advance", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance},
-		}})
-		_, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{
-				{PlanID: "p_arrears"},
-				{PlanID: "p_advance"},
-			},
-		})
-		if err == nil {
-			t.Fatal("expected error for mixed in_arrears + in_advance items")
-		}
-	})
-
-	t.Run("SchedulePlanChange rejects a plan change that changes bill_timing on a single-item sub", func(t *testing.T) {
+	t.Run("SchedulePlanChange rejects a plan change that changes bill_timing", func(t *testing.T) {
 		// User's exact scenario: active sub on Plan A
 		// (in_arrears $29/mo). Schedule a swap to Plan B
 		// (in_advance $49/mo). The cross-bill-timing boundary swap
@@ -1191,12 +1042,12 @@ func TestPeriodAnchoring(t *testing.T) {
 		}})
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p_arrears"}},
+			PlanID: "p_arrears",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_advance"})
+		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_advance"})
 		if err == nil {
 			t.Error("expected error on scheduled plan-swap that changes bill_timing")
 		}
@@ -1212,12 +1063,12 @@ func TestPeriodAnchoring(t *testing.T) {
 		}})
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items: []CreateItemInput{{PlanID: "p_arrears_a"}},
+			PlanID: "p_arrears_a",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "p_arrears_b"})
+		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_arrears_b"})
 		if err != nil {
 			t.Errorf("same-timing swap should succeed, got: %v", err)
 		}
@@ -1233,7 +1084,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		}})
 		sub, _ := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			Items:       []CreateItemInput{{PlanID: "p"}},
+			PlanID:      "p",
 			BillingTime: domain.BillingTimeCalendar, // intentionally calendar
 		})
 		wantPeriodStart := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
@@ -1258,7 +1109,7 @@ func TestCreate_WithNoInstantStampsWallClock(t *testing.T) {
 		Code:        "sub-fallback",
 		DisplayName: "Fallback",
 		CustomerID:  "cus_fallback",
-		Items:       []CreateItemInput{{PlanID: "pln_1"}},
+		PlanID:      "pln_1",
 	})
 	after := time.Now().UTC()
 	if err != nil {
@@ -1295,9 +1146,7 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 			DisplayName: "Pinned",
 			CustomerID:  "cus_pinned",
 			Status:      status,
-			Items: []domain.SubscriptionItem{
-				{PlanID: "pln_1"},
-			},
+			PlanID:      "pln_1",
 		}, nil)
 		if err != nil {
 			t.Fatalf("seed sub: %v", err)
@@ -1324,28 +1173,28 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 
 	t.Run("SchedulePlanChange", func(t *testing.T) {
 		svc, sub := newPinned(t, domain.SubscriptionActive)
-		res, err := svc.SchedulePlanChange(decided, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "pln_2"})
+		res, err := svc.SchedulePlanChange(decided, "t1", sub.ID, PlanChangeInput{PlanID: "pln_2"})
 		if err != nil {
 			t.Fatalf("SchedulePlanChange: %v", err)
 		}
-		if !res.Item.UpdatedAt.Equal(frozen) {
-			t.Errorf("updated_at: got %v, want %v (frozen)", res.Item.UpdatedAt, frozen)
+		if !res.UpdatedAt.Equal(frozen) {
+			t.Errorf("updated_at: got %v, want %v (frozen)", res.UpdatedAt, frozen)
 		}
 	})
 
-	t.Run("CancelPendingItemChange", func(t *testing.T) {
+	t.Run("CancelPendingPlanChange", func(t *testing.T) {
 		svc, sub := newPinned(t, domain.SubscriptionActive)
 		// Schedule a plan change so there's something to cancel.
-		_, err := svc.store.SetItemPendingPlanTx(context.Background(), nil, "t1", sub.Items[0].ID, "pln_2", frozen.Add(72*time.Hour))
+		_, err := svc.store.SetPendingPlanTx(context.Background(), nil, "t1", sub.ID, "pln_2", frozen.Add(72*time.Hour))
 		if err != nil {
 			t.Fatalf("seed pending plan: %v", err)
 		}
-		item, _, err := svc.CancelPendingItemChange(decided, "t1", sub.ID, sub.Items[0].ID)
+		out, _, err := svc.CancelPendingPlanChange(decided, "t1", sub.ID)
 		if err != nil {
-			t.Fatalf("CancelPendingItemChange: %v", err)
+			t.Fatalf("CancelPendingPlanChange: %v", err)
 		}
-		if !item.UpdatedAt.Equal(frozen) {
-			t.Errorf("updated_at: got %v, want %v (frozen)", item.UpdatedAt, frozen)
+		if !out.UpdatedAt.Equal(frozen) {
+			t.Errorf("updated_at: got %v, want %v (frozen)", out.UpdatedAt, frozen)
 		}
 	})
 }

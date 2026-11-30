@@ -54,16 +54,16 @@ type ratePin struct {
 
 // periodPins is the pin of each plan of one billing period of a
 // subscription: the later of the period start and the first instant in the
-// period at which the subscription had an item on the plan. A subscription
-// on the plan from before the period reads it at the period start, so a
-// change made after that applies from its next period. One that joins the
-// plan in the period reads it where it joined: a new subscription at its
-// start, and a plan an earlier release swapped onto or added in the middle
-// of the period, at that instant. One that leaves the plan and joins it
-// again in the period keeps the first pin, so a period is never repriced.
+// period at which the subscription was on the plan. So a plan the
+// subscription was on before the period reads at the period start, and a
+// price change made after that applies from the next period. A plan joined
+// in the period reads where it was joined: at a new subscription's start,
+// or at the start of the stretch an earlier release changed it to. A plan
+// left and joined again in the period keeps its first pin, so a period is
+// never repriced.
 type periodPins struct {
-	// start is the period start: the pin of a plan no item joined in the
-	// period.
+	// start is the period start: the pin of a plan the subscription was not
+	// on in the period.
 	start  ratePin
 	byPlan map[string]ratePin
 }
@@ -76,89 +76,72 @@ func (p periodPins) of(planID string) ratePin {
 	return p.start
 }
 
-// planStretch is one stretch of a period during which one item of the
-// subscription was on one plan, and the instant from which the item was on
-// it (domain.Subscription.PlanJoinedAt): the stretch's start, or the item's
-// add when a first-day add opened the stretch at the period start.
+// planStretch is one stretch [start, end) of a billing period during which
+// the subscription was on planID: one billing_intervals row clipped to the
+// period, touching rows on one plan merged.
 type planStretch struct {
-	itemID, planID string
-	start, end     time.Time
-	joined         time.Time
+	planID     string
+	start, end time.Time
 }
 
-// itemJoined is the instant item it joined its current plan: its last swap
-// onto it, its add, or the subscription's start.
-func itemJoined(sub domain.Subscription, it domain.SubscriptionItem) time.Time {
-	var swapped time.Time
-	if it.PlanChangedAt != nil {
-		swapped = *it.PlanChangedAt
-	}
-	return sub.PlanJoinedAt(it.CreatedAt, swapped)
-}
-
-// planStretches is every stretch of [start, end] during which an item of sub
-// was on a plan: each segment of segsByItem (billing_intervals, items that
-// left during the window included). A current item with no segment had no
-// billable time in the window (added after it, as in a close run late) and
-// has no stretch.
-func planStretches(sub domain.Subscription, segsByItem map[string][]baseSegment, start, end time.Time) []planStretch {
+// planStretches returns the stretches of [start, end] from the
+// subscription's billing intervals (rows, in start order): each row clipped
+// to the window, empty ones dropped, and touching ones on one plan merged,
+// so a split that changes nothing never bills as two lines. The day-grade
+// decisions were made when the rows were written (ADR-101). Rows of one
+// subscription never overlap (billing_intervals_no_overlap), so the
+// stretches come in time order.
+func planStretches(rows []domain.PlanInterval, start, end time.Time) []planStretch {
 	var out []planStretch
-	add := func(itemID string, seg baseSegment) {
-		if seg.planID == "" {
-			return
+	for _, iv := range rows {
+		s := iv.StartsAt
+		if s.Before(start) {
+			s = start
 		}
-		joined := sub.PlanJoinedAt(seg.itemCreatedAt, seg.start)
-		out = append(out, planStretch{itemID: itemID, planID: seg.planID, start: seg.start, end: seg.end, joined: joined})
-	}
-	present := make(map[string]bool, len(sub.Items))
-	for _, it := range sub.Items {
-		present[it.ID] = true
-		for _, seg := range segsByItem[it.ID] {
-			add(it.ID, seg)
+		e := end
+		if iv.EndsAt != nil && iv.EndsAt.Before(end) {
+			e = *iv.EndsAt
 		}
-	}
-	for _, itemID := range slices.Sorted(maps.Keys(segsByItem)) {
-		if present[itemID] {
+		if !e.After(s) {
 			continue
 		}
-		for _, seg := range segsByItem[itemID] {
-			add(itemID, seg)
+		if n := len(out); n > 0 && out[n-1].planID == iv.PlanID && out[n-1].end.Equal(s) {
+			out[n-1].end = e
+			continue
 		}
+		out = append(out, planStretch{planID: iv.PlanID, start: s, end: e})
 	}
 	return out
 }
 
 // pinsOf is the periodPins of sub's period that starts at periodStart, from
-// the period's stretches (planStretches) and sub's current items. A current
-// item counts without a stretch too (a read that ends before its swap), so
-// each current plan has a pin. Every reader of a period takes its pins from
-// here: the close, the cancel, the previews, the live balance, customer
-// usage, and usage ingest (PeriodPlans).
+// the period's stretches (planStretches). A plan joins at the start of its
+// first stretch, or at the subscription's start when that is later (a new
+// subscription's first period starts at midnight of its first day). Every
+// reader of a period takes its pins from here: the close, the cancel, the
+// previews, the live balance, customer usage, and usage ingest
+// (PeriodPlans).
 func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.Time) periodPins {
-	first := map[string]time.Time{}
-	join := func(planID string, at time.Time) {
-		if cur, ok := first[planID]; planID != "" && (!ok || at.Before(cur)) {
-			first[planID] = at
+	out := periodPins{start: ratePin{at: periodStart.UTC()}, byPlan: map[string]ratePin{}}
+	for _, st := range stretches {
+		at := st.start
+		// A subscription canceled before it ever started (a draft in earlier
+		// releases, or canceled by migration 00235) has no start.
+		if sub.StartedAt != nil && sub.StartedAt.After(at) {
+			at = *sub.StartedAt
 		}
-	}
-	for _, s := range stretches {
-		join(s.planID, s.joined)
-	}
-	for _, it := range sub.Items {
-		join(it.PlanID, itemJoined(sub, it))
-	}
-	out := periodPins{start: ratePin{at: periodStart.UTC()}, byPlan: make(map[string]ratePin, len(first))}
-	for planID, at := range first {
 		if at.Before(periodStart) {
 			at = periodStart
 		}
-		out.byPlan[planID] = ratePin{at: at.UTC()}
+		if cur, ok := out.byPlan[st.planID]; !ok || at.Before(cur.at) {
+			out.byPlan[st.planID] = ratePin{at: at.UTC()}
+		}
 	}
 	return out
 }
 
-// PlanStretch is one stretch [From, To) of a billing period during which an
-// item of a subscription was on PlanID.
+// PlanStretch is one stretch [From, To) of a billing period during which a
+// subscription was on PlanID.
 type PlanStretch struct {
 	PlanID   string
 	From, To time.Time
@@ -171,7 +154,7 @@ type UsageWindow struct {
 	From, To time.Time
 }
 
-// PeriodPlan is, for usage ingest, how the close bills one billing period's
+// PeriodPlan tells usage ingest how the close bills one billing period's
 // usage: its plan stretches (planStretches), each plan's pin (pinsOf), and,
 // once the plans' meters are read at those pins, the usage windows
 // (UsageWindows).
@@ -186,22 +169,16 @@ type PeriodPlan struct {
 }
 
 // PeriodPlans reads sub's billing period [start, end) as the close bills it:
-// every stretch during which an item was on a plan, an item removed in the
-// period and a plan swapped away from included, and the pin of each plan of
-// the period, and where the close began to bill the subscription. The
-// stretches come from rows, the subscription's billing intervals.
-func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.ItemInterval) PeriodPlan {
+// every stretch during which the subscription was on a plan, from its
+// billing intervals (rows, in start order), the pin of each plan of the
+// period, and where the close began to bill the subscription.
+func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.PlanInterval) PeriodPlan {
 	var billedFrom *time.Time
-	rowsByItem := map[string][]domain.ItemInterval{}
-	for _, iv := range rows {
-		rowsByItem[iv.SubscriptionItemID] = append(rowsByItem[iv.SubscriptionItemID], iv)
-		if billedFrom == nil || iv.StartsAt.Before(*billedFrom) {
-			at := iv.StartsAt
-			billedFrom = &at
-		}
+	if len(rows) > 0 {
+		at := rows[0].StartsAt
+		billedFrom = &at
 	}
-	segs := intervalSegmentsByItem(rowsByItem, start, end)
-	stretches := planStretches(sub, segs, start, end)
+	stretches := planStretches(rows, start, end)
 	pins := pinsOf(sub, stretches, start)
 	byPlan := make(map[string]time.Time, len(pins.byPlan))
 	for planID, pin := range pins.byPlan {
@@ -219,13 +196,12 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 	return out
 }
 
-// UsageWindows is, by meter, the windows over which the close bills the
-// meter's usage, and the plan that bills each (meterUsageIntervals): a
+// UsageWindows returns, by meter, the windows over which the close bills
+// the meter's usage, and the plan that bills each (meterUsageIntervals): a
 // stretch's window starts no earlier than another subscription's coverage
-// end of the meter (usageFloors), and
-// each instant of a meter is in one window (oneWindowPerInstant). planMeters
-// is the meters each plan prices at its pin; coverageEnds is what the close
-// reads for the period (ListCustomerMeterCoverageEnds over [start, end]).
+// end of the meter (usageFloors). planMeters is the meters each plan prices
+// at its pin; coverageEnds is what the close reads for the period
+// (ListCustomerMeterCoverageEnds over [start, end]).
 func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []domain.MeterCoverageEnd) map[string][]UsageWindow {
 	windows := meterUsageIntervals(p.stretches, planMeters, floorsOf(coverageEnds))
 	out := map[string][]UsageWindow{}

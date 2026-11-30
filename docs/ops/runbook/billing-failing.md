@@ -96,10 +96,6 @@ subscription when its wait ends. It and retry-billing make the same
 attempt, so each period is billed once, whichever runs first.
 
 1. **Fix the cause.**
-   - "This subscription has no items": Hardcount does not leave a
-     subscription without an item, and the upgrade that removed item changes
-     canceled the ones an earlier release had left. So the row was changed
-     in the database: put the item back ([restoring data](../restore.md)).
    - `invoice_number_taken` in the `bill subscription failed` log line: the
      invoice-number counter was set back, so the number the close takes is
      already used. Set `tenant_settings.invoice_next_seq_live` (or

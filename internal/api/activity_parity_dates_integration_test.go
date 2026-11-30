@@ -90,21 +90,20 @@ func at(t *testing.T, m map[string]any, key string) time.Time {
 	return v.UTC()
 }
 
-// subWithItem creates a customer and an active subscription on planID,
-// returning the subscription and its one item.
-func (r *datesRig) subWithItem(key, planID string) (string, string) {
+// subOnPlan creates a customer and an active subscription on planID,
+// returning the subscription.
+func (r *datesRig) subOnPlan(key, planID string) string {
 	r.t.Helper()
 	cust := map[string]any{"external_id": "dates-" + key, "display_name": "Dates " + key, "email": "billing@dates.test"}
 	customerID := flowStr(r.call("POST", "/v1/customers", flowReq{body: cust}).want(r.t, 201, key+": create customer").body, "id")
 	sub := r.call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "dates-" + key, "display_name": "Dates " + key, "customer_id": customerID,
-		"items": []map[string]any{{"plan_id": planID}}, "billing_time": "anniversary",
+		"plan_id": planID, "billing_time": "anniversary",
 	}}).want(r.t, 201, key+": create subscription").body
-	items, _ := sub["items"].([]any)
-	if len(items) != 1 {
-		r.t.Fatalf("%s: %d items, want 1", key, len(items))
+	if got := flowStr(sub, "plan_id"); got != planID {
+		r.t.Fatalf("%s: plan_id %q, want %q", key, got, planID)
 	}
-	return flowStr(sub, "id"), flowStr(items[0].(map[string]any), "id")
+	return flowStr(sub, "id")
 }
 
 // finalizeRowMeta returns the metadata of the invoice's one finalize audit row.
@@ -142,8 +141,8 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 
 	// The day-1 invoice and the cycle close, and the final invoice of an
 	// immediate cancel ten days into an arrears period.
-	cycleSub, _ := r.subWithItem("cycle", r.planID)
-	cancelSub, _ := r.subWithItem("cancel", arrears)
+	cycleSub := r.subOnPlan("cycle", r.planID)
+	cancelSub := r.subOnPlan("cancel", arrears)
 	wall.Set(frozen.AddDate(0, 0, 10))
 	r.call("POST", "/v1/subscriptions/"+cancelSub+"/cancel", flowReq{}).want(t, 200, "cancel now")
 	tickAt(t, r.srv, wall, r.tenantID, frozen.AddDate(0, 1, 2))

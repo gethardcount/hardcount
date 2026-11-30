@@ -75,7 +75,7 @@ func TestClassifyBillFailure(t *testing.T) {
 		// The run's own ctx is done: interrupted, whatever the error says.
 		{"cancelled ctx, ctx error", cancelled, fmt.Errorf("billing loop ctx done: %w", context.Canceled), billClassInterrupted},
 		{"cancelled ctx, driver-shaped error", cancelled, errors.New("conn closed"), billClassInterrupted},
-		{"cancelled ctx, deterministic refusal", cancelled, errors.New("subscription has no items to bill"), billClassInterrupted},
+		{"cancelled ctx, deterministic refusal", cancelled, errors.New("subscription has no billing period set"), billClassInterrupted},
 		{"lease lost", lost, errors.New("anything"), billClassInterrupted},
 		{"run deadline passed", expired, context.DeadlineExceeded, billClassInterrupted},
 
@@ -87,7 +87,7 @@ func TestClassifyBillFailure(t *testing.T) {
 		{"inner Go deadline on a live run", live, fmt.Errorf("settings: %w", context.DeadlineExceeded), billClassCounted},
 		{"lock timeout", live, pg("55P03"), billClassCounted},
 		{"unique violation", live, pg("23505"), billClassCounted},
-		{"deterministic refusal", live, errors.New("subscription has no items to bill"), billClassCounted},
+		{"deterministic refusal", live, errors.New("subscription has no billing period set"), billClassCounted},
 		{"panic", live, errBillPanic, billClassCounted},
 		{"no progress", live, errStillDue, billClassCounted},
 	}
@@ -137,7 +137,7 @@ func TestBillFailureText(t *testing.T) {
 	if !utf8.ValidString(hostile) || strings.ContainsRune(hostile, 0) || utf8.RuneCountInString(hostile) != maxBillingErrorRunes {
 		t.Fatalf("hostile text: valid=%v nul=%v runes=%d", utf8.ValidString(hostile), strings.ContainsRune(hostile, 0), utf8.RuneCountInString(hostile))
 	}
-	for _, s := range []string{refusalNoPeriod, refusalNoItems, refusalNetTerms, refusalTimezone, refusalTaxProvider, refusalNoProgress} {
+	for _, s := range []string{refusalNoPeriod, refusalNetTerms, refusalTimezone, refusalTaxProvider, refusalNoProgress} {
 		if utf8.RuneCountInString(s) > maxBillingErrorRunes {
 			t.Fatalf("curated sentence is longer than the column cap: %q", s)
 		}

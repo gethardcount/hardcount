@@ -24,7 +24,7 @@ test('schedule cancel toast names the end of the current period', () => {
 test('change plan words name the end of the current period', () => {
   assert.equal(
     changePlanHelper('Nov 30, 2026'),
-    'The new plan starts at the end of the current period, Nov 30, 2026. Until then the item stays on its current plan, and nothing is charged or credited now.',
+    'The new plan starts at the end of the current period, Nov 30, 2026. Until then the subscription stays on its current plan, and nothing is charged or credited now.',
   )
   assert.match(changePlanHelper(undefined), /^The new plan starts at the end of the current period\. /)
   for (const t of [changePlanHelper('Nov 30, 2026'), changePlanHelper(undefined)]) {

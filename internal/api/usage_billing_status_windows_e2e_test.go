@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // billing_status follows the windows the close bills a meter's usage over,
@@ -45,65 +44,6 @@ func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan: an earlier release
-// removed an item on plan X (tokens priced for model a only) at 10:00 on
-// May 1, the first day of May, and added an item on plan Y (every tokens
-// event) at 12:00. It opened the added item's billing interval at the period
-// start (the day rule of ADR-012), but the close gives the time before 10:00
-// to X's item, which was on the meter then. So a model b event at 09:00 is
-// billed by X, whose prices do not take it: no_price. A model b event at
-// 11:00 is Y's and billed.
-//
-// Mutation check: classify by the best of every stretch holding the instant,
-// not the one window that holds it → the 09:00 model b event carries no
-// status.
-func TestBillingStatus_FirstDayReachBackKeepsTheEarlierPlan(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
-	planX := r.planPricing("plan_x", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
-	planY := r.planPricing("plan_y_all", map[string]any{"meter_id": tokens})
-	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
-		"code": "reach-back", "display_name": "Reach back", "customer_id": r.custID,
-		"items": []map[string]any{{"plan_id": planX}, {"plan_id": r.planC}},
-	}, http.StatusCreated)
-	r.subID = sub["id"].(string)
-	var itemX string
-	for _, it := range r.sub().Items {
-		if it.PlanID == planX {
-			itemX = it.ID
-		}
-	}
-	r.run(lagB.Add(2 * time.Hour))
-
-	testutil.EarlierReleaseItemRemoval(t, uwCtx(lagB), r.db, r.tenantID, itemX, lagB.Add(10*time.Hour))
-	itemY := testutil.EarlierReleaseItemAddition(t, uwCtx(lagB), r.db, r.tenantID, r.subID, planY, lagB)
-	r.exec(`UPDATE subscription_items SET created_at = $1, updated_at = $1 WHERE id = $2`, lagB.Add(12*time.Hour), itemY)
-
-	arrive := lagB.Add(13 * time.Hour)
-	cases := []struct {
-		key   string
-		at    time.Time
-		qty   int64
-		model string
-		want  string
-	}{
-		{"x-a-0900", lagB.Add(9 * time.Hour), 5, "a", ""},
-		{"x-b-0900", lagB.Add(9 * time.Hour), 17, "b", "no_price"},
-		{"y-b-1100", lagB.Add(11 * time.Hour), 3, "b", ""},
-	}
-	for _, c := range cases {
-		out := r.postLabelled("tokens", c.key, c.at, arrive, c.qty, map[string]any{"model": c.model})
-		wantStatus(t, c.key, out, c.want)
-	}
-
-	r.run(lagP2.Add(2 * time.Hour))
-	invs := r.invoices()
-	if got := r.cycleInvoice(invs, lagB).sum("usage"); got != 8 {
-		r.logInvoices(invs)
-		t.Errorf("May usage = %dc, want 8c: model a at 09:00 (X) and model b at 11:00 (Y)", got)
-	}
-}
-
 // TestBillingStatus_HeldReleaseCountsTheUnbilledMetric: rows the held-usage
 // release writes with a billing_status are counted in
 // hardcount_usage_unbilled_total, as every other written row is (origin
@@ -135,7 +75,7 @@ func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 // the same kind of event is not_on_plan again. No invoice bills a seats
 // event.
 func TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	subA := r.subID
 	r.newMeter("seats", "sum")
 	subB := r.newSub("sub-b", r.planC, lagP0.AddDate(0, 0, 9))
@@ -182,16 +122,16 @@ func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
 // invoiced, whatever plan the subscription is on now. It is not not_on_plan,
 // which would say that adding a price to the plan bills it.
 //
-// Mutation check: answer an invoiced period by the current plans' meters →
+// Mutation check: answer an invoiced period by the current plan's meters →
 // the April event is not_on_plan.
 func TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", false, WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 3), 5)
-	r.must(http.MethodPatch, "/v1/subscriptions/"+r.subID+"/items/"+r.itemA, lagP0.AddDate(0, 0, 9),
-		map[string]any{"new_plan_id": r.planC}, http.StatusOK)
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 9),
+		map[string]any{"plan_id": r.planC}, http.StatusOK)
 	r.run(lagB.Add(2 * time.Hour))
-	if s := r.sub(); s.Items[0].PlanID != r.planC {
-		t.Fatalf("plan after April's close = %s, want plan C", s.Items[0].PlanID)
+	if s := r.sub(); s.PlanID != r.planC {
+		t.Fatalf("plan after April's close = %s, want plan C", s.PlanID)
 	}
 
 	n0 := unbilledCount(t, "after_close", "api")

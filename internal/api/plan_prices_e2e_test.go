@@ -154,7 +154,7 @@ func (r *ppRig) subscribe(at time.Time, customerID, planID string) (string, time
 	r.seq++
 	out := r.must(at, http.MethodPost, "/v1/subscriptions", map[string]any{
 		"code": fmt.Sprintf("pp-sub-%d", r.seq), "display_name": "PP", "customer_id": customerID, "billing_time": "anniversary",
-		"items": []map[string]any{{"plan_id": planID}},
+		"plan_id": planID,
 	}, http.StatusCreated)
 	start := ppTime(r.t, flowStr(out, "current_billing_period_start"))
 	end := ppTime(r.t, flowStr(out, "current_billing_period_end"))
@@ -550,12 +550,11 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	removed, edited := ids[0], ids[1]
 
 	sub, _, _ := r.subscribe(time.Time{}, r.customer("pp-pending"), current)
-	item := flowStr(flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions/"+sub, nil, http.StatusOK), "items")[0], "id")
-	r.must(time.Time{}, http.MethodPatch, "/v1/subscriptions/"+sub+"/items/"+item,
-		map[string]any{"new_plan_id": plan}, http.StatusOK)
+	r.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+sub+"/schedule-plan-change",
+		map[string]any{"plan_id": plan}, http.StatusOK)
 	r.editTo(plan, edited, "3", "next_period")
 	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
-	r.must(time.Time{}, http.MethodDelete, "/v1/subscriptions/"+sub+"/items/"+item+"/pending-change", nil, http.StatusOK)
+	r.must(time.Time{}, http.MethodDelete, "/v1/subscriptions/"+sub+"/scheduled-plan-change", nil, http.StatusOK)
 
 	add := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "9", map[string]string{"token_type": "input"}), http.StatusCreated)
 	if flowStr(add, "effective") != "now" {
@@ -808,7 +807,7 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 // TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan: after a mid-period swap
 // between two plans that price one meter, the close prices each window by
 // its own plan, as two lines (ADR-130 §9). The swap is the rows a release
-// before migration 00254 left when it changed the item's plan at once.
+// before migration 00254 left when it changed the plan at once.
 //
 // Mutation: merge the windows per meter, and the pre-swap usage bills at the
 // new plan's rate.
@@ -821,12 +820,8 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, planA)
 	swapAt := time.Now().UTC()
 	r.ingest(swapAt, "pp-swap", "calls", 10, recent(p0), nil)
-	items := flowList(r.must(swapAt, http.MethodGet, "/v1/subscriptions/"+sub, nil, http.StatusOK), "items")
-	if len(items) != 1 {
-		t.Fatalf("items = %v", items)
-	}
-	testutil.EarlierReleaseItemChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
-		flowStr(items[0], "id"), swapAt.Add(time.Second), planB)
+	testutil.EarlierReleasePlanChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
+		sub, swapAt.Add(time.Second), planB)
 	after := swapAt.Add(time.Minute)
 	r.ingest(after.Add(time.Second), "pp-swap", "calls", 10, after, nil)
 	r.ingest(after.Add(time.Minute), "pp-swap", "calls", 5, after.Add(30*time.Second), nil)

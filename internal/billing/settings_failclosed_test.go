@@ -136,7 +136,7 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
 		Status:                    domain.SubscriptionCanceled,
-		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "pln_api"}},
+		PlanID:                    "pln_api",
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		CanceledAt:                &cancelAt,
@@ -187,7 +187,7 @@ func onCreateFixture(settings SettingsReader) (*Engine, domain.Subscription, *mo
 		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now,
 		CurrentBillingPeriodEnd:   &periodEnd,
-		Items:                     []domain.SubscriptionItem{{ID: "si_1", PlanID: "p_m_adv"}},
+		PlanID:                    "p_m_adv",
 	}
 	return engine, sub, invoices
 }

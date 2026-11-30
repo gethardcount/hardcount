@@ -95,7 +95,6 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 		t.Fatalf("create customer: %v", err)
 	}
 	subID = postgres.NewID("hc_sub")
-	itemID := postgres.NewID("hc_si")
 	now := time.Now().UTC()
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
 	if err != nil {
@@ -104,23 +103,17 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $3, $4, 'active', 'anniversary', $5, $6, $6, $7, $7)
-	`, subID, f.tenantID, "code-"+ext, cust.ID, f.cycleStart, f.cycleEnd, now); err != nil {
+		) VALUES ($1, $2, $3, $3, $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8)
+	`, subID, f.tenantID, "code-"+ext, cust.ID, planID, f.cycleStart, f.cycleEnd, now); err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5)
-	`, itemID, f.tenantID, subID, planID, f.cycleStart); err != nil {
-		t.Fatalf("insert item: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source)
-		VALUES ($1, $2, $3, $4, $5, 'create')
-	`, f.tenantID, subID, itemID, planID, f.cycleStart); err != nil {
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
+		VALUES ($1, $2, $3, $4, 'create')
+	`, f.tenantID, subID, planID, f.cycleStart); err != nil {
 		t.Fatalf("insert interval: %v", err)
 	}
 	if err := tx.Commit(); err != nil {

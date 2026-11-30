@@ -22,7 +22,7 @@ import (
 // queries find its event and its row, so a zero for the draft is the missing
 // effect, not a wrong query.
 func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
-	r := newLagRig(t, "in_advance", false)
+	r := newLagRig(t, "in_advance")
 	first := r.checkFirstInvoice()
 	r.must(http.MethodPost, "/v1/invoices/"+first+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
 	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}

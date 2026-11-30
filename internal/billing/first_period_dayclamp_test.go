@@ -3,8 +3,8 @@ package billing
 // Day-grade first period tests (ADR-012).
 //
 // ADR-012 snaps a sub's first period start BACKWARD to the signup day's
-// midnight in tenant TZ, and the create opens each item's billing interval
-// at that period start, not at the raw creation instant. The first period
+// midnight in tenant TZ, and the create opens the subscription's billing
+// interval at that period start, not at the raw creation instant. The first period
 // then bills a full base, not "prorated 30/31 days" on a full month (found
 // live on FLOW I1, invoice NIM-000247, 2026-07-26).
 
@@ -47,9 +47,7 @@ func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				Items: []domain.SubscriptionItem{{
-					ID: "it_1", PlanID: "pln_i1",
-				}},
+				PlanID:      "pln_i1",
 				Status:      domain.SubscriptionActive,
 				BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 26,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
@@ -57,10 +55,10 @@ func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 			},
 		},
 		cycleUpdated: make(map[string]bool),
-		// The interval the create opens for an item made at 21:05 IST: from
-		// the period start, the signup day's midnight.
-		intervals: []domain.ItemInterval{
-			{SubscriptionItemID: "it_1", PlanID: "pln_i1", StartsAt: periodStart},
+		// The interval the create opens for a subscription made at 21:05
+		// IST: from the period start, the signup day's midnight.
+		intervals: []domain.PlanInterval{
+			{PlanID: "pln_i1", StartsAt: periodStart},
 		},
 	}
 
@@ -142,10 +140,8 @@ func TestBillFinalOnImmediateCancel_FirstPeriod_SameDayCancel(t *testing.T) {
 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "same-day",
-		Status: domain.SubscriptionCanceled,
-		Items: []domain.SubscriptionItem{{
-			ID: "it_1", PlanID: "pln_i1",
-		}},
+		Status:      domain.SubscriptionCanceled,
+		PlanID:      "pln_i1",
 		BillingTime: domain.BillingTimeAnniversary, BillingAnchorDay: 26,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
@@ -153,9 +149,9 @@ func TestBillFinalOnImmediateCancel_FirstPeriod_SameDayCancel(t *testing.T) {
 	}
 
 	// Post-ADR-101-Phase-4 the day-grade decision is the WRITER's: the
-	// creation-day add opened the interval at periodStart, so the cancel
-	// window [periodStart, cancelAt] bills the one consumed signup day.
-	// mockSubs synthesizes exactly that open interval from the item.
+	// create opened the interval at periodStart, so the cancel window
+	// [periodStart, cancelAt] bills the one consumed signup day. mockSubs
+	// synthesizes an open interval on the plan, which clips the same.
 	subs := &mockSubs{
 		subs:         map[string]domain.Subscription{"sub_1": sub},
 		cycleUpdated: make(map[string]bool),

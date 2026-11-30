@@ -98,7 +98,7 @@ func TestExhaust_FinalActionsDatedWhenTheyRun(t *testing.T) {
 			subStore := subscription.NewPostgresStore(db)
 			sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 				Code: "sub-exhaust-dates", DisplayName: "Exhaust Dates", CustomerID: cust.ID,
-				Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+				PlanID: plan.ID,
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 			})

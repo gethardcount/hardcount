@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"math"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -328,16 +327,14 @@ type SubscriptionReader interface {
 	// next_billing_at), then re-stamps the period. subscription.ErrPeriodMoved
 	// when the snapshot is stale — the caller wrote nothing.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
-	// ApplyDuePendingItemPlansAtomic swaps plan_id ← pending_plan_id for every
-	// item on the subscription whose pending_plan_effective_at <= now, in one
-	// statement. Called at the cycle boundary so the just-closed period is
-	// billed on the pre-change plan and the next period uses the new plan.
-	// It returns every live item as the swap left it, read on the swap's
-	// transaction, and the changes it applied: none when no change was due.
-	// In the same transaction it queues one
-	// subscription.pending_change.applied per swapped item, stamped
-	// appliedAt.
-	ApplyDuePendingItemPlansAtomic(ctx context.Context, tenantID, subscriptionID string, now, appliedAt time.Time) (subscription.AppliedPlanChanges, error)
+	// ApplyDuePlanChange makes the subscription's scheduled plan change its
+	// plan when pending_plan_effective_at <= gate. The close calls it at the
+	// boundary, so the closed period bills on the old plan and the next one
+	// on the new. It returns the subscription read on its transaction after
+	// the change, and the plan it left (empty when no change was due), and
+	// queues subscription.pending_change.applied, with applied_at appliedAt,
+	// in the same transaction.
+	ApplyDuePlanChange(ctx context.Context, tenantID, subscriptionID string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error)
 
 	// FireScheduledCancellationTx is the terminal cycle close (ADR-115): on
 	// the closer's tx it flips a sub flagged cancel_at_period_end to
@@ -785,35 +782,17 @@ func shouldFireScheduledCancel(sub domain.Subscription, periodEnd, now time.Time
 	return sub.CancelAtPeriodEnd && !periodEnd.After(now)
 }
 
-// baseSegment is one [start, end] slice of a period during which an
-// item had a fixed plan. Segment-aware base-fee billing
-// emits one line per segment at the segment's own plan rate × duration
-// fraction, matching the Lago / Chargebee / Orb shape for mid-period
-// proration. Single-segment items (no mid-period changes) collapse
-// to the pre-segment-aware single-line behavior.
-type baseSegment struct {
-	start, end time.Time
-	planID     string
-	// itemCreatedAt is the item's creation. With start it gives the instant
-	// the item joined planID (domain.Subscription.PlanJoinedAt): an add on a
-	// period's first day opens its interval at the period start (ADR-012).
-	itemCreatedAt time.Time
-}
-
-// usageInterval is one [start, end) range during which a meter was
-// active for the subscription. Built per-segment from the same
-// windowSegments derivation used for base-fee billing — Orb-shape
-// segment-aware metering. Multiple items with overlapping segments on
-// the same meter get merged so the meter is billed once per disjoint
-// active range, not double-counted per item.
+// usageInterval is one [start, end) range during which a meter was active
+// for the subscription, built per stretch from the same periodStretches as
+// the base fee.
 type usageInterval struct {
 	start, end time.Time
 }
 
 // mergeUsageIntervals collapses overlapping or touching ranges into
-// disjoint intervals. Sorted by start. Keeps the segment-aware usage
-// loop from emitting two overlapping lines for the same meter when
-// two items happen to share a segment range.
+// disjoint intervals, sorted by start, so the windows of one plan and meter
+// that touch (a plan an earlier release changed away from and back to in one
+// period) are rated as one window.
 func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 	if len(ivs) == 0 {
 		return nil
@@ -889,132 +868,45 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 }
 
 // meterUsageIntervals builds, per (plan, meter), the windows a closer bills
-// usage over. Each stretch (planStretches) contributes [start, end] to every
-// meter its plan prices (planMeters, read at the plan's pin of the period),
-// so a meter is billed only for the time a plan pricing it was on the
-// subscription, and each stretch by its own plan (ADR-130 §9): a plan change,
-// or an item an earlier release added or removed in the middle of the
-// period, splits it. Every reader that bills or rates a period's usage by
-// segment calls this: the period close (buildLineItems), the immediate cancel
-// (buildCancelLineItems), the previews, the live credit read and customer
-// usage (rateCurrentPeriod), and usage ingest (PeriodPlan.UsageWindows).
+// usage over: each stretch (planStretches) gives [start, end] to every meter
+// its plan prices (planMeters, read at the plan's pin of the period). So a
+// meter bills only while a plan pricing it was on the subscription, each
+// stretch by its own plan (ADR-130 §9). Every reader that bills or rates a
+// period's usage calls it, so they cannot disagree.
 //
 // floors moves each window's start first (usageFloors.start): usage before
-// another subscription's coverage end of the meter is that subscription's to
-// bill, so no window here starts before it.
-//
-// A meter's usage at one instant is in one window (oneWindowPerInstant).
-// Intervals are not merged; callers run mergeUsageIntervals.
+// another subscription's coverage end of the meter is that subscription's
+// to bill. Stretches never overlap, so neither do the windows of one meter.
+// Callers merge the windows with mergeUsageIntervals.
 func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string, floors usageFloors) map[planMeter][]usageInterval {
-	var parts []stretchWindow
+	out := map[planMeter][]usageInterval{}
 	for _, st := range stretches {
 		for _, mid := range planMeters[st.planID] {
 			s := floors.start(mid, st.start, st.end)
 			if !st.end.After(s) {
 				continue
 			}
-			parts = append(parts, stretchWindow{key: planMeter{planID: st.planID, meterID: mid}, st: st, iv: usageInterval{s, st.end}})
-		}
-	}
-	return oneWindowPerInstant(parts)
-}
-
-// stretchWindow is one stretch's window for one meter, before
-// oneWindowPerInstant.
-type stretchWindow struct {
-	key planMeter
-	st  planStretch
-	iv  usageInterval
-}
-
-// oneWindowPerInstant keys parts by (plan, meter), with each instant of a
-// meter's usage in one part. The meter-overlap guard keeps two live items of
-// a subscription off one meter, but an item added on a period's first day
-// bills from the period start (ADR-012), so its window reaches back over an
-// item that left the meter earlier that day: removed, or swapped to another
-// plan. Without this, across two plans, the usage before it left is billed
-// by both. That time stays with the item that joined its plan first, the
-// item that was on the meter then; the later one keeps the rest. Ties break
-// on plan, item and start, so the order is the same on every run.
-func oneWindowPerInstant(parts []stretchWindow) map[planMeter][]usageInterval {
-	out := map[planMeter][]usageInterval{}
-	byMeter := map[string][]stretchWindow{}
-	for _, p := range parts {
-		byMeter[p.key.meterID] = append(byMeter[p.key.meterID], p)
-	}
-	for _, ps := range byMeter {
-		sort.Slice(ps, func(i, j int) bool {
-			a, b := ps[i], ps[j]
-			switch {
-			case !a.st.joined.Equal(b.st.joined):
-				return a.st.joined.Before(b.st.joined)
-			case a.key.planID != b.key.planID:
-				return a.key.planID < b.key.planID
-			case a.st.itemID != b.st.itemID:
-				return a.st.itemID < b.st.itemID
-			default:
-				return a.iv.start.Before(b.iv.start)
-			}
-		})
-		var taken []usageInterval
-		for _, p := range ps {
-			left := subtractUsageIntervals([]usageInterval{p.iv}, taken)
-			taken = mergeUsageIntervals(append(taken, p.iv))
-			if len(left) > 0 {
-				out[p.key] = append(out[p.key], left...)
-			}
+			k := planMeter{planID: st.planID, meterID: mid}
+			out[k] = append(out[k], usageInterval{s, st.end})
 		}
 	}
 	return out
 }
 
-// subtractUsageIntervals is ivs without the time in taken. Both are sorted
-// and disjoint (mergeUsageIntervals); so is the result.
-func subtractUsageIntervals(ivs, taken []usageInterval) []usageInterval {
-	var out []usageInterval
-	for _, iv := range ivs {
-		s := iv.start
-		for _, t := range taken {
-			if !t.end.After(s) {
-				continue
-			}
-			if !t.start.Before(iv.end) {
-				break
-			}
-			if t.start.After(s) {
-				out = append(out, usageInterval{s, t.start})
-			}
-			s = t.end
-			if !s.Before(iv.end) {
-				break
-			}
+// hydrateSegmentPlans reads into plans every plan only a stretch names: a
+// plan an earlier release changed away from in the middle of the period. A
+// failed read fails the caller: dropping the stretch would leave it off the
+// invoice and undercharge the customer.
+func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan) error {
+	for _, st := range stretches {
+		if _, ok := plans[st.planID]; ok {
+			continue
 		}
-		if s.Before(iv.end) {
-			out = append(out, usageInterval{s, iv.end})
+		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, st.planID)
+		if err != nil {
+			return fmt.Errorf("get segment plan %s: %w", st.planID, err)
 		}
-	}
-	return out
-}
-
-// hydrateSegmentPlans reads into plans every plan only a segment names: an
-// item removed mid-period, a plan swapped away. A failed read fails the
-// caller: a segment dropped under a failed plan lookup was silently left off
-// the invoice, undercharging the customer (feedback_no_silent_fallbacks).
-func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscription, segsByItem map[string][]baseSegment, plans map[string]domain.Plan) error {
-	for _, segs := range segsByItem {
-		for _, seg := range segs {
-			if seg.planID == "" {
-				continue
-			}
-			if _, ok := plans[seg.planID]; ok {
-				continue
-			}
-			pl, err := e.pricing.GetPlan(ctx, sub.TenantID, seg.planID)
-			if err != nil {
-				return fmt.Errorf("get segment plan %s: %w", seg.planID, err)
-			}
-			plans[seg.planID] = pl
-		}
+		plans[st.planID] = pl
 	}
 	return nil
 }
@@ -1032,7 +924,7 @@ func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscriptio
 // whatever the change instants (#1274): rounded one by one, two mid-day
 // changes billed 29 or 31 days of a 30-day period, and so did one change at
 // an exact half day or in a period that crosses a DST change.
-func emitBaseSegmentLine(seg baseSegment, plan domain.Plan, period domain.CyclePeriod, currency string, lineItems *[]domain.InvoiceLineItem, subtotal *int64) error {
+func emitBaseSegmentLine(seg planStretch, plan domain.Plan, period domain.CyclePeriod, currency string, lineItems *[]domain.InvoiceLineItem, subtotal *int64) error {
 	segDays := roundDays(seg.end.Sub(period.Start)) - roundDays(seg.start.Sub(period.Start))
 	if segDays <= 0 {
 		return nil
@@ -1923,9 +1815,9 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 			return count, fmt.Errorf("post-bill refresh %s: %w", sub.ID, err)
 		}
 		if afterCheck.NextBillingAt == nil || (prevNextBilling != nil && !afterCheck.NextBillingAt.After(*prevNextBilling)) {
-			// Skipped sub (status non-active, no items, etc.) —
-			// billOnePeriod returned cleanly without advancing.
-			// That's the natural exit, not an error.
+			// billOnePeriod skipped the subscription (not active, or
+			// similar) and returned without advancing it: the normal
+			// exit, not an error.
 			return count, nil
 		}
 	}
@@ -1955,17 +1847,11 @@ func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 	return fmt.Sprintf("%s (%s)", meter.Name, strings.Join(parts, " · "))
 }
 
-// applyDueScheduledPlanChanges applies any item plan changes scheduled
-// to take effect at or before this cycle's close, BEFORE the caller
-// reads plans — so the new cycle bills on the new plans. When a change was
-// due, it returns sub with every live item as the swap left it: the close
-// bills each one, the swapped items on their new plans (#1620). Otherwise it
-// returns sub unchanged.
-func (e *Engine) applyDueScheduledPlanChanges(ctx context.Context, sub domain.Subscription, now time.Time) (domain.Subscription, error) {
-	// If any item has a scheduled plan change whose effective_at falls
-	// within (or at) the cycle being processed, apply them all BEFORE
-	// reading plans so the new cycle bills on the new plans.
-	//
+// applyDueScheduledPlanChange applies the plan change due at or before this
+// cycle's close, before the caller reads plans, so the new cycle bills on
+// the new plan. It returns sub with the plan fields read on the apply's
+// transaction, or sub unchanged when nothing was due.
+func (e *Engine) applyDueScheduledPlanChange(ctx context.Context, sub domain.Subscription, now time.Time) (domain.Subscription, error) {
 	// Gate is CurrentBillingPeriodEnd, not now. Stripe-Billing parity: a
 	// change scheduled for "next cycle" must not apply retroactively to a
 	// late-billed earlier cycle just because the engine ran late. A
@@ -1979,73 +1865,62 @@ func (e *Engine) applyDueScheduledPlanChanges(ctx context.Context, sub domain.Su
 	if sub.CurrentBillingPeriodEnd != nil {
 		gate = *sub.CurrentBillingPeriodEnd
 	}
-	if !slices.ContainsFunc(sub.Items, func(it domain.SubscriptionItem) bool { return pendingPlanDue(it, gate) }) {
+	if !pendingPlanDue(sub, gate) {
 		return sub, nil
 	}
 
-	// SQL filter inside ApplyDuePendingItemPlansAtomic uses the gate value
-	// to select rows: WHERE pending_plan_effective_at <= $gate. Same
-	// semantics as the Go-side check above so in-memory and DB views agree.
-	// The store queues one subscription.pending_change.applied per swapped
-	// item in the swap's transaction, stamped with this close's instant.
-	applied, err := e.subs.ApplyDuePendingItemPlansAtomic(ctx, sub.TenantID, sub.ID, gate, now)
+	// ApplyDuePlanChange selects with the same rule in SQL
+	// (pending_plan_effective_at <= gate), so in-memory and DB views agree.
+	// The store queues subscription.pending_change.applied in the apply's
+	// transaction, stamped with this close's instant.
+	applied, err := e.subs.ApplyDuePlanChange(ctx, sub.TenantID, sub.ID, gate, now)
 	if errors.Is(err, errs.ErrNotFound) {
 		return sub, nil
 	}
 	if err != nil {
-		return sub, fmt.Errorf("apply pending item plans: %w", err)
+		return sub, fmt.Errorf("apply the scheduled plan change: %w", err)
 	}
-	// Bill the items the swap's transaction read. That read ran after the
-	// swap, under the subscription row lock, so it holds every change the
-	// swap applied and no state from before it: an item whose change was
-	// canceled after sub was read keeps its plan, and an item another writer
-	// changed in between shows that change.
-	sub.Items = applied.Items
-	if len(applied.Swapped) == 0 {
+	// Bill the plan the apply's transaction read after its write, under the
+	// row lock: a change canceled after sub was read is not applied. Take
+	// only the plan fields: the period this close proves (its snapshot)
+	// stays the one sub was read with.
+	sub.PlanID = applied.Subscription.PlanID
+	sub.PendingPlanID = applied.Subscription.PendingPlanID
+	sub.PendingPlanEffectiveAt = applied.Subscription.PendingPlanEffectiveAt
+	if applied.OldPlanID == "" {
 		return sub, nil
 	}
-	slog.InfoContext(ctx, "applied scheduled item plan changes",
-		"subscription_id", sub.ID,
-		"items_changed", len(applied.Swapped),
-	)
+	slog.InfoContext(ctx, "applied the scheduled plan change",
+		"subscription_id", sub.ID, "old_plan_id", applied.OldPlanID, "new_plan_id", sub.PlanID)
 
-	// The swap and its events committed. Record the evidence of each swap
-	// in the audit log: one row per item the swap moved, like the events.
+	// The apply and its event committed; record it in the audit log.
 	if e.auditLogger != nil {
-		for _, ch := range applied.Swapped {
-			if err := e.auditLogger.Log(ctx, sub.TenantID, domain.AuditActionSubscriptionPendingChangeApplied, "subscription", sub.ID, sub.Code, map[string]any{
-				"item_id":     ch.ItemID,
-				"old_plan_id": ch.OldPlanID,
-				"new_plan_id": ch.NewPlanID,
-			}); err != nil {
-				slog.ErrorContext(ctx, "audit row for an applied plan change not written",
-					"subscription_id", sub.ID, "item_id", ch.ItemID, "error", err)
-			}
+		if err := e.auditLogger.Log(ctx, sub.TenantID, domain.AuditActionSubscriptionPendingChangeApplied, "subscription", sub.ID, sub.Code, map[string]any{
+			"old_plan_id": applied.OldPlanID,
+			"new_plan_id": sub.PlanID,
+		}); err != nil {
+			slog.ErrorContext(ctx, "audit row for an applied plan change not written",
+				"subscription_id", sub.ID, "error", err)
 		}
 	}
 	return sub, nil
 }
 
-// pendingPlanDue reports whether the item's scheduled plan change applies at
-// the close of the period ending at gate. ApplyDuePendingItemPlansAtomic
-// selects the same rows in SQL (pending_plan_effective_at <= gate).
-func pendingPlanDue(it domain.SubscriptionItem, gate time.Time) bool {
-	return it.PendingPlanID != "" && it.PendingPlanEffectiveAt != nil && !it.PendingPlanEffectiveAt.After(gate)
+// pendingPlanDue reports whether sub's scheduled plan change applies at the
+// close of the period ending at gate. ApplyDuePlanChange selects with the
+// same rule in SQL (pending_plan_effective_at <= gate).
+func pendingPlanDue(sub domain.Subscription, gate time.Time) bool {
+	return sub.PendingPlanID != "" && sub.PendingPlanEffectiveAt != nil && !sub.PendingPlanEffectiveAt.After(gate)
 }
 
-// withDuePlanChanges is sub with the plan changes due at gate applied in
-// memory: the items the close at gate bills, without the write.
-func withDuePlanChanges(sub domain.Subscription, gate time.Time) domain.Subscription {
-	items := make([]domain.SubscriptionItem, len(sub.Items))
-	for i, it := range sub.Items {
-		if pendingPlanDue(it, gate) {
-			it.PlanID = it.PendingPlanID
-			it.PendingPlanID = ""
-			it.PendingPlanEffectiveAt = nil
-		}
-		items[i] = it
+// withDuePlanChange is sub with the plan change due at gate applied in
+// memory: the plan the close at gate bills, without the write.
+func withDuePlanChange(sub domain.Subscription, gate time.Time) domain.Subscription {
+	if pendingPlanDue(sub, gate) {
+		sub.PlanID = sub.PendingPlanID
+		sub.PendingPlanID = ""
+		sub.PendingPlanEffectiveAt = nil
 	}
-	sub.Items = items
 	return sub
 }
 
@@ -2079,42 +1954,23 @@ func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, p
 	return "USD", nil
 }
 
-// resolveBillingInputs resolves each item's plan and the invoice currency
-// for this period. Usage is read in buildLineItems, once the plans that
-// only a mid-period segment carries are known (#1192).
+// resolveBillingInputs resolves sub's plan and the invoice currency for this
+// period. plans holds sub's plan; buildLineItems adds the plans only a
+// stretch of the period carries, and reads the usage (#1192).
 func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscription) (map[string]domain.Plan, string, error) {
-	// Resolve every item's plan up-front so we can read currency / meters / base
-	// fee from the set. Plans come back keyed by item plan_id — items sharing a
-	// plan (which UNIQUE (sub_id, plan_id) prevents, but defend anyway) resolve
-	// to the same plan struct.
-	plans := make(map[string]domain.Plan, len(sub.Items))
-	for _, it := range sub.Items {
-		if _, ok := plans[it.PlanID]; ok {
-			continue
-		}
-		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return nil, "", fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		plans[it.PlanID] = pl
+	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
+	if err != nil {
+		return nil, "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-
-	// Invoice currency — ACTUAL precedence (the old comment here claimed
-	// settings outranked plans; born false): customer billing profile >
-	// first item's plan > tenant settings (dead branch in practice — plans
-	// always carry a currency) > "USD". The first-item tie-breaker in
-	// multi-item mode is unreachable-by-construction since ADR-100: the
-	// subscription-side currency pin refuses mixed-currency item sets, a
-	// divergent profile, and cross-currency swaps at every write, so by the
-	// time this code runs all sources agree. Kept as a fallback order, not
-	// a reconciliation policy.
-	firstPlanCurrency := plans[sub.Items[0].PlanID].Currency
-	invoiceCurrency := firstPlanCurrency
-	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, invoiceCurrency)
+	// Invoice currency, in order: the customer's billing profile, the plan's,
+	// the tenant settings (plans always carry a currency, so never reached),
+	// then "USD". The currency pin (ADR-100) refuses a divergent profile and
+	// a cross-currency plan change at every write, so here all sources agree.
+	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
 	if err != nil {
 		return nil, "", err
 	}
-	return plans, invoiceCurrency, nil
+	return map[string]domain.Plan{plan.ID: plan}, invoiceCurrency, nil
 }
 
 // nominalRate returns the actually-billed CONFIGURED per-unit rate (decimal
@@ -2135,7 +1991,7 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 }
 
 // buildLineItems computes the invoice line items and subtotal for one
-// billing period: per-item base-fee segments (from the billing intervals) plus
+// billing period: base-fee stretches (from the billing intervals) plus
 // per-meter usage charges (priced by the one rater, rate.go), honoring
 // scheduled-cancel terminal-cycle skips. Extracted whole from
 // billOnePeriod (behavior-preserving) to separate the pricing
@@ -2161,31 +2017,24 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// through.)
 	terminalCycleClose := shouldFireScheduledCancel(sub, periodEnd, now)
 
-	// ADR-101 segment source: billing_intervals — policy-applied item
-	// lifetimes recorded at write time; the read is a dumb
-	// interval×window intersection (Phase 4 removed the fact-log
-	// interpretation). Drives segment-aware base-fee billing (Lago /
-	// Chargebee / Orb shape): a period an earlier release changed
-	// in the middle (a plan, an item added or removed) bills one
-	// line per segment at the segment's own plan rate × duration
-	// fraction; a period with no such change → one
-	// full-period line.
-	segsByItem, err := e.windowSegments(ctx, sub, periodStart, periodEnd)
+	// ADR-101: the period's plan stretches come from billing_intervals. A
+	// period an earlier release changed in the middle bills one base line
+	// per stretch at that stretch's plan, prorated by its days; any other
+	// period bills one full-period line.
+	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return nil, 0, fmt.Errorf("resolve segments: %w", err)
 	}
-	// Hydrate any plans referenced only by an interval segment (items
-	// removed mid-period, pre-swap plans not on current items).
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	// Hydrate any plan referenced only by a stretch (a plan changed away
+	// from in the middle of the period).
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return nil, 0, err
 	}
 	// Every meter the invoice bills: the meters each plan of the period
-	// prices at its pin of the period (pinsOf), the current items' plans and
-	// the ones only a segment carries. A meter that was on plan_A (now
-	// swapped out or removed) bills its [seg.start, seg.end) window at
-	// plan_A's prices.
+	// prices at its pin of the period (pinsOf), sub's plan and the ones only
+	// a stretch carries. A meter of a plan changed away from bills its
+	// stretch's window at that plan's prices.
 	src := e.prices()
-	stretches := planStretches(sub, segsByItem, periodStart, periodEnd)
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
@@ -2199,7 +2048,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// Base-fee lines: segment-aware for in_arrears, one upcoming-period
 	// line for in_advance. closeBaseFeeLines is shared with the operator
 	// preview (previewCycle) so the estimate and the invoice cannot drift.
-	baseLines, err := closeBaseFeeLines(sub, segsByItem, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose)
+	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -2218,9 +2067,9 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// a mid-period plan change adds/removes meters, each meter
 	// bills only for the time it was actually on the sub.
 
-	// The windows each meter is billed over, from item segments and
-	// removed-item segments (meterUsageIntervals; shared with every other
-	// closer and the live credit read so they cannot drift).
+	// The windows each meter is billed over, from the period's stretches
+	// (meterUsageIntervals; shared with every other closer and the live
+	// credit read so they cannot drift).
 	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return nil, 0, err
@@ -2299,15 +2148,11 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	}
 	now := *sub.NextBillingAt
 
-	// Apply any scheduled plan changes due at this cycle boundary before
-	// reading plans (see applyDueScheduledPlanChanges).
-	sub, err = e.applyDueScheduledPlanChanges(ctx, sub, now)
+	// Apply the scheduled plan change due at this cycle boundary before
+	// reading plans (see applyDueScheduledPlanChange).
+	sub, err = e.applyDueScheduledPlanChange(ctx, sub, now)
 	if err != nil {
 		return false, err
-	}
-
-	if len(sub.Items) == 0 {
-		return false, refuse(refusalNoItems, fmt.Errorf("subscription has no items to bill"))
 	}
 
 	periodStart := *sub.CurrentBillingPeriodStart
@@ -2346,7 +2191,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// plan-interval change re-aligns to the next calendar boundary instead of
 	// carrying the drifted day forward.
 	nextPeriodStart := periodEnd
-	nextPeriodEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[sub.Items[0].PlanID].BillingInterval, billingLoc, sub.BillingAnchorDay)
+	nextPeriodEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[sub.PlanID].BillingInterval, billingLoc, sub.BillingAnchorDay)
 
 	// Skip empty cycle-close invoices — matches BillOnCreate's and
 	// priceFinalOnCancel's existing zero-subtotal guards and
@@ -2358,9 +2203,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	//     upcoming-period base line is skipped because the customer
 	//     won't use the period; if there's no usage to bill for the
 	//     just-elapsed period either, the result is zero line items.
-	//   - in_arrears item removed mid-period: pre-remove segment
-	//     emits, but post-remove there's no current item, so the
-	//     next cycle's invoice may have zero base lines.
+	//   - in_arrears plan with a zero base fee and no usage.
 	//
 	// Still advance the cycle (or fire the scheduled cancel) so the period
 	// anchor moves forward — the absence of an invoice doesn't mean the
@@ -2427,27 +2270,16 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// writer).
 	invStatus := domain.InvoiceFinalizationStatus(taxApp.TaxStatus)
 
-	// ADR-031: when ANY plan on the sub is in_advance, the cycle
-	// invoice's header period shifts to the UPCOMING period. The base
-	// for the upcoming period dominates the invoice's intent — usage
-	// from the just-elapsed period rides along on dedicated line
-	// items (those keep their own elapsed-period stamps set above).
-	// This shift is what lets the day-1 (subscription_create) invoice
-	// and the cycle-close (subscription_cycle) invoice coexist under
-	// the (sub_id, period_start, period_end) UNIQUE constraint — they
-	// land on different periods.
+	// ADR-031: when sub's plan bills in advance, the cycle invoice covers the
+	// upcoming period, whose base fee it bills; its usage lines keep the
+	// elapsed period's dates. So the day-1 invoice and the cycle invoice
+	// both fit the (subscription_id, period_start, period_end) unique
+	// constraint: they land on different periods.
 	invoicePeriodStart, invoicePeriodEnd := periodStart, periodEnd
-	for _, it := range sub.Items {
-		if plans[it.PlanID].BaseBillTiming == domain.BillInAdvance {
-			invoicePeriodStart = periodEnd
-			// Invoice header for an in_advance sub covers the upcoming
-			// period — must match what the sub's next current_period_*
-			// will be set to (nextPeriodEnd, computed via
-			// NextBillingPeriodEnd above). Diverging here would leave the
-			// invoice header period and the sub's tracked period out of sync.
-			invoicePeriodEnd = domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[it.PlanID].BillingInterval, billingLoc, sub.BillingAnchorDay)
-			break
-		}
+	if plans[sub.PlanID].BaseBillTiming == domain.BillInAdvance {
+		// The invoice's period is the one the subscription moves to
+		// (nextPeriodStart, nextPeriodEnd above), so the two stay in step.
+		invoicePeriodStart, invoicePeriodEnd = nextPeriodStart, nextPeriodEnd
 	}
 
 	// ATOMIC (ADR-115): the period CAS, the invoice number, the invoice + all
@@ -2557,8 +2389,8 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 // commits). The caller commits, then calls FinalizeOnCreateInvoice post-commit.
 // Used by create, so the day-1 invoice commits atomically with the
 // subscription write.
-// Returns ok=false (nil error) for the no-op cases (no in_advance items / zero
-// subtotal). A unique violation is an error: it poisons the caller's tx.
+// Returns ok=false (nil error) for the no-op cases (a plan billed in arrears /
+// zero subtotal). A unique violation is an error: it poisons the caller's tx.
 //
 // The invoice is issued at sub's started_at: the instant the create ran.
 func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) (domain.Invoice, bool, error) {
@@ -2607,12 +2439,12 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 	return created, true, nil
 }
 
-// buildOnCreateInvoice computes the day-1 in_advance invoice for sub: resolves
-// plans, filters to in_advance items, builds prorated base-fee lines, and
-// applies tax. It performs NO DB writes and mints NO invoice number — the
-// caller persists (BillOnCreate via the store's own tx, BillOnCreateTx on a
-// coordinator tx) and finalizes. Returns ok=false (nil error) for the no-op
-// cases: inactive sub, no in_advance items, or zero subtotal. The returned
+// buildOnCreateInvoice computes the day-1 in_advance invoice for sub: reads
+// its plan, builds the prorated base-fee line of a plan billed in advance,
+// and applies tax. It writes nothing to the database and mints no invoice
+// number: the caller persists (BillOnCreate via the store's own tx,
+// BillOnCreateTx on a coordinator tx) and finalizes. Returns ok=false (nil error) for the no-op
+// cases: inactive sub, a plan billed in arrears, or zero subtotal. The returned
 // invoice has no InvoiceNumber and carries IssuedAt == CreatedAt == sub's
 // started_at (see BillOnCreateTx), and DueAt counts the net terms from it.
 func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscription) (domain.Invoice, []domain.InvoiceLineItem, bool, error) {
@@ -2632,44 +2464,27 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
 
-	// Resolve plans for every item — needed to filter to in_advance
-	// items and to read base fee + currency.
-	plans := make(map[string]domain.Plan, len(sub.Items))
-	for _, it := range sub.Items {
-		if _, ok := plans[it.PlanID]; ok {
-			continue
-		}
-		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return domain.Invoice{}, nil, false, fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		plans[it.PlanID] = pl
+	// A plan billed in arrears bills nothing on day 1; the cycle path bills
+	// it at period close.
+	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
+	if err != nil {
+		return domain.Invoice{}, nil, false, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-
-	// Filter to in_advance items only. If none, no day-1 invoice;
-	// the cycle path will handle this sub naturally at period close.
-	advanceItems := make([]domain.SubscriptionItem, 0, len(sub.Items))
-	for _, it := range sub.Items {
-		if plans[it.PlanID].BaseBillTiming == domain.BillInAdvance {
-			advanceItems = append(advanceItems, it)
-		}
-	}
-	if len(advanceItems) == 0 {
+	// A zero base fee bills nothing either: no $0 invoice (matches the
+	// cycle path for zero-amount cycles).
+	if plan.BaseBillTiming != domain.BillInAdvance || plan.BaseAmountCents <= 0 {
 		return domain.Invoice{}, nil, false, nil
 	}
 
-	// Invoice currency — actual precedence (see billOnePeriod's note;
-	// ADR-100): profile > first in_advance item's plan > settings (dead
-	// branch) > "USD". Same order
-	// as the cycle path.
-	invoiceCurrency := plans[advanceItems[0].PlanID].Currency
-	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, invoiceCurrency)
+	// Invoice currency — actual precedence (see resolveBillingInputs;
+	// ADR-100): profile > the plan's > settings (dead branch) > "USD". Same
+	// order as the cycle path.
+	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
 	if err != nil {
 		return domain.Invoice{}, nil, false, err
 	}
 
-	// Build base-fee line items for in_advance items, with mid-period
-	// proration (identical math to billOnePeriod's base loop).
+	// The base-fee line, prorated when the first period is a calendar stub.
 	// Settings resolve before any line or tax work: a read failure fails the
 	// create with nothing written (no orphan tax_calculations row).
 	billingLoc, err := e.tenantLocation(ctx, sub.TenantID)
@@ -2680,25 +2495,16 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 	if err != nil {
 		return domain.Invoice{}, nil, false, err
 	}
-	baseLines, err := onCreateBaseLines(sub, plans, advanceItems, periodStart, periodEnd, invoiceCurrency, billingLoc)
+	line, err := onCreateBaseLine(sub, plan, periodStart, periodEnd, invoiceCurrency, billingLoc)
 	if err != nil {
 		return domain.Invoice{}, nil, false, err
 	}
-	lineItems := make([]domain.InvoiceLineItem, 0, len(baseLines))
-	subtotal := int64(0)
-	for _, bl := range baseLines {
-		lineItems = append(lineItems, bl.line)
-		if subtotal, err = addCents(subtotal, bl.line.AmountCents); err != nil {
-			return domain.Invoice{}, nil, false, fmt.Errorf("invoice subtotal: %w", err)
-		}
-	}
-
-	if subtotal <= 0 {
-		// All in_advance items had zero base fees. Nothing to bill;
-		// don't emit a $0 invoice (matches cycle-path behavior for
-		// zero-amount cycles).
+	if line.AmountCents <= 0 {
+		// The fee prorated to zero: no $0 invoice.
 		return domain.Invoice{}, nil, false, nil
 	}
+	lineItems := []domain.InvoiceLineItem{line}
+	subtotal := line.AmountCents
 
 	// Apply tax.
 	taxApp, err := e.ApplyTaxToLineItems(tax.WithCalculationScope(ctx, "create:"+sub.ID+":"+periodStart.Format(time.RFC3339)+":"+periodEnd.Format(time.RFC3339)), sub.TenantID, sub.CustomerID, invoiceCurrency, subtotal, 0, lineItems)
@@ -2738,29 +2544,15 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 	return inv, lineItems, true, nil
 }
 
-// onCreateBaseLines is the day-1 in_advance invoice's base-fee lines for
-// [periodStart, periodEnd]: one line per in_advance item, prorated when the
-// period is shorter than a full plan cycle (a calendar stub), for the day-1
-// invoice (buildOnCreateInvoice).
-func onCreateBaseLines(sub domain.Subscription, plans map[string]domain.Plan, advanceItems []domain.SubscriptionItem, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location) ([]closeBaseLine, error) {
-	out := make([]closeBaseLine, 0, len(advanceItems))
-	periodDays := roundDays(periodEnd.Sub(periodStart))
-	for _, it := range advanceItems {
-		plan := plans[it.PlanID]
-		if plan.BaseAmountCents <= 0 {
-			continue
-		}
-		cycleDays := domain.CyclePeriod{
-			Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime,
-			Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
-		}.CycleDays()
-		line, err := baseFeeLine(plan, baseFeeSpan{start: periodStart, end: periodEnd, days: periodDays, cycleDays: cycleDays}, invoiceCurrency)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, closeBaseLine{plan: plan, line: line})
-	}
-	return out, nil
+// onCreateBaseLine is the day-1 in_advance invoice's base-fee line for
+// [periodStart, periodEnd], prorated when the period is shorter than a full
+// plan cycle (a calendar stub).
+func onCreateBaseLine(sub domain.Subscription, plan domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location) (domain.InvoiceLineItem, error) {
+	cycleDays := domain.CyclePeriod{
+		Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime,
+		Interval: plan.BillingInterval, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay,
+	}.CycleDays()
+	return baseFeeLine(plan, baseFeeSpan{start: periodStart, end: periodEnd, days: roundDays(periodEnd.Sub(periodStart)), cycleDays: cycleDays}, invoiceCurrency)
 }
 
 // FinalizeOnCreateInvoice runs the post-persist steps for an invoice the
@@ -2804,9 +2596,9 @@ func (e *Engine) FinalizeOnCreateInvoice(ctx context.Context, sub domain.Subscri
 // current_period_end: that period ended unbilled, and no billing run bills a
 // canceled subscription.
 //
-// The writer it returns writes the plan on the caller's transaction, after
-// the caller's compare-and-set has proved the period and its own checks have
-// proved the items. It writes, in this order (writeFinalOnCancel):
+// The writer it returns writes the planned bill on the caller's
+// transaction, after the caller's compare-and-set has proved the period and
+// its own checks have proved the plan. It writes, in this order (writeFinalOnCancel):
 //   - the tenant's invoice number row;
 //   - the invoice and its lines;
 //   - the finalize audit row;
@@ -2869,17 +2661,12 @@ const cancelUsageSuffix = " - canceled mid-period"
 // Usage left unpriced is added to unpriced, and usage below zero to
 // belowZero, as in buildLineItems.
 func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Build base lines: segment-aware in_arrears billing over the
-	// partial period [periodStart, canceledAt]. in_advance items are
-	// explicitly skipped — their base for the just-canceled period
-	// was billed at period start (BillOnCreate or prior cycle), and the
-	// cancel keeps it.
-	//
-	// Segment-aware: if the customer changed plan (or added/removed
-	// an item) between periodStart and canceledAt, each
-	// segment is billed at its own rate × (segment_days / cycle_days).
-	// No mid-period changes → single segment from periodStart to
-	// canceledAt, matching the pre-segment-aware single-line behavior.
+	// Base lines over the partial period [periodStart, canceledAt]: one per
+	// stretch on a plan billed in arrears, at its plan's rate ×
+	// (stretch_days / cycle_days), several only when an earlier release
+	// changed the plan in that window. A stretch on a plan billed in advance
+	// is skipped: BillOnCreate or the previous cycle billed its base at the
+	// period start, and the cancel keeps it.
 	//
 	// Fail-loud parity with buildLineItems (2026-07-10 design review):
 	// pre-fix the error was swallowed (`_ =`), so a transient DB failure
@@ -2887,25 +2674,21 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	// full-window line at the current plan's rate — mis-billing with no
 	// operator signal. Per feedback_no_silent_fallbacks the cancel bill
 	// fails instead; the operator's cancel retries.
-	// ADR-101 segment source for the cancel window — same seam as the
+	// ADR-101 stretch source for the cancel window — same seam as the
 	// cycle path, window-ended at the cancel instant. The interval read
-	// sees pre-cancel state (the close-all seal rides the cancel tx,
-	// invisible to this read), which clips identically to
-	// [periodStart, canceledAt] — open intervals end at the window edge
+	// sees the state before the cancel (the cancel closes the open interval
+	// on its own transaction, after this read), which clips the same to
+	// [periodStart, canceledAt]: the open interval ends at the window edge
 	// either way.
-	segsByItem, err := e.windowSegments(ctx, sub, periodStart, canceledAt)
+	stretches, err := e.periodStretches(ctx, sub, periodStart, canceledAt)
 	if err != nil {
 		return nil, 0, fmt.Errorf("resolve segments on cancel: %w", err)
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, segsByItem, plans); err != nil {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return nil, 0, fmt.Errorf("on cancel: %w", err)
 	}
-	itemsByID := map[string]domain.SubscriptionItem{}
-	for _, it := range sub.Items {
-		itemsByID[it.ID] = it
-	}
 
-	lineItems := make([]domain.InvoiceLineItem, 0, len(sub.Items))
+	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 	// The period a cancel bills is the subscription's current one; a cancel
 	// does not shorten it (canceled_at ends the billing), so its end tells
@@ -2915,50 +2698,22 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 		periodEnd = *sub.CurrentBillingPeriodEnd
 	}
 	cancelPeriod := domain.CyclePeriod{Start: periodStart, End: periodEnd, BillingTime: sub.BillingTime, Loc: billingLoc, StoredAnchor: sub.BillingAnchorDay}
-
-	// Pass 1: items currently on the sub at cancel time.
-	for _, it := range sub.Items {
-		plan := plans[it.PlanID]
-		if plan.BaseBillTiming == domain.BillInAdvance {
+	for _, st := range stretches {
+		plan, ok := plans[st.planID]
+		if !ok || plan.BaseAmountCents <= 0 || plan.BaseBillTiming == domain.BillInAdvance {
 			continue
 		}
-		segments := segsByItem[it.ID]
-		for _, seg := range segments {
-			segPlan, ok := plans[seg.planID]
-			if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
-				continue
-			}
-			if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
-				return nil, 0, err
-			}
-		}
-	}
-
-	// Pass 2: items removed between periodStart and canceledAt (in the
-	// segment map but not on sub.Items now). Bill their pre-remove
-	// segments at the respective plans' rates.
-	for itemID, segments := range segsByItem {
-		if _, stillPresent := itemsByID[itemID]; stillPresent {
-			continue
-		}
-		for _, seg := range segments {
-			segPlan, ok := plans[seg.planID]
-			if !ok || segPlan.BaseAmountCents <= 0 || segPlan.BaseBillTiming == domain.BillInAdvance {
-				continue
-			}
-			if err := emitBaseSegmentLine(seg, segPlan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
-				return nil, 0, err
-			}
+		if err := emitBaseSegmentLine(st, plan, cancelPeriod, invoiceCurrency, &lineItems, &subtotal); err != nil {
+			return nil, 0, err
 		}
 	}
 
 	// Build usage lines: every meter each plan of [periodStart, canceledAt]
 	// prices at its pin of the period (pinsOf). Same windows and prices the
 	// cycle path uses; only the period end differs. The full `plans` map
-	// (current items' plans + hydrated segment plans) brings in meters a
-	// now-removed plan priced.
+	// (sub's plan + hydrated stretch plans) brings in meters a plan changed
+	// away from priced.
 	src := e.prices()
-	stretches := planStretches(sub, segsByItem, periodStart, canceledAt)
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
@@ -2998,7 +2753,7 @@ type finalOnCancelKind int
 
 const (
 	// finalOnCancelNone: a guard found nothing to bill (not canceled, no
-	// period, no items). Nothing is written.
+	// period). Nothing is written.
 	finalOnCancelNone finalOnCancelKind = iota
 	// finalOnCancelZero: the subtotal is zero or less. No invoice is written,
 	// only the row for usage below zero, if there is any.
@@ -3065,27 +2820,9 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 			WithCode("unbilled_period")
 	}
 
-	// Resolve plans for every item — needed for in_arrears proration
-	// math, currency resolution, and usage-meter discovery.
-	plans := make(map[string]domain.Plan, len(sub.Items))
-	for _, it := range sub.Items {
-		if _, ok := plans[it.PlanID]; ok {
-			continue
-		}
-		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, it.PlanID)
-		if err != nil {
-			return finalOnCancel{}, fmt.Errorf("get plan %s: %w", it.PlanID, err)
-		}
-		plans[it.PlanID] = pl
-	}
-	if len(sub.Items) == 0 {
-		return p, nil
-	}
-
-	// Invoice currency — actual precedence (see billOnePeriod's note;
-	// ADR-100): profile > first item's plan > settings (dead branch) >
-	// "USD". Same order as billOnePeriod and BillOnCreate.
-	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plans[sub.Items[0].PlanID].Currency)
+	// sub's plan and the invoice currency: the in_arrears proration, the
+	// currency resolution and the usage meters read them.
+	plans, invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
 	if err != nil {
 		return finalOnCancel{}, err
 	}

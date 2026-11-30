@@ -171,7 +171,7 @@ func newExhaustFixture(t *testing.T, db *postgres.DB, name string, acts finalAct
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-inflight", DisplayName: "In Flight", CustomerID: cust.ID,
-		Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})

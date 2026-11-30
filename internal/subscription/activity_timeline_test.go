@@ -54,7 +54,7 @@ func timelineRequest(ctx context.Context, subID string) *http.Request {
 func TestActivityTimeline_AuditQueryErrorSurfacesAs500(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_a")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	h := NewHandler(NewService(store, nil))
 	h.SetAuditLogger(&auditRecorderMock{queryErr: errors.New("audit db down")})
@@ -79,7 +79,7 @@ func TestActivityTimeline_AuditQueryErrorSurfacesAs500(t *testing.T) {
 func TestActivityTimeline_ScopePinnedAndTruncationFlagged(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_a")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	entries := make([]domain.AuditEntry, 100)
 	for i := range entries {
@@ -125,7 +125,7 @@ func TestActivityTimeline_ScopePinnedAndTruncationFlagged(t *testing.T) {
 func TestActivityTimeline_NoTruncationOnFullHistory(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_a")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	rec := &auditRecorderMock{
 		entries: []domain.AuditEntry{{Action: "subscription.created", CreatedAt: time.Now().UTC()}},
@@ -158,7 +158,7 @@ func TestActivityTimeline_NoTruncationOnFullHistory(t *testing.T) {
 func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
-	subID, _ := seedSubWithItem(t, store, tenantID, "cus_1", "plan_a")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	wall := time.Date(2026, 7, 18, 19, 6, 37, 0, time.UTC)
 	// The audit query returns newest first; build it that way.

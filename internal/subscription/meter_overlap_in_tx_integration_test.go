@@ -15,17 +15,18 @@ import (
 // The service's meter-overlap check (rejectMeterOverlap) reads the plans'
 // meters before the write's transaction. A price for a new meter can commit
 // in between: on a plan no one has used it runs no overlap check, and on a
-// used plan its check cannot see the item that is not written yet. So every
-// writer that puts a plan on an item checks again on its transaction, after
-// it holds the plans FOR KEY SHARE. A price write holds its plan FOR UPDATE,
-// so one that commits first is seen by that check, and one that comes later
-// waits for the item and then refuses the meter (409 meter_overlap).
+// used plan its check cannot see the subscription that is not written yet.
+// So every writer that puts a plan on a subscription checks again on its
+// transaction, after its foreign-key check holds the plan FOR KEY SHARE. A
+// price write holds its plan FOR UPDATE, so one that commits first is seen
+// by that check, and one that comes later waits for the subscription and
+// then refuses the meter (409 meter_overlap).
 //
 // The test plays the interleaving: the service's check has passed, then the
 // price commits, then the store write runs.
 //
 // Mutation: drop the store's check, and each write commits a second live
-// item that prices the meter.
+// subscription that prices the meter.
 func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 	r := newLockOrderRig(t)
 	at := clock.WithEffectiveNow(r.ctx, lockOrderPS)
@@ -70,12 +71,12 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 				StartedAt:                 &lockOrderPS,
 				CurrentBillingPeriodStart: &lockOrderPS, CurrentBillingPeriodEnd: &lockOrderPE, NextBillingAt: &lockOrderPE,
-				Items: []domain.SubscriptionItem{{PlanID: planP.ID}},
+				PlanID: planP.ID,
 			})
 			return err
 		}},
 		{"scheduled plan change", func() error {
-			_, err := schedulePending(at, r.store, r.tenantID, onQ.Items[0].ID, planP.ID, lockOrderPE)
+			_, err := schedulePending(at, r.store, r.tenantID, onQ.ID, planP.ID, lockOrderPE)
 			return err
 		}},
 	} {
@@ -89,12 +90,12 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 
 	var live int
 	if err := r.admin.QueryRowContext(r.ctx, `
-		SELECT count(*) FROM subscription_items si JOIN subscriptions s ON s.id = si.subscription_id
-		WHERE s.customer_id = $1 AND si.deleted_at IS NULL AND (si.plan_id = $2 OR si.pending_plan_id = $2)`,
+		SELECT count(*) FROM subscriptions s
+		WHERE s.customer_id = $1 AND (s.plan_id = $2 OR s.pending_plan_id = $2)`,
 		r.custID, planP.ID).Scan(&live); err != nil {
-		t.Fatalf("count items on plan P: %v", err)
+		t.Fatalf("count subscriptions on plan P: %v", err)
 	}
 	if live != 0 {
-		t.Errorf("%d items of the customer on plan P, want 0", live)
+		t.Errorf("%d subscriptions of the customer on plan P, want 0", live)
 	}
 }

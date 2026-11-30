@@ -209,23 +209,18 @@ func (lf *liveFixture) exec(t *testing.T, query string, args ...any) {
 func (lf *liveFixture) addSub(t *testing.T, planID string, start, end time.Time) string {
 	t.Helper()
 	subID := postgres.NewID("hc_sub")
-	itemID := postgres.NewID("hc_si")
 	now := time.Now().UTC()
 	lf.exec(t, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at, livemode
-		) VALUES ($1, $2, $3, 'Second Sub', $4, 'active', 'anniversary', $5, $6, $6, $7, $7, false)
-	`, subID, lf.tenantID, "code-"+subID, lf.customerID, start, end, now)
+		) VALUES ($1, $2, $3, 'Second Sub', $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8, false)
+	`, subID, lf.tenantID, "code-"+subID, lf.customerID, planID, start, end, now)
 	lf.exec(t, `
-		INSERT INTO subscription_items (id, tenant_id, subscription_id, plan_id, metadata, created_at, updated_at, livemode)
-		VALUES ($1, $2, $3, $4, '{}'::jsonb, $5, $5, false)
-	`, itemID, lf.tenantID, subID, planID, now)
-	lf.exec(t, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id, plan_id, starts_at, source, livemode)
-		VALUES ($1, $2, $3, $4, $5, 'create', false)
-	`, lf.tenantID, subID, itemID, planID, start)
+		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source, livemode)
+		VALUES ($1, $2, $3, $4, 'create', false)
+	`, lf.tenantID, subID, planID, start)
 	return subID
 }
 
@@ -293,7 +288,7 @@ func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T)
 		t.Fatalf("estimated remaining before the change = %d, want 8000", got)
 	}
 	changedAt := time.Now().UTC()
-	testutil.EarlierReleaseItemChange(t, lf.ctx, lf.db, lf.tenantID, lf.itemID, changedAt, planB.ID)
+	testutil.EarlierReleasePlanChange(t, lf.ctx, lf.db, lf.tenantID, lf.subID, changedAt, planB.ID)
 	lf.insertUsage(t, tok.ID, 500, changedAt.Add(time.Millisecond))     // $5.00 of tok after the change
 	lf.insertUsage(t, tok.ID, 900, lf.cycleStart.Add(time.Hour))        // $9.00 of tok BEFORE the plan carried the meter: not billed
 	lf.insertUsage(t, lf.meterID, 700, changedAt.Add(time.Millisecond)) // $7.00 of calls AFTER the plan dropped the meter: not billed

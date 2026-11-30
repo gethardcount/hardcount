@@ -65,7 +65,7 @@ func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 // Mutation: drop the ErrPeriodMoved mapping in the cancel handler → a 500,
 // which the idempotency layer stores and replays.
 func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
-	r := newLagRig(t, "in_arrears", false)
+	r := newLagRig(t, "in_arrears")
 	cancelAt := lagP0.Add(15 * 24 * time.Hour)
 	runAt := lagB.Add(time.Hour)
 	const key = "idem-e2e-cancel-period-closed"

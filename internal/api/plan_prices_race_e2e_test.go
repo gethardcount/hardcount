@@ -193,9 +193,11 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO plan_price_versions")
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3w", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
-			"items": []map[string]any{{"plan_id": plan}},
+			"plan_id": plan,
 		})
-		testutil.WaitForLockWaiter(t, context.Background(), admin, "FOR KEY SHARE")
+		// The create waits at its insert: the plan_id foreign key's check
+		// takes the plan FOR KEY SHARE, which the write holds FOR UPDATE.
+		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO subscriptions")
 		h.release()
 		e := wait(t, "edit", edit)
 		if e.code != http.StatusOK || flowStr(e.body, "effective") != "now" {
@@ -226,7 +228,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		h := hold(t, admin, `SELECT 1 FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE`, r.tenantID)
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3s", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
-			"items": []map[string]any{{"plan_id": plan}},
+			"plan_id": plan,
 		})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, numberRowLockSQL)
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})
@@ -268,8 +270,7 @@ func TestE2E_PlanPrices_PlanChangeAgainstPriceWrites(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		cust := r.customer("pp-c10-" + string(rune('a'+i)))
 		sub, _, _ := r.subscribe(time.Time{}, cust, planA)
-		item := flowStr(flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions/"+sub, nil, http.StatusOK), "items")[0], "id")
-		change := r.async(http.MethodPatch, "/v1/subscriptions/"+sub+"/items/"+item, map[string]any{"new_plan_id": planB})
+		change := r.async(http.MethodPost, "/v1/subscriptions/"+sub+"/schedule-plan-change", map[string]any{"plan_id": planB})
 		ea := r.async(http.MethodPatch, "/v1/plans/"+planA+"/prices/"+aIDs[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "1"})
 		eb := r.async(http.MethodPatch, "/v1/plans/"+planB+"/prices/"+bIDs[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "2"})
 		for what, ch := range map[string]<-chan ppResp{"plan change": change, "edit A": ea, "edit B": eb} {

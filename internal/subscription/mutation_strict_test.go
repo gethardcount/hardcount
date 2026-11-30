@@ -3,7 +3,6 @@ package subscription
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,46 +22,47 @@ func TestMutationRoutes_UnknownFieldRefused(t *testing.T) {
 	cases := []struct {
 		method, path, body, param string
 	}{
-		{http.MethodPatch, "/sub_1/items/item_1", `{"new_plan_id":"plan_2","immediately":true}`, "immediately"},
+		{http.MethodPost, "/sub_1/schedule-plan-change", `{"plan_id":"plan_2","immediately":true}`, "immediately"},
 		{http.MethodPost, "/sub_1/schedule-cancel", `{"cancel_at_period_end":true}`, "cancel_at_period_end"},
 	}
 	runUnknownFieldCases(t, srv, cases)
 }
 
-// TestUpdateItem_ImmediateAndQuantityRefused: an item changes only by a plan
-// change at the end of the period. A body that asks for a change now, or for
-// a quantity, is refused with a 422 naming the field, and nothing is
+// TestSchedulePlanChange_ChangeNowAndOldFieldsRefused: the plan changes only
+// at the end of the period. A body that asks for a change now, for a
+// quantity, or names the new plan by the field the item route took
+// (new_plan_id), is refused with a 422 naming the field, and nothing is
 // scheduled.
-func TestUpdateItem_ImmediateAndQuantityRefused(t *testing.T) {
+func TestSchedulePlanChange_ChangeNowAndOldFieldsRefused(t *testing.T) {
 	store := newMemStore()
-	subID, itemID := seedSubWithItemAt(t, store, "t1", "cus_1", "plan_1", proPeriodStart, proPeriodEnd)
+	subID := seedSubAt(t, store, "t1", "cus_1", "plan_1", proPeriodStart, proPeriodEnd)
 	h := NewHandler(NewService(store, nil))
-	path := "/" + subID + "/items/" + itemID
+	path := "/" + subID + "/schedule-plan-change"
 	runUnknownFieldCases(t, h.Routes(), []struct{ method, path, body, param string }{
-		{http.MethodPatch, path, `{"new_plan_id":"plan_2","immediate":true}`, "immediate"},
-		{http.MethodPatch, path, `{"new_plan_id":"plan_2","immediate":false}`, "immediate"},
-		{http.MethodPatch, path, `{"quantity":3}`, "quantity"},
-		{http.MethodPatch, path, `{"new_plan_id":"plan_2","quantity":3}`, "quantity"},
+		{http.MethodPost, path, `{"plan_id":"plan_2","immediate":true}`, "immediate"},
+		{http.MethodPost, path, `{"plan_id":"plan_2","immediate":false}`, "immediate"},
+		{http.MethodPost, path, `{"quantity":3}`, "quantity"},
+		{http.MethodPost, path, `{"new_plan_id":"plan_2"}`, "new_plan_id"},
 	})
 	sub, err := store.Get(auth.WithTenantID(context.Background(), "t1"), "t1", subID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if it := sub.Items[0]; it.PlanID != "plan_1" || it.PendingPlanID != "" {
-		t.Errorf("item = plan %s, pending %q; want plan_1, nothing scheduled", it.PlanID, it.PendingPlanID)
+	if sub.PlanID != "plan_1" || sub.PendingPlanID != "" {
+		t.Errorf("subscription = plan %s, pending %q; want plan_1, nothing scheduled", sub.PlanID, sub.PendingPlanID)
 	}
 }
 
-// TestCreate_ItemQuantityRefused: an item has no quantity, so a create body
-// that sends one is refused with a 422 naming it, whatever its value, and no
-// subscription is made.
-func TestCreate_ItemQuantityRefused(t *testing.T) {
+// TestCreate_ItemsRefused: a subscription holds one plan, named by plan_id.
+// A create body with items, the shape earlier releases took, is refused
+// with a 422 naming items, as any unknown field is, whatever it holds, and
+// no subscription is made.
+func TestCreate_ItemsRefused(t *testing.T) {
 	store := newMemStore()
 	h := NewHandler(NewService(store, nil))
-	const body = `{"code":"seq","display_name":"Seq","customer_id":"cus_1","items":[{"plan_id":"plan_1","quantity":%d}]}`
 	runUnknownFieldCases(t, h.Routes(), []struct{ method, path, body, param string }{
-		{http.MethodPost, "/", fmt.Sprintf(body, 1), "quantity"},
-		{http.MethodPost, "/", fmt.Sprintf(body, 3), "quantity"},
+		{http.MethodPost, "/", `{"code":"seq","display_name":"Seq","customer_id":"cus_1","items":[{"plan_id":"plan_1"}]}`, "items"},
+		{http.MethodPost, "/", `{"code":"seq","display_name":"Seq","customer_id":"cus_1","plan_id":"plan_1","items":[]}`, "items"},
 	})
 	if n := len(store.subs); n != 0 {
 		t.Errorf("%d subscriptions saved, want none", n)

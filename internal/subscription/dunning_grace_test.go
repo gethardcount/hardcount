@@ -60,7 +60,7 @@ func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	t.Helper()
 	store := newMemStore()
 	clk := clock.NewFake(now)
-	subID, _ := seedSubWithItemAt(t, store, "t1", "cus_1", "plan_a", periodEnd.AddDate(0, -1, 0), periodEnd)
+	subID := seedSubAt(t, store, "t1", "cus_1", "plan_a", periodEnd.AddDate(0, -1, 0), periodEnd)
 	sub := store.subs[subID]
 	next := periodEnd
 	sub.NextBillingAt = &next

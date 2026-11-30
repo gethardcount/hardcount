@@ -38,8 +38,8 @@ import (
 // cancel price their final invoice (usage
 // reads and the tax call, a network call for a Stripe Tax tenant) BEFORE
 // their transaction. The transaction's first statement is
-// a compare-and-set on the period the plan was priced from; then the items and
-// the billing-interval rows are compared with the ones planned. Anything that
+// a compare-and-set on the period the plan was priced from; then the
+// billing-interval rows are compared with the ones planned. Anything that
 // moved answers
 // ErrPeriodMoved with nothing written, and the cancel plans once more.
 //
@@ -383,7 +383,7 @@ func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxR
 		}
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code: fmt.Sprintf("sub-arrears-%d", i), DisplayName: "Arrears", CustomerID: cust.ID,
-			Items:  []domain.SubscriptionItem{{PlanID: plan.ID}},
+			PlanID: plan.ID,
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 			StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 		})
@@ -518,10 +518,10 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 // call: it timed out (raceTimeout) and the cancel committed what it had
 // priced.
 //
-// No writer changes an active subscription's items in the middle of a period
-// now. The item cases write the rows an earlier release's item change left
-// (testutil.EarlierRelease*), standing in for such a writer, so the checks
-// that catch one (sameItems, sameIntervals) stay proven.
+// No writer changes an active subscription's plan in the middle of a period
+// now. The plan cases write the rows an earlier release's plan change left
+// (testutil.EarlierReleasePlanChange), standing in for such a writer, so the
+// check that catches one (sameIntervals) stays proven.
 func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
@@ -541,15 +541,15 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.engine.SetTaxProviderResolver(p)
 		return p
 	}
-	item := func(t *testing.T, r *prepaidCancelRig) domain.SubscriptionItem {
+	planOf := func(t *testing.T, r *prepaidCancelRig) string {
 		t.Helper()
 		sub, err := subscription.NewPostgresStore(r.db).Get(r.ctx, r.tenantID, r.subID)
-		if err != nil || len(sub.Items) != 1 {
-			t.Fatalf("read subscription: %v items=%d", err, len(sub.Items))
+		if err != nil {
+			t.Fatalf("read subscription: %v", err)
 		}
-		return sub.Items[0]
+		return sub.PlanID
 	}
-	// otherPlan is a second in-advance plan the item can move to.
+	// otherPlan is a second in-advance plan the subscription can move to.
 	otherPlan := func(t *testing.T, r *prepaidCancelRig) domain.Plan {
 		t.Helper()
 		plan, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
@@ -562,57 +562,31 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		return plan
 	}
 
-	// (a) A plan change: the items read on the transaction are not the
-	// planned ones (sameItems). Mutation M4 drops that check → one plan.
+	// (a) A plan change: the billing-interval rows read on the transaction
+	// are not the planned ones (sameIntervals). Mutation M4 drops that check
+	// → one plan.
 	t.Run("plan changed", func(t *testing.T) {
 		r := newPrepaidCancelRig(t, db, "P1-23 replan plan", prepaidRigOpts{usageUnits: 3000})
 		evidenced(r)
-		it, plus := item(t, r), otherPlan(t, r)
+		plus := otherPlan(t, r)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "plan change", func(ctx context.Context) error {
-			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), plus.ID)
+			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), plus.ID)
 			return nil
 		})
 		r.cancelImmediately(t)
 		pe.check(t)
 		if n := p.count(); n != 2 {
-			t.Errorf("tax calculations = %d, want 2: the cancel must plan again from the changed items", n)
+			t.Errorf("tax calculations = %d, want 2: the cancel must plan again from the changed plan", n)
 		}
-		if got := item(t, r); got.PlanID != plus.ID {
-			t.Errorf("item plan = %s, want %s (the change committed)", got.PlanID, plus.ID)
-		}
-		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
-	})
-
-	// An item removed: its billing interval only gets an end, which the
-	// interval check leaves out, so only the items read on the transaction
-	// show it. Mutation M4 (drop sameItems) → one plan.
-	t.Run("item removed", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 replan removal", prepaidRigOpts{usageUnits: 3000})
-		evidenced(r)
-		addOn, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "add-on", Name: "Add-on", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: 1000, BaseBillTiming: domain.BillInArrears,
-		})
-		if err != nil {
-			t.Fatalf("create add-on plan: %v", err)
-		}
-		added := testutil.EarlierReleaseItemAddition(t, r.ctx, r.db, r.tenantID, r.subID, addOn.ID, prepaidPeriodStart)
-		var pe probeErrs
-		p := changeDuringFirstCall(r, &pe, "remove an item", func(ctx context.Context) error {
-			testutil.EarlierReleaseItemRemoval(t, ctx, r.db, r.tenantID, added, clock.Now(ctx))
-			return nil
-		})
-		r.cancelImmediately(t)
-		pe.check(t)
-		if n := p.count(); n != 2 {
-			t.Errorf("tax calculations = %d, want 2: the cancel must plan again without the removed item", n)
+		if got := planOf(t, r); got != plus.ID {
+			t.Errorf("plan = %s, want %s (the change committed)", got, plus.ID)
 		}
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
 
 	// The billing run closes the period while the cancel is priced: the
-	// period moves and no item does. The cancel's instant is bound before the
+	// period moves and the plan does not. The cancel's instant is bound before the
 	// boundary, as dunning's is, so the next attempt finds a period that
 	// starts after it and does not plan: the cancel returns ErrPeriodMoved
 	// with nothing written, and June's usage is billed once, on the period's
@@ -658,41 +632,17 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 	})
 
-	// (e) Changes that leave the live items as they were: an item added then
-	// removed, a plan changed and changed back. sameItems passes; the
-	// billing-interval rows do not. Mutation M4 (drop sameIntervals) → one
-	// plan.
-	t.Run("item added then removed", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 replan add-remove", prepaidRigOpts{usageUnits: 3000})
-		evidenced(r)
-		addOn, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "add-on", Name: "Add-on", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: 1000, BaseBillTiming: domain.BillInAdvance,
-		})
-		if err != nil {
-			t.Fatalf("create add-on plan: %v", err)
-		}
-		var pe probeErrs
-		p := changeDuringFirstCall(r, &pe, "add then remove an item", func(ctx context.Context) error {
-			added := testutil.EarlierReleaseItemAddition(t, ctx, r.db, r.tenantID, r.subID, addOn.ID, clock.Now(ctx))
-			testutil.EarlierReleaseItemRemoval(t, ctx, r.db, r.tenantID, added, clock.Now(ctx))
-			return nil
-		})
-		r.cancelImmediately(t)
-		pe.check(t)
-		if n := p.count(); n != 2 {
-			t.Errorf("tax calculations = %d, want 2: an item that came and went changes the billing intervals", n)
-		}
-		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
-	})
+	// (e) A change that leaves the plan as it was: a plan changed and changed
+	// back. The plan reads the same; the billing-interval rows do not.
+	// Mutation M4 (drop sameIntervals) → one plan.
 	t.Run("plan changed and changed back", func(t *testing.T) {
 		r := newPrepaidCancelRig(t, db, "P1-23 replan plan back", prepaidRigOpts{usageUnits: 3000})
 		evidenced(r)
-		it, plus := item(t, r), otherPlan(t, r)
+		was, plus := planOf(t, r), otherPlan(t, r)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "plan change and back", func(ctx context.Context) error {
-			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), plus.ID)
-			testutil.EarlierReleaseItemChange(t, ctx, r.db, r.tenantID, it.ID, clock.Now(ctx), it.PlanID)
+			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), plus.ID)
+			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), was)
 			return nil
 		})
 		r.cancelImmediately(t)
@@ -806,7 +756,7 @@ func cancelAtTheEnd() domain.DunningPolicy {
 // cancel cancel at that instant (ADR-139).
 //   - A plan change while the cancel is priced (the rows an earlier
 //     release's change left, standing in for a writer that changes the
-//     items): the cancel plans again within dunning's attempt, and the run
+//     plan): the cancel plans again within dunning's attempt, and the run
 //     ends as after any cancel, not action_failed. Mutation M6 (one attempt)
 //     → action_failed.
 //   - The period re-anchored to start after dunning's instant, between
@@ -834,7 +784,7 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 			if !hooked.CompareAndSwap(false, true) {
 				return
 			}
-			testutil.EarlierReleaseItemChange(t, r.ctx, r.db, r.tenantID, r.sub.Items[0].ID, time.Now().UTC(), plus.ID)
+			testutil.EarlierReleasePlanChange(t, r.ctx, r.db, r.tenantID, r.sub.ID, time.Now().UTC(), plus.ID)
 		}
 		if _, errs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(errs) != 0 {
 			t.Fatalf("dunning tick: %v", errs)
@@ -844,8 +794,8 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read subscription: %v", err)
 		}
-		if sub.Status != domain.SubscriptionCanceled || len(sub.Items) != 1 || sub.Items[0].PlanID != plus.ID {
-			t.Fatalf("subscription status=%s items=%+v, want canceled on the changed plan %s", sub.Status, sub.Items, plus.ID)
+		if sub.Status != domain.SubscriptionCanceled || sub.PlanID != plus.ID {
+			t.Fatalf("subscription status=%s plan=%s, want canceled on the changed plan %s", sub.Status, sub.PlanID, plus.ID)
 		}
 		run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
 		if err != nil {

@@ -27,7 +27,7 @@ import (
 // and 2 days of a 23-day window, 3500c.
 //
 // The two plan changes are the rows a release before migration 00254 left:
-// it changed an item's plan in the middle of a period.
+// it changed a subscription's plan in the middle of a period.
 //
 // Real server over HTTP, real Postgres.
 func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
@@ -83,12 +83,12 @@ func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
 		}
 	}
 	changePlans := func(r *lagRig) {
-		testutil.EarlierReleaseItemChange(t, uwCtx(first), r.db, r.tenantID, r.itemA, first, r.planB)
-		testutil.EarlierReleaseItemChange(t, uwCtx(second), r.db, r.tenantID, r.itemA, second, r.planA)
+		testutil.EarlierReleasePlanChange(t, uwCtx(first), r.db, r.tenantID, r.subID, first, r.planB)
+		testutil.EarlierReleasePlanChange(t, uwCtx(second), r.db, r.tenantID, r.subID, second, r.planA)
 	}
 
 	t.Run("cycle close", func(t *testing.T) {
-		r := newLagRig(t, "in_arrears", false)
+		r := newLagRig(t, "in_arrears")
 		changePlans(r)
 		r.run(lagB.Add(time.Hour))
 		check(t, baseLines(r, "subscription_cycle"), []line{
@@ -99,7 +99,7 @@ func TestArrearsBaseSegments_DaysAddUpToThePeriod(t *testing.T) {
 	})
 
 	t.Run("immediate cancel", func(t *testing.T) {
-		r := newLagRig(t, "in_arrears", false)
+		r := newLagRig(t, "in_arrears")
 		changePlans(r)
 		r.cancelNow(time.Date(2026, 4, 24, 0, 0, 0, 0, time.UTC))
 		check(t, baseLines(r, "subscription_cancel"), []line{

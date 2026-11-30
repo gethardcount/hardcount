@@ -53,14 +53,14 @@ func (c *capturingAudit) actions() []string {
 
 // A plan change scheduled for renewal names the plan it changes from: its
 // line reads "Basic → Pro at renewal on <date>" (S-17), not "at renewal on
-// <date>" with no plans. The item keeps its plan until the boundary, so the
-// old plan is the plan the item still has after the change.
-func TestHandler_UpdateItem_ScheduledPlanChangeAuditNamesBothPlans(t *testing.T) {
+// <date>" with no plans. The subscription keeps its plan until the boundary,
+// so the old plan is the plan it still has after the change.
+func TestHandler_SchedulePlanChange_AuditNamesBothPlans(t *testing.T) {
 	ctx := context.Background()
 	tenantID := "t1"
 
 	store := newMemStore()
-	subID, itemID := seedSubWithItem(t, store, tenantID, "cus_1", "plan_old")
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
 
 	svc := NewService(store, nil)
 	svc.SetPlanReader(&plansMock{plans: map[string]domain.Plan{
@@ -71,20 +71,25 @@ func TestHandler_UpdateItem_ScheduledPlanChangeAuditNamesBothPlans(t *testing.T)
 	rec := &capturingAudit{}
 	h.SetAuditLogger(rec)
 
-	body, _ := json.Marshal(PlanChangeInput{NewPlanID: "plan_new"})
-	req := updateItemURL(auth.WithTenantID(ctx, tenantID), subID, itemID, body)
+	body, _ := json.Marshal(PlanChangeInput{PlanID: "plan_new"})
 	rr := httptest.NewRecorder()
-	h.updateItem(rr, req)
+	h.schedulePlanChange(rr, planChangeRequest(auth.WithTenantID(ctx, tenantID), http.MethodPost, subID, body))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
 	}
 
-	entry, ok := rec.firstOf(domain.AuditActionSubscriptionItemUpdated)
+	entry, ok := rec.firstOf(domain.AuditActionSubscriptionPlanChange)
 	if !ok {
-		t.Fatalf("expected a subscription.item_updated audit row; got actions=%v", rec.actions())
+		t.Fatalf("expected a %s audit row; got actions=%v", domain.AuditActionSubscriptionPlanChange, rec.actions())
+	}
+	if entry.meta["action"] != domain.SubAuditPlanChangeScheduled {
+		t.Errorf("action: got %v, want %s", entry.meta["action"], domain.SubAuditPlanChangeScheduled)
 	}
 	if entry.meta["old_plan_id"] != "plan_old" || entry.meta["new_plan_id"] != "plan_new" {
 		t.Errorf("old_plan_id, new_plan_id: got %v, %v; want plan_old, plan_new", entry.meta["old_plan_id"], entry.meta["new_plan_id"])
+	}
+	if _, ok := entry.meta["item_id"]; ok {
+		t.Errorf("the row names item %v, want no item", entry.meta["item_id"])
 	}
 	effectiveAt, ok := entry.meta["effective_at"].(time.Time)
 	if !ok {

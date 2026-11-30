@@ -13,18 +13,18 @@
  */
 import type { BillingFailure } from './billingFailure';
 import type { SubscriptionBillingTime } from './subscriptionBillingTime';
-import type { SubscriptionItem } from './subscriptionItem';
 import type { SubscriptionStatus } from './subscriptionStatus';
 
 /**
- * A customer's subscription: the plans it bills (its `items`), its
- * status and its current billing period. Every route under
- * `/v1/subscriptions` that returns a subscription returns this
- * object, with its items.
+ * A customer's subscription: the plan it bills, a plan change
+ * scheduled for the end of the current period, its status and its
+ * current billing period. Every route under `/v1/subscriptions` that
+ * returns a subscription returns this object.
  *
- * A subscription bills in one currency, the currency of its plans.
- * All its items share one billing interval and one base-fee timing.
- * Usage, and a base fee billed in arrears, are invoiced when a period
+ * A subscription bills in one currency, the currency of its plan. A
+ * customer who needs two plans has two subscriptions, which may not
+ * bill the same meter. Usage, and a base fee billed in arrears, are
+ * invoiced when a period
  * ends. A base fee billed in advance is invoiced when its period
  * starts: the first one in the same transaction that creates the
  * subscription, each later one on the invoice that closes the period
@@ -44,8 +44,25 @@ export interface Subscription {
   display_name: string;
   /** The customer the subscription bills (`hc_cus_…`). */
   customer_id: string;
-  /** The subscription's priced lines. Each item names its plan. */
-  items?: SubscriptionItem[];
+  /**
+     * The plan the subscription bills now (`hc_pln_…`): its base fee
+     * and its usage prices. A scheduled plan change shows in
+     * `pending_plan_id` until it takes effect. Absent only on a
+     * canceled subscription that an earlier release left with no plan.
+     */
+  plan_id?: string;
+  /**
+     * The plan the subscription moves to at
+     * `pending_plan_effective_at` (`hc_pln_…`). Absent when no change
+     * is scheduled.
+     */
+  pending_plan_id?: string;
+  /**
+     * When the scheduled plan change takes effect: the end of the
+     * period in which it was scheduled. Absent when no change is
+     * scheduled.
+     */
+  pending_plan_effective_at?: string;
   /**
      * Where the subscription is in its life.
      *

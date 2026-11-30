@@ -22,7 +22,7 @@ import (
 
 // TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E: ADR-012 snaps the first
 // period start BACKWARD to the creation day's midnight, and the create opens
-// the item's billing interval at that period start, not at the raw creation
+// the subscription's billing interval at that period start, not at the raw creation
 // instant. The close then bills a full base for the first period, not
 // "prorated 30/31 days" (found live, FLOW I1 invoice NIM-000247).
 //
@@ -68,7 +68,7 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-first-period", DisplayName: "First Period",
 		CustomerID: cust.ID,
-		Items:      []domain.SubscriptionItem{{PlanID: plan.ID}},
+		PlanID:     plan.ID,
 		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})
@@ -77,11 +77,11 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, anchorDay)
 
-	// The item's interval opens at the period start, though the item was
+	// The interval opens at the period start, though the subscription was
 	// created later that day.
-	intervals, err := subStore.ListItemIntervals(ctx, tenantID, sub.ID)
+	intervals, err := subStore.ListPlanIntervals(ctx, tenantID, sub.ID)
 	if err != nil {
-		t.Fatalf("list item intervals: %v", err)
+		t.Fatalf("list plan intervals: %v", err)
 	}
 	if len(intervals) != 1 || !intervals[0].StartsAt.Equal(periodStart) {
 		t.Fatalf("intervals = %+v, want one opening at the period start %v", intervals, periodStart)
