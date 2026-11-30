@@ -23,12 +23,14 @@ const LockTimeoutRunbookPath = "docs/ops/runbook/migration-failed-midway.md#it-w
 const pgLockNotAvailable = "55P03"
 
 // ErrNoMigrationRecord says the database has tables but goose has not
-// recorded migration 180. Up, Down and CheckSchemaReady return it before
-// they change anything; `hardcount migrate status` shows it as
-// PlanUnrecorded.
+// recorded the baseline, migration 259. A database from a release before
+// v0.11.0 is one: its record stops below 259. Up, Down and
+// CheckSchemaReady return it before they change anything; `hardcount
+// migrate status` shows it as PlanUnrecorded.
 var ErrNoMigrationRecord = errors.New("this database has tables but no migration record " +
-	"(goose_db_version has no row for 180), so Hardcount cannot tell which version they are at. Nothing was changed. " +
-	"Restore the backup together with its migration table, or use an empty database. " +
+	"from v0.11.0 or later (goose_db_version has no row for 259), so this release cannot upgrade it. Nothing was changed. " +
+	"A database from a Hardcount release before v0.11.0 upgrades to v0.11.0 first, then to this release. " +
+	"Otherwise, restore the backup together with its migration table, or use an empty database. " +
 	"Upgrading from Velox 0.8.x is not supported; install fresh. Steps: " + RunbookPath)
 
 // VeloxRunbookPath is the operator page for a database Velox made.
@@ -46,7 +48,7 @@ var ErrVeloxDatabase = errors.New("this database was made by Velox, Hardcount's 
 // records nothing for it.
 type FileError struct {
 	Version int64
-	// Name is the file name, or "00180 baseline" for migration 180.
+	// Name is the file name, or "00259 baseline" for the baseline.
 	Name string
 	// NoTx is true for an index-build file, which runs without a
 	// transaction.

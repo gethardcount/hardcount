@@ -15,13 +15,18 @@ var ErrNothingToRollBack = errors.New("no migration is applied: nothing to roll 
 // Down rolls back the latest migration, one step, and returns the version
 // the database is at afterwards. It is the local loop for writing a new
 // migration. `hardcount migrate rollback` refuses outside APP_ENV=local,
-// because rolling back loses data the newer release wrote. Migration 180
+// because rolling back loses data the newer release wrote. The baseline
 // never rolls back (errBaselineDown).
 func Down(dsn string) (int64, error) {
 	return down(context.Background(), dsn, migrationFiles(), -1)
 }
 
 // down rolls back one step when to < 0, or every migration above to.
+//
+// One step is every migration above the second-highest applied version,
+// not goose's Down. Down looks up the migration of every applied row, and
+// a database v0.11.0 migrated file by file keeps rows below the baseline
+// that no file ships, so Down would fail on them.
 func down(ctx context.Context, dsn string, fsys fs.FS, to int64) (int64, error) {
 	db, err := openPool(dsn)
 	if err != nil {
@@ -46,17 +51,16 @@ func down(ctx context.Context, dsn string, fsys fs.FS, to int64) (int64, error) 
 		return 0, err
 	}
 	if to < 0 {
-		_, err = p.Down(ctx)
-	} else {
-		_, err = p.DownTo(ctx, to)
+		to = 0
+		if n := len(st.applied); n > 1 {
+			to = st.applied[n-2]
+		}
 	}
-	if err != nil {
+	if _, err = p.DownTo(ctx, to); err != nil {
 		var partial *goose.PartialError
 		switch {
 		case errors.Is(err, errBaselineDown):
 			return st.gooseVersion(), errBaselineDown
-		case errors.Is(err, goose.ErrNoNextVersion):
-			return st.gooseVersion(), ErrNothingToRollBack
 		case errors.As(err, &partial):
 			src := partial.Failed.Source
 			noTx := src.Type == goose.TypeSQL && isNoTxFile(fsys, src.Path)

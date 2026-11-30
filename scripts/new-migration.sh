@@ -32,7 +32,7 @@ esac
 root="$(git rev-parse --show-toplevel)"
 rel="internal/platform/migrate/sql"
 
-highest=180 # migration 180 is the baseline
+highest=259 # migration 259 is the baseline
 seen_in="the baseline"
 consider() { # $1: a path, $2: where it was seen
   local base="${1##*/}"

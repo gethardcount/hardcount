@@ -1,7 +1,7 @@
 // Package migrate applies Hardcount's database migrations with goose
 // (ADR-125).
 //
-// Migration 180 is a Go migration that runs the baseline, the starting
+// Migration 259 is a Go migration that runs the baseline, the starting
 // schema, on an empty database (baseline.go). Files after it live in sql/
 // as NNNNN_name.sql. Each command first reads goose's record, read-only
 // (state.go).
@@ -25,8 +25,8 @@ import (
 	"github.com/pressly/goose/v3/lock"
 )
 
-// sql/ holds the migrations after 180. README.md keeps the embed valid
-// while there are none; goose collects only *.sql and *.go files.
+// sql/ holds the migrations after the baseline. README.md keeps the embed
+// valid while there are none; goose collects only *.sql and *.go files.
 //
 //go:embed sql
 var sqlFS embed.FS
@@ -65,7 +65,7 @@ func migrationFiles() fs.FS {
 // closes it before returning.
 //
 // One connection is enough. goose runs every file on the connection that
-// holds its lock, and a Go migration in a transaction (migration 180) uses
+// holds its lock, and a Go migration in a transaction (the baseline) uses
 // that same connection. A Go migration without a transaction would need a
 // second connection. goose refuses such a migration when the pool has one
 // connection, so the file fails loudly instead of waiting forever.
@@ -110,7 +110,7 @@ func newProvider(db *sql.DB, fsys fs.FS, locked bool) (*goose.Provider, error) {
 	opts := []goose.ProviderOption{
 		goose.WithTableName(versionTable),
 		goose.WithDisableGlobalRegistry(true),
-		goose.WithGoMigrations(newMigration180()),
+		goose.WithGoMigrations(newBaselineMigration()),
 	}
 	if locked {
 		inner, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(lockWaitPeriod, lockWaitPolls))
@@ -264,7 +264,7 @@ func upError(err error, fsys fs.FS, st state, applied []*goose.MigrationResult) 
 	return &FileError{Version: src.Version, Name: sourceName(src), NoTx: noTx, Err: partial.Err}
 }
 
-// sourceName is a migration's file name, or baselineName for 180.
+// sourceName is a migration's file name, or baselineName for the baseline.
 func sourceName(s *goose.Source) string {
 	if s.Version == baselineVersion && s.Type == goose.TypeGo {
 		return baselineName
