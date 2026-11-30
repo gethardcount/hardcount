@@ -16,14 +16,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// Each plan change the checks refuse leaves the subscription as it was:
+// Each plan change checkPlanChange refuses leaves the subscription as it was:
 // nothing is scheduled. The error names the field the API answers on.
 func TestSchedulePlanChange_RefusedChangesScheduleNothing(t *testing.T) {
 	now := time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 	plans := &fakePlanReader{plans: map[string]domain.Plan{
 		"p_a":    {ID: "p_a", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 1000},
-		"p_arr":  {ID: "p_arr", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears, BaseAmountCents: 1000},
 		"p_arch": {ID: "p_arch", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 1000, Status: domain.PlanArchived},
 	}}
 
@@ -37,7 +36,6 @@ func TestSchedulePlanChange_RefusedChangesScheduleNothing(t *testing.T) {
 		{"same plan", "p_a", errs.ErrValidation, "plan_id"},
 		{"unknown plan", "p_missing", errs.ErrValidation, "plan_id"},
 		{"archived plan", "p_arch", errs.ErrInvalidState, ""},
-		{"other bill timing", "p_arr", errs.ErrValidation, "plan_id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

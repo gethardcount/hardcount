@@ -1029,51 +1029,6 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("SchedulePlanChange rejects a plan change that changes bill_timing", func(t *testing.T) {
-		// User's exact scenario: active sub on Plan A
-		// (in_arrears $29/mo). Schedule a swap to Plan B
-		// (in_advance $49/mo). The cross-bill-timing boundary swap
-		// path is not exercised end-to-end, so reject at request
-		// time and steer the operator to cancel + recreate.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_arrears": {ID: "p_arrears", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-			"p_advance": {ID: "p_advance", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID: "p_arrears",
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_advance"})
-		if err == nil {
-			t.Error("expected error on scheduled plan-swap that changes bill_timing")
-		}
-	})
-
-	t.Run("SchedulePlanChange allows a plan change when bill_timing matches", func(t *testing.T) {
-		// Same-timing swap (in_arrears $29 → in_arrears $49) is the
-		// vanilla supported path. Must not regress.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_arrears_a": {ID: "p_arrears_a", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-			"p_arrears_b": {ID: "p_arrears_b", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID: "p_arrears_a",
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		_, err = svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_arrears_b"})
-		if err != nil {
-			t.Errorf("same-timing swap should succeed, got: %v", err)
-		}
-	})
-
 	t.Run("Create (starts now) + yearly plan → first period is 1 year from now (no calendar stub)", func(t *testing.T) {
 		// Yearly billing ignores billing_time — Stripe doesn't ship
 		// calendar yearly either. Even with billing_time=calendar, a

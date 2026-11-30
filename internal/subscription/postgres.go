@@ -961,23 +961,30 @@ func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSub
 }
 
 // refuseTimingChangeTx refuses a scheduled change from planID to a plan with
-// another bill timing. The close that applied it would bill a period that is
-// already invoiced, and fail on every run.
+// another billing timing. From in_advance to in_arrears, the close that
+// applied it would bill a period that is already invoiced, and fail on every
+// run if it had anything to bill.
 //
 // It runs after the write that names newPlanID: that write's foreign-key check
 // holds the plan FOR KEY SHARE, so a timing edit, which locks it FOR UPDATE,
-// committed first and is read here, or waits and finds the plan used.
+// committed first and is read here, or waits and finds the plan used. A write
+// that names the plan already pending takes no lock and needs none: the plan
+// was used before it.
 func refuseTimingChangeTx(ctx context.Context, tx *sql.Tx, planID, newPlanID string) error {
 	var current, next domain.BillTiming
 	if err := tx.QueryRowContext(ctx, `
-		SELECT own.base_bill_timing, new.base_bill_timing FROM plans own, plans new
-		WHERE own.id = $1 AND new.id = $2`, planID, newPlanID).Scan(&current, &next); err != nil {
-		return fmt.Errorf("check the plans' bill timing: %w", err)
+		SELECT own.base_bill_timing, next.base_bill_timing FROM plans own, plans next
+		WHERE own.id = $1 AND next.id = $2`, planID, newPlanID).Scan(&current, &next); err != nil {
+		return fmt.Errorf("check the plans' billing timing: %w", err)
 	}
-	if current != next {
-		return errTimingChange(current, next)
+	if current == next {
+		return nil
 	}
-	return nil
+	which := "This subscription's plan bills its base fee at the start of each period, and the new plan doesn't."
+	if next == domain.BillInAdvance {
+		which = "The new plan bills its base fee at the start of each period, and this subscription's plan doesn't."
+	}
+	return errs.Invalid("plan_id", which+" A plan change can't switch that: cancel the subscription and create a new one on the new plan.")
 }
 
 // refuseMeterOverlapTx runs the double-billing guard

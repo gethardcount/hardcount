@@ -193,7 +193,7 @@ type Store interface {
 	// caller's tx, which already holds the row (LockForPlanChangeTx), and
 	// returns the row as written. After the write it refuses another active
 	// subscription of the customer on the plan (already_on_plan), and checks
-	// again that the pending plan has the current plan's bill timing
+	// again that the pending plan has the current plan's billing timing
 	// (refuseTimingChangeTx) and prices no meter that another active
 	// subscription of the customer already bills (refuseMeterOverlapTx).
 	SetPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error)

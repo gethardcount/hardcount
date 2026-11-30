@@ -33,7 +33,7 @@ original text.
 
 ### Fixed
 
-- **A scheduled plan change is refused when the new plan's billing timing is edited during the request.** Before, the change could be accepted, and the subscription's close that applied it failed on every run if it had usage to bill.
+- **A plan change that switches the billing timing is refused also when the new plan is edited during the request.** Before, an `in_advance` subscription could be scheduled onto a plan just edited to `in_arrears`: the close that applied the change failed on every run if it had anything to bill. The refusal's message is plainer.
 - **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
 - **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
 - **An invoice is never finalized while its tax is pending.** With Stripe Tax, two finalize requests at once, or a finalize beside a tax retry, could do it. Finalize now answers `409` `invalid_state`. `hardcount-doctor` checks for it. [Errors](docs/api/errors.md#409-conflict)
