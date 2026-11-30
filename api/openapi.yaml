@@ -89,9 +89,9 @@ components:
           need a dashboard sign-in. Keep it on your server.
         - `hc_ingest_test_…` and `hc_ingest_live_…`: a usage-only key, for a
           gateway such as LiteLLM. It can call `POST /v1/usage-events`,
-          `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`
-          and `GET /v1/whoami`. Every other route that needs a credential
-          answers it 403.
+          `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`,
+          `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami`.
+          Every other route that needs a credential answers it 403.
 
         A missing, wrong, expired or revoked key gets 401. When the server
         cannot check the key (its database is down), the answer is 503 with
@@ -303,8 +303,8 @@ components:
     Forbidden:
       description: |
         The credential is valid but may not call this route. A usage-only
-        key (`hc_ingest_…`) can only send usage and call `GET /v1/whoami`;
-        use a secret key. The `message` names the permission the key
+        key (`hc_ingest_…`) can only send usage, read a customer's live
+        credit balance and call `GET /v1/whoami`; use a secret key. The `message` names the permission the key
         lacks. A browser request that would change data (POST, PUT, PATCH
         or DELETE) from a page on another site gets this 403 too, with the
         message `cross-site request blocked`.
@@ -23202,7 +23202,8 @@ paths:
         A top-up shows on the next read.
 
         Not included, so the figure can read high: tax, base fees billed at
-        period end, and amounts due on unpaid invoices. Requires a secret key.
+        period end, and amounts due on unpaid invoices. A usage-only key
+        (`hc_ingest_…`) or a secret key can call it.
       parameters:
         - name: customer_id
           in: path
@@ -25270,7 +25271,8 @@ paths:
       description: |
         Creates a key in the caller's mode. The full key (`raw_key`) appears
         in this answer only; Hardcount keeps a salted hash. An `ingest` key
-        can only send usage events: give it to LiteLLM or another gateway.
+        can only send usage events and read a customer's live credit
+        balance: give it to LiteLLM or another gateway.
         Writes an audit row.
       requestBody:
         required: true
@@ -25288,7 +25290,7 @@ paths:
                   type: string
                   enum: [secret, ingest]
                   default: secret
-                  description: "`secret` for full access, or `ingest` for a key that can only send usage events."
+                  description: "`secret` for full access, or `ingest` for a key that can only send usage events and read a customer's live credit balance."
                 expires_at:
                   type: string
                   format: date-time

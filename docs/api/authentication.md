@@ -56,11 +56,12 @@ switches it.
 | Type | `key_type` | Can call |
 |---|---|---|
 | Secret | `secret` | Every route of one account, in the key's mode, except the few only a dashboard session can call (below) |
-| Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend` and `GET /v1/whoami` |
+| Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`, `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami` |
 
 A usage-only key cannot backfill past usage, release held usage, read usage,
-read the credit balance or send a negative `quantity` (a correction). Do
-those with a secret key.
+read customers, read the credit balance other than the live one
+([Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)),
+or send a negative `quantity` (a correction). Do those with a secret key.
 
 A dashboard session (the cookie the dashboard gets when someone signs in)
 can do what a secret key can, in the mode the dashboard is in. That holds
@@ -78,7 +79,7 @@ create a live secret key. Only a session can:
 | Where the key lives | Give it |
 |---|---|
 | Your backend server | A secret key |
-| LiteLLM or another gateway that only reports usage | A usage-only key |
+| LiteLLM or another gateway that reports usage, and may read the live credit balance | A usage-only key |
 | A browser, a mobile app or any code your customers can read | No key. Call Hardcount from your server instead. |
 
 Give each server or gateway its own key. You can then rotate or revoke one
@@ -93,8 +94,10 @@ without touching the others, and each has its own
   with **Now** ([Rotate a key](../api-keys.md#rotate-a-key)).
 - **A usage-only key** can send usage for any customer in its mode. Usage
   can raise a bill. It cannot send a negative quantity, which lowers one.
-  It can read `GET /v1/whoami`. A repeated `idempotency_key` answers with
-  the event that first used that key in its mode. Rotate it too.
+  It can read `GET /v1/whoami`, and the live credit balance of a customer
+  whose Hardcount ID (`hc_cus_…`) it is given: it cannot list customers. A
+  repeated `idempotency_key` answers with the event that first used that key
+  in its mode. Rotate it too.
 
 A leaked secret test key exposes test data and the account settings, which
 both modes share. Test mode cannot charge a real card.

@@ -34,11 +34,16 @@ capitals, such as `USD`.
 
 ```
 GET /v1/credits/balance/{customer_id}/live
-Authorization: Bearer <secret key>
+Authorization: Bearer <usage-only key>
 ```
 
+Use the usage-only key your gateway sends usage with: besides
+`GET /v1/whoami`, this is the one read it can make. A secret key can make it
+too.
+
 `customer_id` is Hardcount's ID for the customer (`hc_cus_…`), not your
-external ID. Look it up once and keep it:
+external ID. Look it up once with a secret key, since a usage-only key
+cannot read customers, and keep it:
 
 ```bash
 curl -s "$HARDCOUNT/v1/customers?external_id=acme-1" \
@@ -47,8 +52,7 @@ curl -s "$HARDCOUNT/v1/customers?external_id=acme-1" \
 
 **You see:** the customer's ID, such as `hc_cus_…`.
 
-The read needs a secret key. A usage-only key cannot read credit. It
-answers:
+The read answers:
 
 ```json
 {
@@ -100,8 +104,8 @@ So treat it as a background read:
 - Keep polling each customer you are refusing, too. A refused customer sends
   no usage, so a poll that follows usage alone would never look at them
   again.
-- Store `estimated_remaining_cents` in your own cache (Redis, memory, your
-  database), with no expiry time.
+- Store `estimated_remaining_cents` with its `computed_at` in your own cache
+  (Redis, memory, your database), with no expiry time.
 - Before you serve a request, read your cache. Never call Hardcount in the
   request path.
 
@@ -110,8 +114,20 @@ or your cache drops it, a customer you were refusing is served again. So
 write the entry only after a read that worked, and never let a missing entry
 turn a refused customer back on.
 
-Between two polls a customer can spend a little more than they have. With a
-one-minute poll that is at most one minute of usage. Poll faster for a
+**Decide how old a figure may be.** A read can fail, and a failed read
+leaves the last figure in place. So pick an age, `STALE_AFTER` in the poller
+below: a figure older than that, by its `computed_at`, says nothing, and you
+treat the customer as unknown. Refuse them, or serve them and alert
+yourself: your choice. Set it above the time one loop takes, so a working
+poller never lets a figure reach it.
+
+**How far past zero a customer can go:** the usage of the figure's age.
+While reads work, that is one loop: the poll interval plus the time it takes
+to read every customer, and each read takes longer as a period's events grow
+(above). When reads fail, it is at most `STALE_AFTER` if you refuse a
+customer you cannot vouch for; if you serve them, it has no bound until a
+read works again. Add the gaps in
+[What the figure leaves out](#what-the-figure-leaves-out). Poll faster for a
 customer who is close to zero if that matters to you.
 
 ### The rate limit
@@ -121,8 +137,10 @@ for each API key. A poller that reads 1,000 customers a minute uses all of
 it. Every limit, its headers and the `429` answer:
 [Rate limits](api/rate-limits.md).
 
-- **Give the poller its own secret key.** Each key has its own limit, so the
-  poller then never slows the rest of your app's API calls.
+- **The reads never slow the gateway's usage.** A key has one count for the
+  usage routes and another for every other route, the live balance
+  included, so polling with the gateway's usage-only key never uses up what
+  it needs to send usage.
 - **On a `429`, wait the number of seconds in `Retry-After`**, then read
   that customer again. That is when the next request passes.
 - **More than about 1,000 customers to poll each minute?** Poll less often,
@@ -130,13 +148,15 @@ it. Every limit, its headers and the `429` answer:
   ([Change a limit](api/rate-limits.md#change-a-limit)).
 - **In production, the limit needs Redis.** While Redis is down, every
   read answers `429` with `Retry-After: 60`. The poller below then waits,
-  and keeps each customer's last figure.
+  and keeps each customer's last figure until it is `STALE_AFTER` old.
 
 ### A poller you can run
 
 This script uses only Python's standard library (Python 3.8 or later). It
-reads each customer once a minute, keeps the last good figure, and prints
-what your request path would decide.
+reads each customer once a minute, keeps the last good figure with its
+`computed_at`, and prints what your request path would decide: from a
+figure up to five minutes old, else from your choice for a customer it
+cannot vouch for.
 
 ```python
 """Poll each prepaid customer's live credit balance and keep the last good figure."""
@@ -146,16 +166,19 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 HARDCOUNT = os.environ["HARDCOUNT"]
-KEY = os.environ["HARDCOUNT_POLL_KEY"]   # a key used only by this poller
+KEY = os.environ["HARDCOUNT_KEY"]        # the usage-only key your gateway sends usage with
 CURRENCY = sys.argv[1].upper()           # the currency you bill these customers in
 CUSTOMERS = sys.argv[2:]                 # Hardcount customer IDs: hc_cus_…
-remaining = {}                           # your cache (Redis, memory, a table), no expiry
+STALE_AFTER = 300                        # seconds: an older figure says nothing
+ON_UNKNOWN = "refuse"                    # or "alert": serve, and tell yourself
+remaining = {}                           # your cache, no expiry: (cents, computed_at in Unix seconds)
 
 
 def read_remaining(customer_id):
-    """The customer's estimated_remaining_cents, or None when the read failed."""
+    """(estimated_remaining_cents, computed_at), or None when the read failed."""
     req = urllib.request.Request(
         f"{HARDCOUNT}/v1/credits/balance/{customer_id}/live",
         headers={"Authorization": f"Bearer {KEY}"})
@@ -173,14 +196,20 @@ def read_remaining(customer_id):
             print(f"{customer_id}: {err}, kept the last figure", file=sys.stderr)
             return None
         entry = next((b for b in body["balances"] if b["currency"] == CURRENCY), None)
-        return entry["estimated_remaining_cents"] if entry else 0   # no entry: no credit
+        computed = datetime.strptime(body["computed_at"][:19], "%Y-%m-%dT%H:%M:%S")
+        return ((entry["estimated_remaining_cents"] if entry else 0),   # no entry: no credit
+                computed.replace(tzinfo=timezone.utc).timestamp())
     return None
 
 
 def may_serve(customer_id):
     """Your request path reads only the cache, never Hardcount."""
-    left = remaining.get(customer_id)
-    return left is None or left > 0   # None: never polled yet. Serve or refuse: your choice.
+    figure = remaining.get(customer_id)
+    if figure is None or time.time() - figure[1] > STALE_AFTER:   # never read, or too old
+        if ON_UNKNOWN == "alert":
+            print(f"{customer_id}: no figure under {STALE_AFTER} s old, serving", file=sys.stderr)
+        return ON_UNKNOWN == "alert"
+    return figure[0] > 0
 
 
 while True:
@@ -188,7 +217,8 @@ while True:
         figure = read_remaining(customer_id)
         if figure is not None:        # store only a read that worked
             remaining[customer_id] = figure
-        print(f"{customer_id} remaining={remaining.get(customer_id)} serve={may_serve(customer_id)}", flush=True)
+        cents = remaining.get(customer_id, (None,))[0]
+        print(f"{customer_id} remaining={cents} serve={may_serve(customer_id)}", flush=True)
     time.sleep(60)
 ```
 
@@ -197,7 +227,7 @@ IDs to poll:
 
 ```bash
 export HARDCOUNT=http://localhost:8080
-export HARDCOUNT_POLL_KEY=hc_secret_test_…   # a secret key for the poller only
+export HARDCOUNT_KEY=hc_ingest_test_…   # the usage-only key your gateway sends usage with
 python3 poll_credit.py USD hc_cus_…
 ```
 
@@ -208,7 +238,9 @@ hc_cus_… remaining=3000 serve=True
 ```
 
 In your app, keep `remaining` in a shared cache instead of the script's
-dictionary, and call `may_serve()` from the request path.
+dictionary, and call `may_serve()` from the request path. The age is
+measured against `computed_at`, Hardcount's clock, so keep your server's
+clock in sync with it.
 
 ## When the read fails
 
@@ -216,7 +248,8 @@ The read answers `500` when Hardcount cannot work the figure out,
 including when it is cut off at 30 seconds. It never returns part of a
 figure. A read over the rate limit answers `429`.
 
-- Keep the last figure you stored for that customer. Do not clear it.
+- Keep the last figure you stored for that customer. Do not clear it. Once
+  it is older than `STALE_AFTER`, treat the customer as unknown.
 - Go on to the next customer. One failed read must not stop the loop.
 - Alert yourself. If a customer's pricing is set up wrongly, the read fails
   for that customer every time until the pricing is fixed.
@@ -262,6 +295,11 @@ has left, because these are not subtracted:
 - **Credit that expires before the period ends.** It counts as spendable
   until its expiry date. If the period's invoice is issued after that date,
   the invoice cannot draw on it.
+- **An invoice made while the read runs.** The read takes the balance and
+  the usage in separate steps. When a period closes, or a spend threshold
+  invoices, in between, one answer can take the balance from before that
+  invoice drew on it and the usage from after it, so the invoice's usage is
+  counted in neither. The next read is right again.
 
 It can read lower than the truth in one case:
 

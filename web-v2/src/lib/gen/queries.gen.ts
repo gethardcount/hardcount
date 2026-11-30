@@ -12611,7 +12611,8 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * A top-up shows on the next read.
  *
  * Not included, so the figure can read high: tax, base fees billed at
- * period end, and amounts due on unpaid invoices. Requires a secret key.
+ * period end, and amounts due on unpaid invoices. A usage-only key
+ * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */
 export const getLiveCreditBalance = async (customerId: string, options?: RequestInit): Promise<CreditLiveBalance> => {
@@ -15047,7 +15048,8 @@ export const getCreateApiKeyUrl = () => {
 /**
  * Creates a key in the caller's mode. The full key (`raw_key`) appears
  * in this answer only; Hardcount keeps a salted hash. An `ingest` key
- * can only send usage events: give it to LiteLLM or another gateway.
+ * can only send usage events and read a customer's live credit
+ * balance: give it to LiteLLM or another gateway.
  * Writes an audit row.
  * @summary Create an API key
  */

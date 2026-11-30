@@ -123,7 +123,7 @@ func sessionOnly(task string) auth.Access { return auth.Access{Session: task} }
 //     apikeyWrite;
 //   - price overrides, recipes: pricingWrite;
 //   - credit notes: invoiceWrite;
-//   - credits: customerWrite.
+//   - credits: customerWrite, but for the live balance (usageIngest).
 //
 // apikeyRead guards webhook events and their stream, and the audit log and
 // its export.
@@ -475,11 +475,14 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/credit-notes/{id}/void"}:                      needs(invoiceWrite).withAudit(explicit("creditnote.Service.Void (LogInTx)")),
 
 	// --- credits ------------------------------------------------------------
+	// The live balance is a gateway's read, so it needs only usage:ingest
+	// (ADR-133, amended 2026-11-30): the gateway's usage-only key reads it,
+	// and a secret key or a session, which hold every permission, still do.
 	{"GET", "/v1/credits/balances"}:                   needs(customerWrite).withPaging().withQuery("balance"),
 	{"POST", "/v1/credits/grant"}:                     needs(customerWrite).withAudit(explicit("credit.Service.Grant (LogInTx)")),
 	{"POST", "/v1/credits/adjust"}:                    needs(customerWrite).withAudit(explicit("credit.Service.Adjust (LogInTx)")),
 	{"GET", "/v1/credits/balance/{customer_id}"}:      needs(customerWrite),
-	{"GET", "/v1/credits/balance/{customer_id}/live"}: needs(customerWrite),
+	{"GET", "/v1/credits/balance/{customer_id}/live"}: needs(usageIngest),
 	{"GET", "/v1/credits/grants/{customer_id}"}:       needs(customerWrite).withQuery("include_exhausted"),
 	{"GET", "/v1/credits/ledger/{customer_id}"}:       needs(customerWrite).withPaging().withQuery("dir", "entry_type", "sort"),
 
