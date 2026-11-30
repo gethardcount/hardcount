@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Hardcount demo: one month of AI token billing for a demo customer, end to end.
+# Hardcount demo: a customer buys prepaid credit, uses AI tokens through a
+# gateway, and the month's invoice is paid from the credit, end to end.
 #
-#   ready-made token prices → a demo customer → token usage sent the way a
-#   LiteLLM proxy sends it → what the AI provider charges you → the invoice
-#   so far → your margin on that customer → the invoice issued now, and its
-#   PDF.
+#   ready-made token prices → a demo customer → what the AI provider charges
+#   you → prepaid credit sold → token usage sent the way a LiteLLM proxy
+#   sends it → the credit left, as a gateway reads it → the invoice so far →
+#   your margin on that customer → the invoice issued now, paid from credit,
+#   and its PDF.
 #
 # What each step does, and what to open in the dashboard: docs/quick-start.md
 #
@@ -47,10 +49,11 @@ USD='def usd: (if . < 0 then "-" else "" end) + "$" + ((fabs / 100 | floor) | to
 
 
 # req METHOD PATH [JSON_BODY] — curl with auth, fail-fast on non-2xx,
-# echo the response body.
+# echo the response body. REQ_KEY, when set, is the key to send instead of
+# the demo's own.
 req() {
   local method="$1" path="$2" body="${3:-}"
-  local args=(-sS -X "$method" "$BASE$path" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -w '\n%{http_code}')
+  local args=(-sS -X "$method" "$BASE$path" -H "Authorization: Bearer ${REQ_KEY:-$API_KEY}" -H "Content-Type: application/json" -w '\n%{http_code}')
   [ -n "$body" ] && args+=(-d "$body")
   local out status
   out=$(curl "${args[@]}")
@@ -133,7 +136,24 @@ for rate in \
 done
 green "✓ Saved 5 costs for two models. Hardcount now records your cost on each new usage event."
 
-step "6. Send token usage, the way a LiteLLM proxy sends it"
+step "6. Sell ACME Corp \$50.00 of prepaid credit"
+# A top-up is an invoice with one line that carries the credit it grants.
+# The demo has no card, so it records the payment as received, the way a bank
+# transfer is recorded. The payment issues the invoice and adds the credit.
+TOPUP=$(req POST "/v1/invoices" "{
+  \"customer_id\": \"$CUST_ID\",
+  \"line_items\": [{\"description\": \"Prepaid credit\", \"line_type\": \"add_on\", \"quantity\": 1,
+    \"unit_amount_cents\": 5000, \"commit_granted_cents\": 5000}]
+}")
+PAID=$(req POST "/v1/invoices/$(echo "$TOPUP" | jq -r '.id')/record-payment" '{"note": "Demo: paid by bank transfer"}')
+echo "$PAID" | jq -e '.status == "paid" and .amount_paid_cents == 5000' >/dev/null \
+  || { echo "✗ the top-up is not paid: $(echo "$PAID" | jq -c '{status, amount_paid_cents}')"; exit 1; }
+BALANCE=$(req GET "/v1/credits/balance/$CUST_ID")
+BALANCE_BEFORE=$(echo "$BALANCE" | jq '[.data[] | select(.currency == "USD") | .balance_cents] | add // 0')
+[ "$BALANCE_BEFORE" -eq 5000 ] || { echo "✗ ACME Corp's credit is $BALANCE_BEFORE cents, expected 5000"; exit 1; }
+green "✓ The top-up is now paid invoice $(echo "$PAID" | jq -r '.invoice_number'), and ACME Corp has \$50.00 of credit"
+
+step "7. Send token usage, the way a LiteLLM proxy sends it"
 # One LiteLLM StandardLoggingPayload = one API call by ACME's end user.
 # Hardcount splits it into input / cache_read / output token events with
 # {model, token_type} dimensions and dedupes replays by call id.
@@ -170,7 +190,20 @@ EVENTS=$(req GET "/v1/usage-events?customer_id=$CUST_ID&limit=100" | jq '.data |
 [ "$EVENTS" -ge 25 ] || { echo "✗ expected ≥25 token events (5 Sonnet calls × 3 + 5 Haiku calls × 2), got $EVENTS"; exit 1; }
 green "✓ 10 AI calls became $EVENTS usage events, one for each token type in each call"
 
-step "7. ACME Corp's invoice so far"
+step "8. What ACME Corp has left: the number your gateway reads"
+# A gateway reads this on an interval with a usage-only key, which can send
+# usage and read this, and nothing else. The demo makes one, keeps it only in
+# a variable (it is never printed), reads with it, then revokes it.
+GW=$(req POST "/v1/api-keys" "{\"name\": \"Demo gateway $RUN\", \"key_type\": \"ingest\"}")
+LIVE=$(REQ_KEY="$(echo "$GW" | jq -r '.raw_key')" req GET "/v1/credits/balance/$CUST_ID/live")
+req DELETE "/v1/api-keys/$(echo "$GW" | jq -r '.key.id')" >/dev/null
+echo "$LIVE" | jq -r "$USD"'.balances[] | select(.currency == "USD") | "  balance             \(.balance_cents | usd)\n  usage not invoiced  \(.unbilled_usage_cents | usd)\n  left                \(.estimated_remaining_cents | usd)"'
+UNBILLED=$(echo "$LIVE" | jq '[.balances[] | select(.currency == "USD") | .unbilled_usage_cents] | add // 0')
+echo "$LIVE" | jq -e --argjson b "$BALANCE_BEFORE" '[.balances[] | select(.currency == "USD")] | length == 1 and .[0].balance_cents == $b and .[0].unbilled_usage_cents > 0 and .[0].estimated_remaining_cents == $b - .[0].unbilled_usage_cents' >/dev/null \
+  || { echo "✗ the credit left does not add up: $(echo "$LIVE" | jq -c '.balances')"; exit 1; }
+green "✓ Checked: left = balance − usage not invoiced. The credit runs down as usage arrives."
+
+step "9. ACME Corp's invoice so far"
 # The preview prices the month's usage so far, as the invoice will be at the
 # month's end. It creates nothing.
 PREVIEW=$(req POST "/v1/invoices/create_preview" "{\"customer_id\": \"$CUST_ID\"}")
@@ -180,16 +213,17 @@ echo "$PREVIEW" | jq -e '[.lines[] | select(.line_type == "usage")] | length >= 
 PREVIEW_CENTS=$(echo "$PREVIEW" | jq '[.lines[].amount_cents] | add')
 echo "$PREVIEW" | jq -e --argjson s "$PREVIEW_CENTS" '.totals[0].amount_cents == $s and $s > 0' >/dev/null \
   || { echo "✗ preview total $(echo "$PREVIEW" | jq -c '.totals') does not equal the sum of its lines $PREVIEW_CENTS"; exit 1; }
+[ "$PREVIEW_CENTS" -eq "$UNBILLED" ] || { echo "✗ the invoice so far is $PREVIEW_CENTS cents, but the usage not invoiced is $UNBILLED"; exit 1; }
 green "✓ So far this month: $(echo "$PREVIEW_CENTS" | jq -r "$USD"'usd'), one line per model and token type"
 
-step "8. Your margin: what the usage earns you against what the provider charged you (only you see this)"
+step "10. Your margin: what the usage earns you against what the provider charged you (only you see this)"
 MARGIN=$(req GET "/v1/customers/$CUST_ID/margin?from=$NOW")
-echo "$MARGIN" | jq -r "$USD"'"  billed  \(.revenue_cents | usd)\n  cost    \(.cost_cents | usd_cents)\n  margin  \((.margin_bps // 0) | pct1)"'
-# Per model: billed, cost, and the margin on that model. The server works
+echo "$MARGIN" | jq -r "$USD"'"  usage   \(.revenue_cents | usd)\n  cost    \(.cost_cents | usd_cents)\n  margin  \((.margin_bps // 0) | pct1)"'
+# Per model: usage, cost, and the margin on that model. The server works
 # each model's margin out with the same formula as the total.
-echo "$MARGIN" | jq -r "$USD"'.by_model | sort_by(.model) | .[] | "    \(.model): cost \(.cost_cents | usd_cents)" + (if .attributed then "  billed \((.revenue_cents // 0) | usd)" else "" end) + (if .margin_bps != null then "  margin \(.margin_bps | pct1)" else "" end)'
+echo "$MARGIN" | jq -r "$USD"'.by_model | sort_by(.model) | .[] | "    \(.model): cost \(.cost_cents | usd_cents)" + (if .attributed then "  usage \((.revenue_cents // 0) | usd)" else "" end) + (if .margin_bps != null then "  margin \(.margin_bps | pct1)" else "" end)'
 # The cost follows from this script's own inputs (the token counts in step 6
-# and the rates in step 5), and the billed amount must match the preview.
+# and the rates in step 5), and the usage must match the preview.
 echo "$MARGIN" | jq -e '.cost_cents == "275.75"' >/dev/null \
   || { echo "✗ provider cost is $(echo "$MARGIN" | jq '.cost_cents') cents, expected 275.75"; exit 1; }
 echo "$MARGIN" | jq -e '([.by_model[] | {(.model): .cost_cents}] | add) == {"claude-sonnet-4.5": "127.75", "claude-haiku-4.5": "148"}' >/dev/null \
@@ -197,20 +231,22 @@ echo "$MARGIN" | jq -e '([.by_model[] | {(.model): .cost_cents}] | add) == {"cla
 echo "$MARGIN" | jq -e '[.by_model[] | select(.margin_bps == null)] | length == 0' >/dev/null \
   || { echo "✗ a model has no margin: $(echo "$MARGIN" | jq -c '[.by_model[] | {model, margin_bps}]')"; exit 1; }
 echo "$MARGIN" | jq -e --argjson s "$PREVIEW_CENTS" '.revenue_cents == $s' >/dev/null \
-  || { echo "✗ margin says billed $(echo "$MARGIN" | jq '.revenue_cents') cents but the invoice so far is $PREVIEW_CENTS"; exit 1; }
-green "✓ Checked: the cost matches your rates and usage, and the billed amount matches the invoice so far"
+  || { echo "✗ margin says the usage is $(echo "$MARGIN" | jq '.revenue_cents') cents but the invoice so far is $PREVIEW_CENTS"; exit 1; }
+green "✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far"
 
-step "9. Issue the invoice now"
+step "11. Issue the invoice now, paid from ACME Corp's credit"
 # A subscription's invoice is issued when its month ends. ACME Corp is a
 # test customer, so the demo cancels its subscription instead: that ends it
-# now and issues its final invoice, for the usage so far.
+# now and issues its final invoice, for the usage so far. Credit pays an
+# invoice before any card is charged.
 req POST "/v1/subscriptions/$SUB_ID/cancel" >/dev/null
 INVOICES=$(req GET "/v1/invoices?customer_id=$CUST_ID")
-INV_ID=$(echo "$INVOICES" | jq -r '.data[0].id // empty')
+INV_ID=$(echo "$INVOICES" | jq -r --arg sub "$SUB_ID" '[.data[] | select(.subscription_id == $sub)][0].id // empty')
 [ -n "$INV_ID" ] || { echo "✗ no invoice issued"; echo "$INVOICES" | jq .; exit 1; }
 INV=$(req GET "/v1/invoices/$INV_ID")
 echo "$INV" | jq -r "$USD"'.invoice | "  \(.invoice_number)  total \(.total_amount_cents | usd) \(.currency)  status \(.status)"'
 echo "$INV" | jq -r "$USD"'.line_items[] | "    \(.description)  → \(.amount_cents | usd)"' | head -8
+echo "$INV" | jq -r "$USD"'.invoice | "  paid from credit \(.credits_applied_cents | usd)  amount due \(.amount_due_cents | usd)"'
 # The numbers are checked, not just printed: a draft invoice, or a subtotal
 # that disagrees with its own lines or with the preview, must fail the demo.
 echo "$INV" | jq -e '.invoice.status == "finalized" or .invoice.status == "paid"' >/dev/null \
@@ -222,15 +258,23 @@ echo "$INV" | jq -e --argjson s "$PREVIEW_CENTS" '.invoice.subtotal_cents == $s'
 PDF_BYTES=$(curl -sf "$BASE/v1/invoices/$INV_ID/pdf" -H "Authorization: Bearer $API_KEY" | wc -c | tr -d ' ')
 [ "$PDF_BYTES" -gt 5000 ] || { echo "✗ PDF looks empty ($PDF_BYTES bytes)"; exit 1; }
 green "✓ The invoice bills what the preview showed, and the PDF renders ($PDF_BYTES bytes)"
+BALANCE=$(req GET "/v1/credits/balance/$CUST_ID")
+BALANCE_AFTER=$(echo "$BALANCE" | jq '[.data[] | select(.currency == "USD") | .balance_cents] | add // 0')
+echo "$INV" | jq -e '.invoice.amount_due_cents == 0 and .invoice.credits_applied_cents == .invoice.total_amount_cents' >/dev/null \
+  || { echo "✗ credit did not pay the invoice: $(echo "$INV" | jq -c '.invoice | {total_amount_cents, credits_applied_cents, amount_due_cents}')"; exit 1; }
+INV_TOTAL=$(echo "$INV" | jq '.invoice.total_amount_cents')
+[ $((BALANCE_BEFORE - INV_TOTAL)) -eq "$BALANCE_AFTER" ] \
+  || { echo "✗ ACME Corp's credit went from $BALANCE_BEFORE to $BALANCE_AFTER cents, but the invoice is $INV_TOTAL"; exit 1; }
+green "✓ Credit paid the invoice: ACME Corp's credit went from $(echo "$BALANCE_BEFORE" | jq -r "$USD"'usd') to $(echo "$BALANCE_AFTER" | jq -r "$USD"'usd')"
 
 echo ""
 blue "━━━ Done: every step above ran and was checked ━━━"
 echo ""
-echo "  ✓ One call loaded a price for each model and token type"
-echo "  ✓ LiteLLM-shaped calls to two models became usage events, with no SDK"
-echo "  ✓ Hardcount recorded what each usage event cost you"
+echo "  ✓ You sold ACME Corp \$50.00 of prepaid credit, with no card"
+echo "  ✓ LiteLLM-shaped calls became usage, priced for each model and token type"
+echo "  ✓ What ACME Corp has left, as your gateway reads it with a usage-only key"
+echo "  ✓ The invoice issued and paid from credit, and its PDF"
 echo "  ✓ Your margin on this customer, by model"
-echo "  ✓ The invoice so far, then the invoice issued, and its PDF"
 echo ""
 DASH="${HARDCOUNT_DASHBOARD_URL:-http://localhost:5173}"
 echo "  Open these links to see it in the dashboard (sign in first; it opens"
