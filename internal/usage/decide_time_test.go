@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -131,5 +133,30 @@ func TestIngestCall_ChecksBothMappingsBeforeBuilding(t *testing.T) {
 	var de *errs.DomainError
 	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "dimensions" {
 		t.Errorf("err %v; want invalid, on the field dimensions", err)
+	}
+}
+
+// A LiteLLM time that converts to a date before year 1 (an endTime at or
+// above 9.2e18 seconds does on amd64) is refused on the field timestamp, as a
+// future one is: Postgres cannot store it, so its write would fail on every
+// resend.
+func TestIngestCall_TimestampBeforeYearOneIsRefused(t *testing.T) {
+	svc := NewService(&heldMemStore{memStore: newMemStore()})
+	absurd := time.Unix(math.MinInt64/2, 0).UTC()
+	_, err := svc.IngestCall(testMode(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1",
+		Events: []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input", Timestamp: &absurd}}})
+	var de *errs.DomainError
+	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "timestamp" {
+		t.Errorf("err %v; want invalid, on the field timestamp", err)
+	}
+
+	// A held row takes the same check: its release would fail the same way.
+	_, err = heldEvent(testMode(), HoldInput{
+		ExternalCustomerID: "acme", EventName: "tokens", IdempotencyKey: "c:input",
+		Quantity: dec(1), EventAt: &absurd, Reason: domain.HeldReasonCustomerNotFound,
+	}, time.Now().UTC())
+	de = nil
+	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "timestamp" {
+		t.Errorf("held: err %v; want invalid, on the field timestamp", err)
 	}
 }

@@ -3,7 +3,6 @@ package usage
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -461,10 +460,9 @@ func periodCacheFrom(ctx context.Context) *periodCache {
 
 // openPeriodsFor reads the customer's open periods before the write. With
 // no reader wired it reads nothing, and every row is Outside, answered with
-// no billing_status (markWritten). A failed read
-// is returned wrapped in errIngestUnavailable: the doors answer 503 and
-// nothing is written, the same contract as a failed customer or meter
-// lookup.
+// no billing_status (markWritten). A failed read is returned as
+// storeUnavailable: the doors answer 503 and nothing is written, the same
+// contract as a failed customer or meter lookup.
 func (s *Service) openPeriodsFor(ctx context.Context, tenantID, customerID string, cache *periodCache) ([]OpenPeriod, error) {
 	if s.periods == nil {
 		return nil, nil
@@ -474,7 +472,7 @@ func (s *Service) openPeriodsFor(ctx context.Context, tenantID, customerID strin
 	}
 	periods, err := s.periods.OpenPeriods(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open periods: %w", errIngestUnavailable, err)
+		return nil, storeUnavailable("open periods", err)
 	}
 	cache.periods[customerID] = periods
 	return periods, nil
@@ -483,9 +481,8 @@ func (s *Service) openPeriodsFor(ctx context.Context, tenantID, customerID strin
 // classifyWritten classifies one row the write just inserted, against
 // periods read before the write. The meter is read only when the class
 // depends on it, on tx, after the insert (see the top of this file); meters
-// keeps what this transaction already read. A failed read is returned
-// wrapped in errIngestUnavailable and rolls the write back: 503, nothing
-// written.
+// keeps what this transaction already read. A failed read is returned as
+// storeUnavailable and rolls the write back: 503, nothing written.
 func (s *Service) classifyWritten(ctx context.Context, tx *sql.Tx, ev domain.UsageEvent, periods []OpenPeriod, meters map[string]MeterBuckets) (Class, error) {
 	return classify(ev.Timestamp, ev.MeterID, ev.Dimensions, periods, func() (MeterBuckets, error) {
 		if b, ok := meters[ev.MeterID]; ok {
@@ -493,7 +490,7 @@ func (s *Service) classifyWritten(ctx context.Context, tx *sql.Tx, ev domain.Usa
 		}
 		b, err := s.periods.MeterBucketsTx(ctx, tx, ev.MeterID)
 		if err != nil {
-			return MeterBuckets{}, fmt.Errorf("%w: meter buckets: %w", errIngestUnavailable, err)
+			return MeterBuckets{}, storeUnavailable("meter buckets", err)
 		}
 		meters[ev.MeterID] = b
 		return b, nil

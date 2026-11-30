@@ -235,17 +235,11 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 			// path — but counting them as accepted told an operator
 			// reconciling spend that a replay had recorded fresh usage.
 			resp.Deduplicated += res.Deduplicated
-		case errors.Is(err, errIngestUnavailable):
-			// Non-verdict: abort the whole batch for client retry.
-			// The raw error is logged, never sent to the caller (ADR-026).
-			slog.ErrorContext(r.Context(), "litellm spend: usage store unavailable — batch aborted for client retry",
-				"tenant_id", tenantID,
-				"accepted", resp.Accepted,
-				"deduplicated", resp.Deduplicated,
-				"error", err,
-			)
-			respond.Error(w, r, http.StatusServiceUnavailable, "ingest_unavailable",
-				"usage store temporarily unavailable — retry the whole batch; rows already recorded replay as deduplicated")
+		case errors.Is(err, errs.ErrUnavailable):
+			// Non-verdict: abort the whole batch for client retry. The log
+			// line carries the error with the counts so far; the body never
+			// does (ADR-026).
+			respond.FromError(w, r, fmt.Errorf("batch aborted after %d accepted and %d deduplicated: %w", resp.Accepted, resp.Deduplicated, err), "usage_event")
 			return
 		default:
 			resp.Errors = append(resp.Errors, SpendRowError{
@@ -279,8 +273,8 @@ type callOutcome struct {
 // events in one transaction. Every event of a call has the same customer
 // and the same `tokens` meter, so a call is ingested whole or held whole.
 // It classifies every error into a VERDICT (returned as a per-row error:
-// a validation failure) or a NON-VERDICT (wrapped in errIngestUnavailable:
-// the store could not be reached or could not commit). Both lookup stores
+// a validation failure) or a NON-VERDICT (storeUnavailable: the store could
+// not be reached or could not commit). Both lookup stores
 // return errs.ErrNotFound only on sql.ErrNoRows and the raw driver error
 // otherwise, which is what makes this split honest — a BeginTx failure
 // used to be reported as "customer not found".
@@ -291,14 +285,14 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (call
 		if errors.Is(err, errs.ErrNotFound) {
 			return h.hold(ctx, tenantID, m, domain.HeldReasonCustomerNotFound)
 		}
-		return callOutcome{}, fmt.Errorf("%w: customer lookup: %w", errIngestUnavailable, err)
+		return callOutcome{}, storeUnavailable("customer lookup", err)
 	}
 	meter, err := h.meters.GetMeterByEventName(ctx, tenantID, first.EventName)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return h.hold(ctx, tenantID, m, domain.HeldReasonMeterNotFound)
 		}
-		return callOutcome{}, fmt.Errorf("%w: meter lookup: %w", errIngestUnavailable, err)
+		return callOutcome{}, storeUnavailable("meter lookup", err)
 	}
 
 	res, err := h.ingester.IngestCall(ctx, tenantID, usage.CallInput{
@@ -318,7 +312,7 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (call
 		if errors.Is(err, errs.ErrValidation) || errors.Is(err, errs.ErrNotFound) {
 			return callOutcome{}, err
 		}
-		return callOutcome{}, fmt.Errorf("%w: ingest: %w", errIngestUnavailable, err)
+		return callOutcome{}, storeUnavailable("ingest", err)
 	}
 	return callOutcome{CallResult: res}, nil
 }
@@ -346,7 +340,7 @@ func (h *Handler) hold(ctx context.Context, tenantID string, m Mapping, reason d
 		// The call itself is bad; holding it would only fail later.
 		return callOutcome{}, err
 	default:
-		return callOutcome{}, fmt.Errorf("%w: hold: %w", errIngestUnavailable, err)
+		return callOutcome{}, storeUnavailable("hold", err)
 	}
 }
 
@@ -372,10 +366,17 @@ func callEvents(in []ExternalIngest) []usage.CallEvent {
 	return out
 }
 
-// errIngestUnavailable marks a NON-verdict: the usage store could not be
-// reached or could not commit. spend aborts the batch with 503 so the
-// client retries it; never returned to the caller as text.
-var errIngestUnavailable = errors.New("litellm: usage store unavailable")
+// spendUnavailableMessage is the whole message of spend's 503: it names no
+// cause.
+const spendUnavailableMessage = "usage store temporarily unavailable — retry the whole batch; rows already recorded replay as deduplicated"
+
+// storeUnavailable is err, from step, as a NON-verdict: the usage store could
+// not be reached or could not commit. spend aborts the batch with it, and
+// respond.FromError answers 503 ingest_unavailable with Retry-After and
+// spendUnavailableMessage; err is logged, never sent (ADR-026).
+func storeUnavailable(step string, err error) error {
+	return errs.Unavailable("ingest_unavailable", spendUnavailableMessage, fmt.Errorf("%s: %w", step, err))
+}
 
 // MaxBodyBytes is the request-body cap for POST /v1/integrations/litellm/spend:
 // 32 MiB, where every other route gets 1 MB (api/router.go limitRequestBody).

@@ -3,13 +3,16 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/audit"
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -102,7 +105,7 @@ func (s *Service) Backfill(ctx context.Context, tenantID string, input IngestInp
 		return domain.UsageEvent{}, errs.Required("timestamp")
 	}
 	// A backfill may be dated up to the request's instant, not after it.
-	input, err := checkInput(input)
+	input, err := checkInput(ctx, input)
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
@@ -146,23 +149,62 @@ func (s *Service) backfillEmission(ctx context.Context) func(tx *sql.Tx, out dom
 // (domain.MaxDimensionKeys, 16 labels).
 const MaxDimensionKeys = 16
 
+// nulMessage ends the refusal of text holding a NUL character, which a
+// Postgres text or jsonb value cannot hold. JSON can carry one ("\u0000"),
+// and a write or lookup that fails on it fails on every retry, so the event
+// is refused with 422, never a 5xx its client would retry forever.
+const nulMessage = `contains a NUL character (\u0000), which cannot be stored`
+
+// CheckNoNUL returns errs.Invalid naming field when value, that field of an
+// event, holds a NUL character (nulMessage), and nil otherwise.
+func CheckNoNUL(field, value string) error {
+	if strings.ContainsRune(value, 0) {
+		return errs.Invalid(field, field+" "+nulMessage)
+	}
+	return nil
+}
+
 // usageFutureSkew is how far ahead of wall-clock a live usage event timestamp
 // may be before it's rejected — absorbs minor client clock drift without
 // letting events be parked in a future billing period.
 const usageFutureSkew = 5 * time.Minute
 
-// checkInput is an event's own checks, which read no clock: the customer and
-// the meter are named, and the dimensions and the quantity are valid. It
-// returns the input with its quantity as it is recorded.
-func checkInput(input IngestInput) (IngestInput, error) {
+// checkInput is checkEvent, plus the customer and the meter the event is
+// written for, which read no clock. It returns the input with its quantity as
+// it is recorded. The single, batch, backfill and LiteLLM doors' events pass
+// here; a held row has no customer or meter yet and passes checkEvent alone
+// (heldEvent).
+func checkInput(ctx context.Context, input IngestInput) (IngestInput, error) {
 	if strings.TrimSpace(input.CustomerID) == "" {
 		return input, errs.Required("customer_id")
 	}
 	if strings.TrimSpace(input.MeterID) == "" {
 		return input, errs.Required("meter_id")
 	}
-	if err := validateDimensions(input.Dimensions); err != nil {
+	q, err := checkEvent(ctx, input.IdempotencyKey, input.Dimensions, input.Quantity)
+	if err != nil {
 		return input, err
+	}
+	input.Quantity = q
+	return input, nil
+}
+
+// checkEvent is the checks every event passes at every door, held rows too:
+// its key, its dimensions and its quantity can be stored, and a negative
+// quantity comes from a caller that may send one. It returns the quantity as
+// it is recorded. An empty key is each door's to refuse: the HTTP doors
+// require one (resolve), and LiteLLM's are never empty (mapper.go).
+func checkEvent(ctx context.Context, key string, dims map[string]any, quantity decimal.Decimal) (decimal.Decimal, error) {
+	// A longer key could fail its unique index (Postgres caps a btree row near
+	// 2.7 KB) on every retry. 255 characters is at most 1,020 bytes.
+	if utf8.RuneCountInString(key) > domain.MaxIdempotencyKeyLen {
+		return quantity, errs.Invalid("idempotency_key", longKeyMessage)
+	}
+	if err := CheckNoNUL("idempotency_key", key); err != nil {
+		return quantity, err
+	}
+	if err := validateDimensions(dims); err != nil {
+		return quantity, err
 	}
 	// quantity == 0 stays 0 — PRESENCE semantics (the HTTP doors refuse a
 	// missing quantity; parseQuantity).
@@ -172,14 +214,19 @@ func checkInput(input IngestInput) (IngestInput, error) {
 	// invisible until the invoice. Count meters count the event row
 	// regardless of quantity, so they are unaffected; sum/max meters now
 	// honestly contribute nothing. (Stripe parity: meter events carry an
-	// explicit value; there is no silent default.) Negative values remain
-	// allowed as usage corrections.
-	q, err := checkQuantity(input.Quantity)
+	// explicit value; there is no silent default.) A negative value is a
+	// correction, which only some callers may send (below).
+	q, err := checkQuantity(quantity)
 	if err != nil {
-		return input, err
+		return quantity, err
 	}
-	input.Quantity = q
-	return input, nil
+	// A correction lowers what the customer is billed, so only a caller that
+	// may move money sends one: a dashboard session or a secret key. A
+	// usage-only key cannot (ADR-133), nor can a caller of any other kind.
+	if c := auth.CallerOf(ctx); q.IsNegative() && !c.IsSession() && c.KeyType != auth.KeyTypeSecret {
+		return quantity, errs.Invalid("quantity", "quantity is negative, a correction, which a usage-only key cannot send: send corrections with a secret key")
+	}
+	return q, nil
 }
 
 // checkQuantity refuses a quantity the NUMERIC(38,12) column cannot store
@@ -202,6 +249,12 @@ func validateDimensions(dims map[string]any) error {
 		return errs.Invalid("dimensions", fmt.Sprintf("at most %d keys (got %d)", MaxDimensionKeys, len(dims)))
 	}
 	for k, v := range dims {
+		if strings.ContainsRune(k, 0) {
+			return errs.Invalid("dimensions", fmt.Sprintf("dimensions key %q %s", k, nulMessage))
+		}
+		if s, _ := v.(string); strings.ContainsRune(s, 0) {
+			return errs.Invalid("dimensions", fmt.Sprintf("dimensions key %q has a value that %s", k, nulMessage))
+		}
 		switch v.(type) {
 		case nil, string, bool, float64, float32, int, int32, int64:
 			// Scalar — fine.
@@ -213,7 +266,7 @@ func validateDimensions(dims map[string]any) error {
 }
 
 func (s *Service) ingest(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, error) {
-	input, err := checkInput(input)
+	input, err := checkInput(ctx, input)
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
@@ -254,7 +307,7 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 		recordUsageIngested(1)
 		s.markWritten(ctx, &event, class)
 	}
-	return event, err
+	return event, storeFailure(err)
 }
 
 // markWritten sets billing_status on a row the write just inserted and
@@ -340,6 +393,11 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 		if input.Timestamp.After(now.Add(usageFutureSkew)) {
 			return domain.UsageEvent{}, false, errs.Invalid("timestamp", "must not be in the future")
 		}
+		// Nor before year 1, which Postgres cannot store either: a LiteLLM
+		// endTime at or above 9.2e18 seconds converts to such a date on amd64.
+		if input.Timestamp.Year() < 1 {
+			return domain.UsageEvent{}, false, errs.Invalid("timestamp", "must not be before the year 1")
+		}
 		ts = input.Timestamp.UTC()
 	}
 
@@ -413,13 +471,14 @@ type BatchEventResult struct {
 // request's; with none, each event's build reads the clock. Idempotency
 // replays count as deduplicated — success, not failure — matching the
 // LiteLLM door. A failed open-period read aborts before any write too, and a
-// failed meter read rolls the batch back (errIngestUnavailable).
+// failed meter read or a failed write rolls the batch back; each comes back
+// as storeUnavailable, 503 at the door.
 func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []IngestInput) (BatchResult, []error) {
 	prepared := make([]domain.UsageEvent, 0, len(events))
 	var batchErrs []error
 	for i, input := range events {
 		var ev domain.UsageEvent
-		checked, err := checkInput(input)
+		checked, err := checkInput(ctx, input)
 		if err == nil {
 			ev, err = s.prepare(ctx, tenantID, checked, domain.UsageOriginAPI)
 		}
@@ -454,7 +513,7 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		return nil
 	})
 	if err != nil {
-		return BatchResult{}, []error{err}
+		return BatchResult{}, []error{storeFailure(err)}
 	}
 	res := BatchResult{Inserted: len(inserted), Deduplicated: deduped, Results: make([]BatchEventResult, len(prepared))}
 	for i := range res.Results {
@@ -472,6 +531,22 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		recordUnbilled(ctx, prepared[i], status)
 	}
 	return res, nil
+}
+
+// storeFailure returns err, an error from the write, as storeUnavailable
+// unless it is nil or a verdict on an event: a refusal of Hardcount's own
+// (errs.ErrValidation), a customer or meter it did not find (errs.ErrNotFound),
+// or an idempotency key already stored (errDuplicateKey). Any other error is
+// the store's, such as no connection before the deadline, a dropped
+// connection, a deadlock or a failed commit. The write is one transaction, so
+// the doors answer 503 and the client sends the same events again. The
+// LiteLLM door draws the same line (litellm.Handler.persist).
+func storeFailure(err error) error {
+	if err == nil || errors.Is(err, errs.ErrValidation) || errors.Is(err, errs.ErrNotFound) ||
+		errors.Is(err, errDuplicateKey) || errors.Is(err, errs.ErrUnavailable) {
+		return err
+	}
+	return storeUnavailable("write", err)
 }
 
 // GetByIdempotencyKey fetches the event a replayed key originally wrote —

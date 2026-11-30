@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 var (
@@ -526,8 +527,8 @@ func TestIngestCall_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	log = &stepLog{}
 	svc = NewService(&callOrderStore{heldMemStore: &heldMemStore{memStore: newMemStore()}, log: log})
 	svc.SetOpenPeriodReader(&orderReader{log: log, err: errLookupInfra})
-	if _, err := svc.IngestCall(context.Background(), "t1", in); !errors.Is(err, errIngestUnavailable) {
-		t.Fatalf("ingest call with a failed read: %v, want errIngestUnavailable", err)
+	if _, err := svc.IngestCall(context.Background(), "t1", in); !errors.Is(err, errs.ErrUnavailable) {
+		t.Fatalf("ingest call with a failed read: %v, want errs.ErrUnavailable", err)
 	}
 	if strings.Contains(strings.Join(log.steps, " "), "write") {
 		t.Errorf("call order = %v, want no write after a failed read", log.steps)

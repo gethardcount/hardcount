@@ -7,6 +7,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -24,7 +25,9 @@ import (
 // fix, and it must be exactly redundant with the RLS the tx already applies.
 func TestAggregateForBillingPeriodByAgg(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 30*time.Second)
+	// A secret key, the caller that may send the negative quantities below.
+	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
+		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 30*time.Second)
 	defer cancel()
 
 	store := usage.NewPostgresStore(db)

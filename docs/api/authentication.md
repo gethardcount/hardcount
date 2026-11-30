@@ -58,8 +58,9 @@ switches it.
 | Secret | `secret` | Every route of one account, in the key's mode, except the few only a dashboard session can call (below) |
 | Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend` and `GET /v1/whoami` |
 
-A usage-only key cannot backfill past usage, release held usage, read usage
-or read the credit balance. Do those with a secret key.
+A usage-only key cannot backfill past usage, release held usage, read usage,
+read the credit balance or send a negative `quantity` (a correction). Do
+those with a secret key.
 
 A dashboard session (the cookie the dashboard gets when someone signs in)
 can do what a secret key can, in the mode the dashboard is in. That holds
@@ -91,9 +92,9 @@ without touching the others, and each has its own
   and API keys. It can read the account settings. Rotate it right away,
   with **Now** ([Rotate a key](../api-keys.md#rotate-a-key)).
 - **A usage-only key** can send usage for any customer in its mode. Usage
-  can raise a bill, and a negative quantity can lower one. It can read
-  `GET /v1/whoami`. A repeated `idempotency_key` answers with the event
-  that first used that key in its mode. Rotate it too.
+  can raise a bill. It cannot send a negative quantity, which lowers one.
+  It can read `GET /v1/whoami`. A repeated `idempotency_key` answers with
+  the event that first used that key in its mode. Rotate it too.
 
 A leaked secret test key exposes test data and the account settings, which
 both modes share. Test mode cannot charge a real card.

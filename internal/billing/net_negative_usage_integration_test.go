@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/audit"
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -104,7 +105,9 @@ func netNegativePlan(t *testing.T, ctx context.Context, f *thresholdFixture, suf
 // both meters below zero.
 func TestNetNegativeUsage_CycleClose_BillsZeroAndRecordsIt(t *testing.T) {
 	f := newThresholdFixture(t, "Net Negative Cycle")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
+	// A secret key's caller: the usage sent below includes corrections.
+	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
+		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
 	defer cancel()
 	logger := audit.NewLogger(f.db)
 	f.engine.SetAuditLogger(logger)
@@ -163,7 +166,9 @@ func TestNetNegativeUsage_CycleClose_BillsZeroAndRecordsIt(t *testing.T) {
 // that rolls back leaves no row, and the retry that commits leaves one.
 func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) {
 	f := newThresholdFixture(t, "Net Negative Cancel")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
+	// A secret key's caller: the usage sent below includes corrections.
+	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
+		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
 	defer cancel()
 	logger := audit.NewLogger(f.db)
 	f.engine.SetAuditLogger(logger)
@@ -229,7 +234,9 @@ func TestNetNegativeUsage_ImmediateCancelTx_BillsZeroAndRecordsIt(t *testing.T) 
 // bills only after the fire, does not record it again.
 func TestNetNegativeUsage_ThresholdFire_RecordedOnce(t *testing.T) {
 	f := newThresholdFixture(t, "Net Negative Threshold")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
+	// A secret key's caller: the usage sent below includes corrections.
+	ctx, cancel := context.WithTimeout(auth.WithCaller(postgres.WithLivemode(context.Background(), false),
+		auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret}), 120*time.Second)
 	defer cancel()
 	logger := audit.NewLogger(f.db)
 	f.engine.SetAuditLogger(logger)
