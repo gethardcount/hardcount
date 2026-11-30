@@ -11,7 +11,7 @@ import type { Subscription } from '@/lib/gen/schemas/subscription'
 import { applyApiError } from '@/lib/formErrors'
 import { hasUsableCard } from '@/lib/paymentReadiness'
 import { billingCycleChoice } from '@/lib/subscriptionCopy'
-import { afterAnswer, alreadyOnPlanSentence, attemptHeld, chooseSubscriptionCode, HELD_ATTEMPT_LINE, isTakenCodeError, newSubscriptionNames, type PressState } from '@/lib/subscriptionCode'
+import { afterAnswer, attemptHeld, type CreateAttempt, firstFreeCode, HELD_ATTEMPT_LINE, newSubscriptionNames } from '@/lib/subscriptionCode'
 import { toast } from 'sonner'
 
 import { CustomerCombobox } from '@/components/CustomerCombobox'
@@ -33,10 +33,6 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-
-// AlreadyOnPlan is the refusal before the create: the customer has a
-// subscription on this plan that is not canceled.
-class AlreadyOnPlan extends Error {}
 
 // One create-subscription form for every entry point, with the parent ID
 // pre-filled. It asks for the customer, the plan and the billing cycle;
@@ -88,51 +84,43 @@ export function CreateSubscriptionDialog({
     else if (lockedCustomer) form.setValue('customer_id', lockedCustomer.id)
   }, [open, lockedCustomer, form])
 
-  // One code and one Idempotency-Key per opening (lib/subscriptionCode). An
-  // answer that could not be read keeps the attempt, so the next press
-  // replays it; closing the dialog drops it. onPlan is the sentence for a
-  // customer already on the plan.
-  const fresh: PressState = { attempt: null, blocked: false }
-  const [press, setPress] = useState<PressState>(fresh)
-  const [onPlan, setOnPlan] = useState('')
+  // The create as sent, its code and Idempotency-Key with it. An answer that
+  // could not be read keeps it, so the next press replays it; an answer that
+  // was read drops it, and so does closing the dialog (lib/subscriptionCode).
+  const [attempt, setAttempt] = useState<CreateAttempt | null>(null)
   const close = (next: boolean) => {
-    if (!next) { setPress(fresh); setOnPlan('') }
+    if (!next) setAttempt(null)
     onOpenChange(next)
   }
 
   // The subscription takes the plan's name. Its code comes from the
-  // customer's external ID and the plan's code: every subscription whose
-  // code contains it is read first, all pages, and a customer already on the
-  // plan is not put on it again.
+  // customer's external ID and the plan's code, or the next free number:
+  // every subscription whose code contains it is read first, all pages.
   const mutation = useMutation({
     mutationFn: async (data: FormData) => {
-      let attempt = press.attempt
-      if (!attempt) {
+      let send = attempt
+      if (!send) {
         const plan = plans.find(p => p.id === data.plan_id)
         if (!plan) throw new Error('Choose a plan from the list.')
         const customer = lockedCustomer ?? await getCustomer(data.customer_id)
         const names = newSubscriptionNames(customer, plan)
-        const sentence = alreadyOnPlanSentence(customer.display_name, plan.name)
-        setOnPlan(sentence)
-        const holders = await listAll<{ code: string; customer_id: string; status: string }>('/subscriptions', { search: names.code })
-        const choice = chooseSubscriptionCode(names.code, holders.data, data.customer_id)
-        if (choice.kind === 'already_on_plan') throw new AlreadyOnPlan(sentence)
-        attempt = {
+        const holders = await listAll<{ code: string }>('/subscriptions', { search: names.code })
+        send = {
           key: crypto.randomUUID(),
           body: {
-            code: choice.code,
+            code: firstFreeCode(names.code, holders.data.map(h => h.code)),
             display_name: names.display_name,
             customer_id: data.customer_id,
             plan_id: data.plan_id,
             billing_time: data.billing_time,
           },
         }
-        setPress({ attempt, blocked: false })
+        setAttempt(send)
       }
-      return createSubscription(attempt.body, { headers: { 'Idempotency-Key': attempt.key } })
+      return createSubscription(send.body, { headers: { 'Idempotency-Key': send.key } })
     },
     onSuccess: (created) => {
-      setPress(fresh)
+      setAttempt(null)
       onCreated(created)
       // No card on file: warn, and never block the create. Without a card
       // no invoice is collected automatically.
@@ -146,20 +134,13 @@ export function CreateSubscriptionDialog({
         })
         .catch(() => { /* best-effort nudge — never block on the check */ })
     },
-    // Already on the plan, read before the create or as its 409 on the code:
-    // said plainly, and after the 409 nothing is created until the dialog
-    // reopens. Every other answer is shown as the server gives it.
     onError: (err) => {
-      setPress(prev => afterAnswer(prev, err))
-      if (err instanceof AlreadyOnPlan || isTakenCodeError(err)) {
-        form.setError('root', { type: 'server', message: err instanceof AlreadyOnPlan ? err.message : onPlan })
-        return
-      }
+      setAttempt(prev => afterAnswer(prev, err))
       applyApiError(form, err, ['customer_id', 'plan_id', 'billing_time'])
     },
   })
 
-  const held = attemptHeld(press, mutation.isPending)
+  const held = attemptHeld(attempt, mutation.isPending)
 
   // The billing cycle's words follow the plan's interval.
   const planId = useWatch({ control: form.control, name: 'plan_id' })
@@ -262,14 +243,11 @@ export function CreateSubscriptionDialog({
 
             </fieldset>
             {held && <p role="status" className="text-sm text-muted-foreground">{HELD_ATTEMPT_LINE}</p>}
-            {form.formState.errors.root?.message && (
-              <p role="alert" className="text-sm text-destructive">{form.formState.errors.root.message}</p>
-            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => close(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={mutation.isPending || press.blocked}>
+              <Button type="submit" disabled={mutation.isPending}>
                 {mutation.isPending ? (
                   <>
                     <Loader2 size={14} className="animate-spin mr-2" />

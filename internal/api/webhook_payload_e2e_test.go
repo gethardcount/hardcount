@@ -632,24 +632,24 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
 		}).want(t, 201, "create plan "+code).body, "id")
 	}
-	starter, pro := plan("wps-starter", 1000), plan("wps-pro", 2000)
+	starter, pro, other := plan("wps-starter", 1000), plan("wps-pro", 2000), plan("wps-other", 1000)
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "wps-cust", "display_name": "Webhook Payload Schedule",
 	}).want(t, 201, "create customer").body, "id")
-	newSub := func(code string) map[string]any {
+	newSub := func(code, planID string) map[string]any {
 		return call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": starter, "billing_time": "anniversary",
+			"plan_id": planID, "billing_time": "anniversary",
 		}).want(t, 201, "create "+code).body
 	}
 	getSub := func(id string) map[string]any {
 		t.Helper()
 		return call("GET", "/v1/subscriptions/"+id, nil).want(t, 200, "get subscription").body
 	}
-	changing := newSub("wps-change")
+	changing := newSub("wps-change", starter)
 	call("POST", "/v1/subscriptions/"+flowStr(changing, "id")+"/schedule-plan-change",
 		map[string]any{"plan_id": pro}).want(t, 200, "schedule plan change")
-	ending := newSub("wps-ending")
+	ending := newSub("wps-ending", other)
 	call("POST", "/v1/subscriptions/"+flowStr(ending, "id")+"/schedule-cancel", nil).want(t, 200, "schedule cancel")
 	events.next("setup")
 

@@ -109,7 +109,8 @@ type Store interface {
 	//
 	// The transaction takes the customer-rules lock
 	// (postgres.LockCustomerRulesTx) before the insert, and refuses an
-	// archived customer (InvalidState) or one RLS does not show (NotFound).
+	// archived customer (InvalidState), one RLS does not show (NotFound), or
+	// one with another active subscription on the plan (already_on_plan).
 	// billFn runs under that lock, so Service.Create runs its currency check
 	// there too.
 	CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
@@ -190,9 +191,10 @@ type Store interface {
 
 	// SetPendingPlanTx schedules a plan change on the subscription, on the
 	// caller's tx, which already holds the row (LockForPlanChangeTx), and
-	// returns the row as written. After the write it checks again that the
-	// pending plan prices no meter that another active subscription of the
-	// customer already bills (refuseMeterOverlapTx).
+	// returns the row as written. After the write it refuses another active
+	// subscription of the customer on the plan (already_on_plan), and checks
+	// again that the pending plan prices no meter that another active
+	// subscription of the customer already bills (refuseMeterOverlapTx).
 	SetPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error)
 
 	// ClearPendingPlan cancels the subscription's scheduled plan change and
@@ -213,8 +215,9 @@ type Store interface {
 	// create) whose plan_id or pending_plan_id bills that meter. It backs the
 	// double-billing guard: usage is summed per customer and meter with no
 	// subscription filter, so two active subscriptions on one meter would
-	// each invoice the same usage.
-	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID string, meterIDs []string) ([]MeterConflict, error)
+	// each invoice the same usage. It leaves out a subscription that has
+	// planID as its plan or pending plan.
+	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error)
 }
 
 // MeterConflict names one meter that a live subscription of the customer

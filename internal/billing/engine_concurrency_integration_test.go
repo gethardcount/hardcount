@@ -240,8 +240,13 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	// Deterministic loser: the manual run's closer tx opens only after the
 	// scheduler's run has committed the same period — its CAS must miss.
 	t.Run("hooked: scheduler commits under the manual run", func(t *testing.T) {
+		// Its own customer: one has at most one active subscription on a plan.
+		cust2, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_race3", DisplayName: "Race3"})
+		if err != nil {
+			t.Fatalf("customer 2: %v", err)
+		}
 		sub2, err := subStore.Create(ctx, tenantID, domain.Subscription{
-			Code: "sub-race3", DisplayName: "Race3", CustomerID: cust.ID,
+			Code: "sub-race3", DisplayName: "Race3", CustomerID: cust2.ID,
 			PlanID: plan.ID,
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

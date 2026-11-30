@@ -6,8 +6,9 @@ subscription is canceled.
 
 A subscription holds one plan, set when it is created (`plan_id`). The
 plan's base fee is charged once each period, and usage is billed by the
-plan's prices. To bill a customer for two plans, create two subscriptions:
-they may not bill the same meter.
+plan's prices. To bill a customer for two plans, create two subscriptions.
+A customer has at most one active subscription on a plan, and two may not
+bill the same meter.
 
 ## Statuses
 

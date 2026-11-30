@@ -219,8 +219,8 @@ func TestPlanWriters_SubscriptionRowFirst_NoDeadlock(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newPlanRaceRig(t, db, "Plan Writers Lock Order")
 	ctx := clock.WithEffectiveNow(r.ctx, proNow)
-	// A scheduled change to the keeper plan, due at the period end.
-	if _, err := schedulePending(ctx, r.store, r.tenantID, r.subID, r.plans["keeper"].ID, proPeriodEnd); err != nil {
+	// A scheduled change to the meter-a plan, due at the period end.
+	if _, err := schedulePending(ctx, r.store, r.tenantID, r.subID, r.plans["meter-a"].ID, proPeriodEnd); err != nil {
 		t.Fatalf("schedule plan change: %v", err)
 	}
 
