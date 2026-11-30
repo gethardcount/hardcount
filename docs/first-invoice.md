@@ -362,6 +362,8 @@ variable into the JSON for you.
 
 - Charge this invoice to a test card:
   [Connect Stripe and take card payments](guides/connect-stripe.md).
+- Sell a customer credit they pay for up front, which their invoices draw down:
+  [Sell prepaid credit](guides/sell-prepaid-credit.md).
 - Price each AI model and kind of token, and turn a provider's token
   counts into usage events:
   [Bill for AI tokens by model](guides/bill-for-ai-tokens.md).

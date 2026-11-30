@@ -1,8 +1,9 @@
 # Quick start: run Hardcount and its demo
 
-This page starts Hardcount on your own computer and runs its demo. The demo bills
-one test customer for a month of AI token usage, so you can see the whole
-flow: usage in, invoice out.
+This page starts Hardcount on your own computer and runs its demo. The demo
+sells one test customer prepaid credit, bills a month of their AI token
+usage, and pays the invoice from the credit, so you can see the whole flow:
+credit sold, usage in, credit left, invoice paid.
 
 ## Before you start
 
@@ -77,6 +78,8 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
 | Usage event | One "this customer used this much" record that your app sends to Hardcount. |
 | Provider cost | What your AI provider, such as Anthropic, charges you per token. |
 | Margin | What you billed a customer, minus what their usage cost you, as a percent of what you billed. |
+| Top-up | The invoice that sells a customer prepaid credit. Its payment adds the credit. |
+| Usage-only key | An API key that can only send usage and read a customer's credit left. Your gateway uses one. |
 
 ## Part 2: Run the demo
 
@@ -91,7 +94,7 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
    curl or jq. The first run downloads that container, which adds a few
    seconds.
 
-   **You see:** nine numbered steps, each ending in a green ✓ line.
+   **You see:** eleven numbered steps, each ending in a green ✓ line.
 
 The demo checks every step. If one fails, it stops there with a ✗ line that
 says what went wrong. So a finished run means each step below worked. The IDs (the `hc_…` values), dates and PDF size differ on every run.
@@ -132,7 +135,15 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ Saved 5 costs for two models. Hardcount now records your cost on each new usage event.`
 
-6. **Send token usage, the way a LiteLLM proxy sends it.** LiteLLM is a
+6. **Sell ACME Corp prepaid credit.** ACME Corp pays $50.00 up front for
+   $50.00 of credit. The demo creates the top-up, then records its payment as
+   received, the way you record a bank transfer: the quick start takes no
+   card payments. The payment issues the top-up as an invoice and adds the
+   credit.
+
+   **You see:** `✓ The top-up is now paid invoice HC-000001, and ACME Corp has $50.00 of credit`
+
+7. **Send token usage, the way a LiteLLM proxy sends it.** LiteLLM is a
    proxy that sits between your app and AI providers. The demo sends ten AI
    calls to the same Hardcount address that LiteLLM reports to. Five go to
    Claude Sonnet 4.5. Each used 120,000 prompt tokens (40,000 of them read
@@ -143,7 +154,26 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ 10 AI calls became 25 usage events, one for each token type in each call`
 
-7. **Show ACME Corp's invoice so far.** This is the preview: the invoice as
+8. **See what ACME Corp has left.** This is the number your gateway reads to
+   decide whether to keep serving ACME Corp: the balance, less the usage not
+   invoiced yet. The demo reads it the way a gateway does, with a usage-only
+   key. It makes the key, reads with it, and revokes it, and never prints
+   the key.
+
+   **You see:**
+
+   ```text
+     balance             $50.00
+     usage not invoiced  $5.73
+     left                $44.27
+   ✓ Checked: left = balance − usage not invoiced. The credit runs down as usage arrives.
+   ```
+
+   The balance itself moves only when an invoice draws on the credit, at
+   step 11. [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)
+   shows how a gateway uses this number.
+
+9. **Show ACME Corp's invoice so far.** This is the preview: the invoice as
    it will be at the end of ACME Corp's month, priced from the usage so far.
    It creates nothing.
 
@@ -164,51 +194,52 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    million and 250,000 output tokens at $5.00 per million. Half a cent
    rounds to the nearest even cent, so $2.625 is $2.62.
 
-8. **Show your margin on ACME Corp.** Only you see this, never the customer.
-   It is what the usage bills ($5.73) against what it cost you ($2.76), in
-   total and for each model.
+10. **Show your margin on ACME Corp.** Only you see this, never the customer.
+    It is what the usage bills ($5.73) against what it cost you ($2.76), in
+    total and for each model.
 
-   **You see:**
+    **You see:**
 
-   ```text
-     billed  $5.73
-     cost    $2.76
-     margin  51.9%
-       claude-haiku-4.5: cost $1.48  billed $1.85  margin 20.0%
-       claude-sonnet-4.5: cost $1.28  billed $3.88  margin 67.1%
-   ✓ Checked: the cost matches your rates and usage, and the billed amount matches the invoice so far
-   ```
+    ```text
+      usage   $5.73
+      cost    $2.76
+      margin  51.9%
+        claude-haiku-4.5: cost $1.48  usage $1.85  margin 20.0%
+        claude-sonnet-4.5: cost $1.28  usage $3.88  margin 67.1%
+    ✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far
+    ```
 
-9. **Issue the invoice now.** A subscription's invoice is issued when its
-   month ends. ACME Corp is a test customer, so the demo does not wait: it
-   cancels the subscription, which issues its final invoice now, for the
-   usage so far. This ends ACME Corp's subscription, and usage sent for it
-   afterwards is not billed. Each run of the demo makes a new customer. The
-   demo checks that the invoice is finalized (issued and no longer a draft),
-   bills what the preview showed, and that its PDF renders. Nothing is
-   charged: no Stripe account is connected in the quick start. Without
-   Stripe, Hardcount emails the customer the invoice itself, once, instead
-   of a link to add a card. The quick start sets up no email server, so
-   nothing is sent.
+11. **Issue the invoice now, paid from the credit.** A subscription's
+    invoice is issued when its month ends. ACME Corp is a test customer, so
+    the demo does not wait: it cancels the subscription, which issues its
+    final invoice now, for the usage so far. This ends ACME Corp's
+    subscription, and usage sent for it afterwards is not billed. Each run of
+    the demo makes a new customer. Credit pays an invoice before any card is
+    charged, so the credit pays this one in full and nothing is owed. The
+    demo checks that the invoice bills what the preview showed, that its PDF
+    renders, and that the credit went down by the invoice's total.
 
-   **You see:**
+    **You see:**
 
-   ```text
-     HC-000001  total $5.73 USD  status finalized
-       Tokens (claude-sonnet-4.5 · input) - canceled mid-period  → $1.20
-       Tokens (claude-sonnet-4.5 · output) - canceled mid-period  → $2.62
-       Tokens (claude-sonnet-4.5 · cache_read) - canceled mid-period  → $0.06
-       Tokens (claude-haiku-4.5 · input) - canceled mid-period  → $0.60
-       Tokens (claude-haiku-4.5 · output) - canceled mid-period  → $1.25
-   ✓ The invoice bills what the preview showed, and the PDF renders (34417 bytes)
-   ```
+    ```text
+      HC-000002  total $5.73 USD  status paid
+        Tokens (claude-sonnet-4.5 · input) - canceled mid-period  → $1.20
+        Tokens (claude-sonnet-4.5 · output) - canceled mid-period  → $2.62
+        Tokens (claude-sonnet-4.5 · cache_read) - canceled mid-period  → $0.06
+        Tokens (claude-haiku-4.5 · input) - canceled mid-period  → $0.60
+        Tokens (claude-haiku-4.5 · output) - canceled mid-period  → $1.25
+      paid from credit $5.73  amount due $0.00
+    ✓ The invoice bills what the preview showed, and the PDF renders (34417 bytes)
+    ✓ Credit paid the invoice: ACME Corp's credit went from $50.00 to $44.27
+    ```
 
-   Each line says "canceled mid-period" because the cancel ended the month
-   early. The invoice number goes up by one on each run.
+    Each line says "canceled mid-period" because the cancel ended the month
+    early. Each run makes two invoices, the top-up and this one, so the
+    invoice numbers go up by two on each run.
 
-   A real customer's invoice is issued by itself when its month ends, and
-   its lines have no "canceled mid-period". Canceling a real customer's
-   subscription ends it and issues their final invoice at once.
+    A real customer's invoice is issued by itself when its month ends, and
+    its lines have no "canceled mid-period". Canceling a real customer's
+    subscription ends it and issues their final invoice at once.
 
 At the end, the demo prints two links:
 
@@ -223,13 +254,14 @@ At the end, the demo prints two links:
 
 1. Open the **Invoice** link.
 
-   **You see:** invoice HC-000001 for ACME Corp, with the five token lines
-   and the $5.73 total. To see the PDF, open the **⋯** menu at the top right and choose
-   **Preview PDF** or **Download PDF**.
+   **You see:** invoice HC-000002 for ACME Corp, marked **Paid**, with the
+   five token lines and the $5.73 total. To see the PDF, open the **⋯** menu
+   at the top right and choose **Preview PDF** or **Download PDF**.
 
 2. Open the **Customer** link.
 
-   **You see:** ACME Corp, with its canceled subscription and the invoice.
+   **You see:** ACME Corp, with its canceled subscription, its two invoices
+   (the top-up and the usage invoice) and $44.27 of credit.
 
 3. Look around in the left menu.
 
@@ -238,14 +270,16 @@ At the end, the demo prints two links:
    - **Pricing**: the Tokens meter and the AI API plan.
    - **Pricing → Provider costs**: the five costs from step 5.
 
-Home's **Paid** counts money paid, so it reads $0 until an invoice is
+Home shows the credit: **Credit sold** $50.00, **Credit held** $44.27 and
+**Paid** $50.00, the top-up's payment. The usage invoice adds nothing to
+Paid: the credit paid it, and that money was counted when the top-up was
 paid.
 
 ## Run it again, stop it, or remove it
 
 | To | Run | You see |
 |---|---|---|
-| Run the demo again | `./quickstart.sh demo` | The same nine steps, for a new customer and a new invoice number. |
+| Run the demo again | `./quickstart.sh demo` | The same eleven steps, for a new customer and new invoice numbers. |
 | Stop Hardcount and keep its data | `./quickstart.sh stop` | "Stopped. Your data is kept. Run ./quickstart.sh to start again." |
 | Start it again | `./quickstart.sh` | The same "Hardcount is running." box. |
 | Stop Hardcount and delete its data (cannot be undone) | `./quickstart.sh destroy`, then type `hardcount-quickstart` when it asks. `./quickstart.sh destroy --yes` skips the question. | "Stopped, and the data of this quickstart install is deleted." |

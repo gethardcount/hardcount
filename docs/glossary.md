@@ -176,12 +176,12 @@ follows.
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where
   an invoice is in its life. Draft: not issued yet. You can add lines to
-  a one-off draft; a subscription's draft keeps the lines billing gave it.
+  a one-off draft that is not a top-up; a subscription's draft keeps the lines billing gave it.
   Finalized: issued and owed. Paid. Void: canceled, as if the debt never
   existed (the API calls it `voided`). Uncollectible: written off as bad
   debt, but kept for the records. [More](concepts/invoices.md#statuses)
-- **hosted invoice page**: A public web page for one issued invoice (not a
-  draft). It opens from a secret link, so the customer needs no login. It
+- **hosted invoice page**: A public web page for one issued invoice, or
+  for a top-up waiting to be paid. It opens from a secret link, so the customer needs no login. It
   shows the invoice and its PDF. While money is due, the invoice is not
   written off, no payment is in flight and Stripe is connected in the
   invoice's mode, it has a Pay button that opens Stripe Checkout. An
@@ -219,6 +219,10 @@ follows.
   (`billing_reason` `topup`). It is a draft with no number until it is
   paid; its payment numbers it, issues it and adds the credit. Void it to
   withdraw it. [More](concepts/credits.md#prepaid-commits)
+- **live balance**: What a customer's credit is worth right now: the
+  balance, less the usage of the open period that no invoice has billed
+  yet, priced. Your gateway reads it to decide when to stop serving a
+  customer. [More](stop-usage-when-credit-runs-out.md#the-read)
 - **drawdown**: Using a customer's credit balance to pay part of an invoice
   right after it is issued, so less is charged. Free promotional credit is
   used before other credit. Within each, the credit that expires soonest

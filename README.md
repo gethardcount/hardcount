@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Usage billing for AI products, on your own servers.</strong></p>
+<p align="center"><strong>Prepaid usage billing for AI products, on your own servers.</strong></p>
 
 <p align="center">
   <a href="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml/badge.svg"></a>
@@ -14,9 +14,9 @@
   <a href="CHANGELOG.md"><img alt="Release" src="https://img.shields.io/github/v/tag/gethardcount/hardcount?label=release"></a>
 </p>
 
-For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. Price tokens per model, sell prepaid credit, and see what each customer costs you. Hardcount makes the invoices, and Stripe charges the card. Your billing data stays in your own Postgres.
+For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. You sell a customer credit, and they pay for it by card on a hosted page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway reads what the customer has left. Each invoice is paid from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
 
-An open-source alternative to Stripe Billing and Lago: no Stripe Billing fee, no paid edition, and light enough to run yourself. [Why Hardcount →](#why-hardcount)
+Free and open source (MIT): no paid edition, no fee on what you bill, and light enough to run yourself. Stripe charges the card at its normal fee. [Why Hardcount →](#why-hardcount)
 
 ---
 
@@ -55,9 +55,9 @@ Open `http://localhost:8080` and sign in. Hardcount opens in test mode, and it i
 ./quickstart.sh demo
 ```
 
-The demo sets up AI token prices, creates a customer and sends token usage the way a LiteLLM proxy would. Then it shows the invoice so far and the margin report shown above, and cancels the test customer's subscription so Hardcount issues the invoice and its PDF now.
+The demo sets up AI token prices, creates a customer and sells them $50.00 of prepaid credit. It sends token usage the way a LiteLLM proxy would, and shows the credit left as your gateway reads it, the invoice so far and the margin report shown above. Then it cancels the test customer's subscription, so Hardcount issues the invoice now and pays it from the credit.
 
-**You see:** nine steps, each ending in a green ✓, then links to the invoice and the customer. [Each demo step, and where to click](docs/quick-start.md)
+**You see:** eleven steps, each ending in a green ✓, then links to the invoice and the customer. [Each demo step, and where to click](docs/quick-start.md)
 
 **3. Stop or remove it**
 
@@ -71,13 +71,16 @@ The demo sets up AI token prices, creates a customer and sends token usage the w
 
 ```mermaid
 flowchart LR
-    A["Your app or LiteLLM"] -->|"usage events"| B["Hardcount<br/>counts and prices"]
-    B -->|"month ends"| C["Invoice + PDF"]
-    C -->|"saved card"| D["Stripe charge"]
-    D -.->|"card declined"| E["Retries and emails"]
+    T["Top-up<br/>the customer pays by card"] -->|"credit"| B["Hardcount<br/>prices usage,<br/>keeps the balance"]
+    A["Your gateway<br/>or LiteLLM"] -->|"usage events"| B
+    B -->|"what is left"| A
+    B -->|"period ends"| C["Invoice + PDF<br/>paid from credit"]
+    C -.->|"credit does not cover it"| D["Stripe charges<br/>the saved card"]
 ```
 
-Your app tells Hardcount what each customer used. Once the customer and its prices exist, one usage event looks like this:
+You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)
+
+Your gateway tells Hardcount what each customer used. Once the customer and its prices exist, one usage event looks like this:
 
 ```bash
 curl -X POST http://localhost:8080/v1/usage-events \
@@ -127,7 +130,7 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 - **A marketplace that splits payouts** between sellers (Stripe Connect). Hardcount bills your own customers.
 - **Revenue recognition or accounting reports.** Export the data to your own warehouse.
 - **Quotes or multi-phase contracts** for sales-led deals.
-- **Customers who buy credit themselves, or are stopped at zero without your code.** You grant credit or sell it on an invoice. Hardcount records usage and never refuses it: [your app stops a customer whose credit has run out](docs/stop-usage-when-credit-runs-out.md).
+- **Customers who start a credit purchase themselves, or are stopped at zero without your code.** You create each top-up, and the customer pays it by card on its page. Hardcount records usage and never refuses it: [your gateway stops a customer whose credit has run out](docs/stop-usage-when-credit-runs-out.md).
 
 ---
 

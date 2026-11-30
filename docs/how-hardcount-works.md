@@ -19,6 +19,20 @@ flowchart TB
     F -->|"try again"| E
 ```
 
+## Prepaid credit comes first
+
+Hardcount is built first for selling credit up front. You create a top-up,
+an invoice for credit. The customer pays it by card on its page, and the
+credit is added when the payment arrives
+([Sell prepaid credit](guides/sell-prepaid-credit.md)).
+
+Usage then arrives and is priced as in the steps below, and each period's
+invoice is paid from the credit (step 5). Between invoices, your gateway
+reads what the customer has left: the credit, less the usage no invoice has
+billed yet. It stops serving a customer who has run out. Hardcount records
+usage and never refuses it
+([Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)).
+
 ## The six steps
 
 1. **Your app reports usage.** Each time a customer uses something, your
@@ -64,7 +78,7 @@ flowchart TB
 
 5. **Credit pays first, then Stripe charges the card.** Right after the
    invoice is finalized, Hardcount uses any credit the customer holds, such as
-   credit the customer paid for in advance (a prepaid commit), to lower the
+   credit the customer paid for in advance (a top-up), to lower the
    amount due. So the
    `invoice.finalized` webhook shows the amount before credit. If credit
    covers it all, the invoice is marked paid with no charge. Otherwise, if

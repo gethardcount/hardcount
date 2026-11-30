@@ -29,8 +29,11 @@ the invoice of a cancel. To limit what a customer can owe before then, sell
 prepaid credit and
 [stop usage when credit runs out](../stop-usage-when-credit-runs-out.md).
 
-You make one-off invoices yourself, for example to sell prepaid credit or
-to bill late usage: `POST /v1/invoices`, then add lines and finalize it.
+You make one-off invoices yourself, for example to bill late usage:
+`POST /v1/invoices`, then add lines and finalize it. A top-up, the invoice
+that sells prepaid credit, is made with the same call and one credit line.
+Its payment issues it, so you never finalize it
+([Sell prepaid credit](../guides/sell-prepaid-credit.md)).
 
 More: [Usage events: late usage](usage-events.md#late-usage).
 
@@ -46,7 +49,7 @@ More: [Usage events: late usage](usage-events.md#late-usage).
 
 A period's invoice is made already `finalized`. It stays a `draft` only
 while its tax cannot be worked out yet. A one-off invoice starts as a
-`draft`.
+`draft`. A top-up stays a `draft`, with no number, until it is paid.
 
 Beside its status, an invoice has a `payment_status`: where its card
 payment stands. See [Payments](payments.md#payment-statuses).
@@ -58,6 +61,7 @@ Each route is under `/v1/invoices/{id}`.
 | From | Route | To | Webhook |
 |---|---|---|---|
 | `draft` | `POST …/finalize` | `finalized` | `invoice.finalized` |
+| `draft`, a top-up | Its payment: `POST …/collect`, the customer paying on its page, or `POST …/record-payment` | `paid` | `invoice.paid` when the payment settles |
 | `finalized` | Hardcount collects it: credit, then the card | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
 | `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
@@ -141,7 +145,8 @@ and `amount_due_cents` is 0. The total stays $28.84.
 - **Hosted invoice page:** a public page for one issued invoice, which the
   customer opens without signing in. Its address is
   `HOSTED_INVOICE_BASE_URL` + `/invoice/` + the invoice's `public_token`.
-  A draft has no page. Invoice emails link to it. The page has a **Pay**
+  A draft has no page, except a top-up: its page is where the customer pays
+  it. Invoice emails link to the page. The page has a **Pay**
   button, which opens Stripe Checkout, when all of these hold:
   - the invoice is `finalized`, so not paid, voided or written off;
   - money is due;

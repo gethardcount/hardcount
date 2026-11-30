@@ -62,6 +62,7 @@ original text.
 
 ### Changed
 
+- **The demo sells prepaid credit.** `./quickstart.sh demo` and `scripts/demo.sh` now sell the test customer $50.00 of credit, show what is left as a gateway reads it, and pay the month's invoice from the credit, in eleven steps.
 - **A usage-only key can read a customer's live credit balance,** `GET /v1/credits/balance/{customer_id}/live`, so a gateway reports usage and stops serving a customer whose credit is used up with one key. It still cannot read customers, the settled balance, grants or the ledger ([Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)).
 - **An `Idempotency-Key` over 255 characters is refused with `422` `validation_error`** (`param: Idempotency-Key`) before the request runs, as an event's `idempotency_key` over 255 characters is. A key over about 2.7 KB used to answer `503` on every retry ([Idempotency](docs/api/idempotency.md)).
 - **A usage-only key cannot send a negative `quantity`.** A correction lowers what a customer is billed, so it takes a secret key or the dashboard: from a usage-only key it is refused with `422` and `param: quantity` at `POST /v1/usage-events` and `POST /v1/usage-events/batch` ([Key types](docs/api/authentication.md#key-types)).

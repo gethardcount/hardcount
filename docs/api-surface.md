@@ -201,6 +201,11 @@ already exists.
 | `GET` | `/v1/invoices` | List invoices |
 | `GET` | `/v1/invoices/{id}` | Read an invoice (under `invoice`) and its `line_items` |
 | `GET` | `/v1/invoices/{id}/pdf` | Download an invoice as a PDF |
+| `POST` | `/v1/invoices` | Create a one-off invoice as a draft. One line with `commit_granted_cents` makes it a top-up, the invoice that sells prepaid credit ([guide](guides/sell-prepaid-credit.md)) |
+| `POST` | `/v1/invoices/{id}/collect` | Charge the customer's saved card for it |
+| `POST` | `/v1/invoices/{id}/send` | Email it to the customer, with the link to the page where they pay |
+| `POST` | `/v1/invoices/{id}/record-payment` | Record a payment made outside Hardcount |
+| `POST` | `/v1/invoices/{id}/void` | Void it |
 | `POST` | `/v1/billing/run` | Bill this account's subscriptions that are due now |
 | `POST` | `/v1/invoices/create_preview` | Preview the next invoice without creating it |
 
