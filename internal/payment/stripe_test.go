@@ -592,17 +592,13 @@ func TestChargeInvoice_RequiresPaymentMethod(t *testing.T) {
 }
 
 func TestChargeInvoice_NotFinalized(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	stripe := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
+	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
 
 	inv := domain.Invoice{Status: domain.InvoiceDraft, AmountDueCents: 100}
 	_, err := stripe.ChargeInvoice(context.Background(), "t1", inv, testHold, "cus_stripe", "pm_test")
 	// A wrong state: Collect answers it 409 not_payable with this message.
 	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "not_payable" || err.Error() != "can only charge a finalized invoice, current status: draft" {
 		t.Fatalf("err = %v, want a not_payable state error naming the status", err)
-	}
-	if got := len(invoices.leaseReleases); got != 1 {
-		t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
 	}
 }
 

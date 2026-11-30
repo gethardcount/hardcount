@@ -20796,10 +20796,12 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            The invoice cannot be finalized now, and nothing changed. Code
+            The invoice cannot be finalized now, and its status did not
+            change. Code
             `invalid_state`: it is not a draft, or its tax is still pending
-            (the message says whether Hardcount retries it or you must act),
-            or it is a top-up, which its payment issues: "A top-up is issued
+            (the failed calculation is saved on the draft, and the message
+            says whether Hardcount retries it or you must act), or it is a
+            top-up, which its payment issues: "A top-up is issued
             when it is paid: collect it, send it, or record a payment."
             Code `tax_calculation_expired`: its Stripe Tax calculation
             expires within 1 hour or has expired, and its tax was never

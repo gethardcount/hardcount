@@ -3,6 +3,7 @@ package doctor_test
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -301,6 +302,67 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 				t.Logf("  saw: %s %s %s", v.Check.Name, v.RowID, v.Detail)
 			}
 		}
+	}
+}
+
+// TestDoctor_FinalizedInvoiceTax: invoice_finalized_tax_coherence finds a
+// finalized, paid or uncollectible invoice whose tax is pending, and no draft,
+// voided invoice or invoice whose tax is ok.
+func TestDoctor_FinalizedInvoiceTax(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	tenantID := testutil.CreateTestTenant(t, db, "Doctor Finalized Tax")
+	// TxBypass: no writer makes these rows, so they are inserted by hand.
+	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	exec(`SELECT set_config('app.livemode', 'on', true)`)
+	exec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email) VALUES ('cus_fintax', $1, 'fintax', 'Fintax', '')`, tenantID)
+	want := map[string]bool{}
+	for _, status := range []string{"draft", "finalized", "paid", "uncollectible", "voided"} {
+		for _, tax := range []string{"ok", "pending"} {
+			id := "hc_inv_fintax_" + status + "_" + tax
+			exec(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, payment_status, currency,
+					subtotal_cents, total_amount_cents, amount_due_cents, billing_period_start, billing_period_end, tax_status)
+				VALUES ($1, $2, 'cus_fintax', $1, $3, 'pending', 'USD', 4000, 4000, 4000, now() - interval '30 days', now(), $4)`, id, tenantID, status, tax)
+			if tax == "pending" && status != "draft" && status != "voided" {
+				want[id] = true
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	adminURL := strings.TrimSpace(os.Getenv("TEST_ADMIN_DATABASE_URL"))
+	if adminURL == "" {
+		adminURL = "postgres://hardcount:hardcount@localhost:5432/hardcount_test?sslmode=disable"
+	}
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil {
+		t.Fatalf("open admin pool: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	res := doctor.Run(ctx, admin, doctor.Checks)
+	for _, e := range res.Errors {
+		t.Errorf("check failed to run: %v", e)
+	}
+	got := map[string]bool{}
+	for _, v := range res.Violations {
+		if v.Check.Name == "invoice_finalized_tax_coherence" {
+			got[v.RowID] = true
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("found %v, want %v", got, want)
 	}
 }
 

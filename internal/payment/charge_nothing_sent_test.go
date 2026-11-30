@@ -25,6 +25,42 @@ import (
 // network error, and the first request can still be running at Stripe, so
 // that hold stays for the sweep.
 func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		change       func(*domain.Invoice)
+		customer, pm string
+		noMode       bool
+	}{
+		{name: "the invoice is not open", change: func(i *domain.Invoice) { i.Status = domain.InvoiceVoided }, customer: "cus_stripe", pm: "pm_test"},
+		{name: "no amount due", change: func(i *domain.Invoice) { i.AmountDueCents = 0 }, customer: "cus_stripe", pm: "pm_test"},
+		{name: "no Stripe customer", pm: "pm_test"},
+		{name: "no payment method", customer: "cus_stripe"},
+		{name: "no mode", customer: "cus_stripe", pm: "pm_test", noMode: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &mockStripeClient{}
+			invoices := newMockInvoiceUpdater()
+			inv := pendingSnapshot()
+			if tc.change != nil {
+				tc.change(&inv)
+			}
+			ctx := context.Background()
+			if !tc.noMode {
+				ctx = postgres.WithLivemode(ctx, true)
+			}
+			s := NewStripe(client, invoices, newMockWebhookStore(), nil)
+			if _, err := s.ChargeInvoice(ctx, "t1", inv, testHold, tc.customer, tc.pm); err == nil {
+				t.Fatal("the charge was not refused")
+			}
+			if client.createCalls != 0 {
+				t.Fatalf("Stripe received %d creates", client.createCalls)
+			}
+			if got := len(invoices.leaseReleases); got != 1 {
+				t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+			}
+		})
+	}
+
 	t.Run("breaker open", func(t *testing.T) {
 		client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "An unknown error occurred", Unknown: true}}
 		invoices := newMockInvoiceUpdater()

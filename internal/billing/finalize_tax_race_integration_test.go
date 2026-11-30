@@ -18,16 +18,16 @@ func (downTax) Calculate(context.Context, tax.Request) (*tax.Result, error) {
 	return nil, errors.New("tax provider is down")
 }
 
-// meanwhileCommitter runs meanwhile once, when Finalize checks whether its
+// secondRequestCommitter runs second once, when Finalize checks whether its
 // tax calculation expired: after it saved the tax, before it finalizes.
-type meanwhileCommitter struct {
+type secondRequestCommitter struct {
 	recordingCommitter
-	meanwhile func()
+	second func()
 }
 
-func (c *meanwhileCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	if f := c.meanwhile; f != nil {
-		c.meanwhile = nil
+func (c *secondRequestCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
+	if f := c.second; f != nil {
+		c.second = nil
 		f()
 	}
 	return nil
@@ -58,10 +58,10 @@ func TestFinalize_TaxWentPendingDuringIt_StaysADraft(t *testing.T) {
 	r := newOneTxRig(t, "Finalize Tax Race")
 	inv := r.manualDraft("FIN-TAX-RACE")
 	working := r.tax.Provider
-	var second error
-	r.svc.SetTaxCommitter(&meanwhileCommitter{meanwhile: func() {
+	var secondErr error
+	r.svc.SetTaxCommitter(&secondRequestCommitter{second: func() {
 		r.tax.Provider = downTax{working}
-		_, second = r.svc.Finalize(r.ctx, r.tenantID, inv.ID)
+		_, secondErr = r.svc.Finalize(r.ctx, r.tenantID, inv.ID)
 		r.tax.Provider = working
 	}})
 
@@ -70,8 +70,8 @@ func TestFinalize_TaxWentPendingDuringIt_StaysADraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(second, errs.ErrInvalidState) {
-		t.Fatalf("second finalize: %v, want it refused for its pending tax", second)
+	if !errors.Is(secondErr, errs.ErrInvalidState) {
+		t.Fatalf("second finalize: %v, want it refused for its pending tax", secondErr)
 	}
 	if !errors.Is(first, errs.ErrInvalidState) {
 		t.Errorf("first finalize: %v, want it refused: its tax was replaced by pending", first)

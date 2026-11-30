@@ -196,6 +196,9 @@ func (m *memStore) FinalizeWithDates(_ context.Context, tenantID, id string, iss
 			return domain.Invoice{}, errLinesChanged()
 		}
 	}
+	if err := memTaxOK(inv); err != nil {
+		return domain.Invoice{}, err
+	}
 	inv.Status = domain.InvoiceFinalized
 	inv.AutoChargePending = inv.PaymentStatus == domain.PaymentPending
 	inv.IssuedAt = &issuedAt
@@ -215,7 +218,18 @@ func (m *memStore) FinalizeDraftTx(ctx context.Context, _ *sql.Tx, tenantID, id 
 	return m.FinalizeDraft(ctx, tenantID, id, onFinalized)
 }
 
+// memTaxOK is requireTaxOK for a fixture, where "" is ok.
+func memTaxOK(inv domain.Invoice) error {
+	if inv.TaxStatus == "" {
+		return nil
+	}
+	return requireTaxOK(inv)
+}
+
 func (m *memStore) FinalizeDraft(ctx context.Context, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+	if err := memTaxOK(m.invoices[id]); err != nil {
+		return domain.Invoice{}, err
+	}
 	inv, err := m.UpdateStatus(ctx, tenantID, id, domain.InvoiceFinalized)
 	if err != nil {
 		return inv, err

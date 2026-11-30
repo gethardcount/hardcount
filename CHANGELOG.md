@@ -31,7 +31,7 @@ original text.
 
 - **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
 - **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
-- **An invoice is never finalized without its tax.** Two finalize requests for one draft at the same time could do it. The refused one answers `409`, as for any draft whose tax is pending.
+- **An invoice is never finalized while its tax is pending.** With Stripe Tax, two finalize requests at once, or a finalize beside a tax retry, could do it. Finalize now answers `409` `invalid_state`. `hardcount-doctor` checks for it. [Errors](docs/api/errors.md#409-conflict)
 - **A request sent with an `Idempotency-Key` that crashes inside Hardcount keeps a `500` under its key.** A retry gets the `500` at once, not `409` `conflict_idempotency`. A key with no recorded answer is now called `conflict_idempotency_unresolved` after 15 minutes, not 5. [Idempotency](docs/api/idempotency.md#what-a-retry-with-the-same-key-gets)
 
 ## [0.11.0] - 2026-11-30

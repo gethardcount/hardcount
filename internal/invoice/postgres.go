@@ -1180,7 +1180,7 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// must not transition to paid.
 	//
 	// Also reject when tax_status is pending: the total would lack the tax.
-	// A finalize refuses such an invoice too (finalizedTx).
+	// A finalize refuses such an invoice too (requireTaxOK).
 	//
 	// Pre-fix bug (caught 2026-05-22): billOnePeriod's "credits cover
 	// 100%, mark paid immediately" branch called MarkPaid on a draft
@@ -1352,9 +1352,10 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 //  4. the grant of the line's commit_granted_cents, expiring
 //     credit_valid_days after paidAt (never when NULL).
 //
-// Nothing here can be refused: the line, its tax and its validity were
-// decided when the top-up was created, so a payment that arrives is always
-// recorded. Its errors are plain, never ErrInvalidState or ErrNotFound, so a
+// A payment that arrives is always recorded: the line, its tax and its
+// validity were decided when the top-up was created. finalizedTx does not
+// refuse it, because a top-up is created with tax ok and no tax write reaches
+// it (Finalize and a tax retry refuse one). Its errors are plain, never ErrInvalidState or ErrNotFound, so a
 // failure rolls the whole payment back and the payment is retried, not
 // recorded as an anomaly or acknowledged. The fund-once index
 // (idx_credit_ledger_commit_fund_dedup) aborts a second grant for the invoice.
@@ -2373,9 +2374,9 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 }
 
 // createWithLineItemsInTx is the shared body. The exported wrappers
-// differ only in tx ownership. Every invoice the engine creates goes
-// through it, and it queues invoice.finalized for one born
-// finalized (bornFinalizedTx).
+// differ only in tx ownership. Every invoice goes through it. bornFinalizedTx
+// refuses one inserted past draft whose tax is not ok, and queues
+// invoice.finalized for one inserted finalized.
 func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	id := postgres.NewID("hc_inv")
 	// Canonical UPPERCASE ISO-4217 — normalize the header and every line so

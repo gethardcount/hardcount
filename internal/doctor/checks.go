@@ -42,6 +42,12 @@ var Checks = []Check{
 		SQL:    `SELECT id, tenant_id, status, payment_status, paid_at, amount_due_cents, amount_paid_cents FROM invoices WHERE status = 'paid' AND payment_status = 'succeeded' AND (paid_at IS NULL OR amount_due_cents <> 0)`,
 	},
 	{
+		Name:   "invoice_finalized_tax_coherence",
+		Domain: "invoices",
+		Why:    "a finalized, paid or uncollectible invoice's tax must be ok: the total of one whose tax is pending lacks the tax",
+		SQL:    `SELECT id, tenant_id, status, tax_status, tax_error_code, total_amount_cents FROM invoices WHERE status IN ('finalized', 'paid', 'uncollectible') AND tax_status <> 'ok'`,
+	},
+	{
 		Name:   "invoice_terminal_timestamp_coherence",
 		Domain: "invoices",
 		Why:    "voided=>voided_at, finalized=>issued_at, and uncollectible_at never on draft/finalized — the status machine stamps these in the same UPDATE",
