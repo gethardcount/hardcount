@@ -11,6 +11,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -45,11 +46,16 @@ func TestP5_WebhookOutboxLeaseInvariant(t *testing.T) {
 	if lease := retryClaimLease(10); lease <= 10*perRetryRowBudget {
 		t.Errorf("retryClaimLease(10) (%v) has no margin over 10×perRetryRowBudget (%v)", lease, 10*perRetryRowBudget)
 	}
-	// A row's mark runs after its budget, under its own timeout. The lease
-	// must cover both for every row, or a mark lands on a row another worker
-	// has claimed again.
-	if lease, worst := retryClaimLease(10), 10*(perRetryRowBudget+deliveryMarkTimeout); lease <= worst {
-		t.Errorf("retryClaimLease(10) (%v) does not cover 10×(perRetryRowBudget+deliveryMarkTimeout) (%v)", lease, worst)
+	// A row's mark runs after its budget, on a limit of its own. The lease
+	// must cover both for every row, retryConcurrency rows at a time, or a
+	// mark lands on a row another worker has claimed again.
+	rounds := time.Duration((10 + retryConcurrency - 1) / retryConcurrency)
+	if lease, worst := retryClaimLease(10), rounds*(perRetryRowBudget+run.RecordLimit); lease <= worst {
+		t.Errorf("retryClaimLease(10) (%v) does not cover %d rounds of perRetryRowBudget+run.RecordLimit (%v)", lease, rounds, worst)
+	}
+	// So does the birth lease, for the first attempt and its mark.
+	if worst := perRetryRowBudget + run.RecordLimit; birthLeaseWindow <= worst {
+		t.Errorf("birthLeaseWindow (%v) does not cover perRetryRowBudget+run.RecordLimit (%v)", birthLeaseWindow, worst)
 	}
 }
 

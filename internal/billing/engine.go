@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
@@ -3679,7 +3680,7 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	if err := ctx.Err(); err != nil {
 		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+	writeCtx, cancel := run.Detach(ctx, commitBudget)
 	defer cancel()
 	var hookErr error
 	var hook func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error
@@ -3691,10 +3692,9 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	}
 	out, err := e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis, hook)
 	if err != nil && hookErr != nil {
-		// Count the failed retry on a commitBudget of its own: the write's
-		// budget may be what ran out (a lock wait in the finalize), and the
-		// retry must still be counted.
-		countCtx, countCancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+		// Count the failed retry, also when the write's budget is what ran out
+		// (a lock wait in the finalize).
+		countCtx, countCancel := run.Record(ctx)
 		defer countCancel()
 		next := nextTaxRetry(countCtx, domain.InvoiceTaxPending, inv.TaxErrorCode, inv.TaxRetryCount)
 		if rerr := e.invoices.RecordTaxRetryAttempt(countCtx, tenantID, invoiceID, next); rerr != nil {

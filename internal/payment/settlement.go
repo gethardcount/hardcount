@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // SettlementSource tags which entry point discovered a payment's terminal
@@ -28,6 +30,11 @@ const (
 	SourceChargeResponse SettlementSource = "charge_response" // synchronous Confirm:true create response (Phase 3)
 	SourceManual         SettlementSource = "manual"          // operator on-demand "Check provider" (Phase 4)
 )
+
+// settleBudget bounds one settle, from its transaction to the steps after it:
+// the dunning resolve, and calls to Stripe (92s each at their limit) that
+// expire the invoice's open Checkout sessions and read the card.
+const settleBudget = 5 * time.Minute
 
 // SettleSucceeded transitions an invoice to PAID and fires the complete
 // success side-effect set, at the time its result arrived (clock.AtArrival):
@@ -104,10 +111,10 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// it. Since ADR-040's amendment the receipt rides that tx, so the unit
 	// that must survive a client disconnect now STARTS at the transition — a
 	// webhook client hanging up mid-settle would otherwise abort a
-	// transaction that carries a customer-visible effect. WithoutCancel keeps
-	// the ctx VALUES (tenant binding, bound instant, livemode) and drops
-	// only the cancel signal; every call below is individually bounded.
-	ctx = context.WithoutCancel(ctx)
+	// transaction that carries a customer-visible effect. The detached ctx
+	// keeps the values (tenant binding, bound instant, livemode).
+	ctx, cancel := run.Detach(ctx, settleBudget)
+	defer cancel()
 	// Resolve the recipient BEFORE the settle transaction: the hook below runs
 	// inside it, and a customer lookup there would hold the invoice row lock
 	// across another query. A duplicate settle (transition lost) pays for one
@@ -342,8 +349,9 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 	ctx = clock.AtArrival(ctx, s.clock)
 	// Detached before the tx: the stamp, payment.failed and the email commit
 	// together, and a webhook disconnect must not cut the dunning start that
-	// follows them. Values (the bound instant) survive WithoutCancel.
-	ctx = context.WithoutCancel(ctx)
+	// follows them. The detached ctx keeps the values (the bound instant).
+	ctx, cancel := run.Detach(ctx, settleBudget)
+	defer cancel()
 
 	if f.Message == "" {
 		f.Message = "payment failed"

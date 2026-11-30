@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // ProviderConfigErrorRetrier is the narrow contract Connect uses
@@ -204,7 +205,7 @@ func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput)
 // provider_auth one waits for a Retry tax click or the next connect. A wait
 // would not change what a stopped retry leaves.
 func (s *Service) startPostConnectRetry(ctx context.Context, tenantID string, livemode bool, expected int) {
-	retryCtx, cancel := context.WithTimeout(clock.WithoutInstant(context.WithoutCancel(ctx)), PostConnectRetryTimeout)
+	retryCtx, cancel := run.Detach(clock.WithoutInstant(ctx), PostConnectRetryTimeout)
 	go s.runPostConnectRetry(retryCtx, cancel, tenantID, livemode, expected)
 }
 

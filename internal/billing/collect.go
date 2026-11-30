@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/payment"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // Labels for the no-payment-method email, read back by the invoice email
@@ -17,6 +18,10 @@ const (
 	noPMTriggerFinalize = "finalize_no_pm"
 	noPMTriggerSweep    = "auto_charge_retry_no_pm"
 )
+
+// collectBudget bounds one collect: credits, the charge (30s) and the settle
+// or decline after it, or the email and dunning of a customer with no card.
+const collectBudget = 5 * time.Minute
 
 // CollectInvoice collects one just-finalized invoice now, in the caller's
 // request or tick, instead of waiting for the next auto-charge sweep.
@@ -42,12 +47,13 @@ const (
 // Collection is not abortable by the caller's cancellation. Request-time
 // callers would otherwise abort the Stripe call at its most ambiguous moment
 // on a client disconnect, along with the charger's 'unknown' outcome write.
-// The charge itself is still bounded by processAutoCharge's 30s deadline.
+// The collect has collectBudget, and the charge in it processAutoCharge's 30s.
 func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, at *time.Time) {
 	if e.charger == nil || e.paymentSetups == nil {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := run.Detach(ctx, collectBudget)
+	defer cancel()
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
 		slog.WarnContext(ctx, "collect: invoice reload failed; the auto-charge sweep will collect it",

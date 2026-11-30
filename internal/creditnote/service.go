@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/money"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
@@ -185,13 +186,6 @@ func (e *refundStillUnknownError) OperatorErrorCode() string { return "payment_o
 // no recorded outcome.
 func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + creditNoteID }
 
-// refundOutcomeWriteTimeout bounds the work that records what a Stripe refund
-// call did, once it runs detached (afterRefundCall): the database write and,
-// after a resend, the read of the refund's current status at Stripe. If the
-// limit runs out, nothing is recorded and the note keeps its status, which
-// the next retry settles by search or by the same resend.
-const refundOutcomeWriteTimeout = 10 * time.Second
-
 // The two lines for a refund that failed: Stripe refused it, or Stripe ran
 // nothing for it.
 const (
@@ -199,21 +193,15 @@ const (
 	refundNotMadeLog = "refund not made: Stripe ran nothing for it (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'failed' until Retry refund"
 )
 
-// afterRefundCall is the context for recording what a Stripe refund call
-// did. It keeps ctx's values (tenant, livemode, bound instant, actor) and drops
-// its cancellation. Issue and Retry refund asked for through the API
-// (POST /v1/credit-notes/{id}/issue, /retry-refund) run on the request
-// context, which the route's Timeout middleware ends after 30 seconds
-// (internal/api/router.go); a refund (CreateRefund) and a top-up's relief
-// (CreateAndIssueCommitRelief) run on their stepsBudget ctx, whose deadline
-// can end the same way. The Stripe client also allows 30
-// seconds, but its clock starts later, so when Stripe hangs, the ctx can end
-// during the call. Stripe may have made the refund by then, and a write on the
-// ended context is refused: the note would keep a status that says less, or
-// something false. The card settle detaches for the same reason
-// (payment/settlement.go).
+// afterRefundCall is the context for recording what a Stripe refund call did:
+// the database write and, after a resend, the read of the refund's current
+// status at Stripe. The caller's context can end during the call (a route's 30
+// seconds, the steps budget), and Stripe may have made the refund by then, so
+// the write must not run on it: the note would keep a status that says less,
+// or something false. If the record's own limit runs out, nothing is recorded,
+// and the next retry settles it by search or by the same resend.
 func afterRefundCall(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), refundOutcomeWriteTimeout)
+	return run.Record(ctx)
 }
 
 // CreditGranter is the credit ledger as Issue() and the commit relief use it.
@@ -1089,7 +1077,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 	// transaction, as CreateRefund takes its own: a client that hangs up, or
 	// the route's time limit, between the commit and the Stripe call would
 	// leave the credit taken back and the refund never sent.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+	ctx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {
@@ -1645,7 +1633,7 @@ func (s *Service) CreateRefund(ctx context.Context, tenantID string, input Refun
 	// (settleFailedIssue). Still possible: a server stop between Create's
 	// commit and Issue leaves a draft and logs nothing; it shows as a draft
 	// in the credit notes list and holds the refund until voided.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+	ctx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
 	cn, err := s.Create(ctx, tenantID, CreateInput{
 		InvoiceID:         input.InvoiceID,
@@ -1687,8 +1675,8 @@ const (
 // settleFailedIssue is what a create-then-issue does when Issue returned an
 // error (CreateRefund, and the create endpoint with auto_issue): void the
 // draft so it stops counting toward the invoice's refunded total. The void
-// runs on its own commitBudget ctx: the issue may have used up the steps
-// budget, and a void on that ctx would fail for certain.
+// runs on a record's context: the issue may have used up the steps budget,
+// and a void on that ctx would fail for certain.
 //
 // Void refuses (invalid state) when the note is issued after all: Issue
 // committed, and its refund leg ran. Then the note is read again and, if it
@@ -1697,7 +1685,7 @@ const (
 // twice. A note found voided meanwhile counts as voided. Any other failure
 // leaves the draft, and the ERROR line names it.
 func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn domain.CreditNote, issueErr error) (domain.CreditNote, failedIssueOutcome) {
-	vctx, vcancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+	vctx, vcancel := run.Record(ctx)
 	defer vcancel()
 	_, verr := s.Void(vctx, tenantID, cn.ID)
 	if verr == nil {
@@ -1730,11 +1718,6 @@ func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn dom
 // that can still succeed is not cut. Unexported, one per package; a var so
 // a test can shorten it.
 var stepsBudget = 5 * time.Minute
-
-// commitBudget bounds a transaction that records a failure after another
-// step ran out of time: a refund's compensating void (settleFailedIssue).
-// 30s, the billing package's value (docs/dev/code-standard.md).
-const commitBudget = 30 * time.Second
 
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
 	return s.store.Get(ctx, tenantID, id)
@@ -1956,7 +1939,7 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 	// commit and this call is expired too; that costs no money. A failed
 	// expiry leaves the old page until it ends (at most an hour).
 	if dueReduced > 0 && s.checkoutExpirer != nil {
-		stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+		stepsCtx, cancel := run.Detach(ctx, stepsBudget)
 		s.checkoutExpirer.ExpireCheckoutSessions(stepsCtx, tenantID, inv)
 		cancel()
 	}

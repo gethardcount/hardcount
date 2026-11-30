@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // DunningStarter starts dunning for failed payments.
@@ -916,7 +917,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	stampCtx := clock.AtArrival(ctx, s.clock)
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		var cancelStamp context.CancelFunc
-		stampCtx, cancelStamp = context.WithTimeout(context.WithoutCancel(stampCtx), chargeOutcomeSaveTimeout)
+		stampCtx, cancelStamp = run.Record(stampCtx)
 		defer cancelStamp()
 	}
 	current, applied, err := s.invoices.StampChargeOutcome(stampCtx, tenantID, inv.ID, stamped.ChargeAttemptSeq,
@@ -1089,7 +1090,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 	noteCtx := ctx
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		var cancelNote context.CancelFunc
-		noteCtx, cancelNote = context.WithTimeout(context.WithoutCancel(ctx), chargeOutcomeSaveTimeout)
+		noteCtx, cancelNote = run.Record(ctx)
 		defer cancelNote()
 	}
 	recordChargeAttempt(noteCtx, s.invoices, tenantID, inv, pi, trigger, domain.ChargeAttemptUnknown, unknown.Message,
@@ -1249,7 +1250,7 @@ func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemod
 	if ke.Reason != StripeKeyRejected || s.keyHealth == nil {
 		return
 	}
-	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	markCtx, cancel := run.Record(ctx)
 	defer cancel()
 	msg := ke.Message
 	if msg == "" {
@@ -1273,7 +1274,7 @@ func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode
 	if s.keyHealth == nil {
 		return
 	}
-	clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	clearCtx, cancel := run.Record(ctx)
 	defer cancel()
 	if err := s.keyHealth.ClearKeyRejected(clearCtx, tenantID, livemode); err != nil {
 		slog.WarnContext(ctx, "could not clear the refused Stripe key notice in Settings; the next charge that goes through tries again",
@@ -1307,11 +1308,6 @@ func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemp
 		"idempotency_key", sentKey,
 	)
 }
-
-// chargeOutcomeSaveTimeout bounds a write made on a context detached from the
-// caller once its deadline may have passed: the processing stamp, and the
-// attempt row's note of an unclear answer.
-const chargeOutcomeSaveTimeout = 10 * time.Second
 
 // piPurposeDunningRetry tags a PaymentIntent created by the dunning
 // retrier so a report of its failure skips the generic payment-failed

@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	detached "github.com/gethardcount/hardcount/internal/platform/run" // run is a dunning run here
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -391,10 +392,6 @@ func (s *Service) ProcessDueRuns(ctx context.Context, tenantID string, limit int
 // column's microsecond precision because ClaimExhaustion compares it exactly.
 const exhaustLease = 15 * time.Minute
 
-// rewindTimeout bounds the writes that must land after the tick's context has
-// ended: the transient-skip rewind and resolveAfterRetry's re-arm.
-const rewindTimeout = 10 * time.Second
-
 func leaseFrom(t time.Time) time.Time { return t.Add(exhaustLease).Truncate(time.Microsecond) }
 
 // anchorInstant is the one rule for "the instant this action was contracted
@@ -675,7 +672,7 @@ func (s *Service) processRun(ctx context.Context, tenantID string, run domain.In
 		// The rewind runs detached from the tick's context, which is already
 		// cancelled when the skip came from the tick stopping (a shutdown, a
 		// lost lease). (See ADR-112, amendment 2026-11-10.)
-		rewindCtx, cancelRewind := context.WithTimeout(context.WithoutCancel(ctx), rewindTimeout)
+		rewindCtx, cancelRewind := detached.Record(ctx)
 		defer cancelRewind()
 		if _, err := s.store.UpdateRunIfActive(rewindCtx, tenantID, run, run.AttemptCount+1, nil); err != nil {
 			slog.ErrorContext(ctx, "dunning transient-skip: failed to rewind the attempt recorded before the charge; the attempt stays counted and the run continues from its recorded schedule (the next retry, or the final action if this was the last)",
@@ -910,7 +907,7 @@ func (s *Service) resolveAfterRetry(ctx context.Context, tenantID string, run do
 		return nil
 	}
 	run.NextActionAt = &now
-	dueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rewindTimeout)
+	dueCtx, cancel := detached.Record(ctx)
 	defer cancel()
 	if _, err := s.store.UpdateRunIfActive(dueCtx, tenantID, run, run.AttemptCount, nil); err != nil {
 		slog.ErrorContext(ctx, "dunning: the run could not be resolved after its retry, nor made due again; it stays active until its next scheduled retry, which then ends it",

@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // OutboxRow is a single queued outbound-email intent, produced one of two
@@ -500,7 +501,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 
 	// Marks run detached from the batch deadline: the work already
 	// happened; failing to record it re-sends a delivered email.
-	markCtx, markCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	markCtx, markCancel := run.Record(ctx)
 	defer markCancel()
 
 	// The two marks that end a row's sending life (dispatched, skipped)

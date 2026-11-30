@@ -77,7 +77,7 @@ func TestRecord_AfterTheRunEnded(t *testing.T) {
 	if ctx.Err() != nil || ctx.Value(key{}) != "kept" {
 		t.Errorf("record: err %v, value %v; want none, kept", ctx.Err(), ctx.Value(key{}))
 	}
-	if d := left(t, ctx); d < 9*time.Second || d > recordLimit {
-		t.Errorf("record has %s, want %s", d, recordLimit)
+	if d := left(t, ctx); d < 9*time.Second || d > RecordLimit {
+		t.Errorf("record has %s, want %s", d, RecordLimit)
 	}
 }

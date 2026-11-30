@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/listorder"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
@@ -2584,11 +2585,6 @@ func lockInvoiceForChargeClaim(ctx context.Context, tx *sql.Tx, id string) (bool
 // by every claim so they cannot drift apart.
 var chargeHoldFree = domain.ChargeHoldFreeSQL("invoices")
 
-// chargeHoldReleaseTimeout bounds a release detached from its caller's
-// context (ReleaseChargeHold): one UPDATE, so a stalled database cannot hold
-// a request or a shutdown for longer than this.
-const chargeHoldReleaseTimeout = 10 * time.Second
-
 // chargeHoldTTLSecs is domain.ChargeHoldTTL in the form the claims' SQL takes,
 // so the TTL has one source (TestChargeHoldTiming pins the relations).
 var chargeHoldTTLSecs = domain.ChargeHoldTTL.Seconds()
@@ -2761,7 +2757,7 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 	if !hold.Held() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chargeHoldReleaseTimeout)
+	ctx, cancel := run.Record(ctx)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2798,7 +2794,7 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 	if !hold.Held() {
 		return nil
 	}
-	clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chargeHoldReleaseTimeout)
+	clearCtx, cancel := run.Record(ctx)
 	defer cancel()
 	moved, err := s.ClearStaleChargeHold(clearCtx, tenantID, id, hold.Until, attemptSeq, true)
 	if err == nil && moved {
