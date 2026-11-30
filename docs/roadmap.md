@@ -12,9 +12,10 @@ a time. A part is finished when each thing is done one way, nothing falls
 back silently, and what nobody uses is gone.
 
 - **Done:** API keys, the path a request travels, and time: one piece of
-  work reads one time.
-- **After that:** signing in, then subscriptions, invoices, payments and
-  dunning.
+  work reads one time. In subscriptions: trials, pausing collection, seat
+  counts and changes in the middle of a period are removed.
+- **After that:** the rest of subscriptions, then invoices, payments,
+  dunning and signing in.
 
 The first items under [Next](#next) are built beside this work, one at a
 time. A release goes out when a part is finished. Where a part holds
@@ -34,8 +35,8 @@ In this order:
 
 1. **A top-up your customer starts.** A link where your customer buys credit
    with a card, through your Stripe account. The credit arrives when the
-   payment does. Today you write an invoice for each purchase
-   ([how](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit)).
+   payment does. Today you create each top-up, and the customer pays it by
+   card on its page ([how](guides/sell-prepaid-credit.md)).
 2. **Stop a customer whose prepaid credit has run out, at the gateway.**
    Hardcount tells your gateway, and the gateway refuses the calls. Today
    this is a guide and your own code
@@ -165,7 +166,7 @@ July to September 2026:
 - Provider cost tables and per-customer margin.
 - Team invites.
 - Safer handling of card charges whose outcome is unclear, and of unpaid invoices.
-- An automated check that runs 32 money consistency rules in CI.
+- An automated check that runs the money consistency rules in CI.
 - Running several copies of Hardcount at once, with background jobs handed over in seconds when one stops.
 
 **Next:** try it on your computer with the [quick start](quick-start.md).

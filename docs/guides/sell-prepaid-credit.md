@@ -40,8 +40,8 @@ business name in **Settings → General**.
 | Bought credit | The credit a paid top-up adds to the customer's balance (`grant_kind` `commit` in the API). |
 | Withdraw | Void a top-up nobody paid. It granted nothing, and its link stops working. |
 
-In the dashboard, **Sell credit** on the customer's Credits section, or on
-the Credits page, makes the same top-up as step 1.
+In the dashboard, **Sell credit** on the customer's page, or on the Credit
+page, makes the same top-up as step 1.
 
 ## How long the credit lasts
 

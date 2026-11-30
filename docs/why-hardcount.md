@@ -1,7 +1,9 @@
 # Why Hardcount exists
 
-Hardcount is for teams that charge by usage, most of all AI products that
-charge per token. Small AI teams kept falling into the gaps below. Each
+Hardcount is for teams that resell model access through their own LLM
+gateway and sell their customers prepaid credit. Any product that charges
+by usage can use it the same way. Small AI teams kept falling into the gaps
+below. Each
 one names the problem, what Hardcount does, and the source. Where another
 project is ahead, [How Hardcount compares](comparison.md) says so.
 
@@ -23,9 +25,9 @@ project is ahead, [How Hardcount compares](comparison.md) says so.
    grants but
    [no commits](https://docs.stripe.com/billing/subscriptions/usage-based/use-cases/credits-based-pricing-model).
    Orb and Metronome (now part of Stripe) offer commits as hosted services.
-   **Hardcount instead:** a commit ("pay $9k, get $10k of usage") is one line on
-   an invoice, and later usage draws it down
-   ([how](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit)).
+   **Hardcount instead:** a commit ("pay $9k, get $10k of usage") is sold on
+   a top-up the customer pays by card, and later usage draws it down
+   ([how](guides/sell-prepaid-credit.md)).
 
 3. **Some businesses must keep billing records on servers they control.**
    Stripe Billing is a hosted service, so usage and invoice data are stored
