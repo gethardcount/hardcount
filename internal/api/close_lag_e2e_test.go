@@ -308,18 +308,6 @@ func (r *lagRig) cycleInvoice(invs []lagInvoice, start time.Time) lagInvoice {
 	return found[0]
 }
 
-func (r *lagRig) creditBalance() int64 {
-	r.t.Helper()
-	out := r.must(http.MethodGet, "/v1/credits/balance/"+r.custID, r.clk.Now(context.Background()), nil, http.StatusOK)
-	// One balance per currency (ADR-129); the rig bills in USD.
-	for _, b := range flowList(out, "data") {
-		if flowStr(b, "currency") == "USD" {
-			return flowInt(b, "balance_cents")
-		}
-	}
-	return 0
-}
-
 // wantAPIError checks an error answer: its status, its error code and a part
 // of its message.
 func wantAPIError(t *testing.T, code int, raw []byte, wantStatus int, wantCode, wantMsg string) {

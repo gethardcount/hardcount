@@ -270,9 +270,9 @@ func TestExpireCredits_NoGrace_HoldIsTheOwedClose(t *testing.T) {
 // that same midnight, so the boundary instant itself must count as live.
 
 // TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant: a
-// period invoice and a threshold invoice issued exactly at the grant's
-// expires_at draw the grant, however late they are collected. A manual
-// invoice collected after that instant draws nothing (control).
+// period invoice issued exactly at the grant's expires_at draws the grant,
+// however late it is collected. A manual invoice collected after that
+// instant draws nothing (control).
 //
 // Fails before the fix: the drain took only blocks with expires_at after the
 // draw instant. Mutation: put `expires_at > $3` back in drainPositiveBlocks.
@@ -287,7 +287,6 @@ func TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant(t *te
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, 2000},
-		{"threshold", domain.BillingReasonThreshold, 2000},
 		{"manual", domain.BillingReasonManual, 0},
 	}
 	for i, tc := range cases {

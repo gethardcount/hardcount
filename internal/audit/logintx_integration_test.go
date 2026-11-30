@@ -49,8 +49,7 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 		// claimed to be a full sweep while three of them were missing.
 		"member.invited", "member.joined", "member.invite_revoked", "member.removed",
 		"subscription.item_updated", "subscription.pending_change_applied",
-		"subscription.proration_failed", "subscription.threshold_crossed",
-		"subscription.threshold_deferred", "subscription.net_negative_usage",
+		"subscription.proration_failed", "subscription.net_negative_usage",
 		"login", "logout", "mode_changed",
 		"password_reset_requested", "password_reset_completed",
 	}

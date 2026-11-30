@@ -2,7 +2,6 @@ package billing_test
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -13,18 +12,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // TestOneAggregationPerMeter_EveryPathUnchanged: a meter has one aggregation
 // (ADR-130 §2, PR-2). Before it, each pricing rule carried its own, and a
 // meter whose rules all used the meter's aggregation is the only shape left.
 // For that shape every rating path must bill exactly what it billed before:
-// the preview (close mirror and flat window), the live balance, the spend
-// threshold invoice and its evaluation, and the period close or an immediate
-// cancel. Each case records every output of those paths as text; the
-// expected text was recorded on main before the change (1717f4a8), so the
-// same test passing on both builds is the proof. Since ADR-130 PR-4 the
+// the preview (close mirror and flat window), the live balance, and the
+// period close or an immediate cancel. Each case records every output of
+// those paths as text, once with the first six events and once with all
+// twelve; the expected text was recorded on main before the change
+// (1717f4a8), so the same test passing on both builds is the proof. Since ADR-130 PR-4 the
 // prices are plan prices: the two pricing rules are two prices for model=a
 // and model=b, and the meter's own price is the plan's catch-all price. A
 // line names its price as it named its rule's key before.
@@ -84,32 +82,12 @@ func TestOneAggregationPerMeter_EveryPathUnchanged(t *testing.T) {
 					}
 					readAll("open")
 
-					if _, err := lf.subSvc.SetBillingThresholds(ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{AmountGTE: 1}); err != nil {
-						t.Fatalf("set thresholds: %v", err)
-					}
-					// A max or last meter's buckets are not additive, so the
-					// threshold invoice defers them to the close and, with no
-					// other line, is not issued (ADR-066 §4).
-					fired, errs := lf.engine.ScanThresholds(ctx, 50)
-					if len(errs) > 0 {
-						t.Fatalf("threshold scan: %v", errs)
-					}
-					fmt.Fprintf(&out, "threshold invoices: %d\n", fired)
-					fireEnd := time.Now().UTC()
-					if invs := lf.listInvoices(t, ctx); len(invs) == 1 {
-						fireEnd = invs[0].BillingPeriodEnd.UTC()
-					}
 					for i, ev := range events {
-						insertUsageAt(t, lf, fireEnd.Add(time.Duration(i+1)*100*time.Millisecond), ev.qty, map[string]any{"model": ev.model})
+						insertUsageAt(t, lf, lf.cycleStart.Add(time.Duration(len(events)+i+1)*time.Minute), ev.qty, map[string]any{"model": ev.model})
 					}
-					// Every read below reads up to now: wait until every event is
-					// in the past, so each read sees all of them.
-					if wait := time.Until(fireEnd.Add(time.Duration(len(events)+1) * 100 * time.Millisecond)); wait > 0 {
-						time.Sleep(wait)
-					}
-					readAll("after fire")
+					readAll("later")
 
-					periodEnd := fireEnd.Add(2 * time.Second).Truncate(time.Microsecond)
+					periodEnd := time.Now().UTC().Add(2 * time.Second).Truncate(time.Microsecond)
 					if wait := time.Until(periodEnd.Add(500 * time.Millisecond)); wait > 0 {
 						time.Sleep(wait)
 					}
@@ -173,16 +151,15 @@ func writePreview(out *strings.Builder, stage string, p billing.PreviewResult, k
 		fmt.Fprintf(out, "  total %+v\n", tot)
 	}
 	for _, w := range p.Warnings {
-		fmt.Fprintf(out, "  warning %s\n", firedThrough.ReplaceAllString(w, "through <the threshold invoice's end>"))
+		fmt.Fprintf(out, "  warning %s\n", w)
 	}
 }
 
-// firedThrough is the instant a preview warning names, which differs per run.
-var firedThrough = regexp.MustCompile(`through [A-Z][a-z]{2} \d{1,2}, \d{4} \d{2}:\d{2} UTC`)
-
 // oneAggregationGolden is each case's output, recorded on main at 1717f4a8.
-// ADR-130 §3 (PR-3) renamed the flat shape per_unit; the line label
-// mode=flat → mode=per_unit is the only edit to this text since.
+// ADR-130 §3 (PR-3) renamed the flat shape per_unit. The "later" stage and
+// the invoice are that recording's preview over the whole period so far:
+// with one plan and no usage floor, the close bills the period over that
+// same window.
 var oneAggregationGolden = map[string]string{
 	"sum, two pricing rules and the meter's own price, period close": `open preview:
   line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
@@ -195,27 +172,21 @@ open window preview:
   line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:45}
 open live: unbilled=45
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=11 unit=1 amount=11 mode=graduated rule=model_b match=model=b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:33}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=22 unit=2 amount=34 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:78}
-after fire live: unbilled=33
-invoice threshold: subtotal=45 total=45
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a
-  line usage "Calls (b)" qty=11 unit=2 amount=23 mode=graduated rule=model_b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat
-invoice subscription_cycle: subtotal=33 total=33
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a
-  line usage "Calls (b)" qty=11 unit=1 amount=11 mode=graduated rule=model_b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat
+later window preview:
+  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
+  line usage "Calls (b)" qty=22 unit=2 amount=34 mode=graduated rule=model_b match=model=b
+  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
+  total {Currency:USD AmountCents:78}
+later live: unbilled=78
+invoice subscription_cycle: subtotal=78 total=78
+  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a
+  line usage "Calls (b)" qty=22 unit=2 amount=34 mode=graduated rule=model_b
+  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat
 `,
 	"sum, the meter's own price only, period close": `open preview:
   line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
@@ -224,19 +195,15 @@ open window preview:
   line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:27}
 open live: unbilled=27
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:27}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:54}
-after fire live: unbilled=27
-invoice threshold: subtotal=27 total=27
-  line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat
-invoice subscription_cycle: subtotal=27 total=27
-  line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat match=
+  total {Currency:USD AmountCents:54}
+later live: unbilled=54
+invoice subscription_cycle: subtotal=54 total=54
+  line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat
 `,
 	"count, two pricing rules and the meter's own price, period close": `open preview:
   line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a match=model=a
@@ -249,27 +216,21 @@ open window preview:
   line usage "Calls (calls)" qty=2 unit=1 amount=2 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:16}
 open live: unbilled=16
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=2 unit=3 amount=6 mode=graduated rule=model_b match=model=b
-  line usage "Calls (calls)" qty=2 unit=1 amount=2 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:12}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=4 unit=4 amount=16 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=4 unit=1 amount=4 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:28}
-after fire live: unbilled=12
-invoice threshold: subtotal=16 total=16
-  line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a
-  line usage "Calls (b)" qty=2 unit=5 amount=10 mode=graduated rule=model_b
-  line usage "Calls (calls)" qty=2 unit=1 amount=2 mode=per_unit rule=calls_flat
-invoice subscription_cycle: subtotal=12 total=12
-  line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a
-  line usage "Calls (b)" qty=2 unit=3 amount=6 mode=graduated rule=model_b
-  line usage "Calls (calls)" qty=2 unit=1 amount=2 mode=per_unit rule=calls_flat
+later window preview:
+  line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
+  line usage "Calls (b)" qty=4 unit=4 amount=16 mode=graduated rule=model_b match=model=b
+  line usage "Calls (calls)" qty=4 unit=1 amount=4 mode=per_unit rule=calls_flat match=
+  total {Currency:USD AmountCents:28}
+later live: unbilled=28
+invoice subscription_cycle: subtotal=28 total=28
+  line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a
+  line usage "Calls (b)" qty=4 unit=4 amount=16 mode=graduated rule=model_b
+  line usage "Calls (calls)" qty=4 unit=1 amount=4 mode=per_unit rule=calls_flat
 `,
 	"count, the meter's own price only, period close": `open preview:
   line usage "Calls (calls)" qty=6 unit=1 amount=6 mode=per_unit rule=calls_flat match=
@@ -278,19 +239,15 @@ open window preview:
   line usage "Calls (calls)" qty=6 unit=1 amount=6 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:6}
 open live: unbilled=6
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=6 unit=1 amount=6 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:6}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=12 unit=1 amount=12 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:12}
-after fire live: unbilled=6
-invoice threshold: subtotal=6 total=6
-  line usage "Calls (calls)" qty=6 unit=1 amount=6 mode=per_unit rule=calls_flat
-invoice subscription_cycle: subtotal=6 total=6
-  line usage "Calls (calls)" qty=6 unit=1 amount=6 mode=per_unit rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=12 unit=1 amount=12 mode=per_unit rule=calls_flat match=
+  total {Currency:USD AmountCents:12}
+later live: unbilled=12
+invoice subscription_cycle: subtotal=12 total=12
+  line usage "Calls (calls)" qty=12 unit=1 amount=12 mode=per_unit rule=calls_flat
 `,
 	"max, two pricing rules and the meter's own price, period close": `open preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
@@ -303,18 +260,17 @@ open window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
 open live: unbilled=33
-threshold invoices: 0
-after fire preview:
+later preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=6 unit=3 amount=18 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
-after fire window preview:
+later window preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=6 unit=3 amount=18 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
-after fire live: unbilled=33
+later live: unbilled=33
 invoice subscription_cycle: subtotal=33 total=33
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a
   line usage "Calls (b)" qty=6 unit=3 amount=18 mode=graduated rule=model_b
@@ -331,18 +287,17 @@ open window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
 open live: unbilled=33
-threshold invoices: 0
-after fire preview:
+later preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=6 unit=3 amount=18 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
-after fire window preview:
+later window preview:
   line usage "Calls (a)" qty=4 unit=2 amount=8 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=6 unit=3 amount=18 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:33}
-after fire live: unbilled=33
+later live: unbilled=33
 invoice subscription_cancel: subtotal=33 total=33
   line usage "Calls (a) - canceled mid-period" qty=4 unit=2 amount=8 mode=per_unit rule=model_a
   line usage "Calls (b) - canceled mid-period" qty=6 unit=3 amount=18 mode=graduated rule=model_b
@@ -355,14 +310,13 @@ open window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
 open live: unbilled=7
-threshold invoices: 0
-after fire preview:
+later preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
-after fire window preview:
+later window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
-after fire live: unbilled=7
+later live: unbilled=7
 invoice subscription_cycle: subtotal=7 total=7
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat
 `,
@@ -377,18 +331,17 @@ open window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:28}
 open live: unbilled=28
-threshold invoices: 0
-after fire preview:
+later preview:
   line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=5 unit=3 amount=17 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:28}
-after fire window preview:
+later window preview:
   line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=5 unit=3 amount=17 mode=graduated rule=model_b match=model=b
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:28}
-after fire live: unbilled=28
+later live: unbilled=28
 invoice subscription_cycle: subtotal=28 total=28
   line usage "Calls (a)" qty=2 unit=2 amount=4 mode=per_unit rule=model_a
   line usage "Calls (b)" qty=5 unit=3 amount=17 mode=graduated rule=model_b
@@ -401,14 +354,13 @@ open window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
 open live: unbilled=7
-threshold invoices: 0
-after fire preview:
+later preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
-after fire window preview:
+later window preview:
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
-after fire live: unbilled=7
+later live: unbilled=7
 invoice subscription_cycle: subtotal=7 total=7
   line usage "Calls (calls)" qty=7 unit=1 amount=7 mode=per_unit rule=calls_flat
 `,

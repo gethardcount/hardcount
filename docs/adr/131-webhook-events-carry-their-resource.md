@@ -1,7 +1,7 @@
 # ADR-131: Webhook events carry the resource they are about
 
 **Date:** 2026-10-24
-**Status:** Accepted (amended 2026-11-09)
+**Status:** Accepted (amended 2026-11-09; amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event))
 
 ## Summary
 
@@ -150,3 +150,12 @@ How the peers shape a payload (verified 2026-10-24):
 - `internal/domain/webhook_payload.go`, `internal/domain/testdata/webhook_payloads/`.
 - ADR-040 (transactional outbox), ADR-068 (payment anomalies), ADR-078
   (credit balance events), ADR-129 (credit per currency).
+
+## Amendment 2026-11-30: no threshold crossing event
+
+Billing thresholds are removed (migration 00259), and with them the
+`subscription.threshold_crossed` event and the subscription's
+`billing_thresholds` field. So decision 3's example of "a threshold
+crossing's figures" no longer exists: no event carries `invoice_id`,
+`running_subtotal`, `crossed_amount` or `crossed_item_id` beside the
+subscription. Every other decision here holds.

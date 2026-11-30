@@ -44,9 +44,7 @@ export interface HeldUsageReleaseResult {
      * Released rows in a billing period not invoiced yet that a price
      * of its plan takes. Rows Hardcount does not check count here too:
      * rows after the current period's end, while the subscription
-     * continues. Rows of a sum or count meter stamped before the end
-     * of this period's spend-threshold invoice are not counted here:
-     * see `pending_threshold_invoice` and `outside_open_period`.
+     * continues.
      */
   in_open_period: number;
   /**
@@ -61,20 +59,11 @@ export interface HeldUsageReleaseResult {
      */
   not_on_plan: number;
   /**
-     * Released rows of a sum or count meter stamped before the end of
-     * this period's spend-threshold invoice, while that invoice is not
-     * paid. The period's invoice counts them only if that invoice is
-     * voided before the period closes. A written-off invoice can still
-     * be voided.
-     */
-  pending_threshold_invoice: number;
-  /**
      * Released rows outside every subscription's time (before it
-     * started, after it ended or after its scheduled cancel, or in another, ended subscription's time), and rows in a
-     * period already invoiced. Also rows of a sum or count meter
-     * stamped before the end of this period's paid spend-threshold
-     * invoice. Bill them with a one-off invoice if they should be
-     * charged.
+     * started, after it ended or after its scheduled cancel, or in
+     * another, ended subscription's time), and rows in a period whose
+     * invoice is already built. Bill them with a one-off invoice if
+     * they should be charged.
      */
   outside_open_period: number;
 }

@@ -1185,8 +1185,6 @@ components:
             When a scheduled cancel takes effect: with
             `cancel_at_period_end`, `current_billing_period_end`. Absent
             when no cancel is scheduled.
-        billing_thresholds:
-          $ref: "#/components/schemas/SubscriptionBillingThresholds"
         current_billing_period_start:
           type: string
           format: date-time
@@ -1416,8 +1414,7 @@ components:
 
         A status that is present was true at that moment:
 
-        - `after_close`: the event's time is already invoiced. A
-          spend-threshold invoice counts only once it is paid. Bill the
+        - `after_close`: the event's time is already invoiced. Bill the
           event with a one-off invoice if it should be charged.
         - `not_on_plan`: a billing period not invoiced yet holds the event's
           time, but its plan has no price for this meter.
@@ -2030,8 +2027,9 @@ components:
           subscription's items changed in the middle of a period. No new
           invoice has it.
         - `manual`: an invoice you created with `POST /v1/invoices`.
-        - `threshold`: an early invoice because a spend threshold was
-          crossed.
+        - `threshold`: an invoice an earlier release made when a spend
+          threshold was crossed in the middle of a period. No new invoice
+          has it.
         - `topup`: a top-up, which sells prepaid credit: an invoice you
           created with `POST /v1/invoices` and one `commit_granted_cents`
           line, alone. It stays a draft with no `invoice_number` until it is
@@ -2051,8 +2049,8 @@ components:
       description: |
         A bill for one customer, in one currency. The billing engine creates
         one at the end of each subscription period (and for a subscription's
-        start when a fee is billed in advance, a cancel or a spend
-        threshold); you can also create one-off invoices with
+        start when a fee is billed in advance, or a cancel); you can also
+        create one-off invoices with
         `POST /v1/invoices`. The engine creates its invoices already
         `finalized`, or as a `draft` while their tax is pending. An invoice
         you create starts as a
@@ -3220,9 +3218,8 @@ components:
           description: >
             Metered usage that the next invoice of each subscription invoiced
             in this currency will bill, priced as the period close prices it,
-            in the currency's minor unit. Usage that a mid-period threshold
-            invoice already billed is not counted again. Each meter is
-            counted for the time a plan carrying it was on the subscription.
+            in the currency's minor unit. Each meter is counted for the time
+            a plan carrying it was on the subscription.
         estimated_remaining_cents:
           type: integer
           format: int64
@@ -4292,7 +4289,7 @@ components:
             own current billing period, and the period runs from the
             earliest start to the latest end of those periods. A meter's
             totals and daily `buckets` cover its own subscription's whole
-            period, including usage a threshold invoice already billed.
+            period.
           required: [from, to, source]
           properties:
             from:
@@ -4897,54 +4894,6 @@ components:
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         created_at: "2026-10-01T09:12:44Z"
         updated_at: "2026-10-01T09:12:44Z"
-
-    SubscriptionBillingThresholds:
-      type: object
-      required: [item_thresholds]
-      description: |
-        Limits that make Hardcount invoice before the period ends. A threshold
-        invoice bills the period's usage so far (up to one
-        `INVOICE_GRACE_PERIOD` before it is built), and no base fee. The period
-        keeps its dates, the base fee is billed as it would be with no
-        threshold, and the period's next invoice bills the rest of the usage.
-        Absent on a subscription with no thresholds. Set them with
-        `PUT /v1/subscriptions/{id}/billing-thresholds`.
-      properties:
-        amount_gte:
-          type: integer
-          format: int64
-          description: |
-            Usage threshold in the subscription currency's minor unit
-            (cents for USD), compared with the period's usage so far, up to
-            one `INVOICE_GRACE_PERIOD` before the check (the base fee is not
-            counted). Absent when not set.
-        item_thresholds:
-          type: array
-          description: Per-item usage quantity thresholds. Empty when only `amount_gte` is set.
-          items:
-            $ref: "#/components/schemas/SubscriptionItemThreshold"
-      example:
-        amount_gte: 50000
-        item_thresholds:
-          - subscription_item_id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-            usage_gte: "100000000"
-
-    SubscriptionItemThreshold:
-      type: object
-      required: [subscription_item_id, usage_gte]
-      description: |
-        A usage threshold on one item: when the item's usage in the period
-        reaches `usage_gte`, Hardcount invoices the usage so far.
-      properties:
-        subscription_item_id:
-          type: string
-          description: The item of this subscription the threshold watches.
-        usage_gte:
-          type: string
-          description: Usage quantity threshold, as a decimal string.
-      example:
-        subscription_item_id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-        usage_gte: "100000000"
 
     SubscriptionItemChangeResult:
       type: object
@@ -7387,7 +7336,7 @@ components:
         Hardcount found when the release wrote the rows, as for
         `billing_status` (see the `billing_status` field of a usage event).
         The invoice is the final answer.
-      required: [customer_id, released, deduplicated, still_held, more_to_release, in_open_period, no_price, not_on_plan, pending_threshold_invoice, outside_open_period]
+      required: [customer_id, released, deduplicated, still_held, more_to_release, in_open_period, no_price, not_on_plan, outside_open_period]
       properties:
         customer_id:
           type: string
@@ -7418,9 +7367,7 @@ components:
             Released rows in a billing period not invoiced yet that a price
             of its plan takes. Rows Hardcount does not check count here too:
             rows after the current period's end, while the subscription
-            continues. Rows of a sum or count meter stamped before the end
-            of this period's spend-threshold invoice are not counted here:
-            see `pending_threshold_invoice` and `outside_open_period`.
+            continues.
         no_price:
           type: integer
           description: |
@@ -7432,23 +7379,14 @@ components:
           description: |
             Released rows in a billing period not invoiced yet whose plan
             does not price the meter.
-        pending_threshold_invoice:
-          type: integer
-          description: |
-            Released rows of a sum or count meter stamped before the end of
-            this period's spend-threshold invoice, while that invoice is not
-            paid. The period's invoice counts them only if that invoice is
-            voided before the period closes. A written-off invoice can still
-            be voided.
         outside_open_period:
           type: integer
           description: |
             Released rows outside every subscription's time (before it
-            started, after it ended or after its scheduled cancel, or in another, ended subscription's time), and rows in a
-            period already invoiced. Also rows of a sum or count meter
-            stamped before the end of this period's paid spend-threshold
-            invoice. Bill them with a one-off invoice if they should be
-            charged.
+            started, after it ended or after its scheduled cancel, or in
+            another, ended subscription's time), and rows in a period whose
+            invoice is already built. Bill them with a one-off invoice if
+            they should be charged.
       example:
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0k
         released: 12
@@ -7458,7 +7396,6 @@ components:
         in_open_period: 12
         no_price: 0
         not_on_plan: 0
-        pending_threshold_invoice: 0
         outside_open_period: 0
 
     LitellmSpendResult:
@@ -11260,8 +11197,7 @@ paths:
                     format: int64
                     description: |
                       The metered cost of the current billing period so far,
-                      in minor units, including usage a threshold invoice
-                      already billed. It adds up every entry of `totals`,
+                      in minor units. It adds up every entry of `totals`,
                       whatever its currency, so use `totals` when there is
                       more than one. Recurring base fees are not included.
                   credits:
@@ -11277,11 +11213,8 @@ paths:
                       and `estimated_remaining_cents` is the balance minus
                       that, never below zero. These three are the same figures
                       `GET /v1/credits/balance/{customer_id}/live` returns.
-                      `unbilled_usage_cents` differs from
-                      `projected_total_cents` after a threshold invoice: it
-                      leaves out the usage that invoice billed. It is an
-                      estimate: tax, base fees billed at period end and unpaid
-                      invoices are not subtracted.
+                      It is an estimate: tax, base fees billed at period end
+                      and unpaid invoices are not subtracted.
                     items:
                       type: object
                       required: [currency, balance_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents]
@@ -15886,257 +15819,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/subscriptions/{id}/billing-thresholds:
-    put:
-      tags: [Subscriptions]
-      summary: Set spend thresholds
-      operationId: setSubscriptionBillingThresholds
-      description: |
-        Sets the spend thresholds (`billing_thresholds`): limits that make Hardcount invoice before
-        the period ends. A threshold bills sooner; it does not cap or
-        block usage. Set `amount_gte`, `item_thresholds`, or both. The
-        first threshold reached triggers the invoice.
-
-        The threshold invoice bills the period's usage so far, and no base
-        fee. "So far" ends one `INVOICE_GRACE_PERIOD` before the invoice is
-        built (its `billing_period_end`), so usage that arrives late is
-        still billed. The period keeps its dates, the base fee is billed as
-        it would be with no threshold, and the period's next invoice bills
-        the rest of the usage.
-        `reset_billing_cycle`, which started a new period at the threshold
-        invoice, was removed; a body that sends it is refused with 422.
-
-        Each call replaces the whole configuration. Item thresholds left
-        out of the body are removed.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                amount_gte:
-                  type: integer
-                  format: int64
-                  minimum: 1
-                  description: |
-                    Invoice early when the period's usage so far reaches
-                    this amount, in the subscription currency's minor unit
-                    (cents for USD). The base fee is not counted. 0 or
-                    absent sets no amount threshold.
-                item_thresholds:
-                  type: array
-                  description: |
-                    Per-item usage thresholds. Each item of this
-                    subscription can appear once. Absent or empty sets none.
-                  items:
-                    type: object
-                    required: [subscription_item_id, usage_gte]
-                    properties:
-                      subscription_item_id:
-                        type: string
-                        description: An item of this subscription. Each item can appear once.
-                      usage_gte:
-                        type: string
-                        description: >-
-                          Invoice early when the item's usage in the period
-                          reaches this quantity. A decimal string (e.g. "1000"
-                          or "3.14"): more than 0, under 10^26, at most 12
-                          decimal places (trailing zeros do not count), and at
-                          most 100 characters.
-            example:
-              amount_gte: 50000
-              item_thresholds:
-                - subscription_item_id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                  usage_gte: "100000000"
-      responses:
-        "200":
-          description: The subscription with `billing_thresholds` set.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                billing_thresholds:
-                  amount_gte: 50000
-                  item_thresholds:
-                    - subscription_item_id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                      usage_gte: "100000000"
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-05T14:30:00Z"
-        "400":
-          description: The body is not valid JSON, or a field has a value of the wrong JSON type.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid JSON body
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: "Code `invalid_state`: the subscription is `canceled`."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: Spend thresholds can't be set on a canceled subscription.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            Neither `amount_gte` nor `item_thresholds` is set;
-            `amount_gte` is negative; an item id is missing, repeated, or
-            not on this subscription; a `usage_gte` is not a number or is
-            outside its limits (`param` is `item_thresholds[i].usage_gte`);
-            or the subscription's plans use more than one currency.
-            Also: the body has an unknown field (`param` names it; the body must use only the fields listed here).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: at least one of amount_gte or item_thresholds must be set; to clear use DELETE
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: billing_thresholds
-        "429":
-          $ref: "#/components/responses/RateLimited"
-    delete:
-      tags: [Subscriptions]
-      summary: Clear spend thresholds
-      operationId: clearSubscriptionBillingThresholds
-      description: |
-        Removes all spend thresholds. Calling it on a subscription with
-        no thresholds returns the subscription unchanged.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with no `billing_thresholds`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                items:
-                  - id: hc_si_3f9c0e2a1b4d5c6e7f8a9b0c
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
-                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                    created_at: "2026-10-01T09:12:44Z"
-                    updated_at: "2026-10-01T09:12:44Z"
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-06T09:00:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "amount_gte"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: amount_gte
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/subscriptions/{id}/items/{itemID}:
     patch:
       tags: [Subscriptions]
@@ -17288,7 +16970,6 @@ paths:
                 in_open_period: 12
                 no_price: 0
                 not_on_plan: 0
-                pending_threshold_invoice: 0
                 outside_open_period: 0
         "400":
           $ref: "#/components/responses/InvalidBody"
@@ -18448,12 +18129,6 @@ paths:
         the tax provider, and resolves any active dunning run with
         `invoice_voided`.
 
-        A spend-threshold invoice (`billing_reason = threshold`) that is
-        voided before its period's invoice is built gives its charges back:
-        that invoice bills them too. Voided after that, its charges are
-        billed on no invoice; bill them with a one-off invoice if they
-        should be charged.
-
         A paid invoice cannot be voided: issue a credit note instead. The
         route takes no body.
       parameters:
@@ -18681,10 +18356,6 @@ paths:
         Resolves any active dunning run with `invoice_not_collectible`, so
         payment retries stop. Fires the `invoice.marked_uncollectible`
         webhook event.
-
-        A written-off spend-threshold invoice keeps its charges billed: no
-        later invoice bills them again unless the invoice is then voided.
-        `POST /v1/invoices/{id}/void` says when a void gives them back.
 
         Asks Stripe to expire any Checkout session still open for the
         invoice. If Stripe refuses or cannot be reached, the session stays

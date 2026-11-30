@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // Review round 3 on #1390. A subscription's first period starts at midnight
@@ -14,51 +12,6 @@ import (
 // is billed by the prices of its own period, which ingest does not know yet
 // when the close is behind. Each test checks the answers against the
 // invoices the close builds.
-
-// TestBillingStatus_FirstDayBeforeTheStartBeforeAPaidThreshold: the
-// subscription starts at 11:00 on day D, so its first period starts at
-// midnight of D. A threshold fire at 20:00 bills calls from midnight to
-// 20:00, and its invoice is paid. A late 09:00 event is before the fire's
-// end, like one at 11:30: the close bills calls only from 20:00, so neither
-// is billed, and both are after_close.
-//
-// Mutation check: draw the threshold flag only past the subscription's
-// start instant → the 09:00 event carries no status.
-func TestBillingStatus_FirstDayBeforeTheStartBeforeAPaidThreshold(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
-	r.newSub("mid-day", r.planA, dayAt(11, 0))
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(uwDay) {
-		t.Fatalf("period start = %v, want midnight of day D %v", s.CurrentBillingPeriodStart, uwDay)
-	}
-	r.ingest(dayAt(12, 0), 100)
-	fireAt := dayAt(20, 0)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(-time.Hour),
-		map[string]any{"amount_gte": 100}, http.StatusOK)
-	if n := r.scanThresholds(fireAt); n != 1 {
-		t.Fatalf("threshold scan fired %d invoices, want 1", n)
-	}
-	var thr string
-	for _, inv := range r.invoices() {
-		if inv.reason == string(domain.BillingReasonThreshold) {
-			thr = inv.id
-		}
-	}
-	if thr == "" {
-		t.Fatal("no threshold invoice")
-	}
-	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", fireAt.Add(30*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
-
-	out := r.postLabelled("calls", "late-0900", dayAt(9, 0), fireAt.Add(time.Hour), 7, nil)
-	wantStatus(t, "late event before the start instant, before the paid fire's end", out, "after_close")
-	out = r.postLabelled("calls", "late-1130", dayAt(11, 30), fireAt.Add(time.Hour), 3, nil)
-	wantStatus(t, "late event after the start instant, before the paid fire's end", out, "after_close")
-
-	r.closePeriod(uwDay)
-	if got := usageBilled(r.invoices()); got != 100 {
-		r.logInvoices(r.invoices())
-		t.Errorf("usage on all invoices = %dc, want 100c: the fire's 100 calls, neither late event", got)
-	}
-}
 
 // TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod: the
 // subscription starts at 11:00 on day D. A 09:00 event sent at 12:00 is

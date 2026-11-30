@@ -384,7 +384,6 @@ const EVENT_GROUPS: { label: string; events: { type: string; description: string
       { type: 'subscription.canceled', description: 'Subscription canceled' },
       { type: 'subscription.cancel_scheduled', description: 'Cancellation scheduled for the period end' },
       { type: 'subscription.cancel_cleared', description: 'A scheduled cancellation was cleared' },
-      { type: 'subscription.threshold_crossed', description: 'A usage billing threshold was crossed' },
       { type: 'subscription.pending_change.scheduled', description: 'A change was scheduled for the next cycle' },
       { type: 'subscription.pending_change.applied', description: 'A scheduled change took effect' },
       { type: 'subscription.pending_change.canceled', description: 'A scheduled change was canceled' },

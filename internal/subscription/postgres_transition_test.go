@@ -151,7 +151,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 // FireScheduledCancellationTx flips status to canceled,
 // stamps canceled_at to the supplied `at`, nulls out
 // next_billing_at, and clears the schedule fields, (4) firing on an
-// already-canceled sub returns ErrWatermarkMoved — the engine's retry then
+// already-canceled sub returns ErrPeriodMoved — the engine's retry then
 // re-reads and finds the sub terminated, and (5) a schedule validated on
 // the active row and written after the cancel is refused by the status
 // compare-and-set, and writes nothing.
@@ -215,12 +215,12 @@ func TestScheduleAndFireCancellation_Roundtrip(t *testing.T) {
 		t.Errorf("schedule fields not cleared on fire: %+v", fired)
 	}
 
-	// 4. Firing again must return ErrWatermarkMoved — the closer's snapshot
+	// 4. Firing again must return ErrPeriodMoved — the closer's snapshot
 	// is stale (ADR-115); the engine's bounded retry re-reads and finds the
 	// sub terminated.
 	_, err = fireScheduledCancellation(ctx, store, tenantID, subID, fireAt)
-	if !errors.Is(err, subscription.ErrWatermarkMoved) {
-		t.Fatalf("firing on an already-canceled sub: got %v, want ErrWatermarkMoved", err)
+	if !errors.Is(err, subscription.ErrPeriodMoved) {
+		t.Fatalf("firing on an already-canceled sub: got %v, want ErrPeriodMoved", err)
 	}
 
 	// 5. A schedule the caller validated while the row was active lands
@@ -322,11 +322,11 @@ func TestClearScheduledCancellation_CASOneWinner(t *testing.T) {
 
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
-// start, watermark) in the WHERE of the UPDATE that takes the row lock, so of
-// N closers planning from the same snapshot exactly one commits and the rest
-// write nothing. Two racing shapes: the TRUNCATION shape (the period start
-// kept and the watermark moved — only next_billing_at distinguishes the
-// winner) and the CLOSE shape (start and watermark both move). A backward
+// start, next_billing_at) in the WHERE of the UPDATE that takes the row lock,
+// so of N closers planning from the same snapshot exactly one commits and the
+// rest write nothing. Two racing shapes: the TRUNCATION shape (the period
+// start kept and next_billing_at moved — only next_billing_at distinguishes
+// the winner) and the CLOSE shape (start and next_billing_at both move). A backward
 // re-stamp from a FRESH snapshot succeeds (the guard refuses a stale
 // snapshot, not a direction), and a concurrent immediate cancel defeats every
 // closer through the status predicate.
@@ -384,14 +384,14 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 					t.Fatalf("two winners: racer %d and racer %d both committed", winner, r.i)
 				}
 				winner = r.i
-			case errors.Is(r.err, subscription.ErrWatermarkMoved):
+			case errors.Is(r.err, subscription.ErrPeriodMoved):
 				moved++
 			default:
 				t.Fatalf("racer %d: unexpected error %v", r.i, r.err)
 			}
 		}
 		if winner == -1 || moved != racers-1 {
-			t.Fatalf("winner=%d moved=%d, want exactly one winner and %d ErrWatermarkMoved", winner, moved, racers-1)
+			t.Fatalf("winner=%d moved=%d, want exactly one winner and %d ErrPeriodMoved", winner, moved, racers-1)
 		}
 		after, err := store.Get(ctx, tenantID, subID)
 		if err != nil {
@@ -404,13 +404,13 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		return winner
 	}
 
-	t.Run("truncation shape: start kept, watermark decides", func(t *testing.T) {
+	t.Run("truncation shape: start kept, next_billing_at decides", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_tr", "plan_cas_tr", "sub-cas-tr")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1, 1)
 		race(t, subID, func(int) time.Time { return p0 })
 	})
 
-	t.Run("close shape: start and watermark move", func(t *testing.T) {
+	t.Run("close shape: start and next_billing_at move", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_cl", "plan_cas_cl", "sub-cas-cl")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1, 1)
 		race(t, subID, func(int) time.Time { return p1 })
@@ -433,8 +433,8 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		err = store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
 			return store.ClosePeriodTx(ctx, tx, tenantID, subID, stale, p1, truncated, truncated)
 		})
-		if !errors.Is(err, subscription.ErrWatermarkMoved) {
-			t.Fatalf("stale snapshot after the race: got %v, want ErrWatermarkMoved", err)
+		if !errors.Is(err, subscription.ErrPeriodMoved) {
+			t.Fatalf("stale snapshot after the race: got %v, want ErrPeriodMoved", err)
 		}
 	})
 
@@ -453,8 +453,8 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 			err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
 				return store.ClosePeriodTx(ctx, tx, tenantID, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0))
 			})
-			if !errors.Is(err, subscription.ErrWatermarkMoved) {
-				t.Fatalf("closer %d on a canceled sub: got %v, want ErrWatermarkMoved", i, err)
+			if !errors.Is(err, subscription.ErrPeriodMoved) {
+				t.Fatalf("closer %d on a canceled sub: got %v, want ErrPeriodMoved", i, err)
 			}
 		}
 		canceled, err := store.Get(ctx, tenantID, cancelSubID)

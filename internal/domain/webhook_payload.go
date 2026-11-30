@@ -97,7 +97,6 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionPendingChangeScheduled: {"item_id"},
 	EventSubscriptionPendingChangeApplied:   {"item_id", "old_plan_id", "applied_at"},
 	EventSubscriptionPendingChangeCanceled:  {"item_id"},
-	EventSubscriptionThresholdCrossed:       {"invoice_id", "running_subtotal", "crossed_amount", "crossed_item_id"},
 
 	EventCustomerEmailBounced:    {"reason"},
 	EventCustomerEmailComplained: {"reason"},

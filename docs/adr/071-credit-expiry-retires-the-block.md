@@ -1,7 +1,7 @@
 # ADR-071: Credit expiry retires the block — atomically, and retirement wins
 
 **Date:** 2026-07-03
-**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live)
+**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live; amended 2026-11-30, §2: a threshold invoice no longer draws as of its issue, see the [amendment](#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue))
 
 ## Summary
 
@@ -310,3 +310,12 @@ scheduled cancel's final invoice (§2, and "A mid-period `cancel_at` invoice"
 above) no longer arises. The due instant the hold reads is `next_billing_at`
 alone, and a cancel scheduled at the period's end is billed by that period's
 close.
+
+## Amendment 2026-11-30: a threshold invoice does not draw as of its issue
+
+Billing thresholds are removed (migration 00259). In §2, the hold's case
+(ii), the draw and the dunning retry name a `threshold` invoice beside a
+`subscription_cycle` invoice. Only a period close's invoice
+(`subscription_cycle`) now tests grant expiry at its `issued_at`, and only
+it holds the sweep. A `threshold` invoice still in your records tests
+expiry at the instant it is collected, like every other draw.

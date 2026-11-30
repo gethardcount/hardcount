@@ -168,7 +168,7 @@ func TestProperty_Pricing_GraduatedIsSumOfItsTiers(t *testing.T) {
 // TestProperty_Pricing_PackageChargesWholePackages checks the package model
 // against its definition (ADR-130 §3): ceil(q/size) packages at the package
 // price, so a part package bills as a whole one. Ceil makes the price never
-// go down as usage grows, which the threshold ladder relies on.
+// go down as usage grows.
 func TestProperty_Pricing_PackageChargesWholePackages(t *testing.T) {
 	r := pricingRand()
 	for i := 0; i < pricingIters; i++ {

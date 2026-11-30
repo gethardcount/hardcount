@@ -166,17 +166,8 @@ type ReleaseResult struct {
 	// subscription's current billing period and that a price of the plan the
 	// subscription was on then takes. Rows Hardcount does not check count here
 	// too: a row after the period end, released before that period's invoice
-	// is built (the grace), when the subscription goes on. A row of a sum or
-	// count meter before the time a threshold invoice of the period billed
-	// through does not count here: see PendingThresholdInvoice and
-	// OutsideOpenPeriod.
+	// is built (the grace), when the subscription goes on.
 	InOpenPeriod int `json:"in_open_period"`
-	// PendingThresholdInvoice counts released rows of a sum or count meter
-	// stamped before the time a threshold invoice of the current period
-	// billed through, while that invoice is not paid. The period's invoice
-	// counts them only if that invoice is voided before the period closes.
-	// A written-off invoice can still be voided.
-	PendingThresholdInvoice int `json:"pending_threshold_invoice"`
 	// NoPrice counts released rows whose time falls in a billing period not
 	// invoiced yet, whose meter the plan that bills that time prices, but no
 	// price of that plan takes their labels (dimension_match).
@@ -188,10 +179,8 @@ type ReleaseResult struct {
 	// OutsideOpenPeriod counts released rows outside every subscription's
 	// time (before it started, after it ends or after its scheduled cancel,
 	// or in another, ended subscription's time), and rows in a period whose
-	// invoice is already built. It also counts rows of a
-	// sum or count meter stamped before the time a paid threshold invoice of
-	// the current period billed through. Bill them with a one-off invoice if
-	// they should be charged.
+	// invoice is already built. Bill them with a one-off invoice if they
+	// should be charged.
 	// Hardcount never moves usage onto a later invoice (ADR-120).
 	OutsideOpenPeriod int `json:"outside_open_period"`
 }
@@ -212,32 +201,19 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 		return ReleaseResult{}, errs.Required("customer_id")
 	}
 	// The open periods are read BEFORE the write, as ingest reads them
-	// (open_period.go). The meters' buckets are read on the release's
-	// transaction, after its inserts: see releaseBuckets. A failed read
-	// refuses the release with nothing released.
+	// (open_period.go). A failed read refuses the release with nothing
+	// released.
 	periods, err := s.releasePeriods(ctx, tenantID, in)
 	if err != nil {
 		return ReleaseResult{}, err
 	}
-	auditEmit := s.releaseEmission(ctx, in)
 	now := s.clock.Now(ctx)
-	var buckets map[string]MeterBuckets
 	res, err := s.held.ReleaseHeld(ctx, tenantID, ReleaseHeldInput{
 		ExternalCustomerID: in.ExternalCustomerID,
 		CustomerID:         in.CustomerID,
 		MeterIDs:           in.MeterIDs,
 		NotAfter:           now,
-	}, func(tx *sql.Tx, res ReleaseHeldResult) error {
-		b, err := s.releaseBuckets(ctx, tx, in, periods, res)
-		if err != nil {
-			return err
-		}
-		buckets = b
-		if auditEmit == nil {
-			return nil
-		}
-		return auditEmit(tx, res)
-	})
+	}, s.releaseEmission(ctx, in))
 	if err != nil {
 		return ReleaseResult{}, err
 	}
@@ -251,7 +227,7 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 		out.Released++
 		written = append(written, ReleasedUsage{At: r.EventAt, MeterID: in.MeterIDs[r.EventName], Labels: r.Dimensions})
 	}
-	classes := countReleased(&out, written, periods, buckets)
+	classes := countReleased(&out, written, periods)
 	// The release has committed: count each written row answered with a
 	// billing_status, as every ingest door does (origin backfill, as written).
 	for i, row := range written {
@@ -353,35 +329,6 @@ func (s *Service) releasePeriods(ctx context.Context, tenantID string, in Releas
 	return periods, nil
 }
 
-// releaseBuckets reads the buckets of each meter the release wrote a row
-// for. It reads on the release's transaction, after its inserts: each insert
-// holds the meter row FOR KEY SHARE until commit, so the aggregation read
-// here is the one the events are counted under. An aggregation PATCH that
-// committed before the inserts is seen; one after them waits, then finds
-// the events and is refused (ADR-130 §2). Read before the write, a PATCH
-// committing in between would leave the counts under the old aggregation.
-// Read on another connection, the release would hold one connection while
-// it waits for a second. With no open period no row needs its meter, and
-// nothing is read.
-func (s *Service) releaseBuckets(ctx context.Context, tx *sql.Tx, in ReleaseInput, periods []OpenPeriod, res ReleaseHeldResult) (map[string]MeterBuckets, error) {
-	buckets := map[string]MeterBuckets{}
-	if len(periods) == 0 {
-		return buckets, nil
-	}
-	for _, r := range res.Rows {
-		id := in.MeterIDs[r.EventName]
-		if _, ok := buckets[id]; ok || r.Deduplicated {
-			continue
-		}
-		b, err := s.periods.MeterBucketsTx(ctx, tx, id)
-		if err != nil {
-			return nil, fmt.Errorf("meter buckets: %w", err)
-		}
-		buckets[id] = b
-	}
-	return buckets, nil
-}
-
 // countReleased counts released rows into out by classify:
 //
 //   - InOpenPeriod (InOpen, Later): a price of an open period's plan takes
@@ -391,20 +338,16 @@ func (s *Service) releaseBuckets(ctx context.Context, tx *sql.Tx, in ReleaseInpu
 //     the meter, but no price takes the row's labels.
 //   - NotOnPlan (NotOnPlan): the time falls in an open period, but its
 //     plan does not price the meter.
-//   - PendingThresholdInvoice (Unsettled): before the time a threshold
-//     invoice that is not paid billed through. Counted if that invoice is
-//     voided before the period closes, else on no invoice.
 //   - OutsideOpenPeriod (Outside, AfterClose): everything else, including a
 //     time in a period whose invoice is already built (Hardcount never re-opens
-//     a built invoice, ADR-120), before a paid threshold invoice's end, and
-//     after the end of a subscription that ends there.
+//     a built invoice, ADR-120), and after the end of a subscription that
+//     ends there.
 //
-// buckets holds each row's meter; a meter missing from it is read as not
-// additive. It returns each row's class, in the order of rows.
-func countReleased(out *ReleaseResult, rows []ReleasedUsage, periods []OpenPeriod, buckets map[string]MeterBuckets) []Class {
+// It returns each row's class, in the order of rows.
+func countReleased(out *ReleaseResult, rows []ReleasedUsage, periods []OpenPeriod) []Class {
 	classes := make([]Class, 0, len(rows))
 	for _, row := range rows {
-		c, _ := classify(row.At, row.MeterID, row.Labels, periods, func() (MeterBuckets, error) { return buckets[row.MeterID], nil })
+		c := classify(row.At, row.MeterID, row.Labels, periods)
 		classes = append(classes, c)
 		switch c {
 		case InOpen, Later:
@@ -413,8 +356,6 @@ func countReleased(out *ReleaseResult, rows []ReleasedUsage, periods []OpenPerio
 			out.NoPrice++
 		case NotOnPlan:
 			out.NotOnPlan++
-		case Unsettled:
-			out.PendingThresholdInvoice++
 		default:
 			out.OutsideOpenPeriod++
 		}

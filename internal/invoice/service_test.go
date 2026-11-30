@@ -1400,7 +1400,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 
 // TestMarkPaid_StoreGate_RejectsDraftAndTaxPending locks in the
 // 2026-05-22 store-level invariant. The credit-fully-paid path in
-// billOnePeriod (and threshold_scan) previously called MarkPaid on
+// billOnePeriod previously called MarkPaid on
 // draft / tax-pending invoices, locking the customer at subtotal-only
 // totals. The store-level gate is the canonical guard; the engine
 // caller-level gates are defense-in-depth. This test exercises the

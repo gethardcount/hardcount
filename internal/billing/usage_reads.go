@@ -18,10 +18,9 @@ import (
 //
 // meters is every meter the invoice bills, read once for the close. The
 // totals are read under these meters' aggregations, and the closers' rater
-// reads its meters from here too (closeMeters), so the total, the routing
-// and the ladder of a bucket agree even if an aggregation PATCH commits
-// during the close (one is allowed until the meter's first event, ADR-130
-// §2).
+// reads its meters from here too (closeMeters), so every read of the invoice
+// uses one aggregation per meter even if an aggregation PATCH commits during
+// the close (one is allowed until the meter's first event, ADR-130 §2).
 type windowUsage struct {
 	e         *Engine
 	sub       domain.Subscription

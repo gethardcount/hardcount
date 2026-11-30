@@ -440,19 +440,6 @@ export const api = {
     apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-cancel`),
   clearScheduledSubscriptionCancel: (id: string) =>
     apiRequest<Subscription>('DELETE', `/subscriptions/${id}/scheduled-cancel`),
-  // Billing thresholds — early-invoice (billing threshold) config. PUT is replace-all
-  // (omitted item_thresholds rows are deleted by the backend store);
-  // DELETE removes the configuration entirely. The body must contain at
-  // least one of amount_gte or item_thresholds[] — a body with neither is
-  // rejected as a no-op masquerade. usage_gte arrives over the wire as a
-  // decimal-string per ADR-005 to round-trip fractional meter quantities.
-  setSubscriptionBillingThresholds: (id: string, body: {
-    amount_gte?: number
-    item_thresholds?: { subscription_item_id: string; usage_gte: string }[]
-  }) =>
-    apiRequest<Subscription>('PUT', `/subscriptions/${id}/billing-thresholds`, body),
-  clearSubscriptionBillingThresholds: (id: string) =>
-    apiRequest<Subscription>('DELETE', `/subscriptions/${id}/billing-thresholds`),
   // Schedules an item's plan change for the end of the current period. It
   // takes an Idempotency-Key (same contract as the credits calls), so a
   // network-level retry replays the original response.
@@ -685,24 +672,6 @@ export interface ItemChangeResult {
   effective_at: string
 }
 
-// SubscriptionItemThreshold is one per-item usage cap on a subscription.
-// usage_gte is a decimal-string (e.g. "1000000.000000000000") so meter
-// quantities that can be fractional round-trip without float drift.
-export interface SubscriptionItemThreshold {
-  subscription_item_id: string
-  usage_gte: string
-}
-
-// BillingThresholds is the early-invoice (billing threshold) config attached to a
-// subscription. Either amount_gte alone, item_thresholds[] alone, or both.
-// item_thresholds is always-array (the dashboard's .map() works in all
-// cases). amount_gte is integer cents in the subscription's currency;
-// multi-currency subs reject amount_gte at PUT time.
-export interface BillingThresholds {
-  amount_gte?: number
-  item_thresholds: SubscriptionItemThreshold[]
-}
-
 // Present while the subscription's billing is failing. The billing run
 // retries with growing waits and stops ("parked") after max_attempts.
 export interface BillingFailure {
@@ -742,11 +711,6 @@ export interface Subscription {
   // from the flag.
   cancel_effective_at?: string
   canceled_at?: string
-  // billing_thresholds is the early-invoice (billing threshold) config. Nil/missing
-  // means no cap is configured. When the running cycle subtotal crosses
-  // amount_gte, or any item's running quantity crosses its usage_gte, the
-  // billing engine fires an early finalize.
-  billing_thresholds?: BillingThresholds
   created_at: string
 }
 

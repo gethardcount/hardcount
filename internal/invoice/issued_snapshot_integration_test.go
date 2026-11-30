@@ -271,7 +271,7 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 // edits, then renders: a writer that skipped the stamp prints eraAfter.
 //
 // Go path → SQL site:
-//   - cycle close, threshold, BillOnCreate (non-tx), operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
+//   - cycle close, BillOnCreate (non-tx), operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
 //   - final-on-cancel, day-1 in the create tx, proration/swap: CreateWithLineItemsTx → createWithLineItemsInTx
 //   - engine draft finalize (tax-deferred cycle draft): Service.Finalize → FinalizeDraft → updateStatusInTx
 //   - operator-composed finalize: Service.Finalize → FinalizeWithDates
@@ -288,7 +288,7 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 			return r.createFinalized(t, "SNAP-W-1").ID
 		}},
 		{"born finalized: CreateWithLineItemsAudited", func(t *testing.T, r *snapRig) string {
-			inv, err := r.store.CreateWithLineItemsAudited(r.ctx, r.tenantID, r.protoInvoice("SNAP-W-2", domain.InvoiceFinalized, domain.BillingReasonThreshold), nil, nil)
+			inv, err := r.store.CreateWithLineItemsAudited(r.ctx, r.tenantID, r.protoInvoice("SNAP-W-2", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle), nil, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}

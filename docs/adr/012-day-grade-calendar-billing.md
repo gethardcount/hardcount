@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30)
 
 ## Status
 Accepted
@@ -314,3 +314,13 @@ An item is no longer added in the middle of a period, so the day-grade
 writer of an added item and the in-advance proration of an add are removed.
 A create still opens its items' intervals at the day-snapped period start,
 so a first period bills its base fee in full on both bill timings.
+
+## Amendment 2026-11-30: no threshold watermark or threshold fire
+
+Billing thresholds are removed (migration 00259). In the amendment of
+2026-10-22, floor 4 (the threshold watermark) is gone: no closer clamps a
+usage window to it. A window starts at the latest of floors 1 to 3. The
+threshold fire and its item-threshold count are gone from the flat-window
+readers, so create_preview with a custom window is the one left. The
+residual edge "The fire's flat window after a meter round trip" no longer
+arises.

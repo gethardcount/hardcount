@@ -1,7 +1,7 @@
 # ADR-122: LiteLLM usage for an unknown customer is held and released by its key, never re-timed
 
 **Date:** 2026-10-17
-**Status:** Accepted (amended 2026-10-27: release counts follow the plan stretches and count `no_price`)
+**Status:** Accepted (amended 2026-10-27: release counts follow the plan stretches and count `no_price`; amended 2026-11-30: the `pending_threshold_invoice` count is removed, see the [amendment](#amendment-2026-11-30-no-pending_threshold_invoice-count))
 
 ## Summary
 
@@ -184,3 +184,12 @@ synchronously, so its caller already knows.
   Released to a customer on a test clock frozen before that time, it stays
   held until the clock passes it.
 - Metric `hardcount_usage_held_events_total{reason}` counts new held rows.
+
+## Amendment 2026-11-30: no `pending_threshold_invoice` count
+
+Billing thresholds are removed (migration 00259), so no invoice bills part
+of an open period. The release answer's `pending_threshold_invoice` count
+is gone, and so is the paid-threshold-invoice case of
+`outside_open_period` in decision 4. A released row in a period not
+invoiced yet is classified by that period's windows only, as ingest
+classifies an event (ADR-120 amendment of 2026-11-30).

@@ -302,7 +302,7 @@ func TestRetryBilling_NoProgressIsSavedInTheSameCall(t *testing.T) {
 	// The plan read is fixed, but every close now loses the period CAS, which
 	// billSubscription absorbs and returns cleanly from.
 	r.pricing.failing.Store(false)
-	stuck := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{r.subs}, closePeriodTxErr: subscription.ErrWatermarkMoved}
+	stuck := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{r.subs}, closePeriodTxErr: subscription.ErrPeriodMoved}
 	r.svc.SetDueBiller(r.newEngine(stuck, r.pricing))
 	now := r.clock.Now(r.ctx)
 

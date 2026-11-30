@@ -166,12 +166,11 @@ test('activity shots: an unpaid first invoice through emails, a credit note and 
   await shootCard(page, sent, 'sent-emails')
 })
 
-test('activity shots: spend thresholds and a cancellation undone (subscription)', async ({ page }) => {
+test('activity shots: a cancellation undone (subscription)', async ({ page }) => {
   const plan = await planBilledInAdvance()
   const customer = (await createCustomer()) as Person
   const sub = await subscribe(customer.id, plan.id)
 
-  await api('PUT', `/subscriptions/${sub.id}/billing-thresholds`, { amount_gte: 50000 })
   await asPerson(page, 'POST', `/subscriptions/${sub.id}/schedule-cancel`)
   await asPerson(page, 'DELETE', `/subscriptions/${sub.id}/scheduled-cancel`)
 

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -612,39 +611,27 @@ func TestE2E_PlanPrices_LateJoinerLeavesMidPeriod(t *testing.T) {
 	}
 }
 
-// TestE2E_PlanPrices_LateJoinerThreshold: a subscriber that joined after a
-// price edit crosses its spend threshold. The threshold invoice and the
-// period close both bill at the edited price; a subscriber on the plan from
-// before the edit is billed the old price on both.
+// TestE2E_PlanPrices_LateJoinerClose: a subscriber that joined after a
+// price edit is billed at the edited price when its period closes; a
+// subscriber on the plan from before the edit is billed the old price.
 //
-// Mutation: pin the threshold fire's windows at the fire, or at the period
-// start, and its invoice bills the other subscriber's price.
-func TestE2E_PlanPrices_LateJoinerThreshold(t *testing.T) {
-	l := newLateJoiner(t, "late joiner threshold")
+// Mutation: pin the close's windows at the period start, and the late
+// subscriber bills the old price.
+func TestE2E_PlanPrices_LateJoinerClose(t *testing.T) {
+	l := newLateJoiner(t, "late joiner close")
 	j := l.j
-	for _, subID := range []string{l.earlySub, l.lateSub} {
-		j.must(time.Time{}, http.MethodPut, "/v1/subscriptions/"+subID+"/billing-thresholds", map[string]any{"amount_gte": 5}, http.StatusOK)
-	}
-	now := time.Now().UTC()
-	j.clk.Set(now)
-	if _, errs := j.srv.BillingEngine.ScanThresholds(postgres.WithLivemode(clock.WithEffectiveNow(context.Background(), now), false), 50); len(errs) != 0 {
-		t.Fatalf("threshold scan: %v", errs)
-	}
 	at := j.soon()
 	j.ingest(time.Time{}, "pp-late-early", "calls", 3, at, nil)
 	j.ingest(time.Time{}, "pp-late-late", "calls", 3, at, nil)
 	j.run(l.p1.Add(time.Hour))
 
 	for _, c := range []struct {
-		what        string
-		subID       string
-		fire, cycle int64
-	}{{"on the plan before the edit", l.earlySub, 10, 3}, {"joined after the edit", l.lateSub, 50, 15}} {
-		if got := j.usageOn(c.subID, "threshold"); got != c.fire {
-			t.Errorf("%s: threshold invoice usage %dc, want %dc [%+v]", c.what, got, c.fire, j.invoices(c.subID))
-		}
+		what  string
+		subID string
+		cycle int64
+	}{{"on the plan before the edit", l.earlySub, 13}, {"joined after the edit", l.lateSub, 65}} {
 		if got := j.cycle(c.subID, l.p0).usageCents(); got != c.cycle {
-			t.Errorf("%s: cycle usage %dc, want %dc (the usage after the fire)", c.what, got, c.cycle)
+			t.Errorf("%s: cycle usage %dc, want %dc [%+v]", c.what, got, c.cycle, j.invoices(c.subID))
 		}
 	}
 }
@@ -685,72 +672,4 @@ func TestE2E_PlanPrices_LateJoinerExplicitWindow(t *testing.T) {
 			t.Errorf("%s: customer usage %dc, preview %dc over [%s, %s), want %dc each", c.what, usageCents, previewCents, from, to, c.want)
 		}
 	}
-}
-
-// TestE2E_PlanPrices_LateJoinerItemCap: two prices are added to a used plan,
-// one on a new meter (tokens) and one with a label on a max meter (peak).
-// A subscriber that joins the plan after the adds has an item usage cap, and
-// the cap reads the plan as it bills it: the tokens, and each peak price's
-// own peak (4 + 3). Its cap of 15 is crossed at 17 and fires. A subscriber on
-// the plan from before the adds counts one peak of 4.
-//
-// Mutation: read the meters the cap counts at the period start, and the cap
-// counts 7; read the prices that split a meter's events at the period start,
-// and it counts 14. Neither fires.
-func TestE2E_PlanPrices_LateJoinerItemCap(t *testing.T) {
-	j := newJoinRig(t, "late joiner item cap")
-	calls, peak, tokens := j.meter("calls", "sum"), j.meter("peak", "max"), j.meter("tokens", "sum")
-	plan, _ := j.plan("pro", perUnit(calls, "1", nil), perUnit(peak, "1", nil))
-	early := j.customer("pp-cap-early")
-	earlySub, p0, _ := j.subscribe(time.Time{}, early, plan) // the plan is used from here
-	var tokensPrice string
-	for _, body := range []map[string]any{perUnit(tokens, "2", nil), perUnit(peak, "2", map[string]string{"tier": "pro"})} {
-		added := j.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", body, http.StatusCreated)
-		if got := flowStr(added, "effective"); got != "next_period" {
-			t.Fatalf("price added to a used plan: effective %q, want next_period", got)
-		}
-		if tokensPrice == "" {
-			tokensPrice = flowStr(added, "id")
-		}
-	}
-	late := j.customer("pp-cap-late")
-	lateSub, lateP0, _ := j.subscribe(time.Time{}, late, plan)
-	if !lateP0.Equal(p0) {
-		t.Fatalf("late subscriber's first period starts %v, want %v (the same day)", lateP0, p0)
-	}
-	first := j.before(p0)
-	for _, ext := range []string{"pp-cap-early", "pp-cap-late"} {
-		j.ingest(time.Time{}, ext, "tokens", 10, first, nil)
-		j.ingest(time.Time{}, ext, "peak", 4, first, map[string]string{"tier": "pro"})
-		j.ingest(time.Time{}, ext, "peak", 3, first, map[string]string{"tier": "basic"})
-	}
-	for _, subID := range []string{earlySub, lateSub} {
-		j.must(time.Time{}, http.MethodPut, "/v1/subscriptions/"+subID+"/billing-thresholds", map[string]any{
-			"item_thresholds": []map[string]any{{"subscription_item_id": j.item(subID, plan), "usage_gte": "15"}},
-		}, http.StatusOK)
-	}
-	now := time.Now().UTC()
-	j.clk.Set(now)
-	if _, errs := j.srv.BillingEngine.ScanThresholds(postgres.WithLivemode(clock.WithEffectiveNow(context.Background(), now), false), 50); len(errs) != 0 {
-		t.Fatalf("threshold scan: %v", errs)
-	}
-
-	count := func(subID string) []ppInvoice {
-		var fired []ppInvoice
-		for _, inv := range j.invoices(subID) {
-			if inv.reason == "threshold" {
-				fired = append(fired, inv)
-			}
-		}
-		return fired
-	}
-	if fired := count(earlySub); len(fired) != 0 {
-		t.Errorf("on the plan before the adds: %d threshold invoices, want none (its cap counts one peak of 4) [%+v]", len(fired), fired)
-	}
-	fired := count(lateSub)
-	if len(fired) != 1 {
-		t.Fatalf("joined after the adds: %d threshold invoices, want 1 (its cap counts 10 tokens and peaks of 4 and 3) [%+v]", len(fired), j.invoices(lateSub))
-	}
-	// A max meter's usage is left to the close (ADR-066 §4).
-	wantUsage(t, "joined after the adds: the cap's invoice", fired[0], map[string]int64{tokensPrice: 20})
 }

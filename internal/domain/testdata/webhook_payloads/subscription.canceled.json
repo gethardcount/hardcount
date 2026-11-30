@@ -1,10 +1,6 @@
 {
   "canceled_by": "schedule",
   "subscription": {
-    "billing_thresholds": {
-      "amount_gte": 50000,
-      "item_thresholds": []
-    },
     "billing_time": "calendar",
     "cancel_at_period_end": false,
     "code": "acme-pro",

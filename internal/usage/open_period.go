@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 	"time"
 
@@ -59,11 +58,10 @@ import (
 // The rule is one function, classify, shared by ingest and the held-usage
 // release. Ingest reads the open periods, with each plan's prices at its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
-// Every writer of a period start (the cycle close, BillDueNow, a
-// cross-interval swap) and the threshold fire's
-// watermark invoice commit in the transaction that froze that window, after
-// reading its usage. So when the read shows the window frozen, it was frozen
-// before this event existed, and nothing counted it.
+// Every writer of a period start (the cycle close, BillDueNow) commits in the
+// transaction that froze that window, after reading its usage. So when the
+// read shows the window frozen, it was frozen before this event existed, and
+// nothing counted it.
 //
 // The read is not a lock. A plan swap, an item add or a new subscription
 // that commits between the read and the write can make a flag wrong: the
@@ -83,26 +81,8 @@ import (
 // A subscription's first period starts at the start of its first day, and
 // an item added on a period's first day bills from the period start
 // (ADR-012). So a subscription created, or such an item added, later on the
-// event's day can bill an event flagged earlier that day. That is a later change: the flag was true when the event
-// arrived.
-//
-// The meter's aggregation is read the other way round: on the write's own
-// transaction, after its insert (classifyWritten). The insert's foreign key
-// holds the meter row FOR KEY SHARE until commit, and an aggregation PATCH
-// locks the meter FOR UPDATE before it reads whether the meter has events
-// (ADR-130 §2). So the aggregation read there is the one the event is
-// counted under: a PATCH that committed first is seen, and a later one
-// waits, then is refused. Read before the write, a PATCH committing in
-// between could make the flag wrong, not only missed: before a paid
-// threshold invoice's end, the close bills a max event but not a sum one.
-//
-// A threshold invoice that is not paid can still be voided, and then the
-// period's close bills usage from the period start again (#243). A write-off
-// does not reopen the window (ADR-066 amendment 2026-10-23), but a
-// written-off invoice can still be voided. So only a paid threshold
-// invoice's watermark flags: a paid invoice can be neither voided nor
-// written off. An event before the watermark of a threshold invoice that is
-// open or written off is Unsettled and not flagged.
+// event's day can bill an event flagged earlier that day. That is a later
+// change: the flag was true when the event arrived.
 
 // The billing_status values (UsageEvent.BillingStatus).
 const (
@@ -134,10 +114,6 @@ const (
 	// NoPrice: the time falls in an open period whose plan prices the meter
 	// at its pin, but no price of the plan takes the row's labels.
 	NoPrice
-	// Unsettled: a threshold invoice that is not paid billed the row's time.
-	// The period's invoice counts the row only if that invoice is voided
-	// before the period closes. A written-off invoice can still be voided.
-	Unsettled
 	// Later: not checked. The row's time is at or after the current
 	// period's end, and the subscription goes on: a period not invoiced yet
 	// holds it, but its plans and prices are not known yet.
@@ -147,8 +123,8 @@ const (
 )
 
 // BillingStatus is the billing_status a written row of class c answers
-// with: "" when Hardcount found no reason no invoice bills the row (InOpen,
-// Unsettled), and when it was not checked (Later).
+// with: "" when Hardcount found no reason no invoice bills the row (InOpen),
+// and when it was not checked (Later).
 func (c Class) BillingStatus() string {
 	switch c {
 	case Outside:
@@ -261,36 +237,6 @@ type OpenPeriod struct {
 	// starts no earlier than another subscription's coverage end of the
 	// meter.
 	Windows map[string][]Window
-	// BilledThrough and PaidThrough are the subscription's threshold
-	// watermarks (ThresholdWatermark).
-	ThresholdWatermark
-}
-
-// ThresholdWatermark is how far the threshold fires of a subscription's
-// current period billed its sum and count buckets. Read
-// from the period's threshold invoices for every subscription, whether or
-// not it still has thresholds: the close keys the watermark on the
-// invoices, not on the setting.
-type ThresholdWatermark struct {
-	// BilledThrough is the close's watermark: the latest end of a threshold
-	// invoice that is not voided (a written-off one counts). The close bills
-	// sum and count buckets from it. Nil when none. It falls back only on a
-	// void, which is final.
-	BilledThrough *time.Time
-	// PaidThrough is the latest end of a paid threshold invoice, at or
-	// before BilledThrough. A paid invoice can be neither voided nor written
-	// off, so the close never bills those buckets before it. Nil when none.
-	PaidThrough *time.Time
-}
-
-// MeterBuckets is what classify needs from the meter itself.
-type MeterBuckets struct {
-	// Additive: the meter's aggregation is sum or count. Only then does
-	// the threshold watermark leave a pre-watermark event unbilled: a max
-	// or last bucket the fire deferred is billed over the whole period at
-	// close (ADR-066 §4). One aggregation per meter (ADR-130 §2) makes this
-	// a property of the meter, the same for every price of it.
-	Additive bool
 }
 
 // OpenPeriodOf builds sub's OpenPeriod. stretches and windows are its
@@ -300,7 +246,7 @@ type MeterBuckets struct {
 // in it). A plan missing from it prices nothing. billedFrom is where the
 // close began to bill sub (billing.PeriodPlan.BilledFrom). ok is false when
 // sub is not active or has no current period.
-func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[string][]Window, atPin map[string]PriceSet, billedFrom *time.Time, wm ThresholdWatermark) (OpenPeriod, bool) {
+func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[string][]Window, atPin map[string]PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
 	if sub.Status != domain.SubscriptionActive {
 		return OpenPeriod{}, false
 	}
@@ -311,37 +257,25 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 	// it, so the rule does not depend on how sub was read.
 	sub.DeriveCancelEffectiveAt()
 	return OpenPeriod{
-		Start:              *sub.CurrentBillingPeriodStart,
-		End:                *sub.CurrentBillingPeriodEnd,
-		Floor:              billedFrom,
-		Ends:               sub.CancelEffectiveAt,
-		Plans:              atPin,
-		Stretches:          stretches,
-		Windows:            windows,
-		ThresholdWatermark: wm,
+		Start:     *sub.CurrentBillingPeriodStart,
+		End:       *sub.CurrentBillingPeriodEnd,
+		Floor:     billedFrom,
+		Ends:      sub.CancelEffectiveAt,
+		Plans:     atPin,
+		Stretches: stretches,
+		Windows:   windows,
 	}, true
 }
 
-// BucketsOf builds a meter's MeterBuckets. An empty aggregation reads as
-// sum, as billing reads it.
-func BucketsOf(meter domain.Meter) MeterBuckets {
-	return MeterBuckets{Additive: meter.Aggregation == "" || domain.AdditiveAggregation(meter.Aggregation)}
-}
-
 // classify places one row of meter meterID at time at, with labels, against
-// periods. The meter is read only when the answer depends on it, through
-// meter.
+// periods.
 //
 // For each period:
 //   - at or after Ends (a cancel scheduled at the period's end): Outside.
 //     The period's close is the subscription's last invoice.
 //   - at >= End (the grace before End's invoice, or a close running late):
 //     Later, not checked. Never AfterClose: a later close bills it.
-//   - Start <= at < End: inPeriod. When InOpen and the meter is additive:
-//     before PaidThrough it is AfterClose, and before BilledThrough (a
-//     threshold invoice not paid yet) it is Unsettled. The close clamps
-//     sum and count windows to the watermark from the period start, so
-//     this holds before the subscription's start instant too.
+//   - Start <= at < End: inPeriod.
 //   - at < Start, at or past the floor: AfterClose. That period was
 //     invoiced; what the current plans price does not change that.
 //   - else Outside.
@@ -349,19 +283,8 @@ func BucketsOf(meter domain.Meter) MeterBuckets {
 // A price set whose pin is ahead answers InOpen (classOf). The highest class
 // over all periods wins, so another subscription whose open period bills
 // the row keeps it out of AfterClose.
-func classify(at time.Time, meterID string, labels map[string]any, periods []OpenPeriod, meter func() (MeterBuckets, error)) (Class, error) {
+func classify(at time.Time, meterID string, labels map[string]any, periods []OpenPeriod) Class {
 	best := Outside
-	var mb *MeterBuckets
-	buckets := func() (MeterBuckets, error) {
-		if mb == nil {
-			b, err := meter()
-			if err != nil {
-				return MeterBuckets{}, err
-			}
-			mb = &b
-		}
-		return *mb, nil
-	}
 	for _, p := range periods {
 		c := Outside
 		switch {
@@ -370,24 +293,12 @@ func classify(at time.Time, meterID string, labels map[string]any, periods []Ope
 			c = Later
 		case !at.Before(p.Start):
 			c = p.inPeriod(at, meterID, labels)
-			if c == InOpen && p.BilledThrough != nil && at.Before(*p.BilledThrough) {
-				b, err := buckets()
-				if err != nil {
-					return Outside, err
-				}
-				if b.Additive {
-					c = Unsettled
-					if p.PaidThrough != nil && at.Before(*p.PaidThrough) {
-						c = AfterClose
-					}
-				}
-			}
 		case p.Floor != nil && !at.Before(*p.Floor):
 			c = AfterClose
 		}
 		best = max(best, c)
 	}
-	return best, nil
+	return best
 }
 
 // inPeriod places a row Start <= at < End as the close bills the period:
@@ -421,23 +332,17 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 }
 
 // OpenPeriodReader reads what ingest and the held-usage release classify
-// against. Implemented in internal/api from the subscription store, the
-// pricing store and the invoice store (the threshold watermarks).
+// against. Implemented in internal/api from the subscription store and the
+// pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriods returns the OpenPeriod of every active subscription of the
 	// customer, with each plan's prices at its pins.
 	OpenPeriods(ctx context.Context, tenantID, customerID string) ([]OpenPeriod, error)
-	// MeterBucketsTx returns the meter's MeterBuckets, read on tx (which
-	// carries the tenant): the transaction that wrote the meter's rows,
-	// after its inserts, so the read sees the aggregation they are counted
-	// under and never waits for a second connection.
-	MeterBucketsTx(ctx context.Context, tx *sql.Tx, meterID string) (MeterBuckets, error)
 }
 
 // periodCache holds one request's open-period reads, so a batch reads each
 // customer's periods, and the prices they name, once. Every read still
-// happens before the writes it classifies. The meters are not kept here: each write reads them on its
-// own transaction (classifyWritten). Not for concurrent use.
+// happens before the writes it classifies. Not for concurrent use.
 type periodCache struct {
 	periods map[string][]OpenPeriod
 }
@@ -476,25 +381,6 @@ func (s *Service) openPeriodsFor(ctx context.Context, tenantID, customerID strin
 	}
 	cache.periods[customerID] = periods
 	return periods, nil
-}
-
-// classifyWritten classifies one row the write just inserted, against
-// periods read before the write. The meter is read only when the class
-// depends on it, on tx, after the insert (see the top of this file); meters
-// keeps what this transaction already read. A failed read is returned as
-// storeUnavailable and rolls the write back: 503, nothing written.
-func (s *Service) classifyWritten(ctx context.Context, tx *sql.Tx, ev domain.UsageEvent, periods []OpenPeriod, meters map[string]MeterBuckets) (Class, error) {
-	return classify(ev.Timestamp, ev.MeterID, ev.Dimensions, periods, func() (MeterBuckets, error) {
-		if b, ok := meters[ev.MeterID]; ok {
-			return b, nil
-		}
-		b, err := s.periods.MeterBucketsTx(ctx, tx, ev.MeterID)
-		if err != nil {
-			return MeterBuckets{}, storeUnavailable("meter buckets", err)
-		}
-		meters[ev.MeterID] = b
-		return b, nil
-	})
 }
 
 var unbilledEvents *prometheus.CounterVec

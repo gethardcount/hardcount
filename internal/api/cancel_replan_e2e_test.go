@@ -52,28 +52,25 @@ func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 	return p.Provider.Calculate(ctx, req)
 }
 
-// TestCancel_SnapshotMovedTwice_Answers409: an immediate cancel through the
-// API whose threshold watermark moves while each of its two plans is priced
-// (ADR-139): a spend-threshold invoice fires during the first, and the
-// operator voids it during the second. Each commits while the cancel waits on
-// the tax call, so each cancel transaction finds the watermark moved and
-// writes nothing. After the second the cancel answers 409 concurrent_change:
+// TestCancel_PeriodClosedWhilePriced_Answers409: an immediate cancel through
+// the API whose period the billing run closes while the cancel waits on its
+// tax call (ADR-139). The cancel's compare-and-set finds the period moved and
+// writes nothing; its second attempt finds a period that starts after the
+// cancel instant and plans nothing. The cancel answers 409 concurrent_change:
 // the subscription is not canceled, and the cancel wrote no invoice, credit
 // note, subscription.canceled or cancel audit row. The idempotency layer does
-// not store the 409, and the same request with the same Idempotency-Key then
-// cancels.
+// not store the 409, and the same request with the same Idempotency-Key,
+// sent later, cancels.
 //
-// Mutation: drop the ErrWatermarkMoved mapping in the cancel handler → a 500,
+// Mutation: drop the ErrPeriodMoved mapping in the cancel handler → a 500,
 // which the idempotency layer stores and replays.
-func TestCancel_SnapshotMovedTwice_Answers409(t *testing.T) {
+func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	r := newLagRig(t, "in_arrears", false)
 	cancelAt := lagP0.Add(15 * 24 * time.Hour)
-	fireAt := lagP0.AddDate(0, 0, 5)
-	const key = "idem-e2e-cancel-moved-twice"
+	runAt := lagB.Add(time.Hour)
+	const key = "idem-e2e-cancel-period-closed"
 	path := "/v1/subscriptions/" + r.subID + "/cancel"
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", lagP0.Add(time.Hour),
-		map[string]any{"amount_gte": 100}, http.StatusOK)
-	r.ingest(lagP0.AddDate(0, 0, 3), 150) // 150c crosses the 100c threshold
+	r.ingest(lagP0.AddDate(0, 0, 3), 150)
 
 	resolver := &changingTaxResolver{inner: tax.NewResolver(nil)}
 	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
@@ -81,23 +78,14 @@ func TestCancel_SnapshotMovedTwice_Answers409(t *testing.T) {
 	priced, moving := 0, false
 	resolver.set(func(ctx context.Context) {
 		if moving {
-			return // a tax call of the move itself
+			return // a tax call of the close itself
 		}
 		priced++
 		moving = true
 		defer func() { moving = false }()
-		switch priced {
-		case 1:
-			if fired, errs := r.srv.BillingEngine.ScanThresholds(uwCtx(fireAt), 50); fired != 1 || len(errs) != 0 {
-				moveErrs = append(moveErrs, fmt.Errorf("threshold fire while the cancel was priced: fired=%d errs=%v", fired, errs))
-			}
-		case 2:
-			for _, inv := range r.invoices() {
-				if inv.reason == string(domain.BillingReasonThreshold) {
-					if code, body, _ := r.doH(http.MethodPost, "/v1/invoices/"+inv.id+"/void", fireAt.Add(time.Hour), nil); code != http.StatusOK {
-						moveErrs = append(moveErrs, fmt.Errorf("void of the threshold invoice while the cancel was priced: %d %v", code, body))
-					}
-				}
+		if priced == 1 {
+			if code, raw := r.do(http.MethodPost, "/v1/billing/run", runAt, nil); code != http.StatusOK {
+				moveErrs = append(moveErrs, fmt.Errorf("billing run while the cancel was priced: %d %s", code, raw))
 			}
 		}
 	})
@@ -113,10 +101,13 @@ func TestCancel_SnapshotMovedTwice_Answers409(t *testing.T) {
 	}
 	_ = json.Unmarshal(first.Body.Bytes(), &env)
 	if first.Code != http.StatusConflict || env.Error.Code != "concurrent_change" || first.Header().Get("Idempotent-Replayed") != "" {
-		t.Fatalf("cancel whose subscription moved twice: %d %s, want 409 concurrent_change from the handler", first.Code, first.Body.String())
+		t.Fatalf("cancel whose period was closed while it was priced: %d %s, want 409 concurrent_change from the handler", first.Code, first.Body.String())
 	}
-	if priced != 2 {
-		t.Errorf("cancel tax calculations = %d, want 2: one per plan", priced)
+	if priced != 1 {
+		t.Errorf("cancel tax calculations = %d, want 1: the second attempt plans nothing", priced)
+	}
+	if s := r.sub(); s.CurrentBillingPeriodStart == nil || !s.CurrentBillingPeriodStart.Equal(lagB) {
+		t.Fatalf("after the run: period start %v, want %v", s.CurrentBillingPeriodStart, lagB)
 	}
 	if s := r.sub(); s.Status != domain.SubscriptionActive {
 		t.Fatalf("after the 409: subscription %s, want active", s.Status)
@@ -137,7 +128,7 @@ func TestCancel_SnapshotMovedTwice_Answers409(t *testing.T) {
 	}
 
 	resolver.set(nil)
-	again := r.doKey(http.MethodPost, path, key, cancelAt, nil)
+	again := r.doKey(http.MethodPost, path, key, lagB.Add(15*24*time.Hour), nil)
 	if again.Code != http.StatusOK || again.Header().Get("Idempotent-Replayed") != "" {
 		t.Fatalf("resend with the same key: %d (replayed=%q) %s, want 200 from the handler",
 			again.Code, again.Header().Get("Idempotent-Replayed"), again.Body.String())

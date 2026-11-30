@@ -1,11 +1,13 @@
 # ADR-066: Threshold money semantics — prorated reset base, atomic fire→reset, $0 auto-pay, max/last deferral
 
 **Date:** 2026-07-02
-**Status:** Accepted (fixes 4/atomicity/6 shipped in P1b #339; fix 5 + the immediate-cancel watermark shipped in P1c; amended 2026-10-11 and 2026-10-23; `reset_billing_cycle` removed 2026-10-23, see [that amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed); a fire bills usage only since 2026-10-23, see the [last amendment](#amendment-2026-10-23-a-fire-bills-usage-only)); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decision 4's rule-bucket granularity, built in PR-2; the package clamp, removed in PR-3; the ladder seed key and the flat threshold window, not built yet); amended 2026-11-29: the plan swap's watermark read is removed, see the [amendment](#amendment-2026-11-29-no-plan-swap-reads-the-watermark)
+**Status:** Superseded 2026-11-30: billing thresholds are removed (migration 00259), see the [amendment](#amendment-2026-11-30-superseded). Before that: Accepted (fixes 4/atomicity/6 shipped in P1b #339; fix 5 + the immediate-cancel watermark shipped in P1c; amended 2026-10-11 and 2026-10-23; `reset_billing_cycle` removed 2026-10-23, see [that amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed); a fire bills usage only since 2026-10-23, see the [last amendment](#amendment-2026-10-23-a-fire-bills-usage-only)); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decision 4's rule-bucket granularity, built in PR-2; the package clamp, removed in PR-3; the ladder seed key and the flat threshold window, not built yet); amended 2026-11-29: the plan swap's watermark read is removed, see the [amendment](#amendment-2026-11-29-no-plan-swap-reads-the-watermark)
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Until each part is built, this ADR describes the code. In decision 4, "granularity is the rule bucket, not the meter" goes, because a meter has one aggregation and `last_ever` is dropped (PR-2, built in #1376: a max or last meter's buckets are deferred, a sum or count meter's are not). In the 2026-10-11 amendment, the ladder seed keys on the price id instead of the resolved rule version. The ambiguous-config failure goes, because lines carry the price id the seed keys on (PR-4). The non-monotone package clamp goes, because a package always rounds up with no overage (PR-3, built in #1381: a slice that would be negative is an error, not a clamp). The threshold invoice prices each plan window instead of one flat window (PR-4). ADR-130 leaves the one-transaction fire, the $0 rule and the write-off amendment as they are. Removing `reset_billing_cycle=true` (and with it the prorated reset base) was a separate change, approved and made on 2026-10-23 ([amendment](#amendment-2026-10-23-reset_billing_cycle-is-removed)).
 
 ## Summary
+
+**Superseded 2026-11-30:** billing thresholds are removed (migration 00259). No invoice bills part of an open period, so no closer reads a threshold watermark, no tier ladder continues across a fire, and nothing below is in the code. It is kept as the record of what was decided.
 
 A usage threshold (a spend cap) bills an early invoice mid-period, and the cycle close and an immediate cancel skip what that invoice already billed. The period keeps its dates. The fire bills usage only: peak and last-value usage stays off it and is billed once at period end, and the base fee is billed by the period's own invoice (amended 2026-10-23; the fire billed the full in_arrears base before). Amended 2026-10-11: graduated and package tiers continue across the fire instead of restarting, so the whole period is priced on one ladder. A threshold or cycle invoice that totals $0 is marked paid at once. Amended 2026-10-23: a written-off threshold invoice keeps its window billed; only a void gives it back to the period's invoice. Removed 2026-10-23: `reset_billing_cycle`, which started a new period at the fire and billed a prorated base on it (decisions 1 and 2 describe it as it was). Status: active.
 
@@ -276,7 +278,7 @@ paid chokepoint, undoing a re-bill that should not happen).
 built gives the window back to it. A void after that forgives the window:
 the built invoice never changes (ADR-120), and nothing else bills it. The
 operator bills it with a one-off invoice if wanted.
-[Spend thresholds](../concepts/invoices.md#spend-thresholds-an-invoice-made-early)
+[Spend thresholds](https://github.com/gethardcount/hardcount/blob/dbb3ef918b9b6a904a748757f5d5763e25144dec/docs/concepts/invoices.md#spend-thresholds-an-invoice-made-early)
 says so.
 
 **`reset=true` is unchanged.** *(Removed later on 2026-10-23 with the
@@ -549,3 +551,17 @@ guard against re-anchoring the period below a threshold invoice
 having billed its window for the readers that remain: the cycle close and
 the cancel. `TestThresholdWriteOff_CrossIntervalSwapBillsOnlyTheResidual`
 and `TestThresholdBilledThroughTx_WriteOffKeepsVoidDrops` are deleted.
+
+## Amendment 2026-11-30: superseded
+
+Billing thresholds are removed (migration 00259), and with them every
+decision here: the fire, the watermark the closers clamped to, the max and
+last deferral, the tier ladder across a fire, and the write-off and void
+rules for a threshold invoice's window. A period bills its usage once: at
+its close, or at an immediate cancel. Invoices with `billing_reason`
+`threshold` that are already stored stay ordinary invoices: they can be
+paid, written off, voided or credited like any other. A period still open
+at the upgrade that holds one is billed in whole at its close
+([upgrade note](../upgrades.md#migration-00259-billing-thresholds-are-removed)).
+A $0 invoice is still marked paid with no charge attempt, by the one
+collector ([ADR-116](116-collection-intent-at-finalize-one-collector.md)).

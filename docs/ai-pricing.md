@@ -232,16 +232,10 @@ All items of a subscription bill on the same billing period. So on a
 yearly plan, usage is billed once a year, on the invoice at the end of the
 year.
 
-- **To bill some usage sooner,** set a spend threshold on the subscription
-  (`amount_gte` on `PUT /v1/subscriptions/{id}/billing-thresholds`). The
-  first time the year's usage reaches it, Hardcount invoices the usage so far.
-  A threshold fires at most once a billing period, so once a year here:
-  usage after it waits for the invoice at the end of the year. Usage of a
-  `max` or `last` meter is never billed early.
-- **To bill usage every month beside a yearly fee,** give the customer two
-  subscriptions: one on a yearly plan with the fee and no prices, and one
-  on a monthly plan with the usage prices. The two plans share no meter, so
-  Hardcount allows both.
+To bill usage every month beside a yearly fee, give the customer two
+subscriptions: one on a yearly plan with the fee and no prices, and one on a
+monthly plan with the usage prices. The two plans share no meter, so
+Hardcount allows both.
 
 ## Price a Claude model Hardcount does not know
 

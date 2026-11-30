@@ -847,22 +847,6 @@ func (a *invoiceSubscriptionLabelAdapter) SubscriptionLabel(ctx context.Context,
 	return sub.Code, nil
 }
 
-// subscriptionInvoiceLabelAdapter implements subscription.InvoiceLabeler over
-// invoice.PostgresStore. It returns the number a subscription's activity rows
-// show on their link to an invoice (ADR-128 rule 8). A missing invoice is an
-// error, so its row links nothing.
-type subscriptionInvoiceLabelAdapter struct {
-	store *invoice.PostgresStore
-}
-
-func (a *subscriptionInvoiceLabelAdapter) InvoiceNumber(ctx context.Context, tenantID, invoiceID string) (string, error) {
-	inv, err := a.store.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return "", err
-	}
-	return inv.InvoiceNumber, nil
-}
-
 // dunningTimelineAdapter implements invoice.DunningTimelineFetcher over
 // dunning.Store.
 type dunningTimelineAdapter struct {
@@ -1830,15 +1814,13 @@ func (a costDashboardCredits) CreditSummary(ctx context.Context, tenantID, custo
 }
 
 // usageOpenPeriods implements usage.OpenPeriodReader. Usage ingest and the
-// held-usage release read it to answer an event with its billing_status
-// (ADR-120, ADR-130). Before the write, they read the open periods with
-// their plans' prices. After the write, on its transaction, they read the
-// meter's aggregation. The rule itself lives in usage (usage.OpenPeriodOf,
-// usage.BucketsOf), and this type only reads.
+// held-usage release read it, before the write, to answer an event with its
+// billing_status (ADR-120, ADR-130): the open periods with their plans'
+// prices. The rule itself lives in usage (usage.OpenPeriodOf), and this type
+// only reads.
 type usageOpenPeriods struct {
-	subs       usageLiveSubscriptions
-	pricing    usageMeterReader
-	thresholds usageThresholdReader
+	subs    usageLiveSubscriptions
+	pricing usagePriceReader
 }
 
 type usageLiveSubscriptions interface {
@@ -1847,19 +1829,12 @@ type usageLiveSubscriptions interface {
 	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
 }
 
-type usageMeterReader interface {
-	GetMeterTx(ctx context.Context, tx *sql.Tx, id string) (domain.Meter, error)
+type usagePriceReader interface {
 	PriceMatchesAt(ctx context.Context, tenantID string, pins []pricing.PlanPin) ([]pricing.PinPrices, error)
-}
-
-type usageThresholdReader interface {
-	ThresholdWatermarks(ctx context.Context, tenantID, subscriptionID string, periodStart, periodEnd time.Time) (billedThrough, paidThrough *time.Time, err error)
 }
 
 // OpenPeriods reads, in one transaction, every active subscription of the
 // customer. For each one it reads:
-//   - the threshold watermarks of its current period: how far the period's
-//     threshold invoices have billed and been paid;
 //   - how the close bills the period (billing.PeriodPlans): the plan
 //     stretches, from its billing intervals, and each plan's pin, the
 //     instant its prices are read for the period;
@@ -1871,10 +1846,6 @@ type usageThresholdReader interface {
 // had passed. From the meters the
 // plans price at their pins, it builds the period's usage windows, the same
 // ones the close uses (billing.PeriodPlan.UsageWindows).
-//
-// The watermarks are read whether or not the subscription still has
-// thresholds, because the close keys them on the period's threshold
-// invoices, not on the setting.
 func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID string) ([]usage.OpenPeriod, error) {
 	subs, err := a.subs.ListLiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
@@ -1882,7 +1853,6 @@ func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID 
 	}
 	type subPins struct {
 		sub      domain.Subscription
-		wm       usage.ThresholdWatermark
 		period   billing.PeriodPlan
 		coverage []domain.MeterCoverageEnd
 		atPin    map[string]int // plan id → index in pins, at its pin of the period
@@ -1897,10 +1867,6 @@ func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID 
 		}
 		start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 		sp := subPins{sub: sub, atPin: map[string]int{}}
-		sp.wm.BilledThrough, sp.wm.PaidThrough, err = a.thresholds.ThresholdWatermarks(ctx, tenantID, sub.ID, start, end)
-		if err != nil {
-			return nil, fmt.Errorf("threshold watermarks of %s: %w", sub.ID, err)
-		}
 		intervals, err := a.subs.ListItemIntervals(ctx, tenantID, sub.ID)
 		if err != nil {
 			return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
@@ -1948,21 +1914,11 @@ func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID 
 				windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
 			}
 		}
-		if p, ok := usage.OpenPeriodOf(sp.sub, stretches, windows, atPin, sp.period.BilledFrom, sp.wm); ok {
+		if p, ok := usage.OpenPeriodOf(sp.sub, stretches, windows, atPin, sp.period.BilledFrom); ok {
 			out = append(out, p)
 		}
 	}
 	return out, nil
-}
-
-// MeterBucketsTx reads the meter on tx, the caller's open transaction: its
-// one aggregation decides its buckets (ADR-130 §2).
-func (a usageOpenPeriods) MeterBucketsTx(ctx context.Context, tx *sql.Tx, meterID string) (usage.MeterBuckets, error) {
-	m, err := a.pricing.GetMeterTx(ctx, tx, meterID)
-	if err != nil {
-		return usage.MeterBuckets{}, fmt.Errorf("get meter: %w", err)
-	}
-	return usage.BucketsOf(m), nil
 }
 
 // customerCurrencyFactsAdapter is invoice.CustomerCurrencyFacts: the stored

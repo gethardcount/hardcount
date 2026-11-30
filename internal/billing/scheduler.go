@@ -249,7 +249,7 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 
 // runBillingCycleForMode runs a single mode's half-cycle, in the step order
 // below: reconcile → auto-charge retry (which also starts no-payment dunning
-// for a card-less invoice) → threshold scan → bill → expire credits.
+// for a card-less invoice) → bill → expire credits.
 // Called twice per tick — once with ctx livemode=true, once with
 // livemode=false. Logs are tagged with the mode so operators can distinguish
 // partitions.
@@ -294,20 +294,6 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 		for _, e := range chargeErrs {
 			slog.Error("auto-charge retry error", "mode", mode, "error", e)
 			recordAutoChargeRetry("failed")
-		}
-	}()
-
-	// 0.5 Billing thresholds — early-invoice scan. Runs before the
-	// natural cycle so a threshold-fired invoice lands on this tick. The
-	// partial unique index on invoices(tenant, sub, billing_period_start) WHERE
-	// billing_reason='threshold' makes this idempotent under retry.
-	func() {
-		defer panics.Guard("step", "threshold_scan", "mode", mode)
-		if fired, tErrs := s.engine.ScanThresholds(ctx, s.batch); fired > 0 || len(tErrs) > 0 {
-			slog.Info("threshold scan", "mode", mode, "fired", fired, "errors", len(tErrs))
-			for _, err := range tErrs {
-				slog.Error("threshold scan error", "mode", mode, "error", err)
-			}
 		}
 	}()
 

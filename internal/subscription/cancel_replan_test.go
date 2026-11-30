@@ -26,7 +26,7 @@ func seedActiveSub(t *testing.T, svc *Service, fb *fakeBiller) string {
 }
 
 // The cancel's attempts (ADR-139), with the memory store and a fake biller
-// whose writer can answer ErrWatermarkMoved as a change that committed while
+// whose writer can answer ErrPeriodMoved as a change that committed while
 // the cancel was priced would. The real-Postgres races are in
 // internal/billing/cancel_plans_before_tx_integration_test.go.
 
@@ -52,10 +52,10 @@ func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
 	}
 }
 
-// Two moved snapshots in a row: the cancel returns ErrWatermarkMoved and the
+// Two moved snapshots in a row: the cancel returns ErrPeriodMoved and the
 // subscription stays as it was. The handler answers it 409; dunning sees the
 // error.
-func TestCancel_SnapshotMovedTwice_ReturnsErrWatermarkMoved(t *testing.T) {
+func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, nil)
 	fb := &fakeBiller{}
@@ -63,8 +63,8 @@ func TestCancel_SnapshotMovedTwice_ReturnsErrWatermarkMoved(t *testing.T) {
 	id := seedActiveSub(t, svc, fb)
 	fb.writeMoved = 2
 
-	if _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrWatermarkMoved) {
-		t.Fatalf("Cancel: %v, want ErrWatermarkMoved", err)
+	if _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrPeriodMoved) {
+		t.Fatalf("Cancel: %v, want ErrPeriodMoved", err)
 	}
 	if fb.finalCalls != 2 || fb.writeCalls != 0 || fb.finalizeCalls != 0 || fb.afterCommitCalls != 0 {
 		t.Errorf("plans=%d writes=%d collected=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.writeCalls, fb.finalizeCalls, fb.afterCommitCalls)
@@ -104,7 +104,7 @@ func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 // priced from it, the final invoice would bill nothing for a period the
 // subscription is already in, while the compare-and-set passes. Both
 // attempts refuse it (each runs on the caller's instant), and the cancel
-// returns ErrWatermarkMoved with nothing planned or written.
+// returns ErrPeriodMoved with nothing planned or written.
 //
 // Mutation M8 (drop the period-start rule) → the cancel commits at an instant
 // before its period.
@@ -120,8 +120,8 @@ func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	}
 	ctx := clock.WithEffectiveNow(context.Background(), sub.CurrentBillingPeriodStart.Add(-time.Minute))
 
-	if _, err := svc.Cancel(ctx, "t1", id); !errors.Is(err, ErrWatermarkMoved) {
-		t.Fatalf("Cancel: %v, want ErrWatermarkMoved", err)
+	if _, err := svc.Cancel(ctx, "t1", id); !errors.Is(err, ErrPeriodMoved) {
+		t.Fatalf("Cancel: %v, want ErrPeriodMoved", err)
 	}
 	if fb.finalCalls != 0 {
 		t.Errorf("plans = %d, want 0: a row whose period starts after the instant is not priced", fb.finalCalls)
@@ -142,7 +142,7 @@ func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
 		t.Fatalf("first Cancel: %v", err)
 	}
 	plans := fb.finalCalls
-	if _, err := svc.Cancel(context.Background(), "t1", id); err == nil || errors.Is(err, ErrWatermarkMoved) {
+	if _, err := svc.Cancel(context.Background(), "t1", id); err == nil || errors.Is(err, ErrPeriodMoved) {
 		t.Fatalf("second Cancel: %v, want already terminated", err)
 	}
 	if fb.finalCalls != plans {

@@ -115,7 +115,7 @@ func TestDrain_FailingSubsAtTheHeadDoNotBlockHealthyOnes(t *testing.T) {
 // run; it reports errStillDue once and ends.
 func TestDrain_SubStillDueAfterCleanAttemptIsReportedOnce(t *testing.T) {
 	subs := subsMock(dueSubFixture("sub_raced"))
-	subs.closePeriodErr = subscription.ErrWatermarkMoved // every close loses the CAS
+	subs.closePeriodErr = subscription.ErrPeriodMoved // every close loses the CAS
 	engine := tenantRunEngine(subs)
 
 	done := make(chan struct{})

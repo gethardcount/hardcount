@@ -30,9 +30,9 @@ func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, t
 }
 
 // bornFinalizedTx queues invoice.finalized for an invoice inserted already
-// finalized: a cycle close, a first invoice, a threshold fire, a cancel's
-// final invoice. A draft queues nothing here. It
-// is sent when the draft is finalized (finalizedTx).
+// finalized: a cycle close, a first invoice, a cancel's final invoice. A
+// draft queues nothing here: it is sent when the draft is finalized
+// (finalizedTx).
 func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	if inv.Status != domain.InvoiceFinalized {
 		return nil

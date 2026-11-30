@@ -110,8 +110,7 @@ func TestPinsOf_EachPlanAtItsFirstJoinInThePeriod(t *testing.T) {
 // day an item x on plan p leaves the meter, an item y joins it (on plan q, or
 // on p), y leaves, and an item z on p joins. Each instant stays with the item
 // that was on the meter then: y keeps the time between x leaving and z
-// joining. On one plan, the windows are one window over the period. Both
-// maps.
+// joining. On one plan, the windows are one window over the period.
 //
 // Mutation: drop the overlap step, and q's window starts at the period
 // start. Order the windows by their plan's pin instead of each item's join,
@@ -120,7 +119,7 @@ func TestMeterUsageIntervals_EachInstantByTheItemOnTheMeterThen(t *testing.T) {
 	d := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	pe := d.AddDate(0, 1, 0)
 	created := d.AddDate(0, 0, -20)
-	xLeft, yAdded, yLeft, zAdded, wm := d.Add(2*time.Hour), d.Add(3*time.Hour), d.Add(5*time.Hour), d.Add(6*time.Hour), d.Add(time.Hour)
+	xLeft, yAdded, yLeft, zAdded := d.Add(2*time.Hour), d.Add(3*time.Hour), d.Add(5*time.Hour), d.Add(6*time.Hour)
 	for _, yPlan := range []string{"p", "q"} {
 		t.Run("y on "+yPlan, func(t *testing.T) {
 			sub := domain.Subscription{CreatedAt: created, StartedAt: &created, Items: []domain.SubscriptionItem{{ID: "z", PlanID: "p", CreatedAt: zAdded}}}
@@ -132,19 +131,12 @@ func TestMeterUsageIntervals_EachInstantByTheItemOnTheMeterThen(t *testing.T) {
 			plans := map[string][]string{"p": {"m"}, yPlan: {"m"}}
 			x := planMeter{planID: "p", meterID: "m"}
 			y := planMeter{planID: yPlan, meterID: "m"}
-			clamped, full := meterUsageIntervals(planStretches(sub, segs, d, pe), plans, &wm, usageFloors{})
-			for name, m := range map[string]map[planMeter][]usageInterval{"clamped": clamped, "full": full} {
-				start := d
-				if name == "clamped" {
-					start = wm
-				}
-				want := windowsText(map[planMeter][]usageInterval{x: {{start, xLeft}, {yLeft, pe}}, y: {{xLeft, yLeft}}})
-				if yPlan == "p" {
-					want = windowsText(map[planMeter][]usageInterval{x: {{start, pe}}})
-				}
-				if got := windowsText(m); got != want {
-					t.Errorf("%s = %s, want %s", name, got, want)
-				}
+			want := windowsText(map[planMeter][]usageInterval{x: {{d, xLeft}, {yLeft, pe}}, y: {{xLeft, yLeft}}})
+			if yPlan == "p" {
+				want = windowsText(map[planMeter][]usageInterval{x: {{d, pe}}})
+			}
+			if got := windowsText(meterUsageIntervals(planStretches(sub, segs, d, pe), plans, usageFloors{})); got != want {
+				t.Errorf("windows = %s, want %s", got, want)
 			}
 		})
 	}
@@ -170,12 +162,12 @@ func TestMeterUsageIntervals_EstimateWindowKeepsEachInstantWithTheItemOnTheMeter
 		"y": {{SubscriptionItemID: "y", PlanID: "pln_1", StartsAt: d, ItemCreatedAt: yAdded}},
 	}
 	plans := map[string][]string{"pln_1": {"m"}, "pln_2": {"m"}}
-	clamped, _ := meterUsageIntervals(planStretches(sub, intervalSegmentsByItem(rows, from, pe), from, pe), plans, nil, usageFloors{})
+	windows := meterUsageIntervals(planStretches(sub, intervalSegmentsByItem(rows, from, pe), from, pe), plans, usageFloors{})
 	want := windowsText(map[planMeter][]usageInterval{
 		{planID: "pln_2", meterID: "m"}: {{from, xLeft}},
 		{planID: "pln_1", meterID: "m"}: {{xLeft, pe}},
 	})
-	if got := windowsText(clamped); got != want {
+	if got := windowsText(windows); got != want {
 		t.Errorf("windows = %s, want %s", got, want)
 	}
 }

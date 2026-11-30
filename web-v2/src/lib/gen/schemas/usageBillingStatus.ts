@@ -20,8 +20,7 @@
  *
  * A status that is present was true at that moment:
  *
- * - `after_close`: the event's time is already invoiced. A
- *   spend-threshold invoice counts only once it is paid. Bill the
+ * - `after_close`: the event's time is already invoiced. Bill the
  *   event with a one-off invoice if it should be charged.
  * - `not_on_plan`: a billing period not invoiced yet holds the event's
  *   time, but its plan has no price for this meter.

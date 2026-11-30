@@ -22,10 +22,13 @@ import (
 // with no word, because the usage store dropped meter totals at or below
 // zero; it now returns them so the rule below can apply.
 //
-// The rule now, the same in every path that prices usage (period close,
-// cancel final invoice, spend-threshold invoice, preview, live balance,
-// customer usage view): the bucket counts as 0 for that window and the rest
-// of the invoice is built.
+// The rule now: the bucket counts as 0 for that window and the rest of the
+// invoice is built. It is the same in every path that prices usage:
+//   - the period close;
+//   - the cancel's final invoice;
+//   - the preview;
+//   - the live balance;
+//   - the customer usage view.
 //
 // It is never silent. The preview and the usage view show a warning. Each
 // invoice decision that leaves such a bucket out logs a WARN and writes one
@@ -39,10 +42,10 @@ import (
 // Granularity: one usage bucket (the usage one price of a meter took)
 // over one billing window, the unit each path prices. A meter whose buckets
 // or windows have different signs bills its positive ones in full. The
-// window is not always the billing period: after a threshold invoice the
-// close and the cancel price usage from that invoice's
-// end, and a meter added or removed mid-period is priced over its own
-// segment. The row names each meter's window.
+// window is not always the billing period: a cancel prices usage up to the
+// cancel, a window starts no earlier than another subscription's coverage
+// end of the meter, and a meter added or removed mid-period is priced over
+// its own segment. The row names each meter's window.
 
 // netNegativeUsage is the usage below zero, per meter id, that one invoice
 // decision counted as 0. A builder fills it; the caller writes it on the

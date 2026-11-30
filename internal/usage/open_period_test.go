@@ -53,31 +53,15 @@ func onPlans(start, end time.Time, floor *time.Time, plans map[string]PriceSet, 
 
 // TestClassify is the rule, one case per branch.
 func TestClassify(t *testing.T) {
-	sum := MeterBuckets{Additive: true}
-	max := MeterBuckets{}
 	// May is the open period; April was invoiced. Started Mar 1.
 	may := whole(opMay, opJun, opAt(opApr.AddDate(0, -1, 0)), "m")
 	// Started Apr 15: its first period, Apr 15 to May 1, was invoiced.
 	midApril := may
 	midApril.Floor = opAt(opApr.AddDate(0, 0, 14))
-	// A threshold fire billed May 1 to 20, and its invoice is paid.
-	watermark := may
-	watermark.BilledThrough = opAt(opMay.AddDate(0, 0, 19))
-	watermark.PaidThrough = watermark.BilledThrough
-	// The same fire, its invoice not paid yet.
-	unpaid := watermark
-	unpaid.PaidThrough = nil
-	// Two fires, May 1 to 10 paid and May 10 to 20 not paid yet.
-	partPaid := watermark
-	partPaid.PaidThrough = opAt(opMay.AddDate(0, 0, 9))
 	ending := may
 	ending.Ends = opAt(opJun)
-	// Started at 11:00 on May 1: the first period starts at midnight. A threshold fire billed May 1 00:00 to 20:00.
+	// Started at 11:00 on May 1: the first period starts at midnight.
 	firstDay := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
-	firstDay.BilledThrough = opAt(opMay.Add(20 * time.Hour))
-	firstDay.PaidThrough = firstDay.BilledThrough
-	firstDayUnpaid := firstDay
-	firstDayUnpaid.PaidThrough = nil
 	noFloor := may
 	noFloor.Floor = nil
 	// Another subscription whose open period (a year) still holds April.
@@ -114,76 +98,58 @@ func TestClassify(t *testing.T) {
 		meter   string
 		labels  map[string]any
 		periods []OpenPeriod
-		mb      MeterBuckets
 		want    Class
 	}{
-		{"open period", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{may}, sum, InOpen},
-		{"open period, meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{may}, sum, NotOnPlan},
-		{"open period, a price takes the labels", opMay.AddDate(0, 0, 3), "m", a, []OpenPeriod{labelled}, sum, InOpen},
-		{"open period, no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, sum, NoPrice},
-		{"open period, no labels", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled}, sum, NoPrice},
-		{"no price, before a paid watermark", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{func() OpenPeriod { p := labelled; p.ThresholdWatermark = watermark.ThresholdWatermark; return p }()}, sum, NoPrice},
-		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{swapped}, sum, InOpen},
-		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, []OpenPeriod{swapped}, sum, NotOnPlan},
-		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, []OpenPeriod{swapped}, sum, NotOnPlan},
-		{"first-day reach-back: the earlier item's window", opMay.Add(time.Minute), "m", nil, []OpenPeriod{reachBack}, sum, NoPrice},
-		{"first-day reach-back: the earlier item's window, a price takes it", opMay.Add(time.Minute), "m", a, []OpenPeriod{reachBack}, sum, InOpen},
-		{"first-day reach-back: the added item's window", opMay.Add(2 * time.Hour), "m", nil, []OpenPeriod{reachBack}, sum, InOpen},
-		{"before a cancel scheduled at the period end", opMay.AddDate(0, 0, 9), "m", nil, []OpenPeriod{ending}, sum, InOpen},
-		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{covered}, sum, Outside},
-		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, []OpenPeriod{covered}, sum, NotOnPlan},
-		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, []OpenPeriod{covered}, sum, InOpen},
-		{"pin ahead: no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, sum, InOpen},
-		{"pin ahead: meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{ahead}, sum, InOpen},
-		{"grace, next pin ahead: no price takes the labels", opJun.Add(time.Minute), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, sum, Later},
-		{"invoiced period", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may}, sum, AfterClose},
-		{"invoiced period, labels no price takes", opApr.AddDate(0, 0, 20), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, sum, AfterClose},
-		{"invoiced period, one instant before the start", opMay.Add(-time.Nanosecond), "m", nil, []OpenPeriod{may}, sum, AfterClose},
-		{"the start itself is open", opMay, "m", nil, []OpenPeriod{may}, sum, InOpen},
+		{"open period", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{may}, InOpen},
+		{"open period, meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{may}, NotOnPlan},
+		{"open period, a price takes the labels", opMay.AddDate(0, 0, 3), "m", a, []OpenPeriod{labelled}, InOpen},
+		{"open period, no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, NoPrice},
+		{"open period, no labels", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled}, NoPrice},
+		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{swapped}, InOpen},
+		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, []OpenPeriod{swapped}, NotOnPlan},
+		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, []OpenPeriod{swapped}, NotOnPlan},
+		{"first-day reach-back: the earlier item's window", opMay.Add(time.Minute), "m", nil, []OpenPeriod{reachBack}, NoPrice},
+		{"first-day reach-back: the earlier item's window, a price takes it", opMay.Add(time.Minute), "m", a, []OpenPeriod{reachBack}, InOpen},
+		{"first-day reach-back: the added item's window", opMay.Add(2 * time.Hour), "m", nil, []OpenPeriod{reachBack}, InOpen},
+		{"before a cancel scheduled at the period end", opMay.AddDate(0, 0, 9), "m", nil, []OpenPeriod{ending}, InOpen},
+		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{covered}, Outside},
+		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, []OpenPeriod{covered}, NotOnPlan},
+		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, []OpenPeriod{covered}, InOpen},
+		{"pin ahead: no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, InOpen},
+		{"pin ahead: meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{ahead}, InOpen},
+		{"grace, next pin ahead: no price takes the labels", opJun.Add(time.Minute), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, Later},
+		{"invoiced period", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may}, AfterClose},
+		{"invoiced period, labels no price takes", opApr.AddDate(0, 0, 20), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, AfterClose},
+		{"invoiced period, one instant before the start", opMay.Add(-time.Nanosecond), "m", nil, []OpenPeriod{may}, AfterClose},
+		{"the start itself is open", opMay, "m", nil, []OpenPeriod{may}, InOpen},
 		// Review round 2 on #1390: an invoiced period is answered as such,
 		// whatever the current plans price. Adding a price never bills it.
-		{"invoiced period, meter not priced now", opApr.AddDate(0, 0, 20), "x", nil, []OpenPeriod{may}, sum, AfterClose},
-		{"before the subscription started", opApr.AddDate(0, -2, 0), "m", nil, []OpenPeriod{may}, sum, Outside},
-		{"before a mid-month start", opApr.AddDate(0, 0, 3), "m", nil, []OpenPeriod{midApril}, sum, Outside},
-		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{midApril}, sum, AfterClose},
-		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{noFloor}, sum, Outside},
-		{"max meter, invoiced period", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may}, max, AfterClose},
-		{"before the watermark, sum", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{watermark}, sum, AfterClose},
-		{"before the watermark, max (deferred)", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{watermark}, max, InOpen},
-		{"after the watermark", opMay.AddDate(0, 0, 25), "m", nil, []OpenPeriod{watermark}, sum, InOpen},
-		// Review finding 1 on #1350: an unpaid threshold invoice (open or
-		// written off) can still be voided, and then the close bills from
-		// the start.
-		{"before an unpaid watermark, sum", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{unpaid}, sum, Unsettled},
-		{"before an unpaid watermark, max", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{unpaid}, max, InOpen},
-		{"before the paid fire of two", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{partPaid}, sum, AfterClose},
-		{"after the paid fire, before the unpaid one", opMay.AddDate(0, 0, 12), "m", nil, []OpenPeriod{partPaid}, sum, Unsettled},
-		{"after both fires", opMay.AddDate(0, 0, 22), "m", nil, []OpenPeriod{partPaid}, sum, InOpen},
-		{"before the watermark, meter not priced", opMay.AddDate(0, 0, 5), "x", nil, []OpenPeriod{watermark}, sum, NotOnPlan},
-		{"unsettled here, open in another subscription", opMay.AddDate(0, 0, 5), "m", nil, []OpenPeriod{unpaid, whole(opMay, opJun, opAt(opApr), "m")}, sum, InOpen},
-		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may}, sum, Later},
-		{"grace: not checked, open in another subscription", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may, whole(opJun, opJun.AddDate(0, 1, 0), opAt(opApr), "m")}, sum, InOpen},
+		{"invoiced period, meter not priced now", opApr.AddDate(0, 0, 20), "x", nil, []OpenPeriod{may}, AfterClose},
+		{"before the subscription started", opApr.AddDate(0, -2, 0), "m", nil, []OpenPeriod{may}, Outside},
+		{"before a mid-month start", opApr.AddDate(0, 0, 3), "m", nil, []OpenPeriod{midApril}, Outside},
+		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{midApril}, AfterClose},
+		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{noFloor}, Outside},
+		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may}, Later},
+		{"grace: not checked, open in another subscription", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may, whole(opJun, opJun.AddDate(0, 1, 0), opAt(opApr), "m")}, InOpen},
 		// Review round 4 on #1390: an event one subscription does not check
 		// carries no status, even when another subscription would flag it
 		// (yearly does not price x). This is the stated rule, not a gap.
-		{"grace: not checked, not priced by another subscription", opJun.Add(10 * time.Minute), "x", nil, []OpenPeriod{may, yearly}, sum, Later},
-		{"grace: ends at the period end", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{ending}, sum, Outside},
+		{"grace: not checked, not priced by another subscription", opJun.Add(10 * time.Minute), "x", nil, []OpenPeriod{may, yearly}, Later},
+		{"grace: ends at the period end", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{ending}, Outside},
 		// Review round 3 on #1390: the first period starts at midnight of
-		// the first day, before the start instant, and the close's
-		// threshold watermark holds from there.
-		{"first day, before the start instant, before a paid watermark", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{firstDay}, sum, AfterClose},
-		{"first day, before the start instant, before an unpaid watermark", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{firstDayUnpaid}, sum, Unsettled},
+		// the first day, before the start instant, and the close bills from
+		// there.
+		{"first day, before the start instant", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{firstDay}, InOpen},
 		// The subscription that prices the meter invoiced April; another one
 		// holds April but does not price it.
-		{"invoiced here, another subscription holds it unpriced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may, yearly}, sum, AfterClose},
-		{"no price here, unpriced in another subscription", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled, yearly}, sum, NoPrice},
-		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, sum, Outside},
+		{"invoiced here, another subscription holds it unpriced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may, yearly}, AfterClose},
+		{"no price here, unpriced in another subscription", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled, yearly}, NoPrice},
+		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := classify(c.at, c.meter, c.labels, c.periods, func() (MeterBuckets, error) { return c.mb, nil })
-			if err != nil || got != c.want {
-				t.Errorf("classify = %v, %v; want %v", got, err, c.want)
+			if got := classify(c.at, c.meter, c.labels, c.periods); got != c.want {
+				t.Errorf("classify = %v; want %v", got, c.want)
 			}
 		})
 	}
@@ -210,33 +176,19 @@ func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 		{"a later period, a price of the period takes the labels", opJun.AddDate(0, 1, 9), "m", map[string]any{"model": "a"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := classify(c.at, c.meter, c.labels, []OpenPeriod{labelled}, func() (MeterBuckets, error) { return MeterBuckets{Additive: true}, nil })
-			if err != nil || got.BillingStatus() != "" || got != Later {
-				t.Errorf("classify = %v (%q), %v; want Later, no status", got, got.BillingStatus(), err)
+			if got := classify(c.at, c.meter, c.labels, []OpenPeriod{labelled}); got.BillingStatus() != "" || got != Later {
+				t.Errorf("classify = %v (%q); want Later, no status", got, got.BillingStatus())
 			}
 		})
 	}
 }
 
-// TestClassify_ReadsTheMeterOnlyWhenNeeded: an event in an open period
-// never costs the meter read.
-func TestClassify_ReadsTheMeterOnlyWhenNeeded(t *testing.T) {
-	may := whole(opMay, opJun, opAt(opApr), "m")
-	read := 0
-	if _, err := classify(opMay.AddDate(0, 0, 2), "m", nil, []OpenPeriod{may}, func() (MeterBuckets, error) {
-		read++
-		return MeterBuckets{}, nil
-	}); err != nil || read != 0 {
-		t.Errorf("open-period event: meter read %d times, err %v; want 0", read, err)
-	}
-}
-
-// TestClass_BillingStatus: each class answers with its status, and InOpen,
-// Unsettled and Later (Hardcount found no reason) carry none.
+// TestClass_BillingStatus: each class answers with its status, and InOpen
+// and Later (Hardcount found no reason) carry none.
 func TestClass_BillingStatus(t *testing.T) {
 	for c, want := range map[Class]string{
 		Outside: "outside_subscription", NotOnPlan: "not_on_plan", AfterClose: "after_close",
-		NoPrice: "no_price", Unsettled: "", Later: "", InOpen: "",
+		NoPrice: "no_price", Later: "", InOpen: "",
 	} {
 		if got := c.BillingStatus(); got != want {
 			t.Errorf("class %d: %q, want %q", c, got, want)
@@ -281,7 +233,7 @@ func TestOpenPeriodOf(t *testing.T) {
 	}
 	stretches := []Stretch{{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}, {PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}
 	windows := map[string][]Window{"o": {{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}}, "m": {{PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}}
-	p, ok := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr), ThresholdWatermark{})
+	p, ok := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr))
 	if !ok || p.Floor == nil || !p.Floor.Equal(opApr) || p.Ends != nil {
 		t.Fatalf("plain: %+v %v", p, ok)
 	}
@@ -294,41 +246,23 @@ func TestOpenPeriodOf(t *testing.T) {
 	// the start instant.
 	midDay := base
 	midDay.StartedAt = opAt(opApr.Add(11 * time.Hour))
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opAt(opApr), ThresholdWatermark{}); p.Floor == nil || !p.Floor.Equal(opApr) {
+	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opAt(opApr)); p.Floor == nil || !p.Floor.Equal(opApr) {
 		t.Errorf("started mid-day: floor %v, want the first billed instant %v", p.Floor, opApr)
 	}
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, nil, ThresholdWatermark{}); p.Floor != nil {
+	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, nil); p.Floor != nil {
 		t.Errorf("no billing interval: floor %v, want nil", p.Floor)
 	}
 
 	atEnd := base
 	atEnd.CancelAtPeriodEnd = true
-	if p, _ := OpenPeriodOf(atEnd, stretches, windows, plans, opAt(opApr), ThresholdWatermark{}); p.Ends == nil || !p.Ends.Equal(opJun) {
+	if p, _ := OpenPeriodOf(atEnd, stretches, windows, plans, opAt(opApr)); p.Ends == nil || !p.Ends.Equal(opJun) {
 		t.Errorf("cancel at period end: ends %v, want the period end", p.Ends)
-	}
-
-	wm := ThresholdWatermark{BilledThrough: opAt(opMay.AddDate(0, 0, 19)), PaidThrough: opAt(opMay.AddDate(0, 0, 9))}
-	if p, _ := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr), wm); p.BilledThrough != wm.BilledThrough || p.PaidThrough != wm.PaidThrough {
-		t.Errorf("watermarks: %+v, want %+v", p.ThresholdWatermark, wm)
 	}
 
 	canceled := base
 	canceled.Status = domain.SubscriptionCanceled
-	if _, ok := OpenPeriodOf(canceled, stretches, windows, plans, opAt(opApr), ThresholdWatermark{}); ok {
+	if _, ok := OpenPeriodOf(canceled, stretches, windows, plans, opAt(opApr)); ok {
 		t.Errorf("a canceled subscription has no open period")
-	}
-}
-
-// TestBucketsOf: a meter's buckets are additive when its one aggregation is
-// sum or count (ADR-130 §2); an empty aggregation reads as sum.
-func TestBucketsOf(t *testing.T) {
-	for agg, want := range map[string]MeterBuckets{
-		"sum": {Additive: true}, "count": {Additive: true}, "": {Additive: true},
-		"max": {}, "last": {},
-	} {
-		if got := BucketsOf(domain.Meter{Aggregation: agg}); got != want {
-			t.Errorf("%q meter: %+v, want %+v", agg, got, want)
-		}
 	}
 }
 
@@ -349,10 +283,6 @@ func (r *orderReader) OpenPeriods(context.Context, string, string) ([]OpenPeriod
 	return []OpenPeriod{whole(opMay, opJun, opAt(opApr), "mtr_1")}, nil
 }
 
-func (r *orderReader) MeterBucketsTx(context.Context, *sql.Tx, string) (MeterBuckets, error) {
-	return MeterBuckets{Additive: true}, nil
-}
-
 // orderStore logs its writes.
 type orderStore struct {
 	*memStore
@@ -364,17 +294,17 @@ func (s orderStore) IngestAudited(ctx context.Context, tenantID string, e domain
 	return s.memStore.IngestAudited(ctx, tenantID, e, emit)
 }
 
-func (s orderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent, after func(*sql.Tx, []int) error) ([]int, int, error) {
+func (s orderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error) {
 	s.log.steps = append(s.log.steps, "write")
-	return s.memStore.IngestBatch(ctx, tenantID, events, after)
+	return s.memStore.IngestBatch(ctx, tenantID, events)
 }
 
 // TestIngest_ReadsOpenPeriodsBeforeTheWrite: the order is what keeps the
 // flag true (open_period.go). Read after the write, a close that billed the
 // row and committed between them would make the row look unbilled.
 //
-// Mutation check: move the classify call after the store write → the order
-// is [write read].
+// Mutation check: move the open-period read after the store write → the
+// order is [write read].
 func TestIngest_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	log := &stepLog{}
 	svc := NewService(orderStore{newMemStore(), log})
@@ -508,8 +438,8 @@ func TestIngestCall_AfterCloseCountsWrittenRowsOnly(t *testing.T) {
 // TestIngestCall_ReadsOpenPeriodsBeforeTheWrite: as for the other doors, the
 // read comes first, and a failed read writes nothing.
 //
-// Mutation checks: classify after IngestCallResolvingHeld → the order test
-// fails; ignore the read error → the call is written.
+// Mutation checks: read the periods after IngestCallResolvingHeld → the
+// order test fails; ignore the read error → the call is written.
 func TestIngestCall_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	ts := opApr.AddDate(0, 0, 20)
 	in := CallInput{CustomerID: "cus_1", MeterID: "mtr_1", Events: []CallEvent{{Quantity: dec(1), IdempotencyKey: "o:input", Timestamp: &ts}}}
@@ -541,9 +471,9 @@ type callOrderStore struct {
 	log *stepLog
 }
 
-func (s *callOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall, after func(*sql.Tx, CallResult) error) (CallResult, error) {
+func (s *callOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
 	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call, after)
+	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
 }
 
 // heldOrderStore logs every write of the held store's ingest doors and of
@@ -558,44 +488,24 @@ func (s *heldOrderStore) IngestAudited(ctx context.Context, tenantID string, e d
 	return s.heldMemStore.IngestAudited(ctx, tenantID, e, emit)
 }
 
-func (s *heldOrderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent, after func(*sql.Tx, []int) error) ([]int, int, error) {
+func (s *heldOrderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error) {
 	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestBatch(ctx, tenantID, events, after)
+	return s.heldMemStore.IngestBatch(ctx, tenantID, events)
 }
 
-func (s *heldOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall, after func(*sql.Tx, CallResult) error) (CallResult, error) {
+func (s *heldOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
 	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call, after)
+	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
 }
 
-// aggOrderReader answers a period whose paid threshold invoice billed
-// through after the event, so the class depends on the meter's aggregation,
-// and logs its reads.
-type aggOrderReader struct{ log *stepLog }
-
-func (r *aggOrderReader) OpenPeriods(context.Context, string, string) ([]OpenPeriod, error) {
-	r.log.steps = append(r.log.steps, "periods")
-	wm := opAt(opMay.AddDate(0, 0, 19))
-	p := whole(opMay, opJun, opAt(opApr), "mtr_1")
-	p.ThresholdWatermark = ThresholdWatermark{BilledThrough: wm, PaidThrough: wm}
-	return []OpenPeriod{p}, nil
-}
-
-func (r *aggOrderReader) MeterBucketsTx(context.Context, *sql.Tx, string) (MeterBuckets, error) {
-	r.log.steps = append(r.log.steps, "meter")
-	return MeterBuckets{Additive: true}, nil
-}
-
-// TestIngest_ReadsTheAggregationAfterTheWrite: at every door the open
-// periods are read before the write and the meter's aggregation after it,
-// on the write's transaction (open_period.go). Read before the write, an
-// aggregation PATCH that commits in between makes the flag follow the old
-// aggregation. The flag still follows what was read.
+// TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite: at every door the
+// open periods are read before the write, and the flag follows what was
+// read.
 //
-// Mutation check: read the meter before the write again → the order is
-// [periods meter write].
-func TestIngest_ReadsTheAggregationAfterTheWrite(t *testing.T) {
-	ts := opMay.AddDate(0, 0, 5)
+// Mutation check: read the periods after the write at one door → the order
+// is [write read].
+func TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
+	ts := opApr.AddDate(0, 0, 20)
 	in := func(key string) IngestInput {
 		return IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1), IdempotencyKey: key, Timestamp: &ts}
 	}
@@ -627,13 +537,13 @@ func TestIngest_ReadsTheAggregationAfterTheWrite(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			log := &stepLog{}
 			svc := NewService(&heldOrderStore{heldMemStore: &heldMemStore{memStore: newMemStore()}, log: log})
-			svc.SetOpenPeriodReader(&aggOrderReader{log: log})
+			svc.SetOpenPeriodReader(&orderReader{log: log})
 			flagged, err := run(svc)
 			if err != nil {
 				t.Fatalf("ingest: %v", err)
 			}
-			if got := strings.Join(log.steps, " "); got != "periods write meter" {
-				t.Errorf("order = [%s], want [periods write meter]", got)
+			if got := strings.Join(log.steps, " "); got != "read write" {
+				t.Errorf("order = [%s], want [read write]", got)
 			}
 			if flagged != want[name] {
 				t.Errorf("after_close = %d, want %d", flagged, want[name])

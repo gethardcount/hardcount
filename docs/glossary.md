@@ -174,15 +174,6 @@ follows.
   middle is still billed part by part when it closes.
   [More](concepts/subscriptions.md#cancel), and
   [the decision](adr/012-day-grade-calendar-billing.md)
-- **spend threshold**: A limit on one subscription that issues an invoice
-  early. It is either a money amount (`amount_gte`) checked against the
-  period's usage so far, or a usage count on one item (`usage_gte`). "So
-  far" ends one `INVOICE_GRACE_PERIOD` before the check.
-  Crossing it issues an invoice with `billing_reason` "threshold" for that
-  usage, and no base fee. The period keeps its dates, and the base fee is
-  billed as it would be with no threshold.
-  Usage is never blocked.
-  [More](concepts/invoices.md#spend-thresholds-an-invoice-made-early)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where
   an invoice is in its life. Draft: not issued yet. You can add lines to
   a one-off draft that is not a top-up; a subscription's draft keeps the lines billing gave it.

@@ -312,8 +312,8 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 // sweep collects a queued period invoice three hours after it was issued
 // (its inline collection never ran: a crash or deploy after the close
 // commit, or a finalize with no nudge). The customer's grant expired an hour
-// ago and was not yet retired. A subscription_cycle and a threshold invoice
-// test that expiry at their issued_at, so they draw it; the usage entry is
+// ago and was not yet retired. A subscription_cycle invoice tests that expiry
+// at its issued_at, so it draws it; the usage entry is
 // still stamped at the collection instant (#1281). A manual invoice issued
 // at the same instant tests expiry when it is collected, and so does nothing
 // differently; nor does a cycle invoice issued after the grant expired.
@@ -333,7 +333,6 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, now.Add(-3 * time.Hour), 2000},
-		{"threshold", domain.BillingReasonThreshold, now.Add(-3 * time.Hour), 2000},
 		{"manual", domain.BillingReasonManual, now.Add(-3 * time.Hour), 0},
 		{"cycle issued after the expiry", domain.BillingReasonSubscriptionCycle, now.Add(-30 * time.Minute), 0},
 	}

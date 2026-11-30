@@ -46,8 +46,7 @@ const EMITTED_ACTIONS = [
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
   // subscription lifecycle
   'subscription.item_updated', 'subscription.pending_change_applied',
-  'subscription.proration_failed', 'subscription.threshold_crossed',
-  'subscription.threshold_deferred', 'subscription.net_negative_usage',
+  'subscription.proration_failed', 'subscription.net_negative_usage',
   // team membership (ADR-081)
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
   // dashboard auth (ADR-011)
@@ -56,7 +55,7 @@ const EMITTED_ACTIONS = [
 ]
 
 // Actions no writer emits now. Rows written before still carry them.
-const RETIRED_ACTIONS = ['activate']
+const RETIRED_ACTIONS = ['activate', 'subscription.threshold_crossed', 'subscription.threshold_deferred']
 
 test('describeAction has a real case for every action the backend emits', () => {
   for (const action of [...EMITTED_ACTIONS, ...RETIRED_ACTIONS]) {

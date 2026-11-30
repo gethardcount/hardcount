@@ -14,22 +14,20 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // ADR-130 §3 (PR-3) gives the price shapes their names and changes how a
 // package bills a part package. The tests here run each price through every
 // rating path, against real Postgres: the preview (close mirror and flat
-// window), the live balance, the spend-threshold invoice, the preview and
-// live balance after it, and the period close or an immediate cancel. Each
-// records the money of those paths as text.
+// window) and the live balance, with part of the period's usage and with all
+// of it, and the period close or an immediate cancel. Each records the money
+// of those paths as text.
 //
 //   - TestPriceShapes_ExpressibleBeforeBillUnchanged: every price that could
 //     be written before and can still be written bills exactly what it
 //     billed before. Its expected text was recorded on main (7b110a6c), when
-//     prices were rating rules on the meter, and is unchanged since: the same
-//     test passing before and after ADR-130 PR-4 moved prices to the plan is
-//     the proof. A line names its price by the name the case gave it, as it
+//     prices were rating rules on the meter: the same test passing before and
+//     after ADR-130 PR-4 moved prices to the plan is the proof. A line names its price by the name the case gave it, as it
 //     named its rating rule's key before. Its prices are written by the
 //     helpers at the bottom, the only part of this file that changes with
 //     the build.
@@ -47,9 +45,9 @@ type shapeEvent struct {
 	model string
 }
 
-// runPriceStory sends the events, reads every rating path, fires a spend
-// threshold, sends the events again, reads every path again and ends the
-// period (or cancels), then returns what each read and invoice billed. keys
+// runPriceStory sends the events, reads every rating path, sends the events
+// again, reads every path again and ends the period (or cancels), then
+// returns what each read and invoice billed. keys
 // names each price in the text. withMode adds each line's
 // pricing_mode.
 func runPriceStory(t *testing.T, lf *liveFixture, keys map[string]string, events []shapeEvent, cancel, withMode bool) string {
@@ -88,7 +86,7 @@ func runPriceStory(t *testing.T, lf *liveFixture, keys map[string]string, events
 			fmt.Fprintf(&out, "  total %+v\n", tot)
 		}
 		for _, w := range p.Warnings {
-			fmt.Fprintf(&out, "  warning %s\n", firedThrough.ReplaceAllString(w, "through <the threshold invoice's end>"))
+			fmt.Fprintf(&out, "  warning %s\n", w)
 		}
 	}
 	readAll := func(stage string) {
@@ -110,27 +108,12 @@ func runPriceStory(t *testing.T, lf *liveFixture, keys map[string]string, events
 	}
 	readAll("open")
 
-	if _, err := lf.subSvc.SetBillingThresholds(ctx, lf.tenantID, lf.subID, subscription.BillingThresholdsInput{AmountGTE: 1}); err != nil {
-		t.Fatalf("set thresholds: %v", err)
-	}
-	fired, errs := lf.engine.ScanThresholds(ctx, 50)
-	if len(errs) > 0 {
-		t.Fatalf("threshold scan: %v", errs)
-	}
-	fmt.Fprintf(&out, "threshold invoices: %d\n", fired)
-	fireEnd := time.Now().UTC()
-	if invs := lf.listInvoices(t, ctx); len(invs) == 1 {
-		fireEnd = invs[0].BillingPeriodEnd.UTC()
-	}
 	for i, ev := range events {
-		insertUsageAt(t, lf, fireEnd.Add(time.Duration(i+1)*100*time.Millisecond), ev.qty, dims(ev.model))
+		insertUsageAt(t, lf, lf.cycleStart.Add(time.Duration(len(events)+i+1)*time.Minute), ev.qty, dims(ev.model))
 	}
-	if wait := time.Until(fireEnd.Add(time.Duration(len(events)+1) * 100 * time.Millisecond)); wait > 0 {
-		time.Sleep(wait)
-	}
-	readAll("after fire")
+	readAll("later")
 
-	periodEnd := fireEnd.Add(2 * time.Second).Truncate(time.Microsecond)
+	periodEnd := time.Now().UTC().Add(2 * time.Second).Truncate(time.Microsecond)
 	if wait := time.Until(periodEnd.Add(500 * time.Millisecond)); wait > 0 {
 		time.Sleep(wait)
 	}
@@ -184,7 +167,7 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 			events: []shapeEvent{{"1234.5", "a"}, {"0.25", "a"}, {"999999.125", "a"}, {"33", "c"}},
 		},
 		{
-			name: "graduated, open last tier, tiers continue across the threshold invoice",
+			name: "graduated, open last tier",
 			price: func(t *testing.T, lf *liveFixture) map[string]string {
 				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{100}, "5", "1.25"))
 				return map[string]string{v.ID: "calls_flat"}
@@ -247,10 +230,10 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 
 // TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the API's
 // words (the JSON a POST /v1/plans/{plan_id}/prices or /v1/price-overrides
-// body carries), on every rating path. The story sends the events, fires a spend
-// threshold, sends them again and ends the period, so the second half shows
-// how a ladder continues past the threshold invoice. Each expected amount is
-// worked out by hand below; a line rounds once, half to even.
+// body carries), on every rating path. The story sends the events, sends
+// them again and ends the period, so the second half shows how a price bills
+// the whole period's quantity in one line. Each expected amount is worked out
+// by hand below; a line rounds once, half to even.
 //
 // What changes on purpose, against what the same price billed before:
 //
@@ -271,8 +254,8 @@ func TestPriceShapes_EachShapeBillsItsGolden(t *testing.T) {
 		want     string
 	}{
 		{
-			// 1000.5 units × 0.0035 = 3.50175 → 4 cents on each half; the
-			// flat window holds 2001 units: 7.0035 → 7.
+			// 1000.5 units × 0.0035 = 3.50175 → 4 cents; the whole period
+			// holds 2001 units: 7.0035 → 7.
 			name:   "per_unit at a decimal rate",
 			rule:   `{"mode":"per_unit","unit_amount_cents":"0.0035"}`,
 			events: []shapeEvent{{"1000", ""}, {"0.5", ""}},
@@ -283,27 +266,22 @@ open window preview:
   line usage "Calls (calls)" qty=1000.5 unit=0 amount=4 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:4}
 open live: unbilled=4
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=1000.5 unit=0 amount=4 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:4}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=2001 unit=0 amount=7 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:7}
-after fire live: unbilled=4
-invoice threshold: subtotal=4 tax=0 total=4
-  line usage "Calls (calls)" qty=1000.5 unit=0 amount=4 mode=per_unit rule=calls_flat
-invoice subscription_cycle: subtotal=4 tax=0 total=4
-  line usage "Calls (calls)" qty=1000.5 unit=0 amount=4 mode=per_unit rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=2001 unit=0 amount=7 mode=per_unit rule=calls_flat match=
+  total {Currency:USD AmountCents:7}
+later live: unbilled=7
+invoice subscription_cycle: subtotal=7 tax=0 total=7
+  line usage "Calls (calls)" qty=2001 unit=0 amount=7 mode=per_unit rule=calls_flat
 `,
 		},
 		{
 			// Tiers: 100 at 5, up to 1000 at 2.5, the rest at 1.25.
 			// 1030 units: 500 + 2250 + 30 × 1.25 = 2787.5 → 2788.
-			// 2060 units: 2750 + 1060 × 1.25 = 4075; the close bills
-			// 4075 − 2788 = 1287, so the period bills F(2060) in all.
-			name: "graduated, the last tier open, across the threshold invoice",
+			// 2060 units: 2750 + 1060 × 1.25 = 4075, which the close bills.
+			name: "graduated, the last tier open",
 			rule: `{"mode":"graduated","tiers":[
 				{"up_to":100,"unit_amount_cents":"5"},{"up_to":1000,"unit_amount_cents":"2.5"},{"up_to":null,"unit_amount_cents":"1.25"}]}`,
 			events: []shapeEvent{{"60", ""}, {"70", ""}, {"900", ""}},
@@ -314,25 +292,20 @@ open window preview:
   line usage "Calls (calls)" qty=1030 unit=3 amount=2788 mode=graduated rule=calls_flat match=
   total {Currency:USD AmountCents:2788}
 open live: unbilled=2788
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=1030 unit=1 amount=1287 mode=graduated rule=calls_flat match=
-  total {Currency:USD AmountCents:1287}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat match=
   total {Currency:USD AmountCents:4075}
-after fire live: unbilled=1287
-invoice threshold: subtotal=2788 tax=0 total=2788
-  line usage "Calls (calls)" qty=1030 unit=3 amount=2788 mode=graduated rule=calls_flat
-invoice subscription_cycle: subtotal=1287 tax=0 total=1287
-  line usage "Calls (calls)" qty=1030 unit=1 amount=1287 mode=graduated rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat match=
+  total {Currency:USD AmountCents:4075}
+later live: unbilled=4075
+invoice subscription_cycle: subtotal=4075 tax=0 total=4075
+  line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat
 `,
 		},
 		{
 			// Packages of 100 at 120.5 cents. 130 units: 2 packages = 241.
-			// 260 units: 3 packages = 361.5 → 362; the close bills
-			// 362 − 241 = 121.
+			// 260 units: 3 packages = 361.5 → 362, which the close bills.
 			name:   "package, a part package bills as a whole one",
 			rule:   `{"mode":"package","package_size":100,"package_amount_cents":"120.5"}`,
 			events: []shapeEvent{{"60", ""}, {"70", ""}},
@@ -343,26 +316,22 @@ open window preview:
   line usage "Calls (calls)" qty=130 unit=2 amount=241 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:241}
 open live: unbilled=241
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=130 unit=1 amount=121 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:121}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:362}
-after fire live: unbilled=121
-invoice threshold: subtotal=241 tax=0 total=241
-  line usage "Calls (calls)" qty=130 unit=2 amount=241 mode=package rule=calls_flat
-invoice subscription_cycle: subtotal=121 tax=0 total=121
-  line usage "Calls (calls)" qty=130 unit=1 amount=121 mode=package rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat match=
+  total {Currency:USD AmountCents:362}
+later live: unbilled=362
+invoice subscription_cycle: subtotal=362 tax=0 total=362
+  line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat
 `,
 		},
 		{
 			// Packages of 100,000 at 100 cents, and a part package of
 			// 10^-12 units (the finest a quantity holds). 100000.000000000001
 			// units: 2 packages = 200. 200000.000000000002 units: 3
-			// packages = 300; the close bills 300 − 200 = 100.
+			// packages = 300, which the close bills.
 			name:   "package, a part package of 10^-12 at a large size",
 			rule:   `{"mode":"package","package_size":100000,"package_amount_cents":"100"}`,
 			events: []shapeEvent{{"100000.000000000001", ""}},
@@ -373,26 +342,22 @@ open window preview:
   line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=200 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:200}
 open live: unbilled=200
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=100 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:100}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:300}
-after fire live: unbilled=100
-invoice threshold: subtotal=200 tax=0 total=200
-  line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=200 mode=package rule=calls_flat
-invoice subscription_cycle: subtotal=100 tax=0 total=100
-  line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=100 mode=package rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat match=
+  total {Currency:USD AmountCents:300}
+later live: unbilled=300
+invoice subscription_cycle: subtotal=300 tax=0 total=300
+  line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat
 `,
 		},
 		{
 			// The list price is 1 cent a unit; the customer's override is
 			// packages of 50 at 33.3 cents. 60 units: 2 packages = 66.6 →
-			// 67. 120 units: 3 packages = 99.9 → 100; the cancel bills
-			// 100 − 67 = 33.
+			// 67. 120 units: 3 packages = 99.9 → 100, which the cancel
+			// bills.
 			name:     "package override at a decimal amount, immediate cancel",
 			rule:     `{"mode":"per_unit","unit_amount_cents":"1"}`,
 			override: `"mode":"package","package_size":50,"package_amount_cents":"33.3","reason":"negotiated"`,
@@ -405,19 +370,15 @@ open window preview:
   line usage "Calls (calls)" qty=60 unit=1 amount=67 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:67}
 open live: unbilled=67
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=60 unit=1 amount=33 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:33}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=120 unit=1 amount=100 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:100}
-after fire live: unbilled=33
-invoice threshold: subtotal=67 tax=0 total=67
-  line usage "Calls (calls)" qty=60 unit=1 amount=67 mode=package rule=calls_flat
-invoice subscription_cancel: subtotal=33 tax=0 total=33
-  line usage "Calls (calls) - canceled mid-period" qty=60 unit=1 amount=33 mode=package rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=120 unit=1 amount=100 mode=package rule=calls_flat match=
+  total {Currency:USD AmountCents:100}
+later live: unbilled=100
+invoice subscription_cancel: subtotal=100 tax=0 total=100
+  line usage "Calls (calls) - canceled mid-period" qty=120 unit=1 amount=100 mode=package rule=calls_flat
 `,
 		},
 	}
@@ -462,6 +423,10 @@ func setTaxInclusive(t *testing.T, lf *liveFixture, rate float64) {
 }
 
 // shapesUnchangedGolden is each case's output, recorded on main at 7b110a6c.
+// The "later" stage and the invoice are that recording's preview over the
+// whole period so far: with one plan and no usage floor, the close bills the
+// period over that same window. The tax-inclusive invoice splits its gross
+// 3450 at 18%: a net of 3450 / 1.18 = 2923.73 → 2924, and 526 of tax.
 var shapesUnchangedGolden = map[string]string{
 	"per-unit decimal rate beside the meter's own rate": `open preview:
   line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a match=model=a
@@ -472,44 +437,35 @@ open window preview:
   line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat match=
   total {Currency:USD AmountCents:3537}
 open live: unbilled=3537
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a match=model=a
-  line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat match=
-  total {Currency:USD AmountCents:3537}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a match=model=a
   line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat match=
   total {Currency:USD AmountCents:7075}
-after fire live: unbilled=3537
-invoice threshold: subtotal=3537 tax=0 total=3537
-  line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a
-  line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat
-invoice subscription_cycle: subtotal=3537 tax=0 total=3537
-  line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a
-  line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat
+later window preview:
+  line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a match=model=a
+  line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat match=
+  total {Currency:USD AmountCents:7075}
+later live: unbilled=7075
+invoice subscription_cycle: subtotal=7075 tax=0 total=7075
+  line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a
+  line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat
 `,
-	"graduated, open last tier, tiers continue across the threshold invoice": `open preview:
+	"graduated, open last tier": `open preview:
   line usage "Calls (calls)" qty=130 unit=4 amount=538 rule=calls_flat match=
   total {Currency:USD AmountCents:538}
 open window preview:
   line usage "Calls (calls)" qty=130 unit=4 amount=538 rule=calls_flat match=
   total {Currency:USD AmountCents:538}
 open live: unbilled=538
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=130 unit=1 amount=162 rule=calls_flat match=
-  total {Currency:USD AmountCents:162}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat match=
   total {Currency:USD AmountCents:700}
-after fire live: unbilled=162
-invoice threshold: subtotal=538 tax=0 total=538
-  line usage "Calls (calls)" qty=130 unit=4 amount=538 rule=calls_flat
-invoice subscription_cycle: subtotal=162 tax=0 total=162
-  line usage "Calls (calls)" qty=130 unit=1 amount=162 rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat match=
+  total {Currency:USD AmountCents:700}
+later live: unbilled=700
+invoice subscription_cycle: subtotal=700 tax=0 total=700
+  line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat
 `,
 	"package, whole packages": `open preview:
   line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat match=
@@ -518,19 +474,15 @@ open window preview:
   line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat match=
   total {Currency:USD AmountCents:360}
 open live: unbilled=360
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat match=
-  total {Currency:USD AmountCents:360}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat match=
   total {Currency:USD AmountCents:720}
-after fire live: unbilled=360
-invoice threshold: subtotal=360 tax=0 total=360
-  line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat
-invoice subscription_cycle: subtotal=360 tax=0 total=360
-  line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat match=
+  total {Currency:USD AmountCents:720}
+later live: unbilled=720
+invoice subscription_cycle: subtotal=720 tax=0 total=720
+  line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat
 `,
 	"graduated customer override, immediate cancel": `open preview:
   line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat match=
@@ -539,19 +491,15 @@ open window preview:
   line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat match=
   total {Currency:USD AmountCents:1035}
 open live: unbilled=1035
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=380 unit=1 amount=285 rule=calls_flat match=
-  total {Currency:USD AmountCents:285}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=760 unit=2 amount=1320 rule=calls_flat match=
   total {Currency:USD AmountCents:1320}
-after fire live: unbilled=285
-invoice threshold: subtotal=1035 tax=0 total=1035
-  line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat
-invoice subscription_cancel: subtotal=285 tax=0 total=285
-  line usage "Calls (calls) - canceled mid-period" qty=380 unit=1 amount=285 rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=760 unit=2 amount=1320 rule=calls_flat match=
+  total {Currency:USD AmountCents:1320}
+later live: unbilled=1320
+invoice subscription_cancel: subtotal=1320 tax=0 total=1320
+  line usage "Calls (calls) - canceled mid-period" qty=760 unit=2 amount=1320 rule=calls_flat
 `,
 	"tax-inclusive tenant, graduated": `open preview:
   line usage "Calls (calls)" qty=330 unit=7 amount=2310 rule=calls_flat match=
@@ -560,19 +508,15 @@ open window preview:
   line usage "Calls (calls)" qty=330 unit=7 amount=2310 rule=calls_flat match=
   total {Currency:USD AmountCents:2310}
 open live: unbilled=2310
-threshold invoices: 1
-after fire preview:
-  line usage "Calls (calls)" qty=330 unit=3 amount=1140 rule=calls_flat match=
-  total {Currency:USD AmountCents:1140}
-  warning A spend-threshold invoice already billed this period through <the threshold invoice's end>; this estimate shows only what is left. Tiered prices and max or last-value meters may differ on the actual invoice.
-after fire window preview:
+later preview:
   line usage "Calls (calls)" qty=660 unit=5 amount=3450 rule=calls_flat match=
   total {Currency:USD AmountCents:3450}
-after fire live: unbilled=1140
-invoice threshold: subtotal=1958 tax=352 total=2310
-  line usage "Calls (calls)" qty=330 unit=7 amount=1958 rule=calls_flat
-invoice subscription_cycle: subtotal=966 tax=174 total=1140
-  line usage "Calls (calls)" qty=330 unit=3 amount=966 rule=calls_flat
+later window preview:
+  line usage "Calls (calls)" qty=660 unit=5 amount=3450 rule=calls_flat match=
+  total {Currency:USD AmountCents:3450}
+later live: unbilled=3450
+invoice subscription_cycle: subtotal=2924 tax=526 total=3450
+  line usage "Calls (calls)" qty=660 unit=5 amount=2924 rule=calls_flat
 `,
 }
 

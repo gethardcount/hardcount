@@ -517,9 +517,7 @@ subscription should do:
    **Immediately**, on the subscription's page, or
    `POST /v1/subscriptions/{id}/cancel` with an API key of its account and
    mode. From its next period, a subscription that was paused is invoiced
-   and charged like any other. One whose spend is already over its
-   threshold, or crosses it before then, is invoiced and charged at the
-   first billing run after the upgrade.
+   and charged like any other.
 
    **You see:** the subscription's status is `canceled`.
 3. Run step 1's query again: a cancel writes a final invoice, and under a
@@ -679,6 +677,153 @@ Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every subscription it reads: the migration drops
 `subscription_items.quantity` and `billing_intervals.quantity`, which it
 reads.
+
+### Migration 00259: billing thresholds are removed
+
+The release with migration `00259_remove_billing_thresholds` removes spend
+thresholds: the amount, or an item's usage, at which Hardcount invoiced a
+period's usage before the period ended. A period's usage is billed once, at
+its close or at an immediate cancel. The migration does three things:
+
+- It drops every subscription's spend thresholds, the amount and the item
+  thresholds. No webhook is sent and no audit log entry is written.
+- It deletes a webhook endpoint that listened only to
+  `subscription.threshold_crossed`, and removes that event from every other
+  endpoint's event list.
+- It drops the index that allowed one spend-threshold invoice per
+  subscription and period. It changes no invoice: an invoice with
+  `billing_reason` `threshold` keeps its lines, its amounts and its status.
+
+**A period open at the upgrade that holds a spend-threshold invoice is
+billed in whole at its close, or at an immediate cancel.** The release you
+run now bills such a period's sum and count meters only from the end of
+that invoice (`billing_period_end`). The new release reads no
+spend-threshold invoice: its close, or the final invoice of an immediate
+cancel, bills the whole period so far. So the usage that invoice billed is
+billed again, and so is a base fee if that invoice carries one (only one
+made before v0.9.0 does). After the close, `hardcount-doctor` reports each
+such period as `usage_billed_once_per_customer_meter_window`.
+
+Before you upgrade, on the release you run now:
+
+1. List the subscriptions with a spend threshold, in the database shell
+   (`docker compose exec postgres psql -U hardcount -d hardcount` on one
+   VM). `amount_gte_cents` is the amount threshold, in the currency's minor
+   unit; `item_thresholds` counts the item thresholds.
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.code,
+          s.billing_threshold_amount_gte AS amount_gte_cents,
+          (SELECT count(*) FROM subscription_item_thresholds t
+           JOIN subscription_items si ON si.id = t.subscription_item_id
+           WHERE t.subscription_id = s.id AND si.deleted_at IS NULL) AS item_thresholds
+   FROM subscriptions s
+   WHERE s.status <> 'canceled'
+     AND (s.billing_threshold_amount_gte IS NOT NULL
+          OR EXISTS (SELECT 1 FROM subscription_item_thresholds t
+                     JOIN subscription_items si ON si.id = t.subscription_item_id
+                     WHERE t.subscription_id = s.id AND si.deleted_at IS NULL))
+   ORDER BY s.tenant_id, s.id;
+   ```
+
+   **You see:** one row for each such subscription, or `(0 rows)`.
+2. List the open periods that hold a spend-threshold invoice that is not
+   voided:
+
+   ```sql
+   SET app.bypass_rls = 'on';
+   SELECT s.id AS subscription_id, s.tenant_id, s.livemode, s.code,
+          s.current_billing_period_start, s.current_billing_period_end,
+          i.id AS invoice_id, i.invoice_number, i.status,
+          i.billing_period_end, i.subtotal_cents, i.currency
+   FROM subscriptions s
+   JOIN invoices i ON i.subscription_id = s.id
+   WHERE s.status = 'active'
+     AND i.billing_reason = 'threshold'
+     AND i.status <> 'voided'
+     AND i.billing_period_start >= s.current_billing_period_start
+     AND i.billing_period_start < s.current_billing_period_end
+   ORDER BY s.tenant_id, s.id, i.billing_period_end;
+   ```
+
+   **You see:** one row for each such invoice, or `(0 rows)`. With
+   `(0 rows)`, nothing is billed twice: go to step 4.
+3. For each row of step 2, do one of:
+   - **Remove the thresholds and upgrade after those periods close.**
+     Remove each subscription's thresholds: **Edit**, then **Clear
+     thresholds**, on the **Spend thresholds** card of its page, or
+     `DELETE /v1/subscriptions/{id}/billing-thresholds`. No new
+     spend-threshold invoice is then made. Run step 2 again after each
+     billing run, and upgrade once it shows `(0 rows)`.
+   - **Upgrade, and give the double charge back.** After the period
+     closes, issue a credit note on the period's own invoice for what the
+     spend-threshold invoice billed (`POST /v1/credit-notes`). If the
+     spend-threshold invoice is not paid, you can void it instead, before
+     or after the upgrade: the period's own invoice then bills its usage
+     once. With this choice the thresholds stay set until the upgrade, so
+     one can still be crossed: run step 2 again right after the upgrade
+     (the query works on the new release too) and treat each new row the
+     same way.
+   - A subscription of a customer on a test clock needs neither: the
+     upgrade from v0.10.0 deletes every test clock and every customer on
+     one (migration 00241).
+4. Just before you upgrade, run step 2 again: a threshold crossed in the
+   meantime adds a row. Then take the backup (step 2 of
+   [Before you upgrade](#before-you-upgrade)) and upgrade as the rest of
+   this page says.
+
+A subscription in step 1 that has no spend-threshold invoice in its open
+period is billed as before: the period's usage on the period's own invoice.
+When its spend reaches the amount, no early invoice is made and no
+`subscription.threshold_crossed` is sent.
+
+Three more things to check for the periods of step 2, and for
+spend-threshold invoices of periods already closed:
+
+- **One-off invoices you made for usage flagged `after_close`.** Before the
+  upgrade, usage stamped before the end of a paid spend-threshold invoice
+  was flagged `after_close` (a held-usage release counted it
+  `outside_open_period`), and the docs said to bill it with a one-off
+  invoice. After the upgrade the close of such a period bills that usage
+  itself. If you made a one-off invoice for it, void it or issue a credit
+  note, or the usage is billed twice.
+- **Do not void a spend-threshold invoice of a period that closed before
+  the upgrade** unless you mean to give that usage away. That period's own
+  invoice billed only from the spend-threshold invoice's end, so voiding it
+  leaves its usage on no invoice. To bill that usage again, make a one-off
+  invoice
+  ([late usage](ops/runbook/invoice-timing-late-usage.md#a-period-with-a-threshold-invoice)).
+- **A spend-threshold invoice still unpaid at the upgrade** uses credit as
+  any one-off invoice does: a credit grant must be valid on the day the
+  invoice is collected, not the day it was issued. A grant that expires in
+  between no longer waits for that invoice, and a refund of unused credit
+  no longer waits for it either.
+
+What an API client loses:
+
+- `PUT` and `DELETE /v1/subscriptions/{id}/billing-thresholds` (now `404`).
+- `billing_thresholds` on a subscription, in every answer that carries one
+  and in every `subscription.*` webhook payload.
+- The `subscription.threshold_crossed` event.
+- `pending_threshold_invoice` in the held-usage release answer
+  (`POST /v1/usage-events/held/release`).
+- The error code `invoice_threshold_cycle_taken`, which no longer occurs.
+
+What else changes:
+
+- Usage stamped before the end of a paid spend-threshold invoice of the
+  open period is no longer flagged `after_close`, and a held-usage release
+  counts it `in_open_period`: the period's close bills it.
+- In the dashboard, the **Spend thresholds** card is gone from a
+  subscription's page.
+- In a subscription's activity, a threshold set, removed, crossed or
+  deferred by an earlier release keeps its line. "Spend threshold crossed"
+  names the invoice by the number its row recorded, without a link.
+
+Run one version at a time for this upgrade. A copy of the previous version
+that keeps running fails on every subscription it reads: the migration drops
+`subscriptions.billing_threshold_amount_gte`, which it reads.
 
 ### Payment methods saved with no card details
 

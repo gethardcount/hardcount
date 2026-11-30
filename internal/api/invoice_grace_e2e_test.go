@@ -187,8 +187,8 @@ func TestInvoiceGrace_CatchUpOverHTTP(t *testing.T) {
 // ended period's grace, waits for the grace like the billing run, so usage
 // that arrives inside the grace is on the period's invoice. The run is due
 // again when the grace ends, and only then cancels and escalates. The unpaid
-// invoice is a manual one on the subscription (a threshold or one-off invoice
-// can exhaust its dunning at any time of day).
+// invoice is a manual one on the subscription (a one-off invoice can exhaust
+// its dunning at any time of day).
 
 // graceDunning is a dunning policy on the lag rig and the run under it.
 type graceDunning struct {

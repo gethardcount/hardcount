@@ -37,7 +37,7 @@ import (
 //   - the refusal: the cancel's final-invoice step answers unbilled_period
 //     and rolls the cancel back when a period is still ended and unbilled.
 //
-// Fixture (newThresholdFixture + a base fee + a true one-month period):
+// Fixture (newMeteredFixture + a base fee + a true one-month period):
 // monthly plan, 5000c in_arrears base, 1c/call usage; period [P0, P0+1 month);
 // 100 usage events at P0+i minutes × qty 10 = 1000c. Time is bound per call with clock.WithEffectiveNow, as in
 // period_closer_integration_test.go. The cancel goes through the real
@@ -47,14 +47,14 @@ import (
 const cancelFixtureBaseCents = 5000
 
 type cancelRig struct {
-	f      *thresholdFixture
+	f      *meteredFixture
 	base   context.Context
 	credit *credit.Service
 }
 
 func newCancelRig(t *testing.T, name string) *cancelRig {
 	t.Helper()
-	f := newThresholdFixture(t, name)
+	f := newMeteredFixture(t, name)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
 	t.Cleanup(cancel)
 	r := &cancelRig{f: f, base: ctx, credit: credit.NewService(credit.NewPostgresStore(f.db))}

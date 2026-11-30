@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // Usage that arrives after its period was invoiced (ADR-120 amendment
@@ -24,8 +26,8 @@ import (
 //
 // The flag must never be false: a flagged event must really be billed on no
 // invoice. Each test that flags an event checks the invoices too, and each
-// case Hardcount does still bill (the grace, a max meter a threshold fire
-// deferred) checks the event is not flagged.
+// case Hardcount does still bill (the grace) checks the event is not
+// flagged.
 //
 // The rig is the close-lag rig: the real server over HTTP. April is
 // P0 = [Apr 1, May 1) and B = May 1.
@@ -331,136 +333,6 @@ func TestUsageAfterClose_LastMeterIsFlagged(t *testing.T) {
 	}
 }
 
-// thresholdFired is April on one subscription pricing a sum meter (calls)
-// and a max meter (peak): 100 calls and a peak of 5 on April 10, and a spend
-// threshold of 100c with no reset that fires on April 20 and bills April 1
-// to 20. It returns the fire instant and the threshold invoice, which is not
-// paid yet.
-func thresholdFired(t *testing.T) (*lagRig, time.Time, string) {
-	t.Helper()
-	return thresholdFiredWithCredit(t, 0)
-}
-
-// thresholdFiredWithCredit is thresholdFired for a customer granted
-// grantCents of credit on April 1, which the fire's collection applies to the
-// threshold invoice.
-func thresholdFiredWithCredit(t *testing.T, grantCents int64) (*lagRig, time.Time, string) {
-	t.Helper()
-	r := newLagRigBare(t, "in_arrears", grantCents, WithInvoiceGrace(e2eGrace))
-	peak := r.newMeter("peak", "max")
-	r.newSub("thr", r.planWith("plan_p", 3000, r.meterID, peak), lagP0)
-	r.postEvent("/v1/usage-events", "calls", "calls-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 100, http.StatusCreated)
-	r.postEvent("/v1/usage-events", "peak", "peak-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 5, http.StatusCreated)
-	fireAt := lagP0.AddDate(0, 0, 19)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(-time.Hour),
-		map[string]any{"amount_gte": 100}, http.StatusOK)
-	if n := r.scanThresholds(fireAt); n != 1 {
-		t.Fatalf("threshold scan fired %d invoices, want 1", n)
-	}
-	for _, inv := range r.invoices() {
-		if inv.reason == string(domain.BillingReasonThreshold) {
-			if inv.status == string(domain.InvoicePaid) {
-				t.Fatalf("threshold invoice is already paid; the tests need it unpaid")
-			}
-			return r, fireAt, inv.id
-		}
-	}
-	t.Fatal("no threshold invoice")
-	return nil, time.Time{}, ""
-}
-
-// TestUsageAfterClose_ThresholdWatermark: the April 20 fire's invoice is
-// paid. A sum-meter event stamped April 15 that arrives after that is
-// billed nowhere: the fire billed through April 20, the close bills sum
-// buckets from there, and a paid invoice can be neither voided nor written
-// off. It is flagged. A max-meter reading stamped April 15 is not: the fire
-// deferred the max bucket, and April's close bills it over the whole month.
-//
-// Mutation check: drop the sum/count-only condition → the max reading is
-// flagged.
-func TestUsageAfterClose_ThresholdWatermark(t *testing.T) {
-	r, fireAt, thr := thresholdFired(t)
-	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", fireAt.Add(30*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
-
-	out := r.postEvent("/v1/usage-events", "calls", "calls-apr15", lagP0.AddDate(0, 0, 14), fireAt.Add(time.Hour), 30, http.StatusCreated)
-	wantStatus(t, "sum event before a paid threshold invoice's watermark", out, "after_close")
-	out = r.postEvent("/v1/usage-events", "peak", "peak-apr15", lagP0.AddDate(0, 0, 14), fireAt.Add(time.Hour), 9, http.StatusCreated)
-	wantStatus(t, "max reading before the threshold watermark", out, "")
-	out = r.postEvent("/v1/usage-events", "calls", "calls-apr25", lagP0.AddDate(0, 0, 24), lagP0.AddDate(0, 0, 24), 3, http.StatusCreated)
-	wantStatus(t, "sum event after the threshold watermark", out, "")
-
-	r.run(lagB.Add(2 * time.Hour))
-	invs := r.invoices()
-	if got := usageBilled(invs); got != 100+9+3 {
-		r.logInvoices(invs)
-		t.Errorf("usage on all invoices = %dc, want 112c: 100 on the fire, the 9 peak and 3 calls at the close; the flagged 30 nowhere", got)
-	}
-}
-
-// TestUsageAfterClose_ThresholdWatermark_Unpaid: review finding 1 on #1350.
-// While the threshold invoice is unpaid it can still be voided, and then
-// April's close bills usage from April 1 (#243). So a sum event stamped
-// before the watermark that arrives while the invoice is unpaid is not
-// flagged: after a void April's invoice bills it, and a flag would have told
-// the operator to bill it a second time. If the invoice is paid or written
-// off instead, its window stays billed (ADR-066 amendment 2026-10-23), so
-// the event is billed nowhere and was not flagged: a missed flag, never a
-// wrong one.
-//
-// Mutation check: flag before the watermark of any threshold invoice, paid
-// or not → the event is flagged in all three cases.
-func TestUsageAfterClose_ThresholdWatermark_Unpaid(t *testing.T) {
-	for _, tc := range []struct {
-		action    string
-		wantUsage int64 // on April's cycle invoice; the 5 peak is billed there either way
-	}{
-		{"void", 100 + 30 + 5},
-		{"mark-uncollectible", 5},
-		{"record-payment", 5},
-	} {
-		t.Run(tc.action, func(t *testing.T) {
-			r, fireAt, thr := thresholdFired(t)
-			out := r.postEvent("/v1/usage-events", "calls", "calls-apr15", lagP0.AddDate(0, 0, 14), fireAt.Add(time.Hour), 30, http.StatusCreated)
-			wantStatus(t, "sum event before an unpaid threshold invoice's watermark", out, "")
-
-			r.invoiceAction(thr, tc.action, fireAt.Add(2*time.Hour))
-			r.run(lagB.Add(2 * time.Hour))
-			invs := r.invoices()
-			if got := r.cycleInvoice(invs, lagP0).sum("usage"); got != tc.wantUsage {
-				r.logInvoices(invs)
-				t.Errorf("April cycle usage after %s = %dc, want %dc", tc.action, got, tc.wantUsage)
-			}
-		})
-	}
-}
-
-// TestUsageAfterClose_ThresholdWatermark_ThresholdsCleared: review finding 2
-// on #1350. The close keys the watermark on the fire's invoice, not on the
-// subscription's threshold setting. So after the thresholds are removed, a
-// sum event stamped before the (paid) fire's watermark is still billed
-// nowhere, and it is flagged.
-//
-// Mutation check: read the watermark only for a subscription that still has
-// thresholds → the event is not flagged.
-func TestUsageAfterClose_ThresholdWatermark_ThresholdsCleared(t *testing.T) {
-	r, fireAt, thr := thresholdFired(t)
-	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", fireAt.Add(10*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
-	r.must(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(30*time.Minute), nil, http.StatusOK)
-	if r.sub().BillingThresholds != nil {
-		t.Fatal("thresholds still set after DELETE")
-	}
-
-	out := r.postEvent("/v1/usage-events", "calls", "calls-apr15", lagP0.AddDate(0, 0, 14), fireAt.Add(time.Hour), 30, http.StatusCreated)
-	wantStatus(t, "sum event before the watermark, thresholds removed", out, "after_close")
-
-	r.run(lagB.Add(2 * time.Hour))
-	invs := r.invoices()
-	if got := usageBilled(invs); got != 100+5 {
-		r.logInvoices(invs)
-		t.Errorf("usage on all invoices = %dc, want 105c: 100 calls on the fire, the 5 peak at the close; the flagged 30 nowhere", got)
-	}
-}
-
 // heldRelease holds one LiteLLM call for the unknown user lag_typo, ended at
 // end, then releases it into the rig's customer at at and returns the answer.
 func (r *lagRig) heldRelease(end, at time.Time) map[string]any {
@@ -530,88 +402,59 @@ func TestUsageAfterClose_HeldReleaseInTheGrace_PendingPlan(t *testing.T) {
 	}
 }
 
-// TestUsageAfterClose_HeldReleaseAroundThresholdWatermark: review finding 3
-// on #1350. The release classifies with the same rule as ingest, threshold
-// watermark included. A threshold (no reset) fires on April 20 and bills
-// April 1 to 20. Rows stamped April 15 released while that invoice is
-// unpaid count as pending_threshold_invoice: April's invoice bills them only
-// if the threshold invoice is voided before April closes. Once it is paid,
-// rows stamped April 16 count as outside_open_period: no invoice bills them.
-// Rows stamped April 25 are in_open_period.
-//
-// Mutation checks: classify the release with no watermark → the April 15
-// and 16 rows count in_open_period; flag before an unpaid watermark → the
-// April 15 rows count outside_open_period.
-func TestUsageAfterClose_HeldReleaseAroundThresholdWatermark(t *testing.T) {
-	r, planT := newTokensRig(t)
-	r.newSub("held", planT, lagP0)
-	r.postEvent("/v1/usage-events", "tokens", "tokens-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 100, http.StatusCreated)
-	fireAt := lagP0.AddDate(0, 0, 19)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(-time.Hour),
-		map[string]any{"amount_gte": 100}, http.StatusOK)
-	if n := r.scanThresholds(fireAt); n != 1 {
-		t.Fatalf("threshold scan fired %d invoices, want 1", n)
+// storedThresholdInvoice writes the finalized spend-threshold invoice an
+// earlier release would have issued on the rig's subscription for
+// [from, to), billing usageCents, and returns its id. Nothing writes one
+// now; migration 00259 leaves the stored ones in place.
+func (r *lagRig) storedThresholdInvoice(from, to time.Time, usageCents int64) string {
+	r.t.Helper()
+	issued := to
+	inv, err := invoice.NewPostgresStore(r.db).CreateWithLineItems(postgres.WithLivemode(context.Background(), true), r.tenantID, domain.Invoice{
+		CustomerID: r.custID, SubscriptionID: r.subID, InvoiceNumber: "THR-EARLIER-1",
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
+		SubtotalCents: usageCents, TotalAmountCents: usageCents, AmountDueCents: usageCents,
+		BillingPeriodStart: from, BillingPeriodEnd: to, IssuedAt: &issued, NetPaymentTermDays: 30,
+		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
+		BillingReason: domain.BillingReasonThreshold,
+	}, nil)
+	if err != nil {
+		r.t.Fatalf("store the earlier release's threshold invoice: %v", err)
 	}
-	var thr string
-	for _, inv := range r.invoices() {
-		if inv.reason == string(domain.BillingReasonThreshold) {
-			thr = inv.id
-		}
-	}
-
-	out := r.heldReleaseVia(lagP0.AddDate(0, 0, 14), fireAt.Add(10*time.Minute), fireAt.Add(time.Hour))
-	if count(out, "released") != 2 || count(out, "pending_threshold_invoice") != 2 || count(out, "in_open_period") != 0 {
-		t.Errorf("release before an unpaid watermark = %v, want released 2, pending_threshold_invoice 2", out)
-	}
-
-	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", fireAt.Add(90*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
-	out = r.heldReleaseVia(lagP0.AddDate(0, 0, 15), fireAt.Add(100*time.Minute), fireAt.Add(2*time.Hour))
-	if count(out, "released") != 2 || count(out, "outside_open_period") != 2 || count(out, "in_open_period") != 0 {
-		t.Errorf("release before a paid watermark = %v, want released 2, outside_open_period 2", out)
-	}
-
-	out = r.heldRelease(lagP0.AddDate(0, 0, 24), lagP0.AddDate(0, 0, 24).Add(time.Hour))
-	if count(out, "released") != 2 || count(out, "in_open_period") != 2 {
-		t.Errorf("release after the watermark = %v, want released 2, in_open_period 2", out)
-	}
+	return inv.ID
 }
 
-// TestUsageAfterClose_HeldReleaseUnderWrittenOffThresholdInvoice: a
-// written-off threshold invoice keeps its window billed (ADR-066 amendment
-// 2026-10-23), so April's invoice does not bill rows stamped inside it. It
-// can still be voided, so rows released into it count as
-// pending_threshold_invoice, not in_open_period. Once it is voided, April's
-// invoice bills the window again: rows released into it are in_open_period.
+// TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen: a paid
+// spend-threshold invoice an earlier release issued for April 1 to 20 is
+// still stored after the upgrade (migration 00259). Usage stamped before its
+// end and sent after it is classified like any usage in April's open
+// period: the single ingest answers no billing_status, and a held release
+// counts its rows in_open_period. April's close bills the whole month,
+// including the usage the threshold invoice billed (the upgrade note in
+// docs/upgrades.md).
 //
-// Mutation check: put 'uncollectible' back in the watermark predicate → the
-// rows released after the write-off count in_open_period.
-func TestUsageAfterClose_HeldReleaseUnderWrittenOffThresholdInvoice(t *testing.T) {
+// Mutation check: classify an event before a stored paid threshold
+// invoice's end as after_close → the ingest answer carries it and the
+// release counts outside_open_period.
+func TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen(t *testing.T) {
 	r, planT := newTokensRig(t)
 	r.newSub("held", planT, lagP0)
 	r.postEvent("/v1/usage-events", "tokens", "tokens-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 100, http.StatusCreated)
-	fireAt := lagP0.AddDate(0, 0, 19)
-	r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(-time.Hour),
-		map[string]any{"amount_gte": 100}, http.StatusOK)
-	if n := r.scanThresholds(fireAt); n != 1 {
-		t.Fatalf("threshold scan fired %d invoices, want 1", n)
-	}
-	var thr string
-	for _, inv := range r.invoices() {
-		if inv.reason == string(domain.BillingReasonThreshold) {
-			thr = inv.id
-		}
+	thrEnd := lagP0.AddDate(0, 0, 19)
+	thr := r.storedThresholdInvoice(lagP0, thrEnd, 100)
+	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", thrEnd.Add(30*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
+
+	out := r.postEvent("/v1/usage-events", "tokens", "tokens-apr15", lagP0.AddDate(0, 0, 14), thrEnd.Add(time.Hour), 30, http.StatusCreated)
+	wantStatus(t, "event before the paid threshold invoice's end", out, "")
+	out = r.heldReleaseVia(lagP0.AddDate(0, 0, 15), thrEnd.Add(2*time.Hour), thrEnd.Add(3*time.Hour))
+	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "outside_open_period") != 0 {
+		t.Errorf("release before the paid threshold invoice's end = %v, want released 2, in_open_period 2", out)
 	}
 
-	r.invoiceAction(thr, "mark-uncollectible", fireAt.Add(10*time.Minute))
-	out := r.heldReleaseVia(lagP0.AddDate(0, 0, 14), fireAt.Add(20*time.Minute), fireAt.Add(time.Hour))
-	if count(out, "released") != 2 || count(out, "pending_threshold_invoice") != 2 || count(out, "in_open_period") != 0 {
-		t.Errorf("release before a written-off watermark = %v, want released 2, pending_threshold_invoice 2", out)
-	}
-
-	r.invoiceAction(thr, "void", fireAt.Add(90*time.Minute))
-	out = r.heldReleaseVia(lagP0.AddDate(0, 0, 15), fireAt.Add(100*time.Minute), fireAt.Add(2*time.Hour))
-	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "pending_threshold_invoice") != 0 {
-		t.Errorf("release after the void = %v, want released 2, in_open_period 2", out)
+	r.run(lagB.Add(2 * time.Hour))
+	invs := r.invoices()
+	if got := r.cycleInvoice(invs, lagP0).sum("usage"); got != 100+30+15 {
+		r.logInvoices(invs)
+		t.Errorf("April cycle usage = %dc, want 145c: the whole month, the 100 the threshold invoice billed included", got)
 	}
 }
 

@@ -54,6 +54,7 @@ func whyInvoiceExists(inv domain.Invoice) activity.Segment {
 		// Only earlier releases made these invoices.
 		return activity.Text("Subscription change")
 	case domain.BillingReasonThreshold:
+		// Only earlier releases made these invoices.
 		return activity.Text("Spend threshold crossed")
 	case domain.BillingReasonSubscriptionCancel:
 		return activity.Text("Final invoice after cancellation")

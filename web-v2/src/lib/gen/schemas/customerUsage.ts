@@ -31,7 +31,7 @@ export interface CustomerUsage {
      * own current billing period, and the period runs from the
      * earliest start to the latest end of those periods. A meter's
      * totals and daily `buckets` cover its own subscription's whole
-     * period, including usage a threshold invoice already billed.
+     * period.
      */
   period: CustomerUsagePeriod;
   /**

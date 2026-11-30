@@ -18,9 +18,9 @@ import (
 // lines (ADR-128, PR 4): the standard's words, in the order they happened,
 // with no Recorded time.
 //
-// The story: a plan change is scheduled for renewal and then canceled; a
-// cancellation is scheduled and undone; spend thresholds are set and
-// removed. The plans bill in arrears, so the story needs no payment method.
+// The story: a plan change is scheduled for renewal and then canceled, and a
+// cancellation is scheduled and undone. The plans bill in arrears, so the
+// story needs no payment method.
 //
 // Each date inside a line is checked against the instant it names: the
 // current period's end.
@@ -65,8 +65,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	call("DELETE", base+"/items/"+itemID+"/pending-change", flowReq{}).want(t, 200, "cancel scheduled plan change")
 	call("POST", base+"/schedule-cancel", flowReq{}).want(t, 200, "schedule cancel")
 	call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "undo scheduled cancel")
-	call("PUT", base+"/billing-thresholds", flowReq{body: map[string]any{"amount_gte": 50000}}).want(t, 200, "set spend thresholds")
-	call("DELETE", base+"/billing-thresholds", flowReq{}).want(t, 200, "remove spend thresholds")
 
 	after := call("GET", base, flowReq{}).want(t, 200, "read subscription").body
 	periodEnd, err := time.Parse(time.RFC3339, flowStr(after, "current_billing_period_end"))
@@ -76,7 +74,7 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	lines := linesOf(t, flowList(call("GET", base+"/timeline", flowReq{}).want(t, 200, "timeline").body, "events"))
 	names := map[string]time.Time{"<period end>": periodEnd}
 
-	if len(lines) < 7 {
+	if len(lines) < 5 {
 		t.Fatalf("%d rows, want the whole story", len(lines))
 	}
 	want := []string{
@@ -85,8 +83,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 		"Scheduled plan change canceled | by API key",
 		"Cancellation scheduled | At the end of the current period (<period end>) · by API key",
 		"Scheduled cancellation cleared | by API key",
-		"Spend thresholds set | $500.00 usage total · by API key",
-		"Spend thresholds removed | by API key",
 	}
 	if got := subscriptionSummaries(lines, names); !reflect.DeepEqual(got, want) {
 		t.Errorf("subscription lines\n got: %q\nwant: %q", got, want)

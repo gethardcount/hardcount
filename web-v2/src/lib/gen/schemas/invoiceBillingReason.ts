@@ -26,8 +26,9 @@
  *   subscription's items changed in the middle of a period. No new
  *   invoice has it.
  * - `manual`: an invoice you created with `POST /v1/invoices`.
- * - `threshold`: an early invoice because a spend threshold was
- *   crossed.
+ * - `threshold`: an invoice an earlier release made when a spend
+ *   threshold was crossed in the middle of a period. No new invoice
+ *   has it.
  * - `topup`: a top-up, which sells prepaid credit: an invoice you
  *   created with `POST /v1/invoices` and one `commit_granted_cents`
  *   line, alone. It stays a draft with no `invoice_number` until it is

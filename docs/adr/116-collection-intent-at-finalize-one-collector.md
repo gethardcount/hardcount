@@ -1,6 +1,6 @@
 # ADR-116: Finalize records the collection intent; one collector does the work
 
-**Status:** Accepted (2026-10-08; amended 2026-10-08, 2026-10-10)
+**Status:** Accepted (2026-10-08; amended 2026-10-08, 2026-10-10; amended 2026-11-30: no threshold fire finalizes an invoice, see the [amendment](#amendment-2026-11-30-no-threshold-fire))
 **Supersedes:** [ADR-087](087-collect-after-finalize-pipeline.md)'s per-site collection (the shared pipeline, the per-site gates, and §3's flag-on-decline analysis).
 **Closes:** [ADR-115](115-one-closer-for-the-billing-period.md)'s "named crash-point loss" (the born-$0 / fully-credited `MarkPaid` window).
 
@@ -77,3 +77,10 @@ It was reproduced against real Postgres (`TestRetryPendingCharges_CardlessHeadDo
 **Not changed: the dunning backfill** (`ListFailedWithoutDunningRun`, `ORDER BY updated_at LIMIT 50`). It has the same shape: a no-policy skip writes nothing, so those rows stay at the head. Paging it every tick would scan every such invoice forever, and a starved row needs a lost dunning start on both the inline and the webhook path. Trigger to revisit: a failed invoice with no dunning run older than a day in a tenant that has a policy. The fix then is to make the skip durable, not to page.
 
 **First deploy.** Rows that sat past position 50 are visited for the first time. Those with a card on file are charged then, which can be well after the invoice was issued. Card-less ones get their setup email and no-payment dunning start, anchored on the issue date, so an old invoice's grace period may already have passed.
+
+## Amendment 2026-11-30: no threshold fire
+
+Billing thresholds are removed (migration 00259), so the threshold fire is
+no longer a finalize site, and no nudge follows it. In decision 3, the cycle
+close is the closer that passes its period instant to the collector. A
+`threshold` invoice still in your records is collected like any other.

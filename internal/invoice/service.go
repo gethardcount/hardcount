@@ -1028,8 +1028,8 @@ func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (
 // SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
 // the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
 // invoices auto-mark paid with no payment attempt). Called by the manual
-// finalize's collect step; the engine's cycle/threshold/tax-retry writers
-// carry their own equivalent arms. Defensive re-read: only a FINALIZED,
+// finalize's collect step; the engine's cycle and tax-retry writers carry
+// their own equivalent arms. Defensive re-read: only a FINALIZED,
 // still-pending, zero-due invoice settles — the store's MarkPaid guard
 // additionally rejects drafts and non-ok tax (the DEMO-000906 class), so a
 // racing tax-pending draft can never jump to paid through here. paid_at is
@@ -2544,9 +2544,8 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 //   - Invoice came from the engine, not a manual draft. Manual
 //     drafts can still be works-in-progress (operator may add line
 //     items, edit memo, etc.); auto-finalize would surprise them.
-//     billing_reason='manual' marks operator-created drafts;
-//     subscription_cycle / threshold / proration / etc. all qualify
-//     for auto-finalize.
+//     billing_reason='manual' marks operator-created drafts; every other
+//     reason qualifies for auto-finalize.
 //
 // Subscription PaymentMethod readiness is intentionally not gated
 // here — Finalize doesn't require a PM (PM matters for collection,

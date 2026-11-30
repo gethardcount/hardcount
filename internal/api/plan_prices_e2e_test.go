@@ -806,13 +806,11 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 }
 
 // TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan: after a mid-period swap
-// between two plans that price one meter, each window is priced by its own
-// plan, as two lines (ADR-130 §9), on the spend-threshold invoice and on the
-// close. The swap is the rows a release before migration 00254 left when it
-// changed the item's plan at once.
+// between two plans that price one meter, the close prices each window by
+// its own plan, as two lines (ADR-130 §9). The swap is the rows a release
+// before migration 00254 left when it changed the item's plan at once.
 //
-// Mutation: merge the windows per meter, or price the threshold invoice's
-// one flat window with the current plan, and the pre-swap usage bills at the
+// Mutation: merge the windows per meter, and the pre-swap usage bills at the
 // new plan's rate.
 func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	r := newPPRig(t, "swap")
@@ -831,23 +829,7 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 		flowStr(items[0], "id"), swapAt.Add(time.Second), planB)
 	after := swapAt.Add(time.Minute)
 	r.ingest(after.Add(time.Second), "pp-swap", "calls", 10, after, nil)
-
-	// A spend threshold fires on the windows: 10c + 30c = 40c crosses 35c.
-	r.must(after.Add(time.Minute), http.MethodPut, "/v1/subscriptions/"+sub+"/billing-thresholds", map[string]any{"amount_gte": 35}, http.StatusOK)
-	fireAt := after.Add(2 * time.Minute)
-	r.clk.Set(fireAt)
-	if n, errs := r.srv.BillingEngine.ScanThresholds(postgres.WithLivemode(clock.WithEffectiveNow(context.Background(), fireAt), false), 50); n != 1 || len(errs) != 0 {
-		t.Fatalf("threshold scan: fired %d, errors %v; want 1", n, errs)
-	}
-	var fire ppInvoice
-	for _, i := range r.invoices(sub) {
-		if i.reason == "threshold" {
-			fire = i
-		}
-	}
-	wantUsage(t, "threshold invoice", fire, map[string]int64{aIDs[0]: 10, bIDs[0]: 30})
-
-	r.ingest(fireAt.Add(time.Minute), "pp-swap", "calls", 5, fireAt.Add(30*time.Second), nil)
+	r.ingest(after.Add(time.Minute), "pp-swap", "calls", 5, after.Add(30*time.Second), nil)
 	r.run(p1.Add(time.Hour))
-	wantUsage(t, "close: the rest, on plan B", r.cycle(sub, p0), map[string]int64{bIDs[0]: 15})
+	wantUsage(t, "close", r.cycle(sub, p0), map[string]int64{aIDs[0]: 10, bIDs[0]: 45})
 }

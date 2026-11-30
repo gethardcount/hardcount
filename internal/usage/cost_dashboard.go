@@ -123,11 +123,10 @@ type CostDashboardProjection struct {
 // is the figure a "live balance" widget wants: the balance minus
 // UnbilledUsageCents, never below zero.
 //
-// UnbilledUsageCents is NOT projected_total_cents. The projection is the
-// current period's whole usage; unbilled usage leaves out what a threshold
-// invoice already billed. So the three live fields come from
-// CostDashboardLiveBalance (issue #1019) and the block adds up on its own:
-// estimated = max(balance - unbilled, 0).
+// UnbilledUsageCents is NOT projected_total_cents: the projection sums
+// every currency, and unbilled usage is one currency's. The three live
+// fields come from CostDashboardLiveBalance (issue #1019), so the block adds
+// up on its own: estimated = max(balance - unbilled, 0).
 type CostDashboardCredits struct {
 	Currency                  string `json:"currency"`
 	BalanceCents              int64  `json:"balance_cents"`

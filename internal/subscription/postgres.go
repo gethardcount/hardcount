@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/listorder"
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/gethardcount/hardcount/internal/platform/leader"
+	"github.com/gethardcount/hardcount/internal/platform/listorder"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -64,7 +63,7 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 // EnqueueEventTx queues eventType for subscription subID on the caller's
 // tx, carrying the subscription with its items as tx reads it now, and extra
 // beside it. A caller that writes a subscription's change on its own tx (a
-// plan change, the threshold fire) calls it after the change's last write
+// plan change) calls it after the change's last write
 // to the subscription and its items, so the event shows what GET returns
 // after the commit. An error fails the change. tenantID is accepted for
 // symmetry with the store's other *Tx methods; RLS scoping rides the tx.
@@ -117,7 +116,6 @@ func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id strin
 const subCols = `id, tenant_id, code, display_name, customer_id, status, billing_time,
 	started_at, canceled_at,
 	COALESCE(cancel_at_period_end, false),
-	billing_threshold_amount_gte,
 	current_billing_period_start, current_billing_period_end, next_billing_at,
 	COALESCE(billing_anchor_day, 0),
 	billing_failed_for, billing_failure_count, billing_failed_at,
@@ -359,7 +357,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 }
 
 // ListLiveByCustomer returns every active subscription of the customer,
-// items and thresholds hydrated, in one transaction. It backs usage ingest's
+// items hydrated, in one transaction. It backs usage ingest's
 // open-period read (usage.OpenPeriodReader), which runs before every event
 // write, so it is one narrow read: no count, no page.
 // Capped at 1000 subscriptions, far above the live ones one customer holds.
@@ -414,7 +412,7 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 // status, period start and next_billing_at the caller priced the bill from.
 // Zero rows resolve to ErrNotFound (row gone), InvalidState "already
 // terminated" (canceled, today's answer to a second cancel), or
-// ErrWatermarkMoved (anything else moved; nothing was written, and the
+// ErrPeriodMoved (anything else moved; nothing was written, and the
 // caller plans again from the new row).
 func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -447,7 +445,7 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 		if current == string(domain.SubscriptionCanceled) {
 			return domain.Subscription{}, errAlreadyTerminated(domain.SubscriptionStatus(current))
 		}
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 	if err != nil {
 		return domain.Subscription{}, err
@@ -633,11 +631,11 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 // subsequent cycle tick is a no-op rather than a confusing re-fire attempt,
 // and (c) it runs on the caller's transaction.
 //
-// The CAS proves `expected` (period start + watermark) as well as
+// The CAS proves `expected` (period start + next_billing_at) as well as
 // status='active': a closer that planned this terminal close from a period
 // another writer has since moved (a sibling close, a cancel) writes
 // nothing. Zero rows disambiguate to ErrNotFound (row gone) or
-// ErrWatermarkMoved — ONE sentinel for "already canceled" and "period
+// ErrPeriodMoved — ONE sentinel for "already canceled" and "period
 // moved", because in both cases the closer's snapshot is stale and it must
 // roll back and re-read; the engine's bounded retry then finds the sub
 // terminated (or re-plans against the new period).
@@ -663,7 +661,7 @@ func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql
 		if !exists {
 			return domain.Subscription{}, errs.ErrNotFound
 		}
-		return domain.Subscription{}, ErrWatermarkMoved
+		return domain.Subscription{}, ErrPeriodMoved
 	}
 	if err != nil {
 		return domain.Subscription{}, err
@@ -852,11 +850,7 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // against the row that other closer committed, so the loser sees 0 rows and
 // writes nothing; the engine rolls its tx back before any invoice exists.
 //
-// The billing anchor day is left as it is. A verify-only caller (the
-// threshold fire) passes the row's CURRENT values: it
-// must be an UPDATE, not SELECT … FOR UPDATE, so every closer shares one
-// statement, one lock mode and one test — FOR UPDATE would also take the
-// stronger lock that blocks the FK FOR KEY SHARE of unrelated invoice inserts.
+// The billing anchor day is left as it is.
 // tenantID is accepted for symmetry with the store's other *Tx methods; RLS
 // scoping rides the tx's tenant binding.
 func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
@@ -883,7 +877,7 @@ func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID,
 		if !exists {
 			return errs.ErrNotFound
 		}
-		return ErrWatermarkMoved
+		return ErrPeriodMoved
 	}
 	return nil
 }
@@ -1500,235 +1494,18 @@ func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, custom
 }
 
 // ---------------------------------------------------------------------------
-// Billing thresholds
-// ---------------------------------------------------------------------------
-
-// SetBillingThresholds writes the (amount_gte, item_thresholds) pair onto
-// the row in one transaction. Replaces the per-item threshold
-// set: any item_thresholds row not in the new slice is deleted, present
-// rows are upserted by primary key (subscription_item_id).
-//
-// Rejects a canceled row since a threshold on a terminal
-// subscription has no meaning — the engine wouldn't observe it anyway,
-// but the API surface should be consistent. Service layer is responsible
-// for validating that every t.ItemThresholds[i].SubscriptionItemID
-// belongs to this subscription.
-func (s *PostgresStore) SetBillingThresholds(ctx context.Context, tenantID, id string, t domain.BillingThresholds) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	now := clock.Now(ctx)
-
-	// Update the parent subscription columns in the same tx as the per-item
-	// upserts so a partial commit can't leave amount_gte set without the
-	// item rows the caller intended.
-	var amountArg sql.NullInt64
-	if t.AmountGTE > 0 {
-		amountArg = sql.NullInt64{Int64: t.AmountGTE, Valid: true}
-	}
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET billing_threshold_amount_gte = $1,
-		    updated_at = $2
-		WHERE id = $3 AND status <> 'canceled'
-		RETURNING `+subCols,
-		amountArg, now, id,
-	), &sub)
-	if err == sql.ErrNoRows {
-		var currentStatus string
-		err2 := tx.QueryRowContext(ctx, `SELECT status FROM subscriptions WHERE id = $1`, id).Scan(&currentStatus)
-		if err2 == sql.ErrNoRows {
-			return domain.Subscription{}, errs.ErrNotFound
-		}
-		if err2 != nil {
-			return domain.Subscription{}, err2
-		}
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf("Spend thresholds can't be set on a %s subscription.", currentStatus))
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	// Replace the per-item set in one statement: DELETE everything not in the
-	// new slice, then UPSERT each new row. This pattern preserves the
-	// (subscription_item_id) PK across calls and lets idempotent re-set
-	// converge to the same state without churn.
-	keepIDs := make([]string, 0, len(t.ItemThresholds))
-	for _, it := range t.ItemThresholds {
-		keepIDs = append(keepIDs, it.SubscriptionItemID)
-	}
-	if len(keepIDs) > 0 {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM subscription_item_thresholds
-			WHERE subscription_id = $1 AND NOT (subscription_item_id = ANY($2::text[]))
-		`, id, keepIDs); err != nil {
-			return domain.Subscription{}, fmt.Errorf("delete stale item thresholds: %w", err)
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM subscription_item_thresholds WHERE subscription_id = $1
-		`, id); err != nil {
-			return domain.Subscription{}, fmt.Errorf("clear item thresholds: %w", err)
-		}
-	}
-
-	for _, it := range t.ItemThresholds {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscription_item_thresholds (subscription_id, subscription_item_id, tenant_id, usage_gte, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $5)
-			ON CONFLICT (subscription_item_id) DO UPDATE
-			SET usage_gte = EXCLUDED.usage_gte,
-			    updated_at = EXCLUDED.updated_at
-		`, id, it.SubscriptionItemID, tenantID, it.UsageGTE.String(), now); err != nil {
-			return domain.Subscription{}, fmt.Errorf("upsert item threshold for %s: %w", it.SubscriptionItemID, err)
-		}
-	}
-
-	if err := hydrateSubChildrenTx(ctx, tx, &sub); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ClearBillingThresholds nulls the amount_gte column and deletes every
-// per-item threshold row for this subscription. Idempotent — clearing on a sub with no threshold
-// returns the unchanged subscription.
-func (s *PostgresStore) ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	now := clock.Now(ctx)
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET billing_threshold_amount_gte = NULL,
-		    updated_at = $1
-		WHERE id = $2
-		RETURNING `+subCols,
-		now, id,
-	), &sub)
-	if err == sql.ErrNoRows {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM subscription_item_thresholds WHERE subscription_id = $1
-	`, id); err != nil {
-		return domain.Subscription{}, fmt.Errorf("clear item thresholds: %w", err)
-	}
-
-	// Reset BillingThresholds to nil since both amount and per-item are
-	// now cleared. scanSubRow already left it nil (column became NULL),
-	// but be explicit to keep hydrate from re-allocating an empty struct.
-	sub.BillingThresholds = nil
-
-	items, err := listItemsTx(ctx, tx, sub.ID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	sub.Items = items
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ListWithThresholds returns active subscriptions in the given livemode
-// partition that have at least one threshold configured
-// (amount_gte set, OR at least one row in subscription_item_thresholds).
-// Used by the threshold scan tick. Result is hydrated with items +
-// thresholds so the caller can run the cycle math without a second
-// round-trip per row.
-//
-// Uses TxBypass + explicit livemode filter for the same reason as
-// GetDueBilling: the scheduler is cross-tenant and the per-tenant
-// downstream calls (usage aggregation, plan reads) carry their own
-// tenant context.
-func (s *PostgresStore) ListWithThresholds(ctx context.Context, livemode bool, afterID string, limit int) ([]domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	if limit <= 0 {
-		limit = 100
-	}
-
-	// afterID is the scan's drain cursor: strictly-increasing over ORDER BY
-	// s.id, so the caller pages through the WHOLE candidate set (fired subs
-	// stay in the set — thresholds remain configured — hence the cursor, not
-	// an offset or a shrinking predicate). "" starts from the beginning.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
-		WHERE s.status = 'active'
-		  AND s.livemode = $1
-		  AND s.id > $2
-		  AND (s.billing_threshold_amount_gte IS NOT NULL
-		       OR EXISTS (SELECT 1 FROM subscription_item_thresholds sit WHERE sit.subscription_id = s.id))
-		ORDER BY s.id ASC
-		LIMIT $3
-	`, livemode, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var subs []domain.Subscription
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return nil, err
-		}
-		subs = append(subs, sub)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	for i := range subs {
-		if err := hydrateSubChildrenTx(ctx, tx, &subs[i]); err != nil {
-			return nil, err
-		}
-	}
-	return subs, nil
-}
-
-// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-// hydrateSubChildrenTx hydrates a subscription's items + billing thresholds
-// inside a single transaction. Replaces the historic listItemsTx + manual
-// item assignment pattern at most call sites — feature additions like
-// thresholds should land here, not be duplicated at every read path.
-//
-// Threshold hydration only runs when the row has amount_gte set OR there
-// is at least one row in subscription_item_thresholds. Pure no-threshold
-// subs pay one extra LEFT JOIN'd EXISTS check, which is index-supported
-// (idx_subscription_item_thresholds_subscription) and effectively free.
+// hydrateSubChildrenTx hydrates a subscription's items inside the caller's
+// transaction, so every read path loads them the same way.
 func hydrateSubChildrenTx(ctx context.Context, tx *sql.Tx, sub *domain.Subscription) error {
 	items, err := listItemsTx(ctx, tx, sub.ID)
 	if err != nil {
 		return err
 	}
 	sub.Items = items
-	return hydrateThresholds(ctx, tx, sub)
+	return nil
 }
 
 // listItemsTx reads a subscription's items inside an existing transaction so
@@ -1817,12 +1594,9 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanSubRow scans subCols into sub. Handles fields that need post-processing:
-// amount_gte composes into BillingThresholds, and the billing_* columns into
-// BillingFailure. Per-item thresholds are hydrated separately by
-// hydrateThresholds since they live in an aux table.
+// scanSubRow scans subCols into sub. The billing_* columns compose into
+// BillingFailure.
 func scanSubRow(row rowScanner, sub *domain.Subscription) error {
-	var thresholdAmountGTE sql.NullInt64
 	var failedFor, failedAt, nextAttemptAt sql.NullTime
 	var failureCount int
 	var lastError string
@@ -1830,7 +1604,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
 		&sub.Status, &sub.BillingTime, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CancelAtPeriodEnd,
-		&thresholdAmountGTE,
 		&sub.CurrentBillingPeriodStart,
 		&sub.CurrentBillingPeriodEnd, &sub.NextBillingAt,
 		&sub.BillingAnchorDay,
@@ -1841,16 +1614,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		return err
 	}
 	sub.BillingFailure = composeBillingFailure(*sub, failedFor, failureCount, failedAt, nextAttemptAt, lastError)
-	// BillingThresholds is partially populated here from the columns on the
-	// row. ItemThresholds is filled in by hydrateThresholds because it lives
-	// in an aux table. The struct is allocated here only when amount_gte is
-	// set; for item-only thresholds hydrateThresholds allocates it.
-	if thresholdAmountGTE.Valid {
-		sub.BillingThresholds = &domain.BillingThresholds{
-			AmountGTE:      thresholdAmountGTE.Int64,
-			ItemThresholds: []domain.SubscriptionItemThreshold{},
-		}
-	}
 	// Derive the read-only cancel_effective_at at the one place every read
 	// scans a row, so Get, List, the scans and the API agree on when the
 	// subscription cancels.
@@ -1899,62 +1662,6 @@ func newBillingFailure(count int, lastError string, failedAt, nextAttemptAt sql.
 		bf.NextAttemptAt = &t
 	}
 	return bf
-}
-
-// hydrateThresholds fills sub.BillingThresholds.ItemThresholds from the
-// aux table. Called after scanSubRow on a hot read path (Get, List, the
-// scan tick) when the caller wants the full threshold view. Two cases:
-//
-//   - sub.BillingThresholds is non-nil from scanSubRow because amount_gte
-//     was set: append item rows (if any) to the existing slice.
-//
-//   - sub.BillingThresholds is nil because amount_gte was NULL: if any
-//     item rows exist, allocate a new struct with the aux rows; otherwise
-//     leave nil.
-//
-// Empty aux rows + NULL amount_gte means no thresholds — sub stays nil.
-func hydrateThresholds(ctx context.Context, tx *sql.Tx, sub *domain.Subscription) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT subscription_item_id, usage_gte
-		FROM subscription_item_thresholds
-		WHERE subscription_id = $1
-		ORDER BY subscription_item_id ASC
-	`, sub.ID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var items []domain.SubscriptionItemThreshold
-	for rows.Next() {
-		var t domain.SubscriptionItemThreshold
-		var usageGTE string
-		if err := rows.Scan(&t.SubscriptionItemID, &usageGTE); err != nil {
-			return err
-		}
-		dec, err := decimal.NewFromString(usageGTE)
-		if err != nil {
-			return fmt.Errorf("parse usage_gte for item %s: %w", t.SubscriptionItemID, err)
-		}
-		t.UsageGTE = dec
-		items = append(items, t)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(items) == 0 {
-		// No per-item thresholds. Leave existing struct as-is (which may
-		// have an amount-only threshold from scanSubRow), or nil.
-		return nil
-	}
-	if sub.BillingThresholds == nil {
-		// Item-only thresholds: scanSubRow allocates the struct only when
-		// amount_gte is set.
-		sub.BillingThresholds = &domain.BillingThresholds{ItemThresholds: items}
-		return nil
-	}
-	sub.BillingThresholds.ItemThresholds = items
-	return nil
 }
 
 func scanItemDest(it *domain.SubscriptionItem) []any {

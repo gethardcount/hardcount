@@ -108,17 +108,6 @@ var taxFlagWriters = []struct {
 		r.cancelNow(lagP0.AddDate(0, 0, 10))
 		return r.onlyInvoice(domain.BillingReasonSubscriptionCancel)
 	}},
-	{"threshold", "in_advance", func(r *lagRig) string {
-		r.createSub(lagP0)
-		r.ingest(time.Date(2026, 4, 10, 9, 0, 0, 0, time.UTC), 100)
-		fireAt := time.Date(2026, 4, 14, 12, 0, 0, 0, time.UTC)
-		r.must(http.MethodPut, "/v1/subscriptions/"+r.subID+"/billing-thresholds", fireAt.Add(-time.Hour),
-			map[string]any{"amount_gte": 100}, http.StatusOK)
-		if n := r.scanThresholds(fireAt); n != 1 {
-			r.t.Fatalf("threshold scan fired %d invoices, want 1", n)
-		}
-		return r.onlyInvoice(domain.BillingReasonThreshold)
-	}},
 	{"manual invoice", "in_advance", func(r *lagRig) string {
 		inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 			"customer_id": r.custID,

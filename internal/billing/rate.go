@@ -19,11 +19,11 @@ import (
 
 // One rater (ADR-130 PR-1). Every path that prices a subscription period's
 // usage prices it in rateUsageWindows: the period close (buildLineItems), the
-// immediate cancel (buildCancelLineItems), the previews and the spend-threshold invoice (previewWindow,
-// thresholdLines), the live credit balance (unbilledUsageCents) and customer
-// usage (RateCurrentPeriod, RateWindow). The callers choose the windows, the
-// pass and the ladder, and own their wording: a closer logs and counts what
-// it left out, a preview warns.
+// immediate cancel (buildCancelLineItems), the previews (previewWindow,
+// previewAsClose), the live credit balance (unbilledUsageCents) and customer
+// usage (RateCurrentPeriod, RateWindow). The callers choose the windows and
+// own their wording: a closer logs and counts what it left out, a preview
+// warns.
 //
 // A window is one stretch of a billing period during which a subscription
 // was on one plan, for one meter that plan prices (ADR-130 §9). Each window
@@ -132,8 +132,8 @@ func planStretches(sub domain.Subscription, segsByItem map[string][]baseSegment,
 // the period's stretches (planStretches) and sub's current items. A current
 // item counts without a stretch too (a read that ends before its swap), so
 // each current plan has a pin. Every reader of a period takes its pins from
-// here: the close, the cancel, the threshold fire and its item caps, the previews, the live balance, customer usage,
-// and usage ingest (PeriodPlans).
+// here: the close, the cancel, the previews, the live balance, customer
+// usage, and usage ingest (PeriodPlans).
 func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.Time) periodPins {
 	first := map[string]time.Time{}
 	join := func(planID string, at time.Time) {
@@ -220,14 +220,14 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 }
 
 // UsageWindows is, by meter, the windows over which the close bills the
-// meter's usage, and the plan that bills each (meterUsageIntervals, with no
-// threshold watermark): a stretch's window starts no earlier than another
-// subscription's coverage end of the meter (usageFloors), and
+// meter's usage, and the plan that bills each (meterUsageIntervals): a
+// stretch's window starts no earlier than another subscription's coverage
+// end of the meter (usageFloors), and
 // each instant of a meter is in one window (oneWindowPerInstant). planMeters
 // is the meters each plan prices at its pin; coverageEnds is what the close
 // reads for the period (ListCustomerMeterCoverageEnds over [start, end]).
 func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []domain.MeterCoverageEnd) map[string][]UsageWindow {
-	windows, _ := meterUsageIntervals(p.stretches, planMeters, nil, floorsOf(coverageEnds))
+	windows := meterUsageIntervals(p.stretches, planMeters, floorsOf(coverageEnds))
 	out := map[string][]UsageWindow{}
 	for _, k := range slices.SortedFunc(maps.Keys(windows), func(a, b planMeter) int {
 		return cmp.Or(cmp.Compare(a.meterID, b.meterID), cmp.Compare(a.planID, b.planID))
@@ -356,28 +356,12 @@ func (e *Engine) readMeters(ctx context.Context, tenantID string, planMeters map
 	return meters, nil
 }
 
-// ratePass says which of a window's buckets a pass prices (ADR-066 §4).
-type ratePass int
-
-const (
-	// passEvery prices every bucket: the previews, the threshold invoice,
-	// the live balance and customer usage.
-	passEvery ratePass = iota
-	// passClamped is a closer's pass over the watermark-clamped windows: every
-	// bucket except a non-additive one the threshold invoice deferred.
-	passClamped
-	// passFull is a closer's pass over the unclamped windows after a
-	// threshold invoice: only the non-additive buckets it deferred.
-	passFull
-)
-
 // rateWindow is one stretch of a billing period over which one plan's prices
-// for one meter price its usage, and the pass that prices it.
+// for one meter price its usage.
 type rateWindow struct {
 	planID  string
 	meterID string
 	iv      usageInterval
-	pass    ratePass
 }
 
 // usageReads reads one meter's usage buckets over one window.
@@ -469,16 +453,11 @@ type ratedBucket struct {
 }
 
 // rateUsageWindows prices each window's usage buckets in order, each at its
-// plan's pin of the period.
-//
-// ladder continues a bucket's tiers from what a threshold invoice already
-// billed this period (ADR-066 amendment 2026-10-11), keyed by price id; nil
-// prices each bucket on its own. A closer's pass (passClamped, passFull)
-// routes each bucket by ladder's watermark; a closer always passes a ladder.
+// plan's pin of the period. Tiers restart in each window.
 //
 // It returns the buckets in order. On a failure it returns the buckets
 // before it too, so a closer logs what it left out up to there.
-func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow, ladder *usageLadder) ([]ratedBucket, error) {
+func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ratedBucket, error) {
 	var out []ratedBucket
 	meters := map[string]domain.Meter{}
 	for _, w := range windows {
@@ -499,13 +478,6 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow, ladde
 			return out, r.site.fail(w, err)
 		}
 		prices := pricesOn(all, w.meterID)
-		// A meter priced by one catch-all price has one bucket, whose price
-		// is known before it is read: it is routed first, so a closer's full
-		// pass reads the whole period only for a bucket the threshold invoice
-		// deferred (ADR-066 §4).
-		if w.pass != passEvery && catchAllOnly(prices) && !routedHere(w, ladder, meter.Aggregation, prices[0].ID) {
-			continue
-		}
 		aggs, err := r.reads.windowBuckets(ctx, w, meter, prices)
 		if err != nil {
 			if r.site.cancel {
@@ -518,7 +490,7 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow, ladde
 			byID[p.ID] = p
 		}
 		for _, agg := range aggs {
-			b, ok, err := r.rateBucket(ctx, w, meter, byID, agg, pin, ladder)
+			b, ok, err := r.rateBucket(ctx, w, meter, byID, agg, pin)
 			if err != nil {
 				return out, r.site.fail(w, err)
 			}
@@ -530,22 +502,13 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow, ladde
 	return out, nil
 }
 
-// rateBucket prices one bucket of window w. ok is false for a bucket that is
-// not this pass's to price: empty, or routed to the closer's other pass.
-func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage, pin ratePin, ladder *usageLadder) (ratedBucket, bool, error) {
+// rateBucket prices one bucket of window w. ok is false for an empty bucket.
+func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage, pin ratePin) (ratedBucket, bool, error) {
 	qty := agg.Quantity
 	if qty.IsZero() {
 		return ratedBucket{}, false, nil
 	}
 	b := ratedBucket{w: w, meter: meter, agg: agg}
-	// A closer's pass routing (ADR-066 §4), per bucket: a non-additive bucket
-	// the threshold invoice deferred (no line on it) bills only on the full
-	// pass, over the unclamped window; every other bucket only on the clamped
-	// pass. It runs before the checks below so a bucket left out is reported
-	// on one pass only (#981). With no watermark nothing is deferred.
-	if w.pass != passEvery && !routedHere(w, ladder, meter.Aggregation, agg.PriceID) {
-		return ratedBucket{}, false, nil
-	}
 	// Corrections larger than the bucket's usage in this window: it counts as
 	// 0 and the rest is billed (#1193, net_negative.go).
 	if qty.IsNegative() {
@@ -561,10 +524,8 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 	}
 	// The price in force at the plan's pin, for every window of the plan in
 	// the period and every caller: a preview equals the invoice across a
-	// mid-period edit, and a threshold invoice agrees with the later close.
-	// A failure fails the rating, here as in the close: the threshold fire
-	// persists these lines as an invoice, and a skipped bucket would be
-	// billed by nobody.
+	// mid-period edit. A failure fails the rating: a closer that skipped the
+	// bucket would bill it on no invoice.
 	price, err := r.prices.Price(ctx, r.tenantID, r.customerID, listed, pin)
 	if err != nil {
 		if r.site.preview != nil {
@@ -572,12 +533,7 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 		}
 		return ratedBucket{}, false, fmt.Errorf("resolve pricing for meter %s price %s%s: %w", w.meterID, listed.ID, r.site.on(), err)
 	}
-	var amount int64
-	if ladder != nil {
-		amount, err = ladder.price(price, w, meter.Aggregation, qty)
-	} else {
-		amount, err = domain.ComputeAmountCents(price.PriceShape, qty)
-	}
+	amount, err := domain.ComputeAmountCents(price.PriceShape, qty)
 	if err != nil {
 		if r.site.preview != nil {
 			return ratedBucket{}, false, fmt.Errorf("compute amount for meter %q price %s: %w", meter.EventName, price.ID, err)
@@ -586,14 +542,6 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 	}
 	b.priced, b.price, b.amount = true, price, amount
 	return b, true, nil
-}
-
-// routedHere reports whether a closer's pass w prices a bucket of a meter
-// aggregated by aggregation, claimed by priceID ("" for the unclaimed
-// bucket): a bucket the threshold invoice deferred only on the full pass,
-// every other bucket only on the clamped pass.
-func routedHere(w rateWindow, ladder *usageLadder, aggregation, priceID string) bool {
-	return ladder.wm.deferredBucket(aggregation, w.meterID, priceID) == (w.pass == passFull)
 }
 
 // unitAmount is the line's amount over its quantity, rounded to a whole
@@ -669,26 +617,20 @@ func (b ratedBucket) previewLine(currency string) PreviewLine {
 		UnitAmountCents:          b.unitAmount(),
 		AmountCents:              b.amount,
 		PricingMode:              string(b.price.Mode),
-		Aggregation:              b.meter.Aggregation,
 		NominalUnitAmountDecimal: nominalRate(b.price),
-		windowStart:              b.w.iv.start,
-		windowEnd:                b.w.iv.end,
 	}
 }
 
-// previewLeftOut is a bucket left out, as a preview's warning (for people)
-// and as data (for the threshold fire, which reports it).
-func (b ratedBucket) previewLeftOut() (string, leftOutBucket) {
+// previewWarning is a bucket left out, as a preview's warning.
+func (b ratedBucket) previewWarning() string {
 	qty := b.agg.Quantity
-	out := leftOutBucket{MeterID: b.w.meterID, EventName: b.meter.EventName, MeterName: b.meter.Name, Aggregation: b.meter.Aggregation, Quantity: qty}
 	if qty.IsNegative() {
 		// A legitimate state, not a pricing error: corrections can put a
 		// bucket's total below zero until new usage overtakes it.
-		out.BelowZero = true
-		return fmt.Sprintf("meter %q: net-negative usage so far (%s) after corrections — counted as 0", b.meter.EventName, qty.String()), out
+		return fmt.Sprintf("meter %q: net-negative usage so far (%s) after corrections — counted as 0", b.meter.EventName, qty.String())
 	}
 	// The quantity is what the operator needs to bill it by hand (#981).
-	return fmt.Sprintf("meter %q: %s %s matched no price of the plan — not billed", b.meter.EventName, qty.String(), b.meter.Unit), out
+	return fmt.Sprintf("meter %q: %s %s matched no price of the plan — not billed", b.meter.EventName, qty.String(), b.meter.Unit)
 }
 
 // planMeter is one meter of one plan: the key of a closer's windows.
@@ -698,17 +640,8 @@ type planMeter struct {
 
 // sortedPlanMeters is the keys of windows in meter id order, then plan id,
 // so a failure names the same meter on every run and every retry.
-func sortedPlanMeters(sets ...map[planMeter][]usageInterval) []planMeter {
-	seen := map[planMeter]bool{}
-	var out []planMeter
-	for _, set := range sets {
-		for k := range set {
-			if !seen[k] {
-				seen[k] = true
-				out = append(out, k)
-			}
-		}
-	}
+func sortedPlanMeters(windows map[planMeter][]usageInterval) []planMeter {
+	out := slices.Collect(maps.Keys(windows))
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].meterID != out[j].meterID {
 			return out[i].meterID < out[j].meterID
@@ -718,32 +651,26 @@ func sortedPlanMeters(sets ...map[planMeter][]usageInterval) []planMeter {
 	return out
 }
 
-// rateCloseUsage prices a closer's usage: each (plan, meter) over its
-// clamped windows, then, after a threshold invoice, over its full windows
-// for the non-additive buckets that invoice deferred (ADR-066 §4), with one
-// tier ladder continuing from that invoice. The period close and the cancel
-// share it. Each window is priced at its plan's pin (pins). Each priced
-// bucket is a line in currency whose description ends with suffix; each
-// bucket left out is logged under logPrefix and added to unpriced or
-// belowZero.
-func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, clamped, full map[planMeter][]usageInterval, wm thresholdWatermark, pins periodPins, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Every (plan, meter) with a billable window. When a watermark exists, a
-	// key whose clamped windows vanished (all its usage inside the threshold
-	// invoice's window) can still owe a full-window bill for a deferred
-	// non-additive bucket, so the full map's keys count too.
-	var windows []rateWindow
-	for _, k := range sortedPlanMeters(clamped, full) {
-		for _, iv := range mergeUsageIntervals(clamped[k]) {
-			windows = append(windows, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv, pass: passClamped})
-		}
-		if wm.exists() {
-			for _, iv := range mergeUsageIntervals(full[k]) {
-				windows = append(windows, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv, pass: passFull})
-			}
+// rateWindows is each (plan, meter) of windows over its merged intervals, in
+// sortedPlanMeters order.
+func rateWindows(windows map[planMeter][]usageInterval) []rateWindow {
+	var out []rateWindow
+	for _, k := range sortedPlanMeters(windows) {
+		for _, iv := range mergeUsageIntervals(windows[k]) {
+			out = append(out, rateWindow{planID: k.planID, meterID: k.meterID, iv: iv})
 		}
 	}
+	return out
+}
+
+// rateCloseUsage prices a closer's usage: each (plan, meter) over its
+// windows. The period close and the cancel share it. Each window is priced
+// at its plan's pin (pins). Each priced bucket is a line in currency whose
+// description ends with suffix; each bucket left out is logged under
+// logPrefix and added to unpriced or belowZero.
+func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows map[planMeter][]usageInterval, pins periodPins, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pins: pins, tenantID: sub.TenantID, customerID: sub.CustomerID}
-	buckets, err := r.rateUsageWindows(ctx, windows, newUsageLadder(wm))
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(windows))
 	var lines []domain.InvoiceLineItem
 	var subtotal int64
 	for _, b := range buckets {
@@ -764,31 +691,28 @@ func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, sr
 	return lines, subtotal, nil
 }
 
-// ratePreviewUsage prices a preview's windows, every bucket, each at its
-// plan's pin (pins). Each line takes its plan's currency. A failure names
+// ratePreviewUsage prices a preview's windows, each at its plan's pin
+// (pins). Each line takes its plan's currency. A failure names
 // the window's meter.
-func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows []rateWindow, pins periodPins, ladder *usageLadder, plans map[string]domain.Plan) ([]PreviewLine, []string, []leftOutBucket, error) {
+func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows map[planMeter][]usageInterval, pins periodPins, plans map[string]domain.Plan) ([]PreviewLine, []string, error) {
 	site := rateSite{preview: func(w rateWindow, err error) error {
 		return fmt.Errorf("preview meter %q: %w", w.meterID, err)
 	}}
 	r := rater{prices: src, reads: claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID}, site: site, pins: pins, tenantID: sub.TenantID, customerID: sub.CustomerID}
-	buckets, err := r.rateUsageWindows(ctx, windows, ladder)
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(windows))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	var (
 		lines    []PreviewLine
 		warnings []string
-		leftOut  []leftOutBucket
 	)
 	for _, b := range buckets {
 		if b.priced {
 			lines = append(lines, b.previewLine(plans[b.w.planID].Currency))
 			continue
 		}
-		warning, lo := b.previewLeftOut()
-		warnings = append(warnings, warning)
-		leftOut = append(leftOut, lo)
+		warnings = append(warnings, b.previewWarning())
 	}
-	return lines, warnings, leftOut, nil
+	return lines, warnings, nil
 }

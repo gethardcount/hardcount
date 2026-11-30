@@ -35,43 +35,12 @@ func (c *subSteppingClock) Now(ctx context.Context) time.Time {
 	return c.at
 }
 
-// writeSpyStore records the instant the ctx of a thresholds write carries.
-// The in-memory store stamps none (the database store stamps updated_at from
-// that instant), so the spy is the witness.
-type writeSpyStore struct {
-	*memStore
-	at []time.Time
-}
-
-func (s *writeSpyStore) seen(ctx context.Context) {
-	at, _ := clock.EffectiveNow(ctx)
-	s.at = append(s.at, at)
-}
-
-func (s *writeSpyStore) last(t *testing.T) time.Time {
-	t.Helper()
-	if len(s.at) == 0 {
-		t.Fatal("the spied write never ran")
-	}
-	return s.at[len(s.at)-1]
-}
-
-func (s *writeSpyStore) SetBillingThresholds(ctx context.Context, tenantID, id string, t domain.BillingThresholds) (domain.Subscription, error) {
-	s.seen(ctx)
-	return s.memStore.SetBillingThresholds(ctx, tenantID, id, t)
-}
-
-func (s *writeSpyStore) ClearBillingThresholds(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	s.seen(ctx)
-	return s.memStore.ClearBillingThresholds(ctx, tenantID, id)
-}
-
 // subEntry is a subscription entry point run on ctx against a fresh service
 // and a subscription seeded around base. It returns the stamp
 // the action wrote.
 type subEntry struct {
 	name string
-	run  func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, base time.Time) time.Time
+	run  func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time
 }
 
 func subEntries() []subEntry {
@@ -79,7 +48,7 @@ func subEntries() []subEntry {
 		// Create makes a new subscription (the seeded one is unused): its
 		// stored created_at and started_at are one instant, and its period
 		// starts on that instant's day (the tenant's zone, UTC here).
-		{"Create", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, _ domain.Subscription, _ time.Time) time.Time {
+		{"Create", func(t *testing.T, ctx context.Context, svc *Service, _ domain.Subscription, _ time.Time) time.Time {
 			created, err := svc.Create(ctx, "t1", CreateInput{
 				Code: "sub-created", DisplayName: "Created", CustomerID: "cus_time",
 				Items: []CreateItemInput{{PlanID: "pln_1"}},
@@ -94,28 +63,28 @@ func subEntries() []subEntry {
 			}
 			return created.CreatedAt
 		}},
-		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
+		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
 			out, err := svc.Cancel(ctx, "t1", sub.ID)
 			if err != nil {
 				t.Fatalf("Cancel: %v", err)
 			}
 			return *out.CanceledAt
 		}},
-		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
+		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
 			out, err := svc.CancelForDunning(ctx, "t1", sub.ID)
 			if err != nil {
 				t.Fatalf("CancelForDunning: %v", err)
 			}
 			return *out.CanceledAt
 		}},
-		{"ScheduleCancel", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
+		{"ScheduleCancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
 			out, err := svc.ScheduleCancel(ctx, "t1", sub.ID)
 			if err != nil {
 				t.Fatalf("ScheduleCancel: %v", err)
 			}
 			return out.UpdatedAt
 		}},
-		{"ClearScheduledCancel", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, base time.Time) time.Time {
+		{"ClearScheduledCancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time {
 			if _, err := svc.ScheduleCancel(clock.WithEffectiveNow(ctx, base.Add(-time.Hour)), "t1", sub.ID); err != nil {
 				t.Fatalf("seed the schedule: %v", err)
 			}
@@ -125,14 +94,14 @@ func subEntries() []subEntry {
 			}
 			return out.UpdatedAt
 		}},
-		{"SchedulePlanChange", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
+		{"SchedulePlanChange", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
 			res, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, sub.Items[0].ID, PlanChangeInput{NewPlanID: "pln_2"})
 			if err != nil {
 				t.Fatalf("SchedulePlanChange: %v", err)
 			}
 			return res.Item.UpdatedAt
 		}},
-		{"CancelPendingItemChange", func(t *testing.T, ctx context.Context, svc *Service, _ *writeSpyStore, sub domain.Subscription, base time.Time) time.Time {
+		{"CancelPendingItemChange", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time {
 			if _, err := svc.store.SetItemPendingPlanTx(context.Background(), nil, "t1", sub.Items[0].ID, "pln_2", base.Add(72*time.Hour)); err != nil {
 				t.Fatalf("seed pending plan: %v", err)
 			}
@@ -142,27 +111,12 @@ func subEntries() []subEntry {
 			}
 			return item.UpdatedAt
 		}},
-		{"SetBillingThresholds", func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, _ time.Time) time.Time {
-			if _, err := svc.SetBillingThresholds(ctx, "t1", sub.ID, BillingThresholdsInput{AmountGTE: 10000}); err != nil {
-				t.Fatalf("SetBillingThresholds: %v", err)
-			}
-			return store.last(t)
-		}},
-		{"ClearBillingThresholds", func(t *testing.T, ctx context.Context, svc *Service, store *writeSpyStore, sub domain.Subscription, base time.Time) time.Time {
-			if _, err := svc.SetBillingThresholds(clock.WithEffectiveNow(ctx, base.Add(-time.Hour)), "t1", sub.ID, BillingThresholdsInput{AmountGTE: 10000}); err != nil {
-				t.Fatalf("seed thresholds: %v", err)
-			}
-			if _, err := svc.ClearBillingThresholds(ctx, "t1", sub.ID); err != nil {
-				t.Fatalf("ClearBillingThresholds: %v", err)
-			}
-			return store.last(t)
-		}},
 	}
 }
 
-func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, *writeSpyStore, domain.Subscription) {
+func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, *memStore, domain.Subscription) {
 	t.Helper()
-	store := &writeSpyStore{memStore: newMemStore()}
+	store := newMemStore()
 	svc := NewService(store, server)
 	ps, pe := base.Add(-3*24*time.Hour), base.Add(28*24*time.Hour)
 	seed := domain.Subscription{
@@ -184,8 +138,8 @@ func TestSubscriptionEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 	for _, e := range subEntries() {
 		t.Run(e.name, func(t *testing.T) {
 			server := &subSteppingClock{at: subDecidedAt.Add(30 * 24 * time.Hour)}
-			svc, store, sub := newSubTimeSvc(t, subDecidedAt, server)
-			if at := e.run(t, subAtDecidedTime(), svc, store, sub, subDecidedAt); !at.Equal(subDecidedAt) || server.reads != 0 {
+			svc, _, sub := newSubTimeSvc(t, subDecidedAt, server)
+			if at := e.run(t, subAtDecidedTime(), svc, sub, subDecidedAt); !at.Equal(subDecidedAt) || server.reads != 0 {
 				t.Errorf("stamped %v; server clock reads %d; want %v, none", at, server.reads, subDecidedAt)
 			}
 		})
@@ -236,7 +190,7 @@ func TestSubscriptionCancel_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T
 // closeTimeBiller closes a subscription's ended periods on the clock it is
 // given and records the instant the ctx of each close carries.
 type closeTimeBiller struct {
-	store *writeSpyStore
+	store *memStore
 	clk   clock.Clock
 	at    []time.Time
 }

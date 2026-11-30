@@ -22,9 +22,12 @@ period with nothing to bill makes no invoice.
 Hardcount also makes an invoice:
 
 - for the part of a period before a cancel;
-- when a spend threshold is crossed: an invoice made early because usage
-  reached a limit you set ([Spend thresholds](#spend-thresholds-an-invoice-made-early));
 - on the first day, for a plan whose base fee is billed in advance.
+
+A period's usage is billed once: on the invoice at the period's end, or on
+the invoice of a cancel. To limit what a customer can owe before then, sell
+prepaid credit and
+[stop usage when credit runs out](../stop-usage-when-credit-runs-out.md).
 
 You make one-off invoices yourself, for example to bill late usage:
 `POST /v1/invoices`, then add lines and finalize it. A top-up, the invoice
@@ -153,69 +156,6 @@ and `amount_due_cents` is 0. The total stays $28.84.
     Stripe to send the customer back to;
   - Stripe has not refused the amount as below its minimum charge
     ([what to do](../ops/runbook/below-stripe-minimum.md)).
-
-## Spend thresholds: an invoice made early
-
-A spend threshold makes Hardcount invoice a subscription's usage before
-its period ends. It bills sooner; it never stops usage. Set it with
-`PUT /v1/subscriptions/{id}/billing-thresholds`:
-
-- `amount_gte`: an amount in cents. It is crossed when the period's usage
-  so far reaches it.
-- `item_thresholds`: a list of `{subscription_item_id, usage_gte}`. One is
-  crossed when that item's usage so far reaches `usage_gte`.
-
-When one is crossed, Hardcount issues an invoice for the usage so far,
-with `billing_reason` `threshold` and no base fee, and sends
-`subscription.threshold_crossed`. The period keeps its dates, and the
-period's own invoice bills the rest. A threshold fires at most once a
-period.
-
-"So far" ends one `INVOICE_GRACE_PERIOD` before the invoice is built (1
-hour unless you set it): Hardcount counts and bills usage stamped up to that
-instant, and the invoice's `billing_period_end` is that instant. Usage
-reaches Hardcount some time after it happens, and this gives it the wait a
-period's own invoice gives it. So a threshold invoice is built at least one
-grace after the usage that crossed it, at the first billing run after that.
-A crossing within the last grace of a period makes no invoice: the period's
-own invoice bills that usage. A credit grant that expires within the grace
-before the invoice is built does not pay it. Usage of a `max` or `last`
-meter waits for the period's own invoice.
-`DELETE /v1/subscriptions/{id}/billing-thresholds` removes them.
-
-What happens to the usage a spend-threshold invoice billed depends on what
-you do with that invoice, and when:
-
-- **Write it off** (mark it uncollectible): the usage stays billed on it.
-  The period's own invoice does not bill it again. If the customer pays the
-  written-off invoice later, it simply reads paid.
-- **Void it before the period's own invoice is built:** that invoice bills
-  the usage instead, from the period start. Do not also bill it on a
-  one-off invoice.
-- **Void it after the period's own invoice is built:** the usage is billed
-  nowhere, because that invoice does not change. To charge it, bill it on a
-  one-off invoice
-  ([Usage is missing from a built invoice](../ops/runbook/invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice),
-  step 3). A void that arrives while that invoice is being saved waits for
-  it, and then counts as after.
-
-A spend-threshold invoice made before version 0.9.0 can also carry the base
-fee of a plan billed in arrears. These rules apply to that fee as to the
-usage.
-
-Usage of a `sum` or `count` meter
-([aggregation](meters-and-prices.md#meters)) that is stamped before the end
-of a spend-threshold invoice's window (its `billing_period_end`) but arrives
-after the invoice is built is on neither invoice. That is usage more than
-one grace late; usage stamped after the window's end is billed by the
-period's own invoice whenever it arrives before that invoice is built. While
-the spend-threshold invoice can still be voided, such usage is not flagged
-`after_close` ([late usage](usage-events.md#late-usage)): a void would give
-its window back. A written-off invoice can still be voided, so usage behind
-it is not flagged either. Such usage that arrives once that invoice is paid
-is flagged. The
-[late-usage steps](../ops/runbook/invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice)
-find it either way.
 
 ## Credit notes
 
