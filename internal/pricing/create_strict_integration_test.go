@@ -50,7 +50,7 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 		return env.Error.Param
 	}
 	planCount := func() int {
-		plans, err := svc.ListPlans(ctx, tenantID)
+		plans, _, err := svc.ListPlansPage(ctx, tenantID, 100, 0)
 		if err != nil {
 			t.Fatalf("list plans: %v", err)
 		}

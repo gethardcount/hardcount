@@ -3,6 +3,7 @@ package subscription
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -42,6 +43,10 @@ func (b *blipOnceStore) Get(ctx context.Context, tenantID, id string) (domain.Su
 type errProfileReader struct{ err error }
 
 func (e errProfileReader) GetBillingProfile(context.Context, string, string) (domain.CustomerBillingProfile, error) {
+	return domain.CustomerBillingProfile{}, e.err
+}
+
+func (e errProfileReader) GetBillingProfileTx(context.Context, *sql.Tx, string) (domain.CustomerBillingProfile, error) {
 	return domain.CustomerBillingProfile{}, e.err
 }
 

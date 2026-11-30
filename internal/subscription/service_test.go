@@ -1160,3 +1160,7 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 func (m *memStore) CustomerSubPlanCurrencies(_ context.Context, _, _, _ string) ([]SubPlanCurrency, error) {
 	return nil, nil
 }
+
+func (m *memStore) CustomerSubPlanCurrenciesTx(_ context.Context, _ *sql.Tx, _, _ string) ([]SubPlanCurrency, error) {
+	return nil, nil
+}

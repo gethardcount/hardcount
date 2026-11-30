@@ -398,6 +398,8 @@ type UsageAggregator interface {
 // PricingReader reads plans, meters, plan prices and overrides.
 type PricingReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
+	// GetPlanTx is GetPlan on the caller's transaction.
+	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 	// PlanPricesAt returns the plan's prices that take part at `at`, each with
 	// its version in force then, in claim order (the order an event finds its
@@ -2473,7 +2475,11 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 	)
 	defer span.End()
 
-	inv, lineItems, ok, err := e.buildOnCreateInvoice(ctx, sub)
+	plan, err := e.pricing.GetPlanTx(ctx, tx, sub.PlanID)
+	if err != nil {
+		return domain.Invoice{}, false, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
+	}
+	inv, lineItems, ok, err := e.buildOnCreateInvoice(ctx, sub, plan)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
@@ -2510,9 +2516,9 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 	return created, true, nil
 }
 
-// buildOnCreateInvoice computes the day-1 in_advance invoice for sub: reads
-// its plan, builds the prorated base-fee line of a plan billed in advance,
-// and applies tax. It writes nothing on the create's transaction and takes no
+// buildOnCreateInvoice computes the day-1 in_advance invoice for sub on plan:
+// builds the prorated base-fee line of a plan billed in advance, and applies
+// tax. It writes nothing on the create's transaction and takes no
 // invoice number: its caller, BillOnCreateTx, does both. Its tax step records
 // the calculation in tax_calculations on a connection of its own, and a
 // create that rolls back leaves that row.
@@ -2520,7 +2526,7 @@ func (e *Engine) BillOnCreateTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 // cases: inactive sub, a plan billed in arrears, or zero subtotal. The returned
 // invoice has no InvoiceNumber and carries IssuedAt == CreatedAt == sub's
 // started_at (see BillOnCreateTx), and DueAt counts the net terms from it.
-func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscription) (domain.Invoice, []domain.InvoiceLineItem, bool, error) {
+func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscription, plan domain.Plan) (domain.Invoice, []domain.InvoiceLineItem, bool, error) {
 	if sub.Status != domain.SubscriptionActive {
 		return domain.Invoice{}, nil, false, nil
 	}
@@ -2539,10 +2545,6 @@ func (e *Engine) buildOnCreateInvoice(ctx context.Context, sub domain.Subscripti
 
 	// A plan billed in arrears bills nothing on day 1; the cycle path bills
 	// it at period close.
-	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
-	if err != nil {
-		return domain.Invoice{}, nil, false, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
-	}
 	// A zero base fee bills nothing either: no $0 invoice.
 	if plan.BaseBillTiming != domain.BillInAdvance || plan.BaseAmountCents <= 0 {
 		return domain.Invoice{}, nil, false, nil

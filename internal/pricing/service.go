@@ -406,8 +406,15 @@ func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, 
 	return s.store.PlanUsed(ctx, tenantID, planID)
 }
 
-func (s *Service) ListPlans(ctx context.Context, tenantID string) ([]domain.Plan, error) {
-	return s.store.ListPlans(ctx, tenantID)
+// GetPlanTx is GetPlan on the caller's transaction.
+func (s *Service) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
+	return s.store.GetPlanTx(ctx, tx, id)
+}
+
+// PlanCodesTx returns the codes of the account's plans, on the caller's
+// transaction.
+func (s *Service) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	return s.store.PlanCodesTx(ctx, tx)
 }
 
 // ListPlansPage is one page of the plans, and how many there are.

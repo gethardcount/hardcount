@@ -76,7 +76,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	}
 
 	// Find the recipe's plan (default code ai_api_pro).
-	plans, err := pricingStore.ListPlans(ctx, tenantID)
+	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)
 	if err != nil {
 		t.Fatalf("list plans: %v", err)
 	}

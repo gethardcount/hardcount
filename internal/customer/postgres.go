@@ -52,10 +52,9 @@ func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// SetBlinder configures the HMAC blinder used to populate customers.email_bidx.
-// Required for the customer-initiated magic-link flow, optional otherwise —
-// when unset, email_bidx is left NULL and FindByEmailBlindIndex returns no
-// matches.
+// SetBlinder configures the HMAC blinder used to populate customers.email_bidx,
+// which bounces and the suppression check find a customer by. Unset, the
+// column is NULL and they find none.
 func (s *PostgresStore) SetBlinder(b *crypto.Blinder) {
 	s.blinder = b
 }
@@ -547,69 +546,34 @@ func (s *PostgresStore) GetByStripeCustomerID(ctx context.Context, tenantID, str
 	return s.decryptCustomer(c)
 }
 
-// EmailMatch is the narrow result row from FindByEmailBlindIndex — enough
-// identity to mint a magic link but no PII. Returned cross-tenant, so the
-// caller (the public magic-link handler) iterates one match per (tenant,
-// customer) and never leaks details across boundaries.
-type EmailMatch struct {
-	TenantID   string
-	CustomerID string
-	Livemode   bool
-	Status     string
-}
-
-// FindByEmailBlindIndex resolves the email → customer(s) lookup the public
-// magic-link endpoint needs. Runs under TxBypass because the caller is
-// unauthenticated until this returns — the blind index itself is the only
-// handle we have, and an attacker who can't compute HMAC(key, email)
-// can't enumerate. Callers must pre-compute the blind index via their own
-// crypto.Blinder instance so this method stays a pure DB read.
-//
-// Returns at most `limit` matches (sane ceiling so a colliding index can
-// never fan out into thousands of emails). Empty blind → no matches,
-// regardless of DB state, so misconfigured blinders silently fail closed.
-func (s *PostgresStore) FindByEmailBlindIndex(ctx context.Context, blind string, limit int) ([]EmailMatch, error) {
+// CustomerIDsByEmail returns the active customers of tenantID, in ctx's mode,
+// whose address has the blind index. An empty blind matches none.
+func (s *PostgresStore) CustomerIDsByEmail(ctx context.Context, tenantID, blind string) ([]string, error) {
 	if blind == "" {
 		return nil, nil
 	}
-	// Default 10 for unset/invalid; clamp to 50 when over-cap. Was
-	// silently truncating to 10 on >50 asks — see invoice/postgres.go
-	// for the rationale (no-silent-fallbacks principle, 2026-05-28).
-	if limit <= 0 {
-		limit = 10
-	} else if limit > 50 {
-		limit = 50
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT tenant_id, id, livemode, status
-		FROM customers
-		WHERE email_bidx = $1 AND status = 'active'
-		ORDER BY tenant_id, id
-		LIMIT $2
-	`, blind, limit)
-	if err != nil {
-		return nil, fmt.Errorf("select: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []EmailMatch
-	for rows.Next() {
-		var m EmailMatch
-		if err := rows.Scan(&m.TenantID, &m.CustomerID, &m.Livemode, &m.Status); err != nil {
-			return nil, fmt.Errorf("scan: %w", err)
-		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, tx.Commit()
+	defer postgres.Rollback(tx)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM customers
+		WHERE tenant_id = $1 AND email_bidx = $2 AND status = 'active'
+		ORDER BY id`, tenantID, blind)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // SuppressedEmail is SuppressedEmailTx on a transaction of its own.
@@ -1151,9 +1115,13 @@ func (s *PostgresStore) GetBillingProfile(ctx context.Context, tenantID, custome
 		return domain.CustomerBillingProfile{}, err
 	}
 	defer postgres.Rollback(tx)
+	return s.GetBillingProfileTx(ctx, tx, customerID)
+}
 
+// GetBillingProfileTx is GetBillingProfile on the caller's transaction.
+func (s *PostgresStore) GetBillingProfileTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.CustomerBillingProfile, error) {
 	var bp domain.CustomerBillingProfile
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT customer_id, tenant_id, COALESCE(legal_name,''), COALESCE(phone,''),
 			COALESCE(address_line1,''), COALESCE(address_line2,''), COALESCE(city,''), COALESCE(state,''),
 			COALESCE(postal_code,''), COALESCE(country,''), COALESCE(currency,''),

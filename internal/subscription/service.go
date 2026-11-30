@@ -175,6 +175,8 @@ func (s *Service) SetCustomerReader(r CustomerReader) {
 // the customer store via wire.go.
 type ProfileCurrencyReader interface {
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
+	// GetBillingProfileTx is GetBillingProfile on the caller's transaction.
+	GetBillingProfileTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.CustomerBillingProfile, error)
 }
 
 func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
@@ -340,11 +342,25 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 			"plan %q is in %s but %s is in %s — a subscription bills in one currency; pick a %s plan or use a separate customer",
 			plan.Code, cur, describe, target, target))
 	}
+	return s.refuseOtherCurrency(ctx, nil, tenantID, customerID, excludeSubID, target)
+}
+
+// refuseOtherCurrency refuses target, a plan's currency, when the customer's
+// billing profile or another active subscription of the customer is in another
+// one. tx is the caller's transaction, and the reads are on it; nil reads on
+// connections of their own.
+func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, tenantID, customerID, excludeSubID, target string) error {
 	if target == "" {
 		return nil
 	}
 	if s.profiles != nil {
-		bp, err := s.profiles.GetBillingProfile(ctx, tenantID, customerID)
+		var bp domain.CustomerBillingProfile
+		var err error
+		if tx != nil {
+			bp, err = s.profiles.GetBillingProfileTx(ctx, tx, customerID)
+		} else {
+			bp, err = s.profiles.GetBillingProfile(ctx, tenantID, customerID)
+		}
 		switch {
 		case errors.Is(err, errs.ErrNotFound):
 			// No billing profile: no profile currency to agree with.
@@ -359,7 +375,13 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 			}
 		}
 	}
-	others, err := s.store.CustomerSubPlanCurrencies(ctx, tenantID, customerID, excludeSubID)
+	var others []SubPlanCurrency
+	var err error
+	if tx != nil {
+		others, err = s.store.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, excludeSubID)
+	} else {
+		others, err = s.store.CustomerSubPlanCurrencies(ctx, tenantID, customerID, excludeSubID)
+	}
 	if err != nil {
 		return fmt.Errorf("currency pin: customer subs: %w", err)
 	}
@@ -476,11 +498,13 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	// refuses an archived plan (ADR-067). Skipped when PlanReader isn't wired
 	// (narrow unit tests): the period is then monthly.
 	interval := domain.BillingMonthly
+	currency := ""
 	if s.plans != nil {
 		plan, err := s.readNewPlan(ctx, tenantID, input.PlanID)
 		if err != nil {
 			return domain.Subscription{}, err
 		}
+		currency = strings.ToUpper(strings.TrimSpace(plan.Currency)) // a plan's currency never changes
 		if plan.BillingInterval == "" {
 			return domain.Subscription{}, fmt.Errorf("plan %s has no billing interval", plan.ID)
 		}
@@ -539,9 +563,9 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		// currency and the customer's other active subscriptions. It runs
 		// on the create's transaction, after the store took the
 		// customer-rules lock. Every writer of those inputs (a create, a
-		// billing-profile write) holds that lock until it commits. So these
-		// reads, on other connections, see every such write.
-		if err := s.rejectCurrencyMismatch(ctx, tenantID, created.CustomerID, created.ID, created.PlanID, ""); err != nil {
+		// billing-profile write) holds that lock until it commits, so these
+		// reads see every such write.
+		if err := s.refuseOtherCurrency(ctx, tx, tenantID, created.CustomerID, created.ID, currency); err != nil {
 			return err
 		}
 		if s.biller == nil {
@@ -636,9 +660,9 @@ func (s *Service) checkPlanChange(ctx context.Context, tenantID, subscriptionID 
 // SchedulePlanChange schedules the subscription's move to input.PlanID at
 // the end of the current period, and returns the subscription as written.
 // checkPlanChange runs first, outside the transaction. Then, under the
-// subscription row lock (#1270), the status, same-plan and meter checks run
-// again, and the write checks one subscription per plan, the billing timing
-// and the meters (SetPendingPlanTx). The archived-plan and currency checks do
+// subscription row lock (#1270), the status and same-plan checks run again,
+// and the write checks one subscription per plan, the billing timing and the
+// meters (SetPendingPlanTx). The archived-plan and currency checks do
 // not run again. The write queues subscription.pending_change.scheduled in
 // the same transaction. The period's close applies the change
 // (ApplyDuePlanChange); a later schedule replaces it.
@@ -666,9 +690,6 @@ func (s *Service) SchedulePlanChange(ctx context.Context, tenantID, subscription
 		}
 		if input.PlanID == sub.PlanID {
 			return errs.Invalid("plan_id", "new plan is the same as current plan")
-		}
-		if err := s.rejectMeterOverlap(ctx, tenantID, sub.CustomerID, sub.ID, input.PlanID); err != nil {
-			return err
 		}
 		// The change takes effect when the period found under the lock ends.
 		effectiveAt := now

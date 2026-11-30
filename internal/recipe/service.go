@@ -27,7 +27,9 @@ type PricingWriter interface {
 	// CreatePlanWithPricesTx creates a plan and its prices on tx, with the
 	// checks POST /v1/plans runs.
 	CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error)
-	ListPlans(ctx context.Context, tenantID string) ([]domain.Plan, error)
+	// PlanCodesTx returns the codes of the account's plans, on the install's
+	// own transaction.
+	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
 }
 
 // AuditEmitter is the narrow in-transaction audit seam (ADR-090).
@@ -348,13 +350,13 @@ func (s *Service) Instantiate(
 	// collision, with an earlier recipe's plan or another plan, the new plan
 	// gets a unique code (`_2`, `_3`, …). The existing plan is never
 	// renamed. The plan's currency is the recipe's, and its prices take it.
-	existingPlans, err := s.pricing.ListPlans(ctx, tenantID)
+	codes, err := s.pricing.PlanCodesTx(ctx, tx)
 	if err != nil {
-		return domain.RecipeInstance{}, fmt.Errorf("list plans: %w", err)
+		return domain.RecipeInstance{}, fmt.Errorf("read plan codes: %w", err)
 	}
-	takenCodes := make(map[string]bool, len(existingPlans))
-	for _, ep := range existingPlans {
-		takenCodes[ep.Code] = true
+	takenCodes := make(map[string]bool, len(codes))
+	for _, code := range codes {
+		takenCodes[code] = true
 	}
 	for _, p := range rendered.Plans {
 		planPrices := make([]domain.PlanPrice, 0, len(p.Prices))
@@ -476,7 +478,7 @@ func copyOverrides(in map[string]any) map[string]any {
 // (the Kubernetes generateName pattern). The plan's immutable id is its
 // identity. The code is a display slug that no logic reads: subscriptions
 // bind by plan id. A concurrent writer that takes the chosen code between
-// the ListPlans read and the INSERT trips the UNIQUE(tenant_id, code)
+// the read of the codes and the INSERT trips the UNIQUE(tenant_id, code)
 // constraint, and the whole transaction rolls back. That is a loud retry,
 // never a silent duplicate.
 func freePlanCode(desired string, taken map[string]bool) string {

@@ -46,9 +46,11 @@ type Store interface {
 	CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error)
 	CreatePlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error)
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
-	// ListPlans returns every plan; ListPlansPage one page of them and the
-	// count.
-	ListPlans(ctx context.Context, tenantID string) ([]domain.Plan, error)
+	// GetPlanTx is GetPlan on the caller's transaction.
+	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
+	// PlanCodesTx returns the plans' codes, on the caller's transaction.
+	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
+	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)
 	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked
 	// and whether it is used (ADR-130 §5), and writes what guard returns,

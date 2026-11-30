@@ -1859,7 +1859,11 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 	}
 	if !won {
 		// A concurrent/retried Issue() already claimed the transition. Return
-		// the current credit note rather than re-applying side effects.
+		// the current credit note rather than re-applying side effects. The
+		// transaction ends first: the read takes a connection of its own. This
+		// call changed nothing, so it owes no audit row.
+		postgres.Rollback(tx)
+		audit.MarkSkip(ctx)
 		return s.store.Get(ctx, tenantID, id)
 	}
 
@@ -2821,6 +2825,8 @@ func (s *Service) MarkRefundReturnedAnotherWay(ctx context.Context, tenantID, id
 		return domain.CreditNote{}, err
 	}
 	if !moved {
+		// The transaction ends first: the read takes a connection of its own.
+		postgres.Rollback(tx)
 		cur, gerr := s.store.Get(ctx, tenantID, cn.ID)
 		if gerr != nil {
 			return domain.CreditNote{}, gerr

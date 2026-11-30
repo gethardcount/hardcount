@@ -311,7 +311,11 @@ func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, custom
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
+	return s.ListLiveByCustomerTx(ctx, tx, customerID)
+}
 
+// ListLiveByCustomerTx is ListLiveByCustomer on the caller's transaction.
+func (s *PostgresStore) ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) ([]domain.Subscription, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.customer_id = $1 AND s.status = 'active'
@@ -1516,6 +1520,12 @@ func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID,
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
+	return s.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, excludeSubID)
+}
+
+// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
+// transaction.
+func (s *PostgresStore) CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT sub.code, p.currency
 		FROM subscriptions sub
@@ -1538,8 +1548,5 @@ func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID,
 		}
 		out = append(out, sc)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, tx.Commit()
+	return out, rows.Err()
 }
