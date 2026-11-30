@@ -19,6 +19,11 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Many requests at once no longer wait for each other until they time out.** It could happen to plan changes, customer archives, billing-profile saves, recipe installs, issues of one credit note, and subscription creates on a plan billed in arrears: each took a second database connection while it held one. As many at once as the pool has connections (`DB_MAX_OPEN_CONNS`, 20 by default) answered none.
+- **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
+
 ## [0.12.0] - 2026-11-30
 
 A subscription now holds one plan: a customer who needs two plans has two subscriptions, and a plan change is scheduled for the end of the period. A customer has at most one active subscription on a plan, and a plan's base fee is fixed while the plan is used. Charging an invoice (Collect) refuses an invoice's state with `409` and a code for each cause. A burst of payment results can no longer leave a server unable to answer.
