@@ -86,7 +86,10 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
    quantity one invoice left out: `quantity`, with its `subscription_id`
    and `meter`. For the period that is open now, wait until its invoice is
    built and use its line.
-   - Bill every line of each invoice that is not voided.
+   - Bill every line of each invoice that is not voided. One exception: a
+     line logged with the prefix `threshold`, by a release before migration
+     00259, for a period that was still open at the upgrade. The period's
+     own invoice (`cycle`) counts the same usage again, so bill it once.
    - `CENTS` is that quantity at the price you added in step 1, or at the
      price you meant to charge.
    - If the log is gone, read the quantity from the `no_price` row of the

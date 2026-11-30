@@ -695,10 +695,11 @@ its close or at an immediate cancel. The migration does three things:
   `billing_reason` `threshold` keeps its lines, its amounts and its status.
 
 **A period open at the upgrade that holds a spend-threshold invoice is
-billed in whole at its close.** The release you run now bills such a
-period's sum and count meters only from the end of that invoice
-(`billing_period_end`). The new release reads no spend-threshold invoice:
-its close bills the whole period, so the usage that invoice billed is
+billed in whole at its close, or at an immediate cancel.** The release you
+run now bills such a period's sum and count meters only from the end of
+that invoice (`billing_period_end`). The new release reads no
+spend-threshold invoice: its close, or the final invoice of an immediate
+cancel, bills the whole period so far. So the usage that invoice billed is
 billed again, and so is a base fee if that invoice carries one (only one
 made before v0.9.0 does). After the close, `hardcount-doctor` reports each
 such period as `usage_billed_once_per_customer_meter_window`.
@@ -760,7 +761,13 @@ Before you upgrade, on the release you run now:
      spend-threshold invoice billed (`POST /v1/credit-notes`). If the
      spend-threshold invoice is not paid, you can void it instead, before
      or after the upgrade: the period's own invoice then bills its usage
-     once.
+     once. With this choice the thresholds stay set until the upgrade, so
+     one can still be crossed: run step 2 again right after the upgrade
+     (the query works on the new release too) and treat each new row the
+     same way.
+   - A subscription of a customer on a test clock needs neither: the
+     upgrade from v0.10.0 deletes every test clock and every customer on
+     one (migration 00241).
 4. Just before you upgrade, run step 2 again: a threshold crossed in the
    meantime adds a row. Then take the backup (step 2 of
    [Before you upgrade](#before-you-upgrade)) and upgrade as the rest of
@@ -770,6 +777,28 @@ A subscription in step 1 that has no spend-threshold invoice in its open
 period is billed as before: the period's usage on the period's own invoice.
 When its spend reaches the amount, no early invoice is made and no
 `subscription.threshold_crossed` is sent.
+
+Three more things to check for the periods of step 2, and for
+spend-threshold invoices of periods already closed:
+
+- **One-off invoices you made for usage flagged `after_close`.** Before the
+  upgrade, usage stamped before the end of a paid spend-threshold invoice
+  was flagged `after_close` (a held-usage release counted it
+  `outside_open_period`), and the docs said to bill it with a one-off
+  invoice. After the upgrade the close of such a period bills that usage
+  itself. If you made a one-off invoice for it, void it or issue a credit
+  note, or the usage is billed twice.
+- **Do not void a spend-threshold invoice of a period that closed before
+  the upgrade** unless you mean to give that usage away. That period's own
+  invoice billed only from the spend-threshold invoice's end, so voiding it
+  leaves its usage on no invoice. To bill that usage again, make a one-off
+  invoice
+  ([late usage](ops/runbook/invoice-timing-late-usage.md#a-period-with-a-threshold-invoice)).
+- **A spend-threshold invoice still unpaid at the upgrade** uses credit as
+  any one-off invoice does: a credit grant must be valid on the day the
+  invoice is collected, not the day it was issued. A grant that expires in
+  between no longer waits for that invoice, and a refund of unused credit
+  no longer waits for it either.
 
 What an API client loses:
 

@@ -336,4 +336,7 @@ Billing thresholds are removed (migration 00259), so Hardcount writes no
 new "spend threshold crossed" line. That was the only example of the Check
 basis in the Time table, and the subject of the risk about check-basis rows
 on a test clock. The rule stays for any later line Hardcount finds by
-checking. Rows already stored keep their wording and their time.
+checking. Rows already stored keep their wording and their time. A stored
+crossing names its invoice by the number its row recorded, as text and
+without a link. Rule 8 links an invoice only when something checks that it
+still exists, and no code is kept to check for a removed feature's rows.
