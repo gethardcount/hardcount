@@ -13,7 +13,8 @@ back silently, and what nobody uses is gone.
 
 - **Done:** API keys, the path a request travels, and time: one piece of
   work reads one time. In subscriptions: trials, pausing collection, seat
-  counts and changes in the middle of a period are removed.
+  counts, changes in the middle of a period and spend thresholds are
+  removed.
 - **After that:** the rest of subscriptions, then invoices, payments,
   dunning and signing in.
 
@@ -46,7 +47,9 @@ In this order:
    up. Today's public cost page gives the figures to your app; this is a
    page a customer can use on their own.
 4. **Automatic top-ups.** When the balance falls below a level, the
-   customer's card is charged for more credit.
+   customer's card is charged for more credit. Today this is your own code,
+   from the recipe in the guide
+   ([how](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
 5. **A check against the gateway's own log.** Today you compare Hardcount's
    usage with the gateway's spend log with SQL
    ([how](ops/runbook/litellm-spend-gap.md)).
@@ -129,13 +132,20 @@ Each item waits until someone using Hardcount needs it:
 
 ## Shipped recently
 
-November 2026, v0.9.1 to v0.10.0 (see the [changelog](../CHANGELOG.md)):
+November 2026, v0.11.0 (see the [changelog](../CHANGELOG.md)):
+
+- **Prepaid credit is sold as a top-up.** An invoice for credit that the customer pays by card on its page, issued when it is paid. Unused credit can be refunded, and money returned in Stripe takes its credit back ([guide](guides/sell-prepaid-credit.md)).
+- **A gateway's usage-only key reads a customer's live credit balance,** so one key reports usage and tells the gateway when to stop serving ([how](stop-usage-when-credit-runs-out.md)).
+- **What only a general subscription product needs is removed:** test clocks, trials, pausing collection, a cancel on a chosen date, item changes in the middle of a period, item quantities and spend thresholds ([upgrade notes](upgrades.md)).
+- **The dashboard's first steps follow the path:** connect Stripe, make a gateway key, set prices, put a customer on a plan, sell credit. The demo sells credit too.
+
+November 2026, v0.9.1 to v0.10.0:
 
 - **Each API route states who may call it,** and a request that was refused no longer holds its `Idempotency-Key`.
 - **Draft subscriptions and the `X-API-Key` header are removed.** A subscription starts when it is created, and a key is sent as `Authorization: Bearer`.
 - **A restored database catches up with Stripe before it serves.** After a restore, Hardcount refuses to start until `hardcount restore catch-up` has applied every payment, refund, dispute and saved card Stripe recorded since the backup ([ADR-135](adr/135-restore-refuses-to-serve-until-caught-up.md)).
 - **A refund made in the Stripe dashboard is recorded.** It becomes a credit note when it plainly fits the invoice, so the documents and Stripe Tax match the card; otherwise the invoice shows a notice ([ADR-134](adr/134-refunds-made-in-stripe-are-recorded.md)).
-- **A usage-only API key for LiteLLM and other gateways.** It can send usage events and nothing else ([key types](api-keys.md#key-types)). The platform key type and `/v1/tenants`, which nothing could use, are removed ([ADR-133](adr/133-api-key-types-secret-and-ingest.md)).
+- **A usage-only API key for LiteLLM and other gateways.** It sends usage events ([key types](api-keys.md#key-types)). The platform key type and `/v1/tenants`, which nothing could use, are removed ([ADR-133](adr/133-api-key-types-secret-and-ingest.md)).
 
 October 2026, v0.9.0 ([everything it changes](../CHANGELOG.md)):
 

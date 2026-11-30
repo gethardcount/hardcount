@@ -19,7 +19,19 @@ original text.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-30
+
+Hardcount now sells prepaid credit as a top-up: an invoice for credit that the customer pays by card on its page, issued when it is paid. A gateway's usage-only key reads what a customer has left, unused credit can be refunded, and money returned in Stripe takes its credit back. What only a general subscription product needs is removed. That is test clocks, trials, pausing collection, a cancel on a chosen date, item changes in the middle of a period, item quantities, several retry policies and spend thresholds. The dashboard's first steps and the demo follow the same path: sell credit, send usage, read what is left.
+
 **Before upgrading:**
+
+This upgrade cannot be done one copy at a time: its migrations drop columns the earlier version reads. In order:
+
+1. On the version you run now, read the list below and do what applies. The [upgrade notes](docs/upgrades.md) have the steps and the queries.
+2. Stop every copy of the earlier version, then take a backup.
+3. Start v0.11.0. Its 22 migrations, 00238 to 00259, run on start. None refuses to run, so what the list asks for has to be done first.
+
+**Before you start v0.11.0:**
 
 - **Stop every copy of the earlier version before you start this one.** A copy of the earlier version could still make a test clock, or refuse a top-up's payment.
 - **Test clocks are removed.** Upgrading deletes every test clock and every customer on one, with everything they own (test mode only); the audit log keeps its rows.
@@ -5933,7 +5945,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/gethardcount/hardcount/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/gethardcount/hardcount/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/gethardcount/hardcount/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/gethardcount/hardcount/compare/v0.9.1...v0.9.2
