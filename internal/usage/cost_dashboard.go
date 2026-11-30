@@ -9,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // CostDashboardAssembler builds the sanitized projection served by
@@ -241,10 +240,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	// Empty-state short-circuit. Without an active sub the usage path
 	// requires an explicit window; we don't have one here so we return
 	// the empty-state envelope directly.
-	subs, _, err := a.subscriptions.List(ctx, subscription.ListFilter{
-		TenantID:   cust.TenantID,
-		CustomerID: cust.ID,
-	})
+	activeSubs, err := a.subscriptions.ListLiveByCustomer(ctx, cust.TenantID, cust.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list subscriptions: %w", err)
 	}
@@ -267,13 +263,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 
-	activeCount := 0
-	for _, s := range subs {
-		if s.Status == domain.SubscriptionActive {
-			activeCount++
-		}
-	}
-	if activeCount == 0 {
+	if len(activeSubs) == 0 {
 		return CostDashboardProjection{
 			Credits:       credits,
 			CustomerID:    cust.ID,

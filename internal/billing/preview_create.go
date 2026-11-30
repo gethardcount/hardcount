@@ -8,7 +8,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // CustomerLookup is the narrow surface PreviewService needs from
@@ -18,12 +17,11 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister lists a customer's subscriptions and reads one by id,
-// so CreatePreview can choose a subscription when the request names none.
-// Its List is the same method as usage.SubscriptionLister's, so one
-// subscription store serves both.
+// SubscriptionLister lists a customer's active subscriptions, oldest first,
+// and reads one by id, so CreatePreview can choose a subscription when the
+// request names none. Implemented by *subscription.PostgresStore.
 type SubscriptionLister interface {
-	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
+	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 }
 
@@ -146,10 +144,7 @@ func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, cust
 		return sub, nil
 	}
 
-	subs, _, err := s.subscriptions.List(ctx, subscription.ListFilter{
-		TenantID:   tenantID,
-		CustomerID: customerID,
-	})
+	subs, err := s.subscriptions.ListLiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.Subscription{}, fmt.Errorf("list subscriptions: %w", err)
 	}
@@ -164,21 +159,17 @@ func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, cust
 	return primary, nil
 }
 
-// pickPrimarySubscription mirrors customer-usage's "primary active
-// subscription" heuristic: filter to active, pick the most
-// recent current_period_start. A canceled sub is excluded: it has no
-// projected bill to preview.
+// pickPrimarySubscription picks, of active subscriptions listed oldest first,
+// the one whose current period started last; of two that started together,
+// the newest. The usage summary makes the same pick (usage.resolvePeriod).
 func pickPrimarySubscription(subs []domain.Subscription) (domain.Subscription, bool) {
 	var primary *domain.Subscription
 	for i := range subs {
 		sub := &subs[i]
-		if sub.Status != domain.SubscriptionActive {
-			continue
-		}
 		if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 			continue
 		}
-		if primary == nil || sub.CurrentBillingPeriodStart.After(*primary.CurrentBillingPeriodStart) {
+		if primary == nil || !sub.CurrentBillingPeriodStart.Before(*primary.CurrentBillingPeriodStart) {
 			primary = sub
 		}
 	}

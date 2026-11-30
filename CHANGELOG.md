@@ -33,6 +33,7 @@ original text.
 
 ### Fixed
 
+- **A customer with more than 50 subscriptions no longer loses an active one behind newer canceled ones.** The invoice preview and the usage summary answered `422` `customer_has_no_subscription`, or usage totals left the subscription out; the cost dashboard showed none. Past 100, the dashboard's customer page showed no active subscription and could pick the wrong currency, and the plan page counted too few. Over 1,000 active subscriptions, these reads fail instead of answering from a part.
 - **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)
 - **A declined card is logged at `INFO` or `WARN`, not `ERROR`.**
 - **An invoice is never finalized while its tax is pending.** With Stripe Tax, two finalize requests at once, or a finalize beside a tax retry, could do it. Finalize now answers `409` `invalid_state`. `hardcount-doctor` checks for it. [Errors](docs/api/errors.md#409-conflict)

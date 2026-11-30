@@ -202,7 +202,7 @@ func (s *PreviewService) CreatePreview(
 ### Subscription resolution
 
 - **Explicit `subscription_id`:** look it up via `subs.Get(ctx, tenantID, id)`; 404 propagates as `subscription_not_found`. Verify the sub belongs to the requested customer (defensive against the rare case where the operator typoed both IDs to plausible-looking-but-mismatched values); mismatch is `422 validation_error` (field=`subscription_id`).
-- **Implicit (no `subscription_id`):** `subs.List(ctx, ListFilter{CustomerID})` then filter to `active`/`trialing`. Pick the one with the latest `current_period_start` (same heuristic as customer-usage's "primary active subscription"). If zero matches, return `customer_has_no_subscription` so the cost dashboard's empty-state branch covers it.
+- **Implicit (no `subscription_id`):** `subs.ListLiveByCustomer(ctx, tenantID, customerID)`, the active subscriptions. Pick the one with the latest `current_period_start`, the newest of two that started together (same heuristic as customer-usage's "primary active subscription"). If zero matches, return `customer_has_no_subscription` so the cost dashboard's empty-state branch covers it.
 
 ### Period resolution
 

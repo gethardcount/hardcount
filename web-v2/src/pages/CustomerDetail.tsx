@@ -126,17 +126,7 @@ function sentEmailLabel(emailType: string): string {
   }
 }
 
-// Subscription bucketing on the customer detail page. Anchored to Stripe /
-// Lago / Orb / Recurly customer-page conventions: live subscriptions surface
-// first, canceled ones collapse under a toggle, and each row is a single
-// line with the next-event date as meta.
-function subIsTerminal(status: Subscription['status']): boolean {
-  switch (status) {
-    case 'active': return false
-    case 'canceled': return true
-  }
-}
-
+// subMeta is the date a subscription's row shows: its renewal or its cancel.
 function subMeta(sub: Subscription): string {
   // A scheduled cancel beats the "Renews …" arm below: a subscription that
   // stops on Sep 1 does not renew then. cancel_effective_at is the backend's
@@ -221,30 +211,24 @@ export default function CustomerDetailPage() {
     queryFn: () => api.listPlans().then(r => r.data.filter(p => p.status === 'active')),
   })
 
-  // Filtered by the server: filtering one page of every subscription here
-  // dropped this customer's once the tenant had more than a page. The
-  // server returns at most 100; `total` is the real count. The hook's query
-  // key is shared with the usage and currency cards, so it loads once.
-  const { data: subsPage } = useCustomerSubscriptions(id)
-  const allSubs = subsPage?.data
-  const subsTotal = subsPage?.total ?? allSubs?.length ?? 0
-
-  // Split subs into live and canceled, each most-recent first. Lets the card
-  // render live subscriptions front-and-center and tuck canceled ones under
-  // a toggle.
-  const subBuckets = useMemo(() => {
-    const sorted = [...(allSubs ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
-    return {
-      active: sorted.filter(s => !subIsTerminal(s.status)),
-      terminal: sorted.filter(s => subIsTerminal(s.status)),
-    }
-  }, [allSubs])
+  // The card shows active subscriptions, with canceled ones under a toggle.
+  // The server sends each newest first, at most 100; `total` is the real
+  // count.
+  const activeRead = useCustomerSubscriptions(id, 'active')
+  const canceledRead = useCustomerSubscriptions(id, 'canceled')
+  const activeSubs = activeRead.data?.data ?? []
+  const canceledSubs = canceledRead.data?.data ?? []
+  const canceledTotal = canceledRead.data?.total ?? canceledSubs.length
+  const subsLoaded = !!activeRead.data && !!canceledRead.data
+  const subsFailed = [activeRead, canceledRead].filter(read => read.isError && !read.data)
+  const subsShown = activeSubs.length + canceledSubs.length
+  const subsTotal = (activeRead.data?.total ?? activeSubs.length) + canceledTotal
   const [showAllActiveSubs, setShowAllActiveSubs] = useState(false)
   const [showTerminalSubs, setShowTerminalSubs] = useState(false)
   const SUB_VISIBLE_CAP = 5
   const activeSubsToShow = showAllActiveSubs
-    ? subBuckets.active
-    : subBuckets.active.slice(0, SUB_VISIBLE_CAP)
+    ? activeSubs
+    : activeSubs.slice(0, SUB_VISIBLE_CAP)
 
   // Operator-side PM list (post-FEAT-3 surface). Lists every attached
   // PM with brand/last4/exp + default flag, drives the multi-card UI
@@ -260,7 +244,7 @@ export default function CustomerDetailPage() {
   const chargeableCount = paymentMethods.filter(pm => pm.chargeable).length
   // Shift-left warning: this customer bills automatically but has no card
   // (2026-07-22 audit, P1-5). Derived from data already loaded above.
-  const needsCard = customerNeedsPaymentMethod(allSubs ?? [], paymentMethods)
+  const needsCard = customerNeedsPaymentMethod(activeSubs, paymentMethods)
   const [pmActionLoading, setPmActionLoading] = useState<string | null>(null)
   const [setupLinkDialogOpen, setSetupLinkDialogOpen] = useState(false)
 
@@ -484,7 +468,7 @@ export default function CustomerDetailPage() {
             )}
             <div className="flex-1 min-w-0 px-6 py-4">
               <p className="text-sm text-muted-foreground">Subscriptions</p>
-              <p className="text-sm font-medium text-foreground mt-1">{subsPage ? subsTotal : '…'}</p>
+              <p className="text-sm font-medium text-foreground mt-1">{subsLoaded ? subsTotal : '…'}</p>
             </div>
             <div className="flex-1 min-w-0 px-6 py-4">
               <p className="text-sm text-muted-foreground">Created</p>
@@ -619,9 +603,9 @@ export default function CustomerDetailPage() {
               <CardHeader>
                 <div className="flex items-center justify-between">
                   {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
-                  <CardTitle className="text-sm">Subscriptions{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
+                  <CardTitle className="text-sm">Subscriptions{subsLoaded ? ` (${subsTotal})` : ''}</CardTitle>
                   {/* With none yet, "Put on a plan" below is the one button. */}
-                  {!isArchived && allSubs?.length !== 0 && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
+                  {!isArchived && !(subsLoaded && subsTotal === 0) && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
                 </div>
               </CardHeader>
               <CardContent className="p-0">
@@ -637,17 +621,17 @@ export default function CustomerDetailPage() {
                       <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(sub)}</span>
                     </Link>
                   ))}
-                  {subBuckets.active.length > SUB_VISIBLE_CAP && !showAllActiveSubs && (
+                  {activeSubs.length > SUB_VISIBLE_CAP && !showAllActiveSubs && (
                     <button
                       type="button"
                       onClick={() => setShowAllActiveSubs(true)}
                       className="flex items-center gap-1 w-full px-6 py-2 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
                     >
                       <ChevronDown className="h-3 w-3" />
-                      Show {subBuckets.active.length - SUB_VISIBLE_CAP} more
+                      Show {activeSubs.length - SUB_VISIBLE_CAP} more
                     </button>
                   )}
-                  {subBuckets.terminal.length > 0 && (
+                  {canceledSubs.length > 0 && (
                     <>
                       <button
                         type="button"
@@ -656,9 +640,9 @@ export default function CustomerDetailPage() {
                         className="flex items-center gap-1 w-full px-6 py-2 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
                       >
                         {showTerminalSubs ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        {subBuckets.terminal.length} past {subBuckets.terminal.length === 1 ? 'subscription' : 'subscriptions'}
+                        {canceledTotal} past {canceledTotal === 1 ? 'subscription' : 'subscriptions'}
                       </button>
-                      {showTerminalSubs && subBuckets.terminal.map(sub => (
+                      {showTerminalSubs && canceledSubs.map(sub => (
                         <Link key={sub.id} to={`/subscriptions/${sub.id}`} className="flex items-center justify-between gap-3 px-6 py-2.5 hover:bg-accent/50 transition-colors">
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             <StatusBadge status={subscriptionStatus(sub)} className="shrink-0" />
@@ -669,10 +653,12 @@ export default function CustomerDetailPage() {
                       ))}
                     </>
                   )}
-                  {!allSubs && (
+                  {subsFailed.length > 0 ? (
+                    <LoadError what="this customer's subscriptions" error={subsFailed[0].error} onRetry={() => { for (const read of subsFailed) void read.refetch() }} className="py-6" />
+                  ) : !subsLoaded && (
                     <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
                   )}
-                  {allSubs && allSubs.length === 0 && (isArchived ? (
+                  {subsLoaded && subsTotal === 0 && (isArchived ? (
                     <p className="px-6 py-6 text-sm text-muted-foreground text-center">No subscriptions</p>
                   ) : (
                     // A new customer's first action: a plan is what bills them.
@@ -681,8 +667,8 @@ export default function CustomerDetailPage() {
                       <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>
                     </div>
                   ))}
-                  {allSubs && subsTotal > allSubs.length && (
-                    <p className="px-6 py-2 text-xs text-muted-foreground">Showing the first {allSubs.length} of {subsTotal}.</p>
+                  {subsLoaded && subsTotal > subsShown && (
+                    <p className="px-6 py-2 text-xs text-muted-foreground">Showing {subsShown} of {subsTotal}.</p>
                   )}
                 </div>
               </CardContent>

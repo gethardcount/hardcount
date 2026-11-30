@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -27,10 +26,10 @@ type recordingLister struct {
 	called      bool
 }
 
-func (r *recordingLister) List(ctx context.Context, _ subscription.ListFilter) ([]domain.Subscription, int, error) {
+func (r *recordingLister) ListLiveByCustomer(ctx context.Context, _, _ string) ([]domain.Subscription, error) {
 	r.called = true
 	r.gotLivemode = testutil.MustLivemode(ctx)
-	return nil, 0, nil
+	return nil, nil
 }
 
 // TestCostDashboard_PinsCustomerLivemode is the regression test for the

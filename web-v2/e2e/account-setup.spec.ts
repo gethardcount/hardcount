@@ -238,6 +238,9 @@ test('a used plan keeps its base fee and timing, and the Edit plan dialog says s
   expect((await api<PlanDetail>('GET', `/plans/${plan.id}`)).used).toBe(true)
 
   await page.goto(`/plans/${plan.id}`)
+  // The canceled subscription is not counted or listed.
+  await expect(page.getByText('Active subscriptions (0)', { exact: true })).toBeVisible()
+  await expect(page.getByText('No subscription is on this plan now.')).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit plan' })
   const sentence = 'A subscription is on this plan, was on it, or is scheduled to move to it. Create a new plan for a new fee.'
@@ -446,7 +449,7 @@ test('a price override for one customer: the form saves the negotiated rate, the
   // each subscriber's next period.
   await page.goto(`/plans/${plan.id}`)
   await expect(card(page, 'Usage prices (1)').getByTestId('plan-prices-notice')).toHaveText(
-    "Price changes apply from each subscriber's next billing period. A subscriber who joins this plan after a change, by subscribing, moving to it or adding it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
+    "Price changes apply from each subscriber's next billing period. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
 
   // Control: the list rate, 2 cents a call.
   expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, subscription.id))).toEqual([2])
