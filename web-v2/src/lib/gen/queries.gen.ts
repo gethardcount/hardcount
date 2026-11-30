@@ -5877,9 +5877,10 @@ export const getCreateSubscriptionUrl = () => {
  *
  * The plan's currency must match the customer's billing profile and
  * the customer's other `active` subscriptions; canceled ones do not
- * count. The plan may not bill a meter that another `active`
- * subscription of the customer bills. The customer and the plan must
- * not be archived.
+ * count. The customer may have no other `active` subscription on the
+ * plan or scheduled to move to it, and the plan may not bill a meter
+ * that another `active` subscription of the customer bills. The
+ * customer and the plan must not be archived.
  *
  * A subscription whose plan bills a non-zero base fee in advance is
  * saved together with its first invoice, in one database transaction:

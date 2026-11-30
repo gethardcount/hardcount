@@ -470,9 +470,10 @@ exception to the order, which kept a create from deadlocking with a
 teardown.*
 
 **Step 1a: the customer-rules lock** (amended 2026-11-10, [#1659](https://github.com/gethardcount/hardcount/pull/1659)).
-Four rules span a customer's subscriptions:
+Five rules span a customer's subscriptions:
 
 - one live item per meter (section 4 step 1);
+- one active subscription per plan (added 2026-11-30, `refuseSecondOnPlanTx`);
 - one currency ([ADR-100](100-currency-coherence-guard-ring.md));
 - no new subscription for an archived customer
   ([ADR-067](067-archive-blocks-never-cancels.md));

@@ -387,8 +387,9 @@ func (s *Service) rejectCurrencyMismatch(ctx context.Context, tenantID, customer
 // planID is the plan the write binds (the plan of a create, the new plan of
 // a plan change), already read by the caller. excludeSubID is the
 // subscription being changed ("" on Create), so its own plan and pending
-// plan do not conflict with the new plan. Skipped when PlanReader or
-// PlanMeterReader isn't wired (narrow unit tests), like every guard here.
+// plan do not conflict with the new plan. A subscription that has planID is
+// left out: the write answers already_on_plan for it. Skipped when PlanReader
+// or PlanMeterReader isn't wired (narrow unit tests), like every guard here.
 func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, excludeSubID, planID string) error {
 	if s.plans == nil || s.planMeters == nil {
 		return nil
@@ -397,7 +398,7 @@ func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, 
 	if err != nil {
 		return fmt.Errorf("read the meters of plan %s: %w", planID, err)
 	}
-	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, meters)
+	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, planID, meters)
 	if err != nil {
 		return err
 	}

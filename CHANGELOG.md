@@ -27,10 +27,8 @@ original text.
 ### Changed
 
 - **Breaking for API callers: a subscription holds one plan.** `POST /v1/subscriptions` takes `plan_id`; a body with `items` is refused with `422` naming it. A subscription carries `plan_id`, `pending_plan_id` and `pending_plan_effective_at`, and no `items`, in the API and in `subscription.*` webhook payloads. Schedule a plan change with `POST /v1/subscriptions/{id}/schedule-plan-change` and cancel it with `DELETE /v1/subscriptions/{id}/scheduled-plan-change`; `PATCH /v1/subscriptions/{id}/items/{itemID}` and `DELETE …/pending-change` answer `404`. The `subscription.pending_change.*` events lose `item_id`. The error code `item_changed` is gone, and the subscriptions export's `plan_ids` column is now `plan_id`. In the dashboard, a subscription is created on one plan and its page has **Change plan** ([upgrade notes](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
+- **Breaking for API callers: a customer has at most one active subscription on a plan.** Creating a second, or scheduling a change onto the plan, answers `409` `already_on_plan`; on a plan with meters that was `409` `invalid_state`. Two that already exist are kept, and adding a meter to their plan answers `409` `meter_overlap`. [Errors](docs/api/errors.md#409-conflict)
 - **Breaking for API callers: a plan's base fee is fixed once a subscription has used the plan,** canceled ones and scheduled changes included. `PATCH /v1/plans/{id}` answers `422` on `base_amount_cents`, not `plan`, and `live_subscription_count` is gone: read `used`. Before, a fee edited before an ended period was billed changed that bill. Create a new plan for a new fee.
-
-### Changed
-
 - **Breaking: Collect (`POST /v1/invoices/{id}/collect`) refuses an invoice's state with `409`, not `422` `validation_error`.** The codes are `invoice_already_paid`, `not_payable`, `payment_in_progress`, `no_payment_method` and `no_amount_due`. Code that reads the `422` must read these. [Errors](docs/api/errors.md#409-conflict)
 
 ### Fixed
