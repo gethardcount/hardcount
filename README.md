@@ -22,11 +22,11 @@ Free and open source (MIT): no paid edition, no fee on what you bill, and light 
 
 ## What it looks like
 
-One month of AI usage for one customer, from the [demo](#quick-start) in test mode: one invoice line per model and token type, $5.73 due. Your margin on it is 51.9% (Sonnet 67.1%, Haiku 20.0%), shown only to you. **▶ [Watch the 65-second walkthrough](https://gethardcount.com/#looks)**, narrated, with captions.
+From the [demo](#quick-start), in test mode: a customer bought $50.00 of credit and used $5.73 of it. The invoice has one line per model and token type, and the credit pays it, which leaves $44.27. Your margin on it is 51.9% (Sonnet 67.1%, Haiku 20.0%), shown only to you.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-invoice-dark.png">
-  <img alt="Invoice HC-000025 in the dashboard, from Example AI Ltd to ACME Corp: input, output and cache_read lines for claude-sonnet-4.5 and input and output lines for claude-haiku-4.5, priced per 1M tokens, $5.73 due." src="docs/assets/readme-invoice-light.png" width="100%">
+  <img alt="Invoice HC-000002 in the dashboard, from Example AI Ltd to ACME Corp: input, output and cache_read lines for claude-sonnet-4.5 and input and output lines for claude-haiku-4.5, priced per 1M tokens. Subtotal $5.73, credits applied $5.73, amount due $0.00." src="docs/assets/readme-invoice-light.png" width="100%">
 </picture>
 
 ---
