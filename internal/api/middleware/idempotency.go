@@ -14,8 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	chimw "github.com/go-chi/chi/v5/middleware"
-
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
@@ -115,8 +113,10 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	livemode, err := postgres.Livemode(r.Context())
-	if err != nil {
+	// Refuse a request with no mode (test or live) on its context. Without
+	// one, reserveKey's transaction fails and the client gets a 503 "retry"
+	// that fails the same way every time.
+	if _, err := postgres.Livemode(r.Context()); err != nil {
 		respond.FromError(w, r, err, "idempotency")
 		return
 	}
@@ -166,19 +166,16 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
 	g.next.ServeHTTP(recorder, r.WithContext(ctx))
 
-	// Store the answer on a background context, so it is kept for the retry
-	// even if the client hung up after the change committed. The context
-	// carries the two things the store needs from the request:
-	//   - its mode (test or live), for the tenant transaction;
-	//   - its request id, for the log lines (mw.RequestID keeps it under
-	//     chi's key).
-	bgCtx := context.WithValue(postgres.WithLivemode(context.Background(), livemode), chimw.RequestIDKey, chimw.GetReqID(r.Context()))
-
+	// Store or free the key on the handler's context. The client cannot
+	// cancel it, so the answer is kept for the retry even if the client hung
+	// up after the change committed. It has no deadline of its own: the
+	// route's time limit sits on a child context, and each key statement
+	// sets its own (keyQueryTimeout).
 	if freesKey(recorder.statusCode, bodyRefused()) {
-		releaseKey(bgCtx, g.db, tenantID, key, recorder.statusCode)
+		releaseKey(ctx, g.db, tenantID, key, recorder.statusCode)
 		return
 	}
-	finalizeKey(bgCtx, g.db, tenantID, key,
+	finalizeKey(ctx, g.db, tenantID, key,
 		recorder.statusCode, recorder.body.Bytes())
 }
 
