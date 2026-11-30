@@ -12,9 +12,9 @@ the screen, and that the main things an operator does work end to end.
   signed out, and the emailed-link pages with no code.
 - `journeys.spec.ts` signs in, creates a customer, creates a subscription,
   finds an open invoice in the invoices list and opens it, opens the
-  public invoice page, grants credits and sells credit. Sell credit with
+  public invoice page, grants credit and sells credit. Sell credit with
   "Decide later" must land on an unpaid top-up with Withdraw and no PDF. In
-  Grant credits, it picks the
+  Grant credit, it picks the
   second of two customers with the same name with the keyboard, and checks
   that the grant goes to that customer. It picks a credit expiry day on a
   grant and on a commit line, and checks that the dashboard sends the next
@@ -106,8 +106,8 @@ the screen, and that the main things an operator does work end to end.
   closes when the page changes, also on Back.
 - `workspace-settings.spec.ts` holds back the account settings. The Pricing
   page and a customer's page must wait until they load. Create plan and
-  Grant credits must then send the account currency. When a read Grant
-  credits needs fails, the dialog must say so, with a Retry that loads it.
+  Grant credit must then send the account currency. When a read Grant
+  credit needs fails, the dialog must say so, with a Retry that loads it.
   The spec also saves a new time zone and currency in Settings. The Usage
   page and Create plan must use them without a reload, also after a switch
   to the other mode, and Home must read its figures again. A save must send

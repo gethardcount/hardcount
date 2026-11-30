@@ -50,9 +50,10 @@ type attentionContext struct {
 	//
 	// The no-payment-method notices read it too (ADR-060 amendment
 	// 2026-10-30): without Stripe no card can be added online, so they say
-	// the invoice is emailed instead of a setup link. Unlike the other
-	// fields, its zero value (false) is not the old behaviour: it selects
-	// the no-Stripe copy. The invoice service reads it for every page; a
+	// the invoice is emailed instead of a setup link. The unpaid top-up
+	// notice reads it as well: without Stripe its payment page can't take a
+	// card, so it offers no payment link. Unlike the other fields, its zero
+	// value (false) is not the old behaviour: it selects the no-Stripe copy. The invoice service reads it for every page; a
 	// read error leaves it false (logged), display only.
 	StripeConnected bool
 
@@ -77,8 +78,9 @@ type attentionContext struct {
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
 	// hosted invoice page offers no Pay button (Stripe would have no page to
 	// send the customer back to), and invoice emails carry no payment link. The
-	// payment-failure notices then stop sending the operator to that page.
-	// Zero value (false) means the page takes payment.
+	// payment-failure notices then stop sending the operator to that page,
+	// and the unpaid top-up notice offers no payment link. Zero value (false)
+	// means the page takes payment.
 	HostedPayOff bool
 
 	// SetupLinkCopyOff is true when this server has no CUSTOMER_PORTAL_URL:
@@ -88,11 +90,12 @@ type attentionContext struct {
 	SetupLinkCopyOff bool
 
 	// InvoiceEmailOff is true when this server cannot send email at all (SMTP
-	// is not set up). Read only by the no-payment-method notices while Stripe
-	// is not connected (StripeConnected false): the collector then emails the
+	// is not set up). Read by the no-payment-method notices while Stripe is
+	// not connected (StripeConnected false): the collector then emails the
 	// customer the invoice instead of a setup link (ADR-060 amendment
-	// 2026-10-30), and refuses without SMTP. Zero value (false) means sending
-	// works.
+	// 2026-10-30), and refuses without SMTP. Read by the unpaid top-up notice
+	// too, which then offers no Email payment link. Zero value (false) means
+	// sending works.
 	InvoiceEmailOff bool
 
 	// Now is wall-clock now, used only to age the in-flight payment banner
@@ -108,7 +111,7 @@ type attentionContext struct {
 	// (HostedCheckoutLiveSQL). While it holds, every Hardcount charge refuses to
 	// start (ADR-068 "one payer at a time"), so a banner offering Retry would
 	// offer a button that is refused. The invoice service reads it for
-	// finalized, unpaid invoices only.
+	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
 	PaymentPageOpen bool
 
 	// RetryBlockingDeclineCode is set when dunning retries skip the
@@ -291,7 +294,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// is open no Hardcount charge can start, so their banners' Retry / Charge now
 	// would be refused, and a dunning retry date reads as overdue when it is
 	// held.
-	case inv.Status == domain.InvoiceFinalized && atc.PaymentPageOpen:
+	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
@@ -306,6 +309,8 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
 		return classifyAmountBelowMinimum(inv)
+	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending:
+		return classifyTopupAwaitingPayment(inv, atc)
 	// Before payment_scheduled: "no card" is the reason to act on, not the
 	// next tick's retry, which skips again until a card is added.
 	case queuedWithNoCard(inv, atc.HasPaymentMethod):
@@ -803,6 +808,55 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 		Since: &since,
 		DueBy: inv.DueAt,
 	}
+}
+
+// classifyTopupAwaitingPayment is the notice on a top-up nobody has paid,
+// with nothing charged. It offers what can work here. A card payment needs
+// an amount Stripe accepts (a top-up can carry the below-minimum stamp, which
+// BelowStripeMinimum leaves to finalized invoices), then, in the order the
+// send refuses (topupSendRefusal), the hosted page's address, the top-up's
+// link token and Stripe in this mode; emailing the link also needs SMTP.
+// Record a payment is offered in every case: this notice shows only while
+// nothing is charged and no payment page is open (the page-open notice comes
+// first), when nothing holds a recorded payment back.
+func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *domain.Attention {
+	since := inv.CreatedAt
+	att := &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonTopupAwaitingPayment,
+		Since:    &since,
+	}
+	record := domain.AttentionActionItem{Code: domain.AttentionActionRecordPayment, Label: "Record a payment"}
+	switch {
+	case inv.BelowMinimumAt != nil:
+		att.Code = "topup.below_minimum"
+		att.Message = "Stripe refused this amount as below its minimum charge, so it can't be paid by card."
+		att.Detail = "Record a payment you received, or withdraw the top-up and sell a larger one."
+	case atc.HostedPayOff:
+		att.Code = "topup.payment_page_off"
+		att.Message = "This server has no payment page address, so the customer can't pay this top-up online."
+		att.Detail = "Record a payment you received. To send the payment link, set HOSTED_INVOICE_BASE_URL to your hosted invoice page's address and restart."
+	case inv.PublicToken == "":
+		att.Code = "topup.payment_link_missing"
+		att.Message = "This top-up's payment link can't be built, so the customer can't pay it online."
+		att.Detail = "Record a payment you received, or withdraw the top-up and create another."
+	case !atc.StripeConnected:
+		att.Code = "topup.stripe_not_connected"
+		att.Message = "Stripe isn't connected in this mode, so the payment page can't take a card."
+		att.Detail = "Record a payment you received. To take a card, connect Stripe under Settings, then send the payment link."
+	default:
+		att.Code = "topup.awaiting_payment"
+		att.Message = "Nothing is charged until the customer pays: send them the payment link, or record a payment you received."
+		att.Detail = "The customer pays by card on the payment page, and the credit is added when the payment goes through."
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionCopyPaymentLink, Label: "Copy payment link"}}
+		if atc.InvoiceEmailOff {
+			att.Message += "\nThis server can't send email, so copy the link and send it yourself."
+		} else {
+			att.Actions = append(att.Actions, domain.AttentionActionItem{Code: domain.AttentionActionSendReminder, Label: "Email payment link"})
+		}
+	}
+	att.Actions = append(att.Actions, record)
+	return att
 }
 
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose

@@ -2,7 +2,7 @@
 // from one fact the hook reads.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { hasPricedPlan, isGatewayKey, setupProgress, setupSteps, type SetupFacts } from '../src/lib/setupSteps.ts'
+import { createKeyFromLink, hasPricedPlan, isGatewayKey, setupProgress, setupSteps, type SetupFacts } from '../src/lib/setupSteps.ts'
 
 const NONE: SetupFacts = {
   stripe: 'none',
@@ -84,4 +84,14 @@ test('prices are set once a plan has a usage price; a base fee alone is not one'
   assert.equal(hasPricedPlan([]), false)
   assert.equal(hasPricedPlan([{ prices: [] }, { prices: null }, {}]), false)
   assert.equal(hasPricedPlan([{ prices: [] }, { prices: [{ id: 'hc_prc_1' }] }]), true)
+})
+
+// The operator follows the key step for the gateway's key, so its link opens
+// Create API key on Usage only; the page's own button keeps the default.
+test('the key step opens Create API key on Usage only', () => {
+  const key = setupSteps(NONE).find(s => s.key === 'key')!
+  assert.deepEqual(key.actions, [{ label: 'Make a key', to: '/api-keys?create=ingest' }])
+  assert.equal(createKeyFromLink(new URLSearchParams('create=ingest')), 'ingest')
+  assert.equal(createKeyFromLink(new URLSearchParams('')), null)
+  assert.equal(createKeyFromLink(new URLSearchParams('create=secret')), null)
 })

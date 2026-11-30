@@ -104,10 +104,10 @@ export function describeAction(entry: AuditEntry): string {
     case 'retry_tax': return `Retried tax on ${label || 'invoice'}`
     case 'issue': return `Issued ${label || 'credit note'}`
     case 'resolve': return `Resolved ${label || 'payment retries'}`
-    case 'grant': return `Granted credits${label ? ` to ${label}` : ''}`
+    case 'grant': return `Granted credit${label ? ` to ${label}` : ''}`
     case 'adjust': return `Adjusted credits${label ? ` for ${label}` : ''}`
     case 'credit.adjustment': return `Adjusted credits${label ? ` for ${label}` : ''}`
-    case 'credit.deduction': return `Deducted credits${label ? ` from ${label}` : ''}`
+    case 'credit.deduction': return `Deducted credit${label ? ` from ${label}` : ''}`
     case 'credit_note.issued': return `Issued credit note ${label}`
     case 'subscription.item_updated':
       // A plan change is scheduled for the period's end. A row with

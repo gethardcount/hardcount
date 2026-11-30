@@ -36,7 +36,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { LoadError } from '@/components/LoadError'
 import { Callout } from '@/components/Callout'
 import { Button } from '@/components/ui/button'
-import { activityCyclePeriodLabel, usageEstimateNote } from '@/lib/activityPeriod'
+import { activityCyclePeriodLabel, activityTotalLabel, usageEstimateNote } from '@/lib/activityPeriod'
 import { UNPRICED_SENTENCE, UNPRICED_TITLE, meterQuantityLine, unpricedLine, unpricedMeters } from '@/lib/unpricedUsage'
 import { previewView } from '@/lib/invoicePreview'
 import { invoicePreviewNotes } from '@/lib/invoicePreviewNotes'
@@ -479,7 +479,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
               projection lives on the Upcoming card above). */}
           <Card>
             <CardContent className="px-5 py-4">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">Billed usage</p>
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">{activityTotalLabel(data.period)}</p>
               <p className="text-2xl font-semibold tabular-nums mt-1">{totalText}</p>
               {estimateNote && (
                 <p className="text-xs text-muted-foreground mt-1">{estimateNote}</p>

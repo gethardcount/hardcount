@@ -57,7 +57,7 @@ test('the cycle read keeps one entry across visits, and a revisit draws it at on
     vi.setSystemTime(Date.parse('2031-03-01T12:00:01Z'))
     const page = draw()
     assert.equal(cycleReads().length, 1)
-    assert.match(page, /Billed usage \$12\.34/)
+    assert.match(page, /Usage this period \$12\.34/)
   } finally {
     vi.useRealTimers()
   }

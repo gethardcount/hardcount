@@ -1996,3 +1996,101 @@ func TestClassifyRefundedInStripe_OnAnAnomalyInvoice(t *testing.T) {
 		t.Errorf("actions = %v, want the anomaly's %v", att.Actions, plain.Actions)
 	}
 }
+
+func unpaidTopup() domain.Invoice {
+	inv := draft()
+	inv.BillingReason = domain.BillingReasonTopup
+	inv.PublicToken = "tok_1"
+	inv.CreatedAt = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	return inv
+}
+
+// An unpaid top-up says what to do next, and offers only what can work on
+// this server and mode: the payment link needs the hosted page, its token and
+// Stripe; emailing it also needs SMTP. Record a payment is offered in each.
+func TestTopupAwaitingPaymentAttention(t *testing.T) {
+	const offLine = "This server can't send email, so copy the link and send it yourself."
+	noToken := unpaidTopup()
+	noToken.PublicToken = ""
+	below := unpaidTopup()
+	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	below.BelowMinimumAt = &at
+	cases := []struct {
+		name    string
+		inv     domain.Invoice
+		atc     attentionContext
+		code    string
+		offLine bool
+		actions []domain.AttentionAction
+	}{
+		{"can pay", unpaidTopup(), attentionContext{StripeConnected: true}, "topup.awaiting_payment", false,
+			[]domain.AttentionAction{domain.AttentionActionCopyPaymentLink, domain.AttentionActionSendReminder, domain.AttentionActionRecordPayment}},
+		{"email off", unpaidTopup(), attentionContext{StripeConnected: true, InvoiceEmailOff: true}, "topup.awaiting_payment", true,
+			[]domain.AttentionAction{domain.AttentionActionCopyPaymentLink, domain.AttentionActionRecordPayment}},
+		{"no Stripe", unpaidTopup(), attentionContext{}, "topup.stripe_not_connected", false,
+			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
+		{"no hosted page", unpaidTopup(), attentionContext{StripeConnected: true, HostedPayOff: true}, "topup.payment_page_off", false,
+			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
+		{"no link token", noToken, attentionContext{StripeConnected: true}, "topup.payment_link_missing", false,
+			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
+		{"below Stripe's minimum", below, attentionContext{StripeConnected: true}, "topup.below_minimum", false,
+			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			att := classifyInvoiceAttention(tc.inv, tc.atc)
+			if att == nil || att.Reason != domain.AttentionReasonTopupAwaitingPayment || att.Code != tc.code {
+				t.Fatalf("got %+v, want %s / %s", att, domain.AttentionReasonTopupAwaitingPayment, tc.code)
+			}
+			if att.Severity != domain.AttentionSeverityInfo || att.Since == nil || !att.Since.Equal(tc.inv.CreatedAt) {
+				t.Errorf("severity %s since %v, want info since the top-up was created", att.Severity, att.Since)
+			}
+			checkShape(t, att.Message)
+			if got := strings.Contains(att.Message, offLine); got != tc.offLine {
+				t.Errorf("message %q: email-off line shown = %v, want %v", att.Message, got, tc.offLine)
+			}
+			if got := actionCodes(att); !sameActions(got, tc.actions...) {
+				t.Errorf("actions = %v, want %v", got, tc.actions)
+			}
+			// Without a working link, nothing may promise one.
+			if !sameActions(actionCodes(att)[:1], domain.AttentionActionCopyPaymentLink) && strings.Contains(att.Message, "send them the payment link") {
+				t.Errorf("message %q offers a link that can't work", att.Message)
+			}
+		})
+	}
+}
+
+// The notice is only for a top-up with nothing charged: a failed or
+// unconfirmed charge, a paid or withdrawn top-up and an ordinary draft each
+// keep their own outcome.
+func TestTopupAwaitingPaymentAttention_OnlyWhileNothingIsCharged(t *testing.T) {
+	connected := attentionContext{StripeConnected: true}
+	failed := unpaidTopup()
+	failed.PaymentStatus = domain.PaymentFailed
+	unknown := unpaidTopup()
+	unknown.PaymentStatus = domain.PaymentUnknown
+	paid := unpaidTopup()
+	paid.Status = domain.InvoicePaid
+	withdrawn := unpaidTopup()
+	withdrawn.Status = domain.InvoiceVoided
+	for name, inv := range map[string]domain.Invoice{
+		"failed": failed, "unknown": unknown, "paid": paid, "withdrawn": withdrawn, "ordinary draft": draft(),
+	} {
+		if att := classifyInvoiceAttention(inv, connected); att != nil && att.Reason == domain.AttentionReasonTopupAwaitingPayment {
+			t.Errorf("%s: got the top-up awaiting-payment notice", name)
+		}
+	}
+}
+
+// While the customer has a top-up's payment page open, no charge can start
+// and nothing may be recorded beside it: the page-open notice shows, with no
+// action, whatever the server can send.
+func TestTopupAwaitingPaymentAttention_PageOpenComesFirst(t *testing.T) {
+	att := classifyInvoiceAttention(unpaidTopup(), attentionContext{StripeConnected: true, PaymentPageOpen: true})
+	if att == nil || att.Code != "payment.page_open" {
+		t.Fatalf("got %+v, want the payment.page_open notice", att)
+	}
+	if len(att.Actions) != 0 {
+		t.Errorf("actions = %v, want none", actionCodes(att))
+	}
+}

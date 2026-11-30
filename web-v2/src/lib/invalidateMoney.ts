@@ -17,6 +17,8 @@ export function invalidateMoneySurfaces(
 ) {
   const { customerId, invoiceId } = opts
   qc.invalidateQueries({ queryKey: customerId ? ['customer-balance', customerId] : ['customer-balance'] })
+  // The live credit read (the generated client's key, one per customer).
+  qc.invalidateQueries({ predicate: q => isLiveCreditKey(q.queryKey, customerId) })
   qc.invalidateQueries({ queryKey: customerId ? ['credit-grants', customerId] : ['credit-grants'] })
   qc.invalidateQueries({ queryKey: customerId ? ['customer-overview', customerId] : ['customer-overview'] })
   qc.invalidateQueries({ queryKey: ['credits'] })
@@ -51,4 +53,9 @@ export function invalidateDefaultCurrencyFigures(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['dashboard-chart'] })
   qc.invalidateQueries({ queryKey: ['dunning-stats'] })
   qc.invalidateQueries({ queryKey: ['credit-notes', 'stats'] })
+}
+
+function isLiveCreditKey(key: readonly unknown[], customerId: string | undefined): boolean {
+  const k = key[0]
+  return typeof k === 'string' && (customerId ? k === `/v1/credits/balance/${customerId}/live` : /^\/v1\/credits\/balance\/[^/]+\/live$/.test(k))
 }

@@ -166,19 +166,19 @@ test('create a customer: it opens on their page, which offers a plan first', asy
 test('create a subscription for a customer', async ({ page }) => {
   const plan = await createPlan()
   const customer = await createCustomer()
-  const id = uniq()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create subscription' })
-  await dialog.getByLabel('Display name').fill(`UI Subscription ${id}`)
-  await dialog.getByLabel('Code').fill(`ui-sub-${id}`)
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
+  // It asks for the plan, not a name or a code: it takes the plan's name, and
+  // its code is the customer's external ID and the plan's code.
+  await expect(dialog.getByLabel('Code')).toHaveCount(0)
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
-  await dialog.getByRole('button', { name: 'Create subscription' }).click()
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
   await expect(dialog).toBeHidden()
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
-  expect(subs.data.map(s => [s.code, s.status])).toEqual([[`ui-sub-${id}`, 'active']])
-  await expect(page.getByRole('link', { name: `UI Subscription ${id}` })).toBeVisible()
+  expect(subs.data.map(s => [s.code, s.display_name, s.status])).toEqual([[`${customer.external_id}-${plan.code}`, plan.name, 'active']])
+  await expect(page.getByRole('link', { name: plan.name })).toBeVisible()
 })
 
 // A plan billed in advance: a subscription that starts bills its first month
@@ -194,14 +194,11 @@ function createAdvancePlan(): Promise<Plan> {
 test('a new subscription starts now and bills its first month', async ({ page }) => {
   const plan = await createAdvancePlan()
   const customer = await createCustomer()
-  const id = uniq()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create subscription' })
-  await dialog.getByLabel('Display name').fill(`UI Now ${id}`)
-  await dialog.getByLabel('Code').fill(`ui-now-${id}`)
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
-  await dialog.getByRole('button', { name: 'Create subscription' }).click()
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
   await expect(dialog).toBeHidden()
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
@@ -291,7 +288,7 @@ test('the Home cards show credit held, credit sold, paid and usage billed, each 
   await expect(page.getByRole('heading', { level: 1, name: 'Home', exact: true })).toBeVisible()
   // Each definition is on its card as text, not only in a hover tooltip.
   const card = (definition: string) => page.getByText(definition, { exact: true }).locator('..')
-  await expect(card('Credit your customers can still spend, in each currency.')).toContainText('$100.00 + €25.00')
+  await expect(card('Credit your customers hold in each currency, before usage not invoiced yet.')).toContainText('$100.00 + €25.00')
   await expect(card('Credit bought with top-ups paid in this period. A discounted top-up counts the credit it gave, not its price.')).toContainText('$100.00')
   await expect(card('What customers paid for invoices paid in this period, by card or offline. Credit is counted once, when it was bought.')).toContainText('$90.00')
   await expect(card('Usage on invoices issued in this period. Void invoices are not counted.')).toContainText('$0.00')
@@ -498,20 +495,20 @@ test('Escape closes the mobile menu', async ({ page }) => {
   await expect(close).not.toBeInViewport()
 })
 
-test('grant credits and see the balance', async ({ page }) => {
+test('grant credit and see the balance', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
-  await page.getByRole('link', { name: /Credit balance/ }).click()
+  await page.getByRole('link', { name: /Credit left/ }).click()
   // Wait for the Credit page itself (the URL changes before it renders), so
   // the heading checked is its own: a customer with no credit is named too.
   await expect(page.getByRole('link', { name: 'View customer' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1, name: customer.display_name, exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Grant', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credits' })
+  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
   await dialog.getByLabel(/^Amount/).fill('25.00')
   await dialog.getByLabel('Description').fill('E2E goodwill credit')
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
-  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
+  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credit' }).click()
   await expect(page.getByRole('row').filter({ hasText: 'E2E goodwill credit' })).toBeVisible()
 
   const balance = usdBalance(await api<{ data: { currency: string; balance_cents: number }[] }>('GET', `/credits/balance/${customer.id}`))
@@ -525,7 +522,7 @@ test('grant credits and see the balance', async ({ page }) => {
 test('sell credit, decide later, and land on the unpaid top-up', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Sell credit' }).click()
   const dialog = page.getByRole('dialog', { name: 'Sell credit' })
   await dialog.getByLabel(/^What the customer pays/).fill('90.00')
@@ -545,12 +542,27 @@ test('sell credit, decide later, and land on the unpaid top-up', async ({ page }
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem', { name: 'Withdraw' })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: /PDF/ })).toHaveCount(0)
+  await expect(menu.getByRole('menuitem', { name: 'Record a payment' })).toBeVisible()
+  await page.keyboard.press('Escape')
 
   const id = new URL(page.url()).pathname.split('/').pop()!
   const { invoice, line_items } = await api<{
-    invoice: Invoice & { billing_reason: string }
+    invoice: Invoice & { billing_reason: string; attention?: { reason: string; message: string; actions?: { code: string; label?: string }[] } }
     line_items: { commit_granted_cents?: number }[]
   }>('GET', `/invoices/${id}`)
+  // The notice is the server's: which reason the page can't take a card for
+  // depends on how the server runs (no Stripe here; no hosted page address in
+  // CI), so the page is checked against what the server says. With no Stripe
+  // in any setup, the payment link is never offered, and Record a payment,
+  // the menu's own action, always is.
+  const att = invoice.attention!
+  expect(att.reason).toBe('topup_awaiting_payment')
+  expect(att.actions?.map(a => a.code)).toEqual(['record_payment'])
+  await expect(page.getByText(att.message.split('\n')[0], { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy payment link' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await expect(page.getByRole('dialog', { name: 'Record a payment' })).toBeVisible()
+
   expect(invoice).toMatchObject({ status: 'draft', billing_reason: 'topup', invoice_number: '', amount_due_cents: 9000 })
   expect(line_items.map(l => l.commit_granted_cents)).toEqual([10000])
 })
@@ -567,8 +579,8 @@ test('a keyboard pick of the second of two same-named customers grants the credi
   expect(listed.data.map(c => c.display_name)).toEqual([name, name])
 
   await page.goto('/credits')
-  await page.getByRole('button', { name: 'Grant credits' }).first().click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credits' })
+  await page.getByRole('button', { name: 'Grant credit' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
   await dialog.getByRole('button', { name: 'Search customers...' }).click()
   await page.getByPlaceholder('Search...', { exact: true }).fill(name)
   // Wait until the list holds only the search's results. After a server
@@ -586,9 +598,9 @@ test('a keyboard pick of the second of two same-named customers grants the credi
 
   await dialog.getByLabel(/^Amount/).fill('12.00')
   await dialog.getByLabel('Description').fill('E2E credit for the second twin')
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
   const granting = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/credits/grant')
-  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credits' }).click()
+  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credit' }).click()
   const sent = (await granting).postDataJSON() as { customer_id: string }
   expect(sent.customer_id, 'the grant goes to the second customer in the list').toBe(listed.data[1].id)
 })
@@ -635,21 +647,21 @@ test('a credit grant valid through a picked day is sent as the next midnight and
   const zone = await workspaceZone()
   const picked = pickedDay(zone)
   await page.goto(`/customers/${customer.id}`)
-  await page.getByRole('link', { name: /Credit balance/ }).click()
+  await page.getByRole('link', { name: /Credit left/ }).click()
   // Wait for the Credit page itself (the URL changes before it renders), so
   // the heading checked is its own: a customer with no credit is named too.
   await expect(page.getByRole('link', { name: 'View customer' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1, name: customer.display_name, exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Grant', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credits' })
+  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
   await dialog.getByLabel(/^Amount/).fill('30.00')
   await dialog.getByLabel('Description').fill('E2E valid-through credit')
   await expect(dialog.getByText('Valid through', { exact: true })).toBeVisible()
   await dialog.getByPlaceholder('Never expires').fill(picked)
   await dialog.getByPlaceholder('Never expires').press('Enter')
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
   const granting = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/credits/grant')
-  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credits' }).click()
+  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credit' }).click()
   const sent = (await granting).postDataJSON() as { expires_at: string }
   expectNextMidnight(sent.expires_at, picked, zone)
 
@@ -671,20 +683,28 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
   const held = new Promise<void>(r => { release = r })
   await page.route(/\/v1\/plans(\?|$)/, async route => { await held; await route.continue() })
   await page.goto(`/customers/${customer.id}`)
-  const balance = page.getByRole('link', { name: /Credit balance/ })
+  const balance = page.getByRole('link', { name: /Credit left/ })
   const newInvoice = page.getByRole('button', { name: 'New invoice' })
   await expect(newInvoice).toBeDisabled()
-  await expect(balance).toContainText('—')
+  // The credit figure comes from the live read, which names the currency of
+  // the plan's subscription: euros while the plan list is still held.
+  await expect(balance).toContainText('€0.00')
   await expect(balance).not.toContainText('$')
   release()
 
-  await expect(balance).toContainText('€0.00')
   await newInvoice.click()
   await expect(page.getByRole('dialog').getByLabel('Currency')).toContainText('EUR')
   // The plan fixes the currency: the server refuses any other (409), so the
   // picker is fixed and says why.
   await expect(page.getByRole('dialog').getByLabel('Currency')).toBeDisabled()
   await expect(page.getByRole('dialog').getByText('This customer is billed in EUR (subscription plan), so the invoice is too.')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // A customer with no credit and no usage reads zero in the account's
+  // currency, once it is known.
+  const bare = await createCustomer()
+  await page.goto(`/customers/${bare.id}`)
+  await expect(page.getByRole('link', { name: /Credit left/ })).toContainText('$0.00')
 })
 
 test("Margin shows no margin without a provider cost, and each model's margin with one", async ({ page }) => {
@@ -764,7 +784,7 @@ test("the customer's Activity card says a chosen window is an estimate, not a pr
   const { customer } = await subscribedCustomer()
   await page.goto(`/customers/${customer.id}`)
   const activity = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Activity', exact: true }) })
-  await expect(activity.getByText('Billed usage', { exact: true })).toBeVisible()
+  await expect(activity.getByText('Usage this period', { exact: true })).toBeVisible()
   await expect(activity.getByText(USAGE_ESTIMATE)).toHaveCount(0)
 
   await activity.getByRole('tab', { name: '30d' }).click()
@@ -805,25 +825,27 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
   }
 })
 
-test('grant credits from the customer page', async ({ page }) => {
+test('grant credit from the customer page', async ({ page }) => {
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await expect(credits.getByText('No credits granted yet.')).toBeVisible()
-  await credits.getByRole('button', { name: 'Grant credits' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credits' })
+  await credits.getByRole('button', { name: 'Grant credit' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
   await dialog.getByLabel(/^Amount/).fill('25.00')
   await dialog.getByLabel('Description').fill('E2E customer-page credit')
-  await dialog.getByRole('button', { name: 'Grant credits' }).click()
-  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credits' }).click()
+  await dialog.getByRole('button', { name: 'Grant credit' }).click()
+  await page.getByRole('alertdialog', { name: 'Confirm credit grant' }).getByRole('button', { name: 'Grant credit' }).click()
 
   // The section refreshes in place: the grant row, then the balance and the
   // totals match what the API holds.
   await expect(credits.getByRole('row').filter({ hasText: 'E2E customer-page credit' })).toContainText(usd(2500))
   const balance = usdBalance(await api<{ data: { currency: string; balance_cents: number }[] }>('GET', `/credits/balance/${customer.id}`))
   expect(balance.balance_cents).toBe(2500)
-  await expect(credits.getByText('Balance', { exact: true }).locator('..')).toContainText(usd(balance.balance_cents))
-  await expect(credits.getByText(`Granted ${usd(2500)} · Used ${usd(0)}`)).toBeVisible()
+  // No usage yet: the credit left is the whole balance.
+  await expect(credits.getByText('Credit left', { exact: true }).locator('..')).toContainText(usd(balance.balance_cents))
+  await expect(credits.getByText(`Balance ${usd(2500)} · Usage not invoiced ${usd(0)}`)).toBeVisible()
+  await expect(credits.getByText(`Granted ${usd(2500)} · Used by invoices ${usd(0)}`)).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`))
 })
 
@@ -1383,7 +1405,7 @@ test('a promotional grant explains commit and promotional credit', async ({ page
   const customer = await createCustomer()
   await api('POST', '/credits/grant', { customer_id: customer.id, currency: 'USD', amount_cents: 1000, description: 'E2E promo credit', grant_kind: 'promotional' })
   await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credits', exact: true }) })
+  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await expect(credits.getByRole('row').filter({ hasText: 'E2E promo credit' })).toBeVisible()
   await expect(credits.getByText('Bought credit was paid for with a top-up. Promotional credit is free and is used up first.')).toBeVisible()
 })

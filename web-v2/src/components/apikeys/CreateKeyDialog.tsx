@@ -40,8 +40,8 @@ const EXPIRY_PRESETS = [
 ] as const
 
 /** Asks for a new key's name, type and expiry, creates it, and gives onCreated the full key and its details. */
-export function CreateKeyDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (rawKey: string, key: APIKey) => void }) {
-  const [keyType, setKeyType] = useState<APIKeyKeyType>('secret')
+export function CreateKeyDialog({ onClose, onCreated, initialKeyType = 'secret' }: { onClose: () => void; onCreated: (rawKey: string, key: APIKey) => void; initialKeyType?: APIKeyKeyType }) {
+  const [keyType, setKeyType] = useState<APIKeyKeyType>(initialKeyType)
   const [expiry, setExpiry] = useState<(typeof EXPIRY_PRESETS)[number]['value']>('never')
   const [customDate, setCustomDate] = useState('')
   const [customDateError, setCustomDateError] = useState('')

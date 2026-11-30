@@ -31,9 +31,9 @@ test('the notice is plain words in the notice shape', () => {
 
 // The meter row under the notice must not say "0 tokens · 0 prices" when the
 // meter's only usage had no price (total_quantity counts billed usage only).
-test('a meter whose usage all had no price says what was and was not billed', () => {
+test('a meter whose usage all had no price says what was priced and what had no price', () => {
   const line = meterQuantityLine({ unit: 'tokens', total_quantity: '0', prices: [{ no_price: true, quantity: '12400' }] })
-  assert.equal(line, '0 tokens billed · 12,400 tokens not billed · no price matched')
+  assert.equal(line, '0 tokens priced · 12,400 tokens with no price')
   // Same number, same wording as the notice above the row.
   assert.ok(line.includes('12,400 tokens'))
   assert.equal(unpricedLine(unpricedMeters([{ ...meter('m', [{ no_price: true, quantity: '12400' }]) }])[0]), '12,400 tokens on Meter m not billed.')
@@ -42,7 +42,7 @@ test('a meter whose usage all had no price says what was and was not billed', ()
 test('a meter with some usage priced counts its prices', () => {
   assert.equal(
     meterQuantityLine({ unit: 'tokens', total_quantity: '5000', prices: [{ quantity: '5000' }, { no_price: true, quantity: '250.5' }] }),
-    '5,000 tokens billed · 250.5 tokens not billed · 1 price',
+    '5,000 tokens priced · 250.5 tokens with no price · 1 price',
   )
 })
 

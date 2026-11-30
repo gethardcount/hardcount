@@ -31,7 +31,7 @@ import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
 import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
-import { creditLastsText, hasDocument, invoiceLabel, isUnpaidTopup, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
+import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { useNowResolver } from '@/hooks/useNow'
@@ -229,6 +229,8 @@ export default function InvoiceDetailPage() {
   })
 
   const invoice = invoiceData?.invoice
+  // The link and payment actions' words: "payment link" on an unpaid top-up.
+  const words = invoiceActionWords(invoice ?? {})
   const lineItems: LineItem[] = invoiceData?.line_items ?? []
 
   // Lines sharing a meter mean the drill-down cannot be exact: the filter
@@ -542,9 +544,9 @@ export default function InvoiceDetailPage() {
     onSuccess: () => {
       invalidateAll()
       setShowRotatePublicTokenConfirm(false)
-      toast.success('Public link rotated — previous URL no longer works')
+      toast.success(`${words.Link} rotated — previous URL no longer works`)
     },
-    onError: err => showApiError(err, 'Failed to rotate public link'),
+    onError: err => showApiError(err, `Failed to rotate ${words.link}`),
   })
 
   const retryTaxMutation = useMutation({
@@ -578,7 +580,7 @@ export default function InvoiceDetailPage() {
     if (!publicInvoiceURL) return
     try {
       await navigator.clipboard.writeText(publicInvoiceURL)
-      toast.success('Public link copied to clipboard')
+      toast.success(`${words.Link} copied to clipboard`)
     } catch {
       toast.error('Failed to copy — you can select the URL manually')
     }
@@ -641,8 +643,9 @@ export default function InvoiceDetailPage() {
   // the hosted page shows no Pay button). Offering it is discovery-by-failure.
   // An unpaid top-up is the one draft that is sent: its email is its pay link.
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
-  const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null
-  const showCopyLink = !!invoice.public_token && sendable
+  // An unpaid top-up's menu offers the payment link only when its notice does.
+  const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
+  const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
   // offer (same request, its own words), and it has no PDF until it is paid.
   const unpaidTopup = isUnpaidTopup(invoice)
@@ -801,7 +804,7 @@ export default function InvoiceDetailPage() {
               {showRecordOffline && (
                 <DropdownMenuItem onClick={() => setShowRecordPaymentDialog(true)} disabled={acting}>
                   <Receipt size={14} className="mr-2" />
-                  Record offline payment
+                  {words.recordPayment}
                 </DropdownMenuItem>
               )}
               {/* Mark uncollectible is also offered while a charge is unclear
@@ -821,19 +824,19 @@ export default function InvoiceDetailPage() {
               {showEmailInvoice && (
                 <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting}>
                   <Mail size={14} className="mr-2" />
-                  {unpaidTopup ? 'Email top-up link' : 'Email invoice'}
+                  {words.emailLink}
                 </DropdownMenuItem>
               )}
               {showCopyLink && (
                 <DropdownMenuItem onClick={copyPublicLink} disabled={acting}>
                   <Link2 size={14} className="mr-2" />
-                  Copy public link
+                  {words.copyLink}
                 </DropdownMenuItem>
               )}
-              {invoice.public_token && sendable && invoice.status !== 'paid' && (
+              {showCopyLink && invoice.status !== 'paid' && (
                 <DropdownMenuItem onClick={() => setShowRotatePublicTokenConfirm(true)} disabled={acting}>
                   <RotateCw size={14} className="mr-2" />
-                  Rotate public link
+                  {words.rotateLink}
                 </DropdownMenuItem>
               )}
               {(showEmailInvoice || showCopyLink) && <DropdownMenuSeparator />}
@@ -1066,6 +1069,10 @@ export default function InvoiceDetailPage() {
           // straight from the notice: void is irreversible, and the dialog is
           // where the consequences are spelled out.
           onVoidInvoice={() => setShowVoidConfirm(true)}
+          // An unpaid top-up's notice offers the menu's own copy-link and
+          // record-payment actions.
+          onCopyPaymentLink={copyPublicLink}
+          onRecordPayment={() => setShowRecordPaymentDialog(true)}
           // Record as credit note / Attach / Dismiss for each refund made in
           // Stripe that Hardcount flagged, and Record the loss for a lost
           // dispute: the notice's record actions name what they act on.
@@ -1091,6 +1098,7 @@ export default function InvoiceDetailPage() {
               )}
             </>
           ) : undefined}
+          acting={acting}
           retrying={retryTaxMutation.isPending}
           charging={collectMutation.isPending}
           sending={resendSetupLinkMutation.isPending}
@@ -1794,9 +1802,9 @@ export default function InvoiceDetailPage() {
       <AlertDialog open={showRotatePublicTokenConfirm} onOpenChange={(open) => { if (!open && !rotatePublicTokenMutation.isPending) setShowRotatePublicTokenConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Rotate public link?</AlertDialogTitle>
+            <AlertDialogTitle>{words.rotateLink}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The current public link for this invoice stops working, and a new one replaces it. Any email or page with the old link needs the new one. Use this if the link was shared somewhere it shouldn't have been.
+              The current {words.link} for this invoice stops working, and a new one replaces it. Any email or page with the old link needs the new one. Use this if the link was shared somewhere it shouldn't have been.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1816,7 +1824,7 @@ export default function InvoiceDetailPage() {
         <Dialog open onOpenChange={(open) => { if (!open) { setShowRecordPaymentDialog(false); setRecordPaymentNote('') } }}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Record offline payment</DialogTitle>
+              <DialogTitle>{words.recordPayment}</DialogTitle>
             </DialogHeader>
             <div className="space-y-3 py-2">
               <p className="text-sm text-muted-foreground">
@@ -1874,7 +1882,7 @@ export default function InvoiceDetailPage() {
           defaultEmail={customer?.email || ''}
           defaultCc={customer?.additional_emails || []}
           onClose={() => setShowEmailModal(false)}
-          title={unpaidTopup ? 'Email top-up link' : 'Email invoice'}
+          title={words.emailLink}
           onSent={() => { setShowEmailModal(false); showOutcome(invoicePageOutcome('email_sent', invoice)) }}
         />
       )}

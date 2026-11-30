@@ -55,6 +55,7 @@ import {
 import { Building2, CreditCard, FileText, Receipt, Check, AlertCircle, Info, Loader2, Trash2, Copy, ExternalLink, X, Users, Mail } from 'lucide-react'
 import { TeamTab } from '@/components/TeamTab'
 import { NextStep } from '@/components/NextStep'
+import { GATEWAY_KEY_LINK } from '@/lib/setupSteps'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { EmailSettingsPanel } from '@/components/settings/EmailSettingsPanel'
 import { Callout } from '@/components/Callout'
@@ -1161,7 +1162,7 @@ function StripeCard({ livemode, current, onChanged }: {
         />
         {/* Stripe is the first step of the setup list; the key is next. */}
         {stepLeft('key') && (
-          <NextStep to="/api-keys" className="mt-3">make the key your gateway sends usage with</NextStep>
+          <NextStep to={GATEWAY_KEY_LINK} className="mt-3">make the key your gateway sends usage with</NextStep>
         )}
       </>
     )

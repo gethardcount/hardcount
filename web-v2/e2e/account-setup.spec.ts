@@ -496,7 +496,9 @@ test('install a recipe: the preview lists what it will create, the install creat
     const planName = `E2E GPU ${id}`
     const planCode = `e2e_gpu_${id}`
     await page.goto('/pricing?tab=recipes')
-    await card(page, KEY).getByRole('button', { name: 'Configure' }).click()
+    // The card shows the recipe's name, never its internal key.
+    await expect(card(page, recipe.name).getByText(KEY)).toHaveCount(0)
+    await card(page, recipe.name).getByRole('button', { name: 'Configure' }).click()
     await dialog.getByLabel('Plan name', { exact: true }).fill(planName)
     await dialog.getByLabel('Plan ID', { exact: true }).fill(planCode)
 
@@ -547,7 +549,7 @@ test('install a recipe: the preview lists what it will create, the install creat
   // The recipe reads as installed, with the settings it was installed
   // with, and cannot be installed again from the page.
   await page.goto('/pricing?tab=recipes')
-  const installed = card(page, KEY)
+  const installed = card(page, recipe.name)
   await expect(installed.getByText('Installed', { exact: true })).toBeVisible()
   // The settings are fixed once installed, so the card no longer offers them.
   const n = recipe.overridable.length
