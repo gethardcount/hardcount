@@ -12,9 +12,9 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// The checks every migration file after 180 must pass (ADR-125, decision
-// 6). They run with -short, so a bad file fails the unit job, before any
-// database is involved. docs/dev/migrations.md explains the same rules to a
+// The checks every migration file after the baseline must pass (ADR-125,
+// decision 6). They run with -short, so a bad file fails the unit job,
+// before any database is involved. docs/dev/migrations.md explains the same rules to a
 // contributor.
 //
 // lintMigrationDir runs them all on one directory. TestMigrationFiles runs
@@ -89,12 +89,12 @@ func lintMigrationDir(fsys fs.FS, baseline string) []string {
 	prev := baselineVersion
 	for _, s := range p.ListSources() {
 		if s.Type != goose.TypeSQL {
-			continue // migration 180, the Go migration that runs the baseline
+			continue // the Go migration that runs the baseline
 		}
 		collected[s.Path] = true
 		if s.Version != prev+1 {
-			add("sql/%s: version %d follows %d. Versions after 180 go up by one with no gap, so this file should be %05d",
-				s.Path, s.Version, prev, prev+1)
+			add("sql/%s: version %d follows %d. Versions after %d go up by one with no gap, so this file should be %05d",
+				s.Path, s.Version, prev, baselineVersion, prev+1)
 		}
 		prev = s.Version
 		body, err := fs.ReadFile(fsys, s.Path)
@@ -504,8 +504,8 @@ func sessionSettingFindings(body []byte) ([]string, error) {
 //
 //	-- hardcount:blocking-ddl-ok: <why this is safe>
 //
-// The check covers each file's Up section. Migration 180 is the baseline,
-// which only ever runs on an empty database.
+// The check covers each file's Up section. The baseline is not checked:
+// it only ever runs on an empty database.
 
 const blockingDDLOptOut = "-- hardcount:blocking-ddl-ok:"
 

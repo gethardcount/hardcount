@@ -25,7 +25,9 @@ Hardcount versions look like `0.MINOR.PATCH`, for example `0.8.2`.
 - **The upgrade path.** A release can drop the upgrade from older versions.
   v0.9.0, the first release named Hardcount (the project was called
   Velox), dropped it: it cannot take over a database Velox made, from
-  v0.8.x or from a build of `main`, so you install it fresh.
+  v0.8.x or from a build of `main`, so you install it fresh. Releases
+  after v0.11.0 start from v0.11.0's database: an older install upgrades
+  to v0.11.0 first ([how](upgrades.md#coming-from-a-release-before-v0110)).
 
 ## The API version
 

@@ -23,13 +23,42 @@ const LockTimeoutRunbookPath = "docs/ops/runbook/migration-failed-midway.md#it-w
 const pgLockNotAvailable = "55P03"
 
 // ErrNoMigrationRecord says the database has tables but goose has not
-// recorded migration 180. Up, Down and CheckSchemaReady return it before
-// they change anything; `hardcount migrate status` shows it as
-// PlanUnrecorded.
-var ErrNoMigrationRecord = errors.New("this database has tables but no migration record " +
-	"(goose_db_version has no row for 180), so Hardcount cannot tell which version they are at. Nothing was changed. " +
-	"Restore the backup together with its migration table, or use an empty database. " +
-	"Upgrading from Velox 0.8.x is not supported; install fresh. Steps: " + RunbookPath)
+// recorded the baseline, migration 259, so no command migrates it. Up, Down
+// and CheckSchemaReady return it before they change anything, wrapped by
+// noRecordError with what the record holds. `hardcount migrate status`
+// shows it as PlanUnrecorded.
+var ErrNoMigrationRecord = errors.New("this database has tables but no record of migration 259, " +
+	"this release's starting schema (goose_db_version has no row for it), so this release cannot upgrade it. Nothing was changed")
+
+// noRecordError is ErrNoMigrationRecord with what the migration record
+// holds and what to do next. highest is the highest version goose
+// recorded, 0 when it recorded none.
+func noRecordError(highest int64) error {
+	found, next := noRecordAdvice(highest)
+	return fmt.Errorf("%w. Found: %s. To go on: %s Steps: %s", ErrNoMigrationRecord, found, next, RunbookPath)
+}
+
+// noRecordAdvice says what the migration record holds and what to do
+// next. The answer depends on the highest version goose recorded:
+//   - 0, no record: the tables came without their migration table;
+//   - below the baseline: a release before v0.11.0 made the database;
+//   - above the baseline: a newer release made it.
+//
+// `hardcount migrate status` prints both parts too.
+func noRecordAdvice(highest int64) (found, next string) {
+	switch {
+	case highest == 0:
+		return "no migration record",
+			"restore the backup together with its migration table, or use an empty database. " +
+				"Upgrading from Velox 0.8.x is not supported; install fresh."
+	case highest < baselineVersion:
+		return fmt.Sprintf("a record that stops at migration %d, from a Hardcount release before v0.11.0", highest),
+			"upgrade it to v0.11.0 first, then to this release."
+	default:
+		return fmt.Sprintf("a record at migration %d, above this release's: a newer release made it", highest),
+			"run the release that made it, or restore the backup taken before the upgrade."
+	}
+}
 
 // VeloxRunbookPath is the operator page for a database Velox made.
 const VeloxRunbookPath = RunbookPath + "#the-database-was-made-by-velox"
@@ -46,7 +75,7 @@ var ErrVeloxDatabase = errors.New("this database was made by Velox, Hardcount's 
 // records nothing for it.
 type FileError struct {
 	Version int64
-	// Name is the file name, or "00180 baseline" for migration 180.
+	// Name is the file name, or "00259 baseline" for the baseline.
 	Name string
 	// NoTx is true for an index-build file, which runs without a
 	// transaction.

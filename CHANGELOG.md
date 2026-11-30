@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+**Before upgrading:**
+
+- **An install older than v0.11.0 upgrades to v0.11.0 first, then to this release.** The database's starting schema is now v0.11.0's, migration 259. On a database from an earlier release, `hardcount migrate` and start-up stop with `no migration record` and change nothing ([upgrade notes](docs/upgrades.md#coming-from-a-release-before-v0110)).
+
 ### Fixed
 
 - **A request sent with an `Idempotency-Key` that crashes inside Hardcount keeps a `500` under its key.** A retry gets the `500` at once, not `409` `conflict_idempotency`. A key with no recorded answer is now called `conflict_idempotency_unresolved` after 15 minutes, not 5. [Idempotency](docs/api/idempotency.md#what-a-retry-with-the-same-key-gets)

@@ -10,10 +10,11 @@ import (
 // CheckSchemaReady refuses to let the server start on a database this
 // binary cannot serve. It reads goose's record the way `hardcount migrate`
 // does, read-only, on the caller's pool. It returns an error when a
-// migration this binary ships is not applied, including migration 180 on
+// migration this binary ships is not applied, including the baseline on
 // an empty database. Without that migration, the app would fail on any
 // query that touches a new column or table. It also returns
-// ErrNoMigrationRecord for tables that goose has no record of, and
+// ErrNoMigrationRecord for tables without the baseline's record (a
+// database from a release before v0.11.0 among them), and
 // ErrVeloxDatabase for a database that a build of Velox made.
 //
 // Call it at start-up, after Up when RUN_MIGRATIONS_ON_BOOT is on, and
@@ -32,7 +33,7 @@ func CheckSchemaReady(db *sql.DB) error {
 	p := planFor(st, files)
 	switch p.State {
 	case PlanUnrecorded:
-		return ErrNoMigrationRecord
+		return noRecordError(p.Database)
 	case PlanVelox:
 		return ErrVeloxDatabase
 	case PlanEmpty, PlanBehind:

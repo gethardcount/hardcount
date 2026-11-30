@@ -5,7 +5,7 @@
 # For each of three role setups it starts one Postgres container, checks
 # that the limited user starts with the idle-transaction timeout
 # (docs/ops/postgres-requirements.md, "Timeouts on the limited user"), then
-# runs HEAD's `hardcount migrate` twice. The first run applies migration 180
+# runs HEAD's `hardcount migrate` twice. The first run applies migration 259
 # (the baseline) and every file after it; the second says up to date.
 #
 #   compose  superuser hardcount; hardcount_app made by deploy/compose/postgres-init.sh
@@ -63,12 +63,13 @@ docker pull -q "$POSTGRES16_IMAGE" >/dev/null
 docker pull -q "$POSTGRES15_IMAGE" >/dev/null
 docker pull -q "$POSTGRES18_IMAGE" >/dev/null
 
-# The versions HEAD ships: 0 (goose's own row), 180, then every file in sql/.
+# The versions HEAD ships: 0 (goose's own row), 259, then every file in sql/.
 SHIPPED=$(
   {
     echo 0
-    echo 180
+    echo 259
     for f in "$ROOT"/internal/platform/migrate/sql/[0-9]*.sql; do
+      [ -e "$f" ] || continue # sql/ holds no file yet: the pattern stays as written
       b=${f##*/}
       echo $((10#${b%%_*}))
     done

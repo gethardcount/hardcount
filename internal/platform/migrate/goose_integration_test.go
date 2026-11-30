@@ -37,7 +37,7 @@ func TestUpBaselineThenFileInOneUp(t *testing.T) {
 	if !tableExists(t, db, "public.widgets") || !tableExists(t, db, "public.tenants") {
 		t.Fatalf("want public.tenants (baseline) and public.widgets (%s)", widgets)
 	}
-	for _, v := range []int64{180, version} {
+	for _, v := range []int64{baselineVersion, version} {
 		if n := gooseRows(t, db, v); n != 1 {
 			t.Fatalf("version %d: %d rows, want 1", v, n)
 		}
@@ -62,8 +62,8 @@ func TestUpBaselineThenFileInOneUp(t *testing.T) {
 // pastShipped names a test migration file one version past the highest
 // migration this binary ships. A scratch database that has it reads as
 // ahead to the boot check, so these tests keep passing as sql/ grows. With
-// a fixed 00181, the second shipped file after the baseline made the
-// scratch database read as behind ("1 migration to apply").
+// a fixed version, a shipped file of that version would make the scratch
+// database read as behind ("1 migration to apply").
 func pastShipped(t *testing.T, name string) (file string, version int64) {
 	t.Helper()
 	_, latest := shippedSet(t)
@@ -112,7 +112,7 @@ func TestUpConcurrentCopies(t *testing.T) {
 
 	t.Run("new database, three copies", func(t *testing.T) {
 		dsn, db := scratchDB(t, "hardcount_migrate_t5a")
-		fsys := files(map[string]string{"00181_widgets.sql": widgetsFile})
+		fsys := files(map[string]string{"00260_widgets.sql": widgetsFile})
 		errs := make([]error, 3)
 		var wg sync.WaitGroup
 		for i := range errs {
@@ -125,7 +125,7 @@ func TestUpConcurrentCopies(t *testing.T) {
 				t.Fatalf("copy %d: %v", i, err)
 			}
 		}
-		for _, v := range []int64{0, 180, 181} {
+		for _, v := range []int64{0, baselineVersion, 260} {
 			if n := gooseRows(t, db, v); n != 1 {
 				t.Fatalf("version %d: %d rows, want 1", v, n)
 			}
@@ -134,12 +134,12 @@ func TestUpConcurrentCopies(t *testing.T) {
 
 	t.Run("index build waits for an old snapshot", func(t *testing.T) {
 		dsn, db := scratchDB(t, "hardcount_migrate_t5b")
-		fsys := files(map[string]string{"00181_widgets.sql": widgetsFile})
+		fsys := files(map[string]string{"00260_widgets.sql": widgetsFile})
 		if err := up(ctx, dsn, fsys); err != nil {
 			t.Fatalf("Up: %v", err)
 		}
 		mustExec(t, db, `INSERT INTO widgets SELECT g FROM generate_series(1, 1000) g`)
-		fsys["00182_widgets_id_index.sql"] = indexFile("idx_widgets_id", "CREATE UNIQUE INDEX CONCURRENTLY idx_widgets_id ON widgets (id);")
+		fsys["00261_widgets_id_index.sql"] = indexFile("idx_widgets_id", "CREATE UNIQUE INDEX CONCURRENTLY idx_widgets_id ON widgets (id);")
 
 		holder, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -165,8 +165,8 @@ func TestUpConcurrentCopies(t *testing.T) {
 		if !indexValid(t, db, "idx_widgets_id") {
 			t.Fatal("idx_widgets_id is missing or INVALID")
 		}
-		if n := gooseRows(t, db, 182); n != 1 {
-			t.Fatalf("version 182: %d rows, want 1", n)
+		if n := gooseRows(t, db, 261); n != 1 {
+			t.Fatalf("version 261: %d rows, want 1", n)
 		}
 	})
 }
@@ -195,36 +195,36 @@ func indexValid(t *testing.T, db *sql.DB, name string) bool {
 func TestUpFailedFileLeavesNothing(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_migrate_t6")
 	ctx := context.Background()
-	bad := files(map[string]string{"00181_broken.sql": "-- +goose Up\nCREATE TABLE half_done (id int);\nSELECT 1/0;\n-- +goose Down\nDROP TABLE half_done;\n"})
+	bad := files(map[string]string{"00260_broken.sql": "-- +goose Up\nCREATE TABLE half_done (id int);\nSELECT 1/0;\n-- +goose Down\nDROP TABLE half_done;\n"})
 	err := up(ctx, dsn, bad)
 	var fe *FileError
-	if !errors.As(err, &fe) || fe.Version != 181 || fe.NoTx {
-		t.Fatalf("want a FileError for 181, got %v", err)
+	if !errors.As(err, &fe) || fe.Version != 260 || fe.NoTx {
+		t.Fatalf("want a FileError for 260, got %v", err)
 	}
-	for _, want := range []string{"00181_broken.sql", "division by zero", "22012", "none of it was applied", RunbookPath} {
+	for _, want := range []string{"00260_broken.sql", "division by zero", "22012", "none of it was applied", RunbookPath} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message lacks %q: %v", want, err)
 		}
 	}
-	if tableExists(t, db, "public.half_done") || gooseRows(t, db, 181) != 0 {
+	if tableExists(t, db, "public.half_done") || gooseRows(t, db, 260) != 0 {
 		t.Fatal("the failed file left its table or its row")
 	}
-	if gooseRows(t, db, 180) != 1 {
+	if gooseRows(t, db, baselineVersion) != 1 {
 		t.Fatal("the baseline before it should have committed")
 	}
-	fixed := files(map[string]string{"00181_broken.sql": "-- +goose Up\nCREATE TABLE half_done (id int);\n-- +goose Down\nDROP TABLE half_done;\n"})
+	fixed := files(map[string]string{"00260_broken.sql": "-- +goose Up\nCREATE TABLE half_done (id int);\n-- +goose Down\nDROP TABLE half_done;\n"})
 	if err := up(ctx, dsn, fixed); err != nil {
 		t.Fatalf("Up after the fix: %v", err)
 	}
-	if !tableExists(t, db, "public.half_done") || gooseRows(t, db, 181) != 1 {
+	if !tableExists(t, db, "public.half_done") || gooseRows(t, db, 260) != 1 {
 		t.Fatal("the fixed file did not apply")
 	}
 }
 
 // A baseline that fails partway leaves nothing: not the tables before the
-// failing statement, and no row 180. The baseline is hand-edited source,
-// and an edit that commits partway would leave tables goose has no record
-// of, which every later command refuses. Mutation: a COMMIT after
+// failing statement, and no row 259. A baseline that committed partway
+// would leave tables goose has no record of, which every later command
+// refuses. Mutation: a COMMIT after
 // CREATE TABLE public.tenants in the baseline; tenants then stays.
 func TestUpFailedBaselineLeavesNothing(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_migrate_baseline_fails")
@@ -234,13 +234,13 @@ func TestUpFailedBaselineLeavesNothing(t *testing.T) {
 	err := up(ctx, dsn, noFiles)
 	var fe *FileError
 	if !errors.As(err, &fe) || fe.Version != baselineVersion {
-		t.Fatalf("want a FileError for 180, got %v", err)
+		t.Fatalf("want a FileError for the baseline, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "none of the baseline was applied") {
 		t.Errorf("message: %v", err)
 	}
 	if tableExists(t, db, "public.tenants") || gooseRows(t, db, baselineVersion) != 0 {
-		t.Fatal("the failed baseline left its tables or row 180")
+		t.Fatal("the failed baseline left its tables or row 259")
 	}
 	mustExec(t, db, `DROP TABLE public.webhook_events`)
 	if err := up(ctx, dsn, noFiles); err != nil {
@@ -292,35 +292,35 @@ func TestUpStopsOnLockTimeout(t *testing.T) {
 
 	t.Run("after earlier files", func(t *testing.T) {
 		dsn, db := scratchDB(t, "hardcount_migrate_t7a")
-		fsys := files(map[string]string{"00181_widgets.sql": widgetsFile})
+		fsys := files(map[string]string{"00260_widgets.sql": widgetsFile})
 		if err := up(context.Background(), dsn, fsys); err != nil {
 			t.Fatalf("Up: %v", err)
 		}
 		release := blockTable(t, db, "widgets")
-		fsys["00182_widgets_note.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nALTER TABLE widgets ADD COLUMN note text;\n-- +goose Down\nALTER TABLE widgets DROP COLUMN note;\n")}
+		fsys["00261_widgets_note.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nALTER TABLE widgets ADD COLUMN note text;\n-- +goose Down\nALTER TABLE widgets DROP COLUMN note;\n")}
 		start := time.Now()
 		err := upWithin(t, 20*time.Second, dsn, fsys, release)
 		var lte *LockTimeoutError
-		if !errors.As(err, &lte) || lte.Version != 182 || lte.Previous != 181 || lte.Timeout != time.Second {
-			t.Fatalf("want LockTimeoutError{182, previous 181, 1s}, got %v", err)
+		if !errors.As(err, &lte) || lte.Version != 261 || lte.Previous != 260 || lte.Timeout != time.Second {
+			t.Fatalf("want LockTimeoutError{261, previous 260, 1s}, got %v", err)
 		}
 		if time.Since(start) > 10*time.Second {
 			t.Fatalf("took %s to give up with a 1s lock timeout", time.Since(start))
 		}
-		for _, want := range []string{"waited 1s for a table lock", "is still at version 181", "nothing needs repair", LockTimeoutEnv, LockTimeoutRunbookPath} {
+		for _, want := range []string{"waited 1s for a table lock", "is still at version 260", "nothing needs repair", LockTimeoutEnv, LockTimeoutRunbookPath} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("message lacks %q: %v", want, err)
 			}
 		}
-		if gooseRows(t, db, 182) != 0 {
+		if gooseRows(t, db, 261) != 0 {
 			t.Fatal("the stopped file has a version row")
 		}
 		release()
 		if err := up(context.Background(), dsn, fsys); err != nil {
 			t.Fatalf("Up after the lock is gone: %v", err)
 		}
-		if gooseRows(t, db, 182) != 1 {
-			t.Fatal("182 did not apply on the rerun")
+		if gooseRows(t, db, 261) != 1 {
+			t.Fatal("261 did not apply on the rerun")
 		}
 	})
 
@@ -329,14 +329,14 @@ func TestUpStopsOnLockTimeout(t *testing.T) {
 		mustExec(t, db, `CREATE SCHEMA side`)
 		mustExec(t, db, `CREATE TABLE side.t (id int)`)
 		release := blockTable(t, db, "side.t")
-		fsys := files(map[string]string{"00181_side.sql": "-- +goose Up\nALTER TABLE side.t ADD COLUMN c int;\n-- +goose Down\nALTER TABLE side.t DROP COLUMN c;\n"})
+		fsys := files(map[string]string{"00260_side.sql": "-- +goose Up\nALTER TABLE side.t ADD COLUMN c int;\n-- +goose Down\nALTER TABLE side.t DROP COLUMN c;\n"})
 		err := upWithin(t, 20*time.Second, dsn, fsys, release)
 		var lte *LockTimeoutError
-		if !errors.As(err, &lte) || lte.Version != 181 || lte.Previous != 180 {
-			t.Fatalf("want LockTimeoutError{181, previous 180}, got %v", err)
+		if !errors.As(err, &lte) || lte.Version != 260 || lte.Previous != baselineVersion {
+			t.Fatalf("want LockTimeoutError{260, previous 259}, got %v", err)
 		}
-		if gooseRows(t, db, 180) != 1 || gooseRows(t, db, 181) != 0 {
-			t.Fatal("want the baseline applied and 181 not")
+		if gooseRows(t, db, baselineVersion) != 1 || gooseRows(t, db, 260) != 0 {
+			t.Fatal("want the baseline applied and 260 not")
 		}
 	})
 }
@@ -353,32 +353,32 @@ func TestUpIndexBuildFailure(t *testing.T) {
 	t.Setenv(LockTimeoutEnv, "1s")
 	dsn, db := scratchDB(t, "hardcount_migrate_t8")
 	ctx := context.Background()
-	base := map[string]string{"00181_widgets.sql": widgetsFile}
+	base := map[string]string{"00260_widgets.sql": widgetsFile}
 	if err := up(ctx, dsn, files(base)); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
 	mustExec(t, db, `INSERT INTO widgets VALUES (1), (2), (2)`)
 
 	build := files(base)
-	build["00182_widgets_id_unique.sql"] = indexFile("idx_widgets_id_unique", "CREATE UNIQUE INDEX CONCURRENTLY idx_widgets_id_unique ON widgets (id);")
+	build["00261_widgets_id_unique.sql"] = indexFile("idx_widgets_id_unique", "CREATE UNIQUE INDEX CONCURRENTLY idx_widgets_id_unique ON widgets (id);")
 	err := up(ctx, dsn, build)
 	var fe *FileError
-	if !errors.As(err, &fe) || fe.Version != 182 || !fe.NoTx {
-		t.Fatalf("want a no-transaction FileError for 182, got %v", err)
+	if !errors.As(err, &fe) || fe.Version != 261 || !fe.NoTx {
+		t.Fatalf("want a no-transaction FileError for 261, got %v", err)
 	}
 	for _, want := range []string{"23505", "detail: Key (id)=(2) is duplicated.", "constraint: idx_widgets_id_unique", "INVALID", "Running the upgrade again is safe"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message lacks %q: %v", want, err)
 		}
 	}
-	if indexValid(t, db, "idx_widgets_id_unique") || gooseRows(t, db, 182) != 0 {
-		t.Fatal("want an INVALID (or no) index and no row for 182")
+	if indexValid(t, db, "idx_widgets_id_unique") || gooseRows(t, db, 261) != 0 {
+		t.Fatal("want an INVALID (or no) index and no row for 261")
 	}
 
 	// T9: the next command starts on new sessions.
 	release := blockTable(t, db, "widgets")
 	other := files(base)
-	other["00183_widgets_note.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nALTER TABLE widgets ADD COLUMN note text;\n-- +goose Down\nALTER TABLE widgets DROP COLUMN note;\n")}
+	other["00262_widgets_note.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nALTER TABLE widgets ADD COLUMN note text;\n-- +goose Down\nALTER TABLE widgets DROP COLUMN note;\n")}
 	var lte *LockTimeoutError
 	if err := upWithin(t, 20*time.Second, dsn, other, release); !errors.As(err, &lte) {
 		t.Fatalf("T9: want LockTimeoutError, got %v", err)
@@ -393,8 +393,8 @@ func TestUpIndexBuildFailure(t *testing.T) {
 	if !indexValid(t, db, "idx_widgets_id_unique") {
 		t.Fatal("the rerun left the index INVALID")
 	}
-	if n := gooseRows(t, db, 182); n != 1 {
-		t.Fatalf("182: %d rows, want 1", n)
+	if n := gooseRows(t, db, 261); n != 1 {
+		t.Fatalf("261: %d rows, want 1", n)
 	}
 }
 
@@ -420,7 +420,7 @@ func TestUpLockWait(t *testing.T) {
 	if !strings.Contains(err.Error(), "running now") || !strings.Contains(err.Error(), "4097083626") {
 		t.Errorf("message: %v", err)
 	}
-	if gooseRows(t, db, 180) != 0 || tableExists(t, db, "public.tenants") {
+	if gooseRows(t, db, baselineVersion) != 0 || tableExists(t, db, "public.tenants") {
 		t.Fatal("a command that never got the lock changed the schema")
 	}
 }
@@ -428,7 +428,7 @@ func TestUpLockWait(t *testing.T) {
 // T11. The boot check. Mutation: treat PlanEmpty as ready; the server
 // would then start on an empty database.
 //
-// CheckSchemaReady reads the set this binary ships: migration 180 and the
+// CheckSchemaReady reads the set this binary ships: the baseline and the
 // files in sql/. The counts and the "ahead" version below follow that set,
 // so adding a migration file does not change what the test proves.
 func TestCheckSchemaReady(t *testing.T) {
@@ -458,7 +458,7 @@ func TestCheckSchemaReady(t *testing.T) {
 }
 
 // shippedSet is the set CheckSchemaReady reads: how many migrations an
-// empty database needs (180 plus the files in sql/), and the highest
+// empty database needs (the baseline plus the files in sql/), and the highest
 // version shipped. goose lists sources without connecting, so the handle
 // never dials.
 func shippedSet(t *testing.T) (count int, latest int64) {
@@ -525,21 +525,21 @@ func TestReadPlanIsReadOnly(t *testing.T) {
 	}
 }
 
-// T14. Round trip after 180, and 180 itself never rolls back. Mutation:
-// an empty Down for 180.
+// T14. Round trip after the baseline, and the baseline itself never rolls
+// back. Mutation: an empty Down for the baseline.
 func TestDownRoundTrip(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_migrate_t14")
 	ctx := context.Background()
-	fsys := files(map[string]string{"00181_widgets.sql": widgetsFile})
-	fsys["00182_widgets_id.sql"] = indexFile("idx_widgets_id", "CREATE INDEX CONCURRENTLY idx_widgets_id ON widgets (id);")
+	fsys := files(map[string]string{"00260_widgets.sql": widgetsFile})
+	fsys["00261_widgets_id.sql"] = indexFile("idx_widgets_id", "CREATE INDEX CONCURRENTLY idx_widgets_id ON widgets (id);")
 	if err := up(ctx, dsn, fsys); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
 	if v, err := down(ctx, dsn, fsys, baselineVersion); err != nil || v != baselineVersion {
-		t.Fatalf("DownTo(180): version %d, %v", v, err)
+		t.Fatalf("DownTo(259): version %d, %v", v, err)
 	}
 	if tableExists(t, db, "public.widgets") {
-		t.Fatal("181's Down left widgets")
+		t.Fatal("260's Down left widgets")
 	}
 	if err := up(ctx, dsn, fsys); err != nil {
 		t.Fatalf("Up again: %v", err)
@@ -547,40 +547,117 @@ func TestDownRoundTrip(t *testing.T) {
 	if !indexValid(t, db, "idx_widgets_id") {
 		t.Fatal("index missing after the second Up")
 	}
-	for v := int64(182); v > baselineVersion; v-- {
+	for v := int64(261); v > baselineVersion; v-- {
 		if got, err := down(ctx, dsn, fsys, -1); err != nil || got != v-1 {
 			t.Fatalf("Down from %d: version %d, %v", v, got, err)
 		}
 	}
 	got, err := down(ctx, dsn, fsys, -1)
 	if !errors.Is(err, errBaselineDown) || got != baselineVersion {
-		t.Fatalf("Down from 180: version %d, %v; want the baseline refusal", got, err)
+		t.Fatalf("Down from 259: version %d, %v; want the baseline refusal", got, err)
 	}
-	if gooseRows(t, db, 180) != 1 || !tableExists(t, db, "public.tenants") {
+	if gooseRows(t, db, baselineVersion) != 1 || !tableExists(t, db, "public.tenants") {
 		t.Fatal("the refused Down changed the database")
 	}
 }
 
-// A database with tables but no goose record for 180: a Velox 0.8.x
-// database, or a backup restored without its migration table. It has
-// no upgrade path. Status says so, the boot check refuses, and Up refuses
-// before it takes the lock or creates anything; goose's own table included.
-// Mutation: drop the refusal from decide; status then says "empty", and
-// Up runs the baseline, which fails and leaves goose_db_version behind.
+// A database v0.11.0 migrated file by file: the v0.11.0 schema, and goose
+// rows 180 to 259. Up applies only what is above 259, and status reads it
+// as behind, then up to date. The file above 259 rolls back, and the
+// baseline still refuses to. The rows below 259 stay. Mutations: count
+// rows below the baseline as ahead in planFor (status then says ahead with
+// nothing to apply), or roll one step back with goose's Down, which looks
+// up the migration of every row (it then fails on 258, which no file
+// ships).
+func TestDatabaseAtTheBaselineAppliesOnlyLaterFiles(t *testing.T) {
+	ctx := context.Background()
+	dsn, db := scratchDB(t, "hardcount_migrate_at_baseline")
+	if err := up(ctx, dsn, noFiles); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	replaceGooseRecord(t, db, v0110Record()...)
+	fsys := files(map[string]string{"00260_widgets.sql": widgetsFile})
+	pool, err := openPool(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pool.Close() }()
+
+	p, err := readPlan(ctx, pool, fsys)
+	if err != nil {
+		t.Fatalf("readPlan: %v", err)
+	}
+	if p.State != PlanBehind || p.Database != baselineVersion || len(p.Pending) != 1 || p.Pending[0].Version != 260 {
+		t.Fatalf("status before: state %q at %d, pending %+v; want behind at 259, pending 260 only", p.State, p.Database, p.Pending)
+	}
+	sum, err := upReport(ctx, dsn, fsys)
+	if err != nil || sum.Applied != 1 || sum.Version != 260 {
+		t.Fatalf("Up = %+v, %v; want 1 applied, at 260", sum, err)
+	}
+	if !tableExists(t, db, "public.widgets") {
+		t.Fatal("00260_widgets.sql did not apply")
+	}
+	if p, err := readPlan(ctx, pool, fsys); err != nil || p.State != PlanUpToDate {
+		t.Fatalf("status after: state %q, %v; want up to date", p.State, err)
+	}
+
+	if v, err := down(ctx, dsn, fsys, -1); err != nil || v != baselineVersion {
+		t.Fatalf("Down from 260: version %d, %v; want 259", v, err)
+	}
+	if tableExists(t, db, "public.widgets") {
+		t.Fatal("260's Down left widgets")
+	}
+	if v, err := down(ctx, dsn, fsys, -1); !errors.Is(err, errBaselineDown) || v != baselineVersion {
+		t.Fatalf("Down from 259: version %d, %v; want the baseline refusal", v, err)
+	}
+	for _, v := range v0110Record() {
+		if n := gooseRows(t, db, v); n != 1 {
+			t.Fatalf("version %d: %d rows, want 1", v, n)
+		}
+	}
+}
+
+// A database with tables but no goose record for the baseline, 259: one
+// from a release before v0.11.0, a Velox 0.8.x database, or a backup
+// restored without its migration table. This release does not upgrade it.
+// Status says so, the boot check refuses, and Up refuses before it takes
+// the lock or creates anything; goose's own table included. Status and the
+// message say what the record holds: for a release before v0.11.0, where it
+// stops and that v0.11.0 comes first; for a newer release, that it is
+// newer; otherwise that there is none. Mutations: drop the
+// refusal from decide (status then says "empty", and Up runs the baseline,
+// which fails and leaves goose_db_version behind), or decide on any goose
+// row instead of 259 (the database before v0.11.0 then reads as behind,
+// and Up runs the baseline over its tables).
 func TestTablesWithoutRecordAreRefused(t *testing.T) {
 	ctx := context.Background()
+	const (
+		noRecord = "tables, no migration record"
+		noneNext = "restore the backup together with its migration table, or use an empty database. Upgrading from Velox 0.8.x is not supported; install fresh."
+	)
 	for i, tc := range []struct {
 		name  string
 		build func(t *testing.T, db *sql.DB)
+		// found is status's database line; next is what the message and
+		// status tell the operator to do.
+		found, next string
 	}{
-		{"Velox 0.8.x database", buildV08},
+		{"a release before v0.11.0: goose rows 180 to 258", func(t *testing.T, db *sql.DB) {
+			replaceGooseRecord(t, db, v0110Record()[:79]...)
+		}, "tables, a record that stops at migration 258, from a Hardcount release before v0.11.0",
+			"upgrade it to v0.11.0 first, then to this release."},
+		{"a newer release whose baseline this one does not ship: goose row 300", func(t *testing.T, db *sql.DB) {
+			replaceGooseRecord(t, db, 300)
+		}, "tables, a record at migration 300, above this release's: a newer release made it",
+			"run the release that made it, or restore the backup taken before the upgrade."},
+		{"Velox 0.8.x database", buildV08, noRecord, noneNext},
 		{"restored without its migration table", func(t *testing.T, db *sql.DB) {
 			mustExec(t, db, `DROP TABLE public.goose_db_version`)
-		}},
+		}, noRecord, noneNext},
 		{"goose table with only row 0, left by an earlier attempt", func(t *testing.T, db *sql.DB) {
 			buildV08(t, db)
 			recordGoose(t, db)
-		}},
+		}, noRecord, noneNext},
 		// v0.8.x created its tables unqualified, so an install could keep
 		// them in the admin user's own schema, which Postgres's default
 		// search_path ("$user", public) lists before public. public is
@@ -597,7 +674,7 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 			if tableExists(t, db, "public.tenants") || !tableExists(t, db, "tenants") {
 				t.Fatal("setup: tenants should be outside public, on the search_path")
 			}
-		}},
+		}, noRecord, noneNext},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn, db := scratchDB(t, "hardcount_migrate_unrecorded_"+string(rune('a'+i)))
@@ -621,7 +698,8 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 				t.Errorf("status: state %q with %d pending, want %q and none", p.State, len(p.Pending), PlanUnrecorded)
 			}
 			out := FormatPlan(p, "v0.9.1")
-			if !strings.Contains(out, "tables, no migration record") || strings.Contains(out, `run "hardcount migrate"`) {
+			if !strings.Contains(out, "database:     "+tc.found+"\n") || !strings.Contains(out, "next: "+tc.next) ||
+				strings.Contains(out, `run "hardcount migrate"`) {
 				t.Errorf("status output:\n%s", out)
 			}
 
@@ -634,7 +712,8 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 			if !errors.Is(err, ErrNoMigrationRecord) || errors.As(err, &fe) {
 				t.Errorf("Up: want a refusal before any migration runs, got %v", err)
 			} else {
-				for _, want := range []string{"has tables but no migration record", "Nothing was changed", "Upgrading from Velox 0.8.x is not supported", RunbookPath} {
+				for _, want := range []string{"has tables but no record of migration 259", "Nothing was changed",
+					"Found: " + strings.TrimPrefix(tc.found, "tables, "), "To go on: " + tc.next, RunbookPath} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("Up's message lacks %q: %v", want, err)
 					}
@@ -653,13 +732,14 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 	}
 }
 
-// A database a build of Velox, Hardcount's old name, made: goose has 180
-// and every later file, but public.tenants gives vlx_ ids. v0.9.0 installs
-// fresh only, so status, the boot check, Up and Down all refuse it and
-// change nothing. The setup changes only what a Velox baseline wrote
-// differently that the check reads: the tenants id default.
-// Mutation: drop the veloxSchema case from decide; status then says "up to
-// date", the boot check passes and Up returns nil.
+// A database a build of Velox, Hardcount's old name, made: goose has
+// Velox's own baseline, 180, and a later file, and public.tenants gives
+// vlx_ ids. v0.9.0 installs fresh only, so status, the boot check, Up and
+// Down all refuse it as Velox's and change nothing. The setup changes only
+// what the check reads: goose's record and the tenants id default.
+// Mutation: drop the veloxSchema case from decide, or key it on row 259;
+// the database then gets the no-record refusal, which tells it to upgrade
+// to v0.11.0 first.
 func TestVeloxDatabaseIsRefused(t *testing.T) {
 	ctx := context.Background()
 	dsn, db := scratchDB(t, "hardcount_migrate_velox")
@@ -669,6 +749,7 @@ func TestVeloxDatabaseIsRefused(t *testing.T) {
 	if err := CheckSchemaReady(db); err != nil {
 		t.Fatalf("a Hardcount database must pass the boot check: %v", err)
 	}
+	replaceGooseRecord(t, db, 180, 181)
 	mustExec(t, db, `ALTER TABLE public.tenants ALTER COLUMN id SET DEFAULT ('vlx_ten_' || encode(gen_random_bytes(12), 'hex'))`)
 	before := fingerprint(t, db)
 
@@ -713,10 +794,10 @@ func TestVeloxDatabaseIsRefused(t *testing.T) {
 }
 
 // Our own dev databases moved to goose and kept golang-migrate's
-// schema_migrations table. With goose at 180, that table is never read,
-// whatever it holds. Mutation: refuse a goose database that also has
+// schema_migrations table. With goose at the baseline, that table is never
+// read, whatever it holds. Mutation: refuse a goose database that also has
 // schema_migrations; the unmarked and dirty cases then fail.
-func TestUpIgnoresOldRecordWhenGooseHas180(t *testing.T) {
+func TestUpIgnoresOldRecordWhenGooseHasTheBaseline(t *testing.T) {
 	ctx := context.Background()
 	for i, tc := range []struct {
 		name  string
