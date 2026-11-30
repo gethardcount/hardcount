@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -297,21 +298,29 @@ func refusesWhatItDoesNotTake(t *testing.T, timing, other string) {
 		"code": "other-timing", "name": "Other timing", "currency": "USD", "billing_interval": "monthly",
 		"base_amount_cents": 2000, "base_bill_timing": other, "prices": []map[string]any{},
 	}, http.StatusCreated)["id"]
+	// The message names the plan that bills at the start of each period.
+	timingMessage := "This subscription's plan bills its base fee at the start of each period, and the new plan doesn't."
+	if other == "in_advance" {
+		timingMessage = "The new plan bills its base fee at the start of each period, and this subscription's plan doesn't."
+	}
 	audit := len(r.subAudit(r.subID))
 	cases := []struct {
-		name, param string
-		body        map[string]any
+		name, param, begins string
+		body                map[string]any
 	}{
-		{"new_plan_id", "new_plan_id", map[string]any{"new_plan_id": r.planB}},
-		{"immediate", "immediate", map[string]any{"plan_id": r.planB, "immediate": true}},
-		{"no plan", "plan_id", map[string]any{}},
-		{"the same plan", "plan_id", map[string]any{"plan_id": r.planA}},
-		{"another billing timing", "plan_id", map[string]any{"plan_id": otherTiming}},
+		{"new_plan_id", "new_plan_id", "", map[string]any{"new_plan_id": r.planB}},
+		{"immediate", "immediate", "", map[string]any{"plan_id": r.planB, "immediate": true}},
+		{"no plan", "plan_id", "", map[string]any{}},
+		{"the same plan", "plan_id", "", map[string]any{"plan_id": r.planA}},
+		{"another billing timing", "plan_id", timingMessage, map[string]any{"plan_id": otherTiming}},
 	}
 	for _, tc := range cases {
 		code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", at, tc.body)
 		if code != http.StatusUnprocessableEntity || errParam(raw) != tc.param {
 			t.Errorf("%s: %d %s, want 422 naming %s", tc.name, code, raw, tc.param)
+		}
+		if !strings.Contains(string(raw), `"message":"`+tc.begins) {
+			t.Errorf("%s: %s, want a message that begins %q", tc.name, raw, tc.begins)
 		}
 	}
 	wantPlanFields(t, "GET after the refusals", r.must(http.MethodGet, "/v1/subscriptions/"+r.subID, at, nil, http.StatusOK), r.planA, "", time.Time{})
