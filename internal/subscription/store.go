@@ -173,9 +173,14 @@ type Store interface {
 	// the plan or the period takes the row lock first, so the row holds every
 	// change committed before it, and a later change waits for the tx. The
 	// customer-rules lock orders this tx with the customer's other
-	// subscription writers, so the meter check after it sees them all. The
-	// currency pin runs before the transaction and is not checked again under
-	// the lock. ErrNotFound when the row is gone.
+	// subscription writers, so the meter check after it sees them all.
+	// ErrNotFound when the row is gone.
+	//
+	// The currency pin (rejectCurrencyMismatch) runs before the transaction
+	// and is not checked again here. It cannot go stale: while this
+	// subscription is active, a create or a billing-profile change in
+	// another currency is refused under the same lock, and the plan change
+	// reads the subscription's status again under the row lock.
 	LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
 
 	// WithTenantTx runs fn in one tenant-scoped transaction: commit when fn
