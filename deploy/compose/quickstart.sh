@@ -3,7 +3,7 @@
 # quickstart.sh — start Hardcount on this machine with only Docker installed.
 #
 #   ./quickstart.sh                start Hardcount and create the first login
-#   ./quickstart.sh demo           run the demo: token usage to a finalized invoice
+#   ./quickstart.sh demo           run the demo: prepaid credit, token usage, and an invoice paid from the credit
 #   ./quickstart.sh stop           stop Hardcount, keeping its data
 #   ./quickstart.sh destroy        stop Hardcount and DELETE its data (asks first)
 #   ./quickstart.sh destroy --yes  the same, without asking
@@ -253,8 +253,9 @@ show_login() {
   say "it also holds a live key, which can charge real cards once Stripe is connected."
   say ""
   say "Next: ./quickstart.sh demo"
-  say "  It bills a demo customer for one month of AI token usage, then prints"
-  say "  links to the invoice and the customer."
+  say "  It sells a demo customer prepaid credit, bills a month of AI token usage"
+  say "  and pays the invoice from the credit, then prints links to the invoice and"
+  say "  the customer."
   say "  What each demo step does: docs/quick-start.md"
 }
 
