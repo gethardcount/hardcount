@@ -320,6 +320,9 @@ func newWebhookSettles(t *testing.T) *webhookSettles {
 	t.Setenv("HARDCOUNT_EMAIL_BIDX_KEY", strings.Repeat("ab", 32))
 	db := testutil.SetupTestDB(t)
 	r := &webhookSettles{t: t, db: db, ts: httptest.NewServer(NewServer(db, clock.Real(), nil))}
+	// The server closes before the stub is removed, so a request still running
+	// never reaches Stripe: cleanups run last one first.
+	installStripeStub(t)
 	t.Cleanup(r.ts.Close)
 	r.tenantID = testutil.CreateTestTenant(t, db, "Webhook Settles Co")
 	key := createAPIKeyWithMode(t, db, r.tenantID, false)
@@ -335,7 +338,6 @@ func newWebhookSettles(t *testing.T) *webhookSettles {
 	}
 	creds := r.call("PATCH", "/v1/settings/stripe/test/webhook", flowReq{body: map[string]any{"webhook_secret": webhookSettlesSecret}}).want(t, 200, "set webhook secret").body
 	r.endpoint = r.ts.URL + "/v1/webhooks/stripe/" + flowStr(creds, "id")
-	installStripeStub(t)
 	return r
 }
 
@@ -413,6 +415,15 @@ func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
 			// then has a connection, and the pool has none left.
 			held := hold(t, admin, `SELECT 1 FROM invoices WHERE id = ANY($1) FOR UPDATE`, invoices)
 			r.db.Pool.SetMaxOpenConns(settles)
+			// Free whoever still waits for a connection, however the test
+			// ends, so the server can close: a ping hands its connection to
+			// one waiter.
+			t.Cleanup(func() {
+				r.db.Pool.SetMaxOpenConns(0)
+				for range settles {
+					_ = r.db.Pool.Ping()
+				}
+			})
 			type answer struct {
 				code int
 				err  error
@@ -433,12 +444,6 @@ func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
 						t.Errorf("event answered %d, %v, want 200", a.code, a.err)
 					}
 				case <-time.After(10 * time.Second):
-					// Free the waiters, so the server can close: each ping
-					// hands them the connection it used.
-					r.db.Pool.SetMaxOpenConns(0)
-					for range settles {
-						_ = r.db.Pool.Ping()
-					}
 					t.Fatalf("%d of %d events answered in 10 s", i, settles)
 				}
 			}
@@ -452,8 +457,9 @@ func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
 }
 
 // TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt: a payment is recorded
-// and its receipt is not queued when the customer's address bounced, or
-// another customer of the account shares it and complained. A bounce of the
+// and its receipt is not queued when the customer's address bounced or
+// complained, in any letter case, or another customer of the account shares it
+// and complained. A bounce of the
 // same address in another account, or in the other mode, stops nothing.
 func TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt(t *testing.T) {
 	r := newWebhookSettles(t)
@@ -464,6 +470,8 @@ func TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	customers.SetBlinder(blinder)
+	recorder := &bounceReporterAdapter{store: customers, svc: customer.NewService(customers)}
+	testMode := postgres.WithLivemode(context.Background(), false)
 	bounce := func(tenantID string, live bool, custID string) {
 		t.Helper()
 		if err := customers.MarkEmailBounced(postgres.WithLivemode(context.Background(), live), tenantID, custID, "mailbox gone"); err != nil {
@@ -484,9 +492,15 @@ func TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt(t *testing.T) {
 		receipts int
 	}{
 		{"nothing-bounced", func(string, string) {}, 1},
-		{"its-own-address-bounced", func(_, custID string) { bounce(r.tenantID, false, custID) }, 0},
+		{"its-own-address-bounced", func(email, _ string) { recorder.ReportBounce(testMode, r.tenantID, email, "mailbox gone") }, 0},
+		{"Its-Own-Address-With-Capitals-Bounced", func(email, _ string) { recorder.ReportBounce(testMode, r.tenantID, email, "mailbox gone") }, 0},
+		{"Its-Own-Address-With-Capitals-Complained", func(email, _ string) {
+			if err := recorder.SuppressComplained(testMode, r.tenantID, email, "spam"); err != nil {
+				t.Fatalf("complain: %v", err)
+			}
+		}, 0},
 		{"shared-address-complained", func(email, _ string) {
-			if err := customers.MarkEmailComplained(postgres.WithLivemode(context.Background(), false), r.tenantID, another(r.tenantID, false, email), "spam"); err != nil {
+			if err := customers.MarkEmailComplained(testMode, r.tenantID, another(r.tenantID, false, email), "spam"); err != nil {
 				t.Fatalf("complain: %v", err)
 			}
 		}, 0},

@@ -28,7 +28,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
@@ -1147,16 +1146,15 @@ func (a *pmCustomerLookupAdapter) GetForSetupLink(ctx context.Context, tenantID,
 // It lives in internal/api so email does not import customer, which keeps
 // the layers coupled one way only.
 type bounceReporterAdapter struct {
-	blinder *crypto.Blinder
-	store   *customer.PostgresStore
-	svc     *customer.Service
+	store *customer.PostgresStore
+	svc   *customer.Service
 }
 
 func (a *bounceReporterAdapter) ReportBounce(ctx context.Context, tenantID, email, reason string) {
-	if a == nil || a.store == nil || a.svc == nil || a.blinder == nil || email == "" {
+	if a == nil || a.store == nil || a.svc == nil || email == "" {
 		return
 	}
-	blind := a.blinder.Blind(email)
+	blind := a.store.EmailBlindIndex(email)
 	if blind == "" {
 		return
 	}
@@ -1201,10 +1199,10 @@ func (a *bounceReporterAdapter) SuppressComplained(ctx context.Context, tenantID
 }
 
 func (a *bounceReporterAdapter) suppress(ctx context.Context, tenantID, email, reason string, complaint bool) error {
-	if a == nil || a.store == nil || a.svc == nil || a.blinder == nil || email == "" {
+	if a == nil || a.store == nil || a.svc == nil || email == "" {
 		return nil
 	}
-	blind := a.blinder.Blind(email)
+	blind := a.store.EmailBlindIndex(email)
 	if blind == "" {
 		return nil
 	}
@@ -1235,12 +1233,12 @@ func (a *bounceReporterAdapter) suppress(ctx context.Context, tenantID, email, r
 // email.OutboxSender ask it before every send. So a bounced address does not
 // get retry after retry that ends in the dead-letter queue (DLQ).
 //
-// A customer that bounced or complained suppresses its address for the whole
-// account in that mode, also when another customer shares it: suppressing one
-// valid send is better than mailing a dead address again and again.
+// An active customer that bounced or complained suppresses its address for the
+// whole account in that mode, also when another customer shares it:
+// suppressing one valid send is better than mailing a dead address again and
+// again.
 type suppressionCheckerAdapter struct {
-	blinder *crypto.Blinder
-	store   *customer.PostgresStore
+	store *customer.PostgresStore
 }
 
 func (a *suppressionCheckerAdapter) IsSuppressed(ctx context.Context, tenantID, emailAddr string) (bool, string, error) {
@@ -1263,10 +1261,10 @@ func (a *suppressionCheckerAdapter) IsSuppressedTx(ctx context.Context, tx *sql.
 
 // blind is the address's blind index, or "" when there is nothing to look up.
 func (a *suppressionCheckerAdapter) blind(tenantID, emailAddr string) string {
-	if a == nil || a.store == nil || a.blinder == nil || emailAddr == "" || tenantID == "" {
+	if a == nil || a.store == nil || emailAddr == "" || tenantID == "" {
 		return ""
 	}
-	return a.blinder.Blind(emailAddr)
+	return a.store.EmailBlindIndex(emailAddr)
 }
 
 func suppressedReason(status domain.CustomerEmailStatus, reason string, err error) (bool, string, error) {

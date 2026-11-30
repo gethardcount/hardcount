@@ -60,10 +60,10 @@ func (s *PostgresStore) SetBlinder(b *crypto.Blinder) {
 	s.blinder = b
 }
 
-// emailBlindIndex normalises the email (trim + lowercase) and returns its
-// blind-index representation. Empty string when the blinder isn't configured
-// or the email is empty — both safe-by-default for INSERT/UPDATE.
-func (s *PostgresStore) emailBlindIndex(email string) string {
+// EmailBlindIndex is the address's blind index as customers.email_bidx holds
+// it: of the trimmed, lower-cased address. "" when no blinder is set or the
+// address is empty, which no row matches.
+func (s *PostgresStore) EmailBlindIndex(email string) string {
 	if s.blinder == nil {
 		return ""
 	}
@@ -215,7 +215,7 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), $7, $8, $9, $9)
 		RETURNING id, tenant_id, external_id, display_name, email, status, created_at, updated_at
 	`, id, tenantID, c.ExternalID, enc.DisplayName, enc.Email,
-		s.emailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now,
+		s.EmailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now,
 	).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt)
 
 	if err != nil {
@@ -977,7 +977,7 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 			email_last_bounced_at = CASE WHEN $8::boolean THEN NULL ELSE email_last_bounced_at END
 		WHERE id = $7
 		RETURNING `+customerFullCols,
-		enc.DisplayName, enc.Email, s.emailBlindIndex(c.Email), storedCC, c.Status,
+		enc.DisplayName, enc.Email, s.EmailBlindIndex(c.Email), storedCC, c.Status,
 		clock.Now(ctx), c.ID, emailChanged,
 	))
 	if errors.Is(err, sql.ErrNoRows) {

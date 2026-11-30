@@ -11,6 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/email"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -78,7 +80,7 @@ func TestReportBounce_EventInsertFails_LogsTheLostBounce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create customer: %v", err)
 		}
-		return tenantID, c, store, &bounceReporterAdapter{blinder: blinder, store: store, svc: svc}
+		return tenantID, c, store, &bounceReporterAdapter{store: store, svc: svc}
 	}
 
 	t.Run("event insert fails: the lost bounce is logged at ERROR", func(t *testing.T) {
@@ -120,4 +122,58 @@ func TestReportBounce_EventInsertFails_LogsTheLostBounce(t *testing.T) {
 			t.Errorf("a customer deleted after the lookup is not a lost bounce, yet ERROR was logged:\n%s", out)
 		}
 	})
+}
+
+// The sender skips an address that bounced, in any letter case, and only in the
+// account and mode it bounced in. (An email queued in a transaction has its own
+// test: TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt.)
+func TestSender_SkipsABouncedAddress(t *testing.T) {
+	t.Setenv("HARDCOUNT_EMAIL_BIDX_KEY", strings.Repeat("ab", 32))
+	// A relay that refuses the connection: an email that is not skipped fails.
+	t.Setenv("SMTP_HOST", "127.0.0.1")
+	t.Setenv("SMTP_PORT", "1")
+	t.Setenv("SMTP_TLS", "none")
+	db := testutil.SetupTestDB(t)
+	srv := NewServer(db, clock.Real(), nil)
+	tenantID := testutil.CreateTestTenant(t, db, "Sender Skips")
+	otherTenant := testutil.CreateTestTenant(t, db, "Sender Skips Other")
+	blinder, err := crypto.NewBlinder(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := customer.NewPostgresStore(db)
+	store.SetBlinder(blinder)
+	recorder := &bounceReporterAdapter{store: store, svc: customer.NewService(store)}
+	mode := func(live bool) context.Context {
+		return postgres.WithLivemode(context.Background(), live)
+	}
+	const addr = "Mixed.Case@sender-skips.test"
+	for _, at := range []struct {
+		tenant string
+		live   bool
+	}{{tenantID, false}, {tenantID, true}, {otherTenant, false}} {
+		if _, err := store.Create(mode(at.live), at.tenant, domain.Customer{ExternalID: "skips", DisplayName: "Skips", Email: addr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recorder.ReportBounce(mode(false), tenantID, addr, "mailbox gone")
+
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		tenant  string
+		to      string
+		skipped bool
+	}{
+		{"as it was written", mode(false), tenantID, addr, true},
+		{"in lower case", mode(false), tenantID, strings.ToLower(addr), true},
+		{"another address", mode(false), tenantID, "other@sender-skips.test", false},
+		{"another account", mode(false), otherTenant, addr, false},
+		{"the other mode", mode(true), tenantID, addr, false},
+	} {
+		err := srv.EmailSender.SendMemberInvite(tc.ctx, tc.tenant, tc.to, "owner@sender-skips.test", "Sender Skips", "https://example.test/invite", false)
+		if err == nil || errors.Is(err, email.ErrRecipientSuppressed) != tc.skipped {
+			t.Errorf("%s: %v, want skipped %v", tc.name, err, tc.skipped)
+		}
+	}
 }
