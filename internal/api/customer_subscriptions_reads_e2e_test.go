@@ -57,3 +57,29 @@ func TestE2E_CustomerReads_FindTheActiveSubscriptionsBehindNewerCanceledOnes(t *
 		wantBoth(t, code, out, raw)
 	})
 }
+
+// TestE2E_CustomerArchive_NamesTheSubscriptionsThatStillBill: archiving is
+// refused while active subscriptions bill, and the answer names them newest
+// first, as the customer page lists them. A canceled one does not count.
+func TestE2E_CustomerArchive_NamesTheSubscriptionsThatStillBill(t *testing.T) {
+	r := newPPRig(t, "customer archive")
+	cust := r.customer("ca-cus")
+	create := func(code, name string) string {
+		plan, _ := r.plan(code)
+		return flowStr(r.must(time.Time{}, http.MethodPost, "/v1/subscriptions", map[string]any{
+			"code": code, "display_name": name, "customer_id": cust, "plan_id": plan, "billing_time": "calendar",
+		}, http.StatusCreated), "id")
+	}
+	first, second, third := create("a", "First"), create("b", "Second"), create("c", "Third")
+	cancel := func(id string) {
+		r.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+id+"/cancel", map[string]any{}, http.StatusOK)
+	}
+	cancel(second)
+	msg := r.refused(http.MethodPatch, "/v1/customers/"+cust, map[string]any{"status": "archived"}, http.StatusConflict, "invalid_state")
+	if want := "2 subscriptions that still bill (Third, First)"; !strings.Contains(msg, want) {
+		t.Errorf("refusal %q, want it to say %q", msg, want)
+	}
+	cancel(first)
+	cancel(third)
+	r.must(time.Time{}, http.MethodPatch, "/v1/customers/"+cust, map[string]any{"status": "archived"}, http.StatusOK)
+}
