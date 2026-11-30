@@ -488,30 +488,19 @@ export default function SubscriptionDetailPage() {
         <CardHeader>
           <CardTitle className="text-sm">Plan</CardTitle>
         </CardHeader>
-        <CardContent className="p-0">
+        <CardContent>
           {!sub.plan_id ? (
-            <p className="text-sm text-muted-foreground text-center py-8">
+            <p className="text-sm text-muted-foreground text-center py-4">
               This subscription has no plan
             </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Plan</TableHead>
-                  <TableHead>Scheduled change</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                <PlanRow
-                  sub={sub}
-                  plan={planById(sub.plan_id)}
-                  pendingPlan={sub.pending_plan_id ? planById(sub.pending_plan_id) : undefined}
-                  cancelPending={cancelPendingMutation}
-                  onChangePlan={() => setChangePlanOpen(true)}
-                />
-              </TableBody>
-            </Table>
+            <PlanRow
+              sub={sub}
+              plan={planById(sub.plan_id)}
+              pendingPlan={sub.pending_plan_id ? planById(sub.pending_plan_id) : undefined}
+              cancelPending={cancelPendingMutation}
+              onChangePlan={() => setChangePlanOpen(true)}
+            />
           )}
         </CardContent>
       </Card>
@@ -919,8 +908,9 @@ function planComboboxOptions(plans: Plan[]): ComboboxOption[] {
     .map(p => ({ value: p.id, label: planOptionLabel(p), keywords: [p.code, p.name] }))
 }
 
-// PlanRow is the subscription's plan, its scheduled change with the change's
-// cancel, and Change plan while the subscription is active.
+// PlanRow shows the subscription's plan, its scheduled change with a button
+// that cancels the change, and Change plan while the subscription is active.
+// It is one row that wraps, so every button stays on screen on a phone.
 function PlanRow({ sub, plan, pendingPlan, cancelPending, onChangePlan }: {
   sub: Subscription
   plan: Plan | undefined
@@ -929,56 +919,47 @@ function PlanRow({ sub, plan, pendingPlan, cancelPending, onChangePlan }: {
   onChangePlan: () => void
 }) {
   return (
-    <TableRow>
-      <TableCell>
-        {plan ? (
-          <div>
-            <Link to={`/plans/${plan.id}`} className="text-sm font-medium text-primary hover:underline">
-              {plan.name}
-            </Link>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
-            </p>
-          </div>
-        ) : (
-          <span className="text-sm text-foreground font-mono">{sub.plan_id?.slice(0, 8)}...</span>
-        )}
-      </TableCell>
-      <TableCell>
-        {sub.pending_plan_id ? (
-          <div className="flex items-center gap-2">
-            <Badge variant="outline">
-              → {pendingPlan?.name || sub.pending_plan_id.slice(0, 8) + '...'}
-            </Badge>
-            {sub.pending_plan_effective_at && (
-              <span className="text-xs text-muted-foreground">
-                {formatDate(sub.pending_plan_effective_at)}
-              </span>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              disabled={cancelPending.isPending}
-              onClick={() => cancelPending.mutate()}
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        )}
-      </TableCell>
-      <TableCell className="text-right">
-        {sub.status === 'active' && (
-          <div className="flex items-center gap-2 justify-end">
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onChangePlan}>
-              Change plan
-            </Button>
-          </div>
-        )}
-      </TableCell>
-    </TableRow>
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      {plan ? (
+        <div>
+          <Link to={`/plans/${plan.id}`} className="text-sm font-medium text-primary hover:underline">
+            {plan.name}
+          </Link>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+          </p>
+        </div>
+      ) : (
+        <span className="text-sm text-foreground font-mono">{sub.plan_id?.slice(0, 8)}...</span>
+      )}
+      {sub.pending_plan_id && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">Scheduled change</span>
+          <Badge variant="outline">
+            → {pendingPlan?.name || sub.pending_plan_id.slice(0, 8) + '...'}
+          </Badge>
+          {sub.pending_plan_effective_at && (
+            <span className="text-xs text-muted-foreground">
+              {formatDate(sub.pending_plan_effective_at)}
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs"
+            disabled={cancelPending.isPending}
+            onClick={() => cancelPending.mutate()}
+          >
+            Cancel change
+          </Button>
+        </div>
+      )}
+      {sub.status === 'active' && (
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onChangePlan}>
+          Change plan
+        </Button>
+      )}
+    </div>
   )
 }
 

@@ -62,7 +62,7 @@ function toasts(page: Page) {
 }
 
 function planCard(page: Page) {
-  return page.getByRole('main').locator('[data-slot="card"]').filter({ has: page.getByRole('columnheader', { name: 'Scheduled change' }) })
+  return page.getByRole('main').locator('[data-slot="card"]').filter({ has: page.locator('[data-slot="card-title"]', { hasText: /^Plan$/ }) })
 }
 
 // The "Billing cycle" cell of the summary card and its value.
@@ -111,16 +111,17 @@ test('a change of plan at renewal charges nothing and shows as pending until can
   expect([pending.plan_id, pending.pending_plan_id]).toEqual([bigger.id, small.id])
   expect(day(pending.pending_plan_effective_at!, zone)).toBe(effectiveOn)
   expect(await subscriptionInvoices(subscription.id)).toHaveLength(1)
-  const row = card.getByRole('row').filter({ hasText: bigger.name })
+  const row = card
+  await expect(row).toContainText(bigger.name)
   await expect(row.getByText(`→ ${small.name}`, { exact: true })).toBeVisible()
   await expect(row).toContainText(effectiveOn)
 
-  await row.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await row.getByRole('button', { name: 'Cancel change', exact: true }).click()
   await expect(toasts(page).getByText('Pending plan change canceled', { exact: true })).toBeVisible()
   const cleared = await getSub(subscription.id)
   expect([cleared.plan_id, cleared.pending_plan_id ?? null, cleared.pending_plan_effective_at ?? null]).toEqual([bigger.id, null, null])
   await expect(row).not.toContainText(small.name)
-  await expect(row.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: 'Cancel change', exact: true })).toHaveCount(0)
 })
 
 test('cancel at period end shows its date and can be undone; cancel now needs CANCEL typed and reads "Ended"', async ({ page }) => {
