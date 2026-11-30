@@ -142,7 +142,7 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `conflict_idempotency` | A request with this `Idempotency-Key` is still running or did not finish. Hardcount answers at once, without waiting for it. | Wait a moment, then retry with the same key. Wait longer before each later try. |
-| `conflict_idempotency_unresolved` | A request with this key started more than 5 minutes ago and never recorded an answer | Check whether the change happened; retry with a new key only if not |
+| `conflict_idempotency_unresolved` | A request with this key started more than 11 minutes ago and never recorded an answer | Check whether the change happened; retry with a new key only if not |
 
 **Pricing**
 
@@ -290,12 +290,10 @@ Each sends a `Retry-After` header with the seconds to wait.
 - **`500`, `502` and `504` on a usage route:** send the same events with
   the same keys. A key is never counted twice.
 - **`500`, `502` and `504` on another write sent with an `Idempotency-Key`:**
-  the answer is stored, so a retry with the same key gets it again. Read the
+  the answer is stored, so a retry with the same key gets it again. That
+  includes the `500` `internal_error` of a crash inside Hardcount. Read the
   resource to see whether the change happened, and retry with a new key only
-  if it did not. A `500` from a crash inside Hardcount is the exception: it
-  is not stored, and a retry with the same key gets `409`
-  `conflict_idempotency`, then `conflict_idempotency_unresolved` after 5
-  minutes. Treat that the same way. See
+  if it did not. See
   [Idempotency](idempotency.md#what-a-retry-with-the-same-key-gets).
 
 ## Find a request in your logs

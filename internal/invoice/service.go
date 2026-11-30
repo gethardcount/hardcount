@@ -73,10 +73,9 @@ type CreditNoteTotaler interface {
 // stepsBudget bounds the steps after a commit that run on a context their
 // caller cannot cancel: a tax retry's finalize steps and $0 settle (RetryTax),
 // and an offline payment's dunning resolve and Checkout expiry
-// (RecordOfflinePayment). It starts after that commit and is above three
-// Stripe calls at their limit (3 × 92s), so a call that can still succeed is
-// not cut; docs/dev/code-standard.md names it.
-const stepsBudget = 5 * time.Minute
+// (RecordOfflinePayment). It starts after that commit. Its value is
+// domain.StepsBudget, which says why.
+const stepsBudget = domain.StepsBudget
 
 // TaxRetrier is the narrow view into tax recompute + persistence the
 // retry-tax endpoint depends on. Satisfied by billing.Engine in

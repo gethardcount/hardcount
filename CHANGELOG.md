@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A request sent with an `Idempotency-Key` that crashes inside Hardcount now stores its `500`.** A retry with the key gets the `500` at once. Before, every retry got `409` `conflict_idempotency` for 5 minutes, then `conflict_idempotency_unresolved`. That answer now comes after 11 minutes, above the longest a request can run. [Idempotency](docs/api/idempotency.md#a-key-hardcount-could-not-finish)
+
 ## [0.11.0] - 2026-11-30
 
 Hardcount now sells prepaid credit as a top-up: an invoice for credit that the customer pays by card on its page, issued when it is paid. A gateway's usage-only key reads what a customer has left, unused credit can be refunded, and money returned in Stripe takes its credit back. What only a general subscription product needs is removed. That is test clocks, trials, pausing collection, a cancel on a chosen date, item changes in the middle of a period, item quantities, several retry policies and spend thresholds. The dashboard's first steps and the demo follow the same path: sell credit, send usage, read what is left.

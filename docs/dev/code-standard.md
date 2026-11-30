@@ -55,7 +55,7 @@ defer cancel()
 err := s.store.Save(writeCtx, tenantID, inv) // one transaction
 ```
 
-Create one `stepsBudget` context (5 minutes) after the commit, for every step that follows. A function that calls Stripe between two of its transactions, such as a refund, creates that context before its first transaction. Each budget is unexported in its package: copy the constants `stepsBudget` in `internal/invoice/service.go` and `commitBudget` in `internal/creditnote/service.go`.
+Create one `stepsBudget` context (5 minutes) after the commit, for every step that follows. A function that calls Stripe between two of its transactions, such as a refund, creates that context before its first transaction. A package's `stepsBudget` takes its value from `domain.StepsBudget`, which the Idempotency-Key guard's orphan age is set above. `commitBudget` is unexported in its package: copy the constant in `internal/creditnote/service.go`.
 
 Every goroutine has an owner that waits for it at shutdown, or a comment naming the job that retries its work.
 

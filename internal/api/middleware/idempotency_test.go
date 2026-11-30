@@ -21,6 +21,7 @@ import (
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 )
@@ -270,5 +271,17 @@ func TestIdempotency_NoKey_TheClientsCancelReachesTheHandler(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
 	if !errors.Is(got, context.Canceled) {
 		t.Errorf("the handler's context: %v, want context.Canceled", got)
+	}
+}
+
+// The orphan age is above the longest a guarded request can run: two steps
+// budgets back to back, then a 30 s void. So a request still inside its
+// budgets is never answered conflict_idempotency_unresolved. The test fails
+// if domain.StepsBudget grows past the orphan age.
+func TestIdempotencyOrphanAfter_OutlastsTheLongestRun(t *testing.T) {
+	longest := 2*domain.StepsBudget + 30*time.Second
+	if idempotencyOrphanAfter <= longest {
+		t.Errorf("idempotencyOrphanAfter is %s, want above %s: two steps budgets of %s and a 30 s void",
+			idempotencyOrphanAfter, longest, domain.StepsBudget)
 	}
 }

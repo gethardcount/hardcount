@@ -1725,11 +1725,9 @@ func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn dom
 // ctx their caller cannot cancel. A refund takes it before the create, and a
 // relief before its transaction: a unit that calls Stripe between its
 // transactions takes one steps budget before its first transaction
-// (docs/dev/code-standard.md). 5 minutes is the
-// invoice package's value, above three Stripe calls at their limit, so a call
-// that can still succeed is not cut. Unexported, one per package; a var so
-// a test can shorten it.
-var stepsBudget = 5 * time.Minute
+// (docs/dev/code-standard.md). Its value is domain.StepsBudget, which says
+// why. A var so a test can shorten it.
+var stepsBudget = domain.StepsBudget
 
 // commitBudget bounds a transaction that records a failure after another
 // step ran out of time: a refund's compensating void (settleFailedIssue).
