@@ -302,11 +302,12 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 	return subs, total, nil
 }
 
-// ListLiveByCustomer returns every active subscription of the customer, in
-// one transaction. It backs usage ingest's open-period read
-// (usage.OpenPeriodReader), which runs before every event write, so it is
-// one narrow read: no count, no page. It caps at 1000 subscriptions, far
-// above the active ones one customer holds.
+// ListLiveByCustomer returns every active subscription of the customer,
+// oldest first, in one transaction. It is one narrow read, with no count and
+// no page: usage ingest makes it before every event write
+// (usage.OpenPeriodReader), and the usage summary, the cost dashboard and the
+// invoice preview make it too. It caps at 1000 subscriptions, far above the
+// active ones one customer holds.
 func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

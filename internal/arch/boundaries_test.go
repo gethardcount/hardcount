@@ -53,7 +53,7 @@ var allowedCrossDomainImports = map[string][]string{
 	"subscription":   {"audit", "auth"},
 	"tenant":         {"audit", "auth"}, // audit = in-tx tenant-provisioning emission (ADR-090 PR4, panel Q6)
 	"tenantstripe":   {"auth"},
-	"usage":          {"audit", "auth", "subscription"}, // audit = in-tx provider-cost rate upsert/delete emissions (ADR-090 PR5)
+	"usage":          {"audit", "auth"}, // audit = in-tx provider-cost rate upsert/delete emissions (ADR-090 PR5)
 	"user":           {"audit", "auth", "session"},
 	"webhook":        {"auth"},
 }

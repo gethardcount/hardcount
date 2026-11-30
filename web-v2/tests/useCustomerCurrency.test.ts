@@ -11,7 +11,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider, type QueryKey } from '@tanstack/react-query'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { getGetTenantSettingsQueryKey } from '../src/lib/gen/queries.gen.ts'
 import type { CustomerCurrency } from '../src/lib/customerCurrency.ts'
@@ -46,7 +46,7 @@ function fail(client: QueryClient, queryKey: QueryKey) {
 async function answer(settings: SettingsRead, customer: Customer = {}): Promise<Answer> {
   const { useCustomerCurrency } = await import('../src/hooks/useCustomerCurrency.ts')
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
-  client.setQueryData(['customer-subs-upcoming', CUSTOMER], {
+  client.setQueryData(['customer-subs-upcoming', CUSTOMER, 'active'], {
     data: customer.planCurrency ? [{ status: 'active', plan_id: 'pln_1', created_at: '2026-10-01T00:00:00Z' }] : [],
   })
   client.setQueryData(['plans'], { data: customer.planCurrency ? [{ id: 'pln_1', currency: customer.planCurrency }] : [] })
@@ -96,4 +96,26 @@ test('a failed read that the answer needs is reported, not shown as an empty ans
   // The billing profile read failed: its currency would win, so nothing
   // after it can answer.
   assert.deepEqual(await answer('EUR', { failed: 'profile' }), { currency: null, failed: true })
+})
+
+// A customer with 101 newer canceled subscriptions and one active read as
+// having none: the page of both statuses held only canceled ones.
+test("a customer's subscriptions are asked for by status", async () => {
+  const { useCustomerSubscriptions } = await import('../src/hooks/useCustomerCurrency.ts')
+  const asked: string[] = []
+  vi.stubGlobal('fetch', async (url: RequestInfo | URL) => {
+    asked.push(String(url))
+    return new Response('{"data":[]}', { headers: { 'Content-Type': 'application/json' } })
+  })
+  try {
+    for (const status of ['active', 'canceled'] as const) {
+      const client = new QueryClient()
+      const Probe = () => { useCustomerSubscriptions(CUSTOMER, status); return null }
+      renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)))
+      await client.getQueryCache().getAll()[0].fetch()
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  assert.deepEqual(asked.map(u => new URL(u, 'http://x').searchParams.get('status')), ['active', 'canceled'])
 })

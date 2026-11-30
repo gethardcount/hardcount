@@ -351,7 +351,7 @@ func TestCustomerUsage_NoSubscriptionRequiresExplicitWindow(t *testing.T) {
 // canceled subscription's usage in a chosen window is not counted, though
 // its invoices billed it.
 //
-// Mutation: rate canceled subscriptions too (filterActiveSubs), and the
+// Mutation: list canceled subscriptions too (ListLiveByCustomer), and the
 // canceled subscription's 500 cents stay in the window's totals.
 func TestCustomerUsage_ExplicitWindowLeavesOutACanceledSubscription(t *testing.T) {
 	f := newCustomerUsageFixture(t, "Customer Usage Canceled Sub")

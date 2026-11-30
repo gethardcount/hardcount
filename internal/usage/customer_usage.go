@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // CustomerLookup is the narrow surface CustomerUsageService needs from
@@ -21,10 +21,11 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister returns the customer's subscriptions, so we can collect
-// the meter union across their plans.
+// SubscriptionLister returns every active subscription of a customer, oldest
+// first. A page of all of them would lose an active one behind newer canceled
+// ones.
 type SubscriptionLister interface {
-	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
+	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
 }
 
 // PricingReader reads the plans and meters the response names.
@@ -190,7 +191,8 @@ type CustomerUsageBucket struct {
 
 // Get composes the customer-usage view (ADR-130 §10). Order:
 //  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. Active subscriptions for the customer.
+//  2. Active subscriptions for the customer. A canceled one is not part of
+//     what the customer uses now; its events are under /v1/usage-events.
 //  3. Period resolution (current cycle from primary sub, or explicit
 //     ?from=&to= validated for partial bounds, ordering, 1-year cap).
 //  4. Each subscription through billing's rater: with no window, its own
@@ -214,14 +216,11 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		return CustomerUsageResult{}, err
 	}
 
-	subs, _, err := s.subscriptions.List(ctx, subscription.ListFilter{
-		TenantID:   tenantID,
-		CustomerID: customerID,
-	})
+	activeSubs, err := s.subscriptions.ListLiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
 		return CustomerUsageResult{}, fmt.Errorf("list subscriptions: %w", err)
 	}
-	activeSubs := filterActiveSubs(subs)
+	slices.Reverse(activeSubs) // the response lists the newest first
 
 	from, to, source, err := resolvePeriod(period, activeSubs)
 	if err != nil {
@@ -537,19 +536,6 @@ func unitAmountOf(rows []domain.RatedUsage, planID, priceID string, amount int64
 		return domain.EffectiveUnitAmountDecimalFor(amount, qty).String()
 	}
 	return rate.String()
-}
-
-// filterActiveSubs returns only active subs. A canceled sub
-// doesn't contribute to "what is this customer using right now"; its events
-// are still queryable via /v1/usage-events with an explicit window.
-func filterActiveSubs(subs []domain.Subscription) []domain.Subscription {
-	out := make([]domain.Subscription, 0, len(subs))
-	for _, sub := range subs {
-		if sub.Status == domain.SubscriptionActive {
-			out = append(out, sub)
-		}
-	}
-	return out
 }
 
 // buildSubscriptionSummaries is one summary entry per subscription, with

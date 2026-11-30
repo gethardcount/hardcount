@@ -70,7 +70,7 @@ export function CostDashboard({ customer, currency }: { customer: Customer; curr
 // ============================================================================
 
 function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
-  const { data: subsRes, isLoading } = useCustomerSubscriptions(customerId)
+  const { data: subsRes, isLoading } = useCustomerSubscriptions(customerId, 'active')
 
   // Each subscription's now, for its cycle bar and last-invoice "X ago": the
   // period bounds and the invoice's created_at are on the subscription's
@@ -79,8 +79,7 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
 
   const activeSubs = useMemo(
     () =>
-      (subsRes?.data ?? [])
-        .filter((s: Subscription) => s.status === 'active')
+      [...(subsRes?.data ?? [])]
         // Latest period start first — matches the server-side primary-
         // sub heuristic (used to be the only sub displayed; now we
         // show all but the latest is conventionally the "primary").

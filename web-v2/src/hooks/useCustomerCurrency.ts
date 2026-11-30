@@ -2,15 +2,17 @@ import { useQuery } from '@tanstack/react-query'
 import { api, ApiError } from '@/lib/api'
 import { profileOrAbsent } from '@/lib/billingProfileLoad'
 import { settledCustomerCurrency, type CustomerCurrency } from '@/lib/customerCurrency'
+import type { SubscriptionStatus } from '@/lib/gen/schemas/subscriptionStatus'
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 
-// useCustomerSubscriptions is every subscription of one customer, filtered on
-// the server. The keys are shared with the customer page's other cards, so a
-// page makes each request once.
-export function useCustomerSubscriptions(customerId: string | undefined) {
+// useCustomerSubscriptions is one customer's active or canceled
+// subscriptions, the newest 100. The server filters by status: in one list of
+// both, newer canceled ones would push an active one off the page. The keys
+// are shared by the customer page's cards, so a page makes each request once.
+export function useCustomerSubscriptions(customerId: string | undefined, status: SubscriptionStatus) {
   return useQuery({
-    queryKey: ['customer-subs-upcoming', customerId],
-    queryFn: () => api.listSubscriptions(`customer_id=${encodeURIComponent(customerId!)}&limit=100`),
+    queryKey: ['customer-subs-upcoming', customerId, status],
+    queryFn: () => api.listSubscriptions(`customer_id=${encodeURIComponent(customerId!)}&status=${status}&limit=100`),
     enabled: !!customerId,
   })
 }
@@ -25,14 +27,14 @@ export interface CustomerCurrencyRead {
 }
 
 // useCustomerCurrency is resolveCustomerCurrency fed from the server: the
-// customer's subscriptions, every plan (an archived plan can still bill a live
-// subscription), the billing profile, the recent invoices and the account
+// customer's active subscriptions, every plan (an archived plan can still bill
+// one), the billing profile, the recent invoices and the account
 // settings (whose default currency is the last answer). The currency is
 // unknown until the customer's reads load, and stays unknown if one of them
 // fails (settledCustomerCurrency says why). The account settings matter only
 // for a customer with no currency of their own.
 export function useCustomerCurrency(customerId: string | undefined): CustomerCurrencyRead {
-  const subs = useCustomerSubscriptions(customerId)
+  const subs = useCustomerSubscriptions(customerId, 'active')
   const plans = useQuery({
     queryKey: ['plans'],
     queryFn: () => api.listPlans(),
