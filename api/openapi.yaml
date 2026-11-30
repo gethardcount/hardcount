@@ -14896,9 +14896,10 @@ paths:
 
         The plan's currency must match the customer's billing profile and
         the customer's other `active` subscriptions; canceled ones do not
-        count. The plan may not bill a meter that another `active`
-        subscription of the customer bills. The customer and the plan must
-        not be archived.
+        count. The customer may have no other `active` subscription on the
+        plan or scheduled to move to it, and the plan may not bill a meter
+        that another `active` subscription of the customer bills. The
+        customer and the plan must not be archived.
 
         A subscription whose plan bills a non-zero base fee in advance is
         saved together with its first invoice, in one database transaction:
@@ -14988,7 +14989,10 @@ paths:
         "409":
           description: |
             Code `already_exists` (`param: code`): another subscription in
-            this account and mode has this `code`. Code `invalid_state`: the
+            this account and mode has this `code`. Code `already_on_plan`
+            (`param: plan_id`): the customer has another `active` subscription
+            on the plan, or scheduled to move to it; the message names its
+            code. Code `invalid_state`: the
             customer or the plan is archived; the plan bills a meter that
             another `active` subscription of the customer already bills; or
             the plan's currency differs from the customer's billing profile
@@ -15775,6 +15779,9 @@ paths:
             overlap another `active` subscription of the customer, or its
             currency differs from the current plan's, the customer's billing
             profile or the customer's other `active` subscriptions. Code
+            `already_on_plan` (`param: plan_id`): the customer has another
+            `active` subscription on the plan, or scheduled to move to it;
+            the message names its code. Code
             `unbilled_period`: a billing period ended and could not be
             invoiced; retry billing first. Code `concurrent_change`:
             Postgres stopped the change because of another change to the

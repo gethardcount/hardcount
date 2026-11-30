@@ -158,6 +158,7 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
+| `already_on_plan` | Creating a subscription, or scheduling a plan change, when another active subscription of the customer is on the plan or scheduled to move to it. The message names its code. | Cancel that subscription first, or choose another plan |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**

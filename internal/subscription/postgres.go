@@ -211,6 +211,9 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		}
 		return domain.Subscription{}, err
 	}
+	if err := refuseSecondOnPlanTx(ctx, tx, sub.ID, sub.PlanID); err != nil {
+		return domain.Subscription{}, err
+	}
 	if err := refuseMeterOverlapTx(ctx, tx, sub.ID, sub.PlanID); err != nil {
 		return domain.Subscription{}, err
 	}
@@ -905,6 +908,35 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 	return status, nil
 }
 
+// refuseSecondOnPlanTx refuses the write that just put subscription subID on
+// planID, as its plan or pending plan, when another active subscription of the
+// customer has planID as its plan or pending plan. Two would bill the plan's
+// base fee twice.
+//
+// A create and a schedule are the only writes that put a subscription on a
+// plan. Both hold the customer-rules lock (lockCustomerRulesTx) from before
+// this check until they commit, so each reads what the other committed.
+func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, subID, planID string) error {
+	var code string
+	err := tx.QueryRowContext(ctx, `
+		SELECT s2.code
+		FROM subscriptions own
+		JOIN subscriptions s2 ON s2.customer_id = own.customer_id AND s2.status = 'active' AND s2.id <> own.id
+		WHERE own.id = $1 AND (s2.plan_id = $2 OR s2.pending_plan_id = $2)
+		ORDER BY s2.code
+		LIMIT 1`, subID, planID).Scan(&code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check for another subscription on the plan: %w", err)
+	}
+	return &errs.DomainError{
+		Kind: errs.ErrInvalidState, Field: "plan_id", Code: "already_on_plan",
+		Message: fmt.Sprintf("subscription %q of this customer already has this plan, now or from its next period; cancel that subscription first, or choose another plan", code),
+	}
+}
+
 // refuseMeterOverlapTx runs the double-billing guard
 // (Service.rejectMeterOverlap) again on the write's transaction, after the
 // write: planID, which the write just put on subscription subID as its plan
@@ -988,6 +1020,9 @@ func (s *PostgresStore) SetPendingPlanTx(ctx context.Context, tx *sql.Tx, _ stri
 		return domain.Subscription{}, errs.ErrNotFound
 	}
 	if err != nil {
+		return domain.Subscription{}, err
+	}
+	if err := refuseSecondOnPlanTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 	if err := refuseMeterOverlapTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {
@@ -1115,7 +1150,10 @@ func (s *PostgresStore) ApplyDuePlanChange(ctx context.Context, tenantID, subscr
 // limited to meterIDs. pending_plan_id joins too: a scheduled change bills
 // its meters from the next period boundary, so an overlap with it only
 // delays the double bill.
-func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID string, meterIDs []string) ([]MeterConflict, error) {
+//
+// A subscription that has planID is left out: the write refuses it as a second
+// subscription on the plan (refuseSecondOnPlanTx).
+func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error) {
 	if len(meterIDs) == 0 {
 		return nil, nil
 	}
@@ -1137,9 +1175,11 @@ func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, custom
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'
 		  AND sub.id <> $2
+		  AND sub.plan_id <> $4
+		  AND sub.pending_plan_id IS DISTINCT FROM $4
 		  AND m.meter_id IN (SELECT jsonb_array_elements_text($3::jsonb))
 		ORDER BY m.meter_id, sub.code`,
-		customerID, excludeSubID, string(candidates))
+		customerID, excludeSubID, string(candidates), planID)
 	if err != nil {
 		return nil, err
 	}

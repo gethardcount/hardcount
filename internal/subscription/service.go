@@ -384,7 +384,7 @@ func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, 
 	if err != nil {
 		return fmt.Errorf("read the meters of plan %s: %w", planID, err)
 	}
-	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, meters)
+	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, planID, meters)
 	if err != nil {
 		return err
 	}

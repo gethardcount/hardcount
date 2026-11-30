@@ -27,6 +27,7 @@ original text.
 ### Changed
 
 - **Breaking for API callers: a subscription holds one plan.** `POST /v1/subscriptions` takes `plan_id`; a body with `items` is refused with `422` naming it. A subscription carries `plan_id`, `pending_plan_id` and `pending_plan_effective_at`, and no `items`, in the API and in `subscription.*` webhook payloads. Schedule a plan change with `POST /v1/subscriptions/{id}/schedule-plan-change` and cancel it with `DELETE /v1/subscriptions/{id}/scheduled-plan-change`; `PATCH /v1/subscriptions/{id}/items/{itemID}` and `DELETE …/pending-change` answer `404`. The `subscription.pending_change.*` events lose `item_id`. The error code `item_changed` is gone, and the subscriptions export's `plan_ids` column is now `plan_id`. In the dashboard, a subscription is created on one plan and its page has **Change plan** ([upgrade notes](docs/upgrades.md#migration-00260-a-subscription-holds-one-plan)).
+- **Breaking for API callers: a customer has at most one active subscription on a plan.** Creating a second, or scheduling a change onto the plan, answers `409` `already_on_plan`. Two that already exist are kept. The dashboard shows the server's answer. [Errors](docs/api/errors.md#409-conflict)
 
 ### Changed
 

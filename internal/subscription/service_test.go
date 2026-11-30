@@ -279,7 +279,7 @@ func (m *memStore) WithTenantTx(_ context.Context, _ string, fn func(tx *sql.Tx)
 // FindMeterConflicts: the in-memory fake reports no conflicts — the
 // double-billing guard's SQL is proven against real Postgres in
 // meter_overlap_guard_integration_test.go.
-func (m *memStore) FindMeterConflicts(context.Context, string, string, string, []string) ([]MeterConflict, error) {
+func (m *memStore) FindMeterConflicts(context.Context, string, string, string, string, []string) ([]MeterConflict, error) {
 	return nil, nil
 }
 

@@ -181,6 +181,24 @@ test('create a subscription for a customer', async ({ page }) => {
   await expect(page.getByRole('link', { name: plan.name })).toBeVisible()
 })
 
+// The server refuses a second subscription of one customer on one plan, and
+// the dialog shows its answer, which names the subscription already there.
+test('a customer already on the plan is not put on it again', async ({ page }) => {
+  const plan = await createPlan()
+  const customer = await createCustomer()
+  await api('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id, billing_time: 'calendar' })
+  const [first] = (await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)).data
+  await page.goto(`/customers/${customer.id}`)
+  await page.getByRole('button', { name: /^(Put on a plan|Create subscription)$/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
+  await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
+  await expect(dialog.getByText(`"${first.code}" of this customer already has this plan`)).toBeVisible()
+
+  const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
+  expect(subs.data.map(s => s.id)).toEqual([first.id])
+})
+
 // A plan billed in advance: a subscription that starts bills its first month
 // at once.
 function createAdvancePlan(): Promise<Plan> {

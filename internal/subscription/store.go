@@ -194,8 +194,9 @@ type Store interface {
 	// create) whose plan_id or pending_plan_id bills that meter. It backs the
 	// double-billing guard: usage is summed per customer and meter with no
 	// subscription filter, so two active subscriptions on one meter would
-	// each invoice the same usage.
-	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID string, meterIDs []string) ([]MeterConflict, error)
+	// each invoice the same usage. It leaves out a subscription that has
+	// planID as its plan or pending plan.
+	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error)
 }
 
 // MeterConflict names one meter that a live subscription of the customer
