@@ -521,8 +521,8 @@ From there, most sends get only the shorter retries.
 
 "Lost" means LiteLLM drops the whole send from its queue, and Hardcount
 never sees those calls. While Hardcount restarts, it refuses connections.
-It answers 503 only while its database is out of reach, such as during a
-failover.
+It answers 503 while its database is out of reach, such as during a
+failover, and when a send runs past the route's 30-second limit.
 
 The 1.84.0 rows come from LiteLLM's source, which is the same up to
 1.106.6, the newest release on 2026-10-31. Hardcount's own tests use

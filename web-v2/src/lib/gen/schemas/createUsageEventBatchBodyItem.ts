@@ -23,8 +23,9 @@ export type CreateUsageEventBatchBodyItem = {
      * for exact decimals). At most 12 decimal places;
      * trailing zeros do not count. Its size must be under
      * 10^26, and it is at most 100 characters. A negative
-     * value is a correction. A missing quantity, or any
-     * other value, fails validation.
+     * value is a correction, which a usage-only key cannot
+     * send. A missing quantity, or any other value, fails
+     * validation.
      */
   quantity: number | string;
   /** Scalar labels of the event, at most 16. A price takes an event whose labels include the price's `dimension_match`. */

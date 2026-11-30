@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -29,7 +30,7 @@ func (failingMeterReader) MeterBucketsTx(context.Context, *sql.Tx, string) (usag
 
 // A meter read that fails on the write's transaction, after the insert,
 // rolls the write back at every door that reads it there. The ingest doors
-// return errIngestUnavailable (503 ingest_unavailable) and write nothing;
+// return errs.ErrUnavailable (503 ingest_unavailable) and write nothing;
 // the release returns the error and its rows stay held. Without this, a
 // failed read would commit rows with no class: an event the close will not
 // bill would get no after_close flag, counter or WARN.
@@ -44,7 +45,7 @@ func TestIngest_FailedMeterReadWritesNothing(t *testing.T) {
 	doors := []struct {
 		name string
 		// release: the door is the held-usage release, whose error is not
-		// errIngestUnavailable.
+		// errs.ErrUnavailable.
 		release bool
 		// run returns the keys it tried to write and the held keys among
 		// them, which must stay held.
@@ -110,8 +111,8 @@ func TestIngest_FailedMeterReadWritesNothing(t *testing.T) {
 			if !errors.Is(err, errMeterRead) {
 				t.Fatalf("err = %v, want the failed meter read", err)
 			}
-			if !door.release && !errors.Is(err, usage.ErrIngestUnavailable) {
-				t.Errorf("err = %v, want errIngestUnavailable (503 ingest_unavailable)", err)
+			if !door.release && !errors.Is(err, errs.ErrUnavailable) {
+				t.Errorf("err = %v, want errs.ErrUnavailable (503 ingest_unavailable)", err)
 			}
 			if n := f.countEvents(t, keys...); n != 0 {
 				t.Errorf("usage events written = %d, want 0", n)

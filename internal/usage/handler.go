@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/shopspring/decimal"
@@ -205,6 +204,13 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	if eventName == "" {
 		return IngestInput{}, errs.Required("event_name")
 	}
+	// Both go to a lookup, which fails on a NUL character on every retry.
+	if err := CheckNoNUL("external_customer_id", extCust); err != nil {
+		return IngestInput{}, err
+	}
+	if err := CheckNoNUL("event_name", eventName); err != nil {
+		return IngestInput{}, err
+	}
 	// Without a key Hardcount cannot tell a retry from new usage, so a client
 	// that missed the response and sent the event again was billed twice
 	// (#980). Checked before the lookups so a keyless event never costs a
@@ -214,12 +220,8 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	if strings.TrimSpace(evt.IdempotencyKey) == "" {
 		return IngestInput{}, errs.Invalid("idempotency_key", missingKeyMessage)
 	}
-	// A longer key would pass validation and then fail the UNIQUE index
-	// (Postgres caps a btree row near 2.7 KB) with a 5xx, which tells an
-	// ingest client to retry: forever. 255 characters is at most 1,020 bytes.
-	if utf8.RuneCountInString(evt.IdempotencyKey) > domain.MaxIdempotencyKeyLen {
-		return IngestInput{}, errs.Invalid("idempotency_key", longKeyMessage)
-	}
+	// Its length and characters are checkEvent's, which every door's events
+	// pass.
 
 	if hasProperties(evt.Properties) {
 		return IngestInput{}, errs.Invalid("properties", "properties was renamed dimensions; send the event's dimensions as dimensions")
@@ -242,7 +244,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 			// and calling that "not found" tells the client to stop retrying
 			// usage that was never recorded.
 			if !errors.Is(err, errs.ErrNotFound) {
-				return IngestInput{}, fmt.Errorf("%w: customer lookup: %w", errIngestUnavailable, err)
+				return IngestInput{}, storeUnavailable("customer lookup", err)
 			}
 			return IngestInput{}, errs.Invalid("external_customer_id", fmt.Sprintf("customer %q not found", extCust))
 		}
@@ -255,7 +257,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		meter, err := h.meters.GetMeterByEventName(ctx, tenantID, eventName)
 		if err != nil {
 			if !errors.Is(err, errs.ErrNotFound) {
-				return IngestInput{}, fmt.Errorf("%w: meter lookup: %w", errIngestUnavailable, err)
+				return IngestInput{}, storeUnavailable("meter lookup", err)
 			}
 			return IngestInput{}, errs.Invalid("event_name", fmt.Sprintf("meter %q not found", eventName))
 		}
@@ -304,10 +306,6 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 
 	input, err := h.resolve(r.Context(), tenantID, evt, nil)
 	if err != nil {
-		if errors.Is(err, errIngestUnavailable) {
-			respondIngestUnavailable(w, r, tenantID, err)
-			return
-		}
 		respond.FromError(w, r, err, "usage_event")
 		return
 	}
@@ -321,25 +319,22 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusCreated, event)
 }
 
-// errIngestUnavailable marks a NON-verdict: a customer or meter lookup from
-// resolve, or the service's open-period or aggregation read (open_period.go),
-// that the store could not answer (failover, a lost pool, a cancelled request). The
-// three ingest doors answer it with 503 so the client retries, the same
-// contract as the LiteLLM door. Never returned to the caller as text.
-var errIngestUnavailable = errors.New("usage: lookup store unavailable")
+// ingestUnavailableMessage is the 503's whole message: it names no cause.
+// Usually nothing was written: resolve and the open-period read run before any
+// write, the aggregation read runs on the write's transaction, and a failed
+// write rolls back whole. A commit whose answer was lost may have written the
+// events, so the message promises only what always holds: a retry with the same
+// keys records each event once.
+const ingestUnavailableMessage = "usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once"
 
-// respondIngestUnavailable writes the 503 for errIngestUnavailable. The raw
-// error is logged, never sent to the caller (ADR-026). "Nothing was recorded"
-// holds at every door because resolve and the open-period read run before
-// any write, and the aggregation read runs on the write's transaction, so a
-// failed one rolls the write back.
-func respondIngestUnavailable(w http.ResponseWriter, r *http.Request, tenantID string, err error) {
-	slog.ErrorContext(r.Context(), "usage ingest: lookup store unavailable — request refused for client retry",
-		"tenant_id", tenantID,
-		"error", err,
-	)
-	respond.Error(w, r, http.StatusServiceUnavailable, "ingest_unavailable",
-		"usage store temporarily unavailable — nothing was recorded; retry the request")
+// storeUnavailable is err, from step, as a refusal no event caused: a customer
+// or meter lookup, the open-period or aggregation read (open_period.go), or the
+// write (storeFailure) that the store could not answer (failover, a lost pool,
+// a cancelled request). respond.FromError answers it 503 ingest_unavailable
+// with Retry-After and ingestUnavailableMessage, and logs err, which never
+// reaches the body (ADR-026).
+func storeUnavailable(step string, err error) error {
+	return errs.Unavailable("ingest_unavailable", ingestUnavailableMessage, fmt.Errorf("%s: %w", step, err))
 }
 
 // respondIngestError translates ingest failures, treating an idempotency
@@ -351,11 +346,6 @@ func respondIngestUnavailable(w http.ResponseWriter, r *http.Request, tenantID s
 // silent-success contract. Falls back to the plain error mapping if the
 // original row can't be read.
 func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, tenantID, idempotencyKey string, err error) {
-	if errors.Is(err, errIngestUnavailable) {
-		// An open-period or aggregation read failed: nothing recorded.
-		respondIngestUnavailable(w, r, tenantID, err)
-		return
-	}
 	if errors.Is(err, errDuplicateKey) && idempotencyKey != "" {
 		if original, gerr := h.svc.GetByIdempotencyKey(r.Context(), tenantID, idempotencyKey); gerr == nil {
 			// A replay MUTATES NOTHING — it hands back the row the original
@@ -389,10 +379,6 @@ func (h *Handler) backfill(w http.ResponseWriter, r *http.Request) {
 
 	input, err := h.resolve(r.Context(), tenantID, evt, nil)
 	if err != nil {
-		if errors.Is(err, errIngestUnavailable) {
-			respondIngestUnavailable(w, r, tenantID, err)
-			return
-		}
 		respond.FromError(w, r, err, "usage_event")
 		return
 	}
@@ -597,8 +583,8 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 			// A store that cannot answer is not a verdict on this event, so
 			// it must not join errors[] as one. Refuse the whole batch now:
 			// the remaining events would each wait on the same failing store.
-			if errors.Is(err, errIngestUnavailable) {
-				respondIngestUnavailable(w, r, tenantID, err)
+			if errors.Is(err, errs.ErrUnavailable) {
+				respond.FromError(w, r, err, "usage_event")
 				return
 			}
 			resolveErrs = append(resolveErrs, fmt.Sprintf("event[%d]: %s", i, err.Error()))
@@ -614,12 +600,13 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	res, ingestErrs := h.svc.BatchIngest(r.Context(), tenantID, inputs)
 
 	if len(ingestErrs) > 0 {
-		// A store that gave no answer refuses the batch for retry; nothing
-		// was written (the open-period read runs before the write, and a
-		// failed aggregation read rolls the batch back).
+		// A store that gave no answer refuses the batch for retry, before
+		// anything is written or on a transaction that rolls back whole;
+		// only a commit whose answer was lost may have written it, and the
+		// events' keys keep a retry from recording it twice.
 		for _, e := range ingestErrs {
-			if errors.Is(e, errIngestUnavailable) {
-				respondIngestUnavailable(w, r, tenantID, e)
+			if errors.Is(e, errs.ErrUnavailable) {
+				respond.FromError(w, r, e, "usage_event")
 				return
 			}
 		}

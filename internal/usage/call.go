@@ -109,7 +109,7 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 		}
 		out := make([]IngestInput, 0, len(evs))
 		for _, e := range evs {
-			input, err := checkInput(IngestInput{
+			input, err := checkInput(ctx, IngestInput{
 				CustomerID:         in.CustomerID,
 				MeterID:            in.MeterID,
 				Quantity:           e.Quantity,
@@ -224,7 +224,7 @@ func (s *Service) HoldCall(ctx context.Context, tenantID string, in HoldCallInpu
 		}
 		out := make([]domain.HeldUsageEvent, 0, len(evs))
 		for _, e := range evs {
-			ev, err := heldEvent(HoldInput{
+			ev, err := heldEvent(ctx, HoldInput{
 				Source:             in.Source,
 				ExternalCustomerID: in.ExternalCustomerID,
 				EventName:          in.EventName,
