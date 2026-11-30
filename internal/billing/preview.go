@@ -141,7 +141,7 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	}
 
 	// The plan's base-fee line, quantity 1 at its whole amount. A plan billed
-	// in advance bills the full upcoming fee, unprorated: BillOnCreate
+	// in advance bills the full upcoming fee, unprorated: BillOnCreateTx
 	// already billed the partial first period. A plan billed in arrears
 	// bills the previewed period.
 	if plan.BaseAmountCents > 0 {

@@ -37,7 +37,7 @@ type closeBaseLine struct {
 //     plan's rate × (stretch_days / cycle_days). There are several
 //     stretches only when an earlier Hardcount release changed the plan
 //     mid-period.
-//     A stretch on a plan billed in advance is skipped: BillOnCreate or the
+//     A stretch on a plan billed in advance is skipped: BillOnCreateTx or the
 //     previous cycle close already billed it.
 func closeBaseFeeLines(sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose bool) ([]closeBaseLine, error) {
 	var out []closeBaseLine
@@ -82,7 +82,7 @@ func upcomingBaseLine(sub domain.Subscription, plan domain.Plan, periodEnd time.
 	baseEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plan.BillingInterval, billingLoc, sub.BillingAnchorDay)
 	// Prorate an upcoming period shorter than a full plan cycle, such as the
 	// calendar stub after a yearly-to-monthly plan change (from the yearly
-	// end to the first of the next month), as BillOnCreate and
+	// end to the first of the next month), as BillOnCreateTx and
 	// emitBaseSegmentLine do.
 	advanceDays := roundDays(baseEnd.Sub(baseStart))
 	// Skip an upcoming period under a day (ADR-091). An org-timezone change
