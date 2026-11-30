@@ -29,12 +29,12 @@ import (
 const statusPending = 0
 
 const (
-	// idempotencyOrphanAfter is the age past which a pending reservation has
-	// no live owner: it died, or panicked (the Recoverer sits outside this
-	// middleware), before it stored an answer. Its change may have committed,
-	// so the key is never freed for a second run. It is long because a
-	// refund's steps outlast the routes' 30 s.
-	idempotencyOrphanAfter = 5 * time.Minute
+	// idempotencyOrphanAfter is the age past which a retry is told the first
+	// request's outcome is unknown: the server stopped, or the store failed,
+	// before the request stored its answer. Its change may have committed, so
+	// the key is never freed for a second run. domain.IdempotencyOrphanAfter
+	// says which requests can outlast it.
+	idempotencyOrphanAfter = domain.IdempotencyOrphanAfter
 
 	// keyQueryTimeout bounds each transaction on idempotency_keys.
 	keyQueryTimeout = 2 * time.Second
@@ -164,7 +164,18 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The route's time limit, mounted inside this middleware, still ends a
 	// slow request, and its context ends when the handler returns.
 	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
-	g.next.ServeHTTP(recorder, r.WithContext(ctx))
+	// A handler that panics never returns here. The deferred call stores a
+	// 500 under the key (storeAfterPanic), and the panic goes on up to the
+	// Recoverer, which logs it.
+	req := r.WithContext(ctx)
+	returned := false
+	defer func() {
+		if !returned {
+			g.storeAfterPanic(req, tenantID, key)
+		}
+	}()
+	g.next.ServeHTTP(recorder, req)
+	returned = true
 
 	// Store or free the key on the handler's context. The client cannot
 	// cancel it, so the answer is kept for the retry even if the client hung
@@ -178,6 +189,34 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	finalizeKey(ctx, g.db, tenantID, key,
 		recorder.statusCode, recorder.body.Bytes())
 }
+
+// storeAfterPanic stores a 500 internal_error under the key of a handler that
+// panicked, whatever the handler had already written. A retry gets the 500 at
+// once and runs nothing.
+//
+// A panic means the handler's own answer cannot be trusted:
+//   - part of a 2xx is not the answer, so it is not replayed;
+//   - a 401, 403, 409, 422 or 503 does not free the key (freesKey): the
+//     handler may have changed something after it.
+//
+// The client's answer is the Recoverer's to write. It writes this same body,
+// request id included, when the handler had written nothing. After
+// http.ErrAbortHandler the client gets no answer, and the 500 is stored too.
+//
+// If the store fails, the key stays pending, and finalizeKey logs it.
+func (g IdempotencyGuard) storeAfterPanic(r *http.Request, tenantID, key string) {
+	answer := &responseRecorder{ResponseWriter: noClient{}, body: &bytes.Buffer{}}
+	respond.InternalError(answer, r)
+	finalizeKey(r.Context(), g.db, tenantID, key, answer.statusCode, answer.body.Bytes())
+}
+
+// noClient is a ResponseWriter that sends nothing, for an answer that is only
+// stored.
+type noClient struct{}
+
+func (noClient) Header() http.Header         { return http.Header{} }
+func (noClient) Write(b []byte) (int, error) { return len(b), nil }
+func (noClient) WriteHeader(int)             {}
 
 // freesKey reports whether the handler's answer frees its key instead of
 // being stored, so the next request with the key runs. bodyRefused is true

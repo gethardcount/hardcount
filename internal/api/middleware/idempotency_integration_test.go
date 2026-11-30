@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -337,12 +338,14 @@ func TestIdempotency_OrphanedReservation_AnswersUnresolved(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	for _, tc := range []struct {
-		key, reservedAgo, wantCode string
+		key         string
+		reservedAgo time.Duration
+		wantCode    string
 	}{
-		{"idem-orphan", "10 minutes", "conflict_idempotency_unresolved"},
-		{"idem-young", "4 minutes", "conflict_idempotency"},
+		{"idem-orphan", idempotencyOrphanAfter + time.Minute, "conflict_idempotency_unresolved"},
+		{"idem-young", idempotencyOrphanAfter - time.Minute, "conflict_idempotency"},
 	} {
-		seedKey(t, db, tenantID, tc.key, fp, statusPending, "", tc.reservedAgo, "24 hours")
+		seedKey(t, db, tenantID, tc.key, fp, statusPending, "", strconv.Itoa(int(tc.reservedAgo.Seconds()))+" seconds", "24 hours")
 		rec := invokeWithKey(t, handler, tenantID, tc.key, `{"amount":100}`)
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+tc.wantCode+`"`) {
 			t.Errorf("pending reservation made %s ago: %d %s, want 409 %s", tc.reservedAgo, rec.Code, rec.Body.String(), tc.wantCode)
@@ -534,5 +537,79 @@ func TestIdempotency_RouteTimeoutStillEndsTheHandler(t *testing.T) {
 	}
 	if n := runs.Load(); n != 1 {
 		t.Errorf("the handler ran %d times, want 1", n)
+	}
+}
+
+// After a panic the key keeps a 500 internal_error, whatever the handler had
+// written, so a retry gets the 500 at once and runs nothing. The panic still
+// goes up to the Recoverer, which logs it. When the store fails, the key stays
+// pending, and a retry gets 409 conflict_idempotency.
+func TestIdempotency_HandlerPanic_KeyKeepsA500(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Panic")
+	logs := &recordingHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(logs))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	doomed := testutil.OpenTracedDB(t, nil)
+	write := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	cases := []struct {
+		name        string
+		store       *postgres.DB
+		beforePanic http.HandlerFunc
+		firstCode   int
+		retryCode   int
+		retryError  string
+	}{
+		{"nothing written", db, func(http.ResponseWriter, *http.Request) {}, 500, 500, "internal_error"},
+		{"part of a 201 written", db, write(201, `{"id":"pa`), 201, 500, "internal_error"},
+		{"a 422, which frees the key when the handler returns", db, write(422, `{}`), 422, 500, "internal_error"},
+		{"the store fails", doomed, func(http.ResponseWriter, *http.Request) { _ = doomed.Pool.Close() }, 500, 409, "conflict_idempotency"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var runs atomic.Int64
+			// The router's order: the Recoverer outside, then Idempotency.
+			chain := func(store *postgres.DB) http.Handler {
+				return requesttest.Root(Recoverer(rawPath)(Idempotency(store, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					runs.Add(1)
+					tc.beforePanic(w, r)
+					panic("boom")
+				}))))
+			}
+			key := "idem-panic " + tc.name
+			first := invokeWithKey(t, chain(tc.store), tenantID, key, `{"amount":100}`)
+			if first.Code != tc.firstCode {
+				t.Fatalf("first request: %d %s, want %d", first.Code, first.Body.String(), tc.firstCode)
+			}
+			retry := invokeWithKey(t, chain(db), tenantID, key, `{"amount":100}`)
+			if retry.Code != tc.retryCode || !strings.Contains(retry.Body.String(), `"code":"`+tc.retryError+`"`) {
+				t.Errorf("retry: %d %s, want %d %s", retry.Code, retry.Body.String(), tc.retryCode, tc.retryError)
+			}
+			if replayed := retry.Header().Get("Idempotent-Replayed") == "true"; replayed != (tc.retryCode == 500) {
+				t.Errorf("retry: Idempotent-Replayed is %v", replayed)
+			}
+			if first.Code == 500 && retry.Code == 500 && first.Body.String() != retry.Body.String() {
+				t.Errorf("the first client read %s and the retry %s, want the same body", first.Body.String(), retry.Body.String())
+			}
+			if n := runs.Load(); n != 1 {
+				t.Errorf("the handler ran %d times, want 1", n)
+			}
+		})
+	}
+	logged := 0
+	for _, rec := range logs.records {
+		if rec.Message == "handler panic" {
+			logged++
+		}
+	}
+	if logged != len(cases) {
+		t.Errorf("the Recoverer logged %d panics, want %d: each panic goes on up", logged, len(cases))
 	}
 }
