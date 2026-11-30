@@ -3,6 +3,7 @@ package email
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -168,6 +169,10 @@ type staticSuppression struct{ suppressed map[string]bool }
 
 func (s staticSuppression) IsSuppressed(_ context.Context, _, email string) (bool, string, error) {
 	return s.suppressed[strings.ToLower(email)], "bounced", nil
+}
+
+func (s staticSuppression) IsSuppressedTx(ctx context.Context, _ *sql.Tx, tenantID, email string) (bool, string, error) {
+	return s.IsSuppressed(ctx, tenantID, email)
 }
 
 func newCCTestSender(t *testing.T, srv *scriptedSMTP) *Sender {

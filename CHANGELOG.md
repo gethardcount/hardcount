@@ -33,6 +33,8 @@ original text.
 
 ### Fixed
 
+- **A burst of payment results no longer leaves a server unable to answer until it is restarted.** With `HARDCOUNT_EMAIL_BIDX_KEY` set, when as many payments succeeded or failed at once as the database pool has connections (20 by default), they waited on each other for good, and every later request failed.
+- **A bounce or spam complaint of an address with a capital letter is recorded, and stops its emails.** Before, it was not recorded, and the address was sent to again.
 - **A customer with more than 50 subscriptions no longer loses an active one behind newer canceled ones.** The invoice preview and the usage summary answered `422` `customer_has_no_subscription`, or usage totals left the subscription out; the cost dashboard showed none. Past 100, the dashboard's customer page showed no active subscription and could pick the wrong currency, and the plan page counted too few. Over 1,000 active subscriptions, these reads fail instead of answering from a part.
 - **A plan change that switches the billing timing is refused also when the new plan is edited during the request.** Before, an `in_advance` subscription could be scheduled onto a plan just edited to `in_arrears`: the close that applied the change failed on every run if it had anything to bill. The refusal's message is plainer.
 - **Collect answers `503` `collect_unavailable` when a database fault, unreadable Stripe credentials or the open circuit breaker stops it before its first request to Stripe.** The same `Idempotency-Key` runs again. Before, it was a `500` kept for 24 hours; a failed card read was a `422`. [Errors](docs/api/errors.md#503-service-unavailable)

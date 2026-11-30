@@ -60,10 +60,10 @@ func (s *PostgresStore) SetBlinder(b *crypto.Blinder) {
 	s.blinder = b
 }
 
-// emailBlindIndex normalises the email (trim + lowercase) and returns its
-// blind-index representation. Empty string when the blinder isn't configured
-// or the email is empty — both safe-by-default for INSERT/UPDATE.
-func (s *PostgresStore) emailBlindIndex(email string) string {
+// EmailBlindIndex is the address's blind index as customers.email_bidx holds
+// it: of the trimmed, lower-cased address. "" when no blinder is set or the
+// address is empty, which no row matches.
+func (s *PostgresStore) EmailBlindIndex(email string) string {
 	if s.blinder == nil {
 		return ""
 	}
@@ -215,7 +215,7 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), $7, $8, $9, $9)
 		RETURNING id, tenant_id, external_id, display_name, email, status, created_at, updated_at
 	`, id, tenantID, c.ExternalID, enc.DisplayName, enc.Email,
-		s.emailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now,
+		s.EmailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now,
 	).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt)
 
 	if err != nil {
@@ -612,6 +612,33 @@ func (s *PostgresStore) FindByEmailBlindIndex(ctx context.Context, blind string,
 	return out, tx.Commit()
 }
 
+// SuppressedEmail is SuppressedEmailTx on a transaction of its own.
+func (s *PostgresStore) SuppressedEmail(ctx context.Context, tenantID, blind string) (domain.CustomerEmailStatus, string, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return "", "", err
+	}
+	defer postgres.Rollback(tx)
+	return s.SuppressedEmailTx(ctx, tx, tenantID, blind)
+}
+
+// SuppressedEmailTx returns the email status and bounce reason of an active
+// customer of tenantID whose address has the blind index and bounced or
+// complained, or "" when there is none. tx is the tenant's (TxTenant), so
+// row-level security limits it to tx's mode.
+func (s *PostgresStore) SuppressedEmailTx(ctx context.Context, tx *sql.Tx, tenantID, blind string) (status domain.CustomerEmailStatus, reason string, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT email_status, COALESCE(email_bounce_reason, '') FROM customers
+		WHERE tenant_id = $1 AND email_bidx = $2 AND status = 'active'
+		  AND email_status IN ('bounced', 'complained')
+		ORDER BY id
+		LIMIT 1`, tenantID, blind).Scan((*string)(&status), &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return status, reason, err
+}
+
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.Customer, int, error) {
 	if strings.TrimSpace(filter.Search) != "" {
 		return s.listSearch(ctx, filter)
@@ -950,7 +977,7 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 			email_last_bounced_at = CASE WHEN $8::boolean THEN NULL ELSE email_last_bounced_at END
 		WHERE id = $7
 		RETURNING `+customerFullCols,
-		enc.DisplayName, enc.Email, s.emailBlindIndex(c.Email), storedCC, c.Status,
+		enc.DisplayName, enc.Email, s.EmailBlindIndex(c.Email), storedCC, c.Status,
 		clock.Now(ctx), c.ID, emailChanged,
 	))
 	if errors.Is(err, sql.ErrNoRows) {

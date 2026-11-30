@@ -2,6 +2,7 @@ package email
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"strings"
@@ -78,6 +79,20 @@ func TestOutboxSender_SuppressionCheckerErrorFailsOpen(t *testing.T) {
 	t.Error("expected the nil-store panic confirming fail-open path")
 }
 
+// A failed check on a transaction fails the email: the statement aborted the
+// transaction, so the insert after it would fail too. (Outside one the email
+// goes ahead, TestOutboxSender_SuppressionCheckerErrorFailsOpen.)
+func TestOutboxSender_SuppressionCheckerErrorOnATransaction(t *testing.T) {
+	t.Parallel()
+	dbDown := errors.New("db down")
+	s := NewOutboxSender(nil) // a nil store panics when the enqueue goes ahead
+	s.SetSuppressionChecker(suppressionFake{err: dbDown})
+	err := s.SendPaymentReceiptTx(context.Background(), &sql.Tx{}, "tnt_a", "ok@x.com", nil, "n", "inv", 1, "USD", "", nil)
+	if !errors.Is(err, dbDown) {
+		t.Errorf("enqueue = %v, want the failed check", err)
+	}
+}
+
 type suppressionFake struct {
 	suppressed bool
 	reason     string
@@ -85,6 +100,10 @@ type suppressionFake struct {
 }
 
 func (f suppressionFake) IsSuppressed(_ context.Context, _, _ string) (bool, string, error) {
+	return f.suppressed, f.reason, f.err
+}
+
+func (f suppressionFake) IsSuppressedTx(_ context.Context, _ *sql.Tx, _, _ string) (bool, string, error) {
 	return f.suppressed, f.reason, f.err
 }
 
