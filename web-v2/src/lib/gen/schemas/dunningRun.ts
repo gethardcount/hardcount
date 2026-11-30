@@ -51,7 +51,11 @@ export interface DunningRun {
      * the retries are used. Absent when the run has ended.
      */
   next_action_at?: string;
-  /** True while the run is paused, so its retries are skipped. No API route pauses a run. */
+  /**
+     * True while an operator has paused the run by hand, so its
+     * retries are skipped. The runbook for a run that keeps panicking
+     * does this. No API route pauses or resumes a run.
+     */
   paused: boolean;
   /** When the run ended, resolved or escalated. Absent while it is active. */
   resolved_at?: string;
