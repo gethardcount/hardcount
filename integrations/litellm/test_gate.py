@@ -5,6 +5,7 @@ import json
 import logging
 import pathlib
 import threading
+import traceback
 import types
 
 import httpx
@@ -283,7 +284,7 @@ def test_a_fault_of_the_plugin_never_serves(clock, caplog):
 # One line a second for each kind, saying what happened to which customer.
 @pytest.mark.parametrize("failure, level, text", [
     ((503, {}), "WARNING", "no answer about customer 'c0': HTTP 503"),
-    ((401, b"revoked"), "ERROR", "the ask about customer 'c0' did not get the gate's answer: HTTP 401: revoked. The call is refused"),
+    ((401, b"revoked"), "ERROR", "the ask about customer 'c0' failed: HTTP 401, not an answer of Hardcount's gate. The call is refused"),
 ])
 def test_what_is_logged_in_a_second(clock, caplog, failure, level, text):
     gate = make(Hardcount(failure), clock=clock)
@@ -338,7 +339,14 @@ def test_a_name_no_customer_can_have_is_not_asked_about():
     gate = make(hardcount)
     assert statuses(gate, "a" * 256, "é" * 128, "\ud800", "a" * 255) == [403, 403, 403, 200]
     assert hardcount.asked == ["a" * 255]
-    assert statuses(make(hardcount, unknown="serve"), "a" * 256) == [200]
+    assert statuses(make(hardcount, unknown="serve"), "a" * 256) == [403]
+
+
+def test_a_name_is_asked_about_as_it_is():
+    """The server trims it, as it does when the usage comes."""
+    hardcount = Hardcount(SERVE)
+    statuses(make(hardcount), " acme ", "acme", "acme\t")
+    assert hardcount.asked == [" acme ", "acme", "acme\t"]
 
 
 @pytest.mark.parametrize("settings", [
@@ -401,12 +409,55 @@ def test_the_ask_at_start(server, answer, stops):
     ("hardcount.example.com", "k"),  # no http://
     ("ftp://hardcount.example.com", "k"),
     ("http://hardcount.example.com:port", "k"),
-    (None, "k\n"),
-    (None, "hc_ingest_test_…"),  # as the docs write it
 ])
-def test_a_url_or_key_that_cannot_be_sent_stops_the_proxy(server, url, key):
+def test_a_url_that_cannot_be_sent_stops_the_proxy(url, key):
     with pytest.raises(Misconfigured):
-        Gate(url or server.url, key).check()
+        Gate(url, key).check()
+
+
+MARK = "hc_ingest_test_MARK"
+
+
+@pytest.mark.parametrize("key", [
+    MARK + "\n", "\n" + MARK, MARK + " ", "“" + MARK + "”", MARK + "\r", MARK + "\0", "é" + MARK,
+    "hc_ingest_test_…",  # as the docs write it
+])
+def test_a_badly_formed_key_stops_the_proxy_and_is_not_shown(key):
+    with pytest.raises(Misconfigured) as err:  # also with nothing listening
+        Gate("http://127.0.0.1:9", key)
+    shown = "".join(traceback.format_exception(err.value))
+    assert "HARDCOUNT_INGEST_KEY" in shown and "MARK" not in shown and "…" not in shown
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.LocalProtocolError("Illegal header value b'Bearer %s'" % MARK), httpx.ConnectError(MARK), UnicodeEncodeError("ascii", MARK, 0, 1, MARK),
+    httpx.DecodingError(MARK), (200, MARK.encode()), (401, MARK.encode()), (503, MARK.encode()), (301, MARK.encode()),
+])
+def test_the_key_is_in_no_log_line(caplog, answer):
+    caplog.set_level(logging.DEBUG)
+    gate = Gate("http://hardcount", MARK, transport=httpx.MockTransport(Hardcount(answer)))
+    statuses(gate, "acme")
+    text = "\n".join(logging.Formatter().format(r) for r in caplog.records)
+    assert "customer 'acme'" in text and MARK not in text
+
+
+@pytest.mark.parametrize("error", [
+    httpx.LocalProtocolError("Illegal header value b'Bearer %s'" % MARK), httpx.ConnectError(MARK), UnicodeEncodeError("ascii", MARK, 0, 1, MARK), httpx.InvalidURL(MARK),
+])
+def test_an_error_of_the_request_is_named_and_not_shown(error):
+    with pytest.raises((Misconfigured, hardcount_litellm.NoAnswer)) as err:
+        with hardcount_litellm.connection():
+            raise error
+    shown = "".join(traceback.format_exception(err.value))
+    assert type(error).__name__ in shown and MARK not in shown
+
+
+@pytest.mark.parametrize("answer", [(200, MARK.encode()), (401, MARK.encode()), (301, MARK.encode())])
+def test_the_key_is_not_in_what_stops_the_proxy(server, answer):
+    server.answer = answer
+    with pytest.raises(Misconfigured) as err:
+        Gate(server.url, MARK).check()
+    assert MARK not in "".join(traceback.format_exception(err.value))
 
 
 def test_no_hardcount_at_start_is_not_a_reason_to_stop(server):

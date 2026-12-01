@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/gate"
+	"github.com/gethardcount/hardcount/internal/integrations/litellm"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
@@ -278,6 +279,42 @@ func TestGate_PeriodClose(t *testing.T) {
 		r.exec(`UPDATE subscriptions SET `+change+` WHERE id = $1`, r.subID)
 		if gateMarks(r) == before {
 			t.Errorf("%s: the marks are the same", change)
+		}
+	}
+}
+
+// The gate takes a name as ingest does: with spaces around it, it is the same
+// customer, by the LiteLLM route and by the usage route. A gateway that asks
+// about the name it reports asks about the customer it bills.
+func TestGate_TakesANameAsIngestDoes(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	t.Cleanup(ts.Close)
+	secret := createAPIKeyWithMode(t, db, testutil.CreateTestTenant(t, db, "Gate names"), false)
+	do := func(status int, method, path string, body any) map[string]any {
+		t.Helper()
+		return flowDo(t, ts, method, path, flowReq{bearer: secret, body: body}).want(t, status, method+" "+path).body
+	}
+	do(201, "POST", "/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens"})
+	cust := flowStr(do(201, "POST", "/v1/customers", map[string]any{"external_id": "acme", "display_name": "Acme"}), "id")
+	for i, c := range []struct {
+		name  string
+		known bool
+	}{{"acme", true}, {" acme ", true}, {"acme\t", true}, {"\nacme", true}, {" acme ", true}, {"ac me", false}} {
+		gate := do(200, "GET", "/v1/gate?external_customer_id="+url.QueryEscape(c.name), nil)
+		if got := flowStr(gate, "reason") != "unknown_customer"; got != c.known {
+			t.Errorf("%q: the gate answers %v, want known %v", c.name, gate, c.known)
+		}
+		call := litellmCall(fmt.Sprintf("name-%d", i), c.name, time.Now().UTC(), 10, 5)
+		delete(call, "user")
+		call["end_user"] = c.name // where a proxy puts it
+		if spend := do(200, "POST", "/v1/integrations/litellm/spend", call); (flowInt(spend, "accepted") > 0) != c.known {
+			t.Errorf("%q: the LiteLLM route answers %v, want known %v", c.name, spend, c.known)
+		}
+		event := map[string]any{"external_customer_id": c.name, "event_name": litellm.EventNameTokens, "quantity": "1", "idempotency_key": fmt.Sprintf("name-%d", i)}
+		r := flowDo(t, ts, "POST", "/v1/usage-events", flowReq{bearer: secret, body: event})
+		if (r.status == 201) != c.known || c.known && flowStr(r.body, "customer_id") != cust {
+			t.Errorf("%q: the usage route answers %d %s, want known %v", c.name, r.status, r.raw, c.known)
 		}
 	}
 }

@@ -91,26 +91,27 @@ class Misconfigured(Exception):
 
 @contextlib.contextmanager
 def connection():
-    """A request that cannot be sent is a wrong setting. Any other failed one is no answer."""
+    """A request that cannot be sent is a wrong setting. Any other failed one is no answer.
+    The error's own text is not passed on: it can hold the key."""
     try:
         yield
     except (httpx.UnsupportedProtocol, httpx.LocalProtocolError, httpx.DecodingError, httpx.InvalidURL, UnicodeError) as err:
-        raise Misconfigured(repr(err))
+        raise Misconfigured("%s: check HARDCOUNT_URL" % type(err).__name__) from None
     except (httpx.TransportError, asyncio.TimeoutError) as err:
-        raise NoAnswer(repr(err))
+        raise NoAnswer(type(err).__name__) from None
 
 
 def read(response):
     """(serve, reason, seconds to keep it). A redirect is not followed: it is no answer of the gate."""
     status = response.status_code
     if status == 429 or status >= 500:
-        raise NoAnswer("HTTP %d: %.200s" % (status, response.text))
+        raise NoAnswer("HTTP %d" % status)
     try:
         answer = response.json() if status == 200 else None
     except ValueError:
         answer = None
     if not isinstance(answer, dict) or not isinstance(answer.get("serve"), bool):
-        raise Misconfigured("HTTP %d: %.200s" % (status, response.text))
+        raise Misconfigured("HTTP %d, not an answer of Hardcount's gate" % status)
     return answer["serve"], str(answer.get("reason")), kept(answer.get("ask_again_seconds"))
 
 
@@ -123,7 +124,7 @@ def kept(seconds):
 
 
 def possible(customer):
-    """Whether a customer of Hardcount can have this ID. One that can't is not asked about."""
+    """Whether a customer of Hardcount can have this ID. A call for one that can't is refused."""
     try:
         return len(customer.encode()) <= MAX_ID_BYTES
     except UnicodeError:
@@ -139,6 +140,8 @@ class Gate(CustomLogger):
         for name, value in (("HARDCOUNT_ON_ERROR", on_error), ("HARDCOUNT_UNKNOWN_CUSTOMER", unknown)):
             if value not in ("serve", "refuse"):
                 raise Misconfigured("%s is %r; set it to serve or refuse" % (name, value))
+        if not all("!" <= c <= "~" for c in key):
+            raise Misconfigured("HARDCOUNT_INGEST_KEY holds a space, a newline, or a character no key has")
         if not (str(last_answer_seconds).isdecimal() and int(last_answer_seconds) <= 3600):
             raise Misconfigured("HARDCOUNT_LAST_ANSWER_SECONDS is %r; set it to whole seconds, 0 to 3600" % (last_answer_seconds,))
         self.url = url.rstrip("/") + "/v1/gate"
@@ -159,10 +162,10 @@ class Gate(CustomLogger):
                 response = client.get(self.url, headers=self.headers)
             answer = read(response)
         except NoAnswer as err:
-            log.warning("hardcount: no answer from %s at start (%s). Calls go by HARDCOUNT_ON_ERROR (%s) until there is one", self.url, err, self.on_error)
+            log.warning("hardcount: no answer from HARDCOUNT_URL at start (%s). Calls go by HARDCOUNT_ON_ERROR (%s) until there is one", err, self.on_error)
             return
         if answer[:2] != (False, "no_customer"):
-            raise Misconfigured("%s did not answer as Hardcount's gate" % self.url)
+            raise Misconfigured("what answers at HARDCOUNT_URL is not Hardcount's gate")
 
     def hold(self, held, customer, *value):
         """Keep value as the newest, and drop the oldest when there are too many."""
@@ -216,25 +219,25 @@ class Gate(CustomLogger):
         if kind is NoAnswer:
             log.warning("hardcount: no answer about customer %r: %s. The call goes by the last answer, else by HARDCOUNT_ON_ERROR (%s)", customer, err, self.on_error)
         elif kind is Misconfigured:
-            log.error("hardcount: the ask about customer %r did not get the gate's answer: %s. The call is refused", customer, err)
+            log.error("hardcount: the ask about customer %r failed: %s. The call is refused", customer, err)
         else:
             log.error("hardcount: a fault of the plugin, for customer %r. The call is refused", customer, exc_info=err)
 
     async def decide(self, customer):
         """Returns when the customer may be served, and raises the refusal otherwise."""
-        customer = str(customer or "").strip()
-        serve, reason = False, "unknown_customer"
-        if possible(customer):
-            try:
-                answer = await self.answer(customer)
-            except Exception as err:
-                self.say(customer, err)
-                raise refusal(MISCONFIGURED if isinstance(err, Misconfigured) else FAILED)
-            if answer is None:
-                if self.on_error == "refuse":
-                    raise refusal(UNAVAILABLE)
-                return
-            serve, reason = answer[:2]
+        customer = str(customer or "")
+        if not possible(customer):
+            raise refusal(REFUSED["unknown_customer"])
+        try:
+            answer = await self.answer(customer)
+        except Exception as err:
+            self.say(customer, err)
+            raise refusal(MISCONFIGURED if isinstance(err, Misconfigured) else FAILED)
+        if answer is None:
+            if self.on_error == "refuse":
+                raise refusal(UNAVAILABLE)
+            return
+        serve, reason = answer[:2]
         if serve or (self.unknown == "serve" and reason in ("unknown_customer", "no_customer")):
             return
         raise refusal(REFUSED.get(reason, (403, "This customer is not served.")))
