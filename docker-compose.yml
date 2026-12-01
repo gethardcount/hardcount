@@ -4,6 +4,10 @@
 services:
   postgres:
     image: postgres:16-alpine
+    # Parallel queries share memory through /dev/shm. With Docker's default of
+    # 64 MB, large usage reads at once fail with "could not resize shared memory
+    # segment". One read of 100,000 events out of 1,000,000 takes about 10 MB.
+    shm_size: 512mb
     environment:
       POSTGRES_DB: hardcount
       POSTGRES_USER: hardcount
