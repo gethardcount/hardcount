@@ -187,7 +187,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	if err != nil || len(prices) == 0 {
 		t.Fatalf("plan prices: %v (%d)", err, len(prices))
 	}
-	events, err := usageStore.AggregateClaims(ctx, tenantID, cust.ID, prices[0].MeterID, domain.AggregationSum, domain.ClaimsOf(prices), periodStart, periodEnd)
+	events, err := usageStore.AggregateClaims(ctx, tenantID, cust.ID, prices[0].MeterID, domain.ClaimsOf(prices), periodStart, periodEnd)
 	if err != nil {
 		t.Fatalf("aggregate by price: %v", err)
 	}

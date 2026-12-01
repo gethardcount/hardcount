@@ -518,25 +518,11 @@ func (m *mockUsage) AggregateForBillingPeriod(_ context.Context, _, _ string, me
 	return result, nil
 }
 
-func (m *mockUsage) AggregateForBillingPeriodByAgg(_ context.Context, _, _ string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	result := make(map[string]decimal.Decimal)
-	for id := range meters {
-		if qty, ok := m.perInterval[mockIntervalKey(id, from, to)]; ok {
-			result[id] = decimal.NewFromInt(qty)
-			continue
-		}
-		if qty, ok := m.totals[id]; ok {
-			result[id] = decimal.NewFromInt(qty)
-		}
-	}
-	return result, nil
-}
-
 // AggregateClaims answers the stubbed buckets, else the meter's total
 // (perInterval, then totals) as the real store answers events with no
 // labels: the catch-all price of the claims takes them, and with none they
 // are unclaimed.
-func (m *mockUsage) AggregateClaims(_ context.Context, _, _, meterID, _ string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
+func (m *mockUsage) AggregateClaims(_ context.Context, _, _, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
 	if aggs, ok := m.priceAggsByWindow[mockIntervalKey(meterID, from, to)]; ok {
 		return aggs, nil
 	}
@@ -2620,8 +2606,8 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 0, BaseBillTiming: domain.BillInArrears},
 		},
 		meters: map[string]domain.Meter{
-			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit", Aggregation: "sum"},
-			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit", Aggregation: "sum"},
+			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
+			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_a": {perUnit("prc_x", "mtr_x", 5)},
@@ -2733,8 +2719,8 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 				BaseBillTiming: domain.BillInArrears},
 		},
 		meters: map[string]domain.Meter{
-			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit", Aggregation: "sum"},
-			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit", Aggregation: "sum"},
+			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
+			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_cur": {perUnit("prc_x", "mtr_x", 5)},

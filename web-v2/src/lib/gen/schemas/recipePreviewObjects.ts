@@ -15,7 +15,7 @@ import type { RecipeMeter } from './recipeMeter';
 import type { RecipePlan } from './recipePlan';
 
 /**
- * What an install creates: the meters, and each plan with its prices. Both arrays are always present. An install reuses a meter that already exists with the same `event_name` and aggregation.
+ * What an install creates: the meters, and each plan with its prices. Both arrays are always present. An install reuses a meter that already exists with the same `event_name`.
  */
 export interface RecipePreviewObjects {
   /** The meters the install creates or reuses. */

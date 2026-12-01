@@ -10,15 +10,10 @@ import type { Meter } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
 import { priceRate } from '@/lib/priceDisplay'
 import { Labels } from '@/components/PlanPricesCard'
-import {
-  METER_AGGREGATIONS, METER_HAS_USAGE_SENTENCE, METER_NAME_UNIT_SENTENCE, METER_NO_USAGE_SENTENCE,
-  meterAggregationHelp, meterAggregationLabel, meterHasUsageMessage,
-} from '@/lib/meterLabels'
+import { METER_NAME_UNIT_SENTENCE } from '@/lib/meterLabels'
 import { LoadError } from '@/components/LoadError'
-import { Callout } from '@/components/Callout'
 
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -33,15 +28,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 
-import { Loader2, Lock, Pencil } from 'lucide-react'
+import { Loader2, Pencil } from 'lucide-react'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
 import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
@@ -98,7 +86,6 @@ export default function MeterDetailPage() {
             <CopyButton text={meter.id} />
           </div>
         </div>
-        <Badge variant="secondary">{meterAggregationLabel(meter.aggregation)}</Badge>
       </div>
 
       {/* Properties */}
@@ -120,19 +107,6 @@ export default function MeterDetailPage() {
             <div className="flex items-center justify-between px-6 py-3">
               <span className="text-sm text-muted-foreground">Unit</span>
               <span className="text-sm text-foreground">{meter.unit}</span>
-            </div>
-            <div className="px-6 py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">Aggregation</span>
-                <Badge variant="secondary">{meterAggregationLabel(meter.aggregation)}</Badge>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1.5 flex items-start gap-1.5" data-testid="meter-aggregation-lock">
-                {meter.has_usage && <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />}
-                <span>
-                  {meterAggregationHelp(meter.aggregation)}{' '}
-                  {meter.has_usage ? METER_HAS_USAGE_SENTENCE : METER_NO_USAGE_SENTENCE}
-                </span>
-              </p>
             </div>
             <div className="flex items-center justify-between px-6 py-3">
               <span className="text-sm text-muted-foreground">Created</span>
@@ -221,7 +195,6 @@ export default function MeterDetailPage() {
             queryClient.invalidateQueries({ queryKey: ['meter', id] })
             queryClient.invalidateQueries({ queryKey: ['meters'] })
           }}
-          onStale={() => queryClient.invalidateQueries({ queryKey: ['meter', id] })}
         />
       )}
 
@@ -229,50 +202,32 @@ export default function MeterDetailPage() {
   )
 }
 
-// EditMeterDialog changes the meter's name, unit and aggregation. The
-// aggregation is fixed once the meter has usage events (ADR-130 §2): the
-// select is then read-only and the dialog says why before any edit. A refusal the
-// page did not foresee (the first event arrived while the dialog was open)
-// shows the server's sentence and reloads the meter.
+// EditMeterDialog changes the meter's name and unit.
 function EditMeterDialog({
   meter,
   onClose,
   onSaved,
-  onStale,
 }: {
   meter: Meter
   onClose: () => void
   onSaved: () => void
-  onStale: () => void
 }) {
   const [name, setName] = useState(meter.name)
   const [unit, setUnit] = useState(meter.unit)
-  const [aggregation, setAggregation] = useState(meter.aggregation)
-  const [refusal, setRefusal] = useState<string | null>(null)
-  const locked = !!meter.has_usage
 
   const saveMutation = useMutation({
     mutationFn: () => api.updateMeter(meter.id, {
       name: name.trim(),
       unit: unit.trim(),
-      ...(aggregation !== meter.aggregation ? { aggregation } : {}),
     }),
-    onMutate: () => setRefusal(null),
     onSuccess: () => {
       toast.success('Meter saved')
       onSaved()
     },
-    onError: (err) => {
-      const msg = meterHasUsageMessage(err)
-      if (msg) {
-        setRefusal(msg)
-        setAggregation(meter.aggregation)
-        onStale()
-      } else showApiError(err, 'Failed to save meter')
-    },
+    onError: (err) => showApiError(err, 'Failed to save meter'),
   })
 
-  const changed = name.trim() !== meter.name || unit.trim() !== meter.unit || aggregation !== meter.aggregation
+  const changed = name.trim() !== meter.name || unit.trim() !== meter.unit
   const canSave = !!name.trim() && changed && !saveMutation.isPending
 
   return (
@@ -292,34 +247,7 @@ function EditMeterDialog({
             <Label htmlFor="meter-unit">Unit</Label>
             <Input id="meter-unit" value={unit} onChange={e => setUnit(e.target.value)} className="mt-1" />
           </div>
-          <div>
-            <Label>Aggregation</Label>
-            <Select
-              items={METER_AGGREGATIONS.map(a => ({ value: a.value, label: a.label }))}
-              value={aggregation}
-              onValueChange={(v) => setAggregation(v ?? meter.aggregation)}
-              disabled={locked}
-            >
-              <SelectTrigger className="mt-1 w-full" aria-label="Aggregation">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {METER_AGGREGATIONS.map(a => (
-                  <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground mt-1">{meterAggregationHelp(aggregation)}</p>
-            <p className="text-xs text-muted-foreground mt-1 flex items-start gap-1.5">
-              {locked && <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />}
-              <span>{locked ? METER_HAS_USAGE_SENTENCE : METER_NO_USAGE_SENTENCE}</span>
-            </p>
-          </div>
         </div>
-
-        {refusal && (
-          <Callout tone="amber" role="alert" title="Aggregation fixed">{refusal}</Callout>
-        )}
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>

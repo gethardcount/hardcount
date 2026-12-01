@@ -23,10 +23,7 @@ func (p *meterReadCounter) GetMeter(ctx context.Context, tenantID, id string) (d
 	return p.mockPricing.GetMeter(ctx, tenantID, id)
 }
 
-// A closer reads each meter from the pricing store once. A meter's
-// aggregation can change until its first event (ADR-130 §2); with two reads,
-// one invoice could total a meter's usage under one aggregation and price it
-// under another.
+// A closer reads each meter from the pricing store once.
 //
 // It fails if the closers' rater reads meters from the pricing store again
 // instead of from the meters the close already read (closeMeters).

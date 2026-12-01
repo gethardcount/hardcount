@@ -17,7 +17,7 @@ import (
 // aggregation (docs/dev/design/multi-dim-meters.md, ADR-130 §2). Each
 // sub-test exercises one piece of it:
 //
-//   - the meter's one aggregation: sum, count, max, last
+//   - a claim's events are summed
 //   - the claim: the first matching claim in rank order wins, no double-count
 //   - subset-match: extra dimensions on the event do not disqualify it
 //   - unclaimed: events matching no claim become the unclaimed bucket
@@ -31,9 +31,9 @@ func TestAggregateClaims(t *testing.T) {
 	defer cancel()
 
 	store := usage.NewPostgresStore(db)
-	aggregate := func(t *testing.T, tenantID, customerID, meterID, agg string, claims []domain.UsageClaim, from, to time.Time) []domain.ClaimedUsage {
+	aggregate := func(t *testing.T, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) []domain.ClaimedUsage {
 		t.Helper()
-		got, err := store.AggregateClaims(ctx, tenantID, customerID, meterID, agg, claims, from, to)
+		got, err := store.AggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 		if err != nil {
 			t.Fatalf("aggregate: %v", err)
 		}
@@ -54,75 +54,9 @@ func TestAggregateClaims(t *testing.T) {
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(20), map[string]any{"model": "gpt-4"})
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(99), map[string]any{"model": "claude"})
 
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "sum", []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
 			rrvID: decimal.NewFromInt(30), // gpt-4 events
 			"":    decimal.NewFromInt(99), // unclaimed
-		})
-	})
-
-	t.Run("count counts the claimed events, and the unclaimed ones too", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Agg Count")
-		customerID := insertTestCustomer(t, db, tenantID, "cus_cnt")
-		meterID := insertTestMeter(t, db, tenantID, "mtr_cnt", "tokens_cnt")
-		rrvID := insertTestRatingRule(t, db, tenantID, "rate_cnt")
-		c := insertTestPricingRule(t, db, tenantID, meterID, rrvID, map[string]any{"model": "gpt-4"}, 100)
-
-		from := time.Now().Add(-1 * time.Hour)
-		to := time.Now().Add(1 * time.Hour)
-
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(10), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(50), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(99), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(7), map[string]any{"model": "claude"})
-
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "count", []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
-			rrvID: decimal.NewFromInt(3), // count, not sum
-			"":    decimal.NewFromInt(1),
-		})
-	})
-
-	t.Run("max takes each bucket's largest quantity", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Agg Max")
-		customerID := insertTestCustomer(t, db, tenantID, "cus_max")
-		meterID := insertTestMeter(t, db, tenantID, "mtr_max", "tokens_max")
-		rrvID := insertTestRatingRule(t, db, tenantID, "rate_max")
-		c := insertTestPricingRule(t, db, tenantID, meterID, rrvID, map[string]any{"model": "gpt-4"}, 100)
-
-		from := time.Now().Add(-1 * time.Hour)
-		to := time.Now().Add(1 * time.Hour)
-
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(10), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(50), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(25), map[string]any{"model": "gpt-4"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(80), map[string]any{"model": "claude"})
-		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(30), map[string]any{"model": "claude"})
-
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "max", []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
-			rrvID: decimal.NewFromInt(50),
-			"":    decimal.NewFromInt(80),
-		})
-	})
-
-	t.Run("last takes the latest event in the window", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Agg Last")
-		customerID := insertTestCustomer(t, db, tenantID, "cus_ldp")
-		meterID := insertTestMeter(t, db, tenantID, "mtr_ldp", "tokens_ldp")
-		rrvID := insertTestRatingRule(t, db, tenantID, "rate_ldp")
-		c := insertTestPricingRule(t, db, tenantID, meterID, rrvID, map[string]any{"model": "gpt-4"}, 100)
-
-		now := time.Now()
-		from := now.Add(-2 * time.Hour)
-		to := now.Add(-2 * time.Minute)
-
-		// Three in-window events at distinct timestamps; latest qty=42.
-		// One after the window, the latest of all, is not in it.
-		ingestAt(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(10), map[string]any{"model": "gpt-4"}, now.Add(-90*time.Minute))
-		ingestAt(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(99), map[string]any{"model": "gpt-4"}, now.Add(-30*time.Minute))
-		ingestAt(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(42), map[string]any{"model": "gpt-4"}, now.Add(-5*time.Minute))
-		ingestAt(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(7), map[string]any{"model": "gpt-4"}, now.Add(-1*time.Minute))
-
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "last", []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
-			rrvID: decimal.NewFromInt(42),
 		})
 	})
 
@@ -147,13 +81,13 @@ func TestAggregateClaims(t *testing.T) {
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(20), map[string]any{"model": "gpt-4", "cached": "false"})
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(5), map[string]any{"model": "gpt-4", "cached": "true"})
 
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "sum", []domain.UsageClaim{high, low}, from, to), map[string]decimal.Decimal{
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{high, low}, from, to), map[string]decimal.Decimal{
 			highRRV: decimal.NewFromInt(15), // 10 + 5 cached gpt-4
 			lowRRV:  decimal.NewFromInt(20), // 20 uncached gpt-4
 		})
 		// The claim order is the caller's: the other order gives the coarse
 		// claim every gpt-4 event.
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "sum", []domain.UsageClaim{low, high}, from, to), map[string]decimal.Decimal{
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{low, high}, from, to), map[string]decimal.Decimal{
 			lowRRV: decimal.NewFromInt(35),
 		})
 	})
@@ -175,7 +109,7 @@ func TestAggregateClaims(t *testing.T) {
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(20),
 			map[string]any{"model": "gpt-4", "operation": "output", "cached": true})
 
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "sum", []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
 			rrvID: decimal.NewFromInt(30),
 		})
 	})
@@ -191,20 +125,9 @@ func TestAggregateClaims(t *testing.T) {
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(40), map[string]any{"model": "gpt-4"})
 		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(2), map[string]any{"model": "claude"})
 
-		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, "sum", nil, from, to), map[string]decimal.Decimal{
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, nil, from, to), map[string]decimal.Decimal{
 			"": decimal.NewFromInt(42),
 		})
-	})
-
-	t.Run("an aggregation the meter cannot have is refused", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Agg Bad")
-		customerID := insertTestCustomer(t, db, tenantID, "cus_bad")
-		meterID := insertTestMeter(t, db, tenantID, "mtr_bad", "tokens_bad")
-		for _, agg := range []string{"last_ever", "last_during_period", ""} {
-			if _, err := store.AggregateClaims(ctx, tenantID, customerID, meterID, agg, nil, time.Now().Add(-time.Hour), time.Now()); err == nil {
-				t.Errorf("aggregation %q: want an error", agg)
-			}
-		}
 	})
 
 	t.Run("decimal precision round-trips through aggregation", func(t *testing.T) {
@@ -225,7 +148,7 @@ func TestAggregateClaims(t *testing.T) {
 		ingest(t, ctx, store, tenantID, customerID, meterID, q2, map[string]any{"model": "gpt-4"})
 
 		var foundRule decimal.Decimal
-		for _, r := range aggregate(t, tenantID, customerID, meterID, "sum", []domain.UsageClaim{c}, from, to) {
+		for _, r := range aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{c}, from, to) {
 			if r.PriceID == rrvID {
 				foundRule = r.Quantity
 			}

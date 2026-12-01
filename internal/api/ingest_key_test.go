@@ -50,8 +50,8 @@ func TestE2E_IngestKey_SendsUsageAndReadsTheLiveBalance(t *testing.T) {
 
 	cust := asOwner("POST", "/v1/customers", map[string]any{"external_id": "acme-ingest", "display_name": "Acme"}).want(t, 201, "create customer")
 	customerID := flowStr(cust.body, "id")
-	asOwner("POST", "/v1/meters", map[string]any{"event_name": "api_calls", "name": "API calls", "unit": "calls", "aggregation": "sum"}).want(t, 201, "create meter")
-	asOwner("POST", "/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens", "aggregation": "sum"}).want(t, 201, "create tokens meter")
+	asOwner("POST", "/v1/meters", map[string]any{"event_name": "api_calls", "name": "API calls", "unit": "calls"}).want(t, 201, "create meter")
+	asOwner("POST", "/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens"}).want(t, 201, "create tokens meter")
 
 	// Create: the dashboard asks for key_type ingest and gets an
 	// hc_ingest_test_ key in the session's mode.

@@ -1,5 +1,5 @@
 key: anthropic_style
-version: 11.0.0
+version: 12.0.0
 name: Anthropic (Claude) token pricing
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -44,7 +44,6 @@ meters:
   - event_name: tokens
     name: Tokens
     unit: tokens
-    aggregation: sum
 
 plans:
   - code: '{{ .plan_code }}'

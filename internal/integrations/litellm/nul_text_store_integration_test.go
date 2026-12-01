@@ -35,7 +35,7 @@ func newRowErrorRig(t *testing.T, name string) *rowErrorRig {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO customers (id, tenant_id, external_id, display_name, email) VALUES ($1, $2, 'cus_known', 'Known', 'known@example.com')`, postgres.NewID("hc_cus"), tenantID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO meters (id, tenant_id, name, event_name, unit, aggregation) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens', 'sum')`, postgres.NewID("hc_mtr"), tenantID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meters (id, tenant_id, name, event_name, unit) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens')`, postgres.NewID("hc_mtr"), tenantID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

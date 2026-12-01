@@ -28,7 +28,7 @@ func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
 	lf := newLiveFixture(t, "Customer Usage Swapped Plan", 0)
 
 	tok, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "tok", Name: "Tok", Unit: "tok", Aggregation: "sum",
+		EventName: "tok", Name: "Tok", Unit: "tok",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)

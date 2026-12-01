@@ -106,8 +106,7 @@ type CustomerUsageResult struct {
 	// bucket carries per-meter quantities — the frontend stacks them or
 	// flattens depending on the meter cardinality. Bucket quantities are raw
 	// SUM(quantity) per meter and include usage no price matched, so they
-	// need not add up to Meters[] totals: those use each meter's
-	// aggregation (max, last, …) and leave the no_price row out.
+	// need not add up to Meters[] totals, which leave the no_price row out.
 	Buckets []CustomerUsageBucket `json:"buckets"`
 }
 

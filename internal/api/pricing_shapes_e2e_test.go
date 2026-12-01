@@ -132,7 +132,7 @@ func names(pairs ...string) map[string]string {
 // A second model with no price is not billed.
 func TestPricingShapes_1_OpenAIStyleTokens(t *testing.T) {
 	r := newPPRig(t, "shape 1")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, ids := r.plan("gpt",
 		perUnit(tokens, "0.00025", map[string]string{"model": "gpt-4o", "token_type": "input"}),
 		perUnit(tokens, "0.000125", map[string]string{"model": "gpt-4o", "token_type": "cache_read"}),
@@ -184,7 +184,7 @@ usage "tokens (gpt-4o · output)" qty=100000 amount=100 price=output`)
 //	unknown model                 10 ┴ 20 × 2c = 40c  ({} fallback)
 func TestPricingShapes_2_AnthropicStyleMostSpecificWins(t *testing.T) {
 	r := newPPRig(t, "shape 2")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, ids := r.plan("claude",
 		perUnit(tokens, "1", map[string]string{"model": "claude-haiku-5.5", "context_tier": "prompt_up_to_100k", "token_type": "input"}),
 		perUnit(tokens, "5", map[string]string{"model": "claude-haiku-5.5", "context_tier": "prompt_over_100k", "token_type": "input"}),
@@ -219,7 +219,7 @@ usage "tokens (units)" qty=20 amount=40 price=fallback`)
 // in-advance cycle invoice is headed at the period it prepays.
 func TestPricingShapes_4_BasePlusOverage(t *testing.T) {
 	r := newPPRig(t, "shape 4")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.shapePlan("pro", "monthly", 2000, "in_advance", map[string]any{
 		"meter_id": calls, "dimension_match": map[string]any{}, "mode": "graduated",
 		"tiers": []map[string]any{{"up_to": 1000, "unit_amount_cents": "0"}, {"up_to": nil, "unit_amount_cents": "2"}},
@@ -250,12 +250,11 @@ usage "calls (units)" qty=1500 amount=1000 price=overage`)
 // no prices and a monthly plan with the usage prices.
 //
 // The yearly subscription: 300 calls in month 2, 400 in month 7 and 5,000 in
-// month 10 all go on the year-end invoice with the base. A second yearly
-// subscription prices a max meter: its year-end invoice bills the 10 seats
-// of month 2. No invoice is made in between.
+// month 10 all go on the year-end invoice with the base. No invoice is made in
+// between.
 func TestPricingShapes_5_YearlyBasePlusUsage(t *testing.T) {
 	r := newPPRig(t, "shape 5")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 
 	// One yearly subscription: a 120,000c base in arrears and 1c a call.
 	yearly, yIDs := r.shapePlan("yearly", "yearly", 120000, "in_arrears", perUnit(calls, "1", nil))
@@ -265,18 +264,8 @@ func TestPricingShapes_5_YearlyBasePlusUsage(t *testing.T) {
 		t.Fatalf("yearly period = [%v, %v), want a year", p0, p1)
 	}
 
-	// The max meter's yearly subscription: 100c a seat.
-	seats := r.meter("seats", "max")
-	seatPlan, sIDs := r.shapePlan("yearly-seats", "yearly", 0, "", perUnit(seats, "100", nil))
-	custSeats := r.customer("shape-5s")
-	seatSub, s0, s1 := r.subscribe(time.Time{}, custSeats, seatPlan)
-	if !s0.Equal(p0) || !s1.Equal(p1) {
-		t.Fatalf("seat period = [%v, %v), want [%v, %v)", s0, s1, p0, p1)
-	}
-
 	m2, m7, m10 := p0.AddDate(0, 2, 0), p0.AddDate(0, 7, 0), p0.AddDate(0, 10, 0)
 	r.ingest(time.Time{}, "shape-5", "calls", 300, m2, nil)
-	r.ingest(time.Time{}, "shape-5s", "seats", 10, m2, nil)
 	r.run(p0.AddDate(0, 3, 0)) // a month end: nothing to invoice
 	r.ingest(time.Time{}, "shape-5", "calls", 400, m7, nil)
 	r.ingest(time.Time{}, "shape-5", "calls", 5000, m10, nil)
@@ -289,12 +278,6 @@ func TestPricingShapes_5_YearlyBasePlusUsage(t *testing.T) {
 	wantLines(t, "the year-end invoice: the base and the year's usage", r.cycle(sub, p0), nm, `
 base_fee "yearly - base fee" amount=120000
 usage "calls (units)" qty=5700 amount=5700 price=calls`)
-	if invs := r.invoices(seatSub); len(invs) != 1 {
-		t.Fatalf("seat subscription: %d invoices, want only the year-end invoice: %+v", len(invs), invs)
-	}
-	wantLines(t, "the seats' year-end invoice", r.cycle(seatSub, p0), names(sIDs[0], "seats"), `
-usage "seats (units)" qty=10 amount=1000 price=seats`)
-
 	// Two subscriptions: a yearly fee and monthly usage.
 	fee, _ := r.shapePlan("yearly-fee", "yearly", 120000, "in_advance")
 	monthly, mIDs := r.shapePlan("monthly-usage", "monthly", 0, "", perUnit(calls, "1", nil))
@@ -322,7 +305,7 @@ usage "calls (units)" qty=250 amount=250 price=calls`)
 // from credit, and 700c of credit is left.
 func TestPricingShapes_6_PrepaidCommit(t *testing.T) {
 	r := newPPRig(t, "shape 6")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "1", nil))
 	cust := r.customer("shape-6")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
@@ -357,7 +340,7 @@ usage "calls (units)" qty=300 amount=300 price=calls`)
 // B's, so for ten days A pays the new rate while B still pays the old one.
 func TestPricingShapes_8_GrandfatheredRateIsANewPlan(t *testing.T) {
 	r := newPPRig(t, "shape 8")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	early, eIDs := r.plan("early", perUnit(calls, "1", nil))
 	custA, custB := r.customer("shape-8a"), r.customer("shape-8b")
 	subA, a0, a1 := r.subscribe(time.Now().UTC().AddDate(0, 0, -10), custA, early)

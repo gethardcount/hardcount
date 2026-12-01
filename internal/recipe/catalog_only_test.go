@@ -17,7 +17,6 @@ meters:
   - event_name: tokens
     name: Tokens
     unit: tokens
-    aggregation: sum
 plans:
   - code: basic
     name: Basic

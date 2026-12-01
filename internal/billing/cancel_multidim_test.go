@@ -49,7 +49,7 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 			// cancel loop's `RatingRuleVersionID == "" → continue` guard
 			// skipped this meter entirely.
 			"mtr_tokens": {ID: "mtr_tokens", EventName: "tokens", Name: "Tokens",
-				Unit: "tokens", Aggregation: "sum"},
+				Unit: "tokens"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_tok": {priceWith("prc_in", "mtr_tokens", map[string]string{"token_type": "input"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0003")}),
@@ -137,7 +137,7 @@ func TestBillFinalOnImmediateCancel_SingleRuleMeterStillBilled(t *testing.T) {
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",
-				Unit: "calls", Aggregation: "sum"},
+				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},
@@ -194,7 +194,7 @@ func TestBillFinalOnImmediateCancel_HonorsDueOnReceipt(t *testing.T) {
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",
-				Unit: "calls", Aggregation: "sum"},
+				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},

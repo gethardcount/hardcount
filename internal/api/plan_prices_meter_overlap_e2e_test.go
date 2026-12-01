@@ -29,7 +29,7 @@ func TestE2E_PlanPrices_NewMeter_RefusedWhenAnotherSubscriptionBillsIt(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newPPRig(t, "new meter overlap")
-			calls := r.meter("calls", "sum")
+			calls := r.meter("calls")
 			plan, _ := r.plan("pro")
 			r.plan("empty")
 			var prices []map[string]any

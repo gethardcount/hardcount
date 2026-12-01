@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router-dom'
 import { api, formatDateTime } from '@/lib/api'
-import { meterAggregationLabel } from '@/lib/meterLabels'
 import type { RecipeListItem } from '@/lib/gen/schemas/recipeListItem'
 import type { RecipeDetail } from '@/lib/gen/schemas/recipeDetail'
 import type { RecipeOverride } from '@/lib/gen/schemas/recipeOverride'
@@ -371,7 +370,7 @@ function ObjectsList({ preview }: { preview: RecipePreviewResult }) {
   ))
 
   const sections: { label: string; items: string[] }[] = []
-  if (preview.objects.meters?.length) sections.push({ label: 'What gets counted', items: preview.objects.meters.map(m => `${m.name} (${meterAggregationLabel(m.aggregation).toLowerCase()} of ${m.unit})`) })
+  if (preview.objects.meters?.length) sections.push({ label: 'What gets counted', items: preview.objects.meters.map(m => `${m.name} (${m.unit})`) })
   if (prices.length) sections.push({ label: 'Prices', items: prices })
   if (plans.length) sections.push({
     label: 'Plan',

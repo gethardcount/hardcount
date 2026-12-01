@@ -14,7 +14,7 @@
 
 /**
  * A meter a recipe creates, or reuses when one with the same
- * `event_name` and aggregation exists.
+ * `event_name` exists.
  */
 export interface RecipeMeter {
   /** The `event_name` usage events send for the meter. */
@@ -23,9 +23,4 @@ export interface RecipeMeter {
   name: string;
   /** The unit of the quantity, such as `seconds`. */
   unit: string;
-  /**
-     * How the meter rolls its events into one quantity per period, one
-     * of `sum`, `count`, `max` or `last`.
-     */
-  aggregation: string;
 }

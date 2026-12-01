@@ -32,8 +32,8 @@ export interface CustomerUsageMeter {
      */
   currency: string;
   /**
-     * The usage the meter's prices took, as a decimal string, under
-     * the meter's aggregation. Usage no price took is left out.
+     * The usage the meter's prices took, as a decimal string. Usage no
+     * price took is left out.
      */
   total_quantity: string;
   /**

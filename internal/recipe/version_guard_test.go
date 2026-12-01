@@ -43,9 +43,12 @@ import (
 // anthropic_style 11.0.0 on 2026-11-23: prices for Claude Fable 5.2 and
 // Mythos 5.2. A MAJOR bump because an install of 10.0.0 does not get them on
 // re-apply.
+// anthropic_style 12.0.0 and openai_style 10.0.0 on 2026-12-01: a meter sums
+// its events, so a recipe's meter has no `aggregation`, and parseRecipe
+// refuses one. Prices are unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@11.0.0": "014f0c77700e42df75e4c5dc4f705030b00919d88e252813343a5fe0403ec013",
-	"openai_style@9.0.0":     "fd2564361133ba391063b343d76f820d2f7dc20f4f9ad2bec8a31fa85342a50a",
+	"anthropic_style@12.0.0": "3f90773c6d4db90b8bee5ba155c3bd2016cf6563ff138391f4a1a92b7bf739f4",
+	"openai_style@10.0.0":    "8113a05f343711678d035fc52f5457f3cd95de4edb27699646cf0f7a0077d223",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

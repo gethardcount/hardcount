@@ -14,31 +14,18 @@ type Store interface {
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 	GetMeterByEventName(ctx context.Context, tenantID, eventName string) (domain.Meter, error)
-	// GetMeterByEventNameTx reads the meter on tx and holds it FOR KEY SHARE
-	// until tx ends, so an aggregation PATCH (which takes the meter FOR
-	// UPDATE) waits for tx. The recipe install reads the meters it adopts
-	// this way (ADR-130 §15).
+	// GetMeterByEventNameTx reads the meter on tx: the recipe install's
+	// adoption read.
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
 	// ListMeters returns every meter; ListMetersPage one page of them and
 	// the count.
 	ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error)
 	ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error)
-	// UpdateMeterAudited runs guard, then the UPDATE, then emit, on one
-	// transaction (ADR-090 in-tx emission): the patched row and its audit
-	// row commit or roll back together. emit receives the UPDATE's
-	// RETURNING row and runs only when a row was updated. guard, when
-	// non-nil, runs first and aborts the patch on an error.
-	UpdateMeterAudited(ctx context.Context, tenantID string, m domain.Meter, guard func(tx *sql.Tx) error, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error)
-	// LockMeterTx locks the meter row FOR UPDATE and returns it as committed
-	// now. An aggregation change takes it first, so it waits for every
-	// in-flight write of an event of the meter (the event's foreign key
-	// holds KEY SHARE on the meter row).
-	LockMeterTx(ctx context.Context, tx *sql.Tx, meterID string) (domain.Meter, error)
-	// MeterHasUsageTx reports whether the meter has usage events. Once it
-	// has, its aggregation is fixed (ADR-130 §2); held rows do not count.
-	MeterHasUsageTx(ctx context.Context, tx *sql.Tx, m domain.Meter) (bool, error)
-	// MeterHasUsage is MeterHasUsageTx on its own transaction, for reads.
-	MeterHasUsage(ctx context.Context, tenantID string, m domain.Meter) (bool, error)
+	// UpdateMeterAudited sets the name and the unit, each unless nil, then
+	// runs emit, on one transaction (ADR-090 in-tx emission): the patched row
+	// and its audit row commit or roll back together. emit receives the
+	// UPDATE's RETURNING row and runs only when a row was updated.
+	UpdateMeterAudited(ctx context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error)
 
 	// Plans
 	// CreatePlanWithPrices creates the plan and its prices on one

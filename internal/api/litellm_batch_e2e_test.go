@@ -41,7 +41,7 @@ func TestE2E_LiteLLM_FullDefaultBatchLands(t *testing.T) {
 		return flowDo(t, ts, method, path, flowReq{cookie: owner, body: body})
 	}
 	asOwner("POST", "/v1/customers", map[string]any{"external_id": "acme-batch", "display_name": "Acme"}).want(t, 201, "create customer")
-	asOwner("POST", "/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens", "aggregation": "sum"}).want(t, 201, "create tokens meter")
+	asOwner("POST", "/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens"}).want(t, 201, "create tokens meter")
 	key := flowStr(asOwner("POST", "/v1/api-keys", map[string]any{"name": "LiteLLM proxy", "key_type": "ingest"}).want(t, 201, "create an ingest key").body, "raw_key")
 
 	const calls = 512

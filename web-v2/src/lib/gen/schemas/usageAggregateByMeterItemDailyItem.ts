@@ -15,6 +15,6 @@
 export type UsageAggregateByMeterItemDailyItem = {
   /** The calendar day, `YYYY-MM-DD`, in `tz`. */
   date: string;
-  /** The day's usage under the meter's aggregation. */
+  /** The sum of the day's quantities. */
   value: string;
 };

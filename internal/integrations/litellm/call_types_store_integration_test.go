@@ -86,7 +86,7 @@ func TestSpend_NewCallTypes_RealStore(t *testing.T) {
 	}
 
 	meterID := postgres.NewID("hc_mtr")
-	exec(t, `INSERT INTO meters (id, tenant_id, name, event_name, unit, aggregation) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens', 'sum')`, meterID, tenantID)
+	exec(t, `INSERT INTO meters (id, tenant_id, name, event_name, unit) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens')`, meterID, tenantID)
 
 	t.Run("a /v1/messages call bills once", func(t *testing.T) {
 		rec := proxyRecord(t, "messages-split")

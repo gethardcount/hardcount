@@ -11,26 +11,13 @@ or GPU seconds. It has:
 
 - an `event_name`, the name usage events send to say "count me here", such
   as `tokens`;
-- a `unit`, shown on invoices, such as `tokens`;
-- one aggregation: how it combines a period's events into one quantity.
+- a `unit`, shown on invoices, such as `tokens`.
 
-| Aggregation | The period's quantity is | Use it for |
-|---|---|---|
-| `sum` | The quantities added together. | Tokens, requests, GB transferred. |
-| `count` | The number of events. Their quantities are ignored. | One event per action. |
-| `max` | The highest quantity. | Peak seats or peak storage. |
-| `last` | The quantity of the latest event, by `timestamp`. | A reading, such as seats at the end of the month. |
+A meter sums the quantities of a period's events. To bill the number of
+events, send a quantity of 1 in each. To bill a peak or a reading, such as
+seats, work the number out in your app and send it once for the period.
 
-A meter only counts. It holds no price, so two plans can price one meter
-differently.
-
-You can change a meter's aggregation until it has its first usage event.
-After that, a change is refused with `409 meter_has_usage`, because its
-usage so far was counted the old way. Held usage does not count until it
-is released. Held usage is usage from a LiteLLM proxy that Hardcount keeps
-without billing, because its customer does not exist yet. You release it
-once the customer
-exists ([held usage](../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+A meter holds no price, so two plans can price one meter differently.
 
 ## Prices
 

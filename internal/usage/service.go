@@ -210,12 +210,10 @@ func checkEvent(ctx context.Context, key string, dims map[string]any, quantity d
 	// missing quantity; parseQuantity).
 	// The old code silently coerced it to 1: an integrator emitting
 	// zero-usage heartbeats ("request happened, zero tokens billed") was
-	// billed one unit per event on sum-aggregated meters — a money bug
-	// invisible until the invoice. Count meters count the event row
-	// regardless of quantity, so they are unaffected; sum/max meters now
-	// honestly contribute nothing. (Stripe parity: meter events carry an
-	// explicit value; there is no silent default.) A negative value is a
-	// correction, which only some callers may send (below).
+	// billed one unit per event — a money bug invisible until the invoice.
+	// (Stripe parity: meter events carry an explicit value; there is no
+	// silent default.) A negative value is a correction, which only some
+	// callers may send (below).
 	q, err := checkQuantity(quantity)
 	if err != nil {
 		return quantity, err
@@ -546,22 +544,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.UsageEv
 // stat cards reflect filtered totals rather than a reduce over the current
 // page of paginated events. Limit/Offset on the filter are intentionally
 // ignored — the whole point is the unbounded total.
-//
-// modes maps meter id to the meter's aggregation (sum, count, max, last);
-// each by_meter row's Value follows it. A meter missing from modes keeps
-// Value = Total (plain sum) and an empty Aggregation, so the caller can
-// tell the value was not mode-aware.
-func (s *Service) Aggregate(ctx context.Context, filter ListFilter, modes map[string]string) (Aggregate, error) {
-	agg, err := s.store.Aggregate(ctx, filter)
-	if err != nil {
-		return Aggregate{}, err
-	}
-	agg.ApplyMeterModes(modes)
-	return agg, nil
-}
-
-func (s *Service) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	return s.store.AggregateForBillingPeriod(ctx, tenantID, customerID, meterIDs, from, to)
+func (s *Service) Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error) {
+	return s.store.Aggregate(ctx, filter)
 }
 
 // AggregateDailyBuckets delegates to the store. Exposed on the Service
@@ -571,19 +555,13 @@ func (s *Service) AggregateDailyBuckets(ctx context.Context, tenantID, customerI
 	return s.store.AggregateDailyBuckets(ctx, tenantID, customerID, meterIDs, from, to)
 }
 
-// AggregateClaims rolls one customer's events of one meter in [from, to)
-// into one quantity per claim, under the meter's aggregation (see the Store
-// contract). An unknown aggregation is refused, never read as a sum: a
-// meter's events must not bill under an aggregation the meter does not
-// have.
+// AggregateClaims sums one customer's events of one meter in [from, to) into
+// one quantity per claim (see the Store contract).
 func (s *Service) AggregateClaims(
 	ctx context.Context,
-	tenantID, customerID, meterID, aggregation string,
+	tenantID, customerID, meterID string,
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
-	if !domain.ValidAggregation(aggregation) {
-		return nil, errs.Invalid("aggregation", fmt.Sprintf("must be one of sum, count, max, last; got %q", aggregation))
-	}
-	return s.store.AggregateClaims(ctx, tenantID, customerID, meterID, aggregation, claims, from, to)
+	return s.store.AggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 }

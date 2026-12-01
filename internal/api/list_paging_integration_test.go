@@ -147,10 +147,10 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 
 	// The fixture: at least two rows in every list it can fill.
 	meterA := id(call("POST", "/v1/meters", map[string]any{
-		"event_name": "paging_a", "name": "Paging A", "unit": "call", "aggregation": "sum",
+		"event_name": "paging_a", "name": "Paging A", "unit": "call",
 	}).want(t, 201, "meter A"))
 	meterB := id(call("POST", "/v1/meters", map[string]any{
-		"event_name": "paging_b", "name": "Paging B", "unit": "call", "aggregation": "sum",
+		"event_name": "paging_b", "name": "Paging B", "unit": "call",
 	}).want(t, 201, "meter B"))
 	planBody := func(code string, meters ...string) map[string]any {
 		prices := []map[string]any{}

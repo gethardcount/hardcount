@@ -66,7 +66,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			var meterIDs []string
 			for i := range tc.prices[1:] {
 				m, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
-					EventName: fmt.Sprintf("calls_%d", i), Name: fmt.Sprintf("Calls %d", i), Unit: "calls", Aggregation: "sum",
+					EventName: fmt.Sprintf("calls_%d", i), Name: fmt.Sprintf("Calls %d", i), Unit: "calls",
 				})
 				if err != nil {
 					t.Fatalf("create meter: %v", err)

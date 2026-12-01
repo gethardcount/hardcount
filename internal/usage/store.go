@@ -29,16 +29,15 @@ type Store interface {
 	GetByIdempotencyKey(ctx context.Context, tenantID, key string) (domain.UsageEvent, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.UsageEvent, int, error)
 	Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error)
+	// AggregateForBillingPeriod sums a customer's events of each meter in
+	// [from, to). A meter whose sum is zero is absent.
 	AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error)
-	AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error)
 
-	// AggregateClaims rolls a customer's events of one meter in
-	// [from, to) into one quantity per claim, under the meter's
-	// aggregation: sum, count, max or last (the latest event by timestamp,
-	// then id). Each event belongs to the first claim, in the order given,
-	// whose match its dimensions contain; an event no claim takes is
-	// returned as the unclaimed entry (PriceID "").
-	AggregateClaims(ctx context.Context, tenantID, customerID, meterID, aggregation string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
+	// AggregateClaims sums a customer's events of one meter in [from, to)
+	// into one quantity per claim. Each event belongs to the first claim, in
+	// the order given, whose match its dimensions contain; an event no claim
+	// takes is returned as the unclaimed entry (PriceID "").
+	AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
 
 	// AggregateDailyBuckets returns events bucketed to UTC-day granularity
 	// over [from, to) for the given customer × meter set. One row per
@@ -87,8 +86,8 @@ type ListFilter struct {
 //
 // TotalUnits is decimal-string-encoded (NUMERIC(38,12) per ADR-005) so
 // fractional GPU-hours and partial tokens round-trip without loss. It adds
-// quantities across meters, whatever their units and modes, so it is kept
-// for API compatibility only; the dashboard shows ByMeter[].Value instead.
+// quantities across meters, whatever their units, so it is kept
+// for API compatibility only; the dashboard shows ByMeter[].Total instead.
 type Aggregate struct {
 	TotalEvents     int             `json:"total_events"`
 	TotalUnits      decimal.Decimal `json:"total_units"`
@@ -100,94 +99,20 @@ type Aggregate struct {
 // MeterTotal is the per-meter row in Aggregate.ByMeter — one entry per
 // distinct meter_id matching the filter, sorted by Total DESC.
 //
-// Total is the plain sum of reported quantities. Value is the meter's
-// usage under its own aggregation (Service.Aggregate fills it from the
-// meter's mode), because a sum is the wrong number for a Maximum or a
-// Latest-value meter: three Storage readings of 140, 210 and 120 GB are a
-// 210 GB peak, not 470 GB.
-//
-//   - sum:   Value = sum of quantities
-//   - count: Value = number of events
-//   - max:   Value = each customer's highest reading in the window, added
-//     across customers
-//   - last:  Value = each customer's latest reading in the window, added
-//     across customers
-//
-// Billing applies max and last per billing period; the window here is the
-// caller's filter, which the dashboard labels.
+// Total is the sum of the reported quantities, the number billing uses.
 type MeterTotal struct {
-	MeterID string          `json:"meter_id"`
-	Total   decimal.Decimal `json:"total"`
-	// Aggregation is the meter's mode used for Value ("" when unknown;
-	// Value then equals Total).
-	Aggregation string          `json:"aggregation"`
-	Value       decimal.Decimal `json:"value"`
-	Events      int             `json:"events"`
-	Customers   int             `json:"customers"`
+	MeterID   string          `json:"meter_id"`
+	Total     decimal.Decimal `json:"total"`
+	Events    int             `json:"events"`
+	Customers int             `json:"customers"`
 	// Peak is the highest single reported quantity.
 	Peak  decimal.Decimal `json:"peak"`
 	Daily []DailyValue    `json:"daily"`
-
-	// Candidates the store computes; the service picks one per mode.
-	sumOfCustomerMax  decimal.Decimal
-	sumOfCustomerLast decimal.Decimal
 }
 
-// DailyValue is one calendar day of a meter's usage under the meter's
-// mode (sum, count, per-customer peak or latest reading, added across
-// customers). Days without events are absent.
+// DailyValue is the sum of a meter's quantities on one calendar day. Days
+// without events are absent.
 type DailyValue struct {
 	Date  string          `json:"date"` // YYYY-MM-DD in the request's tz
 	Value decimal.Decimal `json:"value"`
-
-	sum, count, sumOfCustomerMax, sumOfCustomerLast decimal.Decimal
-}
-
-// BillingModes is, for each meter, the aggregation billing uses for its
-// events: the meter's own, which every price of the meter bills under
-// (ADR-130 §2). An empty or unknown aggregation reads as sum.
-func BillingModes(meters []domain.Meter) map[string]string {
-	out := make(map[string]string, len(meters))
-	for _, m := range meters {
-		out[m.ID] = meterMode(m.Aggregation)
-	}
-	return out
-}
-
-// meterMode reads a meter's aggregation: anything unrecognised is a sum.
-func meterMode(agg string) string {
-	if domain.ValidAggregation(agg) {
-		return agg
-	}
-	return domain.AggregationSum
-}
-
-// pick returns the candidate that matches an aggregation mode. An unknown
-// or empty mode falls back to the plain sum.
-func pick(mode string, sum, count, sumMax, sumLast decimal.Decimal) decimal.Decimal {
-	switch mode {
-	case "count":
-		return count
-	case "max":
-		return sumMax
-	case "last":
-		return sumLast
-	default:
-		return sum
-	}
-}
-
-// ApplyMeterModes fills Aggregation and Value on every row (and its daily
-// series) from the meter's aggregation mode. modes maps meter id to mode.
-func (a *Aggregate) ApplyMeterModes(modes map[string]string) {
-	for i := range a.ByMeter {
-		m := &a.ByMeter[i]
-		mode := modes[m.MeterID]
-		m.Aggregation = mode
-		m.Value = pick(mode, m.Total, decimal.NewFromInt(int64(m.Events)), m.sumOfCustomerMax, m.sumOfCustomerLast)
-		for j := range m.Daily {
-			d := &m.Daily[j]
-			d.Value = pick(mode, d.sum, d.count, d.sumOfCustomerMax, d.sumOfCustomerLast)
-		}
-	}
 }

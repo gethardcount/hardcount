@@ -19,11 +19,8 @@ this page is the reference behind it.
 
 A recipe creates, in one call, a monthly plan with no base fee and its
 prices: one for each model and kind of token. The prices bill the meter in the
-table below. If you
-have no meter with that event name, the recipe creates it. If you have one
-with the same aggregation, the recipe uses it. If yours has another
-aggregation, the recipe is refused with 409 and creates nothing. It creates
-nothing else: set payment retries under **Payment retries → Policy** and webhook
+table below. If you have a meter with that event name, the recipe uses it.
+If not, the recipe creates it. It creates nothing else: set payment retries under **Payment retries → Policy** and webhook
 endpoints under **Webhooks**. The prices start at the provider's public
 list prices, which you can change later.
 
@@ -220,10 +217,6 @@ On the dashboard, open the plan under **Pricing**. Its **Usage prices**
 card shows the prices as a rate card, one row per model with a column per
 token type, priced per 1M tokens. Select a price to change or remove it; the
 card says which of the two applies before you save.
-
-The meter's aggregation has its own rule: it can change until the meter has
-a usage event, then it is fixed (409 `meter_has_usage`). Held usage does not
-count until it is released. Every price of the meter bills under it.
 
 ## Usage on a yearly plan
 

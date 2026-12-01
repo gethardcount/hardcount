@@ -89,11 +89,11 @@ func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsag
 // aggregationMemoKeyFor keys a result by everything that decides it,
 // the claims included: two readers that claim a meter's events differently
 // get different buckets.
-func aggregationMemoKeyFor(tenantID, customerID, meterID, aggregation string, claims []domain.UsageClaim, from, to time.Time) string {
+func aggregationMemoKeyFor(tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) string {
 	c, err := json.Marshal(claims)
 	if err != nil {
 		// Unmarshalable claims fail the query itself; never share a result.
 		c = []byte(fmt.Sprintf("unkeyable:%p", &claims))
 	}
-	return fmt.Sprintf("%s|%s|%s|%s|%d|%d|%s", tenantID, customerID, meterID, aggregation, from.UnixNano(), to.UnixNano(), c)
+	return fmt.Sprintf("%s|%s|%s|%d|%d|%s", tenantID, customerID, meterID, from.UnixNano(), to.UnixNano(), c)
 }

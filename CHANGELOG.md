@@ -19,6 +19,11 @@ original text.
 
 ## [Unreleased]
 
+**Before upgrading:**
+
+- **Stop every copy of v0.12.0 before you start this release.** A migration drops a column v0.12.0 reads.
+- **A meter that counts, or takes the highest or the latest value, sums after the upgrade.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
+
 ### Added
 
 - **Your gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses one whose prepaid credit is used up, when **Stop when credit runs out** is on: for new customers, so turn it off for those you bill by invoice. Yours from before have it off ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
@@ -28,7 +33,9 @@ original text.
 ### Removed
 
 - **Breaking for API callers: the live stream of webhook events.** `GET /v1/webhook_events/stream` answers `404`: read `GET /v1/webhook-endpoints/events`, newest first. The dashboard's Events page is a paged list that refreshes every 10 seconds. If your own proxy has a rule for the stream's path, remove it.
+- **Breaking for API callers: a meter's `aggregation`.** A meter sums the quantities of its events; to bill the number of events, send a quantity of 1. `POST` and `PATCH /v1/meters` refuse `aggregation` with `422` naming it, `"aggregation": "sum"` too, as earlier docs sent. Gone: `aggregation` and `has_usage` on a meter; `aggregation` on a recipe's meter; `aggregation` and `value` in `GET /v1/usage-events/aggregate` (read `total`); the code `meter_has_usage`; and the `409`s of a meter's `PATCH` and of a recipe's install on a meter that differs. In the dashboard, the **Aggregation** fields. Migration `00266_drop_meter_aggregation` drops the column ([upgrade notes](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
 - **Breaking for API callers: the `replicate_style` recipe.** Installing it answers `404`. To bill GPU time, create a meter and its prices. What an earlier install created is unchanged, and stays in `GET /v1/recipes/instances`.
+- **Three database tables that nothing wrote:** `customer_portal_sessions`, `customer_portal_magic_links` and `billing_provider_connections` (migration `00265_drop_portal_and_provider_tables`).
 
 ### Fixed
 

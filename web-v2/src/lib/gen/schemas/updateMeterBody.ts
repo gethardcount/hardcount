@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { UpdateMeterBodyAggregation } from './updateMeterBodyAggregation';
 
 export type UpdateMeterBody = {
   /**
@@ -21,6 +20,4 @@ export type UpdateMeterBody = {
   name?: string;
   /** The new unit. Empty sets it to `unit`. */
   unit?: string;
-  /** The new aggregation. Refused once the meter has a usage event. */
-  aggregation?: UpdateMeterBodyAggregation;
 };

@@ -2658,8 +2658,8 @@ export const getCreateMeterUrl = () => {
 
 /**
  * Creates a meter. `event_name` is what your usage events send for it,
- * and it cannot change later. `unit` defaults to `unit` and
- * `aggregation` to `sum`. A meter only counts: put its prices on a plan
+ * and it cannot change later. `unit` defaults to `unit`. A meter sums
+ * the quantities of its events; put its prices on a plan
  * (`POST /v1/plans/{id}/prices`). The create is written to the audit
  * log.
  * @summary Create a meter
@@ -2740,8 +2740,7 @@ export const getListMetersUrl = (params?: ListMetersParams,) => {
 }
 
 /**
- * Meters in the mode of your API key, newest first. The list leaves out
- * `has_usage`.
+ * Meters in the mode of your API key, newest first.
  * @summary List meters
  */
 export const listMeters = async (params?: ListMetersParams, options?: RequestInit): Promise<ListMeters200> => {
@@ -2843,16 +2842,9 @@ export const getUpdateMeterUrl = (id: string,) => {
 }
 
 /**
- * Fields omitted are left unchanged. A meter only counts: its prices are
- * on the plans (`/v1/plans/{id}/prices`).
- *
- * `aggregation` can change until the meter has a usage event, then it is
- * fixed: a change is refused with 409 `meter_has_usage`. Usage events
- * are counted under the aggregation the meter has; to count differently,
- * make a new meter with another event name. Held usage for its
- * `event_name` does not fix it: it is counted under the meter's
- * aggregation once released. `name` and `unit` can always change, at
- * once. The change is written to the audit log.
+ * Fields omitted are left unchanged. Both apply at once. A meter's
+ * prices are on the plans (`/v1/plans/{id}/prices`). The change is
+ * written to the audit log.
  * @summary Update a meter
  */
 export const updateMeter = async (id: string,
@@ -7330,12 +7322,8 @@ export const getAggregateUsageEventsUrl = (params?: AggregateUsageEventsParams,)
 
 /**
  * Event count, quantity totals, and a per-meter breakdown over every
- * usage event matching the filters (no paging). Each `by_meter` row
- * carries `value`, the meter's usage under its own aggregation: a
- * sum, an event count, each customer's peak (Maximum) or each
- * customer's latest reading (Latest value), added across customers.
- * `total` stays the plain sum of reported quantities. `total_units`
- * adds quantities across all meters whatever their units, and is kept
+ * usage event matching the filters (no paging). Each `by_meter` row's
+ * `total` is the sum of the meter's quantities. `total_units` adds quantities across all meters whatever their units, and is kept
  * for compatibility only.
  * @summary Get usage totals
  */
@@ -12946,8 +12934,7 @@ export const getInstantiateRecipeUrl = (key: string,) => {
 
 /**
  * Installs the recipe in one transaction: it creates the recipe's
- * meters, reusing a meter that has the same `event_name` and
- * aggregation, then a new plan with the recipe's prices, then the
+ * meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
  * install record. If a step fails, nothing is installed. It creates
  * nothing else: no dunning policy and no webhook endpoint. Reusing a
  * meter that other plans price changes none of their prices. When the

@@ -212,11 +212,6 @@ const (
 	CodeMeterOverlap  = "meter_overlap"
 )
 
-// CodeMeterHasUsage is the 409 code for a change to a meter's aggregation
-// once the meter has events (ADR-130 §2): its usage so far was counted
-// under the aggregation it has.
-const CodeMeterHasUsage = "meter_has_usage"
-
 // The kinds. A store or service returns one, usually through a constructor
 // above, and respond.FromError picks the status from it.
 var (

@@ -91,7 +91,7 @@ func (j *joinRig) agreeOpen(what, custID, subID string, want int64) {
 // first period bills the old prices.
 func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 	j := newJoinRig(t, "subscribe after a change")
-	calls, extra, tokens := j.meter("calls", "sum"), j.meter("extra", "sum"), j.meter("tokens", "sum")
+	calls, extra, tokens := j.meter("calls"), j.meter("extra"), j.meter("tokens")
 	plan, ids := j.plan("pro", perUnit(calls, "1", nil), perUnit(extra, "7", nil))
 	callsPrice, extraPrice := ids[0], ids[1]
 	early := j.customer("pp-join-early")
@@ -131,7 +131,7 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 // the customer whose override came first bills the list price.
 func TestE2E_PlanPrices_OverrideBeforeTheStart(t *testing.T) {
 	j := newJoinRig(t, "override before the start")
-	calls := j.meter("calls", "sum")
+	calls := j.meter("calls")
 	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
 	override := func(cust string) {
 		j.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
@@ -167,7 +167,7 @@ func TestE2E_PlanPrices_OverrideBeforeTheStart(t *testing.T) {
 // price and no override.
 func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 	j := newJoinRig(t, "subscribe again")
-	calls := j.meter("calls", "sum")
+	calls := j.meter("calls")
 	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
 	edited, overridden := j.customer("pp-again-edit"), j.customer("pp-again-ovr")
 	var p0 time.Time
@@ -216,7 +216,7 @@ func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 // bills the old rate and not the added price.
 func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 	j := newJoinRig(t, "swap after a change")
-	calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
+	calls, tokens := j.meter("calls"), j.meter("tokens")
 	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
 	planB, bIDs := j.plan("plan_b", perUnit(calls, "3", nil))
 	callsA, callsB := aIDs[0], bIDs[0]
@@ -253,7 +253,7 @@ func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 // calls after the move back bill at 5c.
 func TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin(t *testing.T) {
 	j := newJoinRig(t, "plan off and back")
-	calls, tokens := j.meter("calls", "sum"), j.meter("tokens", "sum")
+	calls, tokens := j.meter("calls"), j.meter("tokens")
 	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
 	planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
 	callsA := aIDs[0]
@@ -281,36 +281,33 @@ func graduated(meterID string, free int64, freeCents, aboveCents string) map[str
 
 // TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow: an earlier release split a
 // subscription's billing interval in the middle of a period without changing
-// its plan. The two rows on one plan touch, so the plan's peak (max) and
-// calls (graduated) meters each bill one window over the period: the peak
-// once, and the calls' free tier once. A price edit of another meter of the
-// plan in between does not split them.
+// its plan. The two rows on one plan touch, so the plan's graduated calls
+// bill one window over the period, with its free tier once. A price edit of
+// another meter of the plan in between does not split it.
 //
 // Mutation: rate each billing interval row as a window of its own, and the
-// peak bills twice and the free tier is granted twice.
+// free tier is granted twice.
 func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
 	j := newJoinRig(t, "split on one plan")
-	peak, calls, other := j.meter("peak", "max"), j.meter("calls", "sum"), j.meter("other", "sum")
-	planA, aIDs := j.plan("plan_a", perUnit(peak, "1", nil), graduated(calls, 10, "0", "2"), perUnit(other, "1", nil))
-	peakA, callsA, otherA := aIDs[0], aIDs[1], aIDs[2]
+	calls, other := j.meter("calls"), j.meter("other")
+	planA, aIDs := j.plan("plan_a", graduated(calls, 10, "0", "2"), perUnit(other, "1", nil))
+	callsA, otherA := aIDs[0], aIDs[1]
 	cust := j.customer("pp-one-window")
 	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
 	first := j.before(p0)
-	j.ingest(time.Time{}, "pp-one-window", "peak", 10, first, nil)
 	j.ingest(time.Time{}, "pp-one-window", "calls", 10, first, nil)
 
 	j.earlierChange(subID, planA)
 	j.editTo(planA, otherA, "5", "next_period")
 	at := j.soon()
-	j.ingest(time.Time{}, "pp-one-window", "peak", 10, at, nil)
 	j.ingest(time.Time{}, "pp-one-window", "calls", 10, at, nil)
 
-	j.agreeOpen("split on one plan, one window", cust, subID, 30)
+	j.agreeOpen("split on one plan, one window", cust, subID, 20)
 	j.run(p1.Add(time.Hour))
 	inv := j.cycle(subID, p0)
-	wantUsage(t, "one window per meter: a peak of 10 at 1c, 20 calls with 10 free at 2c", inv, map[string]int64{peakA: 10, callsA: 20})
-	if n := len(inv.usage()); n != 2 {
-		t.Errorf("%d usage lines, want 2 (one per meter): %+v", n, inv.usage())
+	wantUsage(t, "one window: 20 calls with 10 free at 2c", inv, map[string]int64{callsA: 20})
+	if n := len(inv.usage()); n != 1 {
+		t.Errorf("%d usage lines, want 1: %+v", n, inv.usage())
 	}
 }
 
@@ -327,7 +324,7 @@ type lateJoiner struct {
 
 func newLateJoiner(t *testing.T, name string) *lateJoiner {
 	j := newJoinRig(t, name)
-	calls := j.meter("calls", "sum")
+	calls := j.meter("calls")
 	body := map[string]any{"code": "pro", "name": "pro", "currency": "USD", "billing_interval": "monthly", "prices": []map[string]any{perUnit(calls, "1", nil)}}
 	out := j.must(time.Time{}, http.MethodPost, "/v1/plans", body, http.StatusCreated)
 	plan, ids := flowStr(out, "id"), []string{flowStr(flowList(out, "prices")[0], "id")}

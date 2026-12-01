@@ -339,43 +339,6 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	}
 }
 
-// TestService_Instantiate_RefusesDivergentMeter proves the one loud guard
-// (ADR-085): a same-key meter whose AGGREGATION contradicts the recipe (max vs
-// the recipe's sum) is refused — adopting it would silently mis-roll-up usage.
-// The whole tx rolls back; the operator's meter is untouched and nothing the
-// recipe would create persists. Mutation-verify: drop meterConformanceDiff and
-// this fails — the recipe prices the mis-aggregating meter.
-func TestService_Instantiate_RefusesDivergentMeter(t *testing.T) {
-	f := newRecipeFixture(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, f.db, "divergent meter refuse")
-
-	// Operator already has a `tokens` meter — but counting max, not the
-	// recipe's sum.
-	if _, err := f.pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
-		EventName: "tokens", Name: "Tokens", Unit: "tokens", Aggregation: "max",
-	}); err != nil {
-		t.Fatalf("pre-create meter: %v", err)
-	}
-
-	_, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{})
-	if !errors.Is(err, errs.ErrAlreadyExists) {
-		t.Fatalf("expected refusal (ErrAlreadyExists) adopting a divergent-aggregation meter, got %v", err)
-	}
-
-	// Mutation-verify: the entire tx rolled back — nothing the recipe would
-	// have created persisted.
-	for _, tbl := range []string{"recipe_instances", "plans", "plan_prices"} {
-		if n := countRows(t, f.db, tenantID, tbl); n != 0 {
-			t.Errorf("%s after refusal: got %d, want 0 (tx must roll back)", tbl, n)
-		}
-	}
-	// Only the operator's pre-existing meter remains, unchanged.
-	if n := countRows(t, f.db, tenantID, "meters"); n != 1 {
-		t.Errorf("meters after refusal: got %d, want 1 (operator's meter only)", n)
-	}
-}
-
 // countRowsMode is countRows with an explicit mode — RLS scopes the count to
 // that mode's rows (post-0157 recipe_instances included).
 func countRowsMode(t *testing.T, db *postgres.DB, tenantID, table string, live bool) int {
@@ -462,7 +425,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "adopt a meter in use")
 
 	tokens, err := f.pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
-		EventName: "tokens", Name: "Tokens", Unit: "tokens", Aggregation: "sum",
+		EventName: "tokens", Name: "Tokens", Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("pre-create meter: %v", err)

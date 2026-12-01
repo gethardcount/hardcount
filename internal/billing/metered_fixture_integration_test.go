@@ -100,7 +100,7 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	}
 
 	meter, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
-		EventName: "calls", Name: "Calls", Unit: "calls", Aggregation: "sum",
+		EventName: "calls", Name: "Calls", Unit: "calls",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)

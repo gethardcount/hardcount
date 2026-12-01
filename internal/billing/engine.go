@@ -382,18 +382,16 @@ type SubscriptionReader interface {
 //     Each price is a claim (domain.UsageClaim): an event goes to the first
 //     price whose labels (Match) it carries, the prices with the most labels
 //     first (ADR-130 §4); an event no price takes is the unclaimed bucket.
-//     Each bucket is aggregated under the meter's one aggregation (ADR-130
-//     §2). The previews, the live balance and customer usage read every
+//     Each bucket is summed. The previews, the live balance and customer usage read every
 //     meter this way; the period close and the cancel read every meter not
 //     priced by one catch-all price this way.
-//   - AggregateForBillingPeriodByAgg is the period close's and the cancel's
-//     read for meters priced by one catch-all price (one that takes every
-//     event): one query covers all of them for the window, with the same
-//     aggregates as AggregateClaims, the `last` tie-break included. So a
-//     preview and the invoice agree.
+//   - AggregateForBillingPeriod is the period close's and the cancel's read
+//     for meters priced by one catch-all price (one that takes every event):
+//     one query sums all of them for the window, as AggregateClaims would.
+//     So a preview and the invoice agree.
 type UsageAggregator interface {
-	AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error)
-	AggregateClaims(ctx context.Context, tenantID, customerID, meterID, aggregation string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
+	AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error)
+	AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
 }
 
 // PricingReader reads plans, meters, plan prices and overrides.

@@ -61,7 +61,7 @@ model and kind of token
 curl -s -X POST "$HARDCOUNT/v1/meters" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"event_name":"tokens","name":"Tokens","unit":"tokens","aggregation":"sum"}'
+  -d '{"event_name":"tokens","name":"Tokens","unit":"tokens"}'
 ```
 
 ## 2. Create the customer and put it on a plan

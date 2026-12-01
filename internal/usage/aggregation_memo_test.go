@@ -16,7 +16,7 @@ func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
 	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, 0)
 	claims := []domain.UsageClaim{{PriceID: "p1", Match: map[string]string{"model": "a"}}}
-	key := aggregationMemoKeyFor("ten", "cus", "mtr", domain.AggregationSum, claims, from, to)
+	key := aggregationMemoKeyFor("ten", "cus", "mtr", claims, from, to)
 
 	runs := 0
 	query := func() ([]domain.ClaimedUsage, error) {
@@ -42,7 +42,7 @@ func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
 	}
 
 	// A different window is a different aggregation.
-	other := aggregationMemoKeyFor("ten", "cus", "mtr", domain.AggregationSum, claims, from.Add(time.Hour), to)
+	other := aggregationMemoKeyFor("ten", "cus", "mtr", claims, from.Add(time.Hour), to)
 	if _, err := memo.through(other, query); err != nil {
 		t.Fatalf("other window: %v", err)
 	}
@@ -50,14 +50,9 @@ func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
 		t.Errorf("a different window ran the query %d times in total, want 2", runs)
 	}
 
-	// Other claims, or another aggregation, are another aggregation too.
-	for _, k := range []string{
-		aggregationMemoKeyFor("ten", "cus", "mtr", domain.AggregationSum, nil, from, to),
-		aggregationMemoKeyFor("ten", "cus", "mtr", domain.AggregationMax, claims, from, to),
-	} {
-		if k == key {
-			t.Errorf("key %q equals the first reader's", k)
-		}
+	// Other claims are another aggregation too.
+	if k := aggregationMemoKeyFor("ten", "cus", "mtr", nil, from, to); k == key {
+		t.Errorf("key %q equals the first reader's", k)
 	}
 }
 

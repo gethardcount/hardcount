@@ -148,7 +148,7 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",
-				Unit: "calls", Aggregation: "sum"},
+				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},

@@ -630,11 +630,11 @@ components:
     Meter:
       type: object
       description: |
-        A meter counts one kind of usage: every usage event that sends its
-        `event_name`. A meter has no price of its own. Plans price it
+        A meter sums one kind of usage: the quantities of the events that
+        send its `event_name`. A meter has no price of its own. Plans price it
         (`/v1/plans/{id}/prices`). Create, list, get and update meters
         under `/v1/meters`.
-      required: [id, event_name, name, unit, aggregation, created_at, updated_at]
+      required: [id, event_name, name, unit, created_at, updated_at]
       properties:
         id:
           type: string
@@ -656,24 +656,6 @@ components:
           description: |
             The unit of the quantity, such as `tokens` or `seconds`.
             `unit` when none was given.
-        aggregation:
-          type: string
-          enum: [sum, count, max, last]
-          description: |
-            How the meter rolls its events into one quantity per billing
-            period: `sum` adds the quantities, `count` counts the events,
-            `max` takes the highest quantity, and `last` takes the latest
-            event's quantity, by timestamp, then by id. Every price of the
-            meter bills under it. Fixed once the meter has a usage event
-            (see `has_usage`).
-        has_usage:
-          type: boolean
-          description: |
-            Whether the meter has usage events. Once it has, its
-            `aggregation` cannot change. Held usage for its `event_name`
-            does not count until it is released. Returned when you create,
-            get or update one meter; the meter list leaves it out. A create
-            or update that succeeded leaves it out if it could not be read.
         created_at:
           type: string
           format: date-time
@@ -688,8 +670,6 @@ components:
         event_name: tokens
         name: Tokens
         unit: tokens
-        aggregation: sum
-        has_usage: true
         created_at: "2026-09-15T09:00:00Z"
         updated_at: "2026-09-15T09:00:00Z"
 
@@ -3354,8 +3334,8 @@ components:
       type: object
       description: |
         A meter a recipe creates, or reuses when one with the same
-        `event_name` and aggregation exists.
-      required: [event_name, name, unit, aggregation]
+        `event_name` exists.
+      required: [event_name, name, unit]
       properties:
         event_name:
           type: string
@@ -3366,16 +3346,10 @@ components:
         unit:
           type: string
           description: The unit of the quantity, such as `seconds`.
-        aggregation:
-          type: string
-          description: |
-            How the meter rolls its events into one quantity per period, one
-            of `sum`, `count`, `max` or `last`.
       example:
         event_name: tokens
         name: Tokens
         unit: tokens
-        aggregation: sum
 
     RecipePlan:
       type: object
@@ -3674,7 +3648,6 @@ components:
           - event_name: tokens
             name: Tokens
             unit: tokens
-            aggregation: sum
         plans:
           - code: ai_api_pro
             name: AI API
@@ -3792,7 +3765,6 @@ components:
           - event_name: tokens
             name: Tokens
             unit: tokens
-            aggregation: sum
         plans:
           - code: ai_api_pro
             name: AI API
@@ -3927,7 +3899,6 @@ components:
           - event_name: tokens
             name: Tokens
             unit: tokens
-            aggregation: sum
         plans:
           - code: ai_api_pro
             name: AI API
@@ -3990,7 +3961,7 @@ components:
       description: >-
         What an install creates: the meters, and each plan with its prices.
         Both arrays are always present. An install reuses a meter that
-        already exists with the same `event_name` and aggregation.
+        already exists with the same `event_name`.
       required: [meters, plans]
       properties:
         meters:
@@ -4011,7 +3982,6 @@ components:
           - event_name: tokens
             name: Tokens
             unit: tokens
-            aggregation: sum
         plans:
           - code: ai_api_pro
             name: Claude API
@@ -4124,7 +4094,6 @@ components:
             - event_name: tokens
               name: Tokens
               unit: tokens
-              aggregation: sum
           plans:
             - code: ai_api_pro
               name: Claude API
@@ -4513,8 +4482,7 @@ components:
                 description: |
                   Quantity per meter ID for that day, as a decimal string:
                   the sum of the day's event quantities, including usage
-                  no price takes. So the days need not add up to a meter's
-                  `total_quantity`, which uses the meter's aggregation.
+                  no price takes, which a meter's `total_quantity` leaves out.
                   Empty on a day with no usage.
                 additionalProperties:
                   type: string
@@ -4584,8 +4552,8 @@ components:
         total_quantity:
           type: string
           description: |
-            The usage the meter's prices took, as a decimal string, under
-            the meter's aggregation. Usage no price took is left out.
+            The usage the meter's prices took, as a decimal string. Usage no
+            price took is left out.
         total_amount_cents:
           type: integer
           format: int64
@@ -7036,8 +7004,7 @@ components:
           type: string
           description: |
             Sum of all matching quantities across meters, as a decimal
-            string. It adds different units and ignores each meter's
-            aggregation; use `by_meter[].value` instead.
+            string. It adds different units; use `by_meter[].total` instead.
         active_meters:
           type: integer
           description: Distinct meters among the matching events.
@@ -7049,27 +7016,14 @@ components:
           description: One row per meter, largest total first.
           items:
             type: object
-            required: [meter_id, total, aggregation, value, events, customers, peak, daily]
+            required: [meter_id, total, events, customers, peak, daily]
             properties:
               meter_id:
                 type: string
                 description: The meter (`hc_mtr_…`).
               total:
                 type: string
-                description: Plain sum of reported quantities, as a decimal string.
-              aggregation:
-                type: string
-                description: |
-                  The meter's aggregation (`sum`, `count`, `max`, `last`),
-                  which every price of the meter bills under. Empty when
-                  unknown.
-              value:
-                type: string
-                description: |
-                  Usage under the meter's aggregation, as a decimal string.
-                  `max` and `last` take each customer's peak or latest
-                  reading in the window and add them across customers.
-                  Billing applies them per billing period.
+                description: Sum of the reported quantities, as a decimal string.
               events:
                 type: integer
                 description: Number of matching events on this meter.
@@ -7092,7 +7046,7 @@ components:
                       description: The calendar day, `YYYY-MM-DD`, in `tz`.
                     value:
                       type: string
-                      description: The day's usage under the meter's aggregation.
+                      description: The sum of the day's quantities.
       example:
         total_events: 268
         total_units: "805500"
@@ -7101,8 +7055,6 @@ components:
         by_meter:
           - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
             total: "805500"
-            aggregation: sum
-            value: "805500"
             events: 268
             customers: 1
             peak: "48000"
@@ -11804,8 +11756,8 @@ paths:
       operationId: createMeter
       description: |
         Creates a meter. `event_name` is what your usage events send for it,
-        and it cannot change later. `unit` defaults to `unit` and
-        `aggregation` to `sum`. A meter only counts: put its prices on a plan
+        and it cannot change later. `unit` defaults to `unit`. A meter sums
+        the quantities of its events; put its prices on a plan
         (`POST /v1/plans/{id}/prices`). The create is written to the audit
         log.
       parameters:
@@ -11835,21 +11787,13 @@ paths:
                   description: |
                     The unit of the quantity, such as `tokens` or `seconds`.
                     Empty or left out is `unit`.
-                aggregation:
-                  type: string
-                  enum: [sum, count, max, last]
-                  default: sum
-                  description: |
-                    How the meter rolls its events into one quantity per
-                    billing period. Fixed once the meter has a usage event.
             example:
               event_name: tokens
               name: Tokens
               unit: tokens
-              aggregation: sum
       responses:
         "201":
-          description: The new meter, with `has_usage` false.
+          description: The new meter.
           content:
             application/json:
               schema:
@@ -11860,8 +11804,6 @@ paths:
                 event_name: tokens
                 name: Tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: false
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-09-15T09:00:00Z"
         "400":
@@ -11891,8 +11833,8 @@ paths:
           description: |
             A field failed validation (`validation_error`, `param` names it):
             a missing or too long `event_name` or `name`, an `event_name` with
-            other characters than letters, digits, `-` and `_`, an unknown
-            `aggregation`, or an unknown field.
+            other characters than letters, digits, `-` and `_`, or an
+            unknown field.
           content:
             application/json:
               schema:
@@ -11911,8 +11853,7 @@ paths:
       summary: List meters
       operationId: listMeters
       description: |
-        Meters in the mode of your API key, newest first. The list leaves out
-        `has_usage`.
+        Meters in the mode of your API key, newest first.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -11938,7 +11879,6 @@ paths:
                     event_name: tokens
                     name: Tokens
                     unit: tokens
-                    aggregation: sum
                     created_at: "2026-09-15T09:00:00Z"
                     updated_at: "2026-09-15T09:00:00Z"
                 total: 1
@@ -11957,16 +11897,9 @@ paths:
       summary: Update a meter
       operationId: updateMeter
       description: |
-        Fields omitted are left unchanged. A meter only counts: its prices are
-        on the plans (`/v1/plans/{id}/prices`).
-
-        `aggregation` can change until the meter has a usage event, then it is
-        fixed: a change is refused with 409 `meter_has_usage`. Usage events
-        are counted under the aggregation the meter has; to count differently,
-        make a new meter with another event name. Held usage for its
-        `event_name` does not fix it: it is counted under the meter's
-        aggregation once released. `name` and `unit` can always change, at
-        once. The change is written to the audit log.
+        Fields omitted are left unchanged. Both apply at once. A meter's
+        prices are on the plans (`/v1/plans/{id}/prices`). The change is
+        written to the audit log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: id
@@ -11989,10 +11922,6 @@ paths:
                 unit:
                   type: string
                   description: The new unit. Empty sets it to `unit`.
-                aggregation:
-                  type: string
-                  enum: [sum, count, max, last]
-                  description: The new aggregation. Refused once the meter has a usage event.
             example:
               name: LLM tokens
       responses:
@@ -12008,8 +11937,6 @@ paths:
                 event_name: tokens
                 name: LLM tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: true
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-10-20T08:30:00Z"
         "400":
@@ -12030,28 +11957,13 @@ paths:
                   code: not_found
                   message: meter not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            `meter_has_usage`: the meter has usage events, so its
-            `aggregation` cannot change. `invalid_state`: another write
-            changed the meter during this one.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: meter_has_usage
-                  message: 'Meter "tokens" has usage events, so its aggregation stays sum: its events are counted under it. To count differently, make a new meter with another event name.'
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
             A field failed validation (`validation_error`, `param` names it):
-            an empty or too long `name`, an unknown `aggregation`, or an
-            unknown field such as `event_name`.
+            an empty or too long `name`, or an unknown field such as
+            `event_name`.
           content:
             application/json:
               schema:
@@ -12060,9 +11972,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: "must be one of: sum, count, max, last"
+                  message: unknown field "event_name"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: aggregation
+                  param: event_name
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -12078,7 +11990,7 @@ paths:
             type: string
       responses:
         "200":
-          description: The meter, with `has_usage`.
+          description: The meter.
           content:
             application/json:
               schema:
@@ -12089,8 +12001,6 @@ paths:
                 event_name: tokens
                 name: Tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: true
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-09-15T09:00:00Z"
         "401":
@@ -16204,8 +16114,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of
-            the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Retry with the
+            the customer's billing periods, or the write could not be
+            answered. Retry with the
             same key after `Retry-After` (1 second): the event is recorded
             once.
           content:
@@ -16530,8 +16440,7 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of a
-            customer's billing periods, the read of a meter's aggregation,
-            or the write could not be answered. Retry the whole batch with
+            customer's billing periods, or the write could not be answered. Retry the whole batch with
             the same keys after `Retry-After` (1 second): each event is
             recorded once.
           content:
@@ -16726,8 +16635,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: the customer or meter lookup, the read of
-            the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Retry with the
+            the customer's billing periods, or the write could not be
+            answered. Retry with the
             same key after `Retry-After` (1 second): the event is recorded
             once.
           content:
@@ -16950,12 +16859,8 @@ paths:
       summary: Get usage totals
       description: |
         Event count, quantity totals, and a per-meter breakdown over every
-        usage event matching the filters (no paging). Each `by_meter` row
-        carries `value`, the meter's usage under its own aggregation: a
-        sum, an event count, each customer's peak (Maximum) or each
-        customer's latest reading (Latest value), added across customers.
-        `total` stays the plain sum of reported quantities. `total_units`
-        adds quantities across all meters whatever their units, and is kept
+        usage event matching the filters (no paging). Each `by_meter` row's
+        `total` is the sum of the meter's quantities. `total_units` adds quantities across all meters whatever their units, and is kept
         for compatibility only.
       operationId: aggregateUsageEvents
       parameters:
@@ -17009,8 +16914,6 @@ paths:
                 by_meter:
                   - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     total: "805500"
-                    aggregation: sum
-                    value: "805500"
                     events: 268
                     customers: 1
                     peak: "48000"
@@ -22998,7 +22901,6 @@ paths:
                       - event_name: tokens
                         name: Tokens
                         unit: tokens
-                        aggregation: sum
                     plans:
                       - code: ai_api_pro
                         name: AI API
@@ -23211,7 +23113,6 @@ paths:
                   - event_name: tokens
                     name: Tokens
                     unit: tokens
-                    aggregation: sum
                 plans:
                   - code: ai_api_pro
                     name: AI API
@@ -23335,7 +23236,6 @@ paths:
                     - event_name: tokens
                       name: Tokens
                       unit: tokens
-                      aggregation: sum
                   plans:
                     - code: ai_api_pro
                       name: Claude API
@@ -23433,8 +23333,7 @@ paths:
       summary: Install a recipe
       description: |
         Installs the recipe in one transaction: it creates the recipe's
-        meters, reusing a meter that has the same `event_name` and
-        aggregation, then a new plan with the recipe's prices, then the
+        meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
         install record. If a step fails, nothing is installed. It creates
         nothing else: no dunning policy and no webhook endpoint. Reusing a
         meter that other plans price changes none of their prices. When the
@@ -23521,12 +23420,10 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            Nothing is installed (`already_exists`). Either a meter with the
-            recipe's `event_name` has another aggregation, so the recipe
-            cannot use it (`param: meter`), or another install that ran at the
-            same time created the meter (`param: event_name`), the plan code
-            (`param: code`) or this recipe's install (`param: recipe_key`)
-            first. Retry those.
+            Nothing is installed (`already_exists`): another install that ran
+            at the same time created the meter (`param: event_name`), the plan
+            code (`param: code`) or this recipe's install
+            (`param: recipe_key`) first. Retry.
           content:
             application/json:
               schema:
@@ -23535,9 +23432,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: already_exists
-                  message: 'Meter "gpu_seconds" already exists and adds up usage another way (usage aggregation: recipe wants sum, existing is max), so the recipe can''t use it. Its aggregation can change only until the meter has a usage event; after that it is fixed.'
+                  message: recipe "anthropic_style" is already installed
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: meter
+                  param: recipe_key
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":

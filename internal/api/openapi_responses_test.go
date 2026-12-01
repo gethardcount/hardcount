@@ -79,7 +79,7 @@ var responseTypes = map[string][]any{
 	"LitellmSpendResult":          {litellm.SpendResponse{}},
 	"MarginReport":                {usage.MarginReport{}},
 	"MemberInvitation":            {dashmembers.InvitationView{}},
-	"Meter":                       {pricing.MeterResponse{}, domain.Meter{}},
+	"Meter":                       {domain.Meter{}},
 	"PaymentMethod":               {domain.PaymentMethodView{}},
 	"Plan":                        {pricing.PlanResponse{}},
 	"PlanDetail":                  {pricing.PlanDetailResponse{}},

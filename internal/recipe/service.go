@@ -20,9 +20,7 @@ import (
 type PricingWriter interface {
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
 	// GetMeterByEventNameTx reads a meter the install would adopt, on the
-	// install's own transaction and FOR KEY SHARE, so an aggregation PATCH
-	// cannot land between the conformance check and the prices that use the
-	// meter (ADR-130 §15).
+	// install's own transaction.
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
 	// CreatePlanWithPricesTx creates a plan and its prices on tx, with the
 	// checks POST /v1/plans runs.
@@ -198,8 +196,8 @@ type PreviewResult struct {
 
 // PreviewObjects is what an install creates. Empty arrays are written (no
 // `omitempty`), so the picker UI loops over them without null checks. An
-// install reuses a meter that already exists with the same event_name and
-// aggregation, and the preview lists it either way.
+// install reuses a meter that already exists with the same event_name, and
+// the preview lists it either way.
 type PreviewObjects struct {
 	Meters []domain.RecipeMeter `json:"meters"`
 	Plans  []domain.RecipePlan  `json:"plans"`
@@ -309,20 +307,14 @@ func (s *Service) Instantiate(
 
 	objs := domain.CreatedObjects{}
 
-	// Meters: adopt an existing event name only if its aggregation matches,
-	// and refuse loudly otherwise. Aggregation is the only field billing
-	// reads, and sum against max, count or last would roll usage up wrongly
-	// without a word. The read runs on the install's transaction FOR KEY
-	// SHARE, so an aggregation PATCH waits for the install. Adoption never
-	// changes the meter. A meter only counts, and the prices go on the new
+	// Meters: adopt one that already has the event name. Adoption never
+	// changes the meter: a meter only counts, and the prices go on the new
 	// plan (ADR-130 §15), so adopting a meter that other plans price changes
-	// none of their prices.
+	// none of their prices. Its name and unit are labels, which billing does
+	// not read.
 	meterIDByKey := make(map[string]string, len(rendered.Meters))
 	for _, m := range rendered.Meters {
 		if existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName); err == nil {
-			if diffs := meterConformanceDiff(existing, m); len(diffs) > 0 {
-				return domain.RecipeInstance{}, errs.AlreadyExists("meter", meterConflictMessage(m.EventName, diffs))
-			}
 			meterIDByKey[m.EventName] = existing.ID
 			objs.MeterIDs = append(objs.MeterIDs, existing.ID)
 			continue
@@ -330,10 +322,9 @@ func (s *Service) Instantiate(
 			return domain.RecipeInstance{}, fmt.Errorf("meter %q: adoption check: %w", m.EventName, err)
 		}
 		created, err := s.pricing.CreateMeterTx(ctx, tx, tenantID, domain.Meter{
-			EventName:   m.EventName,
-			Name:        m.Name,
-			Unit:        m.Unit,
-			Aggregation: m.Aggregation,
+			EventName: m.EventName,
+			Name:      m.Name,
+			Unit:      m.Unit,
 		})
 		if err != nil {
 			return domain.RecipeInstance{}, fmt.Errorf("meter %q: %w", m.EventName, err)

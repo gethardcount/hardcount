@@ -307,7 +307,7 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (call
 		// never 503, or LiteLLM retries it until max_retries is spent.
 		// Classified on Kind sentinels only — a DomainError's Code is not
 		// a verdict signal (a future infra error carrying a code would be
-		// misfiled as per-row). A failed open-period or aggregation read is
+		// misfiled as per-row). A failed open-period read is
 		// neither, so it is a non-verdict: 503, nothing written.
 		if errors.Is(err, errs.ErrValidation) || errors.Is(err, errs.ErrNotFound) {
 			return callOutcome{}, err

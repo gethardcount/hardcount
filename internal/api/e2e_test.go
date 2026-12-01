@@ -63,10 +63,9 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 	var meterID string
 	t.Run("create meter", func(t *testing.T) {
 		resp := doPost(t, ts, "/v1/meters", auth, map[string]any{
-			"event_name":  "api_calls",
-			"name":        "API Calls",
-			"unit":        "calls",
-			"aggregation": "sum",
+			"event_name": "api_calls",
+			"name":       "API Calls",
+			"unit":       "calls",
 		})
 		assertStatus(t, resp, 201)
 		body := readJSON(t, resp)

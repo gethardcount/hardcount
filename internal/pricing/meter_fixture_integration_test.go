@@ -39,7 +39,7 @@ func newMeterEditFixture(t *testing.T) meterEditFixture {
 func (f meterEditFixture) meter(t *testing.T, eventName string) domain.Meter {
 	t.Helper()
 	m, err := f.svc.CreateMeter(f.ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: eventName, Name: eventName, Unit: "tokens", Aggregation: "sum",
+		EventName: eventName, Name: eventName, Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("create meter %s: %v", eventName, err)

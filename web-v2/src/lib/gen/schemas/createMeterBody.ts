@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreateMeterBodyAggregation } from './createMeterBodyAggregation';
 
 export type CreateMeterBody = {
   /**
@@ -30,9 +29,4 @@ export type CreateMeterBody = {
      * Empty or left out is `unit`.
      */
   unit?: string;
-  /**
-     * How the meter rolls its events into one quantity per
-     * billing period. Fixed once the meter has a usage event.
-     */
-  aggregation?: CreateMeterBodyAggregation;
 };

@@ -49,6 +49,54 @@ backup, and `made by Velox` for one from a later build.
 Install Hardcount fresh, with an empty database: a new VM, or a new Compose
 data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
 
+## Upgrade from v0.12.0
+
+These sections apply to an install on v0.12.0 that upgrades to a later
+release.
+
+### Migration 00266: a meter sums its events
+
+The release with migration `00266_drop_meter_aggregation` drops a meter's
+aggregation. Every meter then sums the quantities of its events. A `sum`
+meter bills exactly as before. A `count`, `max` or `last` meter bills the sum
+of its quantities from the upgrade on, on each invoice made after it, with
+the usage of the period in progress included. Invoices made before do not
+change.
+
+**Before the upgrade, list the meters that do not sum,** with their prices, as
+the database owner:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT m.tenant_id, m.livemode, m.id AS meter_id, m.event_name, m.aggregation,
+       p.id AS plan_id, p.code AS plan, pp.id AS price_id, pp.dimension_match,
+       (SELECT count(*) FROM subscriptions s
+        WHERE s.status = 'active' AND p.id IN (s.plan_id, s.pending_plan_id)) AS active_subscriptions
+FROM meters m
+LEFT JOIN plan_prices pp ON pp.meter_id = m.id
+LEFT JOIN plans p ON p.id = pp.plan_id
+WHERE m.aggregation <> 'sum'
+ORDER BY m.tenant_id, m.livemode, m.event_name, p.code;
+```
+
+No row: there is nothing to do. For a meter with prices, on v0.12.0:
+
+1. Make a new meter with an event name of its own, and add its prices to the
+   plan. Send it what to bill: for a `count` meter a quantity of 1 for each
+   event, for a `max` or `last` meter the number your app worked out, once
+   for the period.
+2. Remove the old meter's prices from the plan. A subscriber's period in
+   progress still bills them, and the next one does not.
+3. Upgrade when each subscriber's period in progress has ended and been
+   invoiced.
+
+Code that calls the API stops sending `aggregation`, and reads `total` in
+place of `value` in `GET /v1/usage-events/aggregate`.
+
+Run one version at a time for this upgrade. A copy of v0.12.0 that keeps
+running fails on every meter it reads: the migration drops
+`meters.aggregation`.
+
 ## Upgrade to v0.12.0
 
 These sections apply on the way to v0.12.0, to an install on v0.11.0.

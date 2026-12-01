@@ -237,10 +237,9 @@ export const api = {
   listMeters: () => listAll<Meter>('/meters'),
   getMeter: (id: string) =>
     apiRequest<Meter>('GET', `/meters/${id}`),
-  createMeter: (data: { event_name: string; name: string; unit?: string; aggregation?: string }) =>
+  createMeter: (data: { event_name: string; name: string; unit?: string }) =>
     apiRequest<Meter>('POST', '/meters', data),
-  // aggregation is refused (409 meter_has_usage) once the meter has usage events.
-  updateMeter: (id: string, data: { aggregation?: string; name?: string; unit?: string }) =>
+  updateMeter: (id: string, data: { name?: string; unit?: string }) =>
     apiRequest<Meter>('PATCH', `/meters/${id}`, data),
   customerUsage: (customerId: string, params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams()
@@ -1009,13 +1008,7 @@ export interface Meter {
   event_name: string
   name: string
   unit: string
-  // One aggregation for the meter; every price of it bills under it.
-  aggregation: string
   created_at: string
-  // Set when one meter is created, fetched or updated (not on the list):
-  // whether the meter has usage events. Once it has, its aggregation is
-  // fixed. Held usage does not count.
-  has_usage?: boolean
 }
 
 export type BillTiming = 'in_advance' | 'in_arrears'
@@ -1136,14 +1129,11 @@ export interface UsageEventsAggregate {
   by_meter: UsageMeterTotal[]
 }
 
-// One meter in the aggregate. `value` is the meter's usage under its own
-// aggregation (sum, count, per-customer peak or latest reading); `total`
-// is the plain sum of reported values. `daily` lists only days with events.
+// One meter in the aggregate. `total` is the sum of the reported values.
+// `daily` lists only days with events.
 export interface UsageMeterTotal {
   meter_id: string
   total: string
-  aggregation: string
-  value: string
   events: number
   customers: number
   peak: string

@@ -1,4 +1,4 @@
-import { api, uniq } from './api'
+import { api, apiListAll, uniq } from './api'
 
 // The few API shapes the suite reads. Only the fields used here are listed.
 export interface Customer { id: string; display_name: string; external_id: string; email: string }
@@ -29,7 +29,22 @@ export function createPlan(currency = 'USD'): Promise<Plan> {
 
 export function createMeter(): Promise<Meter> {
   const id = uniq()
-  return api<Meter>('POST', '/meters', { event_name: `e2e_calls_${id}`, name: `E2E Calls ${id}`, unit: 'call', aggregation: 'sum' })
+  return api<Meter>('POST', '/meters', { event_name: `e2e_calls_${id}`, name: `E2E Calls ${id}`, unit: 'call' })
+}
+
+// The account's one `tokens` meter, made if there is none. A spec running at
+// the same time may make it first.
+export async function tokensMeter(): Promise<Meter> {
+  const find = async () => (await apiListAll<Meter>('/meters')).find(m => m.event_name === 'tokens')
+  const meter = await find()
+  if (meter) return meter
+  try {
+    return await api<Meter>('POST', '/meters', { event_name: 'tokens', name: 'Tokens', unit: 'token' })
+  } catch (e) {
+    const again = await find()
+    if (!again) throw e
+    return again
+  }
 }
 
 export function createCustomer(): Promise<Customer> {

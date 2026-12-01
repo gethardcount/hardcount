@@ -24,8 +24,8 @@ func createPlanPricing(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 	defer postgres.Rollback(tx)
 	for _, id := range meterIDs {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO meters (id, tenant_id, event_name, name, unit, aggregation)
-			VALUES ($1, $2, $1, $1, 'units', 'sum')
+			INSERT INTO meters (id, tenant_id, event_name, name, unit)
+			VALUES ($1, $2, $1, $1, 'units')
 			ON CONFLICT (id) DO NOTHING`, id, tenantID); err != nil {
 			t.Fatalf("create meter %s: %v", id, err)
 		}

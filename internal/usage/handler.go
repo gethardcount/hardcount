@@ -32,26 +32,13 @@ type MeterResolver interface {
 	GetMeterByEventName(ctx context.Context, tenantID, eventName string) (domain.Meter, error)
 }
 
-// MeterLister lists the tenant's meters. The aggregate endpoint reads each
-// meter's aggregation from them (see BillingModes) so a Maximum meter reports
-// its peak, not a sum of readings. Wired in wire.go (pricing.Service).
-type MeterLister interface {
-	ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error)
-}
-
 type Handler struct {
-	svc        *Service
-	customers  CustomerResolver
-	meters     MeterResolver
-	meterModes MeterLister
+	svc       *Service
+	customers CustomerResolver
+	meters    MeterResolver
 	// Held-usage routes only (#1044); see SetHeldDeps.
 	heldCustomers CustomerLookup
 }
-
-// SetMeterLister wires the meter list the aggregate endpoint reads modes
-// from. Unwired, every by_meter value is the plain sum with an empty
-// aggregation.
-func (h *Handler) SetMeterLister(l MeterLister) { h.meterModes = l }
 
 func NewHandler(svc *Service, customers CustomerResolver, meters MeterResolver) *Handler {
 	return &Handler{svc: svc, customers: customers, meters: meters}
@@ -321,14 +308,13 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 
 // ingestUnavailableMessage is the 503's whole message: it names no cause.
 // Usually nothing was written: resolve and the open-period read run before any
-// write, the aggregation read runs on the write's transaction, and a failed
-// write rolls back whole. A commit whose answer was lost may have written the
+// write, and a failed write rolls back whole. A commit whose answer was lost may have written the
 // events, so the message promises only what always holds: a retry with the same
 // keys records each event once.
 const ingestUnavailableMessage = "usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once"
 
 // storeUnavailable is err, from step, as a refusal no event caused: a customer
-// or meter lookup, the open-period or aggregation read (open_period.go), or the
+// or meter lookup, the open-period read (open_period.go), or the
 // write (storeFailure) that the store could not answer (failover, a lost pool,
 // a cancelled request). respond.FromError answers it 503 ingest_unavailable
 // with Retry-After and ingestUnavailableMessage, and logs err, which never
@@ -488,18 +474,7 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 		filter.DayLoc = loc
 	}
 
-	modes := map[string]string{}
-	if h.meterModes != nil {
-		meters, err := h.meterModes.ListMeters(r.Context(), filter.TenantID)
-		if err != nil {
-			respond.InternalError(w, r)
-			slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "aggregate usage events: list meters", "error", err)
-			return
-		}
-		modes = BillingModes(meters)
-	}
-
-	agg, err := h.svc.Aggregate(r.Context(), filter, modes)
+	agg, err := h.svc.Aggregate(r.Context(), filter)
 	if err != nil {
 		respond.InternalError(w, r)
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "aggregate usage events", "error", err)
