@@ -302,4 +302,5 @@ still starts the release's images, but its demo script and pages can be
 ahead of them, and the demo can then fail.
 
 **Next:** do the same from your own code:
-[Send usage and get your first invoice](first-invoice.md).
+[Send usage and get your first invoice](first-invoice.md). You run a LiteLLM
+proxy? [Connect it](integrations/litellm.md).

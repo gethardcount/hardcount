@@ -31,3 +31,7 @@ temp.txt
 
 # k6 writes its run summary into whatever directory it runs from.
 summary.json
+
+# Python tests (integrations/litellm)
+__pycache__/
+.pytest_cache/

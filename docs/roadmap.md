@@ -39,8 +39,8 @@ In this order:
    payment does. Today you create each top-up, and the customer pays it by
    card on its page ([how](guides/sell-prepaid-credit.md)).
 2. **Stop a customer whose prepaid credit has run out, at the gateway.**
-   Hardcount tells your gateway, and the gateway refuses the calls. Your
-   gateway's own code asks before a call
+   Hardcount tells your gateway, and the gateway refuses the calls. A LiteLLM
+   proxy does it with a plugin, another gateway with its own code
    ([how](stop-usage-when-credit-runs-out.md)). Hardcount itself still never
    refuses usage.
 3. **A usage and balance page your customers can open,** with a way to top

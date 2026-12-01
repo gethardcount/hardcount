@@ -849,6 +849,27 @@ jobs:
       - name: Frontend lint
         run: cd web-v2 && npm run lint
 
+  # The LiteLLM plugin (integrations/litellm) in a real LiteLLM proxy, the version
+  # its page names, with Hardcount and the providers mocked.
+  litellm-plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: integrations/litellm/requirements-test.lock
+
+      # Every package is pinned. The lock's first lines say how it is made.
+      - run: pip install --require-hashes -r integrations/litellm/requirements-test.lock
+      - run: python -m pytest -q
+        working-directory: integrations/litellm
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+
   docker:
     timeout-minutes: 30
     # Every check an image must pass before it is published. Each one is

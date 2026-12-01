@@ -2,7 +2,9 @@
 
 This page is for customers who pay in advance with prepaid credit. It shows how
 your gateway stops serving one of them when the credit is used up. The short
-version: before a call, ask the gate, and refuse the customer when it says so.
+version: before a call, ask the gate, and refuse the customer when it says so. For
+LiteLLM, a plugin does this
+([how](integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 
 ## Hardcount records usage. It never refuses it.
 
@@ -30,9 +32,14 @@ grant (credit you add to their balance).
 
 ## Ask the gate
 
+With the usage-only key your gateway sends usage with
+([make one](api-keys.md#key-types)):
+
 ```bash
+export HARDCOUNT=http://localhost:8080
+export HARDCOUNT_INGEST_KEY=hc_ingest_test_…
 curl -s -G "$HARDCOUNT/v1/gate" --data-urlencode "external_customer_id=acme-1" \
-  -H "Authorization: Bearer $HARDCOUNT_KEY"
+  -H "Authorization: Bearer $HARDCOUNT_INGEST_KEY"
 ```
 
 **You see:**
@@ -83,12 +90,16 @@ minutes.
 
 ### How far past zero a customer can go
 
-The usage of this much time: the wait until the figure is read again, the read,
-the time your gateway keeps the answer, and the time a finished call takes to
-reach Hardcount.
+At the longest, the usage of this much time: the wait until the figure is read
+again, the read, the time your gateway keeps the answer, and the time a finished
+call takes to reach Hardcount.
 
-For a customer with 100,000 events in the period, whose read takes 0.2 seconds:
-5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
+Most often it is less. In 40 tries, a customer with few events that kept calling,
+its usage reported at once, was refused 1 to 7 seconds after it passed its credit.
+Half were refused within 4.
+
+For a customer with 100,000 events in the period, whose read takes 0.2 seconds, at
+the longest: 5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
 calls a second of $0.01 each, that is about 15 seconds and $0.30. With 1,000,000
 events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
 
@@ -270,7 +281,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 HARDCOUNT = os.environ["HARDCOUNT"]
-KEY = os.environ["HARDCOUNT_KEY"]        # the usage-only key your gateway sends usage with
+KEY = os.environ["HARDCOUNT_INGEST_KEY"]   # the usage-only key your gateway sends usage with
 CURRENCY = sys.argv[1].upper()           # the currency you bill these customers in
 CUSTOMERS = sys.argv[2:]                 # Hardcount customer IDs: hc_cus_…
 STALE_AFTER = 300                        # seconds: an older figure says nothing
@@ -328,7 +339,7 @@ IDs to poll:
 
 ```bash
 export HARDCOUNT=http://localhost:8080
-export HARDCOUNT_KEY=hc_ingest_test_…   # the usage-only key your gateway sends usage with
+export HARDCOUNT_INGEST_KEY=hc_ingest_test_…   # the usage-only key your gateway sends usage with
 python3 poll_credit.py USD hc_cus_…
 ```
 
@@ -392,7 +403,10 @@ has left, because these are not subtracted:
   period closes, that is, when Hardcount makes and issues its invoice.
 - **Unpaid invoices.** An invoice that is issued but not yet settled can
   still draw on the credit. The gate subtracts the invoices of closed periods
-  that are still to draw.
+  that are still to draw. So a customer with one of those unpaid, such as after a
+  declined card, is refused after a top-up smaller than what it owes: that
+  invoice draws the credit first. A one-off invoice is not subtracted, by the
+  gate or here.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by
@@ -406,7 +420,7 @@ has left, because these are not subtracted:
   from after it, so the invoice's usage is counted in neither. The next read
   is right again. The gate sees the close and reads again.
 
-It can read lower than the truth in one case:
+It can read lower than the truth in two cases:
 
 - **A period has ended and its invoice is not built yet.** This lasts
   through `INVOICE_GRACE_PERIOD`. It lasts longer when Hardcount failed to
@@ -415,6 +429,8 @@ It can read lower than the truth in one case:
   credit that expired after the period ended, although that period's
   invoice still draws on that credit
   ([why](adr/071-credit-expiry-retires-the-block.md)).
+- **In the gate, the same after the close,** until that invoice has drawn: it is
+  subtracted, and the expired credit it draws on is not counted.
 
 Usage sent for a customer who has no active subscription is recorded but not
 priced, so it does not lower the figure.

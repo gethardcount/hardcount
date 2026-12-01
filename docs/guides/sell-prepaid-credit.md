@@ -167,6 +167,18 @@ curl -s "$HARDCOUNT/v1/credits/balance/$CUSTOMER_ID" \
 
 The customer paid $90 and holds $100 of bought credit.
 
+This balance moves when an invoice, a grant or an adjustment is written, not as
+usage arrives. What is left right now, with the usage no invoice has billed yet:
+
+```bash
+curl -s "$HARDCOUNT/v1/credits/balance/$CUSTOMER_ID/live" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY" \
+  | jq -c '.balances[] | {currency, estimated_remaining_cents}'
+```
+
+**You see:** `{"currency":"USD","estimated_remaining_cents":10000}`, and less as
+usage arrives.
+
 ## Withdraw a top-up nobody paid
 
 Void it. It keeps no number, granted nothing, and its link stops working.
