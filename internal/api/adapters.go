@@ -361,8 +361,14 @@ func (a *paymentRetrierAdapter) RetryPayment(ctx context.Context, tenantID, invo
 	return classifyDunningRetryResult(ctx, invoiceID, a.retryPayment(ctx, tenantID, invoiceID, customerID))
 }
 
-// dunningChargeLimit bounds one charge of a dunning retry.
-const dunningChargeLimit = 15 * time.Second
+// dunningChargeLimit bounds one charge of a dunning retry, and dunningSaveRoom
+// is what its run must have left after it: the settle, the attempt's timeline
+// row, and the warning email or the wait for a payment still processing. A
+// charge is not sent on a run with less than both left.
+const (
+	dunningChargeLimit = 15 * time.Second
+	dunningSaveRoom    = 30 * time.Second
+)
 
 // classifyDunningRetryResult is the one rule for which retry results use up
 // a dunning attempt. These results count:
@@ -569,8 +575,8 @@ func (a *paymentRetrierAdapter) retryPayment(ctx context.Context, tenantID, invo
 	// call, stuck behind a network partition, could hold the goroutine for
 	// the full request deadline (minutes). That would starve every other
 	// tenant's retry in this tick. Nothing is sent that the run has no time to
-	// hear of.
-	if end, ok := ctx.Deadline(); ok && time.Until(end) < dunningChargeLimit {
+	// hear of and save.
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < dunningChargeLimit+dunningSaveRoom {
 		release()
 		slog.WarnContext(ctx, "dunning retry: too little time left to charge; skipping this attempt",
 			"invoice_id", invoiceID, "customer_id", customerID)

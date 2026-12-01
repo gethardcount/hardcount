@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -107,4 +108,15 @@ func (e *Engine) finalizeAuditEmit(ctx context.Context) func(tx *sql.Tx, out dom
 	return func(tx *sql.Tx, out domain.Invoice) error {
 		return e.emitFinalizeAuditTx(ctx, tx, out)
 	}
+}
+
+// RunCycleWithin is RunCycle with each period's close limited to limit.
+func RunCycleWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
+	return e.runCycle(ctx, 50, nil, limit)
+}
+
+// RetryPendingChargesWithin is RetryPendingCharges with each invoice limited to
+// limit.
+func RetryPendingChargesWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
+	return e.retryPendingCharges(ctx, 50, nil, limit)
 }

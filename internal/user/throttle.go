@@ -368,26 +368,13 @@ func (t *LoginThrottle) proved(w http.ResponseWriter, r *http.Request, email str
 // wait still running, and no sign-in from that browser within 180 days.
 // The leader runs it with the other cleanup steps.
 func (t *LoginThrottle) Cleanup(ctx context.Context) (int, error) {
-	tx, err := t.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return 0, err
-	}
-	defer postgres.Rollback(tx)
-	res, err := tx.ExecContext(ctx, `
-		DELETE FROM login_throttle
-		 WHERE last_attempt_at < now() - make_interval(secs => $1)
-		   AND (blocked_until IS NULL OR blocked_until <= now())
-		   AND (signed_in_at IS NULL OR signed_in_at < now() - make_interval(secs => $2))`,
+	n, err := t.db.DeleteInBatches(ctx, "login_throttle", `
+		    last_attempt_at < now() - make_interval(secs => $1)
+		AND (blocked_until IS NULL OR blocked_until <= now())
+		AND (signed_in_at IS NULL OR signed_in_at < now() - make_interval(secs => $2))`,
 		countFades.Seconds(), knownBrowserFor.Seconds())
 	if err != nil {
-		return 0, fmt.Errorf("login throttle cleanup: %w", err)
+		return n, fmt.Errorf("login throttle cleanup: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return int(n), nil
+	return n, nil
 }

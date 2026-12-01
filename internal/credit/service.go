@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
@@ -558,7 +559,7 @@ func (s *Service) processExpiry(ctx context.Context, grants []domain.CreditLedge
 	var expired int
 	var expiryErrs []error
 	for _, g := range grants {
-		rowCtx, cancel := context.WithTimeout(ctx, limit)
+		rowCtx, cancel := run.Limit(ctx, limit)
 		retired, err := s.store.ExpireGrantAtomic(rowCtx, g.TenantID, g.CustomerID, g.ID)
 		cancel()
 		if err != nil {

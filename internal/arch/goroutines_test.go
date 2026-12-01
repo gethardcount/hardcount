@@ -12,28 +12,39 @@ import (
 	"testing"
 )
 
-// goroutines are the functions that start a goroutine, with how many, and who
-// waits for each or which job repeats its work.
-var goroutines = map[string]struct {
-	n     int
-	owner string
-}{
-	"cmd/hardcount-docs-run/shell.go startShell":                               {2, "the docs runner ends its shell"},
-	"cmd/hardcount/main.go serve":                                              {6, "the process: shutdown waits 30 seconds for the workers"},
-	"internal/api/middleware/audit_detector.go AuditUncoveredMutationsByRoute": {1, "its caller drains it"},
-	"internal/billing/scheduler.go Scheduler.Start":                            {2, "Start waits for both"},
-	"internal/platform/leader/manager.go Manager.startHeartbeat":               {1, "heartbeat.stop waits for it"},
-	"internal/tenantstripe/service.go Service.startPostConnectRetry":           {1, "nobody: the tax retry sweep lists the same invoices"},
-	"internal/webhook/service.go Service.RetryPendingDeliveries":               {1, "the pass waits for its rows"},
-	"internal/webhook/service.go Service.spawnAttempts":                        {1, "nobody: the retry worker takes the row when its birth lease ends"},
+// goroutines are the statements that start one, by function in the order of its
+// text, with who waits for it, which job repeats its work, or who has to.
+var goroutines = map[string][]string{
+	"cmd/hardcount-docs-run/shell.go startShell": {
+		"startShell's reader: it ends with the shell",
+		"close waits for it",
+	},
+	"cmd/hardcount/main.go serve": {
+		"the billing and dunning jobs: shutdown waits for workers",
+		"the webhook retry worker: shutdown waits for workers",
+		"the webhook dispatcher: shutdown waits for workers",
+		"the email dispatcher: shutdown waits for workers",
+		"the listener: the HTTP shutdown ends it",
+		"the shutdown's own wait for workers, with a limit",
+	},
+	"internal/api/middleware/audit_detector.go AuditUncoveredMutationsByRoute": {"the function drains it"},
+	"internal/billing/scheduler.go Scheduler.Start":                            {"Start waits for both", "Start waits for both"},
+	"internal/platform/leader/manager.go Manager.startHeartbeat":               {"heartbeat.stop waits for it"},
+	"internal/tenantstripe/service.go Service.startPostConnectRetry": {
+		"the tax retry sweep repeats provider_not_configured; provider_auth waits for Retry tax or the next connect",
+	},
+	"internal/webhook/service.go Service.RetryPendingDeliveries": {"the pass waits for its rows"},
+	"internal/webhook/service.go Service.spawnAttempts":          {"the retry worker takes the row when its birth lease ends"},
 }
 
+// A statement that starts a goroutine is a go statement, a WaitGroup's or a
+// group's Go, or an AfterFunc of time or context.
 func TestGoroutines_EachHasAnOwner(t *testing.T) {
 	found := map[string]int{}
 	walkGo(t, func(rel string, f *ast.File) {
 		eachFunc(f, func(name string, decl ast.Decl) {
 			ast.Inspect(decl, func(n ast.Node) bool {
-				if _, ok := n.(*ast.GoStmt); ok {
+				if startsGoroutine(n) {
 					found[rel+" "+name]++
 				}
 				return true
@@ -41,15 +52,29 @@ func TestGoroutines_EachHasAnOwner(t *testing.T) {
 		})
 	})
 	for _, key := range slices.Sorted(maps.Keys(found)) {
-		if goroutines[key].n != found[key] {
-			t.Errorf("%s: starts %d goroutines, %d listed in goroutines; list each with who waits for it, or which job repeats its work", key, found[key], goroutines[key].n)
+		if len(goroutines[key]) != found[key] {
+			t.Errorf("%s: starts %d goroutines, %d listed in goroutines; list each with who waits for it, or which job repeats its work", key, found[key], len(goroutines[key]))
 		}
 	}
-	for key := range goroutines {
+	for key, owners := range goroutines {
 		if found[key] == 0 {
 			t.Errorf("%s: listed in goroutines but starts none; remove it", key)
 		}
+		if slices.Contains(owners, "") {
+			t.Errorf("%s: a goroutine is listed with no owner", key)
+		}
 	}
+}
+
+func startsGoroutine(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.GoStmt:
+		return true
+	case *ast.CallExpr:
+		sel, ok := n.Fun.(*ast.SelectorExpr)
+		return ok && (sel.Sel.Name == "AfterFunc" || sel.Sel.Name == "Go" && len(n.Args) == 1)
+	}
+	return false
 }
 
 // eachFunc calls fn with every declaration of the file and its name: "Func",

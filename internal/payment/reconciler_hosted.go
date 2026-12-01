@@ -87,6 +87,9 @@ func (r *Reconciler) sweepHostedSessions(ctx context.Context, limit int, panics 
 	var errs []error
 	resolved := 0
 	for _, c := range rows {
+		if ctx.Err() != nil {
+			return resolved, errs // see sweep
+		}
 		// A panic leaves done false and err nil, so the session is touched
 		// below.
 		var (

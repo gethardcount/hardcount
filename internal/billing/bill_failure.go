@@ -118,6 +118,7 @@ const (
 	refusalNetTerms    = "The net payment terms in settings are negative. Set them to zero or more, then retry billing."
 	refusalTimezone    = "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
 	refusalTaxProvider = "The tax provider in settings cannot be used. Choose a tax provider that is configured, then retry billing."
+	refusalOutOfTime   = "Billing this period ran out of its 5 minutes, usually while another database session held a lock it needs. Hardcount tries again. If it keeps failing, look for long transactions on the database, then retry billing."
 	refusalNoProgress  = "Billing didn't finish, and the subscription is still due. Retry billing, or wait for the next automatic try."
 )
 
@@ -298,11 +299,11 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 // tick skips this subscription until its wait ends, so one bad subscription
 // does not replay the same panic at the head of every tick.
 //
-// The attempt has rowBudget. It is classified on ctx, the run's, so one that
-// used up its budget is a timeout and counts.
+// Each period of the attempt has limit (billNextPeriod). It is classified on
+// ctx, the run's, so a period that used up its limit is a timeout and counts.
 //
 // grace is the invoice grace the caller's run honours (see billSubscription).
-func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace time.Duration, logArgs ...any) (n int, err error) {
+func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace, limit time.Duration, logArgs ...any) (n int, err error) {
 	progress := billProgress{seen: sub}
 	defer func() {
 		if r := recover(); r != nil {
@@ -315,9 +316,7 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace 
 			panic(r)
 		}
 	}()
-	rowCtx, cancel := context.WithTimeout(ctx, rowBudget)
-	defer cancel()
-	n, err = e.billSubscription(rowCtx, sub, grace, &progress)
+	n, err = e.billSubscription(ctx, sub, grace, limit, &progress)
 	if err != nil && !errors.Is(err, errBillingGated) {
 		e.reportBillFailure(ctx, progress.seen, n, err, logArgs...)
 	}
@@ -375,7 +374,7 @@ func (e *Engine) BillDue(ctx context.Context, tenantID, subscriptionID string, g
 		}, logArgs...)...)
 		return 0, fmt.Errorf("read subscription %s: %w", subscriptionID, err)
 	}
-	n, err := e.attemptSub(ctx, sub, grace, logArgs...)
+	n, err := e.attemptSub(ctx, sub, grace, rowBudget, logArgs...)
 	if errors.Is(err, errBillingGated) {
 		// A billing run saved a failure between the caller's clear and this
 		// attempt. The response shows that record.

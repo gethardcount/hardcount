@@ -2851,7 +2851,7 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 			s.NextBillingAt = &truncated
 			m.subs["sub_1"] = s
 		}
-		n, err := engine.billSubscription(postgres.WithLivemode(context.Background(), true), subs.subs["sub_1"], 0, nil)
+		n, err := engine.billSubscription(postgres.WithLivemode(context.Background(), true), subs.subs["sub_1"], 0, rowBudget, nil)
 		if err != nil {
 			t.Fatalf("billSubscription: %v", err)
 		}
@@ -2875,7 +2875,7 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 			s.CurrentBillingPeriodEnd = &moved
 			m.subs["sub_1"] = s
 		}
-		n, err := engine.billSubscription(postgres.WithLivemode(context.Background(), true), subs.subs["sub_1"], 0, nil)
+		n, err := engine.billSubscription(postgres.WithLivemode(context.Background(), true), subs.subs["sub_1"], 0, rowBudget, nil)
 		if err != nil || n != 0 {
 			t.Fatalf("billSubscription = (%d, %v), want (0, nil): a lost race is not an error", n, err)
 		}

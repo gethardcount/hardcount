@@ -796,7 +796,7 @@ const rowBudget = 5 * time.Minute
 // reversePendingTax makes the tax reversal one issued note owes.
 func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) error {
 	// One instant for this note's work; the tick binds none.
-	ctx, cancel := context.WithTimeout(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
+	ctx, cancel := run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 	defer cancel()
 	// Marked, with its reversal already stored: a row an earlier version
 	// left (it stored the id and cleared the marker in two writes). One
@@ -839,8 +839,11 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 		// marker stays, and the note is not counted (HA-13, 2026-08-30).
 		return fmt.Errorf("re-drive tax reversal for credit note %s: provider returned no reversal transaction", cn.ID)
 	}
-	// One write stores the reversal and clears the marker.
-	if err := s.store.SetTaxTransaction(ctx, cn.TenantID, cn.ID, res.TransactionID); err != nil {
+	// One write stores the reversal and clears the marker. Stripe has made it, so
+	// it is written also when the row's time is used up.
+	saveCtx, cancelSave := run.Record(ctx)
+	defer cancelSave()
+	if err := s.store.SetTaxTransaction(saveCtx, cn.TenantID, cn.ID, res.TransactionID); err != nil {
 		return fmt.Errorf("persist reversal tx for %s: %w", cn.ID, err)
 	}
 	return nil

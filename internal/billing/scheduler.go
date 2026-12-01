@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -361,22 +362,28 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	}
 }
 
+// cleanupBudget bounds one cleanup step of a tick: the batches it deletes until
+// nothing is left.
+const cleanupBudget = 5 * time.Minute
+
 // runCrossModeCleanup runs the mode-agnostic cleanup steps exactly once per
 // tick. These operate via TxBypass DELETEs that intentionally ignore livemode
 // (an expired idempotency key or payment-update token is expired regardless
 // of which partition it belonged to), so fanning out would just double the
-// DB round-trips for no additional work. Each step has rowBudget.
+// DB round-trips for no additional work. Each step has cleanupBudget, and what
+// it deleted by then stays deleted.
 func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.Panics) {
 	// 3. Payment update token cleanup (expired > 7 days)
 	if s.tokenCleaner != nil {
 		func() {
 			defer panics.Guard("step", "token_cleanup")
-			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			ctx, cancel := run.Limit(ctx, cleanupBudget)
 			defer cancel()
 			cleaned, err := s.tokenCleaner.Cleanup(ctx)
 			if err != nil {
 				slog.Error("token cleanup error", "error", err)
-			} else if cleaned > 0 {
+			}
+			if cleaned > 0 {
 				slog.Info("expired payment tokens cleaned up", "count", cleaned)
 				recordScheduledCleanup("payment_tokens", cleaned)
 			}
@@ -389,12 +396,13 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 	if s.idempotencyClean != nil {
 		func() {
 			defer panics.Guard("step", "idempotency_cleanup")
-			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			ctx, cancel := run.Limit(ctx, cleanupBudget)
 			defer cancel()
 			cleaned, err := s.idempotencyClean.Cleanup(ctx)
 			if err != nil {
 				slog.Error("idempotency cleanup error", "error", err)
-			} else if cleaned > 0 {
+			}
+			if cleaned > 0 {
 				slog.Info("expired idempotency keys cleaned up", "count", cleaned)
 				recordScheduledCleanup("idempotency_keys", cleaned)
 			}
@@ -407,12 +415,13 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 	if s.loginThrottle != nil {
 		func() {
 			defer panics.Guard("step", "login_throttle_cleanup")
-			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			ctx, cancel := run.Limit(ctx, cleanupBudget)
 			defer cancel()
 			cleaned, err := s.loginThrottle.Cleanup(ctx)
 			if err != nil {
 				slog.Error("login throttle cleanup error", "error", err)
-			} else if cleaned > 0 {
+			}
+			if cleaned > 0 {
 				slog.Info("old sign-in throttle rows cleaned up", "count", cleaned)
 				recordScheduledCleanup("login_throttle", cleaned)
 			}

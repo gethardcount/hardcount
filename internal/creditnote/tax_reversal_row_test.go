@@ -10,20 +10,30 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// hangingReverser hangs its first call until the context ends.
-type hangingReverser struct{ calls int }
+// lateReverser answers the first reversal when the row's time is used up.
+type lateReverser struct{ calls int }
 
-func (h *hangingReverser) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
-	if h.calls++; h.calls == 1 {
+func (h *lateReverser) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	h.calls++
+	if h.calls == 1 {
 		<-ctx.Done()
-		return nil, ctx.Err()
 	}
 	return &tax.ReversalResult{TransactionID: "tx_reversal_" + req.CreditNoteID}, nil
 }
 
-// A reversal that gets no answer ends at rowBudget, and the sweep makes the
-// next note's. In virtual time: with no limit the test ends as a deadlock.
-func TestCreditNoteTaxReversal_HangingRow_TheNextIsMade(t *testing.T) {
+// liveStore fails the save of a reversal on an ended context, as the store does.
+type liveStore struct{ *memStore }
+
+func (s liveStore) SetTaxTransaction(ctx context.Context, tenantID, id, txID string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return s.memStore.SetTaxTransaction(ctx, tenantID, id, txID)
+}
+
+// A reversal that Stripe makes as the row's time ends is still saved, and the
+// sweep makes the next note's. In virtual time.
+func TestCreditNoteTaxReversal_AnsweredAtTheEnd_IsSaved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newMemStore()
 		invoices := &memInvoiceReader{invoices: map[string]domain.Invoice{
@@ -33,19 +43,15 @@ func TestCreditNoteTaxReversal_HangingRow_TheNextIsMade(t *testing.T) {
 		for _, id := range []string{"cn_1", "cn_2"} {
 			store.notes[id] = domain.CreditNote{ID: id, TenantID: "t1", InvoiceID: "inv_1", Status: domain.CreditNoteIssued, TaxReversalPending: true, TotalCents: 1000}
 		}
-		svc := NewService(store, invoices, nil)
-		svc.SetTaxReverser(&hangingReverser{})
-		if n, errs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 50); n != 1 || len(errs) != 1 {
-			t.Errorf("%d reversed, errors %v; want 1 and the hanging note's", n, errs)
+		svc := NewService(liveStore{store}, invoices, nil)
+		svc.SetTaxReverser(&lateReverser{})
+		if n, errs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 50); n != 2 || len(errs) != 0 {
+			t.Errorf("%d reversed, errors %v; want both notes", n, errs)
 		}
-		made := 0
-		for _, cn := range store.notes {
-			if cn.TaxTransactionID != "" && !cn.TaxReversalPending {
-				made++
+		for id, cn := range store.notes {
+			if cn.TaxTransactionID == "" || cn.TaxReversalPending {
+				t.Errorf("%s: reversal %q, pending %v; want it stored", id, cn.TaxTransactionID, cn.TaxReversalPending)
 			}
-		}
-		if made != 1 {
-			t.Errorf("%d reversals stored, want 1", made)
 		}
 	})
 }

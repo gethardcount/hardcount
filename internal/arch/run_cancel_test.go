@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The cancel of every run.Detach and run.Record is called, deferred or handed
+// The cancel of every run.Detach, run.Limit and run.Record is called, deferred or handed
 // on: without it the context and its timer stay until the limit, 11 minutes for
 // a request. go vet checks this for package context only.
 func TestRunCancels_AreUsed(t *testing.T) {
@@ -102,7 +102,7 @@ func runCall(f *ast.File, e ast.Expr, makers map[string]bool) bool {
 			return true
 		}
 		x, ok := fn.X.(*ast.Ident)
-		if !ok || (fn.Sel.Name != "Detach" && fn.Sel.Name != "Record") {
+		if !ok || (fn.Sel.Name != "Detach" && fn.Sel.Name != "Record" && fn.Sel.Name != "Limit") {
 			return false
 		}
 		for _, imp := range f.Imports {

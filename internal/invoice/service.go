@@ -1812,7 +1812,12 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 // sweep. Best-effort: a failed stamp leaves the row in the sweep, which re-drives
 // the (idempotent) reversal until the stamp sticks — the same self-healing shape
 // as the commit reconciler.
+//
+// Stripe has reversed by now, so it is written also when the caller's time is
+// used up (run.Record).
 func (s *Service) markTaxReversed(ctx context.Context, tenantID, invoiceID string) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	if err := s.store.MarkTaxReversed(ctx, tenantID, invoiceID); err != nil {
 		slog.WarnContext(ctx, "failed to stamp tax_reversed_at; recovery sweep will re-confirm",
 			"invoice_id", invoiceID, "error", err)
@@ -2758,7 +2763,7 @@ const rowBudget = 5 * time.Minute
 // rowContext is the context of one row of a tax sweep: rowBudget, and one
 // instant for the invoice's work; the tick binds none.
 func (s *Service) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
+	return run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 }
 
 // Bounds of the wait after a tax commit or reversal fails in its sweep. The

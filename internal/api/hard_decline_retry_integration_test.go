@@ -368,8 +368,9 @@ func TestHardDecline_OrdinaryDeclineIsRetriedOnTheSameCard_RealStore(t *testing.
 	}
 }
 
-// A dunning retry sends no charge with less time left than the charge takes. It
-// is an uncounted skip that frees the hold, so the next retry charges.
+// A dunning retry sends no charge with less time left than the charge and what
+// follows it take. It is an uncounted skip that frees the hold, so the next
+// retry charges.
 func TestDunningRetry_LittleTimeLeft_ChargesNothing_RealStore(t *testing.T) {
 	r := newHardDeclineRig(t, "Retry Near Its End")
 	custID := r.customerWithCard("short", "pm_short")
@@ -380,13 +381,15 @@ func TestDunningRetry_LittleTimeLeft_ChargesNothing_RealStore(t *testing.T) {
 	}
 	_, _ = r.chargeAsCycle(inv, "cus_stripe_short", "pm_short")
 
-	short, cancel := context.WithTimeout(r.ctx, 10*time.Second)
+	short, cancel := context.WithTimeout(r.ctx, 40*time.Second)
 	defer cancel()
 	if err := r.retrier.RetryPayment(short, r.tenantID, inv.ID, custID); !errors.Is(err, dunning.ErrTransientSkip) || len(r.charges.charged) != 1 {
-		t.Fatalf("with 10s left: %v, charges %v; want an uncounted skip and no second charge", err, r.charges.charged)
+		t.Fatalf("with 40s left: %v, charges %v; want an uncounted skip and no second charge", err, r.charges.charged)
 	}
-	if err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID); err != nil || len(r.charges.charged) != 2 {
-		t.Errorf("the next retry: %v, charges %v; want the card charged", err, r.charges.charged)
+	enough, cancelEnough := context.WithTimeout(r.ctx, 55*time.Second)
+	defer cancelEnough()
+	if err := r.retrier.RetryPayment(enough, r.tenantID, inv.ID, custID); err != nil || len(r.charges.charged) != 2 {
+		t.Errorf("with 55s left: %v, charges %v; want the card charged", err, r.charges.charged)
 	}
 }
 

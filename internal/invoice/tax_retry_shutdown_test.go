@@ -329,6 +329,48 @@ func (h *hangingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoi
 	return h.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
 }
 
+// lateReverser answers when the row's time is used up.
+type lateReverser struct{}
+
+func (lateReverser) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	<-ctx.Done()
+	return &tax.ReversalResult{TransactionID: "tax_rev_" + req.Reference}, nil
+}
+
+// liveStamps fails the stamp of a reversal on an ended context, as the store
+// does.
+type liveStamps struct {
+	*memStore
+	stamped []string
+}
+
+func (s *liveStamps) MarkTaxReversed(ctx context.Context, tenantID, id string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	s.stamped = append(s.stamped, id)
+	return s.memStore.MarkTaxReversed(ctx, tenantID, id)
+}
+
+// A reversal that Stripe makes as the row's time ends is still stamped.
+func TestRetryPendingTaxReversal_AnsweredAtTheEnd_IsStamped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := newMemStore()
+		mem.invoices["inv_1"] = domain.Invoice{
+			ID: "inv_1", TenantID: "t1", Status: domain.InvoiceVoided,
+			TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+			TaxTransactionID: "tx_1", TotalAmountCents: 1000, AmountDueCents: 1000,
+		}
+		store := &liveStamps{memStore: mem}
+		svc := NewService(store, nil, newMemNumberer())
+		svc.SetTaxReverser(lateReverser{})
+		n, errs := svc.RetryPendingTaxReversal(postgres.WithLivemode(context.Background(), true), 50)
+		if n != 1 || len(errs) != 0 || len(store.stamped) != 1 {
+			t.Errorf("%d reversed, errors %v, stamped %v; want it stamped", n, errs, store.stamped)
+		}
+	})
+}
+
 // A row that hangs ends at rowBudget, and the sweep works the next one. A
 // commit or a reversal that timed out waits before its next try, as any failed
 // one does. It runs in virtual time.

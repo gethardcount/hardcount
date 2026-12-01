@@ -371,7 +371,7 @@ func (s *Service) ProcessDueRuns(ctx context.Context, tenantID string, limit int
 	if err != nil {
 		return 0, []error{fmt.Errorf("list due runs: %w", err)}
 	}
-	processed, errs := s.processRunsBatch(ctx, tenantID, dueRuns)
+	processed, errs := s.processRunsBatch(ctx, tenantID, dueRuns, runBudget)
 	kept := errs[:0]
 	for _, err := range errs {
 		// The next tick retries it; the run is as it was before this one.
@@ -459,9 +459,12 @@ func (s *Service) finalRetryFailedAt(ctx context.Context, tenantID string, run d
 	return at
 }
 
-// runBudget bounds one run of a pass: a charge (15s), or the final actions with
-// a call to Stripe Tax (92s at its limit). The pass goes on with the next run.
-const runBudget = 2 * time.Minute
+// runBudget bounds one run of a pass, with everything it starts. The most is a
+// final retry: a charge (15s) and the final actions, which are a cancel with its
+// final invoice (two calls to Stripe Tax, 92s each at their limit, and a
+// collect) or a write-off with its tax reversal. It is under exhaustLease. The
+// pass goes on with the next run.
+const runBudget = 5 * time.Minute
 
 // processRunsBatch takes each run one step (processRun).
 //
@@ -469,14 +472,14 @@ const runBudget = 2 * time.Minute
 // and the first panic is raised again at the end, so the tick still ends as
 // panicked; the other runs' errors are logged first. A panic in the retry
 // itself has already been rewound (processRun).
-func (s *Service) processRunsBatch(ctx context.Context, tenantID string, dueRuns []domain.InvoiceDunningRun) (int, []error) {
+func (s *Service) processRunsBatch(ctx context.Context, tenantID string, dueRuns []domain.InvoiceDunningRun, limit time.Duration) (int, []error) {
 	var panics scheduler.Panics
 	processed := 0
 	var runErrs []error
 	for _, run := range dueRuns {
 		func() {
 			defer panics.Guard("step", "dunning_run", "run_id", run.ID, "invoice_id", run.InvoiceID, "tenant_id", tenantID)
-			ctx, cancel := context.WithTimeout(ctx, runBudget)
+			ctx, cancel := detached.Limit(ctx, limit)
 			defer cancel()
 			if err := s.processRun(ctx, tenantID, run); err != nil {
 				runErrs = append(runErrs, fmt.Errorf("run %s: %w", run.ID, err))

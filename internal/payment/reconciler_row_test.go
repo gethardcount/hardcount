@@ -10,71 +10,47 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// These tests run in virtual time: a row that hangs waits out its real limit
-// at once, and one with no limit ends the test as a deadlock.
+// The hanging rows run in virtual time: each waits out its real limit at once,
+// and one with no limit ends the test as a deadlock.
 
-// hangingStripe hangs the read of one PaymentIntent.
-type hangingStripe struct {
-	*mockStripeClient
+// hangingSettler hangs the settle of one invoice, as one that waits for its row.
+type hangingSettler struct {
+	recordingSettler
 	hangOn string
 }
 
-func (h hangingStripe) GetPaymentIntent(ctx context.Context, id string) (PaymentIntentResult, error) {
-	if id == h.hangOn {
+func (h *hangingSettler) SettleSucceeded(ctx context.Context, tenantID string, inv domain.Invoice, pi string, cents int64, source SettlementSource) error {
+	if inv.ID == h.hangOn {
 		<-ctx.Done()
-		return PaymentIntentResult{}, ctx.Err()
+		return ctx.Err()
 	}
-	return h.mockStripeClient.GetPaymentIntent(ctx, id)
+	return h.recordingSettler.SettleSucceeded(ctx, tenantID, inv, pi, cents, source)
 }
 
-// rowStore is the mock store whose writes fail on an ended context, as the real
-// store's do. Its first stale hold hangs.
-type rowStore struct {
-	*mockReconcileStore
-	holds   []domain.StaleChargeHold
-	cleared []string
-	checked []string
-}
+// rowStore is the mock store whose stamp fails on an ended context, as the real
+// store's does.
+type rowStore struct{ *mockReconcileStore }
 
-func (s *rowStore) RecordProviderSync(ctx context.Context, tenantID, id, status string) error {
+func (s rowStore) RecordProviderSync(ctx context.Context, tenantID, id, status string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return s.mockReconcileStore.RecordProviderSync(ctx, tenantID, id, status)
 }
 
-func (s *rowStore) ListStaleChargeHolds(context.Context, int, []string) ([]domain.StaleChargeHold, error) {
-	return s.holds, nil
+func unknownRow(id, pi string) domain.Invoice {
+	return domain.Invoice{ID: id, TenantID: "t1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: pi}
 }
 
-func (s *rowStore) ClearStaleChargeHold(ctx context.Context, _, id string, _ time.Time, _ int64, _ bool) (bool, error) {
-	if id == s.holds[0].Invoice.ID {
-		<-ctx.Done()
-		return false, ctx.Err()
-	}
-	s.cleared = append(s.cleared, id)
-	return true, nil
-}
-
-func (s *rowStore) MarkStaleHoldChecked(ctx context.Context, _, id string) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	s.checked = append(s.checked, id)
-	return nil
-}
-
-// A row whose Stripe read gets no answer ends at rowBudget. It is stamped, so
-// it rotates behind the others, and the sweep goes on with the next.
+// A row whose settle waits for a lock ends at rowBudget. It is stamped, so it
+// rotates behind the others, and the sweep goes on with the next.
 func TestReconcile_HangingRow_IsStampedAndTheNextIsWorked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		row := func(id, pi string) domain.Invoice {
-			return domain.Invoice{ID: id, TenantID: "t1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: pi}
-		}
-		store := &rowStore{mockReconcileStore: newMockReconcileStore(row("inv_hang", "pi_hang"), row("inv_next", "pi_next"))}
-		client := hangingStripe{&mockStripeClient{piStates: map[string]PaymentIntentResult{"pi_next": {ID: "pi_next", Status: "succeeded"}}}, "pi_hang"}
-		settler := &recordingSettler{}
-		r := NewReconciler(client, store, settler, time.Second)
+		store := rowStore{newMockReconcileStore(unknownRow("inv_hang", "pi_hang"), unknownRow("inv_next", "pi_next"))}
+		client := &mockStripeClient{piStates: map[string]PaymentIntentResult{
+			"pi_hang": {ID: "pi_hang", Status: "succeeded"}, "pi_next": {ID: "pi_next", Status: "succeeded"},
+		}}
+		r := NewReconciler(client, store, &hangingSettler{hangOn: "inv_hang"}, time.Second)
 		start := time.Now()
 		n, errs := r.Run(postgres.WithLivemode(context.Background(), true), 50)
 		if n != 1 || len(errs) != 1 {
@@ -89,39 +65,43 @@ func TestReconcile_HangingRow_IsStampedAndTheNextIsWorked(t *testing.T) {
 	})
 }
 
-// A stale hold whose clear hangs ends at rowBudget. It is stamped, and the next
-// hold is cleared.
-func TestStaleHold_HangingRow_IsStampedAndTheNextIsCleared(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		hold := func(id string) domain.StaleChargeHold {
-			return domain.StaleChargeHold{Invoice: domain.Invoice{ID: id, TenantID: "t1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending}}
-		}
-		store := &rowStore{mockReconcileStore: newMockReconcileStore(), holds: []domain.StaleChargeHold{hold("inv_hang"), hold("inv_next")}}
-		r := NewReconciler(&mockStripeClient{}, store, &recordingSettler{}, time.Second)
-		_, errs := r.Run(postgres.WithLivemode(context.Background(), true), 50)
-		if len(errs) != 1 {
-			t.Errorf("errors %v, want the hanging row's", errs)
-		}
-		assertIDs(t, "cleared", store.cleared, "inv_next")
-		assertIDs(t, "checked", store.checked, "inv_hang")
-	})
+// endingStripe ends the tick while it answers the first read.
+type endingStripe struct {
+	*mockStripeClient
+	end context.CancelFunc
 }
 
-type hangingSessionReader struct {
-	fakeSessionReader
+func (e endingStripe) GetPaymentIntent(ctx context.Context, id string) (PaymentIntentResult, error) {
+	e.end()
+	return PaymentIntentResult{}, context.Canceled
+}
+
+// A tick that ends during a row stamps none of the rows it did not check.
+func TestReconcile_TickEnds_TheRestIsNotStamped(t *testing.T) {
+	ctx, cancel := context.WithCancel(postgres.WithLivemode(context.Background(), true))
+	defer cancel()
+	store := rowStore{newMockReconcileStore(unknownRow("inv_1", "pi_1"), unknownRow("inv_2", "pi_2"))}
+	r := NewReconciler(endingStripe{&mockStripeClient{}, cancel}, store, &recordingSettler{}, time.Second)
+	_, _ = r.Run(ctx, 50)
+	if store.byID["inv_2"].ProviderSyncedAt != nil {
+		t.Error("the row the tick never reached was stamped as checked")
+	}
+}
+
+// liveLedger fails a touch on an ended context, as the store does. The mark of
+// one session hangs, as one that waits for its row.
+type liveLedger struct {
+	fakeHostedLedger
 	hangOn string
 }
 
-func (h hangingSessionReader) GetCheckoutSession(ctx context.Context, id string) (CheckoutSessionResult, error) {
-	if id == h.hangOn {
+func (l *liveLedger) MarkExpired(ctx context.Context, tenantID, id string) error {
+	if id == l.hangOn {
 		<-ctx.Done()
-		return CheckoutSessionResult{}, ctx.Err()
+		return ctx.Err()
 	}
-	return h.fakeSessionReader.GetCheckoutSession(ctx, id)
+	return l.fakeHostedLedger.MarkExpired(ctx, tenantID, id)
 }
-
-// liveLedger fails a touch on an ended context, as the store does.
-type liveLedger struct{ fakeHostedLedger }
 
 func (l *liveLedger) TouchReconcile(ctx context.Context, tenantID, id string) error {
 	if ctx.Err() != nil {
@@ -130,19 +110,41 @@ func (l *liveLedger) TouchReconcile(ctx context.Context, tenantID, id string) er
 	return l.fakeHostedLedger.TouchReconcile(ctx, tenantID, id)
 }
 
-// A session whose read gets no answer ends at rowBudget. It is touched, so it
+// A session whose mark waits for a lock ends at rowBudget. It is touched, so it
 // rotates, and the next is checked.
 func TestHostedSweep_HangingSession_RotatesAndTheRestGoesOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newMockReconcileStore(domain.Invoice{ID: "inv_open", TenantID: "t1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed})
-		ledger := &liveLedger{fakeHostedLedger{rows: []CheckoutClaim{
+		ledger := &liveLedger{hangOn: "cks_hang", fakeHostedLedger: fakeHostedLedger{rows: []CheckoutClaim{
 			{ID: "cks_hang", TenantID: "t1", InvoiceID: "inv_open", StripeSessionID: "cs_hang", Status: "open"},
 			{ID: "cks_exp", TenantID: "t1", InvoiceID: "inv_open", StripeSessionID: "cs_exp", Status: "open"},
 		}}}
 		r := NewReconciler(&mockStripeClient{}, store, &recordingSettler{}, time.Second)
-		r.SetHostedSessions(ledger, hangingSessionReader{fakeSessionReader{"cs_exp": {Status: "expired"}}, "cs_hang"}, nil)
+		r.SetHostedSessions(ledger, fakeSessionReader{"cs_exp": {Status: "expired"}, "cs_hang": {Status: "expired"}}, nil)
 		_, _ = r.Run(postgres.WithLivemode(context.Background(), true), 50)
 		assertIDs(t, "expired", ledger.expired, "cks_exp")
 		assertIDs(t, "touched", ledger.touched, "cks_hang")
 	})
+}
+
+// endingSessions ends the tick while it answers the first read.
+type endingSessions struct{ end context.CancelFunc }
+
+func (e endingSessions) GetCheckoutSession(context.Context, string) (CheckoutSessionResult, error) {
+	e.end()
+	return CheckoutSessionResult{}, context.Canceled
+}
+
+// A tick that ends during a session touches none of those it did not check.
+func TestHostedSweep_TickEnds_TheRestIsNotTouched(t *testing.T) {
+	ctx, cancel := context.WithCancel(postgres.WithLivemode(context.Background(), true))
+	defer cancel()
+	ledger := &liveLedger{fakeHostedLedger: fakeHostedLedger{rows: []CheckoutClaim{
+		{ID: "cks_1", TenantID: "t1", InvoiceID: "inv_1", StripeSessionID: "cs_1", Status: "open"},
+		{ID: "cks_2", TenantID: "t1", InvoiceID: "inv_1", StripeSessionID: "cs_2", Status: "open"},
+	}}}
+	r := NewReconciler(&mockStripeClient{}, newMockReconcileStore(), &recordingSettler{}, time.Second)
+	r.SetHostedSessions(ledger, endingSessions{cancel}, nil)
+	_, _ = r.Run(ctx, 50)
+	assertIDs(t, "touched", ledger.touched, "cks_1")
 }

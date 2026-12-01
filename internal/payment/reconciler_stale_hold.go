@@ -53,7 +53,7 @@ const (
 // database write. A check that panics counts as failed: its
 // row is stamped so it rotates behind the others, and panics keeps the panic
 // for Run to raise again after its last sweep.
-func (r *Reconciler) sweepStaleChargeHolds(ctx context.Context, limit int, panics *scheduler.Panics) (int, []error) {
+func (r *Reconciler) sweepStaleChargeHolds(ctx context.Context, limit int, rowLimit time.Duration, panics *scheduler.Panics) (int, []error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -75,7 +75,7 @@ func (r *Reconciler) sweepStaleChargeHolds(ctx context.Context, limit int, panic
 			checked = append(checked, h.Invoice.ID)
 			var result string
 			var cerr error
-			rowCtx, cancel := context.WithTimeout(ctx, rowBudget)
+			rowCtx, cancel := run.Limit(ctx, rowLimit)
 			panicked := guardRow(panics, func() { result, cerr = r.checkStaleHold(rowCtx, h) },
 				"step", "stale_charge_check", "invoice_id", h.Invoice.ID, "tenant_id", h.Invoice.TenantID)
 			cancel()
