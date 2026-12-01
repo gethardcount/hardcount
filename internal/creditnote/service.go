@@ -198,7 +198,8 @@ const (
 // status at Stripe. The caller's context can end during the call (a route's 30
 // seconds, the steps budget), and Stripe may have made the refund by then, so
 // the write must not run on it: the note would keep a status that says less,
-// or something false. If the record's own limit runs out, nothing is recorded,
+// or something false. The Stripe read is the one call in a record that is not
+// to the database. If the record's own limit runs out, nothing is recorded,
 // and the next retry settles it by search or by the same resend.
 func afterRefundCall(ctx context.Context) (context.Context, context.CancelFunc) {
 	return run.Record(ctx)
@@ -1676,7 +1677,9 @@ const (
 // error (CreateRefund, and the create endpoint with auto_issue): void the
 // draft so it stops counting toward the invoice's refunded total. The void
 // runs on a record's context: the issue may have used up the steps budget,
-// and a void on that ctx would fail for certain.
+// and a void on that ctx would fail for certain. If the record's 10 seconds are
+// not enough, the draft stays: no refund was sent, but the draft counts
+// against the invoice's refundable amount until an operator voids it.
 //
 // Void refuses (invalid state) when the note is issued after all: Issue
 // committed, and its refund leg ran. Then the note is read again and, if it
@@ -1714,9 +1717,8 @@ func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn dom
 // relief before its transaction: a unit that calls Stripe between its
 // transactions takes one steps budget before its first transaction
 // (docs/dev/code-standard.md). 5 minutes is above three Stripe calls at their
-// limit, so a call that can still succeed is not cut. A var so a test can
-// shorten it.
-var stepsBudget = 5 * time.Minute
+// limit, so a call that can still succeed is not cut.
+const stepsBudget = 5 * time.Minute
 
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
 	return s.store.Get(ctx, tenantID, id)

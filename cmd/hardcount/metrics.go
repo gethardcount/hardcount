@@ -12,6 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
+// scrapeLimit bounds one queue-depth count of a metrics scrape.
+const scrapeLimit = 3 * time.Second
+
 // registerMetrics adds to reg the collectors that need the database: the
 // pool's wait counts, the leader status gauges and the queue-depth gauges.
 // The server passes the default registry, which /metrics serves; every other
@@ -35,7 +38,7 @@ func registerMetrics(reg prometheus.Registerer, appPool *sql.DB, db *postgres.DB
 	// The counts run on a TxBypass transaction because they span tenants.
 	// Under the app role's RLS they would always report a healthy-looking 0.
 	registerQueueDepthGauges(reg, invoiceGrace, func(query string) (float64, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), scrapeLimit) //nolint:forbidigo // ctx-root: a metrics scrape, which has no context
 		defer cancel()
 		tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
 		if err != nil {

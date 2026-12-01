@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -109,22 +107,4 @@ func (e *Engine) finalizeAuditEmit(ctx context.Context) func(tx *sql.Tx, out dom
 	return func(tx *sql.Tx, out domain.Invoice) error {
 		return e.emitFinalizeAuditTx(ctx, tx, out)
 	}
-}
-
-// ShortenCommitBudget sets commitBudget to d for one test, so a test can run
-// a transaction past its budget without waiting 30 seconds.
-func ShortenCommitBudget(t *testing.T, d time.Duration) {
-	t.Helper()
-	prev := commitBudget
-	commitBudget = d
-	t.Cleanup(func() { commitBudget = prev })
-}
-
-// ShortenCollectBudget sets collectBudget to d for one test, so a test can run
-// past it without waiting 5 minutes.
-func ShortenCollectBudget(t *testing.T, d time.Duration) {
-	t.Helper()
-	prev := collectBudget
-	collectBudget = d
-	t.Cleanup(func() { collectBudget = prev })
 }

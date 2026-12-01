@@ -8,24 +8,24 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/payment"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A settle whose invoice row stays locked ends at settleBudget and says so, so
-// its source reports it again: the next report, after the lock is gone,
-// settles the invoice. The caller's context has no deadline here, as a
-// webhook's or a sweep's after the detach.
+// A settle whose invoice row stays locked ends with its run and says so, so its
+// source reports it again: the next report, after the lock is gone, settles the
+// invoice.
 func TestSettle_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		settle func(r *settleRaceRig, tenantID string, inv domain.Invoice) error
+		settle func(r *settleRaceRig, ctx context.Context, tenantID string, inv domain.Invoice) error
 		want   domain.InvoicePaymentStatus
 	}{
-		{"succeeded", func(r *settleRaceRig, tenantID string, inv domain.Invoice) error {
-			return r.stripe.SettleSucceeded(r.ctx, tenantID, inv, "pi_deadline_ok", inv.AmountDueCents, payment.SourceWebhook)
+		{"succeeded", func(r *settleRaceRig, ctx context.Context, tenantID string, inv domain.Invoice) error {
+			return r.stripe.SettleSucceeded(ctx, tenantID, inv, "pi_deadline_ok", inv.AmountDueCents, payment.SourceWebhook)
 		}, domain.PaymentSucceeded},
-		{"failed", func(r *settleRaceRig, tenantID string, inv domain.Invoice) error {
-			return r.stripe.SettleFailed(r.ctx, tenantID, inv, payment.PaymentFailure{PaymentIntentID: "pi_deadline_no", Message: "declined"}, payment.SourceWebhook)
+		{"failed", func(r *settleRaceRig, ctx context.Context, tenantID string, inv domain.Invoice) error {
+			return r.stripe.SettleFailed(ctx, tenantID, inv, payment.PaymentFailure{PaymentIntentID: "pi_deadline_no", Message: "declined"}, payment.SourceWebhook)
 		}, domain.PaymentFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,9 +33,10 @@ func TestSettle_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 			tenantID, inv := r.seed(t, "settle-deadline-"+tc.name)
 			release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
 
-			payment.ShortenSettleBudget(t, 300*time.Millisecond)
+			short, cancel := run.Detach(r.ctx, 300*time.Millisecond)
+			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- tc.settle(r, tenantID, inv) }()
+			go func() { done <- tc.settle(r, short, tenantID, inv) }()
 			select {
 			case err := <-done:
 				if !errors.Is(err, context.DeadlineExceeded) {
@@ -46,8 +47,7 @@ func TestSettle_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 			}
 
 			release()
-			payment.ShortenSettleBudget(t, time.Minute)
-			if err := tc.settle(r, tenantID, inv); err != nil {
+			if err := tc.settle(r, r.ctx, tenantID, inv); err != nil {
 				t.Fatalf("settle after the lock is gone: %v", err)
 			}
 			if got, err := r.invStore.Get(r.ctx, tenantID, inv.ID); err != nil || got.PaymentStatus != tc.want {

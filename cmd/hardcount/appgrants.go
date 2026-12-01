@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -28,11 +29,11 @@ var fullTableNeeds = []string{"SELECT", "INSERT", "UPDATE", "DELETE"}
 // 500s and log "permission denied" from the outbox workers (#1317).
 // Partitions are read through their parent, and goose's own table and its
 // sequence belong to the migrator, so none of those is checked.
-func missingAppGrants(pool *sql.DB) (role string, missing []string, err error) {
-	if err := pool.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+func missingAppGrants(ctx context.Context, pool *sql.DB) (role string, missing []string, err error) {
+	if err := pool.QueryRowContext(ctx, `SELECT current_user`).Scan(&role); err != nil {
 		return "", nil, err
 	}
-	rows, err := pool.Query(`
+	rows, err := pool.QueryContext(ctx, `
 		SELECT c.relname, c.relkind = 'S',
 		       has_table_privilege(c.oid, 'SELECT'), has_table_privilege(c.oid, 'INSERT'),
 		       has_table_privilege(c.oid, 'UPDATE'), has_table_privilege(c.oid, 'DELETE'),

@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tax"
@@ -454,19 +455,20 @@ func TestRetryTaxForInvoice_PassesTheHook(t *testing.T) {
 }
 
 // TestRetryTax_FinalizeOutlastsItsBudget_TheTryIsStillCounted: the finalize
-// stalls until the write's budget runs out, so the transaction fails on its
+// stalls until its run ends, so the transaction fails on its
 // deadline. The try is counted on a ctx of its own, so the backoff and the
 // cap still hold; counted on the spent ctx, it would fail at once and the
 // sweep would list the row every tick with no cap.
 //
 // Mutation: count the try on the write's ctx, and the count stays 0.
 func TestRetryTax_FinalizeOutlastsItsBudget_TheTryIsStillCounted(t *testing.T) {
-	billing.ShortenCommitBudget(t, 300*time.Millisecond)
 	r := newOneTxRig(t, "P129 Budget Spent")
 	r.svc.SetAuditLogger(stalledFinalizeAudit{audit.NewLogger(r.db)})
 	d := r.draft("P129-BUDGET-1")
 
-	if _, err := r.svc.RetryTax(r.ctx, r.tenantID, d.ID); err == nil {
+	ctx, cancel := run.Detach(r.ctx, time.Second)
+	defer cancel()
+	if _, err := r.svc.RetryTax(ctx, r.tenantID, d.ID); err == nil {
 		t.Fatal("RetryTax = nil with a finalize past its budget, want the error")
 	}
 	got := r.get(d.ID)

@@ -18,7 +18,7 @@ var ErrNothingToRollBack = errors.New("no migration is applied: nothing to roll 
 // because rolling back loses data the newer release wrote. The baseline
 // never rolls back (errBaselineDown).
 func Down(dsn string) (int64, error) {
-	return down(context.Background(), dsn, migrationFiles(), -1)
+	return down(context.Background(), dsn, migrationFiles(), -1) //nolint:forbidigo // ctx-root: a command
 }
 
 // down rolls back one step when to < 0, or every migration above to.

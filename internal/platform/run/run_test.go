@@ -80,4 +80,10 @@ func TestRecord_AfterTheRunEnded(t *testing.T) {
 	if d := left(t, ctx); d < 9*time.Second || d > RecordLimit {
 		t.Errorf("record has %s, want %s", d, RecordLimit)
 	}
+	inner, stopInner := Detach(ctx, time.Hour)
+	defer stopInner()
+	a, _ := inner.Deadline()
+	if b, _ := ctx.Deadline(); inner.Err() != nil || !a.Equal(b) {
+		t.Errorf("a run inside the record: err %v, ends %s; want it live until the record ends, %s", inner.Err(), a, b)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	detached "github.com/gethardcount/hardcount/internal/platform/run" // run is a test helper here
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -34,9 +35,9 @@ func (s *lockedStopper) ExpireCheckoutSessions(ctx context.Context, tenantID str
 	s.StopCollection(ctx, tenantID, inv)
 }
 
-// A step after a committed void or write-off that gets stuck ends at
-// stepsBudget, though the caller's context has no deadline. The call answers
-// with the row it committed, and the audit row of the write-off is written.
+// A step after a committed void or write-off that gets stuck ends with its run.
+// The call answers with the row it committed, and the audit row of the
+// write-off is written.
 func TestVoidAndWriteOff_StuckStep_EndsAtItsDeadline(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -44,12 +45,14 @@ func TestVoidAndWriteOff_StuckStep_EndsAtItsDeadline(t *testing.T) {
 
 	for _, tc := range []struct {
 		name  string
-		act   func(*invoice.Service, string) (domain.Invoice, error)
+		act   func(*invoice.Service, context.Context, string) (domain.Invoice, error)
 		want  domain.InvoiceStatus
 		audit int
 	}{
-		{"void", func(s *invoice.Service, id string) (domain.Invoice, error) { return s.Void(ctx, tenantID, id) }, domain.InvoiceVoided, 0},
-		{"write-off", func(s *invoice.Service, id string) (domain.Invoice, error) {
+		{"void", func(s *invoice.Service, ctx context.Context, id string) (domain.Invoice, error) {
+			return s.Void(ctx, tenantID, id)
+		}, domain.InvoiceVoided, 0},
+		{"write-off", func(s *invoice.Service, ctx context.Context, id string) (domain.Invoice, error) {
 			return s.MarkUncollectible(ctx, tenantID, id)
 		}, domain.InvoiceUncollectible, 1},
 	} {
@@ -60,7 +63,8 @@ func TestVoidAndWriteOff_StuckStep_EndsAtItsDeadline(t *testing.T) {
 			svc.SetCollectionStopper(stopper)
 			svc.SetAuditLogger(audit.NewLogger(db))
 			testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM customers WHERE id = $1 FOR NO KEY UPDATE`, inv.CustomerID)
-			invoice.ShortenStepsBudget(t, 300*time.Millisecond)
+			short, cancel := detached.Detach(ctx, time.Second)
+			defer cancel()
 
 			type result struct {
 				inv domain.Invoice
@@ -68,7 +72,7 @@ func TestVoidAndWriteOff_StuckStep_EndsAtItsDeadline(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				got, err := tc.act(svc, inv.ID)
+				got, err := tc.act(svc, short, inv.ID)
 				done <- result{got, err}
 			}()
 			var got result

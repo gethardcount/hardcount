@@ -33,7 +33,7 @@ func TestMissingAppGrants_ProvisionedRoleHasNone(t *testing.T) {
 		t.Fatalf("open app pool: %v", err)
 	}
 	defer func() { _ = pool.Close() }()
-	role, missing, err := missingAppGrants(pool)
+	role, missing, err := missingAppGrants(t.Context(), pool)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestMissingAppGrants_NamesTheMissingGrant(t *testing.T) {
 	}
 	defer func() { _ = pool.Close() }()
 
-	_, missing, err := missingAppGrants(pool)
+	_, missing, err := missingAppGrants(t.Context(), pool)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestMissingAppGrants_NamesTheMissingGrant(t *testing.T) {
 	if _, err := admin.Exec(`GRANT INSERT, DELETE ON public.p1317_probe TO ` + role); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
-	_, missing, err = missingAppGrants(pool)
+	_, missing, err = missingAppGrants(t.Context(), pool)
 	if err != nil {
 		t.Fatalf("check again: %v", err)
 	}

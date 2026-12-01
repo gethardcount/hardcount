@@ -32,6 +32,19 @@ linters:
         - pattern: ^clock\.WithEffectiveNow$
           pkg: ^github\.com/gethardcount/hardcount/internal/platform/clock$
           msg: "real-instant: bind a real instant by reading a clock (clock.EnsureEffectiveNow, or clock.AtArrival for a payment's result), or add //nolint:forbidigo // real-instant: <reason>"
+        # A context made without a cancel has no deadline, so a stuck lock or
+        # call holds its work for good. Work that goes on after its request or
+        # job uses run.Detach, and one write that saves what happened
+        # run.Record. A root (a command, start-up, a metrics scrape) says why:
+        #   //nolint:forbidigo // ctx-root: <reason>
+        - pattern: ^context\.(WithoutCancel|Background|TODO)$
+          pkg: ^context$
+          msg: "ctx-root: use run.Detach or run.Record, or pass the caller's context; a root says //nolint:forbidigo // ctx-root: <reason>"
+        # A database call without a context waits for a lock or a connection
+        # for good.
+        - pattern: ^sql\.(DB|Tx|Conn|Stmt)\.(Query|QueryRow|Exec|Begin|Ping|Prepare|Stmt)$
+          pkg: ^database/sql$
+          msg: "db-context: use the Context form of the call"
 
   exclusions:
     rules:
@@ -44,6 +57,14 @@ linters:
       - linters: [forbidigo]
         text: "real-instant:"
         path: ^internal/platform/clock/
+      # The package every detached run goes through.
+      - linters: [forbidigo]
+        text: "ctx-root:"
+        path: ^internal/platform/run/
+      # Test helpers, which no production file imports.
+      - linters: [forbidigo]
+        text: "ctx-root:|db-context:"
+        path: ^internal/testutil/
       # Tests may use wall-clock time and single-row lookups freely.
       - linters: [forbidigo]
         path: _test\.go$

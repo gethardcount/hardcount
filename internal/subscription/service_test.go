@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // memStore is an in-memory Store implementation used across the subscription
@@ -526,17 +527,18 @@ func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testi
 	}
 }
 
-// The collect of a cancel's final invoice ends at stepsBudget when it is
-// stuck, though the caller's context has no deadline. The cancel stands.
+// The collect of a cancel's final invoice ends with its run when it is stuck.
+// The cancel stands.
 func TestCancel_StuckCollect_EndsAtItsDeadline(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc, fb)
 	fb.stuck = true
-	ShortenStepsBudget(t, 50*time.Millisecond)
+	ctx, cancel := run.Detach(context.Background(), 200*time.Millisecond)
+	defer cancel()
 
-	got, err := svc.Cancel(context.Background(), "t1", id)
+	got, err := svc.Cancel(ctx, "t1", id)
 	if err != nil || got.Status != domain.SubscriptionCanceled {
 		t.Fatalf("Cancel: %s, %v; want canceled", got.Status, err)
 	}

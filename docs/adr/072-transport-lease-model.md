@@ -329,14 +329,14 @@ Tested against real Postgres in
 `ErrPayloadDecode` again, or dropping the stack from either log line, turns
 its test red.
 
-## Amendment 2026-12-01 — one limit for every mark, and one for a first attempt
+## Amendment 2026-12-01 — one limit for every mark
 
 Decision 3 and the delivery worker's marks gave a mark
 `context.WithoutCancel` plus 5 seconds. **A mark now runs on `run.Record`:
 10 seconds**, the limit of every write that saves what already happened. The
-leases still cover it: each has a margin of 60 seconds, and the birth lease
-is 120.
+leases still cover it: an outbox's has a margin of 60 seconds past its batch,
+the birth lease is 120, and the retry worker takes `retryConcurrency` rows at a
+time, so 10 rows are 3 rounds of 13 and 10 seconds against a lease of 190.
 
-**A first delivery attempt now has the 13 seconds a retry has.** It had no
-limit. The last attempt of the ladder reads its event before its mark, so one
-stuck on the database could outlive its birth lease and be sent again.
+**A first delivery attempt now has the 13 seconds a retry has,** so it has a
+deadline like every other run. Its calls had limits of their own.

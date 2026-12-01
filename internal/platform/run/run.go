@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// RecordLimit is how long one Record may take: a transaction of local
-// statements, with the wait for a connection and for row locks.
+// RecordLimit is how long one Record may take: a short transaction, with the
+// wait for a connection and for row locks.
 const RecordLimit = 10 * time.Second
 
 // endKey carries a detached run's end. Detach reads it, because
@@ -33,7 +33,8 @@ func Detach(ctx context.Context, limit time.Duration) (context.Context, context.
 // Record returns ctx with its values and without its cancel, for one write
 // that saves what already happened: a mark, a stamp, a hold's release, an
 // audit row. It has the same short limit wherever it runs, also after ctx's
-// run has ended.
+// run has ended: the record's own end takes the place of the run's.
 func Record(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), RecordLimit)
+	end := time.Now().Add(RecordLimit)
+	return context.WithDeadline(context.WithValue(context.WithoutCancel(ctx), endKey{}, end), end)
 }

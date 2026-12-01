@@ -34,7 +34,7 @@ const (
 // settleBudget bounds one settle, from its transaction to the steps after it:
 // the dunning resolve, and calls to Stripe (92s each at their limit) that
 // expire the invoice's open Checkout sessions and read the card.
-var settleBudget = 5 * time.Minute
+const settleBudget = 5 * time.Minute
 
 // SettleSucceeded transitions an invoice to PAID and fires the complete
 // success side-effect set, at the time its result arrived (clock.AtArrival):

@@ -94,10 +94,10 @@ const MaxOutboxAttempts = 15
 //
 //	BatchSize × PerRowBudget ≤ BatchTimeout < ClaimLease(BatchSize)
 //
-// with marks running on a context DETACHED from the batch deadline.
+// with the bounce report and the marks each on a run.Record of its own.
 // PerRowBudget is the worst-case cost of one row end-to-end: suppression
 // check 5s (bounded in checkSuppression) + branding 5s + dial 10s + SMTP
-// exchange 30s + bounce report 5s + mark tx ≈ 55s, rounded to 60s and
+// exchange 30s = 50s, rounded to 60s and
 // ENFORCED by a per-row ctx — the budget is a guarantee, not an estimate.
 // A row claimed but not attempted (budget exhausted) simply waits out its
 // lease and is re-claimed; a row attempted but whose mark is lost is

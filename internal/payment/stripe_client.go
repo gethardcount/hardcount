@@ -51,6 +51,20 @@ type PaymentError struct {
 
 func (e *PaymentError) Error() string { return e.Message }
 
+// ChargedNotSavedError is a charge that succeeded at Stripe and whose settle
+// failed here. The invoice stays unknown on the PaymentIntent, so nothing
+// charges it again; its webhook or the unknown sweep settles it.
+type ChargedNotSavedError struct {
+	PaymentIntentID string
+	Cause           error // why the settle failed
+}
+
+func (e *ChargedNotSavedError) Error() string {
+	return "charged by " + e.PaymentIntentID + ", but the settle failed: " + e.Cause.Error()
+}
+
+func (e *ChargedNotSavedError) Unwrap() error { return e.Cause }
+
 // LogLevel is the level to log this error at:
 //
 //   - ERROR: an unknown outcome, or Stripe refused the request, not the card;

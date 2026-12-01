@@ -361,6 +361,9 @@ func (a *paymentRetrierAdapter) RetryPayment(ctx context.Context, tenantID, invo
 	return classifyDunningRetryResult(ctx, invoiceID, a.retryPayment(ctx, tenantID, invoiceID, customerID))
 }
 
+// dunningChargeLimit bounds one charge of a dunning retry.
+const dunningChargeLimit = 15 * time.Second
+
 // classifyDunningRetryResult is the one rule for which retry results use up
 // a dunning attempt. These results count:
 //   - a decline Stripe returned (*payment.PaymentError with Unknown=false);
@@ -561,12 +564,12 @@ func (a *paymentRetrierAdapter) retryPayment(ctx context.Context, tenantID, invo
 		return block
 	}
 
-	// Give the Stripe call at most 15s. A scheduler tick runs tens of
+	// Limit the Stripe call (dunningChargeLimit). A scheduler tick runs tens of
 	// retries one after another. Without this limit, one tenant's Stripe
 	// call, stuck behind a network partition, could hold the goroutine for
 	// the full request deadline (minutes). That would starve every other
 	// tenant's retry in this tick.
-	chargeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	chargeCtx, cancel := context.WithTimeout(ctx, dunningChargeLimit)
 	defer cancel()
 
 	// The dedicated retry-charge method tags the PaymentIntent with

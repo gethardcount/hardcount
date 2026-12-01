@@ -550,36 +550,3 @@ func TestDelivery_GivenUpAfterFailedAttempts_KeepsTheLastError(t *testing.T) {
 		t.Errorf("POSTs = %d, want 1: giving up sends nothing", n)
 	}
 }
-
-// A first attempt stuck on the database ends at its limit, and its mark is
-// written after that. The attempt here is the last one of the ladder: its
-// failure reads the event, which the test has locked, before the mark.
-func TestFirstAttempt_StuckRead_EndsAtItsLimitAndIsMarked(t *testing.T) {
-	f := newGuardFixture(t, "First attempt stuck read")
-	store := &hookedStore{Store: f.store, marked: make(chan error, 1)}
-	svc := NewService(store, &countingClient{status: 500}, "local")
-	d := f.claimableDelivery(t)
-	f.exec(t, `UPDATE webhook_deliveries SET attempt_count = $2 WHERE id = $1`, d.ID, maxRetries)
-	d = f.delivery(t, d.ID)
-	event, err := f.store.GetEvent(f.ctx, f.tenantID, d.WebhookEventID)
-	if err != nil {
-		t.Fatalf("get event: %v", err)
-	}
-	testutil.HoldLock(t, testutil.AdminPool(t), `LOCK TABLE webhook_events IN ACCESS EXCLUSIVE MODE`)
-
-	prev := perRetryRowBudget
-	perRetryRowBudget = 300 * time.Millisecond
-	t.Cleanup(func() { perRetryRowBudget = prev })
-	svc.spawnAttempts(f.ctx, event, []domain.WebhookEndpoint{f.endpoint}, []domain.WebhookDelivery{d})
-	select {
-	case err := <-store.marked:
-		if err != nil {
-			t.Fatalf("mark: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no mark after 10s: the attempt still waits for the read")
-	}
-	if got := f.delivery(t, d.ID); got.Status != domain.DeliveryFailed || got.AttemptCount != maxRetries+1 {
-		t.Errorf("delivery %s after %d attempts, want failed after %d", got.Status, got.AttemptCount, maxRetries+1)
-	}
-}

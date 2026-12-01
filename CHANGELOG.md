@@ -23,7 +23,7 @@ original text.
 
 - **Many requests at once no longer wait for each other until they time out.** Plan changes, customer archives, billing-profile saves, recipe installs, credit-note issues and the payment-update page each took a second database connection while they held one. Now each takes one.
 - **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.
-- **Work that goes on after a request or a job has a time limit.** Recording a payment, collecting an invoice, the steps after a void, a write-off or a cancel, and a webhook's first attempt had none: with the database stuck they waited for good. A refund's limits no longer add up.
+- **Work that goes on after a request has a time limit.** Recording a card payment's result, collecting an invoice, and the steps after a void, a write-off or a cancel had none: with the database stuck they waited for good. A refund's limits no longer add up.
 - **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
 
 ## [0.12.0] - 2026-11-30

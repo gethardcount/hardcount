@@ -892,7 +892,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// the unknown sweep settles it.
 	if result.Status == "succeeded" {
 		if serr := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); serr != nil {
-			return domain.Invoice{}, fmt.Errorf("settle succeeded inline: %w", serr)
+			return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: serr}
 		}
 		if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
 			slog.Warn("release charge hold after inline settle failed — the stale-hold sweep clears it", "invoice_id", inv.ID, "error", rerr)

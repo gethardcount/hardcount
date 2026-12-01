@@ -72,7 +72,7 @@ func ReadPlan(dsn string) (Plan, error) {
 		return Plan{}, err
 	}
 	defer func() { _ = db.Close() }()
-	return readPlan(context.Background(), db, migrationFiles())
+	return readPlan(context.Background(), db, migrationFiles()) //nolint:forbidigo // ctx-root: a command
 }
 
 func readPlan(ctx context.Context, db *sql.DB, fsys fs.FS) (Plan, error) {

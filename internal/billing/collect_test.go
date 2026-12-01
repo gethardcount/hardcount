@@ -459,6 +459,7 @@ func TestCollectFailureNext(t *testing.T) {
 	}{
 		{"definite refusal", fmt.Errorf("charge invoice inv_1 refused: %w", &payment.PaymentError{Message: "Invalid integer"}), "out of the auto-charge queue"},
 		{"unclear answer", fmt.Errorf("charge invoice inv_1: %w", &payment.PaymentError{Message: "An unknown error occurred", Unknown: true}), "asks Stripe what happened"},
+		{"charged, and the settle failed", fmt.Errorf("charge invoice inv_1: %w", &payment.ChargedNotSavedError{PaymentIntentID: "pi_1", Cause: errors.New("deadline")}), "Stripe took the payment"},
 		{"database error before the charge", fmt.Errorf("reload invoice inv_1 after claim: %w", errors.New("conn reset")), "auto-charge sweep will retry"},
 	} {
 		got := collectFailureNext(tc.err)

@@ -42,7 +42,7 @@ RETURNING holder_token`, string(role)).Scan(&token)
 		t.Fatalf("leadertest.Token(%s): %v", role, err)
 	}
 	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(),
+		_, _ = admin.ExecContext(context.Background(), //nolint:forbidigo // ctx-root: a test cleanup
 			`UPDATE leader_leases SET holder_id = NULL, acquired_at = NULL, heartbeat_at = NULL, expires_at = NULL WHERE role = $1 AND holder_token = $2`,
 			string(role), token)
 	})

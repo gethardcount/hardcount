@@ -50,7 +50,7 @@ func main() {
 	defer func() { _ = pool.Close() }()
 
 	db := postgres.NewDB(pool, 5*time.Second)
-	ctx := context.Background()
+	ctx := context.Background() //nolint:forbidigo // ctx-root: a command
 
 	bootstrapEmail := strings.TrimSpace(os.Getenv("HARDCOUNT_BOOTSTRAP_EMAIL"))
 	bootstrapPassword := strings.TrimSpace(os.Getenv("HARDCOUNT_BOOTSTRAP_PASSWORD"))

@@ -188,7 +188,7 @@ const (
 )
 
 func (m *Manager) release(role Role, token int64, interval time.Duration, outcome int) {
-	rctx, cancel := context.WithTimeout(context.Background(), StatementTimeout)
+	rctx, cancel := context.WithTimeout(context.Background(), StatementTimeout) //nolint:forbidigo // ctx-root: the lease's own statement, when the tick's context has ended
 	defer cancel()
 	if _, err := m.db.ExecContext(rctx, sqlRelease, string(role), token, outcome, interval.Seconds(), interruptedCooldown.Seconds()); err != nil {
 		// The row stays held for at most LeaseTTL. The next acquire accepts
@@ -240,7 +240,7 @@ func (m *Manager) startHeartbeat(role Role, token int64, dbNowAtAcquire time.Tim
 				return
 			}
 			sendAt := time.Now()
-			sctx, scancel := context.WithTimeout(context.Background(), StatementTimeout)
+			sctx, scancel := context.WithTimeout(context.Background(), StatementTimeout) //nolint:forbidigo // ctx-root: the lease's own statement
 			var dbNow time.Time
 			err := m.db.QueryRowContext(sctx, sqlRenew, string(role), token, LeaseTTL.Seconds()).Scan(&dbNow)
 			scancel()
@@ -262,7 +262,7 @@ func (m *Manager) startHeartbeat(role Role, token int64, dbNowAtAcquire time.Tim
 }
 
 func (m *Manager) whyLost(role Role, token int64) string {
-	sctx, cancel := context.WithTimeout(context.Background(), StatementTimeout)
+	sctx, cancel := context.WithTimeout(context.Background(), StatementTimeout) //nolint:forbidigo // ctx-root: the lease's own statement, when the tick's context has ended
 	defer cancel()
 	var holder sql.NullString
 	var current int64

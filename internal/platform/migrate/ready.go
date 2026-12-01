@@ -21,7 +21,7 @@ import (
 // before serving. Refusing is safer than serving: the orchestrator
 // retries, and by then the migration has run.
 func CheckSchemaReady(db *sql.DB) error {
-	ctx := context.Background()
+	ctx := context.Background() //nolint:forbidigo // ctx-root: start-up
 	st, err := readState(ctx, db)
 	if err != nil {
 		return fmt.Errorf("read migration state: %w", err)

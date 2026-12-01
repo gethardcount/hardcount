@@ -58,13 +58,18 @@ const maxRetries = 5
 //     (~13s budgeted), times the batch, plus margin. Derived from the
 //     batch size, never hand-tuned — an undersized lease re-claims rows
 //     under a live worker and double-POSTs. A row's mark runs after its
-//     budget, on a limit of its own (run.Record), and the margin covers it.
+//     budget, on a limit of its own (run.Record); retryConcurrency rows at a
+//     time, the lease covers both.
 //
 // A marked outcome always overwrites next_retry_at, so neither lease
 // ever delays a legitimately-scheduled retry; they only bound crash
 // recovery and cross-worker exclusion.
 const (
 	birthLeaseWindow = 120 * time.Second
+
+	// perRetryRowBudget bounds one delivery attempt, a first one or a retry:
+	// the 10s POST and the reads around it.
+	perRetryRowBudget = 13 * time.Second
 
 	// retryConcurrency bounds how many claimed deliveries are attempted at
 	// once. Four keeps a background worker to a small share of the shared DB
@@ -74,10 +79,6 @@ const (
 	retryConcurrency = 4
 	retryLeaseMargin = 60 * time.Second
 )
-
-// perRetryRowBudget bounds one delivery attempt, a first one or a retry: the
-// 10s POST and the reads around it.
-var perRetryRowBudget = 13 * time.Second
 
 func retryClaimLease(batch int) time.Duration {
 	return time.Duration(batch)*perRetryRowBudget + retryLeaseMargin
@@ -266,7 +267,7 @@ func ssrfSafeDialContext(ctx context.Context, network, addr string, allowLoopbac
 func dialControl(allowLoopback bool) func(network, address string, _ syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) (err error) {
 		// Control is given no context.
-		defer recoverDialHook(context.Background(), address, &err)
+		defer recoverDialHook(context.Background(), address, &err) //nolint:forbidigo // ctx-root: a log line in a dial hook, which is given no context
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return fmt.Errorf("refusing to dial unparseable address %q: %w", address, err)

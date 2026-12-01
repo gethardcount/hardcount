@@ -25,6 +25,9 @@ import (
 	"github.com/pressly/goose/v3/lock"
 )
 
+// pingLimit bounds the first connection of a migration run.
+const pingLimit = 10 * time.Second
+
 // sql/ holds the migrations after the baseline. README.md keeps the embed
 // valid while there are none; goose collects only *.sql and *.go files.
 //
@@ -93,7 +96,7 @@ func openPool(dsn string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pingLimit) //nolint:forbidigo // ctx-root: a command or start-up, the first ping
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -155,7 +158,7 @@ func (m migrationSession) SessionLock(ctx context.Context, conn *sql.Conn) error
 // several copies. They take turns on goose's lock, and each applies only
 // what is still missing.
 func Up(dsn string) error {
-	return up(context.Background(), dsn, migrationFiles())
+	return up(context.Background(), dsn, migrationFiles()) //nolint:forbidigo // ctx-root: a command or start-up
 }
 
 // UpSummary is what Up did: how many files it applied, and the version the
@@ -168,7 +171,7 @@ type UpSummary struct {
 // UpReport is Up that also reports what it did, for `hardcount migrate` to
 // print.
 func UpReport(dsn string) (UpSummary, error) {
-	return upReport(context.Background(), dsn, migrationFiles())
+	return upReport(context.Background(), dsn, migrationFiles()) //nolint:forbidigo // ctx-root: a command
 }
 
 // up is Up with the files as a parameter, for tests.

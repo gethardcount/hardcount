@@ -361,8 +361,8 @@ func restoreBegin(args []string) int {
 		fmt.Fprintf(os.Stderr, "restore begin failed: %v\n", err)
 		return 1
 	}
-	defer func() { _ = pool.Close() }() // the process exits next
-	m, err := markRestored(context.Background(), postgres.NewDB(pool, timeout), "hardcount restore begin", *force)
+	defer func() { _ = pool.Close() }()                                                                            // the process exits next
+	m, err := markRestored(context.Background(), postgres.NewDB(pool, timeout), "hardcount restore begin", *force) //nolint:forbidigo // ctx-root: a command
 	if errors.Is(err, errDatabaseServed) {
 		fmt.Fprintf(os.Stderr, "restore begin refused: %v\n", err)
 		return 2
@@ -387,7 +387,7 @@ func restoreStatus() int {
 		return 1
 	}
 	defer func() { _ = pool.Close() }() // the process exits next
-	ctx := context.Background()
+	ctx := context.Background()         //nolint:forbidigo // ctx-root: a command
 	m, restored, err := readRestoreMarker(ctx, pool)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore status failed: %v\n", err)
@@ -475,7 +475,7 @@ func restoreCatchUp(args []string) int {
 		return catchUpRefused
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) //nolint:forbidigo // ctx-root: a command, until a signal
 	defer stop()
 	m, restored, err := readRestoreMarker(ctx, pool)
 	if err != nil {
@@ -504,7 +504,7 @@ func restoreCatchUp(args []string) int {
 		return catchUpRefused
 	}
 
-	appPool, closeAppPool := openAppPool(cfg, pool)
+	appPool, closeAppPool := openAppPool(ctx, cfg, pool)
 	defer closeAppPool()
 	server := api.NewServer(postgres.NewDB(appPool, cfg.DB.QueryTimeout), nil, nil,
 		api.WithInvoiceGrace(cfg.InvoiceGracePeriod),

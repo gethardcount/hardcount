@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/version"
 )
@@ -540,24 +541,27 @@ func TestIdempotency_RouteTimeoutStillEndsTheHandler(t *testing.T) {
 	}
 }
 
-// A request past requestLimit ends, and its answer is still stored: a retry
-// with the key gets it without running again.
+// A request past its limit ends, and its answer is still stored: a retry with
+// the key gets it without running again. The limit here is a run's around the
+// request, which the guard's own cannot outlast.
 func TestIdempotency_RequestLimitEndsTheHandler_AnswerIsStored(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Request Limit")
-	prev := requestLimit
-	requestLimit = 50 * time.Millisecond
-	t.Cleanup(func() { requestLimit = prev })
 	var runs atomic.Int64
 	create := createHandler(&runs)
-	handler := requesttest.Root(Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	guarded := Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-time.After(10 * time.Second):
 			t.Error("the request ran past its limit")
 		}
 		create.ServeHTTP(w, r)
-	})))
+	}))
+	handler := requesttest.Root(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := run.Detach(r.Context(), 300*time.Millisecond)
+		defer cancel()
+		guarded.ServeHTTP(w, r.WithContext(ctx))
+	}))
 
 	first := invokeWithKey(t, handler, tenantID, "idem-limit", `{"amount":100}`)
 	retry := invokeWithKey(t, handler, tenantID, "idem-limit", `{"amount":100}`)

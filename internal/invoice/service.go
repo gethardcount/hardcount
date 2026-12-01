@@ -74,8 +74,8 @@ type CreditNoteTotaler interface {
 // stepsBudget bounds the steps after a commit that run on a context their
 // caller cannot cancel: a tax retry's, an offline payment's, a void's and a
 // write-off's. It is above three Stripe calls at their limit (3 × 92s), so a
-// call that can still succeed is not cut. A var so a test can shorten it.
-var stepsBudget = 5 * time.Minute
+// call that can still succeed is not cut.
+const stepsBudget = 5 * time.Minute
 
 // TaxRetrier is the narrow view into tax recompute + persistence the
 // retry-tax endpoint depends on. Satisfied by billing.Engine in

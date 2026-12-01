@@ -29,6 +29,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/doctor"
 )
 
+// runLimit bounds one run of the doctor: its reads of every table.
+const runLimit = 5 * time.Minute
+
 func main() {
 	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if dsn == "" {
@@ -46,7 +49,7 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), runLimit) //nolint:forbidigo // ctx-root: a command
 	defer cancel()
 
 	res := doctor.Run(ctx, db, doctor.Checks)

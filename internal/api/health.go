@@ -64,13 +64,16 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// readyLimit bounds the reads of one /health/ready.
+const readyLimit = 3 * time.Second
+
 // handleDeepHealth answers /health/ready. Its status is for the load
 // balancer: 503 only when this replica cannot serve (draining, or the
 // database unreachable). Its body also reports the billing tick, which
 // routing elsewhere cannot fix.
 func handleDeepHealth(db *postgres.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), readyLimit)
 		defer cancel()
 
 		overallStatus := "ok"

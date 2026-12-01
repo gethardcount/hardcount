@@ -2,7 +2,6 @@ package leader
 
 import (
 	"context"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -72,7 +71,7 @@ func (c *leaderStatusCollector) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (c *leaderStatusCollector) Collect(ch chan<- prometheus.Metric) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), StatementTimeout) //nolint:forbidigo // ctx-root: a metrics scrape, which has no context
 	defer cancel()
 	rows, err := c.query(ctx)
 	if err != nil {

@@ -43,12 +43,12 @@ const (
 
 	// keyQueryTimeout bounds each transaction on idempotency_keys.
 	keyQueryTimeout = 2 * time.Second
-)
 
-// requestLimit bounds one guarded request, with every run it starts and waits
-// for: a route's own limit (5 minutes at most) and then the steps after a
-// commit (5 minutes).
-var requestLimit = 11 * time.Minute
+	// requestLimit bounds one guarded request with every run it starts: its
+	// route's 30 seconds, then the steps after a commit (5 minutes), and as
+	// much again, so it never cuts a run that keeps its own limit.
+	requestLimit = 11 * time.Minute
+)
 
 // Idempotency returns the middleware that makes a retried write safe: the
 // first request with an Idempotency-Key runs, and a retry of it gets the

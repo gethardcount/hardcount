@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -303,7 +304,6 @@ func (s *stalledIssueInvoices) LockForCreditNoteTx(ctx context.Context, _ *sql.T
 //
 // Mutation: run the void on the spent steps ctx, and the draft stays.
 func TestCreateRefund_IssueOutlastsTheBudget_TheDraftIsStillVoided(t *testing.T) {
-	creditnote.ShortenStepsBudget(t, 300*time.Millisecond)
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN refund past its budget")
@@ -311,7 +311,9 @@ func TestCreateRefund_IssueOutlastsTheBudget_TheDraftIsStillVoided(t *testing.T)
 	svc := creditnote.NewService(creditnote.NewPostgresStore(db), &stalledIssueInvoices{PostgresStore: invoice.NewPostgresStore(db)}, &keyRecordingRefunder{refundID: "re_budget_spent"})
 	svc.SetNumberGenerator(&seqNumbers{prefix: "BUDGETSPENT"})
 
-	if _, err := svc.CreateRefund(ctx, tenantID, creditnote.RefundInput{InvoiceID: inv.ID, Reason: "requested_by_customer"}); err == nil {
+	short, cancel := run.Detach(ctx, time.Second)
+	defer cancel()
+	if _, err := svc.CreateRefund(short, tenantID, creditnote.RefundInput{InvoiceID: inv.ID, Reason: "requested_by_customer"}); err == nil {
 		t.Fatal("CreateRefund = nil with an issue past its budget, want the error")
 	}
 	if sum, drafts := liveRefunds(t, ctx, db, tenantID, inv.ID); drafts != 0 || sum != 0 {
