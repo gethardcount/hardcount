@@ -44,10 +44,10 @@ func Recoverer(path func(*http.Request) string) func(http.Handler) http.Handler 
 	}
 }
 
-// Timeout ends the request's context after d. A handler that has written
-// nothing when the time runs out gets the JSON 504 (respond.Timeout). One
-// that already started its answer keeps it; chi's Timeout answers an empty
-// 504.
+// Timeout ends the request's context after d. A request whose time runs out
+// before its handler has answered gets the JSON 504 (respond.Timeout), from here
+// or, when the handler answers the deadline's error, from respond.FromError. An
+// answer already started is kept.
 func Timeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return TimeLimit{limit: d, next: next}

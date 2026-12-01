@@ -1,6 +1,7 @@
 package respond
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -37,11 +38,13 @@ type leveledError interface {
 //	errs.ErrForbidden      403     forbidden                                 err.Error()
 //	errs.ErrValidation     422     validation_error*                         err.Error()
 //	errs.SafeMessageError  502     provider_error, or its OperatorErrorCode  its OperatorSafeMessage()
+//	the request's deadline 504     timeout                                   a fixed text (Timeout)
 //	anything else          500     internal_error                            a generic message
 //
 // A 409 or 422 has the DomainError's Field as its param. A SafeMessageError
 // is 502 because the request reached a provider and the provider refused it.
-// The 503, 502 and 500 answers log err; the others are the client's to fix
+// The 504 is context.DeadlineExceeded once the request's own time is up; a
+// shorter limit's is a 500. The 503, 502, 504 and 500 answers log err; the others are the client's to fix
 // and log nothing. The level is ERROR, or WARN when the request's client went
 // away (logging.ErrorLevel). A 502's error may name its own level instead
 // (leveledError). A nil err writes nothing.
@@ -108,6 +111,10 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 			"error", err,
 			"resource", resource,
 		)
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+			Timeout(w, r)
+			return
+		}
 		InternalError(w, r)
 	}
 }

@@ -29,6 +29,7 @@ original text.
 - **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.
 - **Work that goes on after a request has a time limit.** Recording a card payment's result, collecting an invoice, and the steps after a void, a write-off or a cancel had none: with the database stuck they waited for good. A refund's limits no longer add up.
 - **A stuck subscription, invoice, dunning run or credit grant no longer stops its background job.** One that waits for a lock gives up after 5 minutes, and the job goes on. A subscription's period that gives up counts as a failed attempt, with a message that says so; find the session that holds the lock ([runbook](docs/ops/runbook/billing-failing.md)).
+- **A request that runs past its 30 seconds answers `504` `timeout`.** Most answered `500` `internal_error`, when the time ran out during a database read.
 - **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
 - **Several large usage reads at once could fail on a Compose install,** with `could not resize shared memory segment`. Postgres now has 512 MB of shared memory; Docker gave it 64. The next `docker compose up -d` recreates its container, a short restart. In your own copy of the file, set `shm_size: 512mb`.
 
