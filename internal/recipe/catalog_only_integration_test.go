@@ -34,7 +34,7 @@ func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 		t.Fatalf("commit seed: %v", err)
 	}
 
-	for _, key := range []string{"anthropic_style", "openai_style", "replicate_style"} {
+	for _, key := range []string{"anthropic_style", "openai_style"} {
 		inst, err := f.svc.Instantiate(ctx, tenantID, key, nil, InstantiateOptions{})
 		if err != nil {
 			t.Fatalf("Instantiate %s: %v", key, err)
@@ -63,7 +63,7 @@ func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 	if n := countRows(t, f.db, tenantID, "webhook_endpoints"); n != 0 {
 		t.Errorf("webhook_endpoints: %d, want 0", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plans"); n != 3 {
-		t.Errorf("plans: %d, want 3", n)
+	if n := countRows(t, f.db, tenantID, "plans"); n != 2 {
+		t.Errorf("plans: %d, want 2", n)
 	}
 }

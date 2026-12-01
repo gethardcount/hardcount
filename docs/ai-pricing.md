@@ -18,8 +18,8 @@ this page is the reference behind it.
 ## Ready-made recipes
 
 A recipe creates, in one call, a monthly plan with no base fee and its
-prices: one for each model and kind of token, or for each GPU type in
-`replicate_style`. The prices bill the meter in the table below. If you
+prices: one for each model and kind of token. The prices bill the meter in the
+table below. If you
 have no meter with that event name, the recipe creates it. If you have one
 with the same aggregation, the recipe uses it. If yours has another
 aggregation, the recipe is refused with 409 and creates nothing. It creates
@@ -31,7 +31,6 @@ list prices, which you can change later.
 |---|---|---|---|
 | `anthropic_style` | `tokens` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
 | `openai_style` | `tokens` | `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, and `cache_read` where the model has it |
-| `replicate_style` | `gpu_seconds` | GPU time, by `gpu_type`: `h100`, `a100`, `a40`, `t4`, `cpu` | (none: one price per second for each GPU type) |
 
 Send the model name exactly as the table shows it, in the `model`
 dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
@@ -90,11 +89,11 @@ curl -s -X POST "$HARDCOUNT/v1/recipes/openai_style/instantiate" \
   | jq -c '{recipe_key, plans: .created_objects.plan_ids}'
 ```
 
-**You see:** the three recipes, then the recipe you applied and its new
+**You see:** the two recipes, then the recipe you applied and its new
 plan:
 
 ```text
-[{"key":"anthropic_style","name":"Anthropic (Claude) token pricing"},{"key":"openai_style","name":"OpenAI (GPT) token pricing"},{"key":"replicate_style","name":"GPU compute pricing (per-second)"}]
+[{"key":"anthropic_style","name":"Anthropic (Claude) token pricing"},{"key":"openai_style","name":"OpenAI (GPT) token pricing"}]
 {"recipe_key":"openai_style","plans":["hc_pln_…"]}
 ```
 

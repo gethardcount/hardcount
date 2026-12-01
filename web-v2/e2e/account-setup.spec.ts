@@ -505,7 +505,7 @@ test('a price override for one customer: the form saves the negotiated rate, the
 })
 
 test('install a recipe: the preview lists what it will create, the install creates it once, and installing again changes nothing', async ({ page }) => {
-  const KEY = 'replicate_style'
+  const KEY = 'anthropic_style'
   const listed = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === KEY)
   expect(listed, `${KEY} is a bundled recipe`).toBeDefined()
   const recipe = listed!
@@ -517,8 +517,8 @@ test('install a recipe: the preview lists what it will create, the install creat
   // block apply.
   if (!recipe.instantiated) {
     const id = uniq()
-    const planName = `E2E GPU ${id}`
-    const planCode = `e2e_gpu_${id}`
+    const planName = `E2E AI ${id}`
+    const planCode = `e2e_ai_${id}`
     await page.goto('/pricing?tab=recipes')
     // The card shows the recipe's name, never its internal key.
     await expect(card(page, recipe.name).getByText(KEY)).toHaveCount(0)
@@ -595,7 +595,7 @@ test('install a recipe: the preview lists what it will create, the install creat
   const plans = (await api<{ data: PlanDetail[] }>('GET', '/plans')).data
   expect(plans.filter(p => p.name === planName).map(p => p.id)).toEqual(instance.created_objects.plan_ids)
   const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
-  expect(meters.filter(m => m.event_name === 'gpu_seconds').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
+  expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
 })
 
 // The account's one retry policy is shared by every spec running at once, so

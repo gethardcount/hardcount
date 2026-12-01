@@ -8,7 +8,7 @@
 > The current design is recorded in [ADR-085](../../adr/085-recipe-idempotent-apply.md) (applying a recipe is idempotent and additive; supersedes [ADR-083](../../adr/083-recipe-adoption-conformance-gate.md)), with the token pricing shape in [ADR-044](../../adr/044-canonical-ai-token-metering-model.md) and [ADR-045](../../adr/045-decimal-per-unit-pricing-rates.md), rule adoption without republishing in [ADR-070](../../adr/070-price-change-semantics.md), and the cross-currency meter refusal in [ADR-100](../../adr/100-currency-coherence-guard-ring.md).
 > Where the body below is now out of date:
 >
-> 1. Only three built-ins ship (`anthropic_style`, `openai_style`, `replicate_style`); `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14.
+> 1. Only two built-ins ship (`anthropic_style`, `openai_style`); `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14, and the GPU one on 2026-12-01.
 > 2. The token dimension is one `token_type` enum (`input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), not `operation` + boolean `cached`, so rule counts differ from the "9 rules" shown; per-unit rates are decimals (ADR-044/045).
 > 3. The apply route is `POST /v1/recipes/{key}/instantiate`. Uninstall (`DELETE /v1/recipes/instances/{id}`) was removed with no replacement. Retire a generated plan by archiving it; the `recipe_instances` record is permanent.
 > 4. `force=true` was removed. A plan-code collision creates a new plan (`<code>_2`, `<code>_3`, …) instead.
@@ -34,7 +34,7 @@ This design depends on multi-dim meters being merged.
 ## Goals
 
 - **One-call instantiation.** `POST /v1/recipes/instantiate` atomically creates the full surface area for a given recipe key (plans, meters, multi-dim pricing rules, dunning policy, webhook endpoint placeholder, optional sample data). All-or-nothing transaction.
-- **Five built-ins shipping in v1:** `anthropic_style`, `openai_style`, `replicate_style`, `b2b_saas_pro`, `marketplace_gmv`. Each represents a real-world pricing pattern Hardcount-class buyers actually use.
+- **Built-ins shipping in v1:** `anthropic_style`, `openai_style`, `b2b_saas_pro`, `marketplace_gmv`. Each represents a real-world pricing pattern Hardcount-class buyers actually use.
 - **Preview before commit.** `POST /v1/recipes/{key}/preview` returns the full graph of objects that *would* be created, with no DB writes. Powers the "review and instantiate" dialog in the dashboard.
 - **Embedded YAML, no DB recipe table.** Recipes are versioned with the binary (`internal/recipe/recipes/*.yaml`, compiled in via Go's `embed.FS`, the standard library's file-embedding mechanism). Tenants don't author them in v1; built-ins only.
 - **Per-instantiation overrides.** Currency, customer-facing names, base prices accept overrides at instantiate time. Changes must round-trip through preview.
@@ -135,7 +135,6 @@ Response `200`:
       }
     },
     { "key": "openai_style", "...": "..." },
-    { "key": "replicate_style", "...": "..." },
     { "key": "b2b_saas_pro", "...": "..." },
     { "key": "marketplace_gmv", "...": "..." }
   ]
@@ -373,7 +372,6 @@ internal/recipe/
     recipes/                  # embedded YAML
         anthropic_style.yaml
         openai_style.yaml
-        replicate_style.yaml
         b2b_saas_pro.yaml
         marketplace_gmv.yaml
     embed.go                  # embed.FS + Load() at boot
@@ -453,7 +451,6 @@ The five v1 recipes are calibrated against real public pricing pages for the wed
 |---|---|---|---|
 | `anthropic_style` | claude-3.5-sonnet, claude-3-opus, claude-3-sonnet, claude-3-haiku × {input, output} × {cached, uncached} | 12 | LLM API resellers / inference platforms |
 | `openai_style` | gpt-4-turbo, gpt-4o, gpt-3.5-turbo × {input, output, embedding} × {cached, uncached} | 14 | LLM API resellers / inference platforms |
-| `replicate_style` | per-second GPU billing across {a100, a40, t4, cpu} with `last_during_period` for spot duration | 4 | GPU-time platforms |
 | `b2b_saas_pro` | seat-based with `last_ever` aggregation + per-seat overage | 2 | Vanilla SaaS that needs Hardcount for compliance, not AI |
 | `marketplace_gmv` | percentage-of-volume with min/max, monthly settle | 1 plus `count` for transaction count | Marketplaces using Hardcount without Connect |
 

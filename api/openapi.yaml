@@ -3372,9 +3372,9 @@ components:
             How the meter rolls its events into one quantity per period, one
             of `sum`, `count`, `max` or `last`.
       example:
-        event_name: gpu_seconds
-        name: GPU seconds
-        unit: seconds
+        event_name: tokens
+        name: Tokens
+        unit: tokens
         aggregation: sum
 
     RecipePlan:
@@ -3417,49 +3417,54 @@ components:
           items:
             $ref: "#/components/schemas/RecipePrice"
       example:
-        code: gpu_compute_pro
-        name: GPU Compute
+        code: ai_api_pro
+        name: AI API
         currency: USD
         billing_interval: monthly
         base_amount_cents: 0
         prices:
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: h100
+              model: claude-opus-4.5
+              token_type: input
             mode: per_unit
-            unit_amount_cents: "0.1525"
+            unit_amount_cents: "0.0005"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: a100
+              model: claude-opus-4.5
+              token_type: output
             mode: per_unit
-            unit_amount_cents: "0.14"
+            unit_amount_cents: "0.0025"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: a40
+              model: claude-opus-4.5
+              token_type: cache_read
             mode: per_unit
-            unit_amount_cents: "0.0575"
+            unit_amount_cents: "0.00005"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: t4
+              model: claude-opus-4.5
+              token_type: cache_write_5m
             mode: per_unit
-            unit_amount_cents: "0.0225"
+            unit_amount_cents: "0.000625"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: cpu
+              model: claude-opus-4.5
+              token_type: cache_write_1h
             mode: per_unit
-            unit_amount_cents: "0.01"
+            unit_amount_cents: "0.001"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
@@ -3564,10 +3569,10 @@ components:
       example:
         id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        recipe_key: replicate_style
-        recipe_version: 7.0.0
+        recipe_key: anthropic_style
+        recipe_version: 12.0.0
         overrides:
-          plan_name: GPU Pro
+          plan_name: Claude API
         created_objects:
           meter_ids:
             - hc_mtr_dajr122q3gpgqfoq5c18
@@ -3593,7 +3598,7 @@ components:
       properties:
         key:
           type: string
-          description: The recipe's key, used in the recipe routes, such as `replicate_style`.
+          description: The recipe's key, used in the recipe routes, such as `anthropic_style`.
         version:
           type: string
           description: The recipe's version.
@@ -3622,28 +3627,33 @@ components:
           items:
             $ref: "#/components/schemas/RecipePlan"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3654,61 +3664,66 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
             aggregation: sum
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
@@ -3730,28 +3745,33 @@ components:
             instantiated:
               $ref: "#/components/schemas/RecipeInstance"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3762,75 +3782,80 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
             aggregation: sum
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
-          prices: 5
+          prices: 135
         instantiated:
           id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-          recipe_key: replicate_style
-          recipe_version: 7.0.0
+          recipe_key: anthropic_style
+          recipe_version: 12.0.0
           overrides:
-            plan_name: GPU Pro
+            plan_name: Claude API
           created_objects:
             meter_ids:
               - hc_mtr_dajr122q3gpgqfoq5c18
@@ -3855,28 +3880,33 @@ components:
             creates:
               $ref: "#/components/schemas/RecipeCreates"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3887,68 +3917,73 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
             aggregation: sum
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
-          prices: 5
+          prices: 135
 
     RecipePreviewObjects:
       type: object
@@ -3973,54 +4008,59 @@ components:
             $ref: "#/components/schemas/RecipePlan"
       example:
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
             aggregation: sum
         plans:
-          - code: gpu_compute_pro
-            name: GPU Pro
+          - code: ai_api_pro
+            name: Claude API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
@@ -4046,11 +4086,12 @@ components:
                 type: string
         - $ref: "#/components/schemas/PriceShape"
       example:
-        meter: gpu_seconds
+        meter: tokens
         dimension_match:
-          gpu_type: h100
+          model: claude-opus-4.5
+          token_type: input
         mode: per_unit
-        unit_amount_cents: "0.1525"
+        unit_amount_cents: "0.0005"
         tiers: []
         package_size: 0
         package_amount_cents: "0"
@@ -4076,58 +4117,63 @@ components:
           items:
             type: string
       example:
-        key: replicate_style
-        version: 7.0.0
+        key: anthropic_style
+        version: 12.0.0
         objects:
           meters:
-            - event_name: gpu_seconds
-              name: GPU seconds
-              unit: seconds
+            - event_name: tokens
+              name: Tokens
+              unit: tokens
               aggregation: sum
           plans:
-            - code: gpu_compute_pro
-              name: GPU Pro
+            - code: ai_api_pro
+              name: Claude API
               currency: USD
               billing_interval: monthly
               base_amount_cents: 0
               prices:
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: h100
+                    model: claude-opus-4.5
+                    token_type: input
                   mode: per_unit
-                  unit_amount_cents: "0.1525"
+                  unit_amount_cents: "0.0005"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: a100
+                    model: claude-opus-4.5
+                    token_type: output
                   mode: per_unit
-                  unit_amount_cents: "0.14"
+                  unit_amount_cents: "0.0025"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: a40
+                    model: claude-opus-4.5
+                    token_type: cache_read
                   mode: per_unit
-                  unit_amount_cents: "0.0575"
+                  unit_amount_cents: "0.00005"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: t4
+                    model: claude-opus-4.5
+                    token_type: cache_write_5m
                   mode: per_unit
-                  unit_amount_cents: "0.0225"
+                  unit_amount_cents: "0.000625"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: cpu
+                    model: claude-opus-4.5
+                    token_type: cache_write_1h
                   mode: per_unit
-                  unit_amount_cents: "0.01"
+                  unit_amount_cents: "0.001"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
@@ -22997,28 +23043,33 @@ paths:
                     $ref: "#/components/schemas/ListTotal"
               example:
                 data:
-                  - key: replicate_style
-                    version: 7.0.0
-                    name: GPU compute pricing (per-second)
+                  - key: anthropic_style
+                    version: 12.0.0
+                    name: Anthropic (Claude) token pricing
                     summary: |
-                      Ready-made pricing for reselling GPU compute. Bills each customer per
-                      second of GPU time, at a separate rate for each GPU type (H100, A100,
-                      A40, T4, CPU), on a monthly plan.
+                      Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+                      customer per token — with separate rates for every model and for input,
+                      output, and cached tokens — on a monthly plan.
                     description: |
-                      Sets up everything you need to bill customers for GPU compute time:
+                      Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-                        • A usage meter that counts GPU-seconds. Each event you send must
-                          carry the seconds consumed since that job's previous report (a
-                          per-interval delta), not a cumulative running total — the meter
-                          sums deltas, and cumulative totals would under-bill whenever two
-                          jobs share a GPU class
-                        • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-                          and CPU
+                        • A usage meter that counts tokens
+                        • Per-token prices for every Claude model on Anthropic's pricing page
+                          on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+                          Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+                          models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+                        • Separate rates for input, output, cache reads and cache writes. Cache
+                          writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+                          cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+                          0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                        • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+                          and a higher one above that (a prompt counts input, cache reads and
+                          cache writes)
                         • A monthly plan your customers subscribe to
 
-                      Prices start at Replicate's public per-second rates — a starting point
-                      you'll edit to your own margins after setup. Before installing, you can
-                      set the currency and the plan's name.
+                      Prices start at Anthropic's public list rates — a starting point you'll
+                      edit to your own margins after setup. Before installing, you can set the
+                      currency and the plan's name.
                     overridable:
                       - key: currency
                         type: string
@@ -23029,75 +23080,80 @@ paths:
                           - GBP
                       - key: plan_name
                         type: string
-                        default: GPU Compute
+                        default: AI API
                         max_length: 80
                       - key: plan_code
                         type: string
-                        default: gpu_compute_pro
+                        default: ai_api_pro
                         pattern: ^[a-z][a-z0-9_]*$
                     meters:
-                      - event_name: gpu_seconds
-                        name: GPU seconds
-                        unit: seconds
+                      - event_name: tokens
+                        name: Tokens
+                        unit: tokens
                         aggregation: sum
                     plans:
-                      - code: gpu_compute_pro
-                        name: GPU Compute
+                      - code: ai_api_pro
+                        name: AI API
                         currency: USD
                         billing_interval: monthly
                         base_amount_cents: 0
                         prices:
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: h100
+                              model: claude-opus-4.5
+                              token_type: input
                             mode: per_unit
-                            unit_amount_cents: "0.1525"
+                            unit_amount_cents: "0.0005"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: a100
+                              model: claude-opus-4.5
+                              token_type: output
                             mode: per_unit
-                            unit_amount_cents: "0.14"
+                            unit_amount_cents: "0.0025"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: a40
+                              model: claude-opus-4.5
+                              token_type: cache_read
                             mode: per_unit
-                            unit_amount_cents: "0.0575"
+                            unit_amount_cents: "0.00005"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: t4
+                              model: claude-opus-4.5
+                              token_type: cache_write_5m
                             mode: per_unit
-                            unit_amount_cents: "0.0225"
+                            unit_amount_cents: "0.000625"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: cpu
+                              model: claude-opus-4.5
+                              token_type: cache_write_1h
                             mode: per_unit
-                            unit_amount_cents: "0.01"
+                            unit_amount_cents: "0.001"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
                     creates:
                       meters: 1
                       plans: 1
-                      prices: 5
+                      prices: 135
                     instantiated:
                       id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                       tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                      recipe_key: replicate_style
-                      recipe_version: 7.0.0
+                      recipe_key: anthropic_style
+                      recipe_version: 12.0.0
                       overrides:
-                        plan_name: GPU Pro
+                        plan_name: Claude API
                       created_objects:
                         meter_ids:
                           - hc_mtr_dajr122q3gpgqfoq5c18
@@ -23151,10 +23207,10 @@ paths:
                 data:
                   - id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    recipe_key: replicate_style
-                    recipe_version: 7.0.0
+                    recipe_key: anthropic_style
+                    recipe_version: 12.0.0
                     overrides:
-                      plan_name: GPU Pro
+                      plan_name: Claude API
                     created_objects:
                       meter_ids:
                         - hc_mtr_dajr122q3gpgqfoq5c18
@@ -23190,38 +23246,43 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       responses:
         "200":
-          description: The recipe, with how many objects it makes.
+          description: The recipe, with how many objects it makes. The example shows the first five of its prices.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RecipeDetail"
               example:
-                key: replicate_style
-                version: 7.0.0
-                name: GPU compute pricing (per-second)
+                key: anthropic_style
+                version: 12.0.0
+                name: Anthropic (Claude) token pricing
                 summary: |
-                  Ready-made pricing for reselling GPU compute. Bills each customer per
-                  second of GPU time, at a separate rate for each GPU type (H100, A100,
-                  A40, T4, CPU), on a monthly plan.
+                  Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+                  customer per token — with separate rates for every model and for input,
+                  output, and cached tokens — on a monthly plan.
                 description: |
-                  Sets up everything you need to bill customers for GPU compute time:
+                  Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-                    • A usage meter that counts GPU-seconds. Each event you send must
-                      carry the seconds consumed since that job's previous report (a
-                      per-interval delta), not a cumulative running total — the meter
-                      sums deltas, and cumulative totals would under-bill whenever two
-                      jobs share a GPU class
-                    • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-                      and CPU
+                    • A usage meter that counts tokens
+                    • Per-token prices for every Claude model on Anthropic's pricing page
+                      on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+                      Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+                      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+                    • Separate rates for input, output, cache reads and cache writes. Cache
+                      writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+                      cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+                      0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                    • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+                      and a higher one above that (a prompt counts input, cache reads and
+                      cache writes)
                     • A monthly plan your customers subscribe to
 
-                  Prices start at Replicate's public per-second rates — a starting point
-                  you'll edit to your own margins after setup. Before installing, you can
-                  set the currency and the plan's name.
+                  Prices start at Anthropic's public list rates — a starting point you'll
+                  edit to your own margins after setup. Before installing, you can set the
+                  currency and the plan's name.
                 overridable:
                   - key: currency
                     type: string
@@ -23232,68 +23293,73 @@ paths:
                       - GBP
                   - key: plan_name
                     type: string
-                    default: GPU Compute
+                    default: AI API
                     max_length: 80
                   - key: plan_code
                     type: string
-                    default: gpu_compute_pro
+                    default: ai_api_pro
                     pattern: ^[a-z][a-z0-9_]*$
                 meters:
-                  - event_name: gpu_seconds
-                    name: GPU seconds
-                    unit: seconds
+                  - event_name: tokens
+                    name: Tokens
+                    unit: tokens
                     aggregation: sum
                 plans:
-                  - code: gpu_compute_pro
-                    name: GPU Compute
+                  - code: ai_api_pro
+                    name: AI API
                     currency: USD
                     billing_interval: monthly
                     base_amount_cents: 0
                     prices:
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: h100
+                          model: claude-opus-4.5
+                          token_type: input
                         mode: per_unit
-                        unit_amount_cents: "0.1525"
+                        unit_amount_cents: "0.0005"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: a100
+                          model: claude-opus-4.5
+                          token_type: output
                         mode: per_unit
-                        unit_amount_cents: "0.14"
+                        unit_amount_cents: "0.0025"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: a40
+                          model: claude-opus-4.5
+                          token_type: cache_read
                         mode: per_unit
-                        unit_amount_cents: "0.0575"
+                        unit_amount_cents: "0.00005"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: t4
+                          model: claude-opus-4.5
+                          token_type: cache_write_5m
                         mode: per_unit
-                        unit_amount_cents: "0.0225"
+                        unit_amount_cents: "0.000625"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: cpu
+                          model: claude-opus-4.5
+                          token_type: cache_write_1h
                         mode: per_unit
-                        unit_amount_cents: "0.01"
+                        unit_amount_cents: "0.001"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
                 creates:
                   meters: 1
                   plans: 1
-                  prices: 5
+                  prices: 135
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -23327,7 +23393,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       requestBody:
         content:
@@ -23345,67 +23411,72 @@ paths:
                     Keys you leave out take their defaults.
             example:
               overrides:
-                plan_name: GPU Pro
+                plan_name: Claude API
       responses:
         "200":
-          description: What an install would create.
+          description: What an install would create. The example shows the first five of its prices.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RecipePreviewResult"
               example:
-                key: replicate_style
-                version: 7.0.0
+                key: anthropic_style
+                version: 12.0.0
                 objects:
                   meters:
-                    - event_name: gpu_seconds
-                      name: GPU seconds
-                      unit: seconds
+                    - event_name: tokens
+                      name: Tokens
+                      unit: tokens
                       aggregation: sum
                   plans:
-                    - code: gpu_compute_pro
-                      name: GPU Pro
+                    - code: ai_api_pro
+                      name: Claude API
                       currency: USD
                       billing_interval: monthly
                       base_amount_cents: 0
                       prices:
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: h100
+                            model: claude-opus-4.5
+                            token_type: input
                           mode: per_unit
-                          unit_amount_cents: "0.1525"
+                          unit_amount_cents: "0.0005"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: a100
+                            model: claude-opus-4.5
+                            token_type: output
                           mode: per_unit
-                          unit_amount_cents: "0.14"
+                          unit_amount_cents: "0.0025"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: a40
+                            model: claude-opus-4.5
+                            token_type: cache_read
                           mode: per_unit
-                          unit_amount_cents: "0.0575"
+                          unit_amount_cents: "0.00005"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: t4
+                            model: claude-opus-4.5
+                            token_type: cache_write_5m
                           mode: per_unit
-                          unit_amount_cents: "0.0225"
+                          unit_amount_cents: "0.000625"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: cpu
+                            model: claude-opus-4.5
+                            token_type: cache_write_1h
                           mode: per_unit
-                          unit_amount_cents: "0.01"
+                          unit_amount_cents: "0.001"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
@@ -23442,7 +23513,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: unknown override key "plan_price" for recipe "replicate_style"
+                  message: unknown override key "plan_price" for recipe "anthropic_style"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: overrides
         "429":
@@ -23474,7 +23545,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       requestBody:
         content:
@@ -23492,7 +23563,7 @@ paths:
                     Keys you leave out take their defaults.
             example:
               overrides:
-                plan_name: GPU Pro
+                plan_name: Claude API
       responses:
         "201":
           description: |
@@ -23505,10 +23576,10 @@ paths:
               example:
                 id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                recipe_key: replicate_style
-                recipe_version: 7.0.0
+                recipe_key: anthropic_style
+                recipe_version: 12.0.0
                 overrides:
-                  plan_name: GPU Pro
+                  plan_name: Claude API
                 created_objects:
                   meter_ids:
                     - hc_mtr_dajr122q3gpgqfoq5c18

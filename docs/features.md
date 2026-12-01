@@ -11,7 +11,7 @@ labels on a usage event, such as `model` or `token_type`.
 | Feature | What it does for you | Learn more |
 |---|---|---|
 | Meters with dimensions | One meter can have many prices. Each usage event carries labels, such as `model`, that pick its price. So one Tokens meter prices every model and token type. | [How Hardcount works](how-hardcount-works.md) |
-| Pricing recipes | One call creates a plan with its prices, and the meter they bill if you do not have it yet, for a common pricing shape: `anthropic_style`, `openai_style` or `replicate_style`. It creates nothing else. | [AI pricing](ai-pricing.md) |
+| Pricing recipes | One call creates a plan with its prices, and the meter they bill if you do not have it yet, for a provider's models: `anthropic_style` or `openai_style`. It creates nothing else. | [AI pricing](ai-pricing.md) |
 | LiteLLM | Point LiteLLM's spend callback at Hardcount, and each AI call becomes token usage, labelled with `model` and `provider`. A resent call is counted once. No SDK (client library) is needed. | [LiteLLM guide](integrations/litellm.md) |
 | Prepaid commits | Sell "pay $9k, get $10k of usage" on a top-up, a one-off invoice with that one line. The credit is added when the top-up is paid, in the same step, valid for as many days as you set or for good. Each later invoice uses it up when Hardcount collects it, free (promotional) credit first. | [AI pricing](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit) |
 | Margin per customer | Enter what each AI provider charges you per token, once. Hardcount then shows each customer's usage revenue next to what it cost you. Covers usage only: base fees, credits and taxes are left out. | [AI pricing](ai-pricing.md#see-your-margin) |
