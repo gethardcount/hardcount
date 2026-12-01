@@ -22,7 +22,7 @@ original text.
 **Before upgrading:**
 
 - **Stop every copy of v0.12.0 before you start this release.** A migration drops a column v0.12.0 reads.
-- **A meter that counts, or takes the highest or the latest value, sums after the upgrade.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
+- **A meter that counts, or takes the highest or the latest value, sums after the upgrade, which stops and names them while an active subscription bills one.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
 
 ### Added
 

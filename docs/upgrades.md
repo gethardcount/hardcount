@@ -90,6 +90,12 @@ No row: there is nothing to do. For a meter with prices, on v0.12.0:
 3. Upgrade when each subscriber's period in progress has ended and been
    invoiced.
 
+The migration stops, and changes nothing, while such a meter has a price on a
+plan that an active subscription bills, now or at its scheduled plan change.
+Its message names the meters and the plans. A price removed before a
+subscriber's period in progress began does not stop it, nor does a meter that
+no price, or no active subscription, bills.
+
 Code that calls the API stops sending `aggregation`, and reads `total` in
 place of `value` in `GET /v1/usage-events/aggregate`.
 
