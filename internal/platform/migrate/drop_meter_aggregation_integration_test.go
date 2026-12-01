@@ -3,6 +3,8 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,7 +54,8 @@ INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, e
  ('ten_a', 'sub_moved', 'pln_left', '2026-08-01Z', '2026-11-10Z', 'test'), ('ten_a', 'sub_moved', 'pln_sum', '2026-11-10Z', NULL, 'test');`
 
 // The upgrade stops while a meter that does not sum has a price an active
-// subscription bills, names each such meter and plan, and changes nothing.
+// subscription bills, names each such meter and plan, and changes nothing. The
+// upgrade note's query gives the same ones as billed.
 // Once none does, it runs: other meters that do not sum, with no price, or
 // with one no active subscription bills any more, do not stop it. Down brings
 // the column back, and Up runs again.
@@ -73,8 +76,36 @@ func TestDropMeterAggregation_StopsWhileOneIsBilled(t *testing.T) {
 	}
 	exec(meterAggregationSeed)
 
+	note := noteQuery(t)
+	billed := func() []string {
+		t.Helper()
+		var got []string
+		if err := withBypass(ctx, db, func(tx *sql.Tx) error {
+			rows, err := tx.Query(`SELECT event_name || ' (' || meter_id || ', ' || aggregation || ') on plan ' || plan || ' (' || plan_id || ')' FROM (` + note + `) q WHERE billed_by > 0`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var s string
+				if err := rows.Scan(&s); err != nil {
+					return err
+				}
+				got = append(got, s)
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatalf("the note's query: %v", err)
+		}
+		slices.Sort(got)
+		return got
+	}
 	stops := func(want ...string) {
 		t.Helper()
+		slices.Sort(want)
+		if got := billed(); !slices.Equal(got, want) {
+			t.Errorf("the note's query gives as billed %q, want %q", got, want)
+		}
 		err := up(ctx, dsn, migrationFiles())
 		if err == nil {
 			t.Fatalf("the upgrade ran, want it stopped by %v", want)
@@ -103,6 +134,12 @@ func TestDropMeterAggregation_StopsWhileOneIsBilled(t *testing.T) {
 	stops(storage)
 	exec(`UPDATE subscriptions SET current_billing_period_start = '2026-12-01Z', current_billing_period_end = '2027-01-01Z', next_billing_at = '2027-01-01Z' WHERE id = 'sub_kept'`)
 
+	if got := billed(); got != nil {
+		t.Errorf("the note's query gives as billed %q, want none", got)
+	}
+	if n := onePlanScalar[int](t, db, `SELECT count(*) FROM (`+note+`) q`); n != 7 {
+		t.Errorf("the note's query lists %d rows, want 7: each price of a meter that does not sum, and the one with none", n)
+	}
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("with no such meter billed: %v", err)
 	}
@@ -118,4 +155,21 @@ func TestDropMeterAggregation_StopsWhileOneIsBilled(t *testing.T) {
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
+}
+
+// noteQuery is the query of the upgrade note of 00266, without its SET line
+// and its semicolon.
+func noteQuery(t *testing.T) string {
+	t.Helper()
+	page, err := os.ReadFile("../../../docs/upgrades.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(page), "### Migration 00266")
+	_, query, sqlFound := strings.Cut(section, "```sql\nSET app.bypass_rls = 'on';\n")
+	query, _, ends := strings.Cut(query, ";\n```")
+	if !found || !sqlFound || !ends {
+		t.Fatal("docs/upgrades.md has no query under Migration 00266")
+	}
+	return query
 }

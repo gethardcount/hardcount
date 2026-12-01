@@ -56,22 +56,27 @@ release.
 
 ### Migration 00266: a meter sums its events
 
-The release with migration `00266_drop_meter_aggregation` drops a meter's
-aggregation. Every meter then sums the quantities of its events. A `sum`
-meter bills exactly as before. A `count`, `max` or `last` meter bills the sum
-of its quantities from the upgrade on, on each invoice made after it, with
-the usage of the period in progress included. Invoices made before do not
-change.
-
-**Before the upgrade, list the meters that do not sum,** with their prices, as
-the database owner:
+**Before you upgrade, run the query below,** on v0.12.0 and as the database
+owner. It lists the meters that do not sum, with their prices.
 
 ```sql
 SET app.bypass_rls = 'on';
+WITH billed AS (
+  SELECT id, plan_id, current_billing_period_start AS at FROM subscriptions WHERE status = 'active'
+  UNION
+  SELECT id, pending_plan_id, now() FROM subscriptions WHERE status = 'active'
+  UNION
+  SELECT s.id, b.plan_id, s.current_billing_period_start
+  FROM billing_intervals b JOIN subscriptions s ON s.id = b.subscription_id
+  WHERE s.status = 'active' AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)
+)
 SELECT m.tenant_id, m.livemode, m.id AS meter_id, m.event_name, m.aggregation,
        p.id AS plan_id, p.code AS plan, pp.id AS price_id, pp.dimension_match,
-       (SELECT count(*) FROM subscriptions s
-        WHERE s.status = 'active' AND p.id IN (s.plan_id, s.pending_plan_id)) AS active_subscriptions
+       (SELECT count(DISTINCT billed.id) FROM billed
+        WHERE billed.plan_id = p.id
+          AND NOT EXISTS (SELECT 1 FROM plan_price_versions v
+                          WHERE v.price_id = pp.id AND v.removed
+                            AND v.valid_from <= COALESCE(billed.at, now()))) AS billed_by
 FROM meters m
 LEFT JOIN plan_prices pp ON pp.meter_id = m.id
 LEFT JOIN plans p ON p.id = pp.plan_id
@@ -79,7 +84,21 @@ WHERE m.aggregation <> 'sum'
 ORDER BY m.tenant_id, m.livemode, m.event_name, p.code;
 ```
 
-No row: there is nothing to do. For a meter with prices, on v0.12.0:
+`billed_by` is how many active subscriptions bill the price: on their plan, at
+their scheduled plan change, or on a plan they left in the period in progress.
+
+- **No row:** there is nothing to do.
+- **`billed_by` is 0 on every row:** the upgrade runs. Those meters sum from then
+  on.
+- **`billed_by` is above 0:** the migration stops and names the meter and the plan,
+  because what those subscriptions are billed would change. Do the steps below
+  first.
+
+The release with migration `00266_drop_meter_aggregation` drops a meter's
+aggregation. Every meter then sums the quantities of its events. A `sum`
+meter bills exactly as before. Invoices made before the upgrade do not change.
+
+For a meter that is billed, on v0.12.0:
 
 1. Make a new meter with an event name of its own, and add its prices to the
    plan. Send it what to bill: for a `count` meter a quantity of 1 for each
@@ -90,11 +109,10 @@ No row: there is nothing to do. For a meter with prices, on v0.12.0:
 3. Upgrade when each subscriber's period in progress has ended and been
    invoiced.
 
-The migration stops, and changes nothing, while such a meter has a price on a
-plan that an active subscription bills, now or at its scheduled plan change.
-Its message names the meters and the plans. A price removed before a
-subscriber's period in progress began does not stop it, nor does a meter that
-no price, or no active subscription, bills.
+**If the migration stopped,** nothing of it was changed. Start v0.12.0 again on the
+same database, do the steps, then upgrade again. v0.12.0 runs on that database: its
+warning that the release is older than the database does not apply here, and there
+is no backup to restore.
 
 Code that calls the API stops sending `aggregation`, and reads `total` in
 place of `value` in `GET /v1/usage-events/aggregate`.
