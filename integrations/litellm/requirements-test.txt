@@ -1,2 +1,2 @@
-litellm[proxy]==1.83.9
+litellm[proxy]==1.109.0.dev1
 pytest==8.4.2
