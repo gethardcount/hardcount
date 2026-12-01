@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/scheduler"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // panicOnClear is the invoice store with a stale-hold clear that panics for
@@ -70,5 +72,34 @@ func TestStaleHold_PanickingCheck_RestOfTheRunGoesOn(t *testing.T) {
 	if got := r.get(u.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != paid.id {
 		t.Errorf("U: %s/%s with PI %q, want paid with %q by the unknown sweep after the panicking check",
 			got.Status, got.PaymentStatus, got.StripePaymentIntentID, paid.id)
+	}
+}
+
+// A stale hold whose invoice row stays locked ends at its limit, and the next
+// hold is cleared. The locked one is stamped once its row is free, though its
+// own limit has passed.
+func TestStaleHold_LockedRow_TheNextIsCleared(t *testing.T) {
+	r := newSHRig(t, "SH Locked Row")
+	h1 := r.staleHolds("INV-SHL-H1", 1, 13*time.Minute)[0]
+	h2 := r.staleHolds("INV-SHL-H2", 1)[0]
+	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, h1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var panics scheduler.Panics
+		_, _ = r.rec.sweepStaleChargeHolds(r.ctx, 50, 300*time.Millisecond, &panics)
+	}()
+	time.Sleep(time.Second) // past h1's limit; its stamp now waits for the row
+	release()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep still runs after 10s")
+	}
+	if r.hold(h1) == nil || r.get(h1).ProviderSyncedAt == nil {
+		t.Errorf("the locked row: hold %v, stamped %v; want the hold kept and the row stamped", r.hold(h1), r.get(h1).ProviderSyncedAt != nil)
+	}
+	if r.hold(h2) != nil {
+		t.Error("the next hold was not cleared")
 	}
 }

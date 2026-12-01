@@ -54,8 +54,11 @@ var txBypassUsers = map[string]string{
 
 	"internal/platform/postgres/postgres.go DB.BeginTx": "definer",
 
+	// The cleanups of expired rows (payment-update tokens, idempotency keys,
+	// sign-in throttle rows).
+	"internal/platform/postgres/delete_batches.go DB.deleteOneBatch": "background",
+
 	// Background jobs: sweeps across tenants, start-up recovery and backfill.
-	"internal/api/middleware/idempotency_cleaner.go IdempotencyCleaner.Cleanup":              "background",
 	"internal/credit/postgres.go PostgresStore.ListExpiredGrants":                            "background",
 	"internal/creditnote/postgres.go PostgresStore.ListPendingCreditNoteTaxReversal":         "background",
 	"internal/email/outbox.go OutboxStore.claimBatch":                                        "background",
@@ -68,7 +71,6 @@ var txBypassUsers = map[string]string{
 	"internal/invoice/postgres.go PostgresStore.ListStaleChargeHolds":                        "background",
 	"internal/invoice/postgres.go PostgresStore.listInflightPayments":                        "background",
 	"internal/payment/checkout_sessions_store.go CheckoutSessionStore.ListHostedToReconcile": "background",
-	"internal/payment/token.go TokenService.Cleanup":                                         "background",
 	"internal/subscription/postgres.go PostgresStore.GetDueBilling":                          "background",
 	"internal/webhook/outbox.go OutboxStore.ProcessBatch":                                    "background",
 	"internal/webhook/outbox.go OutboxStore.attemptRow":                                      "background",
@@ -96,7 +98,6 @@ var txBypassUsers = map[string]string{
 	"internal/user/postgres.go PostgresStore.ResetPassword":    "signin",
 	"internal/user/postgres.go PostgresStore.SignIn":           "signin",
 	"internal/user/postgres.go PostgresStore.TenantsForUser":   "signin",
-	"internal/user/throttle.go LoginThrottle.Cleanup":          "signin",
 	"internal/user/throttle.go LoginThrottle.Reserve":          "signin",
 	"internal/user/throttle.go LoginThrottle.proved":           "signin",
 

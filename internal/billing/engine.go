@@ -564,6 +564,13 @@ type TaxCalculationWriter interface {
 // Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
+// rowBudget bounds one row of a billing tick, with everything it starts: one
+// period's close (a call to Stripe Tax, 92s at its limit, the tax's commit, and
+// the collect, which sends a charge only with time left for it), one queued
+// invoice's collection, or one dunning enrolment. The tick goes on with the next
+// row.
+const rowBudget = 5 * time.Minute
+
 // commitBudget bounds a tax retry's write, with the finalize that runs inside
 // it: one transaction of local statements on a ctx its caller cannot cancel
 // (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
@@ -636,7 +643,10 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 		return err
 	}
 	if txID != "" {
-		if err := e.invoices.SetTaxTransaction(ctx, tenantID, invoiceID, txID); err != nil {
+		// Stripe has committed: save its id also when the row's time is used up.
+		saveCtx, cancel := run.Record(ctx)
+		defer cancel()
+		if err := e.invoices.SetTaxTransaction(saveCtx, tenantID, invoiceID, txID); err != nil {
 			slog.Warn("tax: commit succeeded but persisting tax_transaction_id failed",
 				"error", err, "tenant_id", tenantID, "invoice_id", invoiceID,
 				"tax_transaction_id", txID)
@@ -1603,7 +1613,7 @@ type dueFetch func(ctx context.Context, exclude []string, limit int) ([]domain.S
 // bills the rest and raises the first panic again when it returns, so the
 // caller still sees it (the scheduler's tick ends as panicked; the operator's
 // run answers 500). One panicking sub never stops the subs after it.
-func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, onPage func(), logArgs ...any) (int, []SubBillError) {
+func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, onPage func(), limit time.Duration, logArgs ...any) (int, []SubBillError) {
 	if batchSize <= 0 {
 		batchSize = 50
 	}
@@ -1658,7 +1668,7 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 			n, err := 0, errBillPanic
 			func() {
 				defer panics.Guard(append([]any{"subscription_id", sub.ID, "tenant_id", sub.TenantID}, logArgs...)...)
-				n, err = e.attemptSub(rowCtx, sub, e.invoiceGrace, logArgs...)
+				n, err = e.attemptSub(rowCtx, sub, e.invoiceGrace, limit, logArgs...)
 			}()
 			generated += n
 			if errors.Is(err, errBillingGated) {
@@ -1740,7 +1750,7 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
 		return e.subs.GetDueBillingForTenant(ctx, tenantID, now, dueBy, exclude, limit)
 	}
-	generated, failures := e.drainDue(ctx, batchSize, fetch, nil, "run", "manual")
+	generated, failures := e.drainDue(ctx, batchSize, fetch, nil, rowBudget, "run", "manual")
 
 	span.SetAttributes(attribute.Int("generated", generated))
 	return generated, failures
@@ -1763,6 +1773,11 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 // onPage runs after each page; the scheduler passes its liveness stamp.
 // Returns the invoices generated and the per-sub errors.
 func (e *Engine) RunCycle(ctx context.Context, batchSize int, onPage func()) (int, []error) {
+	return e.runCycle(ctx, batchSize, onPage, rowBudget)
+}
+
+// runCycle is RunCycle with each period's close limited to limit.
+func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), limit time.Duration) (int, []error) {
 	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.RunCycle",
 		trace.WithAttributes(attribute.Int("batch_size", batchSize)),
 	)
@@ -1776,7 +1791,7 @@ func (e *Engine) RunCycle(ctx context.Context, batchSize int, onPage func()) (in
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
 		return e.subs.GetDueBilling(ctx, now, dueBy, exclude, limit)
 	}
-	generated, failures := e.drainDue(ctx, batchSize, fetch, onPage, "run", "scheduled")
+	generated, failures := e.drainDue(ctx, batchSize, fetch, onPage, limit, "run", "scheduled")
 
 	span.SetAttributes(attribute.Int("generated", generated))
 	if len(failures) > 0 {
@@ -1817,92 +1832,113 @@ const maxPeriodsPerSubPerCall = 10000
 // then knows which row a failing step planned from, and how much was already
 // billed, even when this returns an error or panics.
 //
+// Each period is a row of its own, with limit: a catch-up over many periods has
+// that for each, and a period that closed is never undone by a later one.
+//
 // ADR-028.
-func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, grace time.Duration, progress *billProgress) (int, error) {
+func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, grace, limit time.Duration, progress *billProgress) (int, error) {
 	count := 0
 	movedRetry := false
+	var closed *time.Time // the due instant of the period the last pass billed
 	for i := 0; i < maxPeriodsPerSubPerCall; i++ {
 		// Honour ctx deadline (the scheduler tick's ctx, or the request's).
 		// Returns the partial count + err.
 		if err := ctx.Err(); err != nil {
 			return count, fmt.Errorf("billing loop ctx done: %w", err)
 		}
-
-		// Read sub again each iteration. billOnePeriod commits each period
-		// close in its own transaction, so the next iteration plans from the
-		// period it advanced to, or, after errPeriodMoved, from the period the
-		// other writer (a period close or a cancel) committed.
-		fresh, err := e.subs.Get(ctx, sub.TenantID, sub.ID)
-		if err != nil {
-			return count, fmt.Errorf("refresh subscription %s: %w", sub.ID, err)
+		pass, err := e.billNextPeriod(ctx, sub, grace, limit, closed, progress)
+		if pass.invoiced {
+			count++
+			if progress != nil {
+				progress.invoiced = count
+			}
 		}
-		sub = fresh
-		if progress != nil {
-			progress.seen = fresh
+		if err != nil || pass.done {
+			return count, err
 		}
-
-		// Decline the attempt (errBillingGated) when the row's saved billing
-		// failure is waiting for its next attempt or parked, with no attempts
-		// left (ADR-119). The due queries already skip such a sub, but its page
-		// may have been fetched before another run saved the failure; without
-		// this check that stale page would attempt it before the wait ends.
-		// count is returned: an earlier iteration may already have invoiced.
-		if bf := sub.BillingFailure; bf != nil && (bf.NextAttemptAt == nil || bf.NextAttemptAt.After(e.clock.Now(ctx))) {
-			return count, errBillingGated
-		}
-
-		// Return when sub is caught up: next_billing_at is unset, or later
-		// than the instant bound on ctx less the run's invoice grace
-		// (ADR-120). This decides only whether the period is due; the period
-		// close itself is dated at next_billing_at (billOnePeriod).
-		dueBy := e.clock.Now(ctx).Add(-grace)
-		if sub.NextBillingAt == nil || sub.NextBillingAt.After(dueBy) {
-			return count, nil
-		}
-
-		// Keep next_billing_at to check below that the period advanced.
-		prevNextBilling := sub.NextBillingAt
-
-		invoiced, err := e.billOnePeriod(ctx, sub)
-		if errors.Is(err, errPeriodMoved) {
-			// Another writer (a period close or a cancel) committed between
-			// this period close's read and its write, and nothing was written
-			// (ADR-115). Plan once more from the row read at the loop top,
-			// which is usually caught up. A second miss returns and leaves the
-			// sub to the next fetch, so this call never spins against another
-			// writer.
+		if pass.moved {
+			// Plan once more from the row as it is now, which is usually caught
+			// up. A second miss returns and leaves the sub to the next fetch, so
+			// this call never spins against another writer.
 			if movedRetry {
 				return count, nil
 			}
 			movedRetry = true
 			continue
 		}
-		if err != nil {
-			return count, err
-		}
-		if invoiced {
-			count++
-			if progress != nil {
-				progress.invoiced = count
-			}
-		}
-
-		// No-progress guard: if billOnePeriod returned cleanly but
-		// did not advance next_billing_at, the next iteration would
-		// fire identically forever, so stop here instead of looping
-		// until the per-sub cap.
-		afterCheck, err := e.subs.Get(ctx, sub.TenantID, sub.ID)
-		if err != nil {
-			return count, fmt.Errorf("post-bill refresh %s: %w", sub.ID, err)
-		}
-		if afterCheck.NextBillingAt == nil || (prevNextBilling != nil && !afterCheck.NextBillingAt.After(*prevNextBilling)) {
-			// billOnePeriod skipped the subscription (not active, or
-			// similar) and returned without advancing it: the normal
-			// exit, not an error.
-			return count, nil
-		}
+		closed = pass.closed
 	}
 	return count, fmt.Errorf("subscription %s: per-sub safety cap %d hit — billOnePeriod did not converge", sub.ID, maxPeriodsPerSubPerCall)
+}
+
+// periodPass is what one billNextPeriod did: nothing left to do (done), another
+// writer moved the period (moved), or a period billed, due at closed.
+type periodPass struct {
+	done, moved, invoiced bool
+	closed                *time.Time
+}
+
+// billNextPeriod bills sub's next due period within limit. closed is the due
+// instant of the period the pass before it billed.
+func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, grace, limit time.Duration, closed *time.Time, progress *billProgress) (pass periodPass, err error) {
+	job := ctx
+	ctx, cancel := run.Limit(ctx, limit)
+	defer cancel()
+	defer func() {
+		if err != nil && ctx.Err() != nil && job.Err() == nil {
+			err = refuse(refusalOutOfTime, err)
+		}
+	}()
+
+	// Read sub again on each pass. billOnePeriod commits each period close in
+	// its own transaction, so the next pass plans from the period it advanced
+	// to, or, after errPeriodMoved, from the period the other writer (a period
+	// close or a cancel) committed.
+	fresh, err := e.subs.Get(ctx, sub.TenantID, sub.ID)
+	if err != nil {
+		return pass, fmt.Errorf("refresh subscription %s: %w", sub.ID, err)
+	}
+	sub = fresh
+	if progress != nil {
+		progress.seen = fresh
+	}
+
+	// No-progress guard: the pass before returned cleanly and did not advance
+	// next_billing_at, as billOnePeriod does for a subscription it skips (not
+	// active, or similar). The next one would do the same forever, so stop here
+	// instead of looping until the per-sub cap.
+	if closed != nil && (sub.NextBillingAt == nil || !sub.NextBillingAt.After(*closed)) {
+		return periodPass{done: true}, nil
+	}
+
+	// Decline the attempt (errBillingGated) when the row's saved billing
+	// failure is waiting for its next attempt or parked, with no attempts left
+	// (ADR-119). The due queries already skip such a sub, but its page may have
+	// been fetched before another run saved the failure; without this check that
+	// stale page would attempt it before the wait ends.
+	if bf := sub.BillingFailure; bf != nil && (bf.NextAttemptAt == nil || bf.NextAttemptAt.After(e.clock.Now(ctx))) {
+		return pass, errBillingGated
+	}
+
+	// Stop when sub is caught up: next_billing_at is unset, or later than the
+	// instant bound on ctx less the run's invoice grace (ADR-120). This decides
+	// only whether the period is due; the period close itself is dated at
+	// next_billing_at (billOnePeriod).
+	dueBy := e.clock.Now(ctx).Add(-grace)
+	if sub.NextBillingAt == nil || sub.NextBillingAt.After(dueBy) {
+		return periodPass{done: true}, nil
+	}
+
+	invoiced, err := e.billOnePeriod(ctx, sub)
+	if errors.Is(err, errPeriodMoved) {
+		// Another writer (a period close or a cancel) committed between this
+		// period close's read and its write, and nothing was written (ADR-115).
+		return periodPass{moved: true}, nil
+	}
+	if err != nil {
+		return pass, err
+	}
+	return periodPass{invoiced: invoiced, closed: sub.NextBillingAt}, nil
 }
 
 // usageLineDescription labels a usage line "meter name (labels)", from the
@@ -3047,6 +3083,11 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 // Invoices that stay queued on purpose (a card-less invoice waits for a card)
 // do not hold back the ones behind them: the sweep reads the whole queue.
 func (e *Engine) RetryPendingCharges(ctx context.Context, pageSize int, onPage func()) (int, []error) {
+	return e.retryPendingCharges(ctx, pageSize, onPage, rowBudget)
+}
+
+// retryPendingCharges is RetryPendingCharges with each invoice limited to limit.
+func (e *Engine) retryPendingCharges(ctx context.Context, pageSize int, onPage func(), limit time.Duration) (int, []error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
@@ -3076,7 +3117,9 @@ func (e *Engine) RetryPendingCharges(ctx context.Context, pageSize int, onPage f
 			break
 		}
 		listed++
-		n, rowErrs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep)
+		rowCtx, cancel := run.Limit(ctx, limit)
+		n, rowErrs := e.processAutoCharge(rowCtx, inv, nil, noPMTriggerSweep)
+		cancel()
 		charged += n
 		for _, rerr := range rowErrs {
 			switch {
@@ -3141,8 +3184,10 @@ func (e *Engine) enrollStalledForDunning(ctx context.Context, pending []domain.I
 	swept := 0
 	var errs []error
 	for _, inv := range pending {
-		ctx := clock.EnsureEffectiveNow(ctx, e.clock) // one instant for this invoice's work; the tick binds none
-		if err := e.dunningStarter.StartDunning(ctx, inv.TenantID, inv.ID, inv.CustomerID, cause); err != nil {
+		rowCtx, cancel := run.Limit(clock.EnsureEffectiveNow(ctx, e.clock), rowBudget) // one instant for this invoice's work; the tick binds none
+		err := e.dunningStarter.StartDunning(rowCtx, inv.TenantID, inv.ID, inv.CustomerID, cause)
+		cancel()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("enroll invoice %s for dunning: %w", inv.ID, err))
 			continue
 		}

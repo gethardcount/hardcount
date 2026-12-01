@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -275,6 +276,156 @@ func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			if processed != 1 {
 				t.Errorf("processed = %d, want 1 (row 1 completed before the cancel was seen)", processed)
 			}
+		})
+	}
+}
+
+// hangingFirst hangs its first call until the context ends, as a call to Stripe
+// Tax that gets no answer.
+type hangingFirst struct{ calls int }
+
+func (h *hangingFirst) wait(ctx context.Context) error {
+	if h.calls++; h.calls > 1 {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// deferLog fails a deferral on an ended context, as the store does.
+type deferLog struct{ *memStore }
+
+func (d deferLog) DeferTaxWork(ctx context.Context, tenantID, id string, next time.Time) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return d.memStore.DeferTaxWork(ctx, tenantID, id, next)
+}
+
+func (h *hangingFirst) CheckTaxCalculationUsable(context.Context, string, string, string) error {
+	return nil
+}
+
+func (h *hangingFirst) CommitTax(ctx context.Context, _, _, _ string) error { return h.wait(ctx) }
+
+func (h *hangingFirst) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	if err := h.wait(ctx); err != nil {
+		return nil, err
+	}
+	return &tax.ReversalResult{TransactionID: "tax_rev_" + req.Reference}, nil
+}
+
+type hangingRetrier struct {
+	hangingFirst
+	stubTaxRetrier
+}
+
+func (h *hangingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
+	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
+) (domain.Invoice, error) {
+	if err := h.wait(ctx); err != nil {
+		return domain.Invoice{}, err
+	}
+	return h.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
+}
+
+// lateReverser answers when the row's time is used up.
+type lateReverser struct{}
+
+func (lateReverser) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	<-ctx.Done()
+	return &tax.ReversalResult{TransactionID: "tax_rev_" + req.Reference}, nil
+}
+
+// liveStamps fails the stamp of a reversal on an ended context, as the store
+// does.
+type liveStamps struct {
+	*memStore
+	stamped []string
+}
+
+func (s *liveStamps) MarkTaxReversed(ctx context.Context, tenantID, id string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	s.stamped = append(s.stamped, id)
+	return s.memStore.MarkTaxReversed(ctx, tenantID, id)
+}
+
+// A reversal that Stripe makes as the row's time ends is still stamped.
+func TestRetryPendingTaxReversal_AnsweredAtTheEnd_IsStamped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := newMemStore()
+		mem.invoices["inv_1"] = domain.Invoice{
+			ID: "inv_1", TenantID: "t1", Status: domain.InvoiceVoided,
+			TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+			TaxTransactionID: "tx_1", TotalAmountCents: 1000, AmountDueCents: 1000,
+		}
+		store := &liveStamps{memStore: mem}
+		svc := NewService(store, nil, newMemNumberer())
+		svc.SetTaxReverser(lateReverser{})
+		n, errs := svc.RetryPendingTaxReversal(postgres.WithLivemode(context.Background(), true), 50)
+		if n != 1 || len(errs) != 0 || len(store.stamped) != 1 {
+			t.Errorf("%d reversed, errors %v, stamped %v; want it stamped", n, errs, store.stamped)
+		}
+	})
+}
+
+// A row that hangs ends at rowBudget, and the sweep works the next one. A
+// commit or a reversal that timed out waits before its next try, as any failed
+// one does. It runs in virtual time.
+func TestTaxSweeps_HangingRow_TheNextIsWorked(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), true)
+	for _, tc := range []struct {
+		name     string
+		row      func(id string) domain.Invoice
+		run      func(svc *Service, mem *memStore) (int, []error)
+		deferred int
+	}{
+		{"tax_retry", taxPendingCycleDraft, func(svc *Service, mem *memStore) (int, []error) {
+			svc.SetTaxRetrier(&hangingRetrier{stubTaxRetrier: stubTaxRetrier{store: mem}})
+			return svc.RetryPendingTax(ctx, 50)
+		}, 0},
+		{"tax_commit", func(id string) domain.Invoice {
+			return domain.Invoice{
+				ID: id, TenantID: "t1", Status: domain.InvoiceFinalized,
+				TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
+			}
+		}, func(svc *Service, _ *memStore) (int, []error) {
+			svc.SetTaxCommitter(&hangingFirst{})
+			return svc.RetryPendingTaxCommit(ctx, 50)
+		}, 1},
+		{"tax_reversal", func(id string) domain.Invoice {
+			return domain.Invoice{
+				ID: id, TenantID: "t1", Status: domain.InvoiceVoided,
+				TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+				TaxTransactionID: "tx_" + id, TotalAmountCents: 1000, AmountDueCents: 1000,
+			}
+		}, func(svc *Service, _ *memStore) (int, []error) {
+			svc.SetTaxReverser(&hangingFirst{})
+			return svc.RetryPendingTaxReversal(ctx, 50)
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mem := newMemStore()
+				for _, id := range []string{"inv_1", "inv_2"} {
+					mem.invoices[id] = tc.row(id)
+				}
+				n, errs := tc.run(NewService(deferLog{mem}, nil, newMemNumberer()), mem)
+				if n != 1 || len(errs) != 1 {
+					t.Errorf("%d worked, errors %v; want 1 and the hanging row's", n, errs)
+				}
+				deferred := 0
+				for _, inv := range mem.invoices {
+					if taxWorkDeferred(inv) {
+						deferred++
+					}
+				}
+				if deferred != tc.deferred {
+					t.Errorf("%d rows wait before their next try, want %d", deferred, tc.deferred)
+				}
+			})
 		})
 	}
 }

@@ -780,61 +780,73 @@ func (s *Service) RetryPendingCreditNoteTaxReversal(ctx context.Context, batch i
 	var errsOut []error
 	reversed := 0
 	for _, cn := range pending {
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this note's work; the tick binds none
-		// Marked, with its reversal already stored: a row an earlier version
-		// left (it stored the id and cleared the marker in two writes). One
-		// write does both now, so this version does not produce the state.
-		// Clear the marker so the note leaves the scan.
-		if cn.TaxTransactionID != "" {
-			if err := s.store.SetTaxReversalPending(ctx, cn.TenantID, cn.ID, false); err != nil {
-				errsOut = append(errsOut, fmt.Errorf("clear tax_reversal_pending for %s: %w", cn.ID, err))
-				continue
-			}
-			reversed++
-			continue
-		}
-		inv, err := s.invoices.Get(ctx, cn.TenantID, cn.InvoiceID)
-		if err != nil {
-			errsOut = append(errsOut, fmt.Errorf("get invoice for pending tax reversal %s: %w", cn.ID, err))
-			continue
-		}
-		// The list takes only notes whose invoice has a tax transaction, and
-		// nothing clears that column. A transaction that carried no tax is
-		// reversed like any other: it records the sale in Stripe's tax
-		// reports, and Stripe returns a reversal for it.
-		res, err := s.taxRev.ReverseTax(ctx, cn.TenantID, tax.ReversalRequest{
-			OriginalTransactionID: inv.TaxTransactionID,
-			CreditNoteID:          cn.ID,
-			InvoiceID:             cn.InvoiceID,
-			Mode:                  tax.ReversalModePartial,
-			GrossAmountCents:      cn.TotalCents,
-		})
-		if err != nil {
-			// A failed re-drive writes nothing. The marker is already set, and
-			// any write to the note stamps updated_at, which the refunds-
-			// needing-attention rule reads as the note's age
-			// (domain.CreditNoteRefundNeedsAttentionSQL): a note re-driven
-			// every hour would never grow old enough to be listed there.
-			errsOut = append(errsOut, fmt.Errorf("re-drive tax reversal for credit note %s: %w", cn.ID, err))
-			continue
-		}
-		if res == nil || res.TransactionID == "" {
-			// An invoice with a transaction whose provider returned no
-			// reversal transaction has NOT been reversed: Stripe Tax answers
-			// with a reversal or an error, so this comes only from a reverser
-			// that is not wired to a provider. Treat it as a failure: the
-			// marker stays, and the note is not counted (HA-13, 2026-08-30).
-			errsOut = append(errsOut, fmt.Errorf("re-drive tax reversal for credit note %s: provider returned no reversal transaction", cn.ID))
-			continue
-		}
-		// One write stores the reversal and clears the marker.
-		if err := s.store.SetTaxTransaction(ctx, cn.TenantID, cn.ID, res.TransactionID); err != nil {
-			errsOut = append(errsOut, fmt.Errorf("persist reversal tx for %s: %w", cn.ID, err))
+		if err := s.reversePendingTax(ctx, cn); err != nil {
+			errsOut = append(errsOut, err)
 			continue
 		}
 		reversed++
 	}
 	return reversed, errsOut
+}
+
+// rowBudget bounds one note of the tax reversal sweep: a call to Stripe Tax
+// (92s at its limit) and its write. The sweep goes on with the next note.
+const rowBudget = 5 * time.Minute
+
+// reversePendingTax makes the tax reversal one issued note owes.
+func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) error {
+	// One instant for this note's work; the tick binds none.
+	ctx, cancel := run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
+	defer cancel()
+	// Marked, with its reversal already stored: a row an earlier version
+	// left (it stored the id and cleared the marker in two writes). One
+	// write does both now, so this version does not produce the state.
+	// Clear the marker so the note leaves the scan.
+	if cn.TaxTransactionID != "" {
+		if err := s.store.SetTaxReversalPending(ctx, cn.TenantID, cn.ID, false); err != nil {
+			return fmt.Errorf("clear tax_reversal_pending for %s: %w", cn.ID, err)
+		}
+		return nil
+	}
+	inv, err := s.invoices.Get(ctx, cn.TenantID, cn.InvoiceID)
+	if err != nil {
+		return fmt.Errorf("get invoice for pending tax reversal %s: %w", cn.ID, err)
+	}
+	// The list takes only notes whose invoice has a tax transaction, and
+	// nothing clears that column. A transaction that carried no tax is
+	// reversed like any other: it records the sale in Stripe's tax
+	// reports, and Stripe returns a reversal for it.
+	res, err := s.taxRev.ReverseTax(ctx, cn.TenantID, tax.ReversalRequest{
+		OriginalTransactionID: inv.TaxTransactionID,
+		CreditNoteID:          cn.ID,
+		InvoiceID:             cn.InvoiceID,
+		Mode:                  tax.ReversalModePartial,
+		GrossAmountCents:      cn.TotalCents,
+	})
+	if err != nil {
+		// A failed re-drive writes nothing. The marker is already set, and
+		// any write to the note stamps updated_at, which the refunds-
+		// needing-attention rule reads as the note's age
+		// (domain.CreditNoteRefundNeedsAttentionSQL): a note re-driven
+		// every hour would never grow old enough to be listed there.
+		return fmt.Errorf("re-drive tax reversal for credit note %s: %w", cn.ID, err)
+	}
+	if res == nil || res.TransactionID == "" {
+		// An invoice with a transaction whose provider returned no
+		// reversal transaction has NOT been reversed: Stripe Tax answers
+		// with a reversal or an error, so this comes only from a reverser
+		// that is not wired to a provider. Treat it as a failure: the
+		// marker stays, and the note is not counted (HA-13, 2026-08-30).
+		return fmt.Errorf("re-drive tax reversal for credit note %s: provider returned no reversal transaction", cn.ID)
+	}
+	// One write stores the reversal and clears the marker. Stripe has made it, so
+	// it is written also when the row's time is used up.
+	saveCtx, cancelSave := run.Record(ctx)
+	defer cancelSave()
+	if err := s.store.SetTaxTransaction(saveCtx, cn.TenantID, cn.ID, res.TransactionID); err != nil {
+		return fmt.Errorf("persist reversal tx for %s: %w", cn.ID, err)
+	}
+	return nil
 }
 
 // buildCreditNote runs the tax breakout, the three-channel allocation and the

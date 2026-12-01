@@ -41,9 +41,13 @@ Retry promptly once the cause is fixed.
 
 A database outage does not normally use up attempts. A lost connection, a
 server shutdown, a deadlock and a serialization abort are not counted.
-Three kinds of outage are counted, because the error type cannot tell them
+Four kinds of outage are counted, because the error type cannot tell them
 from a real failure:
 
+- a period whose billing ran out of its 5 minutes, usually because another
+  database session held a lock it needs. The saved error says so. One session
+  that holds a lock many subscriptions need, such as an account's invoice
+  number, counts once for each of them;
 - a statement or lock timeout;
 - a server out of resources, such as too many connections (SQLSTATE
   class 53);

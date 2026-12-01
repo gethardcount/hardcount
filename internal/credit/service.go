@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
@@ -526,7 +527,7 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 	if err != nil {
 		return 0, []error{fmt.Errorf("list expired grants: %w", err)}
 	}
-	expired, errs := s.processExpiry(ctx, grants)
+	expired, errs := s.processExpiry(ctx, grants, rowBudget)
 	// Each counted expiry has committed (ExpireGrantAtomic's own
 	// transaction).
 	for i := 0; i < expired; i++ {
@@ -535,7 +536,11 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 	return expired, errs
 }
 
-// processExpiry retires each listed grant.
+// rowBudget bounds one grant of an expiry: its transaction, with the wait for
+// the customer's ledger. The sweep goes on with the next grant.
+const rowBudget = 5 * time.Minute
+
+// processExpiry retires each listed grant, each within limit.
 //
 // The candidate list is DISCOVERY only. All money decisions happen
 // inside store.ExpireGrantAtomic: it recomputes the remaining
@@ -550,11 +555,13 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 // the grant's own expires_at inside the store (per-fact chronology
 // on the Credits tab), and retirement wins over any later backdated
 // apply — a retired grant is never re-drained (ADR-071).
-func (s *Service) processExpiry(ctx context.Context, grants []domain.CreditLedgerEntry) (int, []error) {
+func (s *Service) processExpiry(ctx context.Context, grants []domain.CreditLedgerEntry, limit time.Duration) (int, []error) {
 	var expired int
 	var expiryErrs []error
 	for _, g := range grants {
-		retired, err := s.store.ExpireGrantAtomic(ctx, g.TenantID, g.CustomerID, g.ID)
+		rowCtx, cancel := run.Limit(ctx, limit)
+		retired, err := s.store.ExpireGrantAtomic(rowCtx, g.TenantID, g.CustomerID, g.ID)
+		cancel()
 		if err != nil {
 			expiryErrs = append(expiryErrs, fmt.Errorf("expire grant %s: %w", g.ID, err))
 			continue

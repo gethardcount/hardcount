@@ -2,6 +2,7 @@ package credit_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -451,5 +452,35 @@ func TestAdjust_CapsPositiveAmount(t *testing.T) {
 		CustomerID: cust.ID, AmountCents: 100_000_000, Description: "at cap",
 	}); err != nil {
 		t.Fatalf("positive adjustment at cap: %v", err)
+	}
+}
+
+// On real Postgres: a grant whose customer's ledger stays locked ends at its
+// limit, the lock still held, and the next customer's grant is retired. The
+// next sweep retires the first.
+func TestExpireCredits_LockedLedger_TheNextIsRetired(t *testing.T) {
+	db, ctx, tenantID, cust, store, svc, _ := expirySetup(t, "ExpiryLocked")
+	other := holdCustomer(t, ctx, db, tenantID, "expiry_next")
+	past := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	stuck := seedExpiredGrant(t, db, ctx, svc, tenantID, cust.ID, 7000, past.Add(-time.Hour))
+	next := seedExpiredGrant(t, db, ctx, svc, tenantID, other, 3000, past)
+	grants, err := store.ListExpiredGrants(ctx)
+	if err != nil || len(grants) != 2 || grants[0].ID != stuck {
+		t.Fatalf("listed %+v, %v; want the two grants, the locked one first", grants, err)
+	}
+	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM customer_credit_ledger WHERE customer_id = $1 FOR UPDATE`, cust.ID)
+
+	sweep, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	n, errs := svc.ProcessExpiry(sweep, grants, 300*time.Millisecond)
+	if n != 1 || len(errs) != 1 || !errors.Is(errs[0], context.DeadlineExceeded) || sweep.Err() != nil {
+		t.Errorf("%d retired, errors %v, sweep %v; want 1, the locked one's deadline, and a live sweep", n, errs, sweep.Err())
+	}
+	if a, b := grantConsumed(t, db, ctx, stuck), grantConsumed(t, db, ctx, next); a != 0 || b != 3000 {
+		t.Errorf("consumed: locked %d, next %d; want 0 and 3000", a, b)
+	}
+	release()
+	if n, errs := svc.ExpireCredits(ctx); n != 1 || len(errs) != 0 {
+		t.Errorf("after the lock is gone: %d retired, errors %v; want 1 and none", n, errs)
 	}
 }
