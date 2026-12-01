@@ -22,6 +22,7 @@ original text.
 ### Added
 
 - **Your gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses one whose prepaid credit is used up, when **Stop when credit runs out** is on: for new customers, so turn it off for those you bill by invoice. Yours from before have it off ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
+- **A LiteLLM plugin refuses a customer whose prepaid credit has run out.** Copy one file next to your proxy's config; it asks `GET /v1/gate` before each call ([how](docs/integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 
 ### Fixed
 
