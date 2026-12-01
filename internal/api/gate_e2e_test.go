@@ -188,23 +188,71 @@ func TestE2E_Gate(t *testing.T) {
 	}
 }
 
-// A period's close, and the plan change it makes, show on the next ask: the
-// usage is billed with the base fee, and the close's invoice draws the credit.
-func TestGate_PeriodClose(t *testing.T) {
-	r := newLagRigGranted(t, "in_arrears", 20000)
-	replica := NewServer(r.db, r.clk, nil)
-	expect := func(when string, at time.Time, cents int64) {
-		t.Helper()
-		first := r.srv
+// gateOnTwoServers asks the gate about the rig's customer at an instant, on the
+// rig's server and on a second one over its database, and checks what is left.
+func gateOnTwoServers(r *lagRig) func(when string, at time.Time, cents int64) {
+	first, replica := r.srv, NewServer(r.db, r.clk, nil)
+	return func(when string, at time.Time, cents int64) {
+		r.t.Helper()
 		for i, srv := range []*Server{first, replica} {
 			r.srv = srv
 			got := r.must(http.MethodGet, "/v1/gate?external_customer_id="+r.custExt, at, nil, http.StatusOK)
 			r.srv = first
 			if fmt.Sprint(got["estimated_remaining_cents"]) != fmt.Sprint(cents) {
-				t.Errorf("%s, server %d: %v, want %d left", when, i+1, got, cents)
+				r.t.Errorf("%s, server %d: %v, want %d left", when, i+1, got, cents)
 			}
 		}
 	}
+}
+
+func gateMarks(r *lagRig) gate.Marks {
+	r.t.Helper()
+	m, err := gate.NewPostgresStore(r.db).Marks(postgres.WithLivemode(r.t.Context(), true), r.tenantID, r.custExt)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return m
+}
+
+// A period's invoice that waits to draw the credit changes with no other mark: a
+// credit note lowers its amount due, and a void takes it away. The customer had
+// no credit at the close, so the invoice is queued, and is granted some after it.
+func TestGate_OnlyTheDrawsChange(t *testing.T) {
+	r := newLagRig(t, "in_arrears")
+	expect := gateOnTwoServers(r)
+	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
+	closed := lagB.Add(2 * time.Hour)
+	if n := r.run(closed); n != 1 {
+		t.Fatalf("%d invoices at the close, want 1", n)
+	}
+	inv := r.invoices()[0].id
+	r.must(http.MethodPost, "/v1/credits/grant", closed, map[string]any{"customer_id": r.custID, "currency": "USD", "amount_cents": 20000, "description": "prepaid"}, http.StatusCreated)
+	expect("the invoice waits to draw its 5000", closed, 15000)
+	for _, step := range []struct {
+		name, path string
+		body       any
+		status     int
+		left       int64
+	}{
+		{"a credit note of 1000 on it", "/v1/credit-notes", map[string]any{"invoice_id": inv, "reason": "order_change", "auto_issue": true, "lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}}}, http.StatusCreated, 16000},
+		{"its void", "/v1/invoices/" + inv + "/void", nil, http.StatusOK, 20000},
+	} {
+		before := gateMarks(r)
+		r.must(http.MethodPost, step.path, closed, step.body, step.status)
+		after := gateMarks(r)
+		draws := after.Draws
+		if after.Draws = before.Draws; after != before || draws == before.Draws {
+			t.Errorf("%s: marks %+v became %+v with draws %q, want only the draws changed", step.name, before, after, draws)
+		}
+		expect(step.name, closed, step.left)
+	}
+}
+
+// A period's close, and the plan change it makes, show on the next ask: the
+// usage is billed with the base fee, and the close's invoice draws the credit.
+func TestGate_PeriodClose(t *testing.T) {
+	r := newLagRigGranted(t, "in_arrears", 20000)
+	expect := gateOnTwoServers(r)
 	at := lagP0.AddDate(0, 0, 10)
 	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
 	expect("in the period", at, 18000)
@@ -222,21 +270,13 @@ func TestGate_PeriodClose(t *testing.T) {
 
 	// A close also moves the ledger and the draws, so each of a subscription's
 	// own marks is changed alone, by raw SQL.
-	marks := func() gate.Marks {
-		t.Helper()
-		m, err := gate.NewPostgresStore(r.db).Marks(postgres.WithLivemode(t.Context(), true), r.tenantID, r.custExt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
 	for _, change := range []string{
 		"plan_id = '" + r.planC + "'", "current_billing_period_start = current_billing_period_start + interval '1 day'",
 		"current_billing_period_end = current_billing_period_end + interval '1 day'",
 	} {
-		before := marks()
+		before := gateMarks(r)
 		r.exec(`UPDATE subscriptions SET `+change+` WHERE id = $1`, r.subID)
-		if marks() == before {
+		if gateMarks(r) == before {
 			t.Errorf("%s: the marks are the same", change)
 		}
 	}
