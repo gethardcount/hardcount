@@ -369,3 +369,37 @@ func execTx(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, q stri
 		t.Fatalf("commit: %v", err)
 	}
 }
+
+// A collect whose invoice row stays locked ends at collectBudget, though its
+// caller's context has no deadline. The invoice is still queued, so the sweep
+// after the lock is gone charges it, once.
+func TestCollect_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
+	h := newCollectHarness(t)
+	inv := h.seed(t, "INV-LOCKED")
+	charger := &countingCharger{store: h.invoices}
+	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
+
+	billing.ShortenCollectBudget(t, 300*time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.CollectInvoice(h.ctx, h.tenantID, inv.ID, nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the collect still waits for the row after 10s, want it ended at its deadline")
+	}
+	if got := charger.count(inv.ID); got != 0 {
+		t.Fatalf("charges = %d while the row was locked, want 0", got)
+	}
+
+	release()
+	for range 2 {
+		e.RetryPendingCharges(h.ctx, 50, nil)
+	}
+	if got := charger.count(inv.ID); got != 1 {
+		t.Errorf("charges = %d after the lock is gone, want 1", got)
+	}
+}

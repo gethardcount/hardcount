@@ -119,3 +119,12 @@ func ShortenCommitBudget(t *testing.T, d time.Duration) {
 	commitBudget = d
 	t.Cleanup(func() { commitBudget = prev })
 }
+
+// ShortenCollectBudget sets collectBudget to d for one test, so a test can run
+// past it without waiting 5 minutes.
+func ShortenCollectBudget(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := collectBudget
+	collectBudget = d
+	t.Cleanup(func() { collectBudget = prev })
+}

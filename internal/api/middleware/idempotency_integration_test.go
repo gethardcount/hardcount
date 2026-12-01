@@ -540,6 +540,35 @@ func TestIdempotency_RouteTimeoutStillEndsTheHandler(t *testing.T) {
 	}
 }
 
+// A request past requestLimit ends, and its answer is still stored: a retry
+// with the key gets it without running again.
+func TestIdempotency_RequestLimitEndsTheHandler_AnswerIsStored(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "Idempotency Request Limit")
+	prev := requestLimit
+	requestLimit = 50 * time.Millisecond
+	t.Cleanup(func() { requestLimit = prev })
+	var runs atomic.Int64
+	create := createHandler(&runs)
+	handler := requesttest.Root(Idempotency(db, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the request ran past its limit")
+		}
+		create.ServeHTTP(w, r)
+	})))
+
+	first := invokeWithKey(t, handler, tenantID, "idem-limit", `{"amount":100}`)
+	retry := invokeWithKey(t, handler, tenantID, "idem-limit", `{"amount":100}`)
+	if retry.Header().Get("Idempotent-Replayed") != "true" || retry.Code != first.Code || retry.Body.String() != first.Body.String() {
+		t.Errorf("retry: %d %s, want the first answer (%d) replayed", retry.Code, retry.Body.String(), first.Code)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("the handler ran %d times, want 1", n)
+	}
+}
+
 // After a panic the key keeps a 500 internal_error, whatever the handler had
 // written, so a retry gets the 500 at once and runs nothing. The panic still
 // goes up to the Recoverer, which logs it. When the store fails, the key stays

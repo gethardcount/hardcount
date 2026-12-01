@@ -727,7 +727,7 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 
 // stepsBudget bounds the steps after a cancel: its final invoice's tax commit
 // (92s at its limit) and its collection.
-const stepsBudget = 5 * time.Minute
+var stepsBudget = 5 * time.Minute
 
 // collectFinalInvoice runs the after-commit steps of a committed cancel's
 // final invoice: FinalizeOnCreateInvoice commits its tax and collects it,

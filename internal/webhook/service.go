@@ -64,8 +64,7 @@ const maxRetries = 5
 // ever delays a legitimately-scheduled retry; they only bound crash
 // recovery and cross-worker exclusion.
 const (
-	birthLeaseWindow  = 120 * time.Second
-	perRetryRowBudget = 13 * time.Second
+	birthLeaseWindow = 120 * time.Second
 
 	// retryConcurrency bounds how many claimed deliveries are attempted at
 	// once. Four keeps a background worker to a small share of the shared DB
@@ -75,6 +74,10 @@ const (
 	retryConcurrency = 4
 	retryLeaseMargin = 60 * time.Second
 )
+
+// perRetryRowBudget bounds one delivery attempt, a first one or a retry: the
+// 10s POST and the reads around it.
+var perRetryRowBudget = 13 * time.Second
 
 func retryClaimLease(batch int) time.Duration {
 	return time.Duration(batch)*perRetryRowBudget + retryLeaseMargin

@@ -77,7 +77,7 @@ type CreditNoteTotaler interface {
 // (RecordOfflinePayment). It starts after that commit and is above three
 // Stripe calls at their limit (3 × 92s), so a call that can still succeed is
 // not cut; docs/dev/code-standard.md names it.
-const stepsBudget = 5 * time.Minute
+var stepsBudget = 5 * time.Minute
 
 // TaxRetrier is the narrow view into tax recompute + persistence the
 // retry-tax endpoint depends on. Satisfied by billing.Engine in

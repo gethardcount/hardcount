@@ -21,7 +21,7 @@ const (
 
 // collectBudget bounds one collect: credits, the charge (30s) and the settle
 // or decline after it, or the email and dunning of a customer with no card.
-const collectBudget = 5 * time.Minute
+var collectBudget = 5 * time.Minute
 
 // CollectInvoice collects one just-finalized invoice now, in the caller's
 // request or tick, instead of waiting for the next auto-charge sweep.
