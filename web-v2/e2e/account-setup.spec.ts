@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Response } from '@playwright/test'
 import { api, usd, uniq } from './fixtures/api'
+import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, createSubscription, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
@@ -114,7 +115,7 @@ async function pick(page: Page, search: string, option: string | RegExp) {
 async function addPriceOnPage(page: Page, meterName: string, labels: [string, string][], fill: (dialog: Locator) => Promise<void>): Promise<PriceWrite> {
   const prices = page.getByRole('main').locator('[data-slot="card"]').filter({ has: page.getByText(/^Usage prices \(\d+\)$/) })
   await prices.getByRole('button', { name: 'Add price' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add price' })
+  const dialog = await openedDialog(page, 'Add price')
   await dialog.getByRole('button', { name: 'Select a meter…' }).click()
   await pick(page, meterName, new RegExp(`^${escapeRegExp(meterName)} \\(`))
   for (const [i, [k, v]] of labels.entries()) {
@@ -142,7 +143,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   // prices it yet.
   await page.goto('/pricing?tab=meters')
   await page.getByRole('button', { name: 'Add Meter' }).click()
-  const meterDialog = page.getByRole('dialog', { name: 'Create meter' })
+  const meterDialog = await openedDialog(page, 'Create meter')
   await field(meterDialog, 'Name').getByRole('textbox').fill(meterName)
   await field(meterDialog, 'Event name').getByRole('textbox').fill(meterKey)
   await field(meterDialog, 'Unit Label').getByRole('textbox').fill('call')
@@ -161,7 +162,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   // billed; saving opens the plan's page.
   await page.goto('/pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
-  const planDialog = page.getByRole('dialog', { name: 'Create plan' })
+  const planDialog = await openedDialog(page, 'Create plan')
   await field(planDialog, 'Plan Name').getByRole('textbox').fill(planName)
   await planDialog.getByLabel('Code', { exact: true }).fill(planCode)
   await expect(planDialog.getByText('Base fee billed', { exact: true })).toBeHidden()
@@ -341,7 +342,7 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   await page.goto(`/plans/${plan.id}`)
   const prices = page.getByRole('main').locator('[data-slot="card"]').filter({ has: page.getByText(/^Usage prices \(\d+\)$/) })
   await prices.getByRole('button', { name: 'Add price' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add price' })
+  const dialog = await openedDialog(page, 'Add price')
   await dialog.getByRole('button', { name: 'Select a meter…' }).click()
   await pick(page, meter.name, new RegExp(`^${escapeRegExp(meter.name)} \\(`))
 
@@ -382,7 +383,7 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   // A new plan with no name and "9,50" as its fee: both refused on their boxes.
   await page.goto('/pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
-  const create = page.getByRole('dialog', { name: 'Create plan' })
+  const create = await openedDialog(page, 'Create plan')
   await create.getByLabel('Code', { exact: true }).fill(`e2e-strict-new-${id}`)
   await field(create, /^Base Price/).getByRole('textbox').fill('9,50')
   await create.getByRole('button', { name: 'Create plan' }).click()
@@ -460,7 +461,7 @@ test('a price override for one customer: the form saves the negotiated rate, the
   const overrides = card(page, 'Price overrides')
   await expect(overrides).toContainText('No negotiated prices — this customer bills at list price.')
   await overrides.getByRole('button', { name: 'Add override' }).click()
-  const add = page.getByRole('dialog', { name: 'Add price override' })
+  const add = await openedDialog(page, 'Add price override')
   await add.getByRole('button', { name: 'Select a plan price...' }).click()
   const priceName = `${plan.name} · ${meter.name}`
   // The prices of the customer's own plans come first, and the form says so.

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { api, usdBalance } from './fixtures/api'
+import { openedDialog } from './fixtures/dialog'
 import { createCustomer, type Customer, type Invoice } from './fixtures/seed'
 
 // Refunding a top-up's unused credit, and the buttons for money returned
@@ -172,7 +173,7 @@ async function openRefund(page: Page, invoiceId: string) {
   await page.goto(`/invoices/${invoiceId}`)
   await page.getByRole('button', { name: 'More invoice actions' }).click()
   await page.getByRole('menuitem', { name: 'Refund unused credit' }).click()
-  return page.getByRole('dialog', { name: 'Refund unused credit' })
+  return openedDialog(page, 'Refund unused credit')
 }
 
 // The page keeps the refund's key, as it does Issue credit note's: after an

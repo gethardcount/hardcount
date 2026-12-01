@@ -3,6 +3,7 @@ import path from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { APIKey } from '../src/lib/gen/schemas/aPIKey'
 import { env, seedFile } from './fixtures/env'
+import { openedDialog } from './fixtures/dialog'
 import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
 import {
   billedCustomer, createCustomer, createPlan, createSubscription, subscribedCustomer, invoicesFor,
@@ -147,7 +148,7 @@ test('create a customer: it opens on their page, which offers a plan first', asy
   const name = `UI Customer ${id}`
   await page.goto('/customers')
   await page.getByRole('button', { name: 'Add customer' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create customer' })
+  const dialog = await openedDialog(page, 'Create customer')
   await dialog.getByLabel('Display name').fill(name)
   await dialog.getByLabel('External ID').fill(`ui_${id}`)
   await dialog.getByLabel('Email').fill(`ui-${id}@example.com`)
@@ -522,7 +523,7 @@ test('grant credit and see the balance', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'View customer' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1, name: customer.display_name, exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Grant', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
+  const dialog = await openedDialog(page, 'Grant credit')
   await dialog.getByLabel(/^Amount/).fill('25.00')
   await dialog.getByLabel('Description').fill('E2E goodwill credit')
   await dialog.getByRole('button', { name: 'Grant credit' }).click()
@@ -542,7 +543,7 @@ test('sell credit, decide later, and land on the unpaid top-up', async ({ page }
   await page.goto(`/customers/${customer.id}`)
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Sell credit' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Sell credit' })
+  const dialog = await openedDialog(page, 'Sell credit')
   await dialog.getByLabel(/^What the customer pays/).fill('90.00')
   await dialog.getByLabel(/^The credit they get/).fill('100.00')
   await expect(dialog.getByText('They get $10.00 more credit than they pay.')).toBeVisible()
@@ -671,7 +672,7 @@ test('a credit grant valid through a picked day is sent as the next midnight and
   await expect(page.getByRole('link', { name: 'View customer' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1, name: customer.display_name, exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Grant', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
+  const dialog = await openedDialog(page, 'Grant credit')
   await dialog.getByLabel(/^Amount/).fill('30.00')
   await dialog.getByLabel('Description').fill('E2E valid-through credit')
   await expect(dialog.getByText('Valid through', { exact: true })).toBeVisible()
@@ -849,7 +850,7 @@ test('grant credit from the customer page', async ({ page }) => {
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await expect(credits.getByText('No credits granted yet.')).toBeVisible()
   await credits.getByRole('button', { name: 'Grant credit' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Grant credit' })
+  const dialog = await openedDialog(page, 'Grant credit')
   await dialog.getByLabel(/^Amount/).fill('25.00')
   await dialog.getByLabel('Description').fill('E2E customer-page credit')
   await dialog.getByRole('button', { name: 'Grant credit' }).click()
