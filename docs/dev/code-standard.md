@@ -55,20 +55,20 @@ A run is work that goes on after the request or the job that started it has ende
 | Steps after a commit, or a transaction whose steps must follow | One `run.Detach`, before the first of them. A function that calls Stripe between two of its transactions, such as a refund, detaches before the first transaction. |
 | One write that saves what already happened: a mark, a stamp, a hold's release, an audit row | `run.Record(ctx)`: 10 seconds wherever it runs, also after its run has ended. |
 | A goroutine that a request or a job leaves running | `run.Detach` before the `go`, with its cancel called in the goroutine. |
-| One row of a job | `context.WithTimeout` on the job's context: a shutdown or a lost lease still ends it. |
+| One row of a job | `context.WithTimeout(ctx, rowBudget)` on the job's context: a shutdown or a lost lease still ends it, and a stuck row does not hold the job and its lease. What has to be saved about the row after that is a `run.Record`. |
 
 ```go
 ctx, cancel := run.Detach(ctx, stepsBudget) // the commit has happened; the caller may leave
 defer cancel()
 ```
 
-- **Each limit is a named constant beside its run,** with a line that says what it has to cover. Steps after a commit have 5 minutes, above three Stripe calls at their limit (92 seconds each). A test runs past a limit by starting its work inside a shorter `run.Detach`.
+- **Each limit is a named constant beside its run,** with a line that says what it has to cover. Steps after a commit have 5 minutes, above three Stripe calls at their limit (92 seconds each). A test runs past a limit by starting its work inside a shorter `run.Detach`, or in virtual time with `testing/synctest`.
 - **An end during COMMIT can apply the commit and still return an error.** Detaching keeps the caller's cancel out; the run's own end can still fall there. So the steps after a commit have a sweep that repeats them, or read the row back.
 - **Nothing is sent that the run has no time to hear of and save,** such as a card charge (`chargeLimit` and `settleRoom` in `internal/billing`).
 
 Work that runs through many rows after its request has answered also drops the request's instant (`clock.WithoutInstant`), so each row binds its own.
 
-Every goroutine has an owner that waits for it at shutdown, or a comment naming the job that retries its work.
+Every goroutine has an owner that waits for it at shutdown, or a job that repeats its work. A test lists each with which one it is (`internal/arch/goroutines_test.go`).
 
 ## Frontend (web-v2)
 

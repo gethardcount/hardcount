@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -74,8 +75,11 @@ func (r *Reconciler) sweepStaleChargeHolds(ctx context.Context, limit int, panic
 			checked = append(checked, h.Invoice.ID)
 			var result string
 			var cerr error
-			if guardRow(panics, func() { result, cerr = r.checkStaleHold(ctx, h) },
-				"step", "stale_charge_check", "invoice_id", h.Invoice.ID, "tenant_id", h.Invoice.TenantID) {
+			rowCtx, cancel := context.WithTimeout(ctx, rowBudget)
+			panicked := guardRow(panics, func() { result, cerr = r.checkStaleHold(rowCtx, h) },
+				"step", "stale_charge_check", "invoice_id", h.Invoice.ID, "tenant_id", h.Invoice.TenantID)
+			cancel()
+			if panicked {
 				r.markChecked(ctx, h.Invoice)
 				result, cerr = staleHoldFailed, nil
 			}
@@ -124,6 +128,8 @@ func (r *Reconciler) checkStaleHold(ctx context.Context, h domain.StaleChargeHol
 // store leaves an 'unknown' invoice unstamped: the unknown sweep rotates on
 // the same column and stamps it on its own checks.
 func (r *Reconciler) markChecked(ctx context.Context, inv domain.Invoice) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	if err := r.invoices.MarkStaleHoldChecked(ctx, inv.TenantID, inv.ID); err != nil {
 		slog.WarnContext(ctx, "stale charge check: could not stamp the check", "invoice_id", inv.ID, "error", err)
 	}

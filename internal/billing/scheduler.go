@@ -365,12 +365,14 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 // tick. These operate via TxBypass DELETEs that intentionally ignore livemode
 // (an expired idempotency key or payment-update token is expired regardless
 // of which partition it belonged to), so fanning out would just double the
-// DB round-trips for no additional work.
+// DB round-trips for no additional work. Each step has rowBudget.
 func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.Panics) {
 	// 3. Payment update token cleanup (expired > 7 days)
 	if s.tokenCleaner != nil {
 		func() {
 			defer panics.Guard("step", "token_cleanup")
+			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			defer cancel()
 			cleaned, err := s.tokenCleaner.Cleanup(ctx)
 			if err != nil {
 				slog.Error("token cleanup error", "error", err)
@@ -387,6 +389,8 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 	if s.idempotencyClean != nil {
 		func() {
 			defer panics.Guard("step", "idempotency_cleanup")
+			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			defer cancel()
 			cleaned, err := s.idempotencyClean.Cleanup(ctx)
 			if err != nil {
 				slog.Error("idempotency cleanup error", "error", err)
@@ -403,6 +407,8 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 	if s.loginThrottle != nil {
 		func() {
 			defer panics.Guard("step", "login_throttle_cleanup")
+			ctx, cancel := context.WithTimeout(ctx, rowBudget)
+			defer cancel()
 			cleaned, err := s.loginThrottle.Cleanup(ctx)
 			if err != nil {
 				slog.Error("login throttle cleanup error", "error", err)

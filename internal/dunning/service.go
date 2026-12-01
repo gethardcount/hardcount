@@ -459,6 +459,10 @@ func (s *Service) finalRetryFailedAt(ctx context.Context, tenantID string, run d
 	return at
 }
 
+// runBudget bounds one run of a pass: a charge (15s), or the final actions with
+// a call to Stripe Tax (92s at its limit). The pass goes on with the next run.
+const runBudget = 2 * time.Minute
+
 // processRunsBatch takes each run one step (processRun).
 //
 // A run whose processing panics stops, the other runs are still processed,
@@ -472,6 +476,8 @@ func (s *Service) processRunsBatch(ctx context.Context, tenantID string, dueRuns
 	for _, run := range dueRuns {
 		func() {
 			defer panics.Guard("step", "dunning_run", "run_id", run.ID, "invoice_id", run.InvoiceID, "tenant_id", tenantID)
+			ctx, cancel := context.WithTimeout(ctx, runBudget)
+			defer cancel()
 			if err := s.processRun(ctx, tenantID, run); err != nil {
 				runErrs = append(runErrs, fmt.Errorf("run %s: %w", run.ID, err))
 				return

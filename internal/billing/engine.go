@@ -564,6 +564,11 @@ type TaxCalculationWriter interface {
 // Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
+// rowBudget bounds one row of a billing tick: a subscription's due periods,
+// with a call to Stripe Tax (92s at its limit) for each, or one queued invoice's
+// collection. The tick goes on with the next row.
+const rowBudget = 5 * time.Minute
+
 // commitBudget bounds a tax retry's write, with the finalize that runs inside
 // it: one transaction of local statements on a ctx its caller cannot cancel
 // (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
@@ -3076,7 +3081,9 @@ func (e *Engine) RetryPendingCharges(ctx context.Context, pageSize int, onPage f
 			break
 		}
 		listed++
-		n, rowErrs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep)
+		rowCtx, cancel := context.WithTimeout(ctx, rowBudget)
+		n, rowErrs := e.processAutoCharge(rowCtx, inv, nil, noPMTriggerSweep)
+		cancel()
 		charged += n
 		for _, rerr := range rowErrs {
 			switch {
@@ -3141,8 +3148,10 @@ func (e *Engine) enrollStalledForDunning(ctx context.Context, pending []domain.I
 	swept := 0
 	var errs []error
 	for _, inv := range pending {
-		ctx := clock.EnsureEffectiveNow(ctx, e.clock) // one instant for this invoice's work; the tick binds none
-		if err := e.dunningStarter.StartDunning(ctx, inv.TenantID, inv.ID, inv.CustomerID, cause); err != nil {
+		rowCtx, cancel := context.WithTimeout(clock.EnsureEffectiveNow(ctx, e.clock), rowBudget) // one instant for this invoice's work; the tick binds none
+		err := e.dunningStarter.StartDunning(rowCtx, inv.TenantID, inv.ID, inv.CustomerID, cause)
+		cancel()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("enroll invoice %s for dunning: %w", inv.ID, err))
 			continue
 		}

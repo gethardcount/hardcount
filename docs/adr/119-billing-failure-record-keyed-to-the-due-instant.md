@@ -325,3 +325,14 @@ alone: `domain.DueInstant`, `domain.SubscriptionDueInstantSQL`, both due
 scans, the gauges and the `billing_failed_for` column comment (re-issued by
 migration `00252`). A record an earlier release keyed to a `cancel_at` no
 longer matches the due instant after the upgrade, and reads as stale.
+
+## Amendment 2026-12-01: an attempt has five minutes
+
+An attempt had no limit, so one stuck on a lock held the billing run, and its
+lease with it. **An attempt now ends after 5 minutes (`rowBudget`) and the run
+goes on with the next subscription.** It is classified on the run's context,
+which is alive, so it is a timeout and counts. A lock held for 5 minutes
+therefore uses up one attempt, also with no `statement_timeout` set.
+
+The failure write has 10 seconds (`run.Record`): the row may be what the
+attempt waited for.

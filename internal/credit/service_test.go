@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -611,7 +613,7 @@ func TestProcessExpiry_SkipsFullyConsumed(t *testing.T) {
 	staleSnapshot.ConsumedCents = 0
 	grants := []domain.CreditLedgerEntry{staleSnapshot}
 
-	expired, errs := svc.processExpiry(ctx, grants)
+	expired, errs := svc.processExpiry(ctx, grants, rowBudget)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -652,7 +654,7 @@ func TestProcessExpiry_DeductRemaining(t *testing.T) {
 	seeded.ConsumedCents = 3000
 	grants := []domain.CreditLedgerEntry{seeded}
 
-	expired, errs := svc.processExpiry(ctx, grants)
+	expired, errs := svc.processExpiry(ctx, grants, rowBudget)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -740,4 +742,32 @@ func TestGetBalance(t *testing.T) {
 	if bal.TotalUsed != 20000 {
 		t.Errorf("used: got %d, want 20000", bal.TotalUsed)
 	}
+}
+
+// hangingExpiry hangs the expiry of one grant until the context ends.
+type hangingExpiry struct {
+	*memStore
+	id      string
+	retired []string
+}
+
+func (h *hangingExpiry) ExpireGrantAtomic(ctx context.Context, _, _, id string) (int64, error) {
+	if id == h.id {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	h.retired = append(h.retired, id)
+	return 1, nil
+}
+
+// A grant whose expiry hangs ends at rowBudget, and the next one is retired. In
+// virtual time: with no limit the test ends as a deadlock.
+func TestProcessExpiry_HangingGrant_TheNextIsRetired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &hangingExpiry{memStore: newMemStore(), id: "cl_1"}
+		n, errs := NewService(store).processExpiry(context.Background(), []domain.CreditLedgerEntry{{ID: "cl_1"}, {ID: "cl_2"}}, rowBudget)
+		if n != 1 || len(errs) != 1 || !slices.Equal(store.retired, []string{"cl_2"}) {
+			t.Errorf("%d retired %v, errors %v; want cl_2 and the hanging one's error", n, store.retired, errs)
+		}
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -202,13 +203,15 @@ func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.
 		errs     []error
 	)
 	for _, inv := range invoices {
-		rowCtx := rowTime(ctx)
+		rowCtx, cancel := rowContext(ctx)
 		var (
 			changed bool
 			err     error
 		)
-		if guardRow(panics, func() { changed, err = r.reconcileOne(rowCtx, inv) },
-			"step", "reconcile_"+label, "invoice_id", inv.ID, "tenant_id", inv.TenantID) {
+		panicked := guardRow(panics, func() { changed, err = r.reconcileOne(rowCtx, inv) },
+			"step", "reconcile_"+label, "invoice_id", inv.ID, "tenant_id", inv.TenantID)
+		cancel()
+		if panicked {
 			r.recordSync(ctx, inv, inv.ProviderPaymentStatus)
 			continue
 		}
@@ -223,13 +226,17 @@ func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.
 	return resolved, errs
 }
 
-// rowTime binds one row's instant, one read of the server's clock
-// (clock.Real(); the settler's interface exposes none), so each row a sweep
-// works runs on its own time. The settle's times are read when Stripe's
-// answer arrives (clock.AtArrival), and the bound instant dates the row's
-// other writes.
-func rowTime(ctx context.Context) context.Context {
-	return clock.EnsureEffectiveNow(ctx, clock.Real())
+// rowBudget bounds one row of a sweep: a call to Stripe (92s at its limit) and
+// the settle's transaction. The sweep goes on with the next row.
+const rowBudget = 5 * time.Minute
+
+// rowContext is one row's context: rowBudget, and the row's instant, one read
+// of the server's clock (clock.Real(); the settler's interface exposes none),
+// so each row a sweep works runs on its own time. The settle's times are read
+// when Stripe's answer arrives (clock.AtArrival), and the bound instant dates
+// the row's other writes.
+func rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(clock.EnsureEffectiveNow(ctx, clock.Real()), rowBudget)
 }
 
 type terminalKind int
@@ -396,8 +403,11 @@ func (r *Reconciler) endWithoutPayment(ctx context.Context, inv domain.Invoice, 
 // it. Best-effort by design: a failed stamp must not fail the sweep or mask the
 // real payment state. The only cost of losing one is that this row is polled
 // again sooner than strictly necessary — the safe direction, since the write
-// exists to stop a never-resolving row from monopolising the queue.
+// exists to stop a never-resolving row from monopolising the queue. So it is
+// also written for a row that used up its budget (run.Record).
 func (r *Reconciler) recordSync(ctx context.Context, inv domain.Invoice, providerStatus string) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	if err := r.invoices.RecordProviderSync(ctx, inv.TenantID, inv.ID, providerStatus); err != nil {
 		slog.WarnContext(ctx, "reconcile: could not record provider sync",
 			"invoice_id", inv.ID, "stripe_status", providerStatus, "error", err)

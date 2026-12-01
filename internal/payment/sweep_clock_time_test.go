@@ -12,7 +12,7 @@ import (
 )
 
 // The payment reconciler runs on the billing role's tick, which binds no
-// instant, and binds each row's own (rowTime). The settle's times are read
+// instant, and binds each row's own (rowContext). The settle's times are read
 // when Stripe's answer arrives, and the bound instant dates the row's other
 // writes.
 
@@ -72,7 +72,9 @@ func TestSweep_AnInvoiceIsPaidWhenStripesAnswerArrives(t *testing.T) {
 // A row is bound to one read of the server's clock, as an event is bound, so
 // what the row's work stamps is that instant, not a later read each time.
 func TestSweep_ARowIsBoundToOneInstant(t *testing.T) {
-	if _, ok := clock.EffectiveNow(rowTime(tickCtx())); !ok {
+	row, cancel := rowContext(tickCtx())
+	defer cancel()
+	if _, ok := clock.EffectiveNow(row); !ok {
 		t.Error("the row's ctx carries no instant: each stamp would read the clock again")
 	}
 }

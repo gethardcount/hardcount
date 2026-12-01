@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -92,9 +93,10 @@ func (r *Reconciler) sweepHostedSessions(ctx context.Context, limit int, panics 
 			done bool
 			err  error
 		)
-		rowCtx := rowTime(ctx)
+		rowCtx, cancel := rowContext(ctx)
 		guardRow(panics, func() { done, err = r.reconcileHostedSession(rowCtx, c) },
 			"step", "hosted_session", "claim_id", c.ID, "invoice_id", c.InvoiceID, "tenant_id", c.TenantID)
+		cancel()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("checkout session %s: %w", c.ID, err))
 		}
@@ -102,7 +104,10 @@ func (r *Reconciler) sweepHostedSessions(ctx context.Context, limit int, panics 
 			resolved++
 			continue
 		}
-		if tErr := r.hostedLedger.TouchReconcile(ctx, c.TenantID, c.ID); tErr != nil {
+		touchCtx, cancelTouch := run.Record(ctx)
+		tErr := r.hostedLedger.TouchReconcile(touchCtx, c.TenantID, c.ID)
+		cancelTouch()
+		if tErr != nil {
 			slog.WarnContext(ctx, "reconcile: could not rotate hosted session",
 				"claim_id", c.ID, "error", tErr)
 		}

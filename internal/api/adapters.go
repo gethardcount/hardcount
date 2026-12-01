@@ -568,7 +568,14 @@ func (a *paymentRetrierAdapter) retryPayment(ctx context.Context, tenantID, invo
 	// retries one after another. Without this limit, one tenant's Stripe
 	// call, stuck behind a network partition, could hold the goroutine for
 	// the full request deadline (minutes). That would starve every other
-	// tenant's retry in this tick.
+	// tenant's retry in this tick. Nothing is sent that the run has no time to
+	// hear of.
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < dunningChargeLimit {
+		release()
+		slog.WarnContext(ctx, "dunning retry: too little time left to charge; skipping this attempt",
+			"invoice_id", invoiceID, "customer_id", customerID)
+		return dunning.ErrTransientSkip
+	}
 	chargeCtx, cancel := context.WithTimeout(ctx, dunningChargeLimit)
 	defer cancel()
 

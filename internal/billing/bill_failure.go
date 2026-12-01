@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
@@ -195,9 +196,9 @@ type billProgress struct {
 // error. Those subscriptions stay due and are attempted on the next run.
 //
 // The failed billing transaction has already rolled back, so this is its own
-// transaction on the run's ctx. If the write errors or matches no row, it is
-// logged and nothing else happens: no retry, no detached ctx. The subscription
-// keeps its previous record and stays due, so the next run attempts it and
+// transaction, a run.Record. If the write errors or matches no row, it is
+// logged and nothing else happens: no retry. The subscription keeps its
+// previous record and stays due, so the next run attempts it and
 // records then. The attempt count is then one low: that can delay parking
 // (no more attempts after domain.MaxBillingAttempts), never park a
 // subscription early.
@@ -223,7 +224,9 @@ func (e *Engine) recordBillFailure(ctx context.Context, seen domain.Subscription
 		next := now.Add(wait)
 		out.next = &next
 	}
-	recorded, err := e.subs.RecordBillingFailure(ctx, seen.TenantID, seen.ID, subscription.BillingFailureWrite{
+	recordCtx, cancel := run.Record(ctx)
+	defer cancel()
+	recorded, err := e.subs.RecordBillingFailure(recordCtx, seen.TenantID, seen.ID, subscription.BillingFailureWrite{
 		DueSeen:          *due,
 		ObservedAttempts: observed,
 		Attempts:         out.attempt,
@@ -295,6 +298,9 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 // tick skips this subscription until its wait ends, so one bad subscription
 // does not replay the same panic at the head of every tick.
 //
+// The attempt has rowBudget. It is classified on ctx, the run's, so one that
+// used up its budget is a timeout and counts.
+//
 // grace is the invoice grace the caller's run honours (see billSubscription).
 func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace time.Duration, logArgs ...any) (n int, err error) {
 	progress := billProgress{seen: sub}
@@ -309,7 +315,9 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace 
 			panic(r)
 		}
 	}()
-	n, err = e.billSubscription(ctx, sub, grace, &progress)
+	rowCtx, cancel := context.WithTimeout(ctx, rowBudget)
+	defer cancel()
+	n, err = e.billSubscription(rowCtx, sub, grace, &progress)
 	if err != nil && !errors.Is(err, errBillingGated) {
 		e.reportBillFailure(ctx, progress.seen, n, err, logArgs...)
 	}
