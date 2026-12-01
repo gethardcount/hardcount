@@ -1,14 +1,14 @@
 # ADR-130: Usage prices belong to the plan, and a price edit applies from each subscriber's next period
 
 **Date:** 2026-10-23
-**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)).
+**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)).
 
 ## Summary
 
 Today a usage price sits on the meter, so every plan that uses a meter
 bills the same rate. After this change each plan has its own usage
 prices: Pro can pay $3 and Enterprise $2 per million input tokens, from the
-same usage events. The meter only counts.
+same usage events. The meter only sums.
 
 A price is a row on a plan. It names a meter, the events it takes (for
 example `model = claude-opus-4.5, token_type = input`) and the rate. When
@@ -1038,3 +1038,26 @@ can still be unbilled when no live subscription is on the plan, and an edit
 then changed its bill. The fee now has the rule of `base_bill_timing`:
 locked on a used plan, read under the plan's row lock. Section 5's
 definition of a used plan names subscriptions in place of items.
+
+## Amendment 2026-12-01: a meter sums its events
+
+Section 2 gave a meter one of four aggregations. Now a meter sums the
+quantities of its events, on every path. `count`, `max` and `last` are gone,
+and with them `aggregation` on a meter, in the API and in recipes.
+
+- **Why:** Hardcount bills tokens and requests, which are sums. A count is a
+  sum of quantities of 1, and an app that bills a peak or a reading can work
+  it out and send it once. Each other aggregation was a second way to read
+  every usage total, and each read had to agree with the others.
+- **The lock goes.** There is nothing to fix once a meter has events, so
+  `has_usage`, the `409` `meter_has_usage` and section 18 are gone. A meter's
+  `PATCH` writes only the fields it is sent, so two at once keep each other's
+  change, and it takes no lock of its own.
+- **Recipes adopt by `event_name` alone** (section 15): nothing else of a
+  meter reaches a bill. The adoption read no longer locks the meter.
+- **`GET /v1/usage-events/aggregate`** loses `aggregation` and `value` on each
+  meter. `value` was the total under the aggregation, and is now always
+  `total`.
+- **Migration `00266_drop_meter_aggregation`** drops the column. A sum meter's
+  bills are unchanged; the recorded outputs of every rating path, made while
+  the aggregations existed, still hold (`TestMeterSum_EveryPathUnchanged`).

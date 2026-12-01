@@ -32,7 +32,6 @@ func TestReadRoutesHonest(t *testing.T) {
 
 	meterID := flowStr(call("POST", "/v1/meters", map[string]any{
 		"event_name": "honest_calls", "name": "Honest calls", "unit": "call",
-		"aggregation": "sum",
 	}).want(t, 201, "create meter").body, "id")
 	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "honest-plan", "name": "Honest Plan", "currency": "USD",

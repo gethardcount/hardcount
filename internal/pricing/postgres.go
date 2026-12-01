@@ -23,11 +23,11 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 // Meters
 // ---------------------------------------------------------------------------
 
-const meterColumns = `id, tenant_id, event_name, name, unit, aggregation, created_at, updated_at`
+const meterColumns = `id, tenant_id, event_name, name, unit, created_at, updated_at`
 
 func scanMeter(row rowScanner) (domain.Meter, error) {
 	var m domain.Meter
-	err := row.Scan(&m.ID, &m.TenantID, &m.EventName, &m.Name, &m.Unit, &m.Aggregation, &m.CreatedAt, &m.UpdatedAt)
+	err := row.Scan(&m.ID, &m.TenantID, &m.EventName, &m.Name, &m.Unit, &m.CreatedAt, &m.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return domain.Meter{}, errs.ErrNotFound
 	}
@@ -61,10 +61,10 @@ func (s *PostgresStore) createMeterTx(ctx context.Context, tx *sql.Tx, tenantID 
 	id := postgres.NewID("hc_mtr")
 	now := time.Now().UTC()
 	created, err := scanMeter(tx.QueryRowContext(ctx, `
-		INSERT INTO meters (id, tenant_id, event_name, name, unit, aggregation, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
+		INSERT INTO meters (id, tenant_id, event_name, name, unit, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$6)
 		RETURNING `+meterColumns,
-		id, tenantID, m.EventName, m.Name, m.Unit, m.Aggregation, now))
+		id, tenantID, m.EventName, m.Name, m.Unit, now))
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
 			return domain.Meter{}, errs.AlreadyExists("event_name", fmt.Sprintf("a meter with event_name %q already exists", m.EventName))
@@ -84,7 +84,7 @@ func (s *PostgresStore) GetMeter(ctx context.Context, tenantID, id string) (doma
 }
 
 // GetMeterTx reads one meter on the caller's transaction, which carries the
-// tenant. It takes no lock (LockMeterTx locks).
+// tenant.
 func (s *PostgresStore) GetMeterTx(ctx context.Context, tx *sql.Tx, id string) (domain.Meter, error) {
 	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE id = $1`, id))
 }
@@ -98,44 +98,25 @@ func (s *PostgresStore) GetMeterByEventName(ctx context.Context, tenantID, event
 	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE event_name = $1`, eventName))
 }
 
-// GetMeterByEventNameTx reads the meter on tx FOR KEY SHARE.
+// GetMeterByEventNameTx reads the meter on tx.
 func (s *PostgresStore) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
-	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE event_name = $1 FOR KEY SHARE`, eventName))
-}
-
-// ListMeters returns every meter of the tenant, newest first, for internal
-// callers that need them all. The API pages with ListMetersPage.
-func (s *PostgresStore) ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error) {
-	meters, _, err := s.listMeters(ctx, tenantID, 0, 0)
-	return meters, err
+	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE event_name = $1`, eventName))
 }
 
 // ListMetersPage returns one page of the tenant's meters, newest first, and
 // how many meters the tenant has.
 func (s *PostgresStore) ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
-	return s.listMeters(ctx, tenantID, limit, offset)
-}
-
-// listMeters reads meters newest first; limit 0 reads them all and skips the
-// count.
-func (s *PostgresStore) listMeters(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer postgres.Rollback(tx)
 
-	query := `SELECT ` + meterColumns + ` FROM meters ORDER BY created_at DESC, id DESC`
-	var args []any
-	total := 0
-	if limit > 0 {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meters`).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-		query += ` LIMIT $1 OFFSET $2`
-		args = append(args, limit, offset)
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meters`).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT `+meterColumns+` FROM meters ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -157,25 +138,18 @@ func (s *PostgresStore) listMeters(ctx context.Context, tenantID string, limit, 
 // the RETURNING row and only ever runs when the UPDATE matched a row: a PATCH
 // against a meter that doesn't exist (or lives on the other livemode plane /
 // another tenant under RLS) returns ErrNotFound with no audit row. An emit
-// error aborts the patch. A non-nil guard runs first on the same tx; its
-// error aborts the patch before anything is written.
-func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID string, m domain.Meter, guard func(tx *sql.Tx) error, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error) {
+// error aborts the patch.
+func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Meter{}, err
 	}
 	defer postgres.Rollback(tx)
-	if guard != nil {
-		if err := guard(tx); err != nil {
-			return domain.Meter{}, err
-		}
-	}
-
 	out, err := scanMeter(tx.QueryRowContext(ctx, `
-		UPDATE meters SET name = $1, unit = $2, aggregation = $3, updated_at = $4
-		WHERE id = $5
+		UPDATE meters SET name = COALESCE($1, name), unit = COALESCE($2, unit), updated_at = $3
+		WHERE id = $4
 		RETURNING `+meterColumns,
-		m.Name, m.Unit, m.Aggregation, time.Now().UTC(), m.ID))
+		name, unit, time.Now().UTC(), id))
 	if err != nil {
 		return domain.Meter{}, err
 	}
@@ -188,50 +162,6 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID string,
 		return domain.Meter{}, err
 	}
 	return out, nil
-}
-
-// LockMeterTx locks the meter row and returns it as committed now. After
-// waiting on a concurrent edit, FOR UPDATE returns the row that edit wrote.
-func (s *PostgresStore) LockMeterTx(ctx context.Context, tx *sql.Tx, meterID string) (domain.Meter, error) {
-	m, err := scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE id = $1 FOR UPDATE`, meterID))
-	if err != nil && err != errs.ErrNotFound {
-		return domain.Meter{}, fmt.Errorf("lock meter %s: %w", meterID, err)
-	}
-	return m, err
-}
-
-// meterHasUsageSQL reports whether the meter has usage events (rows in
-// usage_events), which fix its aggregation (ADR-130 §2). Held rows
-// (usage_held_events) do not: they have never been billed, and a release
-// writes usage_events, whose foreign key takes the meter lock an ingest
-// takes. Row-level security scopes the read to the tenant and the mode;
-// tenant_id leads the table's indexes. No index leads with (tenant_id,
-// meter_id), so proving a meter has no events scans the tenant's events
-// (ADR-130 §18).
-const meterHasUsageSQL = `SELECT EXISTS (SELECT 1 FROM usage_events WHERE tenant_id = $1 AND meter_id = $2)`
-
-// MeterHasUsageTx reads meterHasUsageSQL on the caller's transaction. After
-// LockMeterTx it sees every event whose insert the lock waited for.
-func (s *PostgresStore) MeterHasUsageTx(ctx context.Context, tx *sql.Tx, m domain.Meter) (bool, error) {
-	var has bool
-	if err := tx.QueryRowContext(ctx, meterHasUsageSQL, m.TenantID, m.ID).Scan(&has); err != nil {
-		return false, fmt.Errorf("read whether meter %s has usage: %w", m.ID, err)
-	}
-	return has, nil
-}
-
-// MeterHasUsage reports whether the meter has usage events (meterHasUsageSQL).
-func (s *PostgresStore) MeterHasUsage(ctx context.Context, tenantID string, m domain.Meter) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return false, err
-	}
-	defer postgres.Rollback(tx)
-	var has bool
-	if err := tx.QueryRowContext(ctx, meterHasUsageSQL, tenantID, m.ID).Scan(&has); err != nil {
-		return false, fmt.Errorf("read whether meter %s has usage: %w", m.ID, err)
-	}
-	return has, nil
 }
 
 // ---------------------------------------------------------------------------

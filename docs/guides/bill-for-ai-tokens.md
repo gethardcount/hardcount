@@ -28,8 +28,7 @@ This guide uses the `CUSTOMER_REF` (the customer's external ID) and
 ## 1. Load ready-made prices
 
 Apply the recipe for your provider. `anthropic_style` prices every Claude
-model; `openai_style` prices the GPT, o-series and embedding models;
-`replicate_style` prices GPU seconds.
+model; `openai_style` prices the GPT, o-series and embedding models.
 
 ```bash
 PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/anthropic_style/instantiate" \

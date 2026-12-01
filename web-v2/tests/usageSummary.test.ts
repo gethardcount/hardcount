@@ -1,24 +1,8 @@
-// Guards the per-meter rows on the Usage page: each number is named by the
-// meter's aggregation (a peak never reads as a total) and the daily
-// sparkline has one point per calendar day, zero on quiet days.
+// Guards the daily sparkline of the per-meter rows on the Usage page: one point
+// per calendar day, zero on quiet days.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { addDays, fillDays, meterValueCaption, meterModeBadge, sparklinePoints } from '../src/lib/usageSummary.ts'
-
-test('caption names the aggregation, never "total" for a peak', () => {
-  assert.equal(meterValueCaption('max', 2), 'Peak reading per customer, added across 2 customers')
-  assert.equal(meterValueCaption('max', 1), 'Peak reading')
-  assert.equal(meterValueCaption('last', 3), 'Latest reading per customer, added across 3 customers')
-  assert.equal(meterValueCaption('count', 5), 'Number of events')
-  assert.equal(meterValueCaption('sum', 5), 'Sum of reported values')
-  assert.match(meterValueCaption('', 1), /unknown/)
-})
-
-test('mode badge uses the shared aggregation labels', () => {
-  assert.equal(meterModeBadge('max'), 'Maximum')
-  assert.equal(meterModeBadge('last'), 'Latest value')
-  assert.equal(meterModeBadge(''), 'Sum')
-})
+import { addDays, fillDays, sparklinePoints } from '../src/lib/usageSummary.ts'
 
 test('addDays crosses month and year ends on civil dates', () => {
   assert.equal(addDays('2026-02-28', 1), '2026-03-01')

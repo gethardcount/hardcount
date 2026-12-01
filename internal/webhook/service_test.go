@@ -345,45 +345,9 @@ func (m *memStore) ListDeliveriesByEndpoint(_ context.Context, tenantID, endpoin
 	return result[offset:min(offset+limit, total)], total, nil
 }
 
-// EventDeliveryStatuses mirrors the real store's roll-up (any pending →
-// pending, else any failed → failed, else delivered; absent when no
-// deliveries) — a drifted fake here would let the SSE snapshot assert
-// against a double that agrees with itself.
-func (m *memStore) EventDeliveryStatuses(_ context.Context, tenantID string, eventIDs []string) (map[string]string, error) {
-	want := make(map[string]struct{}, len(eventIDs))
-	for _, id := range eventIDs {
-		want[id] = struct{}{}
-	}
-	pending := map[string]bool{}
-	failed := map[string]bool{}
-	seen := map[string]bool{}
-	for _, d := range m.deliveries {
-		if d.TenantID != tenantID {
-			continue
-		}
-		if _, ok := want[d.WebhookEventID]; !ok {
-			continue
-		}
-		seen[d.WebhookEventID] = true
-		switch d.Status {
-		case "pending":
-			pending[d.WebhookEventID] = true
-		case "failed":
-			failed[d.WebhookEventID] = true
-		}
-	}
-	out := map[string]string{}
-	for id := range seen {
-		switch {
-		case pending[id]:
-			out[id] = "pending"
-		case failed[id]:
-			out[id] = "failed"
-		default:
-			out[id] = "delivered"
-		}
-	}
-	return out, nil
+// EventDeliveryStatuses answers none: the rule is SQL, tested on Postgres.
+func (m *memStore) EventDeliveryStatuses(context.Context, string, []string) (map[string]string, error) {
+	return nil, nil
 }
 
 func (m *memStore) GetEndpointStats(_ context.Context, tenantID string) ([]EndpointStats, error) {
@@ -1036,7 +1000,7 @@ func TestReplayDelivery_ScopedToOneEndpoint(t *testing.T) {
 // ordering: a replay to a paused endpoint is rejected BEFORE the clone
 // event is minted. Pre-ordering, the rejection path would leave behind a
 // zero-delivery clone that renders as a phantom "no_endpoints" row in
-// the live tail.
+// the events list.
 func TestReplayDelivery_PausedEndpointRejected_NoOrphanClone(t *testing.T) {
 	store := newMemStore()
 	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})

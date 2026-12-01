@@ -1,10 +1,10 @@
 package pricing
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -55,10 +55,9 @@ func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
 type CreateMeterInput struct {
 	// EventName is the event_name usage events send for this meter.
-	EventName   string `json:"event_name"`
-	Name        string `json:"name"`
-	Unit        string `json:"unit"`
-	Aggregation string `json:"aggregation"`
+	EventName string `json:"event_name"`
+	Name      string `json:"name"`
+	Unit      string `json:"unit"`
 }
 
 func (s *Service) CreateMeter(ctx context.Context, tenantID string, input CreateMeterInput) (domain.Meter, error) {
@@ -72,7 +71,7 @@ func (s *Service) CreateMeter(ctx context.Context, tenantID string, input Create
 // CreateMeterTx is CreateMeter on the caller's transaction (the recipe
 // install), with the same checks.
 func (s *Service) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
-	checked, err := meterFromInput(CreateMeterInput{EventName: m.EventName, Name: m.Name, Unit: m.Unit, Aggregation: m.Aggregation})
+	checked, err := meterFromInput(CreateMeterInput{EventName: m.EventName, Name: m.Name, Unit: m.Unit})
 	if err != nil {
 		return domain.Meter{}, err
 	}
@@ -101,37 +100,18 @@ func meterFromInput(input CreateMeterInput) (domain.Meter, error) {
 	if unit == "" {
 		unit = "unit"
 	}
-	agg := input.Aggregation
-	if agg == "" {
-		agg = domain.AggregationSum
-	}
-	if !domain.ValidAggregation(agg) {
-		return domain.Meter{}, errs.Invalid("aggregation", "must be one of: sum, count, max, last")
-	}
-	return domain.Meter{EventName: eventName, Name: name, Unit: unit, Aggregation: agg}, nil
+	return domain.Meter{EventName: eventName, Name: name, Unit: unit}, nil
 }
 
 // UpdateMeterInput is the PATCH shape: nil = leave unchanged.
 type UpdateMeterInput struct {
-	Name        *string `json:"name,omitempty"`
-	Unit        *string `json:"unit,omitempty"`
-	Aggregation *string `json:"aggregation,omitempty"`
+	Name *string `json:"name,omitempty"`
+	Unit *string `json:"unit,omitempty"`
 }
 
-// UpdateMeter patches a meter's name, unit or aggregation. A meter only
-// counts (ADR-130 §1): its prices are on the plans. Name and unit change at
-// once. The aggregation is fixed once the meter has events (ADR-130 §2):
-// every event so far was counted under it.
-//
-// The UPDATE writes every column from the read below, so the write locks the
-// meter and refuses if another write changed it since that read; otherwise a
-// rename could put back an aggregation another PATCH just changed.
+// UpdateMeter patches a meter's name and unit, which no amount depends on: they
+// are printed on invoice lines. A field the request leaves out is not written.
 func (s *Service) UpdateMeter(ctx context.Context, tenantID, id string, input UpdateMeterInput) (domain.Meter, error) {
-	m, err := s.store.GetMeter(ctx, tenantID, id)
-	if err != nil {
-		return domain.Meter{}, err
-	}
-	before := m
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
 		if name == "" {
@@ -140,54 +120,13 @@ func (s *Service) UpdateMeter(ctx context.Context, tenantID, id string, input Up
 		if err := domain.MaxLen("name", name, 255); err != nil {
 			return domain.Meter{}, err
 		}
-		m.Name = name
+		input.Name = &name
 	}
 	if input.Unit != nil {
-		unit := strings.TrimSpace(*input.Unit)
-		if unit == "" {
-			unit = "unit"
-		}
-		m.Unit = unit
+		unit := cmp.Or(strings.TrimSpace(*input.Unit), "unit")
+		input.Unit = &unit
 	}
-	if input.Aggregation != nil {
-		agg := *input.Aggregation
-		if !domain.ValidAggregation(agg) {
-			return domain.Meter{}, errs.Invalid("aggregation", "must be one of: sum, count, max, last")
-		}
-		m.Aggregation = agg
-	}
-	want := m
-	guard := func(tx *sql.Tx) error {
-		locked, err := s.store.LockMeterTx(ctx, tx, m.ID)
-		if err != nil {
-			return err
-		}
-		if locked.Name != before.Name || locked.Unit != before.Unit || locked.Aggregation != before.Aggregation {
-			return errs.InvalidState("This meter changed while the request was running. Refresh the page and try again.")
-		}
-		if want.Aggregation != locked.Aggregation {
-			return s.refuseAggregationChange(ctx, tx, locked)
-		}
-		return nil
-	}
-	return s.store.UpdateMeterAudited(ctx, tenantID, m, guard, s.meterUpdateEmission(ctx, input))
-}
-
-// refuseAggregationChange refuses to change the locked meter's aggregation
-// once it has usage events (ADR-130 §2). Held rows do not count: they have
-// never been billed. It runs after LockMeterTx, whose FOR UPDATE waits for
-// any write of an event of the meter, an ingest or a held-usage release (the
-// event's foreign key holds KEY SHARE on the meter row), so an event that
-// commits first is seen here, and one written later waits for this commit.
-func (s *Service) refuseAggregationChange(ctx context.Context, tx *sql.Tx, locked domain.Meter) error {
-	has, err := s.store.MeterHasUsageTx(ctx, tx, locked)
-	if err != nil {
-		return err
-	}
-	if has {
-		return errs.InvalidState(fmt.Sprintf("Meter %q has usage events, so its aggregation stays %s: its events are counted under it. To count differently, make a new meter with another event name.", locked.EventName, locked.Aggregation)).WithCode(errs.CodeMeterHasUsage)
-	}
-	return nil
+	return s.store.UpdateMeterAudited(ctx, tenantID, id, input.Name, input.Unit, s.meterUpdateEmission(ctx, input))
 }
 
 // meterUpdateEmission builds the in-tx audit emission for a meter PATCH.
@@ -209,9 +148,6 @@ func (s *Service) meterUpdateEmission(ctx context.Context, input UpdateMeterInpu
 		if input.Unit != nil {
 			meta["unit"] = out.Unit
 		}
-		if input.Aggregation != nil {
-			meta["aggregation"] = out.Aggregation
-		}
 		return s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionUpdate,
 			ResourceType:  "meter",
@@ -231,20 +167,10 @@ func (s *Service) GetMeterByEventName(ctx context.Context, tenantID, eventName s
 	return s.store.GetMeterByEventName(ctx, tenantID, eventName)
 }
 
-// GetMeterByEventNameTx reads the meter on tx FOR KEY SHARE (the recipe
-// install's adoption read).
+// GetMeterByEventNameTx reads the meter on tx (the recipe install's adoption
+// read).
 func (s *Service) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
 	return s.store.GetMeterByEventNameTx(ctx, tx, eventName)
-}
-
-// MeterHasUsage reports whether the meter has usage events, which fix its
-// aggregation (ADR-130 §2). Held rows do not count.
-func (s *Service) MeterHasUsage(ctx context.Context, tenantID string, m domain.Meter) (bool, error) {
-	return s.store.MeterHasUsage(ctx, tenantID, m)
-}
-
-func (s *Service) ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error) {
-	return s.store.ListMeters(ctx, tenantID)
 }
 
 // ListMetersPage is one page of the meters, and how many there are.

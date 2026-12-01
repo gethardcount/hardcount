@@ -50,7 +50,7 @@ variable into the JSON for you.
 | Word | Meaning |
 |---|---|
 | Recipe | A ready-made pricing setup that Hardcount creates in one call. |
-| Meter | Counts the usage events that carry one event name, here `tokens`. A plan's prices read from it. |
+| Meter | Adds up the quantities of the usage events that carry one event name, here `tokens`. A plan's prices read from it. |
 | Plan | What you sell: a currency, a billing period such as monthly, and a price for each kind of usage. |
 | Customer | A person or company you bill. Its external ID is your own ID for it, such as the user ID in your database. |
 | Subscription | Puts a customer on a plan, and says when each billing month starts. |
@@ -60,7 +60,7 @@ variable into the JSON for you.
 ## Steps
 
 1. **Load ready-made prices for Claude tokens.** One call applies the
-   `anthropic_style` recipe. It creates a meter named Tokens, which counts
+   `anthropic_style` recipe. It creates a meter named Tokens, which adds up
    usage events named `tokens`, and a monthly plan named "AI API" with no
    base fee. The plan has a price for each Claude model and each kind of
    token. The prices start at Anthropic's public list
@@ -148,8 +148,8 @@ variable into the JSON for you.
    step 2. For a customer it does not know, 4a answers with an error, and
    4b holds the events until the customer exists.
 
-   **4a. Send the events yourself.** `event_name` says which meter counts
-   the event: the Tokens meter counts `tokens`. `dimensions` are labels: the
+   **4a. Send the events yourself.** `event_name` says which meter
+   the event is for: the Tokens meter adds up `tokens`. `dimensions` are labels: the
    plan's prices pick events by `model` and `token_type`. Give each event its own idempotency key, and send the same
    key again when you retry that event.
 

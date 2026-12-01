@@ -4,13 +4,14 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
  *
  * OpenAPI spec version: 2026-04-07
  */
+import type { WebhookEventDeliveryStatus } from './webhookEventDeliveryStatus';
 import type { WebhookEventPayload } from './webhookEventPayload';
 
 /**
@@ -48,4 +49,17 @@ export interface WebhookEvent {
      * event.
      */
   replay_of_event_id?: string;
+  /**
+     * The customer the event is about: the `customer_id` of the
+     * resource in `payload` (its `id` for a `customer.*` event).
+     * Absent when the event is about no customer.
+     */
+  customer_id?: string;
+  /**
+     * Where the event's deliveries stand: `pending` (at least one is
+     * still to send or to retry), else `failed` (at least one failed
+     * for good), else `delivered` (every one succeeded);
+     * `no_endpoints` when the event has no delivery.
+     */
+  delivery_status: WebhookEventDeliveryStatus;
 }

@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -15,8 +15,7 @@
 /**
  * Quantity per meter ID for that day, as a decimal string:
  * the sum of the day's event quantities, including usage
- * no price takes. So the days need not add up to a meter's
- * `total_quantity`, which uses the meter's aggregation.
+ * no price takes, which a meter's `total_quantity` leaves out.
  * Empty on a day with no usage.
  */
 export type CustomerUsageBucketsItemPerMeter = {[key: string]: string};

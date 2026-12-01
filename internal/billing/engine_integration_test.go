@@ -91,12 +91,12 @@ type usageStoreAdapter struct {
 	store *usage.PostgresStore
 }
 
-func (a *usageStoreAdapter) AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	return a.store.AggregateForBillingPeriodByAgg(ctx, tenantID, customerID, meters, from, to)
+func (a *usageStoreAdapter) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
+	return a.store.AggregateForBillingPeriod(ctx, tenantID, customerID, meterIDs, from, to)
 }
 
-func (a *usageStoreAdapter) AggregateClaims(ctx context.Context, tenantID, customerID, meterID, aggregation string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
-	return a.store.AggregateClaims(ctx, tenantID, customerID, meterID, aggregation, claims, from, to)
+func (a *usageStoreAdapter) AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
+	return a.store.AggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 }
 
 // invoiceStoreAdapter wraps invoice.PostgresStore to implement billing.InvoiceWriter
@@ -192,13 +192,13 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 
 	// 3. Create meters
 	apiMeter, err := pricingStore.CreateMeter(ctx, tenantID, domain.Meter{
-		EventName: "api_calls", Name: "API Calls", Unit: "calls", Aggregation: "sum",
+		EventName: "api_calls", Name: "API Calls", Unit: "calls",
 	})
 	if err != nil {
 		t.Fatalf("create api meter: %v", err)
 	}
 	storageMeter, err := pricingStore.CreateMeter(ctx, tenantID, domain.Meter{
-		EventName: "storage_gb", Name: "Storage", Unit: "GB", Aggregation: "sum",
+		EventName: "storage_gb", Name: "Storage", Unit: "GB",
 	})
 	if err != nil {
 		t.Fatalf("create storage meter: %v", err)

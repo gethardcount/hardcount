@@ -153,38 +153,7 @@ func (h *Handler) createMeter(w http.ResponseWriter, r *http.Request) {
 	if h.auditLogger != nil {
 		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "meter", meter.ID, meter.Name, nil)
 	}
-	h.respondMeter(w, r, http.StatusCreated, tenantID, meter, true)
-}
-
-// MeterResponse is one meter as POST, GET and PATCH /v1/meters answer it:
-// the meter and whether it has usage events. Once it has, its aggregation is
-// fixed (ADR-130 §2), and the dashboard says so before an edit. Held rows do
-// not count. The list leaves has_usage out: proving a meter has no events
-// scans the account's events (ADR-130 §18), once per meter. A create or
-// update whose has_usage read fails leaves it out too (respondMeter).
-type MeterResponse struct {
-	domain.Meter
-	HasUsage *bool `json:"has_usage,omitempty"`
-}
-
-// respondMeter writes meter with has_usage.
-//
-// After a create or update (wrote), the write has committed, so a failed
-// has_usage read must not turn it into a 500: a client that retried the
-// create would get 409 "already exists" for the meter its first call made.
-// The answer is the write's status with has_usage left out, not guessed.
-func (h *Handler) respondMeter(w http.ResponseWriter, r *http.Request, status int, tenantID string, meter domain.Meter, wrote bool) {
-	has, err := h.svc.MeterHasUsage(r.Context(), tenantID, meter)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "read whether the meter has usage", "meter_id", meter.ID, "error", err)
-		if !wrote {
-			respond.InternalError(w, r)
-			return
-		}
-		respond.JSON(w, r, status, MeterResponse{Meter: meter})
-		return
-	}
-	respond.JSON(w, r, status, MeterResponse{Meter: meter, HasUsage: &has})
+	respond.JSON(w, r, http.StatusCreated, meter)
 }
 
 func (h *Handler) listMeters(w http.ResponseWriter, r *http.Request) {
@@ -215,10 +184,10 @@ func (h *Handler) getMeter(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "get meter", "error", err)
 		return
 	}
-	h.respondMeter(w, r, http.StatusOK, tenantID, meter, false)
+	respond.JSON(w, r, http.StatusOK, meter)
 }
 
-// updateMeter patches a meter's name, unit or aggregation.
+// updateMeter patches a meter's name or unit.
 func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -236,7 +205,7 @@ func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "meter")
 		return
 	}
-	h.respondMeter(w, r, http.StatusOK, tenantID, meter, true)
+	respond.JSON(w, r, http.StatusOK, meter)
 }
 
 // ---------------------------------------------------------------------------

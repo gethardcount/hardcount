@@ -45,7 +45,7 @@ func TestPreview_ScheduledPlanChangeMatchesCycleClose(t *testing.T) {
 	callsMeter := func(t *testing.T, f *parityFixture) domain.Meter {
 		t.Helper()
 		meter, err := f.pricing.CreateMeter(f.ctx, f.tenantID, domain.Meter{
-			EventName: "a5_calls", Name: "Calls", Unit: "calls", Aggregation: "sum",
+			EventName: "a5_calls", Name: "Calls", Unit: "calls",
 		})
 		if err != nil {
 			t.Fatalf("create meter: %v", err)

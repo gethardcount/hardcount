@@ -13,7 +13,6 @@ import {
 } from '@/lib/api'
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 import { LoadError } from '@/components/LoadError'
-import { METER_AGGREGATIONS, meterAggregationHelp, meterAggregationLabel } from '@/lib/meterLabels'
 import { showApiError } from '@/lib/formErrors'
 import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 
@@ -124,7 +123,7 @@ export default function PricingPage() {
         <div className="max-w-3xl">
           <h1 className="text-2xl font-semibold text-foreground">Pricing</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Set what you charge. A meter counts something your customers use, like API calls or tokens.
+            Set what you charge. A meter adds up something your customers use, like API calls or tokens.
             A plan has a base fee and the prices of its meters' usage. To bill a customer, you put
             them on a plan with a subscription.
           </p>
@@ -255,7 +254,6 @@ export default function PricingPage() {
                           <TableHead>Event name</TableHead>
                           <TableHead>Unit</TableHead>
                           <TableHead>Priced by</TableHead>
-                          <TableHead>Aggregation</TableHead>
                           <TableHead>Created</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -289,7 +287,6 @@ export default function PricingPage() {
                                 </TableCell>
                               )
                             })()}
-                            <TableCell><Badge variant={badgeVariant(m.aggregation)}>{meterAggregationLabel(m.aggregation)}</Badge></TableCell>
                             <TableCell className="text-muted-foreground">{formatDate(m.created_at)}</TableCell>
                           </TableRow>
                         ))}
@@ -343,7 +340,7 @@ export default function PricingPage() {
 /* ─── Create Meter Dialog ─── */
 
 function CreateMeterDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (meterId?: string) => void }) {
-  const [form, setForm] = useState({ event_name: '', name: '', unit: 'unit', aggregation: 'sum' })
+  const [form, setForm] = useState({ event_name: '', name: '', unit: 'unit' })
   const [saving, setSaving] = useState(false)
 
   const submit = async (e: React.FormEvent) => {
@@ -364,7 +361,7 @@ function CreateMeterDialog({ onClose, onCreated }: { onClose: () => void; onCrea
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Create meter</DialogTitle>
-          <DialogDescription>A meter counts one thing your customers use, like API calls or tokens.</DialogDescription>
+          <DialogDescription>A meter adds up one thing your customers use, like API calls or tokens.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
           <div>
@@ -380,30 +377,14 @@ function CreateMeterDialog({ onClose, onCreated }: { onClose: () => void; onCrea
               The name your app sends with each usage event, e.g. api_calls.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label>Unit Label</Label>
-              <Input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
-                placeholder="unit" className="mt-1" />
-              <p className="text-xs text-muted-foreground mt-1">e.g. call, request, GB</p>
-            </div>
-            <div>
-              <Label>Aggregation</Label>
-              <Select items={METER_AGGREGATIONS.map(a => ({ value: a.value, label: a.label }))} value={form.aggregation} onValueChange={v => setForm(f => ({ ...f, aggregation: v ?? '' }))}>
-                <SelectTrigger className="w-full mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {METER_AGGREGATIONS.map(o => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground mt-1">{meterAggregationHelp(form.aggregation)} Fixed once the meter has a usage event.</p>
-            </div>
+          <div>
+            <Label>Unit Label</Label>
+            <Input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+              placeholder="unit" className="mt-1" />
+            <p className="text-xs text-muted-foreground mt-1">e.g. call, request, GB</p>
           </div>
           <p className="text-xs text-muted-foreground">
-            A meter only counts. Its usage is billed by the plans that add a price for it.
+            Its usage is billed by the plans that add a price for it.
           </p>
 
           <DialogFooter>

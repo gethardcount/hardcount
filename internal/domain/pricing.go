@@ -173,42 +173,17 @@ func (o CustomerPriceOverride) ApplyTo(p PlanPrice) PlanPrice {
 	return p
 }
 
-// Meter is a stream of usage events with one event_name, and how its events
-// roll up into a period's quantity.
+// Meter is a stream of usage events with one event_name. A period's usage is
+// the sum of their quantities (ADR-130 §2).
 type Meter struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenant_id,omitempty"`
 	// EventName is the event_name a usage event names this meter by.
-	EventName string `json:"event_name"`
-	Name      string `json:"name"`
-	// Aggregation is how the meter rolls up its events into a period's
-	// quantity, one of the Aggregation* values. Every price of the meter
-	// bills under it. It cannot change once the meter has events (ADR-130
-	// §2).
-	Unit        string    `json:"unit"`
-	Aggregation string    `json:"aggregation"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-// The meter aggregations (ADR-130 §2). A meter has one, and every price of
-// the meter bills its events under it: sum adds the quantities, count counts
-// the events, max takes the highest quantity, and last takes the latest
-// event's quantity, by timestamp and then by id.
-const (
-	AggregationSum   = "sum"
-	AggregationCount = "count"
-	AggregationMax   = "max"
-	AggregationLast  = "last"
-)
-
-// ValidAggregation reports whether agg is one of the meter aggregations.
-func ValidAggregation(agg string) bool {
-	switch agg {
-	case AggregationSum, AggregationCount, AggregationMax, AggregationLast:
-		return true
-	}
-	return false
+	EventName string    `json:"event_name"`
+	Name      string    `json:"name"`
+	Unit      string    `json:"unit"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // MeterUnitDisplayScale is the display-scale convention for a meter unit.
@@ -311,7 +286,7 @@ func ClaimsOf(prices []PlanPrice) []UsageClaim {
 }
 
 // ClaimedUsage is one bucket of a meter's usage over a window: the events a
-// price claimed, rolled up under the meter's aggregation. PriceID "" is the
+// price claimed, summed. PriceID "" is the
 // unclaimed bucket, the events no price took.
 type ClaimedUsage struct {
 	PriceID  string          `json:"price_id,omitempty"`

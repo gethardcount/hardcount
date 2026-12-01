@@ -69,7 +69,6 @@ var notListRoutes = map[string]string{
 	"/v1/invoices/{id}/unused-credit":        "one object: what refunding a top-up's unused credit returns",
 	"/v1/subscriptions/{id}/timeline":        "one subscription's timeline, with its own truncated flag",
 	"/v1/webhook_events/{id}/deliveries":     "one event's delivery history; attempt numbers count across all of it",
-	"/v1/webhook_events/stream":              "server-sent events",
 	"/v1/members":                            "the team page: members and pending invitations in one answer (dashboard session only)",
 	"/v1/analytics/overview":                 "one object of figures",
 	"/v1/analytics/revenue-chart":            "a chart series for one period",
@@ -148,10 +147,10 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 
 	// The fixture: at least two rows in every list it can fill.
 	meterA := id(call("POST", "/v1/meters", map[string]any{
-		"event_name": "paging_a", "name": "Paging A", "unit": "call", "aggregation": "sum",
+		"event_name": "paging_a", "name": "Paging A", "unit": "call",
 	}).want(t, 201, "meter A"))
 	meterB := id(call("POST", "/v1/meters", map[string]any{
-		"event_name": "paging_b", "name": "Paging B", "unit": "call", "aggregation": "sum",
+		"event_name": "paging_b", "name": "Paging B", "unit": "call",
 	}).want(t, 201, "meter B"))
 	planBody := func(code string, meters ...string) map[string]any {
 		prices := []map[string]any{}

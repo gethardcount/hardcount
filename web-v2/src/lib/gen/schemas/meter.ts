@@ -4,18 +4,17 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { MeterAggregation } from './meterAggregation';
 
 /**
- * A meter counts one kind of usage: every usage event that sends its
- * `event_name`. A meter has no price of its own. Plans price it
+ * A meter adds up one kind of usage: the quantities of the events that
+ * send its `event_name`. A meter has no price of its own. Plans price it
  * (`/v1/plans/{id}/prices`). Create, list, get and update meters
  * under `/v1/meters`.
  */
@@ -37,23 +36,6 @@ export interface Meter {
      * `unit` when none was given.
      */
   unit: string;
-  /**
-     * How the meter rolls its events into one quantity per billing
-     * period: `sum` adds the quantities, `count` counts the events,
-     * `max` takes the highest quantity, and `last` takes the latest
-     * event's quantity, by timestamp, then by id. Every price of the
-     * meter bills under it. Fixed once the meter has a usage event
-     * (see `has_usage`).
-     */
-  aggregation: MeterAggregation;
-  /**
-     * Whether the meter has usage events. Once it has, its
-     * `aggregation` cannot change. Held usage for its `event_name`
-     * does not count until it is released. Returned when you create,
-     * get or update one meter; the meter list leaves it out. A create
-     * or update that succeeded leaves it out if it could not be read.
-     */
-  has_usage?: boolean;
   /** When the meter was created. */
   created_at: string;
   /** When the meter was last changed. */

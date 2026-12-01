@@ -151,7 +151,7 @@ func TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt(t *testing
 // Mutation check: answer no status for NotOnPlan → absent.
 func TestBillingStatus_NotOnPlan(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
-	r.newMeter("seats", "sum")
+	r.newMeter("seats")
 	n0 := unbilledCount(t, "not_on_plan", "api")
 
 	out := r.postLabelled("seats", "seats-open", lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 3), 9, nil)
@@ -186,7 +186,7 @@ func TestBillingStatus_NotOnPlan(t *testing.T) {
 // answered with no status but not billed.
 func TestBillingStatus_NoPrice(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_labels",
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}},
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "1"}},
@@ -239,7 +239,7 @@ func TestBillingStatus_NoPrice(t *testing.T) {
 // → the current-period event carries no status but is not billed.
 func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_edit", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
 	started := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
 	r.newSub("sub", plan, started.Add(time.Hour))
@@ -307,8 +307,8 @@ func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 // index → the statuses shift past the replayed event.
 func TestBillingStatus_BatchAnswersPerIndex(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
-	r.newMeter("seats", "sum")
+	tokens := r.newMeter("tokens")
+	r.newMeter("seats")
 	plan := r.planPricing("plan_batch", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
 	r.newSub("sub", plan, lagP0.AddDate(0, 0, 1))
 	at := lagP0.AddDate(0, 0, 4)
@@ -367,7 +367,7 @@ func TestBillingStatus_BatchAnswersPerIndex(t *testing.T) {
 // with no subscription answers outside_subscription 2. Neither is billed.
 func TestBillingStatus_LiteLLMCounts(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_llm", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "claude-x"}})
 
 	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagP0.AddDate(0, 0, 1),
@@ -404,7 +404,7 @@ func TestBillingStatus_LiteLLMCounts(t *testing.T) {
 // no_price.
 func TestBillingStatus_HeldReleaseCountsNoPrice(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_held", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
 	r.newSub("held", plan, lagP0)
 	out := r.heldRelease(lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 4))

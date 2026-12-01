@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -16,21 +16,8 @@ import type { UsageAggregateByMeterItemDailyItem } from './usageAggregateByMeter
 export type UsageAggregateByMeterItem = {
   /** The meter (`hc_mtr_…`). */
   meter_id: string;
-  /** Plain sum of reported quantities, as a decimal string. */
+  /** Sum of the reported quantities, as a decimal string. */
   total: string;
-  /**
-     * The meter's aggregation (`sum`, `count`, `max`, `last`),
-     * which every price of the meter bills under. Empty when
-     * unknown.
-     */
-  aggregation: string;
-  /**
-     * Usage under the meter's aggregation, as a decimal string.
-     * `max` and `last` take each customer's peak or latest
-     * reading in the window and add them across customers.
-     * Billing applies them per billing period.
-     */
-  value: string;
   /** Number of matching events on this meter. */
   events: number;
   /** Distinct customers with events on this meter. */

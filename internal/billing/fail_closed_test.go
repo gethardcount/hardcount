@@ -91,10 +91,7 @@ func (f *failingSettings) Get(context.Context, string) (domain.TenantSettings, e
 	return domain.TenantSettings{}, errBlip
 }
 
-// A meter whose read fails ONCE (a blip on the aggregation lookup) fails the
-// close; it retries next tick. It used to default the aggregation to "sum" and
-// carry on — every later read of the meter succeeded, so a max/last meter was
-// billed its TOTAL usage instead of its peak or last value, silently.
+// A meter whose read fails ONCE fails the close; it retries next tick.
 type blipOncePricing struct {
 	*mockPricing
 	meterID string

@@ -6,7 +6,7 @@ import { env, seedFile } from './fixtures/env'
 import { openedDialog } from './fixtures/dialog'
 import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
 import {
-  billedCustomer, createCustomer, createPlan, createSubscription, subscribedCustomer, invoicesFor,
+  billedCustomer, createCustomer, createPlan, createSubscription, subscribedCustomer, invoicesFor, tokensMeter,
   type Customer, type Invoice, type Plan, type Seed, type Subscription,
 } from './fixtures/seed'
 
@@ -314,11 +314,11 @@ test('the Home cards show credit held, credit sold, paid and usage billed, each 
   await expect(page.getByRole('main').getByText(/^(MRR|Customers|Failed payments)$/)).toHaveCount(0)
 })
 
-test('the Usage page shows a Maximum meter as its peak per customer, not the sum', async ({ page }) => {
+test('the Usage page shows a meter\'s total over all customers, in its unit', async ({ page }) => {
   const id = uniq()
   const key = `e2e_storage_${id}`
   const meter = await api<{ id: string; name: string }>('POST', '/meters', {
-    event_name: key, name: `E2E Storage across every region and every storage tier ${id}`, unit: 'GB', aggregation: 'max',
+    event_name: key, name: `E2E Storage across every region and every storage tier ${id}`, unit: 'GB',
   })
   const a = await createCustomer()
   const b = await createCustomer()
@@ -329,10 +329,8 @@ test('the Usage page shows a Maximum meter as its peak per customer, not the sum
   await page.goto(`/usage?meter=${meter.id}`)
   await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible()
   const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: meter.name, exact: true }) })
-  // 140 (A's peak) + 210 (B's peak), never 140 + 210 + 120 = 470.
-  await expect(row).toContainText('350 GB')
-  await expect(row).toContainText('Peak reading per customer, added across 2 customers')
-  await expect(row).not.toContainText('470')
+  await expect(row).toContainText('470 GB')
+  await expect(row).toContainText('3 events · 2 customers')
   // A long meter name is shown in full (it wraps), never cut off.
   const name = row.getByRole('link', { name: meter.name, exact: true })
   expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -341,7 +339,7 @@ test('the Usage page shows a Maximum meter as its peak per customer, not the sum
 test('Usage: a half-typed dimension shows a hint, and Export CSV holds only the filtered rows', async ({ page }) => {
   const id = uniq()
   const key = `e2e_tokens_${id}`
-  const meter = await api<{ id: string }>('POST', '/meters', { event_name: key, name: `E2E Tokens ${id}`, unit: 'token', aggregation: 'sum' })
+  const meter = await api<{ id: string }>('POST', '/meters', { event_name: key, name: `E2E Tokens ${id}`, unit: 'token' })
   const customer = await createCustomer()
   for (const [model, quantity] of [['gpt-4o', '5'], ['gpt-4o', '7'], ['gpt-4o-mini', '11']] as const) {
     await api('POST', '/usage-events', {
@@ -824,7 +822,7 @@ test("the customer's Activity card says a chosen window is an estimate, not a pr
 test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 0.00008', async ({ page }) => {
   const id = uniq()
   const meter = await api<{ id: string; event_name: string }>('POST', '/meters', {
-    event_name: `e2e_gb_hours_${id}`, name: `E2E GB-hours ${id}`, unit: 'GB-hour', aggregation: 'sum',
+    event_name: `e2e_gb_hours_${id}`, name: `E2E GB-hours ${id}`, unit: 'GB-hour',
   })
   const plan = await api<Plan>('POST', '/plans', {
     code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0,
@@ -1462,17 +1460,8 @@ test('list pages say what each one is for', async ({ page }) => {
 // lost. The Usage page says so in plain words, and once the customer exists
 // a Release records each row once.
 test('held LiteLLM usage is shown on the Usage page and released once', async ({ page }) => {
-  // The LiteLLM mapper writes to the `tokens` meter. Create it if this
-  // database has none; a parallel creator winning the race is fine.
-  const meters = await apiListAll<{ event_name: string }>('/meters')
-  if (!meters.some(m => m.event_name === 'tokens')) {
-    try {
-      await api('POST', '/meters', { event_name: 'tokens', name: 'Tokens', unit: 'token', aggregation: 'sum' })
-    } catch (e) {
-      const again = await apiListAll<{ event_name: string }>('/meters')
-      if (!again.some(m => m.event_name === 'tokens')) throw e
-    }
-  }
+  // The LiteLLM mapper writes to the `tokens` meter.
+  await tokensMeter()
 
   const id = uniq()
   const ext = `held_${id}`
@@ -1525,17 +1514,7 @@ test('held LiteLLM usage is shown on the Usage page and released once', async ({
 // that takes them are never called invoiced. The release toast says no
 // price matches them, and the API answer counts them as no_price.
 test('held usage released into a plan with no matching price says so', async ({ page }) => {
-  const meters = await apiListAll<{ id: string; event_name: string }>('/meters')
-  let tokens = meters.find(m => m.event_name === 'tokens')
-  if (!tokens) {
-    try {
-      tokens = await api<{ id: string; event_name: string }>('POST', '/meters', { event_name: 'tokens', name: 'Tokens', unit: 'token', aggregation: 'sum' })
-    } catch (e) {
-      const again = await apiListAll<{ id: string; event_name: string }>('/meters')
-      tokens = again.find(m => m.event_name === 'tokens')
-      if (!tokens) throw e
-    }
-  }
+  const tokens = await tokensMeter()
 
   const id = uniq()
   const ext = `noprice_${id}`

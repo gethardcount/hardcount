@@ -62,7 +62,7 @@ func newCustomerUsageFixture(t *testing.T, name string) *customerUsageFixture {
 // meter creates a meter.
 func (f *customerUsageFixture) meter(t *testing.T, ctx context.Context, eventName string) domain.Meter {
 	t.Helper()
-	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{EventName: eventName, Name: eventName, Unit: "tokens", Aggregation: "sum"})
+	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{EventName: eventName, Name: eventName, Unit: "tokens"})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
 	}

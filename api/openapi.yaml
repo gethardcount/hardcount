@@ -4,7 +4,7 @@ info:
   description: |
     The HTTP API of Hardcount, the open-source usage-based billing engine.
     Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
-    routes answer a PDF, CSV or event stream), and amounts are whole numbers
+    routes answer a PDF or CSV), and amounts are whole numbers
     in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
     `InboundWebhooks` are not for your code. More:
     [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -630,11 +630,11 @@ components:
     Meter:
       type: object
       description: |
-        A meter counts one kind of usage: every usage event that sends its
-        `event_name`. A meter has no price of its own. Plans price it
+        A meter adds up one kind of usage: the quantities of the events that
+        send its `event_name`. A meter has no price of its own. Plans price it
         (`/v1/plans/{id}/prices`). Create, list, get and update meters
         under `/v1/meters`.
-      required: [id, event_name, name, unit, aggregation, created_at, updated_at]
+      required: [id, event_name, name, unit, created_at, updated_at]
       properties:
         id:
           type: string
@@ -656,24 +656,6 @@ components:
           description: |
             The unit of the quantity, such as `tokens` or `seconds`.
             `unit` when none was given.
-        aggregation:
-          type: string
-          enum: [sum, count, max, last]
-          description: |
-            How the meter rolls its events into one quantity per billing
-            period: `sum` adds the quantities, `count` counts the events,
-            `max` takes the highest quantity, and `last` takes the latest
-            event's quantity, by timestamp, then by id. Every price of the
-            meter bills under it. Fixed once the meter has a usage event
-            (see `has_usage`).
-        has_usage:
-          type: boolean
-          description: |
-            Whether the meter has usage events. Once it has, its
-            `aggregation` cannot change. Held usage for its `event_name`
-            does not count until it is released. Returned when you create,
-            get or update one meter; the meter list leaves it out. A create
-            or update that succeeded leaves it out if it could not be read.
         created_at:
           type: string
           format: date-time
@@ -688,8 +670,6 @@ components:
         event_name: tokens
         name: Tokens
         unit: tokens
-        aggregation: sum
-        has_usage: true
         created_at: "2026-09-15T09:00:00Z"
         updated_at: "2026-09-15T09:00:00Z"
 
@@ -3354,8 +3334,8 @@ components:
       type: object
       description: |
         A meter a recipe creates, or reuses when one with the same
-        `event_name` and aggregation exists.
-      required: [event_name, name, unit, aggregation]
+        `event_name` exists.
+      required: [event_name, name, unit]
       properties:
         event_name:
           type: string
@@ -3366,16 +3346,10 @@ components:
         unit:
           type: string
           description: The unit of the quantity, such as `seconds`.
-        aggregation:
-          type: string
-          description: |
-            How the meter rolls its events into one quantity per period, one
-            of `sum`, `count`, `max` or `last`.
       example:
-        event_name: gpu_seconds
-        name: GPU seconds
-        unit: seconds
-        aggregation: sum
+        event_name: tokens
+        name: Tokens
+        unit: tokens
 
     RecipePlan:
       type: object
@@ -3417,49 +3391,54 @@ components:
           items:
             $ref: "#/components/schemas/RecipePrice"
       example:
-        code: gpu_compute_pro
-        name: GPU Compute
+        code: ai_api_pro
+        name: AI API
         currency: USD
         billing_interval: monthly
         base_amount_cents: 0
         prices:
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: h100
+              model: claude-opus-4.5
+              token_type: input
             mode: per_unit
-            unit_amount_cents: "0.1525"
+            unit_amount_cents: "0.0005"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: a100
+              model: claude-opus-4.5
+              token_type: output
             mode: per_unit
-            unit_amount_cents: "0.14"
+            unit_amount_cents: "0.0025"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: a40
+              model: claude-opus-4.5
+              token_type: cache_read
             mode: per_unit
-            unit_amount_cents: "0.0575"
+            unit_amount_cents: "0.00005"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: t4
+              model: claude-opus-4.5
+              token_type: cache_write_5m
             mode: per_unit
-            unit_amount_cents: "0.0225"
+            unit_amount_cents: "0.000625"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
-          - meter: gpu_seconds
+          - meter: tokens
             dimension_match:
-              gpu_type: cpu
+              model: claude-opus-4.5
+              token_type: cache_write_1h
             mode: per_unit
-            unit_amount_cents: "0.01"
+            unit_amount_cents: "0.001"
             tiers: []
             package_size: 0
             package_amount_cents: "0"
@@ -3564,10 +3543,10 @@ components:
       example:
         id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        recipe_key: replicate_style
-        recipe_version: 7.0.0
+        recipe_key: anthropic_style
+        recipe_version: 12.0.0
         overrides:
-          plan_name: GPU Pro
+          plan_name: Claude API
         created_objects:
           meter_ids:
             - hc_mtr_dajr122q3gpgqfoq5c18
@@ -3593,7 +3572,7 @@ components:
       properties:
         key:
           type: string
-          description: The recipe's key, used in the recipe routes, such as `replicate_style`.
+          description: The recipe's key, used in the recipe routes, such as `anthropic_style`.
         version:
           type: string
           description: The recipe's version.
@@ -3622,28 +3601,33 @@ components:
           items:
             $ref: "#/components/schemas/RecipePlan"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3654,61 +3638,65 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
-            aggregation: sum
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
@@ -3730,28 +3718,33 @@ components:
             instantiated:
               $ref: "#/components/schemas/RecipeInstance"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3762,75 +3755,79 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
-            aggregation: sum
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
-          prices: 5
+          prices: 135
         instantiated:
           id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-          recipe_key: replicate_style
-          recipe_version: 7.0.0
+          recipe_key: anthropic_style
+          recipe_version: 12.0.0
           overrides:
-            plan_name: GPU Pro
+            plan_name: Claude API
           created_objects:
             meter_ids:
               - hc_mtr_dajr122q3gpgqfoq5c18
@@ -3855,28 +3852,33 @@ components:
             creates:
               $ref: "#/components/schemas/RecipeCreates"
       example:
-        key: replicate_style
-        version: 7.0.0
-        name: GPU compute pricing (per-second)
+        key: anthropic_style
+        version: 12.0.0
+        name: Anthropic (Claude) token pricing
         summary: |
-          Ready-made pricing for reselling GPU compute. Bills each customer per
-          second of GPU time, at a separate rate for each GPU type (H100, A100,
-          A40, T4, CPU), on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+          customer per token — with separate rates for every model and for input,
+          output, and cached tokens — on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for GPU compute time:
+          Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-            • A usage meter that counts GPU-seconds. Each event you send must
-              carry the seconds consumed since that job's previous report (a
-              per-interval delta), not a cumulative running total — the meter
-              sums deltas, and cumulative totals would under-bill whenever two
-              jobs share a GPU class
-            • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-              and CPU
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+            • Separate rates for input, output, cache reads and cache writes. Cache
+              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+              and a higher one above that (a prompt counts input, cache reads and
+              cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Replicate's public per-second rates — a starting point
-          you'll edit to your own margins after setup. Before installing, you can
-          set the currency and the plan's name.
+          Prices start at Anthropic's public list rates — a starting point you'll
+          edit to your own margins after setup. Before installing, you can set the
+          currency and the plan's name.
         overridable:
           - key: currency
             type: string
@@ -3887,75 +3889,79 @@ components:
               - GBP
           - key: plan_name
             type: string
-            default: GPU Compute
+            default: AI API
             max_length: 80
           - key: plan_code
             type: string
-            default: gpu_compute_pro
+            default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
-            aggregation: sum
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
         plans:
-          - code: gpu_compute_pro
-            name: GPU Compute
+          - code: ai_api_pro
+            name: AI API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
-          prices: 5
+          prices: 135
 
     RecipePreviewObjects:
       type: object
       description: >-
         What an install creates: the meters, and each plan with its prices.
         Both arrays are always present. An install reuses a meter that
-        already exists with the same `event_name` and aggregation.
+        already exists with the same `event_name`.
       required: [meters, plans]
       properties:
         meters:
@@ -3973,54 +3979,58 @@ components:
             $ref: "#/components/schemas/RecipePlan"
       example:
         meters:
-          - event_name: gpu_seconds
-            name: GPU seconds
-            unit: seconds
-            aggregation: sum
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
         plans:
-          - code: gpu_compute_pro
-            name: GPU Pro
+          - code: ai_api_pro
+            name: Claude API
             currency: USD
             billing_interval: monthly
             base_amount_cents: 0
             prices:
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: h100
+                  model: claude-opus-4.5
+                  token_type: input
                 mode: per_unit
-                unit_amount_cents: "0.1525"
+                unit_amount_cents: "0.0005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a100
+                  model: claude-opus-4.5
+                  token_type: output
                 mode: per_unit
-                unit_amount_cents: "0.14"
+                unit_amount_cents: "0.0025"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: a40
+                  model: claude-opus-4.5
+                  token_type: cache_read
                 mode: per_unit
-                unit_amount_cents: "0.0575"
+                unit_amount_cents: "0.00005"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: t4
+                  model: claude-opus-4.5
+                  token_type: cache_write_5m
                 mode: per_unit
-                unit_amount_cents: "0.0225"
+                unit_amount_cents: "0.000625"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
-              - meter: gpu_seconds
+              - meter: tokens
                 dimension_match:
-                  gpu_type: cpu
+                  model: claude-opus-4.5
+                  token_type: cache_write_1h
                 mode: per_unit
-                unit_amount_cents: "0.01"
+                unit_amount_cents: "0.001"
                 tiers: []
                 package_size: 0
                 package_amount_cents: "0"
@@ -4046,11 +4056,12 @@ components:
                 type: string
         - $ref: "#/components/schemas/PriceShape"
       example:
-        meter: gpu_seconds
+        meter: tokens
         dimension_match:
-          gpu_type: h100
+          model: claude-opus-4.5
+          token_type: input
         mode: per_unit
-        unit_amount_cents: "0.1525"
+        unit_amount_cents: "0.0005"
         tiers: []
         package_size: 0
         package_amount_cents: "0"
@@ -4076,58 +4087,62 @@ components:
           items:
             type: string
       example:
-        key: replicate_style
-        version: 7.0.0
+        key: anthropic_style
+        version: 12.0.0
         objects:
           meters:
-            - event_name: gpu_seconds
-              name: GPU seconds
-              unit: seconds
-              aggregation: sum
+            - event_name: tokens
+              name: Tokens
+              unit: tokens
           plans:
-            - code: gpu_compute_pro
-              name: GPU Pro
+            - code: ai_api_pro
+              name: Claude API
               currency: USD
               billing_interval: monthly
               base_amount_cents: 0
               prices:
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: h100
+                    model: claude-opus-4.5
+                    token_type: input
                   mode: per_unit
-                  unit_amount_cents: "0.1525"
+                  unit_amount_cents: "0.0005"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: a100
+                    model: claude-opus-4.5
+                    token_type: output
                   mode: per_unit
-                  unit_amount_cents: "0.14"
+                  unit_amount_cents: "0.0025"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: a40
+                    model: claude-opus-4.5
+                    token_type: cache_read
                   mode: per_unit
-                  unit_amount_cents: "0.0575"
+                  unit_amount_cents: "0.00005"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: t4
+                    model: claude-opus-4.5
+                    token_type: cache_write_5m
                   mode: per_unit
-                  unit_amount_cents: "0.0225"
+                  unit_amount_cents: "0.000625"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
-                - meter: gpu_seconds
+                - meter: tokens
                   dimension_match:
-                    gpu_type: cpu
+                    model: claude-opus-4.5
+                    token_type: cache_write_1h
                   mode: per_unit
-                  unit_amount_cents: "0.01"
+                  unit_amount_cents: "0.001"
                   tiers: []
                   package_size: 0
                   package_amount_cents: "0"
@@ -4467,8 +4482,7 @@ components:
                 description: |
                   Quantity per meter ID for that day, as a decimal string:
                   the sum of the day's event quantities, including usage
-                  no price takes. So the days need not add up to a meter's
-                  `total_quantity`, which uses the meter's aggregation.
+                  no price takes, which a meter's `total_quantity` leaves out.
                   Empty on a day with no usage.
                 additionalProperties:
                   type: string
@@ -4538,8 +4552,8 @@ components:
         total_quantity:
           type: string
           description: |
-            The usage the meter's prices took, as a decimal string, under
-            the meter's aggregation. Usage no price took is left out.
+            The usage the meter's prices took, as a decimal string. Usage no
+            price took is left out.
         total_amount_cents:
           type: integer
           format: int64
@@ -6990,8 +7004,7 @@ components:
           type: string
           description: |
             Sum of all matching quantities across meters, as a decimal
-            string. It adds different units and ignores each meter's
-            aggregation; use `by_meter[].value` instead.
+            string. It adds different units; use `by_meter[].total` instead.
         active_meters:
           type: integer
           description: Distinct meters among the matching events.
@@ -7003,27 +7016,14 @@ components:
           description: One row per meter, largest total first.
           items:
             type: object
-            required: [meter_id, total, aggregation, value, events, customers, peak, daily]
+            required: [meter_id, total, events, customers, peak, daily]
             properties:
               meter_id:
                 type: string
                 description: The meter (`hc_mtr_…`).
               total:
                 type: string
-                description: Plain sum of reported quantities, as a decimal string.
-              aggregation:
-                type: string
-                description: |
-                  The meter's aggregation (`sum`, `count`, `max`, `last`),
-                  which every price of the meter bills under. Empty when
-                  unknown.
-              value:
-                type: string
-                description: |
-                  Usage under the meter's aggregation, as a decimal string.
-                  `max` and `last` take each customer's peak or latest
-                  reading in the window and add them across customers.
-                  Billing applies them per billing period.
+                description: Sum of the reported quantities, as a decimal string.
               events:
                 type: integer
                 description: Number of matching events on this meter.
@@ -7046,7 +7046,7 @@ components:
                       description: The calendar day, `YYYY-MM-DD`, in `tz`.
                     value:
                       type: string
-                      description: The day's usage under the meter's aggregation.
+                      description: The sum of the day's quantities.
       example:
         total_events: 268
         total_units: "805500"
@@ -7055,8 +7055,6 @@ components:
         by_meter:
           - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
             total: "805500"
-            aggregation: sum
-            value: "805500"
             events: 268
             customers: 1
             peak: "48000"
@@ -8444,58 +8442,6 @@ components:
         delivery_id: hc_whd_dbj84bqq3gpgqfoq5c9k
         status: queued
 
-    WebhookStreamFrame:
-      type: object
-      description: The JSON in each `data:` line of `/v1/webhook_events/stream`.
-      required: [event_id, event_type, customer_id, status, last_attempt_at, created_at, livemode, replay_of_event_id]
-      properties:
-        event_id:
-          type: string
-          description: The event's id. For a replay, the replay's own id.
-        event_type:
-          type: string
-          description: The event's type, such as `invoice.finalized`.
-        customer_id:
-          type: string
-          description: |
-            The customer the event is about: the `customer_id` of the
-            resource in `data` (its `id` for a `customer.*` event), or empty.
-            For an event queued before `data` held the resource, its
-            `data.customer_id`.
-        status:
-          type: string
-          description: |
-            Delivery state. Frames sent after the first batch send `pending` (a new event or
-            replay), `succeeded` (one delivery got a 2xx answer) or `failed`
-            (one delivery failed for good). Frames in the first batch send
-            the event's roll-up over all its deliveries: `pending`, `failed`,
-            `delivered` (every delivery succeeded) or `no_endpoints`.
-        last_attempt_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the delivery result this frame reports happened. null in the first batch and in a new event's first frame.
-        created_at:
-          type: string
-          format: date-time
-          description: When the event was created.
-        livemode:
-          type: boolean
-          description: The event's mode. Frames sent after the first batch are not filtered by mode, so check it.
-        replay_of_event_id:
-          type: string
-          nullable: true
-          description: The original event, when this frame is about a replay. null otherwise.
-      example:
-        event_id: hc_whevt_dbj84biq3gpgqfoq5c8g
-        event_type: credit.balance_depleted
-        customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-        status: succeeded
-        last_attempt_at: "2026-11-01T00:05:01Z"
-        created_at: "2026-11-01T00:05:00Z"
-        livemode: false
-        replay_of_event_id: null
-
     HostedInvoice:
       type: object
       description: |
@@ -9110,7 +9056,7 @@ components:
         `GET /v1/webhook-endpoints/events` lists them. Each delivery POSTs
         `{"id", "event_type", "created_at", "data"}` to the endpoint, where
         `data` is this event's `payload`.
-      required: [id, livemode, event_type, payload, created_at]
+      required: [id, livemode, event_type, payload, created_at, delivery_status]
       properties:
         id:
           type: string
@@ -9148,6 +9094,20 @@ components:
             Set on a replay. The original event it copies; a replay of a
             replay points to that same original. Absent on an original
             event.
+        customer_id:
+          type: string
+          description: |
+            The customer the event is about: the `customer_id` of the
+            resource in `payload` (its `id` for a `customer.*` event).
+            Absent when the event is about no customer.
+        delivery_status:
+          type: string
+          enum: [pending, failed, delivered, no_endpoints]
+          description: |
+            Where the event's deliveries stand: `pending` (at least one is
+            still to send or to retry), else `failed` (at least one failed
+            for good), else `delivered` (every one succeeded);
+            `no_endpoints` when the event has no delivery.
       example:
         id: hc_whevt_dbj84biq3gpgqfoq5c8g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -9164,6 +9124,8 @@ components:
             total_retired: 0
             total_deducted: 0
         created_at: "2026-11-01T00:05:00Z"
+        customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+        delivery_status: delivered
 
     InvoicePreview:
       type: object
@@ -11794,8 +11756,8 @@ paths:
       operationId: createMeter
       description: |
         Creates a meter. `event_name` is what your usage events send for it,
-        and it cannot change later. `unit` defaults to `unit` and
-        `aggregation` to `sum`. A meter only counts: put its prices on a plan
+        and it cannot change later. `unit` defaults to `unit`. A meter adds
+        up the quantities of its events; put its prices on a plan
         (`POST /v1/plans/{id}/prices`). The create is written to the audit
         log.
       parameters:
@@ -11825,21 +11787,13 @@ paths:
                   description: |
                     The unit of the quantity, such as `tokens` or `seconds`.
                     Empty or left out is `unit`.
-                aggregation:
-                  type: string
-                  enum: [sum, count, max, last]
-                  default: sum
-                  description: |
-                    How the meter rolls its events into one quantity per
-                    billing period. Fixed once the meter has a usage event.
             example:
               event_name: tokens
               name: Tokens
               unit: tokens
-              aggregation: sum
       responses:
         "201":
-          description: The new meter, with `has_usage` false.
+          description: The new meter.
           content:
             application/json:
               schema:
@@ -11850,8 +11804,6 @@ paths:
                 event_name: tokens
                 name: Tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: false
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-09-15T09:00:00Z"
         "400":
@@ -11881,8 +11833,8 @@ paths:
           description: |
             A field failed validation (`validation_error`, `param` names it):
             a missing or too long `event_name` or `name`, an `event_name` with
-            other characters than letters, digits, `-` and `_`, an unknown
-            `aggregation`, or an unknown field.
+            other characters than letters, digits, `-` and `_`, or an
+            unknown field.
           content:
             application/json:
               schema:
@@ -11901,8 +11853,7 @@ paths:
       summary: List meters
       operationId: listMeters
       description: |
-        Meters in the mode of your API key, newest first. The list leaves out
-        `has_usage`.
+        Meters in the mode of your API key, newest first.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -11928,7 +11879,6 @@ paths:
                     event_name: tokens
                     name: Tokens
                     unit: tokens
-                    aggregation: sum
                     created_at: "2026-09-15T09:00:00Z"
                     updated_at: "2026-09-15T09:00:00Z"
                 total: 1
@@ -11947,16 +11897,9 @@ paths:
       summary: Update a meter
       operationId: updateMeter
       description: |
-        Fields omitted are left unchanged. A meter only counts: its prices are
-        on the plans (`/v1/plans/{id}/prices`).
-
-        `aggregation` can change until the meter has a usage event, then it is
-        fixed: a change is refused with 409 `meter_has_usage`. Usage events
-        are counted under the aggregation the meter has; to count differently,
-        make a new meter with another event name. Held usage for its
-        `event_name` does not fix it: it is counted under the meter's
-        aggregation once released. `name` and `unit` can always change, at
-        once. The change is written to the audit log.
+        Fields omitted are left unchanged. Both apply at once. A meter's
+        prices are on the plans (`/v1/plans/{id}/prices`). The change is
+        written to the audit log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: id
@@ -11979,10 +11922,6 @@ paths:
                 unit:
                   type: string
                   description: The new unit. Empty sets it to `unit`.
-                aggregation:
-                  type: string
-                  enum: [sum, count, max, last]
-                  description: The new aggregation. Refused once the meter has a usage event.
             example:
               name: LLM tokens
       responses:
@@ -11998,8 +11937,6 @@ paths:
                 event_name: tokens
                 name: LLM tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: true
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-10-20T08:30:00Z"
         "400":
@@ -12020,28 +11957,13 @@ paths:
                   code: not_found
                   message: meter not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            `meter_has_usage`: the meter has usage events, so its
-            `aggregation` cannot change. `invalid_state`: another write
-            changed the meter during this one.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: meter_has_usage
-                  message: 'Meter "tokens" has usage events, so its aggregation stays sum: its events are counted under it. To count differently, make a new meter with another event name.'
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
             A field failed validation (`validation_error`, `param` names it):
-            an empty or too long `name`, an unknown `aggregation`, or an
-            unknown field such as `event_name`.
+            an empty or too long `name`, or an unknown field such as
+            `event_name`.
           content:
             application/json:
               schema:
@@ -12050,9 +11972,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: "must be one of: sum, count, max, last"
+                  message: unknown field "event_name"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: aggregation
+                  param: event_name
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -12068,7 +11990,7 @@ paths:
             type: string
       responses:
         "200":
-          description: The meter, with `has_usage`.
+          description: The meter.
           content:
             application/json:
               schema:
@@ -12079,8 +12001,6 @@ paths:
                 event_name: tokens
                 name: Tokens
                 unit: tokens
-                aggregation: sum
-                has_usage: true
                 created_at: "2026-09-15T09:00:00Z"
                 updated_at: "2026-09-15T09:00:00Z"
         "401":
@@ -13569,8 +13489,9 @@ paths:
       operationId: listWebhookEvents
       description: |
         Returns the outbound events in the caller's mode, newest first,
-        replays included, each with its full `payload`. An event is listed
-        even when no endpoint subscribed to it.
+        replays included, each with its full `payload` and its
+        `delivery_status`. An event is listed even when no endpoint
+        subscribed to it.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -13606,6 +13527,8 @@ paths:
                         total_retired: 0
                         total_deducted: 0
                     created_at: "2026-11-01T00:05:00Z"
+                    customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                    delivery_status: delivered
                 total: 1
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -13785,65 +13708,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/webhook_events/stream:
-    get:
-      tags: [Webhooks]
-      summary: Stream webhook events as they happen
-      operationId: streamWebhookEvents
-      description: |
-        A long-lived Server-Sent Events stream of the account's outbound
-        webhook events. Accepts the dashboard session cookie or a Bearer
-        key with `apikey:read`. It has no 30-second request timeout.
-
-        On connect, the server sends the 50 newest events, newest first.
-        It then sends a frame for each new event and replay (status
-        `pending`), and for each delivery that succeeds or fails for good.
-        A failed attempt that will be retried sends no frame. Every frame is
-        `event: webhook_event` with a JSON `data:` line. A comment line
-        `: heartbeat` is sent every 15 seconds to keep proxies from closing
-        the connection. The same event can arrive more than once;
-        de-duplicate by `event_id`. A client that reads too slowly can miss
-        frames: reconnect to get the newest 50 again.
-
-        Every 15 seconds the stream checks its cookie or key again. Once the
-        key is revoked or expires, or the session ends, the stream closes with
-        no final frame, and a reconnect with the same credential answers
-        `401`. A failure of the server's credential store does not close an
-        open stream.
-
-        Frames sent after the first batch are not filtered by mode: check
-        `livemode` on each frame. The first batch holds only the caller's
-        mode. The later frames come from the server instance that handled the event, so with
-        several replicas a client sees only that replica's events.
-      responses:
-        "200":
-          description: |
-            Event stream. Each frame's `data` is a WebhookStreamFrame
-            object in JSON.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-                description: |
-                  SSE frames: `event: webhook_event\ndata: <WebhookStreamFrame JSON>\n\n`,
-                  plus `: heartbeat\n\n` comments.
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: The caller lacks the `apikey:read` permission (a usage-only key).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: "insufficient permissions: this key type does not have apikey:read access"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -16250,8 +16114,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of
-            the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Retry with the
+            the customer's billing periods, or the write could not be
+            answered. Retry with the
             same key after `Retry-After` (1 second): the event is recorded
             once.
           content:
@@ -16576,8 +16440,7 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of a
-            customer's billing periods, the read of a meter's aggregation,
-            or the write could not be answered. Retry the whole batch with
+            customer's billing periods, or the write could not be answered. Retry the whole batch with
             the same keys after `Retry-After` (1 second): each event is
             recorded once.
           content:
@@ -16772,8 +16635,8 @@ paths:
         "503":
           description: |
             `ingest_unavailable`: the customer or meter lookup, the read of
-            the customer's billing periods, the read of the meter's
-            aggregation, or the write could not be answered. Retry with the
+            the customer's billing periods, or the write could not be
+            answered. Retry with the
             same key after `Retry-After` (1 second): the event is recorded
             once.
           content:
@@ -16996,12 +16859,8 @@ paths:
       summary: Get usage totals
       description: |
         Event count, quantity totals, and a per-meter breakdown over every
-        usage event matching the filters (no paging). Each `by_meter` row
-        carries `value`, the meter's usage under its own aggregation: a
-        sum, an event count, each customer's peak (Maximum) or each
-        customer's latest reading (Latest value), added across customers.
-        `total` stays the plain sum of reported quantities. `total_units`
-        adds quantities across all meters whatever their units, and is kept
+        usage event matching the filters (no paging). Each `by_meter` row's
+        `total` is the sum of the meter's quantities. `total_units` adds quantities across all meters whatever their units, and is kept
         for compatibility only.
       operationId: aggregateUsageEvents
       parameters:
@@ -17055,8 +16914,6 @@ paths:
                 by_meter:
                   - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     total: "805500"
-                    aggregation: sum
-                    value: "805500"
                     events: 268
                     customers: 1
                     peak: "48000"
@@ -22997,28 +22854,33 @@ paths:
                     $ref: "#/components/schemas/ListTotal"
               example:
                 data:
-                  - key: replicate_style
-                    version: 7.0.0
-                    name: GPU compute pricing (per-second)
+                  - key: anthropic_style
+                    version: 12.0.0
+                    name: Anthropic (Claude) token pricing
                     summary: |
-                      Ready-made pricing for reselling GPU compute. Bills each customer per
-                      second of GPU time, at a separate rate for each GPU type (H100, A100,
-                      A40, T4, CPU), on a monthly plan.
+                      Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+                      customer per token — with separate rates for every model and for input,
+                      output, and cached tokens — on a monthly plan.
                     description: |
-                      Sets up everything you need to bill customers for GPU compute time:
+                      Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-                        • A usage meter that counts GPU-seconds. Each event you send must
-                          carry the seconds consumed since that job's previous report (a
-                          per-interval delta), not a cumulative running total — the meter
-                          sums deltas, and cumulative totals would under-bill whenever two
-                          jobs share a GPU class
-                        • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-                          and CPU
+                        • A usage meter that counts tokens
+                        • Per-token prices for every Claude model on Anthropic's pricing page
+                          on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+                          Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+                          models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+                        • Separate rates for input, output, cache reads and cache writes. Cache
+                          writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+                          cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+                          0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                        • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+                          and a higher one above that (a prompt counts input, cache reads and
+                          cache writes)
                         • A monthly plan your customers subscribe to
 
-                      Prices start at Replicate's public per-second rates — a starting point
-                      you'll edit to your own margins after setup. Before installing, you can
-                      set the currency and the plan's name.
+                      Prices start at Anthropic's public list rates — a starting point you'll
+                      edit to your own margins after setup. Before installing, you can set the
+                      currency and the plan's name.
                     overridable:
                       - key: currency
                         type: string
@@ -23029,75 +22891,79 @@ paths:
                           - GBP
                       - key: plan_name
                         type: string
-                        default: GPU Compute
+                        default: AI API
                         max_length: 80
                       - key: plan_code
                         type: string
-                        default: gpu_compute_pro
+                        default: ai_api_pro
                         pattern: ^[a-z][a-z0-9_]*$
                     meters:
-                      - event_name: gpu_seconds
-                        name: GPU seconds
-                        unit: seconds
-                        aggregation: sum
+                      - event_name: tokens
+                        name: Tokens
+                        unit: tokens
                     plans:
-                      - code: gpu_compute_pro
-                        name: GPU Compute
+                      - code: ai_api_pro
+                        name: AI API
                         currency: USD
                         billing_interval: monthly
                         base_amount_cents: 0
                         prices:
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: h100
+                              model: claude-opus-4.5
+                              token_type: input
                             mode: per_unit
-                            unit_amount_cents: "0.1525"
+                            unit_amount_cents: "0.0005"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: a100
+                              model: claude-opus-4.5
+                              token_type: output
                             mode: per_unit
-                            unit_amount_cents: "0.14"
+                            unit_amount_cents: "0.0025"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: a40
+                              model: claude-opus-4.5
+                              token_type: cache_read
                             mode: per_unit
-                            unit_amount_cents: "0.0575"
+                            unit_amount_cents: "0.00005"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: t4
+                              model: claude-opus-4.5
+                              token_type: cache_write_5m
                             mode: per_unit
-                            unit_amount_cents: "0.0225"
+                            unit_amount_cents: "0.000625"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
-                          - meter: gpu_seconds
+                          - meter: tokens
                             dimension_match:
-                              gpu_type: cpu
+                              model: claude-opus-4.5
+                              token_type: cache_write_1h
                             mode: per_unit
-                            unit_amount_cents: "0.01"
+                            unit_amount_cents: "0.001"
                             tiers: []
                             package_size: 0
                             package_amount_cents: "0"
                     creates:
                       meters: 1
                       plans: 1
-                      prices: 5
+                      prices: 135
                     instantiated:
                       id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                       tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                      recipe_key: replicate_style
-                      recipe_version: 7.0.0
+                      recipe_key: anthropic_style
+                      recipe_version: 12.0.0
                       overrides:
-                        plan_name: GPU Pro
+                        plan_name: Claude API
                       created_objects:
                         meter_ids:
                           - hc_mtr_dajr122q3gpgqfoq5c18
@@ -23151,10 +23017,10 @@ paths:
                 data:
                   - id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    recipe_key: replicate_style
-                    recipe_version: 7.0.0
+                    recipe_key: anthropic_style
+                    recipe_version: 12.0.0
                     overrides:
-                      plan_name: GPU Pro
+                      plan_name: Claude API
                     created_objects:
                       meter_ids:
                         - hc_mtr_dajr122q3gpgqfoq5c18
@@ -23190,38 +23056,43 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       responses:
         "200":
-          description: The recipe, with how many objects it makes.
+          description: The recipe, with how many objects it makes. The example shows the first five of its prices.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RecipeDetail"
               example:
-                key: replicate_style
-                version: 7.0.0
-                name: GPU compute pricing (per-second)
+                key: anthropic_style
+                version: 12.0.0
+                name: Anthropic (Claude) token pricing
                 summary: |
-                  Ready-made pricing for reselling GPU compute. Bills each customer per
-                  second of GPU time, at a separate rate for each GPU type (H100, A100,
-                  A40, T4, CPU), on a monthly plan.
+                  Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
+                  customer per token — with separate rates for every model and for input,
+                  output, and cached tokens — on a monthly plan.
                 description: |
-                  Sets up everything you need to bill customers for GPU compute time:
+                  Sets up everything you need to bill customers for Claude (Anthropic) usage:
 
-                    • A usage meter that counts GPU-seconds. Each event you send must
-                      carry the seconds consumed since that job's previous report (a
-                      per-interval delta), not a cumulative running total — the meter
-                      sums deltas, and cumulative totals would under-bill whenever two
-                      jobs share a GPU class
-                    • A per-second price for each GPU type — H100, A100 (80GB), A40, T4,
-                      and CPU
+                    • A usage meter that counts tokens
+                    • Per-token prices for every Claude model on Anthropic's pricing page
+                      on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+                      Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+                      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
+                    • Separate rates for input, output, cache reads and cache writes. Cache
+                      writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
+                      cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
+                      0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                    • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
+                      and a higher one above that (a prompt counts input, cache reads and
+                      cache writes)
                     • A monthly plan your customers subscribe to
 
-                  Prices start at Replicate's public per-second rates — a starting point
-                  you'll edit to your own margins after setup. Before installing, you can
-                  set the currency and the plan's name.
+                  Prices start at Anthropic's public list rates — a starting point you'll
+                  edit to your own margins after setup. Before installing, you can set the
+                  currency and the plan's name.
                 overridable:
                   - key: currency
                     type: string
@@ -23232,68 +23103,72 @@ paths:
                       - GBP
                   - key: plan_name
                     type: string
-                    default: GPU Compute
+                    default: AI API
                     max_length: 80
                   - key: plan_code
                     type: string
-                    default: gpu_compute_pro
+                    default: ai_api_pro
                     pattern: ^[a-z][a-z0-9_]*$
                 meters:
-                  - event_name: gpu_seconds
-                    name: GPU seconds
-                    unit: seconds
-                    aggregation: sum
+                  - event_name: tokens
+                    name: Tokens
+                    unit: tokens
                 plans:
-                  - code: gpu_compute_pro
-                    name: GPU Compute
+                  - code: ai_api_pro
+                    name: AI API
                     currency: USD
                     billing_interval: monthly
                     base_amount_cents: 0
                     prices:
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: h100
+                          model: claude-opus-4.5
+                          token_type: input
                         mode: per_unit
-                        unit_amount_cents: "0.1525"
+                        unit_amount_cents: "0.0005"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: a100
+                          model: claude-opus-4.5
+                          token_type: output
                         mode: per_unit
-                        unit_amount_cents: "0.14"
+                        unit_amount_cents: "0.0025"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: a40
+                          model: claude-opus-4.5
+                          token_type: cache_read
                         mode: per_unit
-                        unit_amount_cents: "0.0575"
+                        unit_amount_cents: "0.00005"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: t4
+                          model: claude-opus-4.5
+                          token_type: cache_write_5m
                         mode: per_unit
-                        unit_amount_cents: "0.0225"
+                        unit_amount_cents: "0.000625"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
-                      - meter: gpu_seconds
+                      - meter: tokens
                         dimension_match:
-                          gpu_type: cpu
+                          model: claude-opus-4.5
+                          token_type: cache_write_1h
                         mode: per_unit
-                        unit_amount_cents: "0.01"
+                        unit_amount_cents: "0.001"
                         tiers: []
                         package_size: 0
                         package_amount_cents: "0"
                 creates:
                   meters: 1
                   plans: 1
-                  prices: 5
+                  prices: 135
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -23327,7 +23202,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       requestBody:
         content:
@@ -23345,67 +23220,71 @@ paths:
                     Keys you leave out take their defaults.
             example:
               overrides:
-                plan_name: GPU Pro
+                plan_name: Claude API
       responses:
         "200":
-          description: What an install would create.
+          description: What an install would create. The example shows the first five of its prices.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RecipePreviewResult"
               example:
-                key: replicate_style
-                version: 7.0.0
+                key: anthropic_style
+                version: 12.0.0
                 objects:
                   meters:
-                    - event_name: gpu_seconds
-                      name: GPU seconds
-                      unit: seconds
-                      aggregation: sum
+                    - event_name: tokens
+                      name: Tokens
+                      unit: tokens
                   plans:
-                    - code: gpu_compute_pro
-                      name: GPU Pro
+                    - code: ai_api_pro
+                      name: Claude API
                       currency: USD
                       billing_interval: monthly
                       base_amount_cents: 0
                       prices:
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: h100
+                            model: claude-opus-4.5
+                            token_type: input
                           mode: per_unit
-                          unit_amount_cents: "0.1525"
+                          unit_amount_cents: "0.0005"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: a100
+                            model: claude-opus-4.5
+                            token_type: output
                           mode: per_unit
-                          unit_amount_cents: "0.14"
+                          unit_amount_cents: "0.0025"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: a40
+                            model: claude-opus-4.5
+                            token_type: cache_read
                           mode: per_unit
-                          unit_amount_cents: "0.0575"
+                          unit_amount_cents: "0.00005"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: t4
+                            model: claude-opus-4.5
+                            token_type: cache_write_5m
                           mode: per_unit
-                          unit_amount_cents: "0.0225"
+                          unit_amount_cents: "0.000625"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
-                        - meter: gpu_seconds
+                        - meter: tokens
                           dimension_match:
-                            gpu_type: cpu
+                            model: claude-opus-4.5
+                            token_type: cache_write_1h
                           mode: per_unit
-                          unit_amount_cents: "0.01"
+                          unit_amount_cents: "0.001"
                           tiers: []
                           package_size: 0
                           package_amount_cents: "0"
@@ -23442,7 +23321,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: unknown override key "plan_price" for recipe "replicate_style"
+                  message: unknown override key "plan_price" for recipe "anthropic_style"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: overrides
         "429":
@@ -23454,8 +23333,7 @@ paths:
       summary: Install a recipe
       description: |
         Installs the recipe in one transaction: it creates the recipe's
-        meters, reusing a meter that has the same `event_name` and
-        aggregation, then a new plan with the recipe's prices, then the
+        meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
         install record. If a step fails, nothing is installed. It creates
         nothing else: no dunning policy and no webhook endpoint. Reusing a
         meter that other plans price changes none of their prices. When the
@@ -23474,7 +23352,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `replicate_style`.
+          description: The recipe's key, such as `anthropic_style`.
           schema: { type: string }
       requestBody:
         content:
@@ -23492,7 +23370,7 @@ paths:
                     Keys you leave out take their defaults.
             example:
               overrides:
-                plan_name: GPU Pro
+                plan_name: Claude API
       responses:
         "201":
           description: |
@@ -23505,10 +23383,10 @@ paths:
               example:
                 id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                recipe_key: replicate_style
-                recipe_version: 7.0.0
+                recipe_key: anthropic_style
+                recipe_version: 12.0.0
                 overrides:
-                  plan_name: GPU Pro
+                  plan_name: Claude API
                 created_objects:
                   meter_ids:
                     - hc_mtr_dajr122q3gpgqfoq5c18
@@ -23542,12 +23420,10 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            Nothing is installed (`already_exists`). Either a meter with the
-            recipe's `event_name` has another aggregation, so the recipe
-            cannot use it (`param: meter`), or another install that ran at the
-            same time created the meter (`param: event_name`), the plan code
-            (`param: code`) or this recipe's install (`param: recipe_key`)
-            first. Retry those.
+            Nothing is installed (`already_exists`): another install that ran
+            at the same time created the meter (`param: event_name`), the plan
+            code (`param: code`) or this recipe's install
+            (`param: recipe_key`) first. Retry.
           content:
             application/json:
               schema:
@@ -23556,9 +23432,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: already_exists
-                  message: 'Meter "gpu_seconds" already exists and adds up usage another way (usage aggregation: recipe wants sum, existing is max), so the recipe can''t use it. Its aggregation can change only until the meter has a usage event; after that it is fixed.'
+                  message: recipe "anthropic_style" is already installed
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: meter
+                  param: recipe_key
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":

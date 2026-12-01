@@ -48,8 +48,8 @@ Every request passes the root chain, then its group's chain, then its handler. I
 | every other `/v1` route: | CSRF guard, authentication, the route's permission, then one of: |
 | — ordinary | general rate limit, query check, Idempotency, 30 s, the request's time |
 | — usage ingest | ingest rate limit, query check, 30 s, the request's time |
+| — the gate | gate rate limit, query check, 30 s, the request's time |
 | — exports | general rate limit, query check, 5 minutes, the request's time |
-| — the event stream | general rate limit, query check, the request's time |
 
 The query check (`refuseUnknownQuery`) refuses a query parameter the route table does not list for the route. In the signed-in `/v1` groups it comes after authentication, so a caller who is not signed in gets `401` and learns nothing about the route. It comes before Idempotency, so a refused request holds no key. A query string that does not parse is refused whole.
 
@@ -75,7 +75,7 @@ The request's time is bound last, so it is read just before the handler runs: ti
 
 ### Adding a route
 
-1. **Register it** in its handler's `Routes()`, such as `invoice.Handler.Routes`, which `router.go` mounts at `/v1/invoices`. A new handler also needs a mount in `router.go`, in the group whose rate limit, Idempotency and time limit fit it ([the groups](#the-path-of-a-request)): the ordinary group, unless the route sends usage, streams or exports.
+1. **Register it** in its handler's `Routes()`, such as `invoice.Handler.Routes`, which `router.go` mounts at `/v1/invoices`. A new handler also needs a mount in `router.go`, in the group whose rate limit, Idempotency and time limit fit it ([the groups](#the-path-of-a-request)): the ordinary group, unless the route sends usage, asks the gate or exports.
 2. **Add its entry** to `routeTable`, such as:
    ```go
    {"POST", "/v1/invoices/{id}/finalize"}: needs(invoiceWrite).withAudit(explicit("invoice.Service.Finalize (LogInTx)")),

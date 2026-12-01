@@ -4,14 +4,13 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreateMeterBodyAggregation } from './createMeterBodyAggregation';
 
 export type CreateMeterBody = {
   /**
@@ -30,9 +29,4 @@ export type CreateMeterBody = {
      * Empty or left out is `unit`.
      */
   unit?: string;
-  /**
-     * How the meter rolls its events into one quantity per
-     * billing period. Fixed once the meter has a usage event.
-     */
-  aggregation?: CreateMeterBodyAggregation;
 };

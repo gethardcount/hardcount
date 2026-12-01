@@ -354,8 +354,7 @@ func meterSet(planMeters map[string][]string) []string {
 }
 
 // readMeters reads every meter of planMeters once. An unreadable meter is an
-// error (retried per ADR-119): defaulting its aggregation to "sum" billed a
-// max or last meter as its total.
+// error (retried per ADR-119).
 func (e *Engine) readMeters(ctx context.Context, tenantID string, planMeters map[string][]string) (map[string]domain.Meter, error) {
 	meters := map[string]domain.Meter{}
 	for _, planID := range slices.Sorted(maps.Keys(planMeters)) {
@@ -365,7 +364,7 @@ func (e *Engine) readMeters(ctx context.Context, tenantID string, planMeters map
 			}
 			m, err := e.pricing.GetMeter(ctx, tenantID, meterID)
 			if err != nil {
-				return nil, fmt.Errorf("get meter %s aggregation: %w", meterID, err)
+				return nil, fmt.Errorf("get meter %s: %w", meterID, err)
 			}
 			meters[meterID] = m
 		}
@@ -385,7 +384,7 @@ type rateWindow struct {
 // usageReads reads one meter's usage over one window as buckets: the usage
 // each price of the meter takes, and the usage no price takes (PriceID "").
 type usageReads interface {
-	windowBuckets(ctx context.Context, w rateWindow, meter domain.Meter, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error)
+	windowBuckets(ctx context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error)
 }
 
 // catchAllOnly reports whether prices is one price that takes every event
@@ -396,13 +395,11 @@ func catchAllOnly(prices []domain.PlanPrice) bool {
 
 // windowBuckets reads one meter's usage over a window for the period close
 // and the cancel:
-//   - a meter priced by one catch-all price is read by its own aggregation,
-//     in the one read that covers every meter of the invoice for the window
-//     (AggregateForBillingPeriodByAgg); its total is that price's bucket;
+//   - a meter priced by one catch-all price is read in the one read that
+//     covers every meter of the invoice for the window
+//     (AggregateForBillingPeriod); its total is that price's bucket;
 //   - any other meter is read per price (AggregateClaims).
-//
-// Both use the one aggregation the invoice read for the meter (ADR-130 §2).
-func (w *windowUsage) windowBuckets(ctx context.Context, rw rateWindow, meter domain.Meter, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
+func (w *windowUsage) windowBuckets(ctx context.Context, rw rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
 	if catchAllOnly(prices) {
 		total, err := w.meterTotal(ctx, rw.meterID, rw.iv)
 		if err != nil {
@@ -410,7 +407,7 @@ func (w *windowUsage) windowBuckets(ctx context.Context, rw rateWindow, meter do
 		}
 		return []domain.ClaimedUsage{{PriceID: prices[0].ID, Quantity: total}}, nil
 	}
-	return w.claimBuckets(ctx, rw.meterID, meter, prices, rw.iv)
+	return w.claimBuckets(ctx, rw.meterID, prices, rw.iv)
 }
 
 // claimReads is how the previews, the live balance and customer usage read
@@ -420,8 +417,8 @@ type claimReads struct {
 	tenantID, customerID string
 }
 
-func (r claimReads) windowBuckets(ctx context.Context, w rateWindow, meter domain.Meter, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
-	aggs, err := r.usage.AggregateClaims(ctx, r.tenantID, r.customerID, w.meterID, meter.Aggregation, domain.ClaimsOf(prices), w.iv.start, w.iv.end)
+func (r claimReads) windowBuckets(ctx context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
+	aggs, err := r.usage.AggregateClaims(ctx, r.tenantID, r.customerID, w.meterID, domain.ClaimsOf(prices), w.iv.start, w.iv.end)
 	if err != nil {
 		return nil, fmt.Errorf("aggregate by price: %w", err)
 	}
@@ -506,7 +503,7 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 			return out, r.site.fail(w, err)
 		}
 		prices := pricesOn(all, w.meterID)
-		aggs, err := r.reads.windowBuckets(ctx, w, meter, prices)
+		aggs, err := r.reads.windowBuckets(ctx, w, prices)
 		if err != nil {
 			if r.site.cancel {
 				err = fmt.Errorf("cancel: %w", err)

@@ -5,18 +5,17 @@ Everything below is in the one MIT edition. For what Hardcount doesn't do, see
 
 ## Pricing for AI and usage
 
-A meter is a counter for one kind of usage, such as tokens. Dimensions are
+A meter adds up one kind of usage, such as tokens. Dimensions are
 labels on a usage event, such as `model` or `token_type`.
 
 | Feature | What it does for you | Learn more |
 |---|---|---|
 | Meters with dimensions | One meter can have many prices. Each usage event carries labels, such as `model`, that pick its price. So one Tokens meter prices every model and token type. | [How Hardcount works](how-hardcount-works.md) |
-| Pricing recipes | One call creates a plan with its prices, and the meter they bill if you do not have it yet, for a common pricing shape: `anthropic_style`, `openai_style` or `replicate_style`. It creates nothing else. | [AI pricing](ai-pricing.md) |
+| Pricing recipes | One call creates a plan with its prices, and the meter they bill if you do not have it yet, for a provider's models: `anthropic_style` or `openai_style`. It creates nothing else. | [AI pricing](ai-pricing.md) |
 | LiteLLM | Point LiteLLM's spend callback at Hardcount, and each AI call becomes token usage, labelled with `model` and `provider`. A resent call is counted once. No SDK (client library) is needed. | [LiteLLM guide](integrations/litellm.md) |
 | Prepaid commits | Sell "pay $9k, get $10k of usage" on a top-up, a one-off invoice with that one line. The credit is added when the top-up is paid, in the same step, valid for as many days as you set or for good. Each later invoice uses it up when Hardcount collects it, free (promotional) credit first. | [AI pricing](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit) |
 | Margin per customer | Enter what each AI provider charges you per token, once. Hardcount then shows each customer's usage revenue next to what it cost you. Covers usage only: base fees, credits and taxes are left out. | [AI pricing](ai-pricing.md#see-your-margin) |
 | Exact decimals | Quantities can be fractions, such as part of a GPU-hour, with up to 12 decimal places. Prices are kept exactly as written, such as $3.00 per 1M tokens. Each invoice line is rounded to whole cents. | [AI pricing](ai-pricing.md#price-a-model-a-recipe-does-not-cover) |
-| Ways to count | Each meter picks how its usage adds up: `sum`, `count`, `max`, or `last` (the latest value in the period). Every price on the meter uses it, and it is fixed once the meter has a usage event. Held usage does not count. | [AI pricing](ai-pricing.md#price-a-model-a-recipe-does-not-cover) |
 | Usage your customers can see | A usage and cost breakdown per customer in the dashboard, and a JSON link your app can show the customer ("$4.31 of GPT-4 this billing period"). | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#the-same-figure-on-the-public-cost-page) |
 
 ## Runs on your own servers

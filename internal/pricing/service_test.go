@@ -2,7 +2,6 @@ package pricing
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -21,17 +20,12 @@ func TestCreateMeter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if m.EventName != "api_calls" || m.Aggregation != "sum" {
-			t.Errorf("got %+v, want event_name api_calls, aggregation sum", m)
+		if m.EventName != "api_calls" || m.Unit != "unit" {
+			t.Errorf("got %+v, want event_name api_calls, unit unit", m)
 		}
 	})
 	t.Run("missing event_name", func(t *testing.T) {
 		if _, err := svc.CreateMeter(ctx, "tenant1", CreateMeterInput{Name: "test"}); err == nil {
-			t.Fatal("expected error")
-		}
-	})
-	t.Run("invalid aggregation", func(t *testing.T) {
-		if _, err := svc.CreateMeter(ctx, "tenant1", CreateMeterInput{EventName: "x", Name: "x", Aggregation: "invalid"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -351,43 +345,6 @@ func TestUpdatePlan_EditRules(t *testing.T) {
 			t.Errorf("got %+v", updated)
 		}
 	})
-}
-
-// A meter's aggregation changes until the meter has events, then it is
-// fixed (ADR-130 §2). The real has-usage read is pinned against Postgres in
-// meter_aggregation_lock_integration_test.go.
-func TestUpdateMeter_AggregationFixedOnceTheMeterHasUsage(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store)
-	ctx := context.Background()
-	m, err := svc.CreateMeter(ctx, "t1", CreateMeterInput{EventName: "gpu", Name: "GPU"})
-	if err != nil {
-		t.Fatalf("create meter: %v", err)
-	}
-	median := "median"
-	if _, err := svc.UpdateMeter(ctx, "t1", m.ID, UpdateMeterInput{Aggregation: &median}); err == nil {
-		t.Fatal("an unknown aggregation must be refused")
-	}
-	max := "max"
-	if got, err := svc.UpdateMeter(ctx, "t1", m.ID, UpdateMeterInput{Aggregation: &max}); err != nil || got.Aggregation != "max" {
-		t.Fatalf("before any event: got %q, err %v; want max", got.Aggregation, err)
-	}
-	store.hasUsage[m.ID] = true
-	sum := "sum"
-	_, err = svc.UpdateMeter(ctx, "t1", m.ID, UpdateMeterInput{Aggregation: &sum})
-	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != errs.CodeMeterHasUsage {
-		t.Fatalf("with usage: want 409 %s, got %v", errs.CodeMeterHasUsage, err)
-	}
-	if !strings.Contains(err.Error(), `"gpu"`) || !strings.Contains(err.Error(), "max") {
-		t.Errorf("the refusal must name the meter and its aggregation, got %q", err.Error())
-	}
-	if store.meters[m.ID].Aggregation != "max" {
-		t.Errorf("aggregation = %q, want max", store.meters[m.ID].Aggregation)
-	}
-	name := "GPU seconds"
-	if _, err := svc.UpdateMeter(ctx, "t1", m.ID, UpdateMeterInput{Name: &name, Aggregation: &max}); err != nil {
-		t.Errorf("a rename that keeps the aggregation: %v", err)
-	}
 }
 
 // TestCreateOverride_Checked: an override names a customer and a price and

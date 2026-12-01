@@ -1,6 +1,7 @@
 import { setLastRequestId } from './lastRequestId'
 import type { AttentionAction } from './gen/schemas/attentionAction'
 import type { AttentionReason } from './gen/schemas/attentionReason'
+import type { WebhookEvent } from './gen/schemas/webhookEvent'
 import { reportUnauthorized } from './sessionEnd'
 import { getCurrencySymbol } from './money'
 import { parseRetryAfter } from './rateLimitRetry'
@@ -236,10 +237,9 @@ export const api = {
   listMeters: () => listAll<Meter>('/meters'),
   getMeter: (id: string) =>
     apiRequest<Meter>('GET', `/meters/${id}`),
-  createMeter: (data: { event_name: string; name: string; unit?: string; aggregation?: string }) =>
+  createMeter: (data: { event_name: string; name: string; unit?: string }) =>
     apiRequest<Meter>('POST', '/meters', data),
-  // aggregation is refused (409 meter_has_usage) once the meter has usage events.
-  updateMeter: (id: string, data: { aggregation?: string; name?: string; unit?: string }) =>
+  updateMeter: (id: string, data: { name?: string; unit?: string }) =>
     apiRequest<Meter>('PATCH', `/meters/${id}`, data),
   customerUsage: (customerId: string, params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams()
@@ -547,17 +547,14 @@ export const api = {
       'POST',
       `/webhook-endpoints/endpoints/${endpointId}/deliveries/${deliveryId}/replay`,
     ),
-  // listWebhookEvents/replayWebhookEvent (the legacy plain-list pair) were
-  // deleted with the duplicate /webhooks?tab=events surface — the live
-  // events view at /webhooks/events is the ONLY events UI. The backend
-  // routes stay for programmatic consumers.
+  // One page of the events, newest first, each with its customer and where
+  // its deliveries stand.
+  listWebhookEvents: (page: { limit: number; offset: number }) =>
+    apiRequest<ListPage<WebhookEvent>>('GET', `/webhook-endpoints/events?limit=${page.limit}&offset=${page.offset}`),
 
-  // Week 6 real-time event UI. Replay returns the freshly-cloned event so
-  // the UI can highlight it in the live tail; deliveries-list returns the
-  // full per-attempt timeline for the expand-row diff view. The SSE stream
-  // is NOT wired here — EventSource is opened directly from the page
-  // because cookies ride automatically on same-origin requests and the
-  // wrapper would only complicate the close/reconnect lifecycle.
+  // Replay returns the freshly-cloned event so the UI can highlight it;
+  // deliveries-list returns the full per-attempt timeline for the expand-row
+  // diff view.
   replayWebhookEventV2: (id: string) =>
     apiRequest<{ event_id: string; replay_of: string; status: string }>(
       'POST',
@@ -1011,13 +1008,7 @@ export interface Meter {
   event_name: string
   name: string
   unit: string
-  // One aggregation for the meter; every price of it bills under it.
-  aggregation: string
   created_at: string
-  // Set when one meter is created, fetched or updated (not on the list):
-  // whether the meter has usage events. Once it has, its aggregation is
-  // fixed. Held usage does not count.
-  has_usage?: boolean
 }
 
 export type BillTiming = 'in_advance' | 'in_arrears'
@@ -1138,14 +1129,11 @@ export interface UsageEventsAggregate {
   by_meter: UsageMeterTotal[]
 }
 
-// One meter in the aggregate. `value` is the meter's usage under its own
-// aggregation (sum, count, per-customer peak or latest reading); `total`
-// is the plain sum of reported values. `daily` lists only days with events.
+// One meter in the aggregate. `total` is the sum of the reported values.
+// `daily` lists only days with events.
 export interface UsageMeterTotal {
   meter_id: string
   total: string
-  aggregation: string
-  value: string
   events: number
   customers: number
   peak: string
@@ -1447,20 +1435,6 @@ export interface EndpointDelivery {
   created_at: string
   completed_at: string | null
   next_retry_at: string | null
-}
-
-// SSE-shaped projection of a webhook event the live tail consumes via
-// EventSource on /v1/webhook_events/stream. Snake_case keys pinned by
-// TestWireShape_WebhookEventsStream_SnakeCase.
-export interface WebhookEventStreamFrame {
-  event_id: string
-  event_type: string
-  customer_id: string
-  status: string  // "pending" | "succeeded" | "failed"
-  last_attempt_at: string | null
-  created_at: string
-  livemode: boolean
-  replay_of_event_id: string | null
 }
 
 // Per-attempt timeline row served by GET /v1/webhook_events/{id}/deliveries.

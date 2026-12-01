@@ -205,11 +205,11 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 
 	pricingStore := pricing.NewPostgresStore(db)
 	pricingSvc := pricing.NewService(pricingStore)
-	calls, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "calls", Name: "API calls", Unit: "calls", Aggregation: "sum"})
+	calls, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "calls", Name: "API calls", Unit: "calls"})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
 	}
-	included, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "included_calls", Name: "Included calls", Unit: "calls", Aggregation: "sum"})
+	included, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "included_calls", Name: "Included calls", Unit: "calls"})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
 	}

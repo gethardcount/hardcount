@@ -79,7 +79,7 @@ var responseTypes = map[string][]any{
 	"LitellmSpendResult":          {litellm.SpendResponse{}},
 	"MarginReport":                {usage.MarginReport{}},
 	"MemberInvitation":            {dashmembers.InvitationView{}},
-	"Meter":                       {pricing.MeterResponse{}, domain.Meter{}},
+	"Meter":                       {domain.Meter{}},
 	"PaymentMethod":               {domain.PaymentMethodView{}},
 	"Plan":                        {pricing.PlanResponse{}},
 	"PlanDetail":                  {pricing.PlanDetailResponse{}},
@@ -106,7 +106,7 @@ var responseTypes = map[string][]any{
 	"WebhookEndpointCreated":      {webhook.CreateEndpointResult{}},
 	"WebhookEndpointDelivery":     {webhook.EndpointDeliveryView{}},
 	"WebhookEndpointStats":        {webhook.EndpointStats{}},
-	"WebhookEvent":                {domain.WebhookEvent{}},
+	"WebhookEvent":                {webhook.EventRow{}},
 	"WebhookEventDeliveryAttempt": {webhook.DeliveryView{}},
 	"WebhookReplayResult":         {webhook.ReplayResult{}},
 	"WebhookSecretRotation":       {webhook.RotateSecretResult{}},
@@ -790,7 +790,7 @@ type sharedRow struct {
 
 type sharedDetail struct {
 	sharedRow
-	HasUsage *bool `json:"has_usage,omitempty"`
+	Extra *bool `json:"extra,omitempty"`
 }
 
 type sharedProbe struct {
@@ -818,7 +818,7 @@ func TestRespComparer_SharedSchema(t *testing.T) {
 		{
 			name:   "a key only the get sends, not required",
 			types:  []any{sharedDetail{}, sharedRow{}},
-			schema: schema([]any{"id"}, "id", "has_usage"),
+			schema: schema([]any{"id"}, "id", "extra"),
 		},
 		{
 			name:   "a key the get always sends but the list never does is not required",
@@ -840,7 +840,7 @@ func TestRespComparer_SharedSchema(t *testing.T) {
 		{
 			name:   "no type sends a property",
 			types:  []any{sharedDetail{}, sharedRow{}},
-			schema: schema([]any{"id"}, "id", "has_usage", "gone"),
+			schema: schema([]any{"id"}, "id", "extra", "gone"),
 			want:   []string{"S.gone: in spec, never sent by api.sharedDetail and api.sharedRow"},
 		},
 		{

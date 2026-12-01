@@ -52,7 +52,7 @@ func TestE2E_Gate(t *testing.T) {
 		}
 	}
 
-	meter := flowStr(do(201, "POST", "/v1/meters", map[string]any{"event_name": "calls", "name": "Calls", "unit": "calls", "aggregation": "sum"}), "id")
+	meter := flowStr(do(201, "POST", "/v1/meters", map[string]any{"event_name": "calls", "name": "Calls", "unit": "calls"}), "id")
 	plan := flowStr(do(201, "POST", "/v1/plans", map[string]any{
 		"code": "gate", "name": "Gate", "currency": "USD", "billing_interval": "monthly", "base_amount_cents": 0, "base_bill_timing": "in_arrears",
 		"prices": []map[string]any{{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "1"}},

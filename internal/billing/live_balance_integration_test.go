@@ -281,7 +281,7 @@ func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T)
 	lf := newLiveFixture(t, "Live Balance Plan Change", 10000)
 
 	tok, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "tok", Name: "Tok", Unit: "tok", Aggregation: "sum",
+		EventName: "tok", Name: "Tok", Unit: "tok",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -370,7 +370,7 @@ func TestLiveBalance_TwoSubscriptionsDifferentCycles_EachOwnWindow(t *testing.T)
 	lf := newLiveFixture(t, "Live Balance Two Cycles", 10000)
 
 	tokens, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "tokens", Name: "Tokens", Unit: "tokens", Aggregation: "sum",
+		EventName: "tokens", Name: "Tokens", Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)

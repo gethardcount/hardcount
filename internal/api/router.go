@@ -231,30 +231,19 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// Every other /v1 route takes a session cookie or a Bearer key, passes the
-	// route table's permission check, then joins one of five groups, which
+	// route table's permission check, then joins one of four groups, which
 	// differ in rate limit, Idempotency and time limit. The CSRF guard comes
 	// before authentication, so a cross-site write is refused before the
 	// session cookie is read. The permission check answers a path no route
 	// serves with its 404 or 405 (noRoute), so a group's steps and handlers run
 	// only for a listed route the caller may call. chi matches a static path
 	// segment before a parameter, whatever the order of the mounts below, so
-	// /webhook_events/stream, /usage-events/backfill, /invoices/create_preview
+	// /usage-events/backfill, /invoices/create_preview
 	// and /settings/stripe each win over their sibling.
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(mw.CSRFGuard(allowedOrigins))
 		r.Use(session.RequireCaller(s.sessionSvc, s.authSvc))
 		r.Use(auth.RequirePermission(tableAccess{}, noRoute{finder}))
-
-		// The event stream: no timeout (an EventSource stays open for hours),
-		// and no Idempotency (GET only). It takes the session and key services
-		// because it checks its caller again while the stream is open
-		// (event_stream_route.go).
-		r.Group(func(r chi.Router) {
-			r.Use(s.rateLimiter.Middleware())
-			r.Use(refuseUnknownQuery)
-			r.Use(requestTime)
-			r.Route("/webhook_events/stream", eventStreamRoute(s.webhookOutH, s.sessionSvc, s.authSvc, webhook.StreamHeartbeatInterval))
-		})
 
 		// The CSV exports: five minutes (a full export outlasts 30 s), and no
 		// Idempotency (GET only).
@@ -388,7 +377,7 @@ func loggablePath(r *http.Request) string {
 }
 
 // requestTimeout is the time limit of most groups. The exports have
-// exportTimeout; the event stream, /health and /metrics have none.
+// exportTimeout; /health and /metrics have none.
 const requestTimeout = 30 * time.Second
 
 // maxRequestBodyBytes caps a request body on every route but the LiteLLM

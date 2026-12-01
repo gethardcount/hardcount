@@ -139,7 +139,7 @@ Hardcount reads each visitor's real address from the headers that Caddy and the 
 
 **A limit per address, ready to switch on.** The stack's nginx (`deploy/compose/nginx.conf`) carries two limits, switched off. Each counts per client address:
 - 2,000 requests a second, in bursts of up to 4,000, on usage ingest and the Stripe and Postmark webhooks. That is twice Hardcount's own ingest limit for one key, so one key sending from one address at the default rate meets Hardcount's limit first.
-- 100 a second, in bursts of up to 1,000, on the rest of the API, `/health` and the event stream included.
+- 100 a second, in bursts of up to 1,000, on the rest of the API, `/health` included.
 
 They bound requests Hardcount refuses before counting them, such as ones with bad keys ([rate limits](api/rate-limits.md)).
 

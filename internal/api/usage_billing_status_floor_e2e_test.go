@@ -52,7 +52,7 @@ func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing
 // period's plans → the model b event is no_price, and then billed.
 func TestBillingStatus_LaterPeriodWhileTheCloseIsBehind(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0)
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_behind",
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}},
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "c"}})

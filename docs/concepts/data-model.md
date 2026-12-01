@@ -53,7 +53,7 @@ stores the IDs they point to.
 | Object | What it is | Who creates it | ID starts with |
 |---|---|---|---|
 | Customer | A person or company you bill. `external_id` is your own ID for it. | You | `hc_cus_` |
-| Meter | A counter for one kind of usage, such as tokens. Its `event_name` is the name usage events send. | You, or a recipe (a ready-made pricing setup that one API call applies) | `hc_mtr_` |
+| Meter | Adds up one kind of usage, such as tokens. Its `event_name` is the name usage events send. | You, or a recipe (a ready-made pricing setup that one API call applies) | `hc_mtr_` |
 | Plan | What you sell: a currency, a monthly or yearly period, an optional base fee, and prices. | You, or a recipe | `hc_pln_` |
 | Price | One usage rate of a plan: a meter, the labels an event must carry, and the rate. | You, or a recipe | `hc_prc_` |
 | Subscription | Puts a customer on one plan. A customer can have several, on plans that share no meter. | You | `hc_sub_` |

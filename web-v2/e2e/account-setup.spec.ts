@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page, type Response } from '@playwright/test'
 import { api, usd, uniq } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
-import { createCustomer, createPlan, createSubscription, type Plan } from './fixtures/seed'
+import { createCustomer, createPlan, createSubscription, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
 // a plan and the plan's price; a ready-made recipe; one customer's negotiated
@@ -29,8 +29,6 @@ interface Meter {
   event_name: string
   name: string
   unit: string
-  aggregation: string
-  has_usage?: boolean
 }
 interface PlanDetail extends Plan {
   currency: string
@@ -64,7 +62,7 @@ interface RecipeListItem {
 }
 interface RecipePreview {
   objects: {
-    meters: { name: string; unit: string; aggregation: string }[]
+    meters: { name: string; unit: string }[]
     plans: {
       code: string; name: string; currency: string; billing_interval: string; base_amount_cents: number
       prices: { meter: string; dimension_match: Record<string, string> }[]
@@ -139,7 +137,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   const planName = `E2E UI plan ${id}`
   const planCode = `e2e-ui-plan-${id}`
 
-  // A meter only counts. Saving opens the meter's page, which says no plan
+  // Saving opens the meter's page, which says no plan
   // prices it yet.
   await page.goto('/pricing?tab=meters')
   await page.getByRole('button', { name: 'Add Meter' }).click()
@@ -147,13 +145,12 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   await field(meterDialog, 'Name').getByRole('textbox').fill(meterName)
   await field(meterDialog, 'Event name').getByRole('textbox').fill(meterKey)
   await field(meterDialog, 'Unit Label').getByRole('textbox').fill('call')
-  await expect(meterDialog.getByText('Adds up the event values in the billing period. Fixed once the meter has a usage event.', { exact: true })).toBeVisible()
   const creatingMeter = apiCall(page, 'POST', /\/meters$/)
   await meterDialog.getByRole('button', { name: 'Create meter' }).click()
   const meterRes = await creatingMeter
   expect(meterRes.status()).toBe(201)
   const meter = (await meterRes.json()) as Meter
-  expect([meter.event_name, meter.name, meter.unit, meter.aggregation, meter.has_usage]).toEqual([meterKey, meterName, 'call', 'sum', false])
+  expect([meter.event_name, meter.name, meter.unit]).toEqual([meterKey, meterName, 'call'])
   await expect(toasts(page).getByText('Meter created', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/meters/${meter.id}$`))
   await expect(card(page, 'Plans that price this meter (0)')).toContainText("No plan prices this meter, so its usage isn't billed.")
@@ -287,7 +284,7 @@ test('a base fee save the server refuses shows the lock and the stored fee', asy
 
 test('the price form saves a graduated price with an open last tier, and a package price below a cent', async ({ page }) => {
   const id = uniq()
-  const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_shapes_${id}`, name: `E2E Shapes ${id}`, unit: 'unit', aggregation: 'sum' })
+  const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_shapes_${id}`, name: `E2E Shapes ${id}`, unit: 'unit' })
   const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0 })
   await page.goto(`/plans/${plan.id}`)
 
@@ -332,7 +329,7 @@ test('the price form saves a graduated price with an open last tier, and a packa
 // one. Each is now refused under its box, and nothing is sent.
 test('the price and plan forms refuse an amount they cannot read, under its box, and send nothing', async ({ page }) => {
   const id = uniq()
-  const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_strict_${id}`, name: `E2E Strict ${id}`, unit: 'unit', aggregation: 'sum' })
+  const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_strict_${id}`, name: `E2E Strict ${id}`, unit: 'unit' })
   const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-strict-${id}`, name: `E2E Strict plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 1000, base_bill_timing: 'in_arrears' })
   const writes: string[] = []
   page.on('request', r => {
@@ -397,40 +394,10 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   expect([stored.base_amount_cents, stored.prices]).toEqual([1000, []])
 })
 
-// A meter's aggregation is fixed once the meter has usage events (ADR-130
-// §2). The meter page says so before any edit, and the edit dialog then
-// offers the aggregation read-only; before the first event it can change.
-test('the meter page shows the aggregation lock before an edit: free with no usage, fixed once usage arrives', async ({ page }) => {
-  const id = uniq()
-  const meter = await api<Meter>('POST', '/meters', {
-    event_name: `e2e_lock_${id}`, name: `E2E Lock ${id}`, unit: 'call', aggregation: 'sum',
-  })
-  expect(meter.has_usage).toBe(false)
-
-  await page.goto(`/meters/${meter.id}`)
-  const lock = page.getByTestId('meter-aggregation-lock')
-  await expect(lock).toHaveText('Adds up the event values in the billing period. The aggregation can change until this meter has a usage event. Held usage does not fix it.')
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  let dialog = page.getByRole('dialog', { name: 'Edit meter' })
-  await expect(dialog.getByRole('combobox', { name: 'Aggregation' })).toBeEnabled()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-
-  const customer = await createCustomer()
-  await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '3', idempotency_key: `e2e_${uniq()}` })
-  expect((await api<Meter>('GET', `/meters/${meter.id}`)).has_usage).toBe(true)
-
-  await page.reload()
-  await expect(lock).toHaveText('Adds up the event values in the billing period. This meter has usage events, so its aggregation is fixed. Make a new meter to count differently.')
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  dialog = page.getByRole('dialog', { name: 'Edit meter' })
-  await expect(dialog.getByRole('combobox', { name: 'Aggregation' })).toBeDisabled()
-  await expect(dialog.getByText('This meter has usage events, so its aggregation is fixed. Make a new meter to count differently.', { exact: true })).toBeVisible()
-})
-
 test('a price override for one customer: the form saves the negotiated rate, the period in progress keeps the list rate, and ending it empties the card', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', {
-    event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call', aggregation: 'sum',
+    event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call',
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
     code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0,
@@ -505,7 +472,7 @@ test('a price override for one customer: the form saves the negotiated rate, the
 })
 
 test('install a recipe: the preview lists what it will create, the install creates it once, and installing again changes nothing', async ({ page }) => {
-  const KEY = 'replicate_style'
+  const KEY = 'openai_style'
   const listed = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === KEY)
   expect(listed, `${KEY} is a bundled recipe`).toBeDefined()
   const recipe = listed!
@@ -516,9 +483,11 @@ test('install a recipe: the preview lists what it will create, the install creat
   // database it is already installed, and only the checks after this
   // block apply.
   if (!recipe.instantiated) {
+    // The install reuses the meter, so no other spec can make it meanwhile.
+    await tokensMeter()
     const id = uniq()
-    const planName = `E2E GPU ${id}`
-    const planCode = `e2e_gpu_${id}`
+    const planName = `E2E AI ${id}`
+    const planCode = `e2e_ai_${id}`
     await page.goto('/pricing?tab=recipes')
     // The card shows the recipe's name, never its internal key.
     await expect(card(page, recipe.name).getByText(KEY)).toHaveCount(0)
@@ -534,10 +503,11 @@ test('install a recipe: the preview lists what it will create, the install creat
     expect(previewRes.ok()).toBe(true)
     const { objects } = (await previewRes.json()) as RecipePreview
     expect(objects.plans.map(p => [p.name, p.code])).toEqual([[planName, planCode]])
-    const section = (label: string) => field(dialog, label).getByRole('listitem')
-    await expect(section('What gets counted')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.aggregation} of ${m.unit})`))
+    const section = (label: string | RegExp) => field(dialog, label).getByRole('listitem')
+    await expect(section('Meters')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
     const labels = (m: Record<string, string>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
-    await expect(section('Prices')).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
+    // A long list's label ends with how many it holds.
+    await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
     await expect(section('Plan')).toHaveText(objects.plans.map(p =>
       `· ${p.name} — ${p.billing_interval}, ${p.currency}${p.base_amount_cents > 0 ? `, ${usd(p.base_amount_cents)} base` : ''}`))
@@ -595,7 +565,7 @@ test('install a recipe: the preview lists what it will create, the install creat
   const plans = (await api<{ data: PlanDetail[] }>('GET', '/plans')).data
   expect(plans.filter(p => p.name === planName).map(p => p.id)).toEqual(instance.created_objects.plan_ids)
   const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
-  expect(meters.filter(m => m.event_name === 'gpu_seconds').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
+  expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
 })
 
 // The account's one retry policy is shared by every spec running at once, so
@@ -664,7 +634,7 @@ test('retry policy: with none the tab says retries are not set up, the form star
 test('a plan priced per model and token type reads as a rate card, with search', async ({ page }) => {
   const id = uniq()
   const plan = await createPlan()
-  const meter = await api<{ id: string; name: string }>('POST', '/meters', { event_name: `e2e_tokens_${id}`, name: `E2E Tokens ${id}`, unit: 'tokens', aggregation: 'sum' })
+  const meter = await api<{ id: string; name: string }>('POST', '/meters', { event_name: `e2e_tokens_${id}`, name: `E2E Tokens ${id}`, unit: 'tokens' })
   const rates: [Record<string, string>, string][] = [
     [{ model: 'alpha', token_type: 'input' }, '0.0003'], [{ model: 'alpha', token_type: 'output' }, '0.0015'],
     [{ model: 'beta', token_type: 'input' }, '0.0001'], [{ model: 'beta', token_type: 'output' }, '0.0005'],

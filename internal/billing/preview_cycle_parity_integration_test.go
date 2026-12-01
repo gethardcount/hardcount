@@ -107,7 +107,7 @@ func previewParityScenarios() []previewParityScenario {
 			wantTotal: 4200 + 7*10,
 			build: func(t *testing.T, f *parityFixture) domain.Subscription {
 				meter, err := f.pricing.CreateMeter(f.ctx, f.tenantID, domain.Meter{
-					EventName: "pp_calls", Name: "Calls", Unit: "calls", Aggregation: "sum",
+					EventName: "pp_calls", Name: "Calls", Unit: "calls",
 				})
 				if err != nil {
 					t.Fatalf("create meter: %v", err)

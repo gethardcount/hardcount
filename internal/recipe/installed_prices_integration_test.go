@@ -3,6 +3,7 @@ package recipe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -30,7 +32,6 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 	installs := []struct{ key, currency, code string }{
 		{"anthropic_style", "GBP", "ai_gbp"},
 		{"openai_style", "EUR", "openai_eur"},
-		{"replicate_style", "USD", "gpu_usd"},
 	}
 	for _, in := range installs {
 		t.Run(in.key, func(t *testing.T) {
@@ -55,9 +56,9 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 				t.Errorf("plan: code %q currency %q, want %q %q", plan.Code, plan.Currency, in.code, in.currency)
 			}
 
-			meters, err := f.pricingSvc.ListMeters(ctx, tenantID)
+			meters, _, err := f.pricingSvc.ListMetersPage(ctx, tenantID, 100, 0)
 			if err != nil {
-				t.Fatalf("ListMeters: %v", err)
+				t.Fatalf("ListMetersPage: %v", err)
 			}
 			eventName := make(map[string]string, len(meters))
 			for _, m := range meters {
@@ -179,4 +180,48 @@ func shapeDiff(t *testing.T, w yamlPrice, g domain.PriceShape) string {
 		}
 	}
 	return ""
+}
+
+// A recipe a release no longer ships leaves its install record: the list of
+// instances shows it with its key, the recipes do not, and nothing can read or
+// install it.
+func TestInstallRecord_OfARecipeNoLongerShipped(t *testing.T) {
+	f := newRecipeFixture(t)
+	tenantID := testutil.CreateTestTenant(t, f.db, "retired recipe")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	if _, err := f.svc.Instantiate(ctx, tenantID, "openai_style", nil, InstantiateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier release's install: no writer makes one any more.
+	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE recipe_instances SET recipe_key = 'retired_style' WHERE tenant_id = $1`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	instances, err := f.svc.ListInstances(ctx, tenantID)
+	if err != nil || len(instances) != 1 || instances[0].RecipeKey != "retired_style" {
+		t.Errorf("instances %+v, %v; want the record with its key", instances, err)
+	}
+	recipes, err := f.svc.ListRecipes(ctx, tenantID)
+	if err != nil || len(recipes) != 2 {
+		t.Fatalf("%d recipes, %v; want the two that ship", len(recipes), err)
+	}
+	for _, r := range recipes {
+		if r.Instantiated != nil {
+			t.Errorf("%s reads as installed", r.Key)
+		}
+	}
+	if _, err := f.svc.Instantiate(ctx, tenantID, "retired_style", nil, InstantiateOptions{}); !errors.Is(err, errs.ErrNotFound) {
+		t.Errorf("install: %v, want not found", err)
+	}
+	// One of the two can still be installed: the retired record holds no place.
+	if _, err := f.svc.Instantiate(ctx, tenantID, "openai_style", map[string]any{"plan_code": "again"}, InstantiateOptions{}); err != nil {
+		t.Errorf("install openai_style: %v", err)
+	}
 }

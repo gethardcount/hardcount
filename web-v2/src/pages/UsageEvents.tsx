@@ -16,7 +16,7 @@ import { LoadError } from '@/components/LoadError'
 import { toast } from 'sonner'
 import { HeldUsageNotice } from '@/components/HeldUsageNotice'
 import { cn } from '@/lib/utils'
-import { fillDays, meterModeBadge, meterValueCaption, sparklinePoints } from '@/lib/usageSummary'
+import { fillDays, sparklinePoints } from '@/lib/usageSummary'
 import { KpiStrip } from '@/components/page/KpiStrip'
 import { Section } from '@/components/page/Section'
 import { Link } from 'react-router-dom'
@@ -205,8 +205,7 @@ export default function UsageEventsPage() {
     [events, filterDim],
   )
 
-  // One row per meter, in its own unit and under its own aggregation (the
-  // server computes `value`). Sorted by name: values in different units
+  // One row per meter, in its own unit. Sorted by name: values in different units
   // have no common order.
   const meterRows = useMemo(() => {
     const rows = aggregate?.by_meter ?? []
@@ -395,7 +394,7 @@ export default function UsageEventsPage() {
             <Section
               className="mt-6"
               title="Usage by meter"
-              description="Each meter in its own unit and aggregation. Maximum and Latest value take one reading per customer in this window; billing takes one per billing period."
+              description="Each meter's total in its own unit."
               flush
             >
               <ul className="divide-y divide-border">
@@ -522,12 +521,11 @@ export default function UsageEventsPage() {
   )
 }
 
-// MeterSummaryRow is one meter on the Usage page: name and aggregation,
-// the value in the meter's unit with a caption saying what it is, and a
-// daily sparkline over the selected window.
+// MeterSummaryRow is one meter on the Usage page: its name, its total in its
+// unit, and a daily sparkline over the selected window.
 function MeterSummaryRow({ row, meter, from, to, today }: { row: UsageMeterTotal; meter?: Meter; from?: string; to?: string; today: string }) {
   const name = meter?.name ?? row.meter_id
-  const unit = row.aggregation === 'count' ? 'event' : (meter?.unit ?? '')
+  const unit = meter?.unit ?? ''
   const values = fillDays(row.daily ?? [], from || undefined, to || undefined, today)
   const W = 160
   const H = 32
@@ -537,21 +535,19 @@ function MeterSummaryRow({ row, meter, from, to, today }: { row: UsageMeterTotal
     <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
       <div className="min-w-0 sm:w-56 sm:shrink-0">
         {/* The full name wraps; a cut-off name could not be read anywhere. */}
-        <div className="flex items-start gap-2">
+        <div>
           {meter ? (
             <Link to={`/meters/${meter.id}`} className="min-w-0 break-words text-sm font-medium text-foreground hover:underline">{name}</Link>
           ) : (
             <span className="min-w-0 break-words text-sm font-medium text-foreground">{name}</span>
           )}
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">{meterModeBadge(row.aggregation)}</span>
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">
           {row.events.toLocaleString()} {row.events === 1 ? 'event' : 'events'} · {row.customers.toLocaleString()} {row.customers === 1 ? 'customer' : 'customers'}
         </p>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-lg font-semibold tabular-nums text-foreground">{quantityWithUnit(row.value, unit)}</p>
-        <p className="text-xs text-muted-foreground">{meterValueCaption(row.aggregation, row.customers)}</p>
+        <p className="text-lg font-semibold tabular-nums text-foreground">{quantityWithUnit(row.total, unit)}</p>
       </div>
       {points && (
         <svg

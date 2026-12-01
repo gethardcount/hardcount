@@ -16,7 +16,7 @@ import (
 
 // TestMeterOverlapGuard is the real-Postgres proof of the double-billing
 // guard. Usage aggregation is customer+meter scoped with NO subscription
-// filter (engine.AggregateForBillingPeriodByAgg), so two live subscriptions
+// filter (engine.AggregateForBillingPeriod), so two live subscriptions
 // of one customer whose plans share a meter would each rate the same usage
 // — the customer is invoiced twice for every token. Migration 0026 dropped
 // the one-live-sub-per-customer index deferring enforcement to "application

@@ -95,12 +95,11 @@ func count(out map[string]any, field string) int {
 	return int(n)
 }
 
-// newMeter creates a meter with aggregation agg; planWith prices it at 1c
-// per unit.
-func (r *lagRig) newMeter(key, agg string) string {
+// newMeter creates a meter; planWith prices it at 1c per unit.
+func (r *lagRig) newMeter(key string) string {
 	r.t.Helper()
 	m := r.must(http.MethodPost, "/v1/meters", lagP0, map[string]any{
-		"event_name": key, "name": key, "unit": key, "aggregation": agg,
+		"event_name": key, "name": key, "unit": key,
 	}, http.StatusCreated)
 	return m["id"].(string)
 }
@@ -238,7 +237,7 @@ func litellmCall(id, user string, end time.Time, prompt, completion int) map[str
 func newTokensRig(t *testing.T) (*lagRig, string) {
 	t.Helper()
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	return r, r.planWith("plan_t", 3000, tokens)
 }
 
@@ -301,35 +300,6 @@ func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
 	if got := r.cycleInvoice(invs, lagB).sum("usage"); got != 6 {
 		r.logInvoices(invs)
 		t.Errorf("May usage = %dc, want 6c", got)
-	}
-}
-
-// TestUsageAfterClose_LastMeterIsFlagged: a last meter bills the latest
-// event of each period, as every meter bills its own period (ADR-130 §2).
-// So an April reading that arrives after April's invoice is billed on no
-// invoice, and the answer says after_close. A last_ever pricing rule, which
-// read the latest value however old, was the one exception; it is gone.
-// The control: a sum-meter event of the same subscription, same instant.
-//
-// Mutation check: classify a last meter as never after_close → the seats
-// reading is not flagged.
-func TestUsageAfterClose_LastMeterIsFlagged(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	seats := r.newMeter("seats", "last")
-	r.newSub("gauge", r.planWith("plan_g", 3000, r.meterID, seats), lagP0)
-	r.postEvent("/v1/usage-events", "seats", "seats-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 5, http.StatusCreated)
-	r.run(lagB.Add(2 * time.Hour))
-
-	out := r.postEvent("/v1/usage-events", "seats", "seats-apr30", lagB.Add(-time.Hour), lagB.Add(3*time.Hour), 7, http.StatusCreated)
-	wantStatus(t, "last reading stamped in April after April's invoice", out, "after_close")
-	out = r.postEvent("/v1/usage-events", "calls", "calls-apr30", lagB.Add(-time.Hour), lagB.Add(3*time.Hour), 2, http.StatusCreated)
-	wantStatus(t, "sum event stamped in April after April's invoice", out, "after_close")
-
-	r.run(lagP2.Add(2 * time.Hour))
-	invs := r.invoices()
-	if got := r.cycleInvoice(invs, lagB).sum("usage"); got != 0 {
-		r.logInvoices(invs)
-		t.Errorf("May usage = %dc, want 0c: the late April reading belongs to April, whose invoice was built", got)
 	}
 }
 

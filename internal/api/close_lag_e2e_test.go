@@ -109,7 +109,7 @@ func newLagRigBare(t *testing.T, timing string, grantCents int64, opts ...Server
 	r.auth = "Bearer " + createTestAPIKey(t, db, tenantID)
 
 	meter := r.must(http.MethodPost, "/v1/meters", lagP0, map[string]any{
-		"event_name": "calls", "name": "Calls", "unit": "calls", "aggregation": "sum",
+		"event_name": "calls", "name": "Calls", "unit": "calls",
 	}, http.StatusCreated)
 	r.meterID = meter["id"].(string)
 	plan := func(code, interval string, base int64, meters []string) string {

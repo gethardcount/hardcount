@@ -36,7 +36,7 @@ func TestIngest_ProviderCostTooLargeIsStoredWithNoCost(t *testing.T) {
 		t.Fatalf("customer: %v", err)
 	}
 	meter, err := pricing.NewPostgresStore(db).CreateMeter(ctx, tenantID, domain.Meter{
-		EventName: "tokens", Name: "Tokens", Aggregation: "sum", Unit: "tokens",
+		EventName: "tokens", Name: "Tokens", Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("meter: %v", err)

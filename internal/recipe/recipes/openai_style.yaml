@@ -1,5 +1,5 @@
 key: openai_style
-version: 9.0.0
+version: 10.0.0
 name: OpenAI (GPT) token pricing
 summary: |
   Ready-made pricing for reselling OpenAI (GPT) API access. Bills each
@@ -39,7 +39,6 @@ meters:
   - event_name: tokens
     name: Tokens
     unit: tokens
-    aggregation: sum
 
 plans:
   - code: '{{ .plan_code }}'

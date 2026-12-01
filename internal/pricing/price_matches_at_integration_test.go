@@ -30,7 +30,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 
 	var meters []string
 	for _, ev := range []string{"m1", "m2", "m3"} {
-		m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: ev, Name: ev, Unit: "units", Aggregation: "sum"})
+		m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: ev, Name: ev, Unit: "units"})
 		if err != nil {
 			t.Fatalf("meter: %v", err)
 		}

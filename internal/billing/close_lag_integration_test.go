@@ -9,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -25,26 +24,6 @@ import (
 // call with clock.WithEffectiveNow, as the billing run binds each row's
 // instant.
 
-// makeLastMeter makes the rig's meter a last meter. Its plan prices it with
-// one catch-all price: the billed quantity is the latest event's in the
-// period. Written past the API, which refuses an aggregation change once the
-// meter has events (ADR-130 §2): it stands for configuration made before the
-// period.
-func (r *cancelRig) makeLastMeter(t *testing.T) {
-	t.Helper()
-	tx, err := r.f.db.BeginTx(r.base, postgres.TxBypass, "")
-	if err != nil {
-		t.Fatalf("begin bypass: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.Exec(`UPDATE meters SET aggregation = 'last' WHERE id = $1`, r.f.meterID); err != nil {
-		t.Fatalf("make the meter a last meter: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-}
-
 func (r *cancelRig) ingestOne(t *testing.T, at time.Time, qty int64) {
 	t.Helper()
 	ts := at
@@ -55,16 +34,14 @@ func (r *cancelRig) ingestOne(t *testing.T, at time.Time, qty int64) {
 	}
 }
 
-// TestLateClose_Last_BillsValueAsOfPeriodEnd (D2): a last meter bills the
-// latest value in the period. The value changes to 100 five hours after the
-// boundary, and the billing run closes the period an hour after that. The
-// ended period's invoice must bill 10 (the value at the boundary), not 100.
+// TestLateClose_BillsOnlyThePeriodsUsage (D2): 100 more is used five hours
+// after the boundary, and the billing run closes the period an hour after
+// that. The ended period's invoice bills its own 1000, not 1100.
 //
-// Mutation seam: drop the `timestamp < $4` bound from the last-value read in
-// usage/postgres.go (AggregateForBillingPeriodByAgg) → the invoice bills 100.
-func TestLateClose_Last_BillsValueAsOfPeriodEnd(t *testing.T) {
-	r := newCancelRig(t, "close lag last")
-	r.makeLastMeter(t)
+// Mutation seam: drop the `timestamp < $4` bound in usage/postgres.go
+// (AggregateForBillingPeriod) → the invoice bills 1100.
+func TestLateClose_BillsOnlyThePeriodsUsage(t *testing.T) {
+	r := newCancelRig(t, "close lag")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
 	r.ingestOne(t, p1.Add(5*time.Hour), 100)
 
@@ -74,18 +51,16 @@ func TestLateClose_Last_BillsValueAsOfPeriodEnd(t *testing.T) {
 	invs, lines := r.liveInvoices(t)
 	inv := invoiceFor(t, invs, p0, p1)
 	usageCents, _ := sumLines(lines[inv.ID])
-	if usageCents != 10 {
-		t.Errorf("ended period [P0, P1) bills last usage %dc, want 10c: the value at the period end, not the value set 5h after it", usageCents)
+	if usageCents != 1000 {
+		t.Errorf("ended period [P0, P1) bills usage %dc, want 1000c: not what was used 5h after it", usageCents)
 	}
 }
 
-// TestLateClose_Last_CatchUp_EachPeriodBillsItsOwnValue (D2, catch-up): the
-// billing run is two periods behind. Each period's invoice bills the latest
-// value in its own period: 10 for [P0, P1) and 40 for [P1, P2), even though
-// the run reads both after the value became 70.
-func TestLateClose_Last_CatchUp_EachPeriodBillsItsOwnValue(t *testing.T) {
-	r := newCancelRig(t, "close lag last catch-up")
-	r.makeLastMeter(t)
+// TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage (D2, catch-up): the billing
+// run is two periods behind. Each period's invoice bills its own usage: 1000
+// for [P0, P1) and 40 for [P1, P2), and not the 70 used after P2.
+func TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage(t *testing.T) {
+	r := newCancelRig(t, "close lag catch-up")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
 	r.ingestOne(t, p1.AddDate(0, 0, 3), 40)
 	p2 := p1.AddDate(0, 1, 0)
@@ -99,11 +74,11 @@ func TestLateClose_Last_CatchUp_EachPeriodBillsItsOwnValue(t *testing.T) {
 	first := invoiceFor(t, invs, p0, p1)
 	sub := r.sub(t)
 	second := invoiceFor(t, invs, p1, *sub.CurrentBillingPeriodStart)
-	if u, _ := sumLines(lines[first.ID]); u != 10 {
-		t.Errorf("[P0, P1) bills last usage %dc, want 10c", u)
+	if u, _ := sumLines(lines[first.ID]); u != 1000 {
+		t.Errorf("[P0, P1) bills usage %dc, want 1000c", u)
 	}
 	if u, _ := sumLines(lines[second.ID]); u != 40 {
-		t.Errorf("[P1, P2) bills last usage %dc, want 40c", u)
+		t.Errorf("[P1, P2) bills usage %dc, want 40c", u)
 	}
 }
 
