@@ -110,7 +110,8 @@ type Figures interface {
 
 // Service holds each customer's last figure in this process. Every ask reads
 // the customer's marks. While they are those the figure was read under, an ask
-// gets it at once, and starts a read behind it when one is due.
+// gets it at once, and starts a read behind it when one is due. After a pause an
+// ask waits for the read that is due, because usage is no mark.
 type Service struct {
 	marks   MarksReader
 	figures Figures
@@ -156,6 +157,8 @@ type read struct {
 	answer  *answer
 	took    time.Duration
 	err     error
+	// afterPause makes every ask wait for this read, the held figure or not.
+	afterPause bool
 }
 
 // Ask decides whether the customer may be served, within maxWait. Its error is
@@ -232,9 +235,14 @@ func (s *Service) older(k key, externalID string, cause error) (Decision, error)
 	return Decision{}, unavailable(cause)
 }
 
-// heldOrRead returns the held figure when it was read under m, or else the read
-// to wait for, nil while a failed one is not due again. It starts a read when one
-// is due.
+// heldOrRead returns the held figure when it was read under m and no read after
+// a pause is in flight, or else the read to wait for, nil while a failed one is
+// not due again. It starts a read when one is due.
+//
+// A gateway that keeps calling asks again within refreshFloor + maxWait: it keeps
+// an answer for the first at most, and an ask takes the second at most. No ask for
+// longer is a pause. A customer who used up their credit before it is so refused
+// at the first ask after it, and one who never pauses waits for no read.
 func (s *Service) heldOrRead(ctx context.Context, k key, externalID string, m Marks) (*answer, *read) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,6 +253,7 @@ func (s *Service) heldOrRead(ctx context.Context, k key, externalID string, m Ma
 		e = &entry{}
 		s.held[k] = e
 	}
+	paused := now.Sub(e.asked) > refreshFloor+maxWait
 	e.asked = now
 	current := e.last.young(now) && e.last.marks == m
 	due := !now.Before(e.readAfter)
@@ -254,7 +263,10 @@ func (s *Service) heldOrRead(ctx context.Context, k key, externalID string, m Ma
 	if e.reading == nil && due {
 		e.reading = s.startRead(ctx, k, externalID, m, e)
 	}
-	if current {
+	if paused && e.reading != nil {
+		e.reading.afterPause = true
+	}
+	if current && (e.reading == nil || !e.reading.afterPause) {
 		return e.last, nil
 	}
 	return nil, e.reading

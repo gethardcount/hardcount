@@ -86,7 +86,13 @@ waits. Then it gets the figure from before, and the next ask gets the new one.
 
 **What shows later:** usage, and a grant's expiry. Hardcount reads the figure
 again after 10 times as long as its last read took: at least 5 seconds, at most 4
-minutes.
+minutes. The ask that finds it due gets the figure from before, and the next one
+the new.
+
+**After a pause** (no ask about the customer for more than 7 seconds) an ask waits
+for a figure that is due, up to 2 seconds. So a customer who comes back with their
+credit used up is refused at the first call. If the figure takes longer than that,
+they get the one from before.
 
 ### How far past zero a customer can go
 

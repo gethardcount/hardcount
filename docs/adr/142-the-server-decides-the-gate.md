@@ -1,7 +1,7 @@
 # ADR-142: The server decides whether a gateway serves a customer
 
 **Date:** 2026-12-01
-**Status:** Accepted
+**Status:** Accepted; amended 2026-12-01 (later): after a pause an ask waits for the read that is due ([amendment](#amendment-2026-12-01-after-a-pause-an-ask-waits))
 
 ## Summary
 
@@ -9,7 +9,8 @@ A gateway asks `GET /v1/gate` whether to serve a customer, and obeys the answer.
 Each customer has a switch, `stop_when_credit_runs_out`: on for a new customer,
 off for those from before. Each server process holds its figures in memory. An
 ask gets the held figure while nothing the answer depends on changed, which one
-small read per ask shows. Hardcount itself still never refuses usage.
+small read per ask shows. After a pause it waits for the figure that is due.
+Hardcount itself still never refuses usage.
 
 ## Context
 
@@ -104,3 +105,35 @@ A refusal is a `200`, so that a gateway's error handling never meets it.
 - [ADR-133](133-api-key-types-secret-and-ingest.md): the usage-only key
 - Migration 00264
 - [Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)
+
+## Amendment 2026-12-01: after a pause an ask waits
+
+Usage is no mark. A customer used up their credit, no one asked about them for a
+while, and the first ask got the figure from before: they were served for a second
+or two more, each time they came back, and a person who tried the gate by hand
+saw a served call.
+
+- **After a pause an ask waits for the read that is due,** within the 2 s an ask
+  takes, and so does every ask that comes during that read. At the limit, or when
+  the read fails, it gets the held figure, as after a change.
+- **A pause is no ask for longer than 5 s + 2 s,** the two limits there were. A
+  gateway keeps an answer for the first at most and an ask takes the second at
+  most, so one that keeps calling never pauses, and waits for no read, however
+  long reads take.
+
+**Why not wait whenever the figure is due:** a customer who never pauses meets that
+once per read. In a simulation their asks waited 4 to 9% of the time, to gain a
+second.
+
+**What it costs:** the first ask after a pause takes the customer's read. On one
+laptop about 12 ms with few events and 0.3 s with 100,000.
+
+**What it leaves:**
+
+- Within a pause of 7 s the ask that finds the figure due still gets the old one,
+  and the next ask, a second later, the new.
+- **Many customers who come back at once** wait for the five reads at a time: 10 s
+  of reading in an ask's 2 s, which is 50 customers at 0.2 s each or 2,000 at 5 ms.
+  The rest get the held figure. The reads and their queue are those from before the
+  amendment. Behind a queue longer than that, a customer with no figure held gets
+  `503` at 2 s, as before. Nothing is built for it.

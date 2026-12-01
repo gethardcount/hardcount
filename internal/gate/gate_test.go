@@ -185,6 +185,153 @@ func TestAsk_HeldFigureIsReadAgainBehindTheAsk(t *testing.T) {
 	})
 }
 
+// After a pause, no ask for longer than a gateway that keeps calling leaves
+// between two, an ask waits for the read that is due. Usage changes no mark, so
+// without it the first ask would get the figure from before the pause.
+func TestAsk_AfterAPause(t *testing.T) {
+	const pause = refreshFloor + maxWait
+	// warm asks once, and then usage takes what is left.
+	warm := func(t *testing.T, w *world, s *Service, takes time.Duration) {
+		t.Helper()
+		w.takes = takes
+		ask(t, s, "acme")
+		w.remaining = 0
+	}
+	timed := func(t *testing.T, s *Service) (Decision, time.Duration) {
+		t.Helper()
+		start := time.Now()
+		d := ask(t, s, "acme")
+		return d, time.Since(start)
+	}
+	for _, c := range []struct {
+		gap, takes, want time.Duration
+		reason           Reason
+	}{
+		{pause, 200 * time.Millisecond, 0, CreditLeft}, // not yet a pause
+		{pause + time.Millisecond, 200 * time.Millisecond, 200 * time.Millisecond, CreditUsedUp},
+		{4 * time.Minute, 200 * time.Millisecond, 200 * time.Millisecond, CreditUsedUp},
+		{8 * time.Second, time.Second, 0, CreditLeft}, // a pause, and the read is due after 11 s
+		{12 * time.Second, time.Second, time.Second, CreditUsedUp},
+	} {
+		inGate(t, func(t *testing.T, w *world, s *Service) {
+			warm(t, w, s, c.takes)
+			time.Sleep(c.gap - c.takes)
+			if d, took := timed(t, s); d.Reason != c.reason || took != c.want {
+				t.Errorf("%s after the last ask, reads of %s: %s after %s, want %s after %s", c.gap, c.takes, d.Reason, took, c.reason, c.want)
+			}
+		})
+	}
+	// Every ask that comes during the read waits for it: one read.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		warm(t, w, s, 200*time.Millisecond)
+		time.Sleep(time.Minute)
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Go(func() {
+				late := time.Duration(i/10) * 100 * time.Millisecond
+				time.Sleep(late)
+				if d, took := timed(t, s); d.Reason != CreditUsedUp || took != 200*time.Millisecond-late {
+					t.Errorf("an ask %s into the read: %s after %s", late, d.Reason, took)
+				}
+			})
+		}
+		wg.Wait()
+		if w.figures != 2 {
+			t.Errorf("%d reads, want the first and one after the pause", w.figures)
+		}
+	})
+	// A read that fails gives the held figure, and the wait after it has no read
+	// to wait for.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		warm(t, w, s, 200*time.Millisecond)
+		w.err = errors.New("a price is missing")
+		time.Sleep(time.Minute)
+		for _, want := range []time.Duration{200 * time.Millisecond, 0} {
+			if d, took := timed(t, s); d.Reason != CreditLeft || d.AskAgainSeconds != 1 || took != want {
+				t.Errorf("a failed read: %s, again in %d, after %s; want the held figure, 1, %s", d.Reason, d.AskAgainSeconds, took, want)
+			}
+		}
+	})
+	// A read over the limit: the held figure at 2 s, until it ends.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		warm(t, w, s, 0)
+		w.takes = 5 * time.Second
+		time.Sleep(time.Minute)
+		for range 2 {
+			if d, took := timed(t, s); d.Reason != CreditLeft || d.AskAgainSeconds != 1 || took != maxWait {
+				t.Errorf("a slow read: %s, again in %d, after %s; want the held figure, 1, after 2 s", d.Reason, d.AskAgainSeconds, took)
+			}
+		}
+		if d, took := timed(t, s); d.Reason != CreditUsedUp || took != time.Second {
+			t.Errorf("its end: %s after %s, want credit_used_up after 1 s", d.Reason, took)
+		}
+	})
+}
+
+// A gateway that keeps each answer as long as it is told, and then asks again,
+// never waits for a read once a figure is held, however long reads and lookups
+// take.
+func TestAsk_ASteadyCallerNeverWaits(t *testing.T) {
+	for _, takes := range []time.Duration{5 * time.Millisecond, 200 * time.Millisecond, 1700 * time.Millisecond, 5 * time.Second, 20 * time.Second} {
+		for _, lookup := range []time.Duration{0, 1900 * time.Millisecond} {
+			inGate(t, func(t *testing.T, w *world, s *Service) {
+				ask(t, s, "acme")
+				w.takes, w.lookup = takes, lookup
+				for start := time.Now(); time.Since(start) < 10*time.Minute; {
+					asked := time.Now()
+					d := ask(t, s, "acme")
+					if took := time.Since(asked); took != lookup {
+						t.Fatalf("reads of %s, lookups of %s: an ask took %s", takes, lookup, took)
+					}
+					time.Sleep(time.Duration(d.AskAgainSeconds) * time.Second)
+				}
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				if w.figures < 3 {
+					t.Errorf("reads of %s: %d of them in 10 minutes", takes, w.figures)
+				}
+			})
+		}
+	}
+}
+
+// Many customers who come back at once wait for the five reads at a time: each
+// gets its new figure, or at 2 s the one that is held.
+func TestAsk_ManyAfterAPause(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		const n = 100
+		name := func(i int) string { return fmt.Sprintf("c%d", i) }
+		for i := range n {
+			w.customers[name(i)] = gated("hc_cus_" + name(i))
+			ask(t, s, name(i))
+		}
+		w.takes, w.remaining = 200*time.Millisecond, 0
+		time.Sleep(time.Minute)
+		var mu sync.Mutex
+		got := map[Reason]int{}
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				start := time.Now()
+				d, err := s.Ask(t.Context(), "t1", name(i))
+				if took := time.Since(start); err != nil || took > maxWait {
+					t.Errorf("%s: %v after %s, want an answer within 2 s", name(i), err, took)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				got[d.Reason]++
+			})
+		}
+		wg.Wait()
+		w.mu.Lock() // the reads no ask waits for any more go on
+		defer w.mu.Unlock()
+		// Five at a time, 0.2 s each, for 2 s.
+		if got[CreditUsedUp] < 45 || got[CreditUsedUp] > 50 || got[CreditUsedUp]+got[CreditLeft] != n || w.most != maxFigures {
+			t.Errorf("%v, %d read at once; want 45 to 50 new figures, the held one for the rest, 5 at once", got, w.most)
+		}
+	})
+}
+
 // With nothing held an ask waits up to 2 s. The read goes on, also past a client
 // that hung up, and the next ask finds its figure.
 func TestAsk_SlowFirstRead(t *testing.T) {

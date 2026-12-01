@@ -394,9 +394,8 @@ Which customers are refused, and how far past zero one can go:
      | jq '{id, quantity}'
    ```
 
-   **You see:** the event. Make the call of step 4 again, and once more a few
-   seconds later: at the first, Hardcount reads the new figure, and the second gets
-   the `402`.
+   **You see:** the event. Wait 10 seconds and make the call of step 4 again: it
+   gets the `402`.
 
 | Setting | Default | Means |
 |---|---|---|
