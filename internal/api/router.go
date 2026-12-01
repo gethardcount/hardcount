@@ -285,8 +285,9 @@ func (s *Server) routes() chi.Router {
 			r.Use(refuseUnknownQuery)
 			// keepsNoKey says which requests Idempotency holds no key for.
 			// Timeout must stay inside Idempotency: a request with a key runs
-			// on context.WithoutCancel, which drops a deadline set outside as
-			// well as the client's cancel, so only a Timeout inside ends it.
+			// detached (run.Detach), which drops a deadline set outside as
+			// well as the client's cancel, so only a Timeout inside ends it at
+			// the route's limit.
 			r.Use(mw.Idempotency(s.db, keepsNoKey))
 			r.Use(mw.Timeout(requestTimeout))
 			r.Use(requestTime)

@@ -45,17 +45,19 @@ New and changed code follows this page. Older code does not all follow it yet; s
 
 ### Work that outlives a request
 
-Work that must finish after its request ends runs on `context.WithoutCancel(ctx)` with a timeout. `context.Background()` drops the request ID and the tenant. Work that runs through many rows after its request has answered also drops the request's instant (`clock.WithoutInstant`), so each row binds its own.
+Work that must finish after its request or tick ends runs on `run.Detach(ctx, limit)` ([internal/platform/run](../../internal/platform/run/run.go)). It keeps the request ID and the tenant, drops the cancel, and has one deadline. A run that starts inside another ends with it, so limits never add up. A test refuses `context.WithoutCancel` anywhere else, and `context.Background()` outside a short list of roots.
 
-A cancel during COMMIT can apply the commit and still return an error. So a transaction whose follow-up steps must run takes its own `commitBudget` context (30s) just before it starts, and nothing else runs on it:
+- **Set one deadline, where the run starts.** The limit is a named value in its package, with a line that says what it has to cover. Nothing inside the run needs a limit of its own because of the detach.
+- **After a commit, detach once for every step that follows.** A function that calls Stripe between two of its transactions, such as a refund, detaches before its first transaction.
+- **A cancel during COMMIT can apply the commit and still return an error.** So a transaction whose follow-up steps must run is detached just before it starts, and nothing else runs on that context.
+- **One write that saves what already happened uses `run.Record(ctx)`:** a mark, a stamp, a hold's release, an audit row. It has 10 seconds wherever it runs, also after its run has ended.
 
 ```go
-writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+ctx, cancel := run.Detach(ctx, stepsBudget) // the commit has happened; the caller may leave
 defer cancel()
-err := s.store.Save(writeCtx, tenantID, inv) // one transaction
 ```
 
-Create one `stepsBudget` context (5 minutes) after the commit, for every step that follows. A function that calls Stripe between two of its transactions, such as a refund, creates that context before its first transaction. Each budget is unexported in its package: copy the constants `stepsBudget` in `internal/invoice/service.go` and `commitBudget` in `internal/creditnote/service.go`.
+Work that runs through many rows after its request has answered also drops the request's instant (`clock.WithoutInstant`), so each row binds its own.
 
 Every goroutine has an owner that waits for it at shutdown, or a comment naming the job that retries its work.
 

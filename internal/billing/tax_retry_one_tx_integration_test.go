@@ -245,7 +245,7 @@ func (r *oneTxRig) listed(id string) bool {
 // On main the write ran on the request's ctx: the error came back for a
 // commit that had applied.
 //
-// Mutation: build the write's ctx without WithoutCancel, and the cut commit
+// Mutation: build the write's ctx without run.Detach, and the cut commit
 // returns context canceled.
 func TestRetryTax_CancelledDuringCommit_InvoiceIsFinalized(t *testing.T) {
 	r := newOneTxRig(t, "P129 Commit Cut")

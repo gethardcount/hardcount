@@ -102,7 +102,7 @@ func (a endingAudit) Log(ctx context.Context, tenantID, action, resourceType, re
 // does (AfterVoid). Its invoice.marked_uncollectible committed with the
 // write-off, so the caller's context cannot reach it.
 //
-// Mutation: run the legs on the caller's context (drop the WithoutCancel)
+// Mutation: run the legs on the caller's context (drop the run.Detach)
 // → the second case is red.
 func TestMarkUncollectible_CallerContextEnds_EveryLegStillRuns(t *testing.T) {
 	db := testutil.SetupTestDB(t)

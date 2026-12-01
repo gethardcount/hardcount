@@ -196,6 +196,35 @@ func TestOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 	}
 }
 
+// A row's mark is written also when its batch ends during the row: the failed
+// attempt keeps its error and its place on the backoff ramp.
+func TestOutbox_ProcessBatch_MarkSurvivesTheBatchsEnd(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox)
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Batch End")
+	store := webhook.NewOutboxStore(db)
+	id, err := store.EnqueueCommitted(ctx, tenantID, "test.batch_end", nil)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+
+	batch, end := context.WithCancel(ctx)
+	defer end()
+	if _, err := store.ProcessBatch(batch, 5, func(context.Context, webhook.OutboxRow) error {
+		end()
+		return errors.New("the batch ended")
+	}); err != nil {
+		t.Fatalf("process batch: %v", err)
+	}
+	var lastError string
+	if err := testutil.AdminPool(t).QueryRowContext(ctx, `SELECT COALESCE(last_error, '') FROM webhook_outbox WHERE id = $1`, id).Scan(&lastError); err != nil {
+		t.Fatalf("read the row: %v", err)
+	}
+	if lastError != "the batch ended" {
+		t.Errorf("last_error = %q, want the attempt's error", lastError)
+	}
+}
+
 // TestOutbox_ProcessBatch_PanicIsRetried: a handler that panics is one
 // failed attempt on the backoff ramp, and the panic is logged at ERROR with
 // its stack. The stack exists only in that log line: last_error keeps the

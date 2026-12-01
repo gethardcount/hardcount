@@ -564,14 +564,10 @@ type TaxCalculationWriter interface {
 // Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
-// commitBudget is the deadline of one transaction of local statements that
-// runs on a ctx its caller cannot cancel (computeAndPersistInvoiceTax):
-//   - a tax retry's write, with the finalize that runs inside it;
-//   - the write that counts a failed try.
-//
-// Each transaction takes its own budget just before it starts, and nothing
-// else runs on it. 30s is the limit the same transaction has on an API
-// request; docs/dev/code-standard.md names it. A var so a test can shorten it.
+// commitBudget bounds a tax retry's write, with the finalize that runs inside
+// it: one transaction of local statements on a ctx its caller cannot cancel
+// (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
+// an API request. A var so a test can shorten it.
 var commitBudget = 30 * time.Second
 
 // SetTaxProviderResolver wires the per-tenant tax provider resolver. It is

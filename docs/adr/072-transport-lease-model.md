@@ -328,3 +328,15 @@ Tested against real Postgres in
 `internal/webhook/outbox_integration_test.go`. Wrapping the panic in
 `ErrPayloadDecode` again, or dropping the stack from either log line, turns
 its test red.
+
+## Amendment 2026-12-01 — one limit for every mark, and one for a first attempt
+
+Decision 3 and the delivery worker's marks gave a mark
+`context.WithoutCancel` plus 5 seconds. **A mark now runs on `run.Record`:
+10 seconds**, the limit of every write that saves what already happened. The
+leases still cover it: each has a margin of 60 seconds, and the birth lease
+is 120.
+
+**A first delivery attempt now has the 13 seconds a retry has.** It had no
+limit. The last attempt of the ladder reads its event before its mark, so one
+stuck on the database could outlive its birth lease and be sent again.

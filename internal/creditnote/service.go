@@ -1713,10 +1713,9 @@ func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn dom
 // ctx their caller cannot cancel. A refund takes it before the create, and a
 // relief before its transaction: a unit that calls Stripe between its
 // transactions takes one steps budget before its first transaction
-// (docs/dev/code-standard.md). 5 minutes is the
-// invoice package's value, above three Stripe calls at their limit, so a call
-// that can still succeed is not cut. Unexported, one per package; a var so
-// a test can shorten it.
+// (docs/dev/code-standard.md). 5 minutes is above three Stripe calls at their
+// limit, so a call that can still succeed is not cut. A var so a test can
+// shorten it.
 var stepsBudget = 5 * time.Minute
 
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {

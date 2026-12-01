@@ -212,8 +212,8 @@ func extendExportWriteDeadline(w http.ResponseWriter, r *http.Request) {
 // The row is written on its own transaction. An export is a read, so there
 // is no business transaction to join (ADR-090's shared-fate LogInTx needs
 // one). audit.Logger.Log detaches from the caller's cancellation
-// (context.WithoutCancel). So a client that hangs up the moment the export
-// starts still leaves the row behind.
+// (run.Record). So a client that hangs up the moment the export starts still
+// leaves the row behind.
 //
 // The row has no row count, on purpose. The count is unknown before the first
 // page is fetched, and a number Hardcount cannot know to be true is a lie in

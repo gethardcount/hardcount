@@ -39,6 +39,37 @@ func TestReleaseChargeHold_CallerContextEnded_StillReleases(t *testing.T) {
 	}
 }
 
+// Ending an attempt that confirmed nothing also moves the attempt counter on
+// an ended context, so the next charge sends a fresh idempotency key.
+func TestEndUnstampedAttempt_CallerContextEnded_ClearsTheHoldAndMovesTheCounter(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "End Unstamped Ended Ctx")
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-END-ENDED")
+	store := invoice.NewPostgresStore(db)
+	hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	if err != nil || !hold.Held() {
+		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
+	}
+	before, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := store.EndUnstampedAttempt(ended, tenantID, inv.ID, hold, before.ChargeAttemptSeq); err != nil {
+		t.Fatalf("end the attempt on an ended context: %v", err)
+	}
+	after, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if holdIsSet(t, db, inv.ID) || after.ChargeAttemptSeq != before.ChargeAttemptSeq+1 {
+		t.Errorf("hold set %v, counter %d; want no hold and %d", holdIsSet(t, db, inv.ID), after.ChargeAttemptSeq, before.ChargeAttemptSeq+1)
+	}
+}
+
 // The stale-hold sweep reads open invoices first. Only an open invoice's hold
 // refuses anyone (charges, the hosted page, void, offline payment, dunning),
 // so when a run's time budget cuts the drain, a settled invoice's leftover

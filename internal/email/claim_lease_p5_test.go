@@ -39,7 +39,7 @@ func TestP5_LeaseInvariantChain(t *testing.T) {
 // mark in the whole-batch tx → delivered invoice re-sent at the next
 // tick). Marks run detached, so the dispatched mark must still commit.
 //
-// Mutation-verify: mark on the batch ctx instead of WithoutCancel — the
+// Mutation-verify: mark on the batch ctx instead of run.Record — the
 // dispatched assertion fails.
 func TestP5_MarkSurvivesBatchCtxDeath(t *testing.T) {
 	db := testutil.SetupTestDB(t)
