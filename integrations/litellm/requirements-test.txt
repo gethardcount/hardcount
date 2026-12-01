@@ -1,2 +1,2 @@
 litellm[proxy]==1.83.9
-pytest==8.4.2
+pytest==9.0.3
