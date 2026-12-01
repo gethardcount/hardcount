@@ -73,13 +73,14 @@ func (c *countingCharger) count(id string) int {
 }
 
 type collectHarness struct {
-	ctx      context.Context
-	tenantID string
-	invoices *invoice.PostgresStore
-	newEng   func(ps billing.PaymentReadiness, ch billing.InvoiceCharger, ds billing.DunningStarter) *billing.Engine
-	seed     func(t *testing.T, num string) domain.Invoice
-	db       *postgres.DB
-	clock    *clock.Fake // every engine's clock: a charger given it dates Stripe's answers on it
+	ctx       context.Context
+	tenantID  string
+	invoices  *invoice.PostgresStore
+	newEng    func(ps billing.PaymentReadiness, ch billing.InvoiceCharger, ds billing.DunningStarter) *billing.Engine
+	seed      func(t *testing.T, num string) domain.Invoice
+	seedOwing func(t *testing.T, num string, cents int64) domain.Invoice
+	db        *postgres.DB
+	clock     *clock.Fake // every engine's clock: a charger given it dates Stripe's answers on it
 }
 
 func newCollectHarness(t *testing.T) collectHarness {
@@ -112,7 +113,7 @@ func newCollectHarness(t *testing.T) collectHarness {
 	// seed writes a finalized, unpaid invoice through the real store: the
 	// same write a finalize commits. Nothing after it runs, which is exactly
 	// the state a crash right after the finalize commit leaves behind.
-	seed := func(t *testing.T, num string) domain.Invoice {
+	seedOwing := func(t *testing.T, num string, cents int64) domain.Invoice {
 		t.Helper()
 		cust, err := customerStore.Create(ctx, tenantID, domain.Customer{ExternalID: "cus_" + num, DisplayName: num})
 		if err != nil {
@@ -121,7 +122,7 @@ func newCollectHarness(t *testing.T) collectHarness {
 		inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num,
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-			Currency: "USD", SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+			Currency: "USD", SubtotalCents: cents, TotalAmountCents: cents, AmountDueCents: cents,
 			BillingPeriodStart: time.Now().UTC().Add(-30 * 24 * time.Hour),
 			BillingPeriodEnd:   time.Now().UTC(),
 		}, nil)
@@ -130,7 +131,8 @@ func newCollectHarness(t *testing.T) collectHarness {
 		}
 		return inv
 	}
-	return collectHarness{ctx: ctx, tenantID: tenantID, invoices: invoiceStore, newEng: newEng, seed: seed, db: db, clock: clk}
+	seed := func(t *testing.T, num string) domain.Invoice { t.Helper(); return seedOwing(t, num, 5000) }
+	return collectHarness{ctx: ctx, tenantID: tenantID, invoices: invoiceStore, newEng: newEng, seed: seed, seedOwing: seedOwing, db: db, clock: clk}
 }
 
 // The nudge runs on its action's instant, here a finalize a minute before

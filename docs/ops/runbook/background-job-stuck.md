@@ -27,13 +27,16 @@ in [Scheduler interval and batch size](#scheduler-interval-and-batch-size).
 
 ## Why
 
-- **A long transaction holds row locks**, for example an account with
-  millions of usage events on a single subscription.
+- **A long transaction holds locks.** Each subscription's period, invoice,
+  dunning run or credit grant that waits for one gives up after 5 minutes, is
+  logged with `context deadline exceeded`, and the job goes on. With many
+  behind one lock, the job takes 5 minutes for each.
 - **The database primary failed over**, and connections were lost
   mid-tick.
 - **An operator paused the role** (see [Pause a role](#pause-a-role-on-purpose)).
 - **A tick is wedged**: it keeps renewing its lease (its heartbeat is
-  alive) while its work is stuck.
+  alive) while its work is stuck outside those items, for example on a list
+  query behind a table lock.
 - **No replica is polling** for the role.
 - **A panic.** The poll loop survives it, so the `/health/ready` scheduler
   check stays `ok`; it shows as

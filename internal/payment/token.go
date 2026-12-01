@@ -206,24 +206,7 @@ func (s *TokenService) RestoreAudited(ctx context.Context, tenantID, rawToken st
 }
 
 // Cleanup deletes expired tokens older than 7 days across all tenants. Runs
-// cross-tenant by design (a background scheduler, not a per-request path),
-// so it uses TxBypass.
+// cross-tenant by design (a background scheduler, not a per-request path).
 func (s *TokenService) Cleanup(ctx context.Context) (int, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return 0, err
-	}
-	defer postgres.Rollback(tx)
-
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM payment_update_tokens WHERE expires_at < NOW() - INTERVAL '7 days'
-	`)
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	n, _ := result.RowsAffected()
-	return int(n), nil
+	return s.db.DeleteInBatches(ctx, "payment_update_tokens", `expires_at < now() - interval '7 days'`)
 }

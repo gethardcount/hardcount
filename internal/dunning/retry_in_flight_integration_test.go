@@ -384,12 +384,14 @@ func TestRetryInFlight_PaymentSettledBeforeTheRunWrite(t *testing.T) {
 func TestRetryInFlight_FailureReportBuiltBeforeTheInFlightWrite(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	var hook func(*sql.Tx, domain.Invoice) error
-	retry := &processingRetry{settle: func(t *testing.T, ctx context.Context, f *exhaustFixture, pi string) {
-		inv, err := f.invoices.Get(ctx, f.tenantID, f.invoiceID)
+	// On the fixture's context: the webhook's settle has one of its own, which
+	// the run's end does not cut.
+	retry := &processingRetry{settle: func(t *testing.T, _ context.Context, f *exhaustFixture, pi string) {
+		inv, err := f.invoices.Get(f.ctx, f.tenantID, f.invoiceID)
 		if err != nil {
 			t.Fatalf("read invoice: %v", err)
 		}
-		hook = f.svc.RetryPaymentFailed(ctx, f.tenantID, inv, pi, "insufficient_funds", "Your card has insufficient funds.")
+		hook = f.svc.RetryPaymentFailed(f.ctx, f.tenantID, inv, pi, "insufficient_funds", "Your card has insufficient funds.")
 	}}
 	f := newInFlightFixture(t, db, "In Flight Report Before Write", retry)
 	f.tick(t)

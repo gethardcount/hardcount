@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -183,4 +184,68 @@ func sameTime(a, b *time.Time) bool {
 		return a == nil && b == nil
 	}
 	return a.Equal(*b)
+}
+
+// lockedRetry waits for the invoice's row before one invoice's charge, and
+// declines every other.
+type lockedRetry struct {
+	f      **exhaustFixture
+	lockOn string
+	calls  map[string]int
+}
+
+func (r *lockedRetry) RetryPayment(ctx context.Context, tenantID, invoiceID, _ string) error {
+	r.calls[invoiceID]++
+	if invoiceID == r.lockOn {
+		tx, err := (*r.f).db.BeginTx(ctx, postgres.TxTenant, tenantID)
+		if err == nil {
+			defer postgres.Rollback(tx)
+			_, err = tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, invoiceID)
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", dunning.ErrTransientSkip, err)
+		}
+	}
+	return errors.New("card_declined: your card was declined")
+}
+
+// A run that waits for its invoice's row ends at its limit, the row still held.
+// Its attempt is rewound after that, so the run looks as it was listed, and the
+// pass takes the next run.
+func TestProcessDueRuns_LockedInvoice_RewindsAndRunsTheRest(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	var f *exhaustFixture
+	retry := &lockedRetry{f: &f, calls: map[string]int{}}
+	f = newExhaustFixture(t, db, "Run Locked", policyActions[0], 0, nil, retry)
+	retry.lockOn = f.invoiceID
+	next, nextRun := addDueRun(t, f, "INV-LOCKED-Y", f.clk.Now(f.ctx).Add(-30*time.Minute))
+	listed, err := f.runs.GetRun(f.ctx, f.tenantID, f.runID)
+	if err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, f.invoiceID)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.svc.ProcessDueRunsWithin(f.ctx, f.tenantID, 500*time.Millisecond)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass still waits for the row after 10s")
+	}
+	if a, b := retry.calls[f.invoiceID], retry.calls[next]; a != 1 || b != 1 {
+		t.Fatalf("retries: locked %d, next %d; want 1 and 1", a, b)
+	}
+	got, err := f.runs.GetRun(f.ctx, f.tenantID, f.runID)
+	if err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	if got.AttemptCount != listed.AttemptCount || !got.NextActionAt.Equal(*listed.NextActionAt) {
+		t.Errorf("the locked run: %d attempts, next %v; want %d, %v: rewound", got.AttemptCount, got.NextActionAt, listed.AttemptCount, listed.NextActionAt)
+	}
+	if y, err := f.runs.GetRun(f.ctx, f.tenantID, nextRun); err != nil || y.AttemptCount != 1 {
+		t.Errorf("the next run: %d attempts, %v; want 1", y.AttemptCount, err)
+	}
 }

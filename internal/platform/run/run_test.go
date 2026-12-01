@@ -87,3 +87,29 @@ func TestRecord_AfterTheRunEnded(t *testing.T) {
 		t.Errorf("a run inside the record: err %v, ends %s; want it live until the record ends, %s", inner.Err(), a, b)
 	}
 }
+
+// A row keeps the job's cancel and has its limit. What it detaches outlives a
+// cancel, not the row's end. A request's own deadline does not reach it.
+func TestLimit_ARowEndsAtItsLimit(t *testing.T) {
+	job, stopJob := context.WithTimeout(context.WithValue(context.Background(), key{}, "kept"), time.Second)
+	row, stop := Limit(job, time.Minute)
+	defer stop()
+	inner, stopInner := Detach(row, time.Hour)
+	defer stopInner()
+	if d := left(t, inner); d < 50*time.Second || d > time.Minute {
+		t.Errorf("what the row detached has %s, want the row's minute", d)
+	}
+	nested, stopNested := Limit(inner, time.Hour)
+	defer stopNested()
+	a, _ := nested.Deadline()
+	if b, _ := inner.Deadline(); a.After(b) {
+		t.Errorf("a row inside a run ends at %s, after the run's %s", a, b)
+	}
+	stopJob()
+	if row.Err() == nil || row.Value(key{}) != "kept" {
+		t.Errorf("after the job stopped: row err %v, value %v; want it stopped, kept", row.Err(), row.Value(key{}))
+	}
+	if inner.Err() != nil {
+		t.Errorf("what the row detached stopped with the job: %v", inner.Err())
+	}
+}

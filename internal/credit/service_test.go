@@ -611,7 +611,7 @@ func TestProcessExpiry_SkipsFullyConsumed(t *testing.T) {
 	staleSnapshot.ConsumedCents = 0
 	grants := []domain.CreditLedgerEntry{staleSnapshot}
 
-	expired, errs := svc.processExpiry(ctx, grants)
+	expired, errs := svc.processExpiry(ctx, grants, rowBudget)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -652,7 +652,7 @@ func TestProcessExpiry_DeductRemaining(t *testing.T) {
 	seeded.ConsumedCents = 3000
 	grants := []domain.CreditLedgerEntry{seeded}
 
-	expired, errs := svc.processExpiry(ctx, grants)
+	expired, errs := svc.processExpiry(ctx, grants, rowBudget)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}

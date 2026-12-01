@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -150,7 +151,7 @@ func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 		return 0, []error{err}
 	}
 	var panics scheduler.Panics
-	n0, e0 := r.sweepStaleChargeHolds(ctx, limit, &panics)
+	n0, e0 := r.sweepStaleChargeHolds(ctx, limit, rowBudget, &panics)
 	n1, e1 := r.sweep(ctx, "unknown", r.invoices.ListUnknownPayments, r.olderThan, limit, &panics)
 	n2, e2 := r.sweep(ctx, "processing", r.invoices.ListProcessingPayments, r.olderThanProcessing, limit, &panics)
 	n3, e3 := r.sweepHostedSessions(ctx, limit, &panics)
@@ -202,13 +203,20 @@ func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.
 		errs     []error
 	)
 	for _, inv := range invoices {
-		rowCtx := rowTime(ctx)
+		if ctx.Err() != nil {
+			// Shutdown or a lost lease: the rest wait for the next tick, and are
+			// not stamped as checked.
+			return resolved, errs
+		}
+		rowCtx, cancel := rowContext(ctx)
 		var (
 			changed bool
 			err     error
 		)
-		if guardRow(panics, func() { changed, err = r.reconcileOne(rowCtx, inv) },
-			"step", "reconcile_"+label, "invoice_id", inv.ID, "tenant_id", inv.TenantID) {
+		panicked := guardRow(panics, func() { changed, err = r.reconcileOne(rowCtx, inv) },
+			"step", "reconcile_"+label, "invoice_id", inv.ID, "tenant_id", inv.TenantID)
+		cancel()
+		if panicked {
 			r.recordSync(ctx, inv, inv.ProviderPaymentStatus)
 			continue
 		}
@@ -223,13 +231,18 @@ func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.
 	return resolved, errs
 }
 
-// rowTime binds one row's instant, one read of the server's clock
-// (clock.Real(); the settler's interface exposes none), so each row a sweep
-// works runs on its own time. The settle's times are read when Stripe's
-// answer arrives (clock.AtArrival), and the bound instant dates the row's
-// other writes.
-func rowTime(ctx context.Context) context.Context {
-	return clock.EnsureEffectiveNow(ctx, clock.Real())
+// rowBudget bounds one row of a sweep, with everything it starts: up to three
+// calls to Stripe (read, cancel, read; 92s each at their limit) and the settle.
+// The sweep goes on with the next row.
+const rowBudget = 5 * time.Minute
+
+// rowContext is one row's context: rowBudget, and the row's instant, one read
+// of the server's clock (clock.Real(); the settler's interface exposes none),
+// so each row a sweep works runs on its own time. The settle's times are read
+// when Stripe's answer arrives (clock.AtArrival), and the bound instant dates
+// the row's other writes.
+func rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return run.Limit(clock.EnsureEffectiveNow(ctx, clock.Real()), rowBudget)
 }
 
 type terminalKind int
@@ -396,8 +409,11 @@ func (r *Reconciler) endWithoutPayment(ctx context.Context, inv domain.Invoice, 
 // it. Best-effort by design: a failed stamp must not fail the sweep or mask the
 // real payment state. The only cost of losing one is that this row is polled
 // again sooner than strictly necessary — the safe direction, since the write
-// exists to stop a never-resolving row from monopolising the queue.
+// exists to stop a never-resolving row from monopolising the queue. So it is
+// also written for a row that used up its budget (run.Record).
 func (r *Reconciler) recordSync(ctx context.Context, inv domain.Invoice, providerStatus string) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	if err := r.invoices.RecordProviderSync(ctx, inv.TenantID, inv.ID, providerStatus); err != nil {
 		slog.WarnContext(ctx, "reconcile: could not record provider sync",
 			"invoice_id", inv.ID, "stripe_status", providerStatus, "error", err)
@@ -446,6 +462,7 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 		// literal 0) so the ADR-068 amount-mismatch alarm works on the
 		// backstop path exactly as it does on the webhook path.
 		if err := r.settler.SettleSucceeded(ctx, inv.TenantID, fresh, piID, capturedCents, SourceReconciler); err != nil {
+			r.recordSync(ctx, inv, providerStatus) // so a settle that keeps failing rotates
 			return false, fmt.Errorf("settle succeeded: %w", err)
 		}
 	default:
@@ -453,6 +470,7 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 			PaymentIntentID: piID, Message: failMsg, Purpose: purpose,
 			DeclineCode: declineCode, PaymentMethodID: declinedCard, CardMessage: cardMessage,
 		}, SourceReconciler); err != nil {
+			r.recordSync(ctx, inv, providerStatus)
 			return false, fmt.Errorf("settle failed: %w", err)
 		}
 	}

@@ -19,22 +19,7 @@ func NewIdempotencyCleaner(db *postgres.DB) *IdempotencyCleaner {
 }
 
 // Cleanup deletes the expired keys of every tenant and returns how many it
-// deleted. The scheduler calls it outside any request, so it bypasses the
-// tenant_isolation policy (TxBypass).
+// deleted. The scheduler calls it outside any request.
 func (c *IdempotencyCleaner) Cleanup(ctx context.Context) (int, error) {
-	tx, err := c.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return 0, err
-	}
-	defer postgres.Rollback(tx)
-
-	res, err := tx.ExecContext(ctx, `DELETE FROM idempotency_keys WHERE expires_at < now()`)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return int(n), nil
+	return c.db.DeleteInBatches(ctx, "idempotency_keys", `expires_at < now()`)
 }

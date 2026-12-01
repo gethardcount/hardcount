@@ -15,7 +15,8 @@ still due at that same instant. When the work is done or goes away, the due
 instant changes and the record stops counting. Nothing has to clear it.
 
 An interrupted run or a lost database connection is not counted and saves
-nothing. `POST /v1/subscriptions/{id}/retry-billing` clears the record, writes
+nothing. A period that runs out of its 5 minutes is counted (Amendment
+2026-12-01). `POST /v1/subscriptions/{id}/retry-billing` clears the record, writes
 an audit row, and bills at once. Its 200 response says which of three things
 happened: billed, failed again, or not completed and still due.
 
@@ -325,3 +326,22 @@ alone: `domain.DueInstant`, `domain.SubscriptionDueInstantSQL`, both due
 scans, the gauges and the `billing_failed_for` column comment (re-issued by
 migration `00252`). A record an earlier release keyed to a `cancel_at` no
 longer matches the due instant after the upgrade, and reads as stale.
+
+## Amendment 2026-12-01: a period's close has five minutes
+
+An attempt had no limit, so one that waited for a lock held the billing run, and
+its lease with it. **Each period of an attempt now ends after 5 minutes
+(`rowBudget`), with everything it starts, the collect included.** The run goes
+on with the next subscription.
+
+- **Each period has the 5 minutes to itself.** A catch-up over many periods is
+  cut only in the period that runs out, and those before it stay closed.
+- **It counts as a failed attempt,** of the period that ran out. It is
+  classified on the run's context, which is alive, so it is a timeout. The
+  saved text says that it ran out of time, usually for a lock.
+- **A lock another session holds counts once for every subscription it blocks,**
+  with no `statement_timeout` set. Parking takes eight such attempts, over more
+  than three days.
+- **The failure write has 10 seconds** (`run.Record`). When the lock is on the
+  subscription's own row, that write waits too and is not saved: the
+  subscription is attempted again on the next run.

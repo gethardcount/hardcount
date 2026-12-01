@@ -1812,7 +1812,12 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 // sweep. Best-effort: a failed stamp leaves the row in the sweep, which re-drives
 // the (idempotent) reversal until the stamp sticks — the same self-healing shape
 // as the commit reconciler.
+//
+// Stripe has reversed by now, so it is written also when the caller's time is
+// used up (run.Record).
 func (s *Service) markTaxReversed(ctx context.Context, tenantID, invoiceID string) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	if err := s.store.MarkTaxReversed(ctx, tenantID, invoiceID); err != nil {
 		slog.WarnContext(ctx, "failed to stamp tax_reversed_at; recovery sweep will re-confirm",
 			"invoice_id", invoiceID, "error", err)
@@ -2738,8 +2743,10 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 		if ctx.Err() != nil {
 			return recovered, errsOut // see processTaxRetryBatch
 		}
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this invoice's work; the tick binds none
-		if err := s.taxCommitter.CommitTax(ctx, inv.TenantID, inv.ID, inv.TaxCalculationID); err != nil {
+		rowCtx, cancel := s.rowContext(ctx)
+		err := s.taxCommitter.CommitTax(rowCtx, inv.TenantID, inv.ID, inv.TaxCalculationID)
+		cancel()
+		if err != nil {
 			errsOut = append(errsOut, fmt.Errorf("re-commit tax for invoice %s: %w", inv.ID, err))
 			s.deferTaxWork(ctx, inv)
 			continue
@@ -2747,6 +2754,16 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 		recovered++
 	}
 	return recovered, errsOut
+}
+
+// rowBudget bounds one row of a tax sweep: a call to Stripe Tax (92s at its
+// limit) and its write. The sweep goes on with the next row.
+const rowBudget = 5 * time.Minute
+
+// rowContext is the context of one row of a tax sweep: rowBudget, and one
+// instant for the invoice's work; the tick binds none.
+func (s *Service) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 }
 
 // Bounds of the wait after a tax commit or reversal fails in its sweep. The
@@ -2779,8 +2796,15 @@ func nextTaxWorkAttempt(now, lastWrite time.Time) time.Time {
 
 // deferTaxWork records the wait after a failed commit or reversal. On the
 // real clock: the sweeps run on it, and the lists compare with now(). A failed
-// write is only logged; the invoice is then retried on the next run.
+// write is only logged; the invoice is then retried on the next run. Nothing
+// is recorded once ctx, the sweep's, has ended: the stop is not the invoice's
+// failure.
 func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	now := time.Now().UTC() //nolint:forbidigo // wall-clock: the tax sweeps' lists compare with now()
 	if err := s.store.DeferTaxWork(ctx, inv.TenantID, inv.ID, nextTaxWorkAttempt(now, inv.UpdatedAt)); err != nil {
 		slog.WarnContext(ctx, "could not record the wait before the next tax commit or reversal attempt; it is retried on the next run",
@@ -2817,11 +2841,13 @@ func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, 
 		if ctx.Err() != nil {
 			return recovered, errsOut // see processTaxRetryBatch
 		}
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this invoice's work; the tick binds none
 		// reverseInvoiceTax already logs an ERROR + leaves tax_reversed_at NULL
 		// on failure (re-scanned once its wait is over); aggregate the error
 		// for the return.
-		if rerr := s.reverseInvoiceTax(ctx, inv.TenantID, inv, "inv_taxrev_"+inv.ID); rerr != nil {
+		rowCtx, cancel := s.rowContext(ctx)
+		rerr := s.reverseInvoiceTax(rowCtx, inv.TenantID, inv, "inv_taxrev_"+inv.ID)
+		cancel()
+		if rerr != nil {
 			errsOut = append(errsOut, fmt.Errorf("re-reverse tax for invoice %s: %w", inv.ID, rerr))
 			s.deferTaxWork(ctx, inv)
 			continue
@@ -2856,8 +2882,10 @@ func (s *Service) processTaxRetryBatch(ctx context.Context, stuck []domain.Invoi
 		if ctx.Err() != nil {
 			return processed, errs
 		}
-		ctx := clock.EnsureEffectiveNow(ctx, s.clock) // one instant for this invoice's work; the tick binds none
-		if err := s.retryTaxOne(ctx, inv); err != nil {
+		rowCtx, cancel := s.rowContext(ctx)
+		err := s.retryTaxOne(rowCtx, inv)
+		cancel()
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
