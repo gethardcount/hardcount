@@ -49,7 +49,6 @@ Every request passes the root chain, then its group's chain, then its handler. I
 | — ordinary | general rate limit, query check, Idempotency, 30 s, the request's time |
 | — usage ingest | ingest rate limit, query check, 30 s, the request's time |
 | — exports | general rate limit, query check, 5 minutes, the request's time |
-| — the event stream | general rate limit, query check, the request's time |
 
 The query check (`refuseUnknownQuery`) refuses a query parameter the route table does not list for the route. In the signed-in `/v1` groups it comes after authentication, so a caller who is not signed in gets `401` and learns nothing about the route. It comes before Idempotency, so a refused request holds no key. A query string that does not parse is refused whole.
 

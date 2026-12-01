@@ -1,6 +1,7 @@
 import { setLastRequestId } from './lastRequestId'
 import type { AttentionAction } from './gen/schemas/attentionAction'
 import type { AttentionReason } from './gen/schemas/attentionReason'
+import type { WebhookEvent } from './gen/schemas/webhookEvent'
 import { reportUnauthorized } from './sessionEnd'
 import { getCurrencySymbol } from './money'
 import { parseRetryAfter } from './rateLimitRetry'
@@ -547,17 +548,14 @@ export const api = {
       'POST',
       `/webhook-endpoints/endpoints/${endpointId}/deliveries/${deliveryId}/replay`,
     ),
-  // listWebhookEvents/replayWebhookEvent (the legacy plain-list pair) were
-  // deleted with the duplicate /webhooks?tab=events surface — the live
-  // events view at /webhooks/events is the ONLY events UI. The backend
-  // routes stay for programmatic consumers.
+  // One page of the events, newest first, each with its customer and where
+  // its deliveries stand.
+  listWebhookEvents: (page: { limit: number; offset: number }) =>
+    apiRequest<ListPage<WebhookEvent>>('GET', `/webhook-endpoints/events?limit=${page.limit}&offset=${page.offset}`),
 
-  // Week 6 real-time event UI. Replay returns the freshly-cloned event so
-  // the UI can highlight it in the live tail; deliveries-list returns the
-  // full per-attempt timeline for the expand-row diff view. The SSE stream
-  // is NOT wired here — EventSource is opened directly from the page
-  // because cookies ride automatically on same-origin requests and the
-  // wrapper would only complicate the close/reconnect lifecycle.
+  // Replay returns the freshly-cloned event so the UI can highlight it;
+  // deliveries-list returns the full per-attempt timeline for the expand-row
+  // diff view.
   replayWebhookEventV2: (id: string) =>
     apiRequest<{ event_id: string; replay_of: string; status: string }>(
       'POST',
@@ -1447,20 +1445,6 @@ export interface EndpointDelivery {
   created_at: string
   completed_at: string | null
   next_retry_at: string | null
-}
-
-// SSE-shaped projection of a webhook event the live tail consumes via
-// EventSource on /v1/webhook_events/stream. Snake_case keys pinned by
-// TestWireShape_WebhookEventsStream_SnakeCase.
-export interface WebhookEventStreamFrame {
-  event_id: string
-  event_type: string
-  customer_id: string
-  status: string  // "pending" | "succeeded" | "failed"
-  last_attempt_at: string | null
-  created_at: string
-  livemode: boolean
-  replay_of_event_id: string | null
 }
 
 // Per-attempt timeline row served by GET /v1/webhook_events/{id}/deliveries.

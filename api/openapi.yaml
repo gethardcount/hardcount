@@ -4,7 +4,7 @@ info:
   description: |
     The HTTP API of Hardcount, the open-source usage-based billing engine.
     Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
-    routes answer a PDF, CSV or event stream), and amounts are whole numbers
+    routes answer a PDF or CSV), and amounts are whole numbers
     in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
     `InboundWebhooks` are not for your code. More:
     [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -8490,58 +8490,6 @@ components:
         delivery_id: hc_whd_dbj84bqq3gpgqfoq5c9k
         status: queued
 
-    WebhookStreamFrame:
-      type: object
-      description: The JSON in each `data:` line of `/v1/webhook_events/stream`.
-      required: [event_id, event_type, customer_id, status, last_attempt_at, created_at, livemode, replay_of_event_id]
-      properties:
-        event_id:
-          type: string
-          description: The event's id. For a replay, the replay's own id.
-        event_type:
-          type: string
-          description: The event's type, such as `invoice.finalized`.
-        customer_id:
-          type: string
-          description: |
-            The customer the event is about: the `customer_id` of the
-            resource in `data` (its `id` for a `customer.*` event), or empty.
-            For an event queued before `data` held the resource, its
-            `data.customer_id`.
-        status:
-          type: string
-          description: |
-            Delivery state. Frames sent after the first batch send `pending` (a new event or
-            replay), `succeeded` (one delivery got a 2xx answer) or `failed`
-            (one delivery failed for good). Frames in the first batch send
-            the event's roll-up over all its deliveries: `pending`, `failed`,
-            `delivered` (every delivery succeeded) or `no_endpoints`.
-        last_attempt_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the delivery result this frame reports happened. null in the first batch and in a new event's first frame.
-        created_at:
-          type: string
-          format: date-time
-          description: When the event was created.
-        livemode:
-          type: boolean
-          description: The event's mode. Frames sent after the first batch are not filtered by mode, so check it.
-        replay_of_event_id:
-          type: string
-          nullable: true
-          description: The original event, when this frame is about a replay. null otherwise.
-      example:
-        event_id: hc_whevt_dbj84biq3gpgqfoq5c8g
-        event_type: credit.balance_depleted
-        customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-        status: succeeded
-        last_attempt_at: "2026-11-01T00:05:01Z"
-        created_at: "2026-11-01T00:05:00Z"
-        livemode: false
-        replay_of_event_id: null
-
     HostedInvoice:
       type: object
       description: |
@@ -9156,7 +9104,7 @@ components:
         `GET /v1/webhook-endpoints/events` lists them. Each delivery POSTs
         `{"id", "event_type", "created_at", "data"}` to the endpoint, where
         `data` is this event's `payload`.
-      required: [id, livemode, event_type, payload, created_at]
+      required: [id, livemode, event_type, payload, created_at, delivery_status]
       properties:
         id:
           type: string
@@ -9194,6 +9142,20 @@ components:
             Set on a replay. The original event it copies; a replay of a
             replay points to that same original. Absent on an original
             event.
+        customer_id:
+          type: string
+          description: |
+            The customer the event is about: the `customer_id` of the
+            resource in `payload` (its `id` for a `customer.*` event).
+            Absent when the event is about no customer.
+        delivery_status:
+          type: string
+          enum: [pending, failed, delivered, no_endpoints]
+          description: |
+            Where the event's deliveries stand: `pending` (at least one is
+            still to send or to retry), else `failed` (at least one failed
+            for good), else `delivered` (every one succeeded);
+            `no_endpoints` when the event has no delivery.
       example:
         id: hc_whevt_dbj84biq3gpgqfoq5c8g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -9210,6 +9172,8 @@ components:
             total_retired: 0
             total_deducted: 0
         created_at: "2026-11-01T00:05:00Z"
+        customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+        delivery_status: delivered
 
     InvoicePreview:
       type: object
@@ -13615,8 +13579,9 @@ paths:
       operationId: listWebhookEvents
       description: |
         Returns the outbound events in the caller's mode, newest first,
-        replays included, each with its full `payload`. An event is listed
-        even when no endpoint subscribed to it.
+        replays included, each with its full `payload` and its
+        `delivery_status`. An event is listed even when no endpoint
+        subscribed to it.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -13652,6 +13617,8 @@ paths:
                         total_retired: 0
                         total_deducted: 0
                     created_at: "2026-11-01T00:05:00Z"
+                    customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                    delivery_status: delivered
                 total: 1
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -13831,65 +13798,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/webhook_events/stream:
-    get:
-      tags: [Webhooks]
-      summary: Stream webhook events as they happen
-      operationId: streamWebhookEvents
-      description: |
-        A long-lived Server-Sent Events stream of the account's outbound
-        webhook events. Accepts the dashboard session cookie or a Bearer
-        key with `apikey:read`. It has no 30-second request timeout.
-
-        On connect, the server sends the 50 newest events, newest first.
-        It then sends a frame for each new event and replay (status
-        `pending`), and for each delivery that succeeds or fails for good.
-        A failed attempt that will be retried sends no frame. Every frame is
-        `event: webhook_event` with a JSON `data:` line. A comment line
-        `: heartbeat` is sent every 15 seconds to keep proxies from closing
-        the connection. The same event can arrive more than once;
-        de-duplicate by `event_id`. A client that reads too slowly can miss
-        frames: reconnect to get the newest 50 again.
-
-        Every 15 seconds the stream checks its cookie or key again. Once the
-        key is revoked or expires, or the session ends, the stream closes with
-        no final frame, and a reconnect with the same credential answers
-        `401`. A failure of the server's credential store does not close an
-        open stream.
-
-        Frames sent after the first batch are not filtered by mode: check
-        `livemode` on each frame. The first batch holds only the caller's
-        mode. The later frames come from the server instance that handled the event, so with
-        several replicas a client sees only that replica's events.
-      responses:
-        "200":
-          description: |
-            Event stream. Each frame's `data` is a WebhookStreamFrame
-            object in JSON.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-                description: |
-                  SSE frames: `event: webhook_event\ndata: <WebhookStreamFrame JSON>\n\n`,
-                  plus `: heartbeat\n\n` comments.
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: The caller lacks the `apikey:read` permission (a usage-only key).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: "insufficient permissions: this key type does not have apikey:read access"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
           $ref: "#/components/responses/RateLimited"
 

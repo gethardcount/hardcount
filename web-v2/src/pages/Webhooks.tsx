@@ -69,11 +69,7 @@ export default function WebhooksPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
-  // /webhooks?tab=events used to render a SECOND, strictly-worse events
-  // list (no status, no deliveries, no live updates) beside the real one
-  // at /webhooks/events — two screens claiming to answer "did my receiver
-  // get it?", one of them missing the answer column. The duplicate is
-  // gone; old bookmarks land on the real surface.
+  // An old bookmark of /webhooks?tab=events opens the events page.
   useEffect(() => {
     if (searchParams.get('tab') === 'events') navigate('/webhooks/events', { replace: true })
   }, [searchParams, navigate])

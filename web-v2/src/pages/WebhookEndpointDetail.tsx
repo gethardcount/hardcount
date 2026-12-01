@@ -51,7 +51,7 @@ import {
 } from '@/components/ui/table'
 
 // One receiver's delivery history — the drill-down behind the endpoints
-// table's success-rate band. The events live tail answers "did business
+// table's success-rate band. The events list answers "did business
 // fact X propagate?"; this page answers the other operator question,
 // "is MY receiver healthy, what's failing, and can I resend it?" —
 // which is why replay here is scoped to this endpoint only.
@@ -88,7 +88,7 @@ export default function WebhookEndpointDetailPage() {
     queryFn: () => api.listWebhookEndpointDeliveries(id!, { limit: DELIVERIES_PAGE_SIZE, offset }),
     enabled: !!id,
     // A pending row's ladder resolves on the retry worker's cadence;
-    // refetch keeps the page honest without an SSE dependency.
+    // refetch keeps the page honest.
     refetchInterval: 10_000,
   })
   const error = endpointQuery.error ?? deliveriesError

@@ -1,7 +1,11 @@
 package webhook
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -52,31 +56,12 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// EventRoutes serves an event's deliveries and its replay. The live stream is
-// mounted separately (StreamHandler), in a group with no timeout, which
-// would cut a long-lived stream.
+// EventRoutes serves an event's deliveries and its replay.
 func (h *Handler) EventRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/{id}/deliveries", h.listDeliveriesEnriched)
 	r.Post("/{id}/replay", h.replayEventV2)
 	return r
-}
-
-// StreamHeartbeatInterval is how often the live-tail stream re-checks its
-// credential and sends a heartbeat: a stream whose credential stops working
-// ends within this interval.
-const StreamHeartbeatInterval = 15 * time.Second
-
-// StreamHandler is the handler for the live-tail SSE stream, mounted by
-// router.go on a route block that skips the 30s timeout of the /v1 routes.
-// Every interval, the stream calls credentialStopped on its own request and
-// then sends a heartbeat. credentialStopped answers whether the credential no
-// longer authenticates, a verdict that ends the stream, or returns an error
-// when the check reached none: the stream logs it and keeps going.
-func (h *Handler) StreamHandler(credentialStopped func(*http.Request) (bool, error), every time.Duration) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		h.streamEvents(w, r, credentialStopped, every)
-	}
 }
 
 func (h *Handler) getEndpointStats(w http.ResponseWriter, r *http.Request) {
@@ -247,12 +232,49 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "list webhook events", "error", err)
 		return
 	}
-	respond.List(w, r, events, total)
+	ids := make([]string, len(events))
+	for i, e := range events {
+		ids[i] = e.ID
+	}
+	statuses, err := h.svc.EventDeliveryStatuses(r.Context(), tenantID, ids)
+	if err != nil {
+		respond.InternalError(w, r)
+		slog.ErrorContext(r.Context(), "list webhook events: delivery statuses", "error", err)
+		return
+	}
+	rows := make([]EventRow, len(events))
+	for i, e := range events {
+		rows[i] = EventRow{e, domain.WebhookEventCustomerID(e.EventType, e.Payload), cmp.Or(statuses[e.ID], "no_endpoints")}
+	}
+	respond.List(w, r, rows, total)
+}
+
+// EventRow is an event in the list, with its customer (empty for an event
+// about none) and where its deliveries stand: no_endpoints when no endpoint
+// listened for it.
+type EventRow struct {
+	domain.WebhookEvent
+	CustomerID     string `json:"customer_id,omitempty"`
+	DeliveryStatus string `json:"delivery_status"`
+}
+
+// hashPayload is the SHA-256 of an event's payload as JSON, so the dashboard
+// can mark attempts that carried the same payload. Empty when there is none.
+func hashPayload(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	blob, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(blob)
+	return hex.EncodeToString(sum[:])
 }
 
 // replayEventV2 is the Week 6 dashboard-facing replay handler. Returns
 // the full ReplayResult ({event_id, replay_of, status: "queued"}) so
-// the dashboard can highlight the new clone in its live tail and toast
+// the dashboard can highlight the new clone and toast
 // the audit pivot.
 func (h *Handler) replayEventV2(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {

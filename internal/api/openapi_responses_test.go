@@ -106,7 +106,7 @@ var responseTypes = map[string][]any{
 	"WebhookEndpointCreated":      {webhook.CreateEndpointResult{}},
 	"WebhookEndpointDelivery":     {webhook.EndpointDeliveryView{}},
 	"WebhookEndpointStats":        {webhook.EndpointStats{}},
-	"WebhookEvent":                {domain.WebhookEvent{}},
+	"WebhookEvent":                {webhook.EventRow{}},
 	"WebhookEventDeliveryAttempt": {webhook.DeliveryView{}},
 	"WebhookReplayResult":         {webhook.ReplayResult{}},
 	"WebhookSecretRotation":       {webhook.RotateSecretResult{}},

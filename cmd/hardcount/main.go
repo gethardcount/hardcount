@@ -258,11 +258,6 @@ func serve() {
 		shutdownWorkerDrain = 30 * time.Second // stage 2: scheduler and dispatcher ticks
 	)
 
-	// Stage 0: as soon as Shutdown is called, close every SSE subscriber, so
-	// the dashboard's live tail does not hold the HTTP drain open for its full
-	// 30s (see EventBus.CloseAll).
-	srv.RegisterOnShutdown(server.WebhookOutSvc.EventBus().CloseAll)
-
 	ctx, stop := signal.NotifyContext(root, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -330,11 +325,10 @@ func serve() {
 	}
 
 	// Stage 1 (at most 30s): stop accepting HTTP requests and finish the ones
-	// in flight. RegisterOnShutdown above closes the SSE subscribers first,
-	// so an open live tail does not hold this stage to its limit. A refund
-	// waiting on a slow Stripe can outlive it and be stopped mid-call: its
-	// note is then issued with no refund outcome recorded, which Retry
-	// refund settles (it finds the refund at Stripe by its key).
+	// in flight. A refund waiting on a slow Stripe can outlive it and be
+	// stopped mid-call: its note is then issued with no refund outcome
+	// recorded, which Retry refund settles (it finds the refund at Stripe by
+	// its key).
 	shutdownCtx, cancel := context.WithTimeout(root, shutdownHTTPDrain)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {

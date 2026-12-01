@@ -177,7 +177,7 @@ func writeCSVHeaders(w http.ResponseWriter, r *http.Request, filename string) *c
 // exportTimeout + exportWriteGrace from now. The server's WriteTimeout (35 s,
 // cmd/hardcount/main.go) bounds every response's writes. Without this call,
 // an export would be cut at 35 s, mid-file, although its route allows five
-// minutes. The SSE stream lifts the same deadline (webhook sse.go). The call
+// minutes. The call
 // reaches the connection through the middleware's writers, which all
 // Unwrap. A writer that cannot take a deadline is logged. Such an export
 // still works, but is cut at the server's WriteTimeout.

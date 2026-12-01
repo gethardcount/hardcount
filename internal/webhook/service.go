@@ -147,7 +147,6 @@ const (
 type Service struct {
 	store       Store
 	client      HTTPClient
-	bus         *EventBus
 	syncDeliver bool // When true, deliver synchronously (for tests)
 	// allowLoopback is the development exception to the SSRF posture:
 	// loopback endpoint URLs (localhost / 127.x / ::1) are accepted at
@@ -183,7 +182,7 @@ func NewService(store Store, client HTTPClient, appEnv string) *Service {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
-	return &Service{store: store, client: client, bus: NewEventBus(), allowLoopback: allowLoopback}
+	return &Service{store: store, client: client, allowLoopback: allowLoopback}
 }
 
 // ssrfHardenedTransport returns an http.Transport whose dialer refuses
@@ -356,28 +355,6 @@ func isBlockedIP(addr netip.Addr) bool {
 		}
 	}
 	return false
-}
-
-// EventBus exposes the in-memory pub/sub backing the SSE stream. The
-// handler subscribes per-request; the service publishes frames from
-// dispatchFromOutbox and the deliver path. Returns the same instance for the
-// lifetime of the service so multiple handlers / cmd-side workers
-// share one fan-out.
-func (s *Service) EventBus() *EventBus { return s.bus }
-
-// publishFrameForEventID looks up the event row and emits a status-
-// transition frame to the SSE bus. Used from the failure paths where
-// the caller has only the delivery (not the full event) in hand.
-// Best-effort: a missed publish doesn't block delivery semantics.
-func (s *Service) publishFrameForEventID(ctx context.Context, tenantID, eventID, status string, lastAttemptAt *time.Time) {
-	if s.bus == nil || eventID == "" {
-		return
-	}
-	ev, err := s.store.GetEvent(ctx, tenantID, eventID)
-	if err != nil {
-		return
-	}
-	s.bus.Publish(tenantID, FrameFromEvent(ev, status, lastAttemptAt))
 }
 
 // NewTestService creates a service with synchronous delivery (no goroutines).
@@ -699,13 +676,6 @@ func (s *Service) dispatchFromOutbox(ctx context.Context, outboxRowID, tenantID,
 		return fmt.Errorf("create event: %w", err)
 	}
 
-	// Publish a "pending" frame the moment the event commits — the
-	// dashboard renders it immediately, then flips when the attempt
-	// goroutine publishes the outcome frame.
-	if s.bus != nil {
-		s.bus.Publish(tenantID, FrameFromEvent(event, "pending", nil))
-	}
-
 	s.spawnAttempts(ctx, event, matched, deliveries)
 	return nil
 }
@@ -818,10 +788,6 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, tenantID string, d do
 		// Only count permanent failures — per-attempt retries are transient
 		// and would drown the alert's success-rate denominator.
 		recordWebhookDelivery("failed")
-		// SSE: the dashboard row for this event flips to "failed".
-		// Lookup-by-id rather than a struct passthrough so we re-read
-		// the event_type/customer_id without bloating the delivery row.
-		s.publishFrameForEventID(ctx, tenantID, d.WebhookEventID, "failed", &now)
 		slog.Error("webhook delivery permanently failed",
 			"delivery_id", d.ID,
 			"endpoint_id", d.WebhookEndpointID,
@@ -870,7 +836,6 @@ func (s *Service) giveUpDelivery(ctx context.Context, d domain.WebhookDelivery, 
 		return
 	}
 	recordWebhookDelivery("failed")
-	s.publishFrameForEventID(ctx, d.TenantID, d.WebhookEventID, "failed", &now)
 	slog.ErrorContext(ctx, "webhook delivery given up: still pending past the whole retry schedule, with no final outcome recorded",
 		"delivery_id", d.ID,
 		"endpoint_id", d.WebhookEndpointID,
@@ -945,7 +910,7 @@ func (s *Service) EventDeliveryStatuses(ctx context.Context, tenantID string, ev
 }
 
 // GetEvent fetches a single event by id (tenant-scoped via RLS at the
-// store layer). Surfaced for the SSE handler's deliveries-list path so
+// store layer). The deliveries list reads it so
 // it can resolve the replay root before walking the timeline.
 func (s *Service) GetEvent(ctx context.Context, tenantID, id string) (domain.WebhookEvent, error) {
 	return s.store.GetEvent(ctx, tenantID, id)
@@ -957,12 +922,11 @@ func (s *Service) ListDeliveries(ctx context.Context, tenantID, eventID string) 
 }
 
 // ReplayResult is the response shape for POST /v1/webhook_events/{id}/replay.
-// Returned to the dashboard so the live tail can highlight the new row
+// Returned to the dashboard so it can highlight the new row
 // and the Toast confirms what the operator just queued.
 type ReplayResult struct {
 	// EventID is the freshly-minted webhook_events row that's been
-	// queued for delivery. The dashboard's SSE tail will pick it up
-	// within a tick.
+	// queued for delivery.
 	EventID string `json:"event_id"`
 	// ReplayOf is the ID of the original event whose payload was
 	// cloned. The dashboard groups the original + all replays under
@@ -1007,12 +971,6 @@ func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayR
 	rootID := eventID
 	if clone.ReplayOfEventID != nil && *clone.ReplayOfEventID != "" {
 		rootID = *clone.ReplayOfEventID
-	}
-
-	// Publish the immediate "pending" frame for the clone so the
-	// dashboard shows the new row before the deliver fan-out lands.
-	if s.bus != nil {
-		s.bus.Publish(tenantID, FrameFromEvent(clone, "pending", nil))
 	}
 
 	endpoints, err := s.store.ListEndpoints(ctx, tenantID)
@@ -1121,7 +1079,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 	}
 	// Guards run BEFORE the clone is minted: a rejected replay must leave
 	// no event row behind (an orphan clone with zero deliveries would
-	// surface as a phantom "no_endpoints" row in the live tail).
+	// surface as a phantom "no_endpoints" row in the events list).
 	if !ep.Active {
 		return ReplayDeliveryResult{}, errs.InvalidState("endpoint is paused — resume it before replaying deliveries")
 	}
@@ -1137,10 +1095,6 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 	rootID := d.WebhookEventID
 	if clone.ReplayOfEventID != nil && *clone.ReplayOfEventID != "" {
 		rootID = *clone.ReplayOfEventID
-	}
-
-	if s.bus != nil {
-		s.bus.Publish(tenantID, FrameFromEvent(clone, "pending", nil))
 	}
 
 	deliveries, err := s.store.CreateDeliveriesForEvent(postgres.WithLivemode(ctx, clone.Livemode), tenantID, clone.ID, []string{ep.ID}, birthLeaseWindow)
@@ -1303,9 +1257,6 @@ const maxStoredResponseBytes = 1024
 
 // attemptDelivery POSTs one existing delivery row (first attempt from
 // the Dispatch fan-out, or a claimed retry) and CAS-marks the outcome.
-// Publishes the outcome frame to the SSE bus so the dashboard's live
-// tail flips pending→succeeded/failed on BOTH paths (the retry path
-// previously never updated the tail).
 func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery, ep domain.WebhookEndpoint, event domain.WebhookEvent) {
 	// A replay is the same event sent again, as at Stripe and Svix: it
 	// goes out under the root event's id and created_at, so a receiver
@@ -1387,9 +1338,6 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 			return
 		}
 		recordWebhookDelivery("succeeded")
-		if s.bus != nil {
-			s.bus.Publish(d.TenantID, FrameFromEvent(event, string(domain.DeliverySucceeded), &now))
-		}
 		slog.Info("webhook delivered",
 			"delivery_id", d.ID,
 			"endpoint_id", ep.ID,

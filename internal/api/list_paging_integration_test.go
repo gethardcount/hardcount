@@ -69,7 +69,6 @@ var notListRoutes = map[string]string{
 	"/v1/invoices/{id}/unused-credit":        "one object: what refunding a top-up's unused credit returns",
 	"/v1/subscriptions/{id}/timeline":        "one subscription's timeline, with its own truncated flag",
 	"/v1/webhook_events/{id}/deliveries":     "one event's delivery history; attempt numbers count across all of it",
-	"/v1/webhook_events/stream":              "server-sent events",
 	"/v1/members":                            "the team page: members and pending invitations in one answer (dashboard session only)",
 	"/v1/analytics/overview":                 "one object of figures",
 	"/v1/analytics/revenue-chart":            "a chart series for one period",

@@ -138,8 +138,7 @@ from the next request; a request already running finishes.
    [expired and revoked](api/authentication.md#a-keys-status) keys.
 
 With the API: `DELETE /v1/api-keys/{id}`. Revoking a key a second time
-answers `404`. An open event stream closes within 15 seconds of the revoke
-([When a key is refused](api/authentication.md#when-a-key-is-refused)).
+answers `404`.
 
 **Next:** [make your first API call](api-surface.md#make-your-first-call).
 The whole key reference: [Authentication and keys](api/authentication.md).

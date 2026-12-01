@@ -52,8 +52,6 @@ var responseWriteExceptions = map[string]string{
 	"internal/creditnote/handler.go Handler.downloadPDF":    "PDF body",
 	"internal/invoice/handler.go Handler.downloadPDF":       "PDF body",
 	"internal/hostedinvoice/handler.go Handler.downloadPDF": "PDF body",
-	"internal/webhook/sse.go Handler.streamEvents":          "server-sent event stream",
-	"internal/webhook/sse.go writeFrame":                    "server-sent event frames",
 }
 
 // chiErrorMiddleware is chi middleware that writes an error answer of its own

@@ -618,8 +618,8 @@ func (s *PostgresStore) GetEvent(ctx context.Context, tenantID, id string) (doma
 // EventDeliveryStatuses rolls each event's deliveries up to one status.
 // Precedence: any pending → "pending" (work in flight), else any failed →
 // "failed" (something needs attention — a partial success must not read as
-// done), else "delivered". Replaces the age heuristic the SSE snapshot used
-// to guess with ("<24h old ⇒ pending"), which showed a settled event as
+// done), else "delivered". Replaces an age heuristic
+// that guessed with ("<24h old ⇒ pending"), which showed a settled event as
 // pending all day and would have shown a permanently-failed delivery as
 // delivered once it aged past the ladder.
 func (s *PostgresStore) EventDeliveryStatuses(ctx context.Context, tenantID string, eventIDs []string) (map[string]string, error) {

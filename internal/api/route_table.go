@@ -311,7 +311,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/public/cost-dashboard/{token}"}: outsideAuth().withAnyQuery(),
 
 	// --- tenant-wide reads and streams ------------------------------------
-	{"GET", "/v1/webhook_events/stream"}: needs(apikeyRead),
 	// The audit log's export needs what reading it does: the file is the
 	// same data.
 	{"GET", "/v1/exports/audit-log.csv"}:     needs(apikeyRead).withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type").withAudit(explicit("api.exportsHandler.exportAuditLog (auditExport, before the first byte)")),

@@ -2,24 +2,24 @@ package webhook_test
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// TestEventDeliveryStatuses_RollsUpFromRealDeliveries pins the SSE snapshot's
-// status source against the REAL store. It replaced an age heuristic
-// ("<24h old ⇒ pending, else delivered") found live on the FLOW W walk
-// (2026-08-03): every settled event younger than a day wore a "pending" chip
-// all day, and a permanently-failed delivery would have read "delivered" once
-// it aged past the ladder. The roll-up precedence is the contract:
-// any pending → pending, else any failed → failed, else delivered; an event
-// with no deliveries is ABSENT (the caller renders "no_endpoints").
-func TestEventDeliveryStatuses_RollsUpFromRealDeliveries(t *testing.T) {
+// GET /v1/webhook-endpoints/events answers where each event's deliveries
+// stand: any pending is pending, else any failed is failed, else delivered,
+// and no_endpoints for an event no endpoint got. It names the event's customer.
+func TestListEvents_DeliveryStatusAndCustomer(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
@@ -37,7 +37,7 @@ func TestEventDeliveryStatuses_RollsUpFromRealDeliveries(t *testing.T) {
 	mkEvent := func(name string) string {
 		t.Helper()
 		evt, err := store.CreateEvent(ctx, tenantID, domain.WebhookEvent{
-			EventType: "invoice.finalized", Payload: map[string]any{"fixture": name},
+			EventType: "invoice.finalized", Payload: map[string]any{"invoice": map[string]any{"customer_id": "hc_cus_" + name}},
 		})
 		if err != nil {
 			t.Fatalf("create event %s: %v", name, err)
@@ -72,25 +72,37 @@ func TestEventDeliveryStatuses_RollsUpFromRealDeliveries(t *testing.T) {
 	mkDelivery(pendingBeatsFailed, domain.DeliveryPending)
 
 	noDeliveries := mkEvent("no-endpoint-matched")
-
-	got, err := store.EventDeliveryStatuses(ctx, tenantID,
-		[]string{allOK, inFlight, partialFail, pendingBeatsFailed, noDeliveries})
+	noCustomer, err := store.CreateEvent(ctx, tenantID, domain.WebhookEvent{EventType: "invoice.finalized", Payload: map[string]any{}})
 	if err != nil {
-		t.Fatalf("EventDeliveryStatuses: %v", err)
+		t.Fatal(err)
 	}
 
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(auth.WithTenantID(ctx, tenantID))
+	webhook.NewHandler(webhook.NewService(store, nil, "local")).Routes().ServeHTTP(rec, req)
+	var page struct {
+		Data []struct {
+			ID             string `json:"id"`
+			CustomerID     string `json:"customer_id"`
+			DeliveryStatus string `json:"delivery_status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("%v: %s", err, rec.Body)
+	}
+	got := map[string]string{}
+	for _, e := range page.Data {
+		got[e.ID] = e.DeliveryStatus + " " + e.CustomerID
+	}
 	want := map[string]string{
-		allOK:              "delivered",
-		inFlight:           "pending",
-		partialFail:        "failed",
-		pendingBeatsFailed: "pending",
+		allOK:              "delivered hc_cus_all-succeeded",
+		inFlight:           "pending hc_cus_one-still-pending",
+		partialFail:        "failed hc_cus_failed-beside-success",
+		pendingBeatsFailed: "pending hc_cus_pending-beside-failed",
+		noDeliveries:       "no_endpoints hc_cus_no-endpoint-matched",
+		noCustomer.ID:      "no_endpoints ",
 	}
-	for id, exp := range want {
-		if got[id] != exp {
-			t.Errorf("event %s: status = %q, want %q", id, got[id], exp)
-		}
-	}
-	if _, present := got[noDeliveries]; present {
-		t.Errorf("event with no deliveries must be ABSENT from the map (caller renders no_endpoints); got %q", got[noDeliveries])
+	if !maps.Equal(got, want) {
+		t.Errorf("events %v, want %v", got, want)
 	}
 }
