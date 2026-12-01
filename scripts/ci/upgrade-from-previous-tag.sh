@@ -278,7 +278,7 @@ echo "$PREV_TAG's demo billed"
 # one usage event, then a cancel, which issues the final invoice at once.
 PLAN_ID=$(api "$TEST_KEY" "/v1/plans" | jq -r '.data[0].id')
 CUST_ID=$(post "$TEST_KEY" "/v1/customers" '{"external_id": "upgrade-real", "display_name": "Upgrade Real", "email": "billing@upgrade.test"}' | jq -r .id)
-SUB_ID=$(post "$TEST_KEY" "/v1/subscriptions" "{\"code\": \"upgrade-real\", \"display_name\": \"Upgrade Real\", \"customer_id\": \"$CUST_ID\", \"items\": [{\"plan_id\": \"$PLAN_ID\"}], \"billing_time\": \"anniversary\"}" | jq -r .id)
+SUB_ID=$(post "$TEST_KEY" "/v1/subscriptions" "{\"code\": \"upgrade-real\", \"display_name\": \"Upgrade Real\", \"customer_id\": \"$CUST_ID\", \"plan_id\": \"$PLAN_ID\", \"billing_time\": \"anniversary\"}" | jq -r .id)
 post "$TEST_KEY" "/v1/usage-events" '{"event_name": "tokens", "external_customer_id": "upgrade-real", "quantity": "1000000", "idempotency_key": "upgrade-real-1", "dimensions": {"provider": "anthropic", "model": "claude-sonnet-4.5", "token_type": "input"}}' > /dev/null
 post "$TEST_KEY" "/v1/subscriptions/$SUB_ID/cancel" > /dev/null
 echo "$PREV_TAG billed a customer on no clock"
