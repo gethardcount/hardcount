@@ -1160,6 +1160,9 @@ func (a *bounceReporterAdapter) ReportBounce(ctx context.Context, tenantID, emai
 	}
 	ids, err := a.store.CustomerIDsByEmail(ctx, tenantID, blind)
 	if err != nil {
+		// Logged for the reason below: nothing sends an SMTP bounce again.
+		slog.ErrorContext(ctx, "email bounce not recorded: the customers with the address could not be read",
+			"tenant_id", tenantID, "event_type", domain.EventCustomerEmailBounced, "error", err)
 		return
 	}
 	for _, id := range ids {

@@ -21,7 +21,8 @@ original text.
 
 ### Fixed
 
-- **Many requests at once no longer wait for each other until they time out.** It could happen to plan changes, customer archives, billing-profile saves, recipe installs, issues of one credit note, and subscription creates on a plan billed in arrears: each took a second database connection while it held one. As many at once as the pool has connections (`DB_MAX_OPEN_CONNS`, 20 by default) answered none.
+- **Many requests at once no longer wait for each other until they time out.** Plan changes, customer archives, billing-profile saves, recipe installs, credit-note issues and the payment-update page each took a second database connection while they held one. Now each takes one.
+- **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.
 - **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
 
 ## [0.12.0] - 2026-11-30

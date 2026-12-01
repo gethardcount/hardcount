@@ -3,6 +3,7 @@ package creditnote_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -508,4 +509,31 @@ func TestIssue_WrittenOffWhileWaitingForItsRow_StillRelieves(t *testing.T) {
 		t.Fatalf("customer balance = %d, want the 1000 of credits the note displaced", got)
 	}
 	r.conserved(t)
+}
+
+// An issue that loses its race to a void is refused, as an issue of a voided
+// note is, and changes nothing. The race: it has read the draft and waits for
+// the invoice's row when the void commits.
+func TestIssue_VoidedWhileItWaits_IsRefused(t *testing.T) {
+	r := newOverCreditRig(t, "CN Issue Loses To Void")
+	cn := r.draft(t, 3000)
+	admin := testutil.AdminPool(t)
+	release := testutil.HoldLock(t, admin, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, r.inv.ID)
+
+	issued := make(chan error, 1)
+	go func() {
+		_, err := r.notes.Issue(r.ctx, r.tenantID, cn.ID)
+		issued <- err
+	}()
+	testutil.WaitForLockWaiter(t, r.ctx, admin, "")
+	if _, err := r.notes.Void(r.ctx, r.tenantID, cn.ID); err != nil {
+		t.Fatalf("void: %v", err)
+	}
+	release()
+	if err := <-issued; !errors.Is(err, errs.ErrInvalidState) {
+		t.Errorf("issue of the voided note: %v, want the refusal of a note that is not a draft", err)
+	}
+	if got := r.invoiceNow(t); got.AmountDueCents != r.inv.AmountDueCents {
+		t.Errorf("amount due %d, want %d", got.AmountDueCents, r.inv.AmountDueCents)
+	}
 }
