@@ -2,6 +2,7 @@ package customer
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -17,11 +18,11 @@ type fakeSubChecker struct {
 	err        error
 }
 
-func (f *fakeSubChecker) NonTerminalForCustomer(_ context.Context, _, _ string) ([]NonTerminalSubscription, error) {
+func (f *fakeSubChecker) NonTerminalForCustomer(_ context.Context, _ *sql.Tx, _ string) ([]NonTerminalSubscription, error) {
 	return f.subs, f.err
 }
 
-func (f *fakeSubChecker) PlanCurrencies(_ context.Context, _, _ string) ([]SubscriptionCurrency, error) {
+func (f *fakeSubChecker) PlanCurrencies(_ context.Context, _ *sql.Tx, _ string) ([]SubscriptionCurrency, error) {
 	return f.currencies, f.err
 }
 

@@ -1158,15 +1158,15 @@ func (a *bounceReporterAdapter) ReportBounce(ctx context.Context, tenantID, emai
 	if blind == "" {
 		return
 	}
-	matches, err := a.store.FindByEmailBlindIndex(ctx, blind, 10)
+	ids, err := a.store.CustomerIDsByEmail(ctx, tenantID, blind)
 	if err != nil {
+		// Logged for the reason below: nothing sends an SMTP bounce again.
+		slog.ErrorContext(ctx, "email bounce not recorded: the customers with the address could not be read",
+			"tenant_id", tenantID, "event_type", domain.EventCustomerEmailBounced, "error", err)
 		return
 	}
-	for _, m := range matches {
-		if m.TenantID != tenantID {
-			continue
-		}
-		err := a.svc.MarkEmailBounced(ctx, tenantID, m.CustomerID, reason)
+	for _, id := range ids {
+		err := a.svc.MarkEmailBounced(ctx, tenantID, id, reason)
 		// ErrNotFound is a customer deleted after the lookup: there is
 		// nothing left to mark.
 		if err != nil && !errors.Is(err, errs.ErrNotFound) {
@@ -1176,7 +1176,7 @@ func (a *bounceReporterAdapter) ReportBounce(ctx context.Context, tenantID, emai
 			// loses both, and nothing sends an SMTP bounce again. Without
 			// the status, IsSuppressed keeps mailing the dead address.
 			slog.ErrorContext(ctx, "email bounce not recorded: the customer's bounced status and its webhook event are both lost",
-				"tenant_id", tenantID, "customer_id", m.CustomerID,
+				"tenant_id", tenantID, "customer_id", id,
 				"event_type", domain.EventCustomerEmailBounced, "error", err)
 		}
 	}
@@ -1206,19 +1206,16 @@ func (a *bounceReporterAdapter) suppress(ctx context.Context, tenantID, email, r
 	if blind == "" {
 		return nil
 	}
-	matches, err := a.store.FindByEmailBlindIndex(ctx, blind, 10)
+	ids, err := a.store.CustomerIDsByEmail(ctx, tenantID, blind)
 	if err != nil {
 		return err
 	}
-	for _, m := range matches {
-		if m.TenantID != tenantID {
-			continue
-		}
+	for _, id := range ids {
 		var markErr error
 		if complaint {
-			markErr = a.svc.MarkEmailComplained(ctx, tenantID, m.CustomerID, reason)
+			markErr = a.svc.MarkEmailComplained(ctx, tenantID, id, reason)
 		} else {
-			markErr = a.svc.MarkEmailBounced(ctx, tenantID, m.CustomerID, reason)
+			markErr = a.svc.MarkEmailBounced(ctx, tenantID, id, reason)
 		}
 		if markErr != nil && !errors.Is(markErr, errs.ErrNotFound) {
 			return markErr
@@ -1711,26 +1708,23 @@ type subscriptionCheckerAdapter struct {
 }
 
 // subscriptionReader is the subscription reads the archive and currency
-// guards need. Satisfied by *subscription.PostgresStore.
+// guards need, on the guard's transaction. Satisfied by
+// *subscription.PostgresStore.
 type subscriptionReader interface {
-	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
-	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]subscription.SubPlanCurrency, error)
+	ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) ([]domain.Subscription, error)
+	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]subscription.SubPlanCurrency, error)
 }
 
-// NonTerminalForCustomer reads the customer's active subscriptions. The
-// customer service calls it under the customer-rules lock, which creates
-// also take, so those cannot move a subscription into the set during the
-// read.
-func (a *subscriptionCheckerAdapter) NonTerminalForCustomer(ctx context.Context, tenantID, customerID string) ([]customer.NonTerminalSubscription, error) {
-	subs, _, err := a.subs.List(ctx, subscription.ListFilter{
-		TenantID:   tenantID,
-		CustomerID: customerID,
-		Status:     string(domain.SubscriptionActive),
-		Limit:      100,
-	})
+// NonTerminalForCustomer reads the customer's active subscriptions, newest
+// first. The customer service calls it under the customer-rules lock, which
+// creates also take, so those cannot move a subscription into the set during
+// the read.
+func (a *subscriptionCheckerAdapter) NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.NonTerminalSubscription, error) {
+	subs, err := a.subs.ListLiveByCustomerTx(ctx, tx, customerID)
 	if err != nil {
 		return nil, err
 	}
+	slices.Reverse(subs)
 	var out []customer.NonTerminalSubscription
 	for _, sub := range subs {
 		name := sub.DisplayName
@@ -1745,8 +1739,8 @@ func (a *subscriptionCheckerAdapter) NonTerminalForCustomer(ctx context.Context,
 // PlanCurrencies is the currency pin's own query (ADR-100 G3): one read of
 // every active subscription of the customer, with no page, so the profile
 // guard and the pin judge the same set.
-func (a *subscriptionCheckerAdapter) PlanCurrencies(ctx context.Context, tenantID, customerID string) ([]customer.SubscriptionCurrency, error) {
-	pairs, err := a.subs.CustomerSubPlanCurrencies(ctx, tenantID, customerID, "")
+func (a *subscriptionCheckerAdapter) PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.SubscriptionCurrency, error) {
+	pairs, err := a.subs.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, "")
 	if err != nil {
 		return nil, err
 	}

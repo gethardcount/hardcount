@@ -82,18 +82,18 @@ type SubscriptionCurrency struct {
 // zero-peer-import rule; implemented by an adapter over the subscription
 // store in api/adapters.go.
 //
-// The service calls it under the customer-rules lock
-// (Store.WithCustomerRulesLock). Subscription creates hold the same lock, so
-// the answer counts every one that committed first.
+// The service calls it under the customer-rules lock, on the transaction that
+// holds it (Store.WithCustomerRulesLock). Subscription creates hold the same
+// lock, so the answer counts every one that committed first.
 type SubscriptionChecker interface {
 	// NonTerminalForCustomer returns the subscriptions that still bill:
 	// active ones, including one with a scheduled cancel (it bills until the
 	// boundary).
-	NonTerminalForCustomer(ctx context.Context, tenantID, customerID string) ([]NonTerminalSubscription, error)
+	NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]NonTerminalSubscription, error)
 	// PlanCurrencies returns the plan currencies of every active
 	// subscription of the customer, however many, a pending plan
 	// change's plan included (ADR-100).
-	PlanCurrencies(ctx context.Context, tenantID, customerID string) ([]SubscriptionCurrency, error)
+	PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]SubscriptionCurrency, error)
 }
 
 // AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
@@ -337,7 +337,7 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 					// HIGH this guard exists to prevent.
 					return fmt.Errorf("subscription checker not wired: cannot verify archive safety")
 				}
-				blocking, err := s.subChecker.NonTerminalForCustomer(ctx, tenantID, id)
+				blocking, err := s.subChecker.NonTerminalForCustomer(ctx, tx, id)
 				if err != nil {
 					return fmt.Errorf("check subscriptions before archive: %w", err)
 				}
@@ -527,7 +527,7 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 	var cust domain.Customer
 	err := s.store.WithCustomerRulesLock(ctx, tenantID, bp.CustomerID, func(tx *sql.Tx, locked domain.Customer) error {
 		cust = locked
-		if err := s.checkProfileCurrency(ctx, tenantID, bp); err != nil {
+		if err := s.checkProfileCurrency(ctx, tx, bp); err != nil {
 			return err
 		}
 		var err error
@@ -582,7 +582,7 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 // ($100 invoiced as €100). An empty currency checks nothing, and a currency
 // with no checker wired is refused. UpsertBillingProfile calls it under the
 // customer-rules lock.
-func (s *Service) checkProfileCurrency(ctx context.Context, tenantID string, bp domain.CustomerBillingProfile) error {
+func (s *Service) checkProfileCurrency(ctx context.Context, tx *sql.Tx, bp domain.CustomerBillingProfile) error {
 	if bp.Currency == "" {
 		return nil
 	}
@@ -591,7 +591,7 @@ func (s *Service) checkProfileCurrency(ctx context.Context, tenantID string, bp 
 		// unchecked can relabel a subscription's prices.
 		return fmt.Errorf("subscription checker not wired: cannot verify profile currency")
 	}
-	subs, err := s.subChecker.PlanCurrencies(ctx, tenantID, bp.CustomerID)
+	subs, err := s.subChecker.PlanCurrencies(ctx, tx, bp.CustomerID)
 	if err != nil {
 		return fmt.Errorf("check subscriptions for currency guard: %w", err)
 	}

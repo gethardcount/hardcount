@@ -27,7 +27,7 @@ import (
 // customers table directly) keeps decryption centralised and stops
 // the public payment page from rendering raw `enc:…` ciphertext.
 type PublicPaymentCustomerReader interface {
-	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
+	GetTx(ctx context.Context, tx *sql.Tx, id string) (domain.Customer, error)
 }
 
 // StripeCustomerEnsurer resolves — or lazily creates — the Stripe Customer for
@@ -169,11 +169,10 @@ func (h *PublicPaymentHandler) validateToken(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Customer name comes from the customer service so display_name
-	// arrives decrypted. Reading customers.display_name directly here
-	// would surface the encrypted ciphertext (`enc:…`) to the public
-	// payment page.
-	cust, err := h.customers.Get(scopedCtx, token.TenantID, token.CustomerID)
+	// The customer store decrypts display_name. Reading the column here would
+	// show its ciphertext (`enc:…`) on the page. Read on tx, like the rest of
+	// the page: one request takes one connection.
+	cust, err := h.customers.GetTx(scopedCtx, tx, token.CustomerID)
 	if err != nil {
 		customerReadFailed(scopedCtx, w, r, token.CustomerID, err)
 		return

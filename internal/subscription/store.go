@@ -100,6 +100,9 @@ type Store interface {
 	// out excludeSubID ("" leaves out none). The customer currency pin
 	// (ADR-100) uses it to keep one customer's billing in one currency.
 	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error)
+	// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
+	// transaction.
+	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error)
 	// CreateWithBill inserts the subscription and runs billFn in the same
 	// transaction. billFn inserts the day-1 in_advance invoice; it may be
 	// nil. A billing failure rolls the create back. No later run bills that

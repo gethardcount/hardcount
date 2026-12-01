@@ -507,10 +507,12 @@ twice.
   customer rule. One call site that no item writer can skip was judged
   worth it: they now wait for the customer's other subscription writes,
   and make them wait, for as long as a prorated tax call takes.
-- **The pool.** A holder reads on other connections while it holds the
-  lock, as before. If `DB_MAX_OPEN_CONNS` or more writers for one customer
-  run at once, they stall until timeout. The same limit already holds for
-  writers of one subscription row.
+- **The pool.** A holder reads on its own connection (changed 2026-12-01);
+  `internal/arch/tx_connection_test.go` refuses a call that could take
+  another, and lists the exceptions. A writer that waits for the lock holds a
+  connection. So `DB_MAX_OPEN_CONNS` writers for one customer at once leave
+  none for other requests until they finish, as writers of one subscription
+  row do.
 - **Alternatives.** A `FOR NO KEY UPDATE` lock on the customer row was
   rejected: every single-row customer write, the SMTP bounce mark among
   them, would wait behind in-transaction tax calls and the number row. The

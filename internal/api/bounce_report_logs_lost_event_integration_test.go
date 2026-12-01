@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,53 @@ func TestSender_SkipsABouncedAddress(t *testing.T) {
 		if err == nil || errors.Is(err, email.ErrRecipientSuppressed) != tc.skipped {
 			t.Errorf("%s: %v, want skipped %v", tc.name, err, tc.skipped)
 		}
+	}
+}
+
+// A bounce is recorded for the account it belongs to, however many customers
+// of other accounts share the address.
+func TestReportBounce_RecordedBesideManySharedAddresses(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	blinder, err := crypto.NewBlinder(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := customer.NewPostgresStore(db)
+	store.SetBlinder(blinder)
+	recorder := &bounceReporterAdapter{store: store, svc: customer.NewService(store)}
+	create := func(tenantID, externalID string) domain.Customer {
+		t.Helper()
+		c, err := store.Create(ctx, tenantID, domain.Customer{ExternalID: externalID, DisplayName: "Shared", Email: "ap@shared.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	status := func(c domain.Customer) domain.CustomerEmailStatus {
+		t.Helper()
+		got, err := store.Get(ctx, c.TenantID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.EmailStatus
+	}
+	others := testutil.CreateTestTenant(t, db, "Shared Others")
+	var foreign domain.Customer
+	for i := range 11 {
+		foreign = create(others, fmt.Sprintf("shared-%d", i))
+	}
+	mine := testutil.CreateTestTenant(t, db, "Shared Mine")
+	first, second := create(mine, "first"), create(mine, "second")
+
+	recorder.ReportBounce(ctx, mine, "ap@shared.test", "mailbox gone")
+	if a, b, c := status(first), status(second), status(foreign); a != domain.EmailStatusBounced || b != domain.EmailStatusBounced || c != domain.EmailStatusUnknown {
+		t.Errorf("after a bounce: the account's two customers %s and %s, another account's %s; want bounced, bounced, unknown", a, b, c)
+	}
+	if err := recorder.SuppressComplained(ctx, mine, "ap@shared.test", "spam"); err != nil {
+		t.Fatal(err)
+	}
+	if a, c := status(first), status(foreign); a != domain.EmailStatusComplained || c != domain.EmailStatusUnknown {
+		t.Errorf("after a complaint: %s, another account's %s; want complained, unknown", a, c)
 	}
 }

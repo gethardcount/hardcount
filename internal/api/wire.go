@@ -318,7 +318,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	if paymentUpdateReturnURL == "" {
 		slog.Warn("PAYMENT_UPDATE_RETURN_URL NOT SET — \"add a payment method\" emails are not sent, and an existing link's page refuses to add the card, because Stripe would have no page to send the customer back to. Set this to your dashboard's /payment-method-added page, e.g. https://app.example.com/payment-method-added")
 	}
-	publicPaymentH := payment.NewPublicPaymentHandler(tokenSvc, db, stripeClients, customerSvc, paymentMethodsStripe,
+	publicPaymentH := payment.NewPublicPaymentHandler(tokenSvc, db, stripeClients, customerStore, paymentMethodsStripe,
 		paymentUpdateReturnURL)
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
 	// A named variable, so audit.MustWired can check its emitter.

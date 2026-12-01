@@ -142,8 +142,8 @@ func (f *failingPricingWriter) CreatePlanWithPricesTx(ctx context.Context, tx *s
 	}
 	return domain.Plan{}, nil, errors.New("synthetic failure after the plan and its prices")
 }
-func (f *failingPricingWriter) ListPlans(ctx context.Context, tenantID string) ([]domain.Plan, error) {
-	return f.inner.ListPlans(ctx, tenantID)
+func (f *failingPricingWriter) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	return f.inner.PlanCodesTx(ctx, tx)
 }
 
 // TestService_Instantiate_AtomicityRollback fails partway through the
@@ -227,9 +227,9 @@ func TestService_Instantiate_PreviewParity(t *testing.T) {
 	if got, want := len(inst.CreatedObjects.PriceIDs), len(previewed.Objects.Plans[0].Prices); got != want || got == 0 {
 		t.Errorf("price count drift: instantiate=%d, preview=%d", got, want)
 	}
-	plans, err := f.pricingSvc.ListPlans(ctx, tenantID)
+	plans, _, err := f.pricingSvc.ListPlansPage(ctx, tenantID, 100, 0)
 	if err != nil {
-		t.Fatalf("ListPlans: %v", err)
+		t.Fatalf("ListPlansPage: %v", err)
 	}
 	if len(plans) != 1 {
 		t.Fatalf("plans: got %d, want 1", len(plans))
@@ -309,9 +309,9 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	}
 
 	// Two plans now: the operator's ai_api_pro + the recipe's uniquified one.
-	plans, err := f.pricingSvc.ListPlans(ctx, tenantID)
+	plans, _, err := f.pricingSvc.ListPlansPage(ctx, tenantID, 100, 0)
 	if err != nil {
-		t.Fatalf("ListPlans: %v", err)
+		t.Fatalf("ListPlansPage: %v", err)
 	}
 	if len(plans) != 2 {
 		t.Fatalf("plans: got %d, want 2 (operator's + recipe's fresh)", len(plans))

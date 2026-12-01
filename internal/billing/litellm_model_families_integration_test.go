@@ -68,7 +68,7 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 	if _, err := recipeSvc.Instantiate(ctx, tenantID, "anthropic_style", nil, recipe.InstantiateOptions{}); err != nil {
 		t.Fatalf("instantiate anthropic_style: %v", err)
 	}
-	plans, err := pricingStore.ListPlans(ctx, tenantID)
+	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)
 	if err != nil {
 		t.Fatalf("list plans: %v", err)
 	}

@@ -1790,6 +1790,8 @@ func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID s
 	return sums.IssuedCents, nil
 }
 
+var errNotDraft = errs.InvalidState("can only issue draft credit notes")
+
 // Issue issues a draft credit note: the issue and its money effect (on the
 // source invoice's amount due, or the customer's balance) commit on one
 // transaction, and a Stripe refund and the tax reversal follow the commit.
@@ -1802,7 +1804,7 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 		return domain.CreditNote{}, err
 	}
 	if cn.Status != domain.CreditNoteDraft {
-		return domain.CreditNote{}, errs.InvalidState("can only issue draft credit notes")
+		return domain.CreditNote{}, errNotDraft
 	}
 
 	// A first read of the source invoice, outside any transaction. It only
@@ -1858,9 +1860,19 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 		return domain.CreditNote{}, fmt.Errorf("claim issue transition: %w", err)
 	}
 	if !won {
-		// A concurrent/retried Issue() already claimed the transition. Return
-		// the current credit note rather than re-applying side effects.
-		return s.store.Get(ctx, tenantID, id)
+		// Another call moved the note first. The transaction ends before the
+		// read, which takes a connection of its own.
+		postgres.Rollback(tx)
+		cur, err := s.store.Get(ctx, tenantID, id)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
+		if cur.Status != domain.CreditNoteIssued {
+			return domain.CreditNote{}, errNotDraft
+		}
+		// Another issue won and wrote the audit row; this one changed nothing.
+		audit.MarkSkip(ctx)
+		return cur, nil
 	}
 
 	// What the note did to an unpaid invoice, for the audit row below.
@@ -2821,6 +2833,8 @@ func (s *Service) MarkRefundReturnedAnotherWay(ctx context.Context, tenantID, id
 		return domain.CreditNote{}, err
 	}
 	if !moved {
+		// The transaction ends first: the read takes a connection of its own.
+		postgres.Rollback(tx)
 		cur, gerr := s.store.Get(ctx, tenantID, cn.ID)
 		if gerr != nil {
 			return domain.CreditNote{}, gerr

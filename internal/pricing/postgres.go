@@ -315,42 +315,49 @@ func (s *PostgresStore) GetPlan(ctx context.Context, tenantID, id string) (domai
 		return domain.Plan{}, err
 	}
 	defer postgres.Rollback(tx)
+	return s.GetPlanTx(ctx, tx, id)
+}
+
+// GetPlanTx is GetPlan on the caller's transaction, whose row-level security
+// limits it to one tenant and mode (TxTenant).
+func (s *PostgresStore) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
 	return scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1`, id))
 }
 
-// ListPlans returns every plan of the tenant, newest first, for internal
-// callers that need them all. The API pages with ListPlansPage.
-func (s *PostgresStore) ListPlans(ctx context.Context, tenantID string) ([]domain.Plan, error) {
-	plans, _, err := s.listPlans(ctx, tenantID, 0, 0)
-	return plans, err
+// PlanCodesTx returns the codes of the plans the caller's transaction sees,
+// whose row-level security limits it to one tenant and mode (TxTenant).
+func (s *PostgresStore) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT code FROM plans`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		out = append(out, code)
+	}
+	return out, rows.Err()
 }
 
 // ListPlansPage returns one page of the tenant's plans, newest first, and how
 // many plans the tenant has.
 func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
-	return s.listPlans(ctx, tenantID, limit, offset)
-}
-
-// listPlans reads plans newest first; limit 0 reads them all and skips the
-// count.
-func (s *PostgresStore) listPlans(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer postgres.Rollback(tx)
 
-	query := `SELECT ` + planColumns + ` FROM plans ORDER BY created_at DESC, id DESC`
-	var args []any
 	total := 0
-	if limit > 0 {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM plans`).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-		query += ` LIMIT $1 OFFSET $2`
-		args = append(args, limit, offset)
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM plans`).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT `+planColumns+` FROM plans
+		ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

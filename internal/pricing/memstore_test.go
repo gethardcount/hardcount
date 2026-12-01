@@ -180,19 +180,29 @@ func (m *memStore) GetPlan(_ context.Context, tenantID, id string) (domain.Plan,
 	return p, nil
 }
 
-func (m *memStore) ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
-	all, err := m.ListPlans(ctx, tenantID)
-	return window(all, limit, offset), len(all), err
+// GetPlanTx finds the plan in any tenant: the fake has no transaction to name
+// one, so a test of what a transaction sees needs the real store.
+func (m *memStore) GetPlanTx(_ context.Context, _ *sql.Tx, id string) (domain.Plan, error) {
+	return m.GetPlan(context.Background(), m.plans[id].TenantID, id)
 }
 
-func (m *memStore) ListPlans(_ context.Context, tenantID string) ([]domain.Plan, error) {
-	var out []domain.Plan
+// PlanCodesTx returns every tenant's, for the same reason.
+func (m *memStore) PlanCodesTx(context.Context, *sql.Tx) ([]string, error) {
+	var out []string
 	for _, p := range m.plans {
-		if p.TenantID == tenantID {
-			out = append(out, p)
-		}
+		out = append(out, p.Code)
 	}
 	return out, nil
+}
+
+func (m *memStore) ListPlansPage(_ context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
+	var all []domain.Plan
+	for _, p := range m.plans {
+		if p.TenantID == tenantID {
+			all = append(all, p)
+		}
+	}
+	return window(all, limit, offset), len(all), nil
 }
 
 func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan, used bool) (domain.Plan, error)) (domain.Plan, error) {
