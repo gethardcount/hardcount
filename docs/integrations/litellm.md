@@ -28,10 +28,20 @@ your first invoice](../first-invoice.md).
    Hardcount on the same computer at `http://host.docker.internal:8080`,
    not `localhost` (step 3).
 
-   Give the proxy a database (its `DATABASE_URL`, as LiteLLM's documentation
-   describes), so that it keeps a spend log. Comparing Hardcount's usage with that log is how lost calls
-   are found
+   Every step on this page works without a database. Before you bill real
+   customers, give the proxy one, so that it keeps a spend log: comparing
+   Hardcount's usage with that log is how lost calls are found
    ([What LiteLLM can lose, and what to do](#what-litellm-can-lose-and-what-to-do)).
+   It needs LiteLLM's database client, made once in the Python environment of the
+   proxy (tested with Node.js installed):
+
+   ```bash
+   pip install prisma==0.11.0
+   prisma generate --schema "$(python -c 'import litellm, os; print(os.path.join(os.path.dirname(litellm.__file__), "proxy", "schema.prisma"))')"
+   ```
+
+   Then start the proxy with `DATABASE_URL=postgresql://…`, an empty Postgres
+   database of its own. It makes its tables.
 
 Do steps 1 and 2 before LiteLLM sends its first call. Usage that arrives
 before the customer or the meter exists is held. Once released, usage for a
@@ -348,14 +358,45 @@ Which customers are refused, and how far past zero one can go:
 
    In Docker, pass both with `-e`. The proxy does not start when a setting is
    wrong, or when what answers at the address is not the gate: a refused key, a
-   redirect (give the address it leads to), a web page. It does start when nothing
-   answers there, and calls then go by `HARDCOUNT_ON_ERROR`.
+   redirect (give the address it leads to), a web page. The reason is the last
+   line of the error it prints, which starts `hardcount_litellm.Misconfigured`. It
+   does start when nothing answers there, and calls then go by
+   `HARDCOUNT_ON_ERROR`.
 
-4. **Try it.** Make a call for a customer with no credit, as in step 4.
+4. **Try it.** Make the call of step 4 again. Your test customer has no credit, so
+   from now on its calls get this, until you give it some.
 
    **You see:** `402`, and `Your prepaid credit is used up. Top up to continue.`
-   After a [top-up](../guides/sell-prepaid-credit.md) or a credit grant the
-   customer is served again within about 7 seconds, with nothing to restart.
+
+   Give it a dollar of credit, with no payment:
+
+   ```bash
+   jq -n --arg cus "$CUSTOMER_ID" \
+       '{customer_id: $cus, currency: "USD", amount_cents: 100, description: "Test credit"}' \
+     | curl -s -X POST "$HARDCOUNT/v1/credits/grant" \
+       -H "Authorization: Bearer $HARDCOUNT_KEY" \
+       -H "Content-Type: application/json" \
+       -d @- | jq '{entry_type, amount_cents, balance_after}'
+   ```
+
+   **You see:** the grant, and within about 7 seconds the call of step 4 answers,
+   with nothing to restart. A [top-up](../guides/sell-prepaid-credit.md) does the
+   same.
+
+   Use it up. A few test calls cost less than a cent, so report the usage of a
+   large one yourself, 600,000 input tokens or $1.80:
+
+   ```bash
+   curl -s -X POST "$HARDCOUNT/v1/usage-events" \
+     -H "Authorization: Bearer $HARDCOUNT_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"external_customer_id":"acme-proxy","event_name":"tokens","quantity":"600000","idempotency_key":"use-it-up-1","dimensions":{"model":"claude-sonnet-4.5","token_type":"input"}}' \
+     | jq '{id, quantity}'
+   ```
+
+   **You see:** the event. Make the call of step 4 again, and once more a few
+   seconds later: at the first, Hardcount reads the new figure, and the second gets
+   the `402`.
 
 | Setting | Default | Means |
 |---|---|---|
@@ -382,7 +423,7 @@ What a caller gets:
 | Status | When |
 |---|---|
 | `402` | The credit is used up |
-| `403` | No active subscription, an archived or unknown customer, or no customer named |
+| `403` | No active subscription, an unknown customer, one archived with `PATCH /v1/customers/{id}` (`"status": "archived"`), or no customer named |
 | `503`, or `424` on the native `generateContent` routes | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
 
 The text is in `error.message`, or in `detail` on `generateContent`, RAG and speech.

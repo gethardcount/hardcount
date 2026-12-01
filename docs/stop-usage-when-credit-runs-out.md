@@ -90,12 +90,16 @@ minutes.
 
 ### How far past zero a customer can go
 
-The usage of this much time: the wait until the figure is read again, the read,
-the time your gateway keeps the answer, and the time a finished call takes to
-reach Hardcount.
+At the longest, the usage of this much time: the wait until the figure is read
+again, the read, the time your gateway keeps the answer, and the time a finished
+call takes to reach Hardcount.
 
-For a customer with 100,000 events in the period, whose read takes 0.2 seconds:
-5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
+Most often it is less. In 40 tries, a customer with few events that kept calling,
+its usage reported at once, was refused 1 to 7 seconds after it passed its credit.
+Half were refused within 4.
+
+For a customer with 100,000 events in the period, whose read takes 0.2 seconds, at
+the longest: 5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
 calls a second of $0.01 each, that is about 15 seconds and $0.30. With 1,000,000
 events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
 
