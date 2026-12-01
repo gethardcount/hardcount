@@ -85,7 +85,7 @@ func wait(t *testing.T, what string, ch <-chan ppResp) ppResp {
 func TestE2E_PlanPrices_ValidFromReadAfterThePlanLock(t *testing.T) {
 	r := newPPRig(t, "valid from")
 	admin := testutil.AdminPool(t)
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "1", nil))
 	r.subscribe(time.Time{}, r.customer("pp-vf"), plan)
 
@@ -146,7 +146,7 @@ func TestE2E_PlanPrices_ValidFromReadAfterThePlanLock(t *testing.T) {
 func TestE2E_PlanPrices_TyingAddsRace(t *testing.T) {
 	r := newPPRig(t, "tying adds")
 	admin := testutil.AdminPool(t)
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, _ := r.plan("pro")
 	h := hold(t, admin, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, plan)
 	a := r.async(http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "1", map[string]string{"model": "a"}))
@@ -183,7 +183,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 	t.Run("the write first", func(t *testing.T) {
 		r := newPPRig(t, "c3 write first")
 		admin := testutil.AdminPool(t)
-		calls := r.meter("calls", "sum")
+		calls := r.meter("calls")
 		plan, ids := r.plan("pro", perUnit(calls, "1", nil))
 		cust := r.customer("pp-c3w")
 		// The price row held, so the write waits at its version insert (the
@@ -215,7 +215,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 	t.Run("the subscription first", func(t *testing.T) {
 		r := newPPRig(t, "c3 sub first")
 		admin := testutil.AdminPool(t)
-		calls := r.meter("calls", "sum")
+		calls := r.meter("calls")
 		// An in_advance base fee: the subscription numbers its first invoice
 		// after it locks the plan, so it waits at the number row holding it.
 		out := r.must(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
@@ -264,7 +264,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 // request fails with a deadlock (40P01 answers 500).
 func TestE2E_PlanPrices_PlanChangeAgainstPriceWrites(t *testing.T) {
 	r := newPPRig(t, "c10")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	planA, aIDs := r.plan("plan_a", perUnit(calls, "1", nil))
 	planB, bIDs := r.plan("plan_b", perUnit(calls, "2", nil))
 	for i := 0; i < 20; i++ {
@@ -291,7 +291,7 @@ func TestE2E_PlanPrices_PlanChangeAgainstPriceWrites(t *testing.T) {
 func TestE2E_PlanPrices_OverrideStampAfterItsLocks(t *testing.T) {
 	r := newPPRig(t, "override stamp")
 	admin := testutil.AdminPool(t)
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-os")
 	h := hold(t, admin, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, plan)
@@ -322,7 +322,7 @@ func TestE2E_PlanPrices_OverrideStampAfterItsLocks(t *testing.T) {
 // and the deactivated_at values differ.
 func TestE2E_PlanPrices_RemovalEndsOverridesAtTheTombstone(t *testing.T) {
 	r := newPPRig(t, "removal instants")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-rw")
 	r.subscribe(time.Time{}, cust, plan)

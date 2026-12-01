@@ -173,7 +173,7 @@ func TestNoopDecryptEncryptedValue(t *testing.T) {
 }
 
 // TestBlinderDeterministicAndKeyed locks down the two properties the
-// magic-link lookup relies on: identical inputs produce identical blind
+// lookup by email relies on: identical inputs produce identical blind
 // indexes (so the lookup works at all), and different keys produce
 // different blind indexes (so the HMAC key is the only oracle).
 func TestBlinderDeterministicAndKeyed(t *testing.T) {

@@ -131,9 +131,9 @@ func TestRouter_AV1RequestWithNoCredentialsIs401BeforeTheRateLimit(t *testing.T)
 // it: the CSRF guard, authentication, the permission check, the rate limit,
 // the query check, Idempotency, the timeout, then binding the request's time.
 // Every route has the query check. Each
-// authenticated route is in one of the five /v1 groups, read from its
-// limiter, its Idempotency and its time limit: the ingest, gate, export and
-// stream groups hold exactly the routes listed here, and every other authenticated
+// authenticated route is in one of the four /v1 groups, read from its
+// limiter, its Idempotency and its time limit: the ingest, gate and
+// export groups hold exactly the routes listed here, and every other authenticated
 // route is an ordinary one.
 func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	srv := newTestServer()
@@ -147,7 +147,6 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	ingest := group{"ingest", srv.ingestLimiter, false, 30 * time.Second}
 	gate := group{"gate", srv.gateLimiter, false, 30 * time.Second}
 	exports := group{"exports", srv.rateLimiter, false, exportTimeout}
-	stream := group{"stream", srv.rateLimiter, false, 0}
 	want := map[group][]string{
 		ingest: {
 			"GET /v1/usage-events", "GET /v1/usage-events/aggregate", "GET /v1/usage-events/held",
@@ -159,7 +158,6 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 			"GET /v1/exports/audit-log.csv", "GET /v1/exports/customers.csv", "GET /v1/exports/invoices.csv",
 			"GET /v1/exports/subscriptions.csv", "GET /v1/exports/usage-events.csv",
 		},
-		stream: {"GET /v1/webhook_events/stream"},
 	}
 	steps := []chainStep{csrfMW, authMW, permissionMW, limiterMW, queryMW, idempotencyMW, timeoutMW, requestTimeMW}
 	const csrf, authn, perm, limit, query, idem, timeout, requestTime = 0, 1, 2, 3, 4, 5, 6, 7
@@ -205,13 +203,13 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 				}
 			}
 		}
-		for _, known := range []group{ordinary, ingest, gate, exports, stream} {
+		for _, known := range []group{ordinary, ingest, gate, exports} {
 			if g.limiter == known.limiter && g.idempotency == known.idempotency && g.timeout == known.timeout {
 				got[known] = append(got[known], key)
 				return nil
 			}
 		}
-		t.Errorf("%s: in none of the five groups: its limiter, Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
+		t.Errorf("%s: in none of the four groups: its limiter, Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
 		return nil
 	}); err != nil {
 		t.Fatalf("walk: %v", err)
@@ -227,19 +225,16 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	}
 }
 
-// A cross-site write with the session cookie answers 403 on the event stream
-// and the exports, as on every other signed-in /v1 route.
-func TestRouter_CrossSiteWriteToTheStreamOrAnExportIsRefused(t *testing.T) {
-	srv := newTestServer()
-	for _, path := range []string{"/v1/webhook_events/stream", "/v1/exports/customers.csv"} {
-		req := httptest.NewRequest(http.MethodPost, path, nil)
-		req.Header.Set("Origin", "https://attacker.example")
-		req.AddCookie(&http.Cookie{Name: session.CookieName, Value: "a-session"})
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("cross-site POST %s with a session cookie = %d, want 403 (CSRF)", path, rec.Code)
-		}
+// A cross-site write with the session cookie answers 403 on the exports, as on
+// every other signed-in /v1 route.
+func TestRouter_CrossSiteWriteToAnExportIsRefused(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/exports/customers.csv", nil)
+	req.Header.Set("Origin", "https://attacker.example")
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: "a-session"})
+	rec := httptest.NewRecorder()
+	newTestServer().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site POST with a session cookie = %d, want 403 (CSRF)", rec.Code)
 	}
 }
 

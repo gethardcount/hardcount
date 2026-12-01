@@ -21,7 +21,7 @@ func TestPostgresStore_Meters(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Test")
 
 	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{
-		EventName: "api_calls", Name: "API Calls", Unit: "calls", Aggregation: "sum",
+		EventName: "api_calls", Name: "API Calls", Unit: "calls",
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -37,19 +37,19 @@ func TestPostgresStore_Meters(t *testing.T) {
 
 	// Unique key per tenant
 	_, err = store.CreateMeter(ctx, tenantID, domain.Meter{
-		EventName: "api_calls", Name: "Dup", Unit: "x", Aggregation: "sum",
+		EventName: "api_calls", Name: "Dup", Unit: "x",
 	})
 	if err == nil {
 		t.Fatal("expected unique violation for duplicate meter key")
 	}
 
 	// List
-	meters, err := store.ListMeters(ctx, tenantID)
+	meters, total, err := store.ListMetersPage(ctx, tenantID, 10, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(meters) != 1 {
-		t.Errorf("list: got %d, want 1", len(meters))
+	if len(meters) != 1 || total != 1 {
+		t.Errorf("list: got %d of %d, want 1 of 1", len(meters), total)
 	}
 
 	// RLS: different tenant can't see it
@@ -113,7 +113,7 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Prices")
 	other := testutil.CreateTestTenant(t, db, "Other")
 
-	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "Tokens", Unit: "tokens", Aggregation: "sum"})
+	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "Tokens", Unit: "tokens"})
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}

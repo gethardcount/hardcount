@@ -235,7 +235,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}
 		r := scopeRefs{ext: tag + "_cus", meterKey: tag + "_meter"}
 		r.meter = id(create("POST", "/v1/meters", map[string]any{
-			"event_name": r.meterKey, "name": "meter", "unit": "unit", "aggregation": "sum",
+			"event_name": r.meterKey, "name": "meter", "unit": "unit",
 		}))
 		withPrice := plan(tag+"-plan", 1000, []string{r.meter})
 		r.plan = id(withPrice)

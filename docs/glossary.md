@@ -47,12 +47,10 @@ follows.
 
 ## Pricing and usage
 
-- **meter**: A counter for one kind of usage you charge for, such as tokens
-  or API requests. Each meter has a unique `event_name`, a unit, one way to
-  combine readings (its aggregation: `sum`, `count`, `max` or `last`). A
-  meter only counts: plans price it. Every price of the meter bills under its
-  aggregation, which is fixed once the meter has a usage event (held usage
-  does not count). Usage events name the meter by its `event_name`.
+- **meter**: Adds up one kind of usage you charge for, such as tokens
+  or API requests. Each meter has a unique `event_name` and a unit. It adds up
+  the quantities of its events, and plans price it. Usage events name the meter
+  by its `event_name`.
   [More](concepts/meters-and-prices.md#meters)
 - **usage event**: One "this customer used this much" record that your app
   sends to `POST /v1/usage-events`. It names the customer and the meter and
@@ -124,8 +122,7 @@ follows.
   are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
-  built-in ones are `anthropic_style`, `openai_style` and
-  `replicate_style`. A recipe creates a plan with its prices, and each
+  built-in ones are `anthropic_style` and `openai_style`. A recipe creates a plan with its prices, and each
   meter they bill that does not exist yet, and nothing else. Applying the same recipe again changes nothing. [More](guides/bill-for-ai-tokens.md)
 - **idempotency key**: A unique string that makes a retry safe: the same
   key means the same operation, so it takes effect once. The main kinds

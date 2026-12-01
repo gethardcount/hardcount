@@ -190,7 +190,6 @@ func TestCreatePreview_SingleMeterFlatParity(t *testing.T) {
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
 		EventName: "tokens", Name: "Tokens", Unit: "tokens",
-		Aggregation: "sum",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -258,7 +257,6 @@ func TestCreatePreview_MultiDimDimensionMatchEcho(t *testing.T) {
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
 		EventName: "tokens_dim", Name: "Tokens Dim", Unit: "tokens",
-		Aggregation: "sum",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -337,7 +335,7 @@ func TestCreatePreview_NoWrites(t *testing.T) {
 	cycleEnd := cycleStart.Add(30 * 24 * time.Hour)
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "x", Name: "x", Unit: "u", Aggregation: "sum",
+		EventName: "x", Name: "x", Unit: "u",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -380,7 +378,7 @@ func TestCreatePreview_CrossTenantIsolation(t *testing.T) {
 	defer cancel()
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "x", Name: "x", Unit: "u", Aggregation: "sum",
+		EventName: "x", Name: "x", Unit: "u",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -431,7 +429,7 @@ func TestCreatePreview_ExplicitSubscriptionWrongCustomer(t *testing.T) {
 	defer cancel()
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "x", Name: "x", Unit: "u", Aggregation: "sum",
+		EventName: "x", Name: "x", Unit: "u",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -468,7 +466,6 @@ func TestCreatePreview_EstimateScopeWarnings(t *testing.T) {
 
 	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
 		EventName: "warn_tokens", Name: "Warn Tokens", Unit: "tokens",
-		Aggregation: "sum",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)

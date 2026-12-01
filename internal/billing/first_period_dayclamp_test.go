@@ -70,7 +70,7 @@ func TestRunCycle_FirstPeriod_BillsFullBase(t *testing.T) {
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "i1_api", Name: "I1 API Calls",
-				Unit: "calls", Aggregation: "sum"},
+				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_i1": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)})},

@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router-dom'
 import { api, formatDateTime } from '@/lib/api'
-import { meterAggregationLabel } from '@/lib/meterLabels'
 import type { RecipeListItem } from '@/lib/gen/schemas/recipeListItem'
 import type { RecipeDetail } from '@/lib/gen/schemas/recipeDetail'
 import type { RecipeOverride } from '@/lib/gen/schemas/recipeOverride'
@@ -68,7 +67,7 @@ export function RecipesTab() {
             <EmptyState
               icon={Box}
               title="No recipes available yet"
-              description="Recipes are ready-made billing setups for common AI usage models — per-token pricing by model, GPU-time, API calls. None are available on this server yet."
+              description="Recipes are ready-made billing setups for common AI usage models — per-token pricing by model. None are available on this server yet."
             />
           </CardContent>
         </Card>
@@ -359,7 +358,7 @@ function OverrideField({
 }
 
 function ObjectsList({ preview }: { preview: RecipePreviewResult }) {
-  // Each price renders in its meter's units (tokens vs seconds vs calls) and
+  // Each price renders in its meter's units (tokens, calls) and
   // its plan's currency.
   const plans = preview.objects.plans ?? []
   const unitByEventName = new Map((preview.objects.meters ?? []).map(m => [m.event_name, m.unit]))
@@ -371,7 +370,7 @@ function ObjectsList({ preview }: { preview: RecipePreviewResult }) {
   ))
 
   const sections: { label: string; items: string[] }[] = []
-  if (preview.objects.meters?.length) sections.push({ label: 'What gets counted', items: preview.objects.meters.map(m => `${m.name} (${meterAggregationLabel(m.aggregation).toLowerCase()} of ${m.unit})`) })
+  if (preview.objects.meters?.length) sections.push({ label: 'Meters', items: preview.objects.meters.map(m => `${m.name} (${m.unit})`) })
   if (prices.length) sections.push({ label: 'Prices', items: prices })
   if (plans.length) sections.push({
     label: 'Plan',

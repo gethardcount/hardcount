@@ -714,9 +714,8 @@ func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 // top-up. Used by the invoice timeline to surface
 // customer-notification events ("Customer notified — payment method
 // required", dunning reminders, receipts) alongside Stripe webhook
-// events. Filters to invoice-relevant email types; portal magic links
-// and password resets are excluded by their email_type since they
-// aren't invoice-scoped.
+// events. Filters to invoice-relevant email types; password resets are
+// excluded by their email_type since they aren't invoice-scoped.
 func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]OutboxRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

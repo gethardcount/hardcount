@@ -105,7 +105,7 @@ func (f pricingFixture) seedPlan(t *testing.T, code string) (domain.Plan, domain
 func (f pricingFixture) seedMeter(t *testing.T, key string) domain.Meter {
 	t.Helper()
 	m, err := pricing.NewService(f.store).CreateMeter(f.ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: key, Name: "Before Rename", Unit: "unit", Aggregation: "sum",
+		EventName: key, Name: "Before Rename", Unit: "unit",
 	})
 	if err != nil {
 		t.Fatalf("seed meter: %v", err)
@@ -116,8 +116,8 @@ func (f pricingFixture) seedMeter(t *testing.T, key string) domain.Meter {
 // TestMeterUpdateAudit_SharedFate pins the ADR-090 emission on
 // PATCH /v1/meters/{id} (pricing.Service.UpdateMeter →
 // PostgresStore.UpdateMeterAudited). The route had NO emission of its own —
-// only the deleted HTTP catch-all — yet it changes how the meter counts its
-// usage.
+// only the deleted HTTP catch-all — yet it renames what an invoice
+// line is called.
 //
 // Directions pinned: (1) success commits patch + exactly one update row with
 // the changed fields; (2) a zero-row UPDATE (meter that doesn't exist) emits
@@ -128,11 +128,9 @@ func TestMeterUpdateAudit_SharedFate(t *testing.T) {
 	t.Run("patch commits with exactly one update row carrying the changed fields", func(t *testing.T) {
 		m := f.seedMeter(t, "tokens_ok")
 		newName := "Renamed Meter"
-		agg := "max"
 
 		out, err := f.auditedSvc().UpdateMeter(f.ctx, f.tenantID, m.ID, pricing.UpdateMeterInput{
-			Name:        &newName,
-			Aggregation: &agg,
+			Name: &newName,
 		})
 		if err != nil {
 			t.Fatalf("update meter: %v", err)
@@ -152,9 +150,6 @@ func TestMeterUpdateAudit_SharedFate(t *testing.T) {
 		if row.Metadata["name"] != newName {
 			t.Errorf("metadata name = %v, want %q", row.Metadata["name"], newName)
 		}
-		if row.Metadata["aggregation"] != "max" {
-			t.Errorf("metadata aggregation = %v, want max", row.Metadata["aggregation"])
-		}
 		if row.Metadata["event_name"] != "tokens_ok" {
 			t.Errorf("metadata event_name = %v, want tokens_ok", row.Metadata["event_name"])
 		}
@@ -168,7 +163,7 @@ func TestMeterUpdateAudit_SharedFate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get meter: %v", err)
 		}
-		if got.Name != newName || got.Aggregation != "max" {
+		if got.Name != newName || got.Unit != m.Unit {
 			t.Errorf("meter did not commit with its audit row: %+v", got)
 		}
 		_ = out
@@ -178,13 +173,11 @@ func TestMeterUpdateAudit_SharedFate(t *testing.T) {
 		ghostID := postgres.NewID("hc_mtr") // never inserted
 		emitter := &countingEmitter{}
 
-		// Straight at the store: the service's pre-flight GetMeter would 404
-		// first, so this is the only way to exercise the zero-row UPDATE gate
-		// that keeps the log from asserting a change to a meter that was
-		// never touched (RLS/livemode-invisible rows reach exactly here).
-		_, err := f.store.UpdateMeterAudited(f.ctx, f.tenantID, domain.Meter{
-			ID: ghostID, Name: "Ghost", Unit: "unit", Aggregation: "sum",
-		}, nil, func(tx *sql.Tx, out domain.Meter) error {
+		// The zero-row UPDATE gate keeps the log from asserting a change to a
+		// meter that was never touched (RLS/livemode-invisible rows reach
+		// exactly here).
+		name := "Ghost"
+		_, err := f.store.UpdateMeterAudited(f.ctx, f.tenantID, ghostID, &name, nil, func(tx *sql.Tx, out domain.Meter) error {
 			return emitter.LogInTx(f.ctx, tx, audit.Entry{})
 		})
 		if !errors.Is(err, errs.ErrNotFound) {

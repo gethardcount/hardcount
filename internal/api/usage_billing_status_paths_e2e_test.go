@@ -68,7 +68,7 @@ func TestBillingStatus_BatchClassifiesEachEventByItsCustomer(t *testing.T) {
 // the :output answers no_price (the 5-minute cache write's row).
 func TestBillingStatus_LiteLLMPreSplitCallIsClassifiedByItsOwnRows(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_output", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"token_type": "output"}})
 	r.newSub("llm", plan, lagP0)
 	end := lagP0.AddDate(0, 0, 9)

@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -22,8 +22,7 @@ export interface UsageAggregate {
   total_events: number;
   /**
      * Sum of all matching quantities across meters, as a decimal
-     * string. It adds different units and ignores each meter's
-     * aggregation; use `by_meter[].value` instead.
+     * string. It adds different units; use `by_meter[].total` instead.
      */
   total_units: string;
   /** Distinct meters among the matching events. */

@@ -38,7 +38,6 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 
 	meterID := flowStr(call("POST", "/v1/meters", map[string]any{
 		"event_name": "removed_calls", "name": "Removed calls", "unit": "call",
-		"aggregation": "sum",
 	}).want(t, 201, "create meter").body, "id")
 	planID := flowStr(call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan", "name": "Removed Plan", "currency": "USD",
@@ -123,6 +122,11 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			body:       map[string]any{},
 			keptMethod: "POST", kept: "/v1/webhook_events/" + eventID + "/replay",
 			keptBody: map[string]any{},
+		},
+		{
+			name:   "webhook event stream",
+			method: "GET", path: "/v1/webhook_events/stream",
+			keptMethod: "GET", kept: "/v1/webhook-endpoints/events",
 		},
 		{
 			name:   "customer invoice sub-list",

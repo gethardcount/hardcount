@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -301,13 +300,9 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.U
 // from / to / dimensions) but ignores limit/offset — the whole point is to
 // surface filtered totals, not page slices.
 //
-// SQL strategy: one row-of-totals query, then one per-meter query and one
-// per-(day, meter) query. The per-meter queries first roll up per
-// customer (sum, count, peak, latest reading) so the service can pick the
-// value that matches each meter's aggregation mode: a Maximum meter is the
-// sum of each customer's peak, never the sum of every reading. All three
-// run inside the same tenant tx so RLS scopes them identically. SUM is
-// decimal-precision (NUMERIC(38,12)).
+// SQL strategy: one row-of-totals query, one per-meter query and one
+// per-(day, meter) query, all on one tenant tx so RLS scopes them
+// identically. SUM is decimal-precision (NUMERIC(38,12)).
 func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -330,20 +325,9 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 		return Aggregate{}, fmt.Errorf("aggregate totals: %w", err)
 	}
 
-	// Latest reading: id DESC breaks same-timestamp ties, the same order
-	// AggregateForBillingPeriodByAgg's "last" query bills with.
 	rows, err := tx.QueryContext(ctx, `
-		WITH per_customer AS (
-			SELECT meter_id, customer_id,
-				SUM(quantity) AS s,
-				COUNT(*) AS c,
-				MAX(quantity) AS mx,
-				(ARRAY_AGG(quantity ORDER BY timestamp DESC, id DESC))[1] AS lst
-			FROM usage_events`+where+`
-			GROUP BY meter_id, customer_id
-		)
-		SELECT meter_id, SUM(s), SUM(c)::bigint, COUNT(*), MAX(mx), SUM(mx), SUM(lst)
-		FROM per_customer
+		SELECT meter_id, COALESCE(SUM(quantity), 0), COUNT(*), COUNT(DISTINCT customer_id), MAX(quantity)
+		FROM usage_events`+where+`
 		GROUP BY meter_id
 		ORDER BY 2 DESC, meter_id`, args...)
 	if err != nil {
@@ -354,10 +338,9 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	index := map[string]int{}
 	for rows.Next() {
 		var m MeterTotal
-		if err := rows.Scan(&m.MeterID, &m.Total, &m.Events, &m.Customers, &m.Peak, &m.sumOfCustomerMax, &m.sumOfCustomerLast); err != nil {
+		if err := rows.Scan(&m.MeterID, &m.Total, &m.Events, &m.Customers, &m.Peak); err != nil {
 			return Aggregate{}, err
 		}
-		m.Value = m.Total
 		m.Daily = []DailyValue{}
 		index[m.MeterID] = len(agg.ByMeter)
 		agg.ByMeter = append(agg.ByMeter, m)
@@ -378,19 +361,10 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	dayArgs := append(append([]any{}, args...), loc)
 	tzParam := fmt.Sprintf("$%d", len(dayArgs))
 	days, err := tx.QueryContext(ctx, `
-		WITH per_customer AS (
-			SELECT to_char(timestamp AT TIME ZONE `+tzParam+`, 'YYYY-MM-DD') AS d, meter_id, customer_id,
-				SUM(quantity) AS s,
-				COUNT(*) AS c,
-				MAX(quantity) AS mx,
-				(ARRAY_AGG(quantity ORDER BY timestamp DESC, id DESC))[1] AS lst
-			FROM usage_events`+where+`
-			GROUP BY 1, meter_id, customer_id
-		)
-		SELECT d, meter_id, SUM(s), SUM(c), SUM(mx), SUM(lst)
-		FROM per_customer
-		GROUP BY d, meter_id
-		ORDER BY d`, dayArgs...)
+		SELECT to_char(timestamp AT TIME ZONE `+tzParam+`, 'YYYY-MM-DD') AS d, meter_id, SUM(quantity)
+		FROM usage_events`+where+`
+		GROUP BY 1, meter_id
+		ORDER BY 1`, dayArgs...)
 	if err != nil {
 		return Aggregate{}, fmt.Errorf("aggregate daily: %w", err)
 	}
@@ -398,10 +372,9 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	for days.Next() {
 		var meterID string
 		var d DailyValue
-		if err := days.Scan(&d.Date, &meterID, &d.sum, &d.count, &d.sumOfCustomerMax, &d.sumOfCustomerLast); err != nil {
+		if err := days.Scan(&d.Date, &meterID, &d.Value); err != nil {
 			return Aggregate{}, err
 		}
-		d.Value = d.sum
 		if i, ok := index[meterID]; ok {
 			agg.ByMeter[i].Daily = append(agg.ByMeter[i].Daily, d)
 		}
@@ -412,7 +385,9 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	return agg, nil
 }
 
-func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tenantID, customerID string, meters map[string]string, from, to time.Time) (map[string]decimal.Decimal, error) {
+// AggregateForBillingPeriod sums each meter of the window in one query. The
+// Store interface has the contract.
+func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
@@ -420,92 +395,48 @@ func (s *PostgresStore) AggregateForBillingPeriodByAgg(ctx context.Context, tena
 	defer postgres.Rollback(tx)
 
 	result := make(map[string]decimal.Decimal)
-	if len(meters) == 0 {
+	if len(meterIDs) == 0 {
 		return result, nil
 	}
 
-	// One query per DISTINCT aggregation function (at most four) rather
-	// than one per meter. A subscription spanning M meters cost M round
-	// trips per call — and a period close calls this once per distinct
-	// usage window (the whole period, and each mid-period segment), so the
-	// fan-out was multiplicative in M.
-	byAgg := make(map[string][]string, 4)
-	for meterID, agg := range meters {
-		byAgg[agg] = append(byAgg[agg], meterID)
+	// tenant_id is in the WHERE clause even though the tx is already
+	// RLS-scoped. The policy is an OR (bypass_rls OR tenant match),
+	// which Postgres can only apply as a post-scan Filter — never an
+	// Index Cond. Every usage_events btree leads with tenant_id, so
+	// without this predicate the leading column is unconstrained and
+	// the aggregate seq-scans EVERY tenant's events. Same defect class
+	// migration 0147 fixed for audit_log.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT meter_id, COALESCE(SUM(quantity), 0)
+		FROM usage_events
+		WHERE tenant_id = $1 AND customer_id = $2
+		  AND timestamp >= $3 AND timestamp < $4
+		  AND meter_id = ANY($5::text[])
+		GROUP BY meter_id
+	`, tenantID, customerID, from, to, meterIDs)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate meters: %w", err)
 	}
-	aggs := make([]string, 0, len(byAgg))
-	for agg := range byAgg {
-		aggs = append(aggs, agg)
-	}
-	sort.Strings(aggs)
+	defer func() { _ = rows.Close() }()
 
-	for _, agg := range aggs {
-		args := []any{tenantID, customerID, from, to, byAgg[agg]}
-
-		// tenant_id is in the WHERE clause even though the tx is already
-		// RLS-scoped. The policy is an OR (bypass_rls OR tenant match),
-		// which Postgres can only apply as a post-scan Filter — never an
-		// Index Cond. Every usage_events btree leads with tenant_id, so
-		// without this predicate the leading column is unconstrained and
-		// the aggregate seq-scans EVERY tenant's events. Same defect class
-		// migration 0147 fixed for audit_log.
-		var query string
-		if agg == "last" {
-			// Latest in-period event per meter. id DESC breaks
-			// same-timestamp ties so the billed total is reproducible
-			// across replicas (same rationale as ranked_rules below).
-			query = `SELECT DISTINCT ON (meter_id) meter_id, COALESCE(quantity, 0)
-				FROM usage_events
-				WHERE tenant_id = $1 AND customer_id = $2
-				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id = ANY($5::text[])
-				ORDER BY meter_id, timestamp DESC, id DESC`
-		} else {
-			aggFunc := "SUM"
-			switch agg {
-			case "max":
-				aggFunc = "MAX"
-			case "count":
-				aggFunc = "COUNT"
-			}
-			query = fmt.Sprintf(`SELECT meter_id, COALESCE(%s(quantity), 0)
-				FROM usage_events
-				WHERE tenant_id = $1 AND customer_id = $2
-				  AND timestamp >= $3 AND timestamp < $4
-				  AND meter_id = ANY($5::text[])
-				GROUP BY meter_id`, aggFunc)
+	for rows.Next() {
+		var meterID string
+		var total decimal.Decimal
+		if err := rows.Scan(&meterID, &total); err != nil {
+			return nil, fmt.Errorf("aggregate meters: %w", err)
 		}
-
-		// Propagate query errors — swallowing them silently drops the
-		// meter from the billing total (under-billing at finalize).
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("aggregate meters (%s): %w", agg, err)
-		}
-		scanErr := func() error {
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var meterID string
-				var val decimal.Decimal
-				if err := rows.Scan(&meterID, &val); err != nil {
-					return err
-				}
-				// A zero aggregate is absent from the map, the same as a
-				// meter with no events in the period (no row at all).
-				// A total below zero (corrections larger than the usage)
-				// is returned as it is: the billing engine bills it 0
-				// and records it (#1193). Dropping it here hid it.
-				if !val.IsZero() {
-					result[meterID] = val
-				}
-			}
-			return rows.Err()
-		}()
-		if scanErr != nil {
-			return nil, fmt.Errorf("aggregate meters (%s): %w", agg, scanErr)
+		// A zero sum is absent from the map, the same as a meter with no
+		// events in the period (no row at all). A total below zero
+		// (corrections larger than the usage) is returned as it is: the
+		// billing engine bills it 0 and records it (#1193). Dropping it
+		// here hid it.
+		if !total.IsZero() {
+			result[meterID] = total
 		}
 	}
-
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("aggregate meters: %w", err)
+	}
 	return result, nil
 }
 
@@ -526,7 +457,7 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		return nil, nil
 	}
 
-	// tenant_id predicate: see AggregateForBillingPeriodByAgg — RLS alone
+	// tenant_id predicate: see AggregateForBillingPeriod — RLS alone
 	// cannot drive an index scan here.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT date_trunc('day', timestamp AT TIME ZONE 'UTC') AS bucket_start,
@@ -556,62 +487,16 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	result := make(map[string]decimal.Decimal)
-	if len(meterIDs) == 0 {
-		return result, nil
-	}
-
-	// tenant_id predicate: see AggregateForBillingPeriodByAgg.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT meter_id, COALESCE(SUM(quantity), 0)
-		FROM usage_events
-		WHERE tenant_id = $1 AND customer_id = $2
-			AND timestamp >= $3 AND timestamp < $4
-			AND meter_id = ANY($5::text[])
-		GROUP BY meter_id
-	`, tenantID, customerID, from, to, meterIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var meterID string
-		var total decimal.Decimal
-		if err := rows.Scan(&meterID, &total); err != nil {
-			return nil, err
-		}
-		result[meterID] = total
-	}
-	return result, rows.Err()
-}
-
-// AggregateClaims rolls a customer's events of one meter in [from, to) into
-// one quantity per claim, under the meter's aggregation (ADR-130 §2). Each
-// event belongs to the first claim in the list whose match its dimensions
-// contain (JSONB containment, `properties @> match`), so no event is counted
-// twice; an event no claim takes is the unclaimed bucket (PriceID ""). The
-// caller lists the claims in claim order (domain.ClaimOrder: the most labels
-// first), so the claim is the caller's and every caller claims the same way.
-//
-// The aggregation is the meter's, one of sum, count, max and last. last is
-// the latest event by (timestamp DESC, id DESC), the order every read of a
-// last meter uses (AggregateForBillingPeriodByAgg, Aggregate): two events
-// at one instant are a tie the id breaks, so every path bills the same one.
-//
-// A bucket's quantity is the aggregation over that bucket's events alone, so
-// a max or last meter with several claims bills each claim's own peak or
-// latest value.
+// AggregateClaims sums a customer's events of one meter in [from, to) into
+// one quantity per claim. Each event belongs to the first claim in the list
+// whose match its dimensions contain (JSONB containment, `properties @>
+// match`), so no event is counted twice; an event no claim takes is the
+// unclaimed bucket (PriceID ""). The caller lists the claims in claim order
+// (domain.ClaimOrder: the most labels first), so the claim is the caller's
+// and every caller claims the same way.
 func (s *PostgresStore) AggregateClaims(
 	ctx context.Context,
-	tenantID, customerID, meterID, aggregation string,
+	tenantID, customerID, meterID string,
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
@@ -619,32 +504,19 @@ func (s *PostgresStore) AggregateClaims(
 	// distinct aggregation once; see AggregationMemo. Every other caller,
 	// including every billing writer, has no memo and always reads the table.
 	if memo, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
-		return memo.through(aggregationMemoKeyFor(tenantID, customerID, meterID, aggregation, claims, from, to), func() ([]domain.ClaimedUsage, error) {
-			return s.aggregateClaims(ctx, tenantID, customerID, meterID, aggregation, claims, from, to)
+		return memo.through(aggregationMemoKeyFor(tenantID, customerID, meterID, claims, from, to), func() ([]domain.ClaimedUsage, error) {
+			return s.aggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 		})
 	}
-	return s.aggregateClaims(ctx, tenantID, customerID, meterID, aggregation, claims, from, to)
-}
-
-// claimAggregate is the SQL aggregate of each meter aggregation over one
-// bucket's events.
-var claimAggregate = map[string]string{
-	domain.AggregationSum:   `COALESCE(SUM(quantity), 0)`,
-	domain.AggregationCount: `COUNT(*)::numeric`,
-	domain.AggregationMax:   `COALESCE(MAX(quantity), 0)`,
-	domain.AggregationLast:  `(array_agg(quantity ORDER BY timestamp DESC, id DESC))[1]`,
+	return s.aggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 }
 
 func (s *PostgresStore) aggregateClaims(
 	ctx context.Context,
-	tenantID, customerID, meterID, aggregation string,
+	tenantID, customerID, meterID string,
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
-	agg, ok := claimAggregate[aggregation]
-	if !ok {
-		return nil, fmt.Errorf("aggregate claims: meter %s has aggregation %q, not one of sum, count, max, last", meterID, aggregation)
-	}
 	if claims == nil {
 		claims = []domain.UsageClaim{}
 	}
@@ -661,8 +533,9 @@ func (s *PostgresStore) aggregateClaims(
 
 	// The claims arrive as one jsonb array; WITH ORDINALITY keeps the
 	// caller's order as the claim rank. The buckets come back in that order,
-	// the unclaimed one last, so a line order is the same on every read. tenant_id is in the WHERE clause
-	// for the index (see AggregateForBillingPeriodByAgg).
+	// the unclaimed one last, so a line order is the same on every read.
+	// tenant_id is in the WHERE clause for the index (see
+	// AggregateForBillingPeriod).
 	rows, err := tx.QueryContext(ctx, `
 		WITH claims AS (
 			SELECT c->>'price_id' AS price_id,
@@ -671,7 +544,7 @@ func (s *PostgresStore) aggregateClaims(
 			FROM jsonb_array_elements($6::jsonb) WITH ORDINALITY AS t(c, ord)
 		),
 		claimed AS (
-			SELECT e.id, e.quantity, e.timestamp, c.price_id, c.ord
+			SELECT e.quantity, c.price_id, c.ord
 			FROM usage_events e
 			LEFT JOIN LATERAL (
 				SELECT price_id, ord
@@ -686,7 +559,7 @@ func (s *PostgresStore) aggregateClaims(
 			  AND e.timestamp  >= $4
 			  AND e.timestamp  <  $5
 		)
-		SELECT COALESCE(price_id, ''), `+agg+`
+		SELECT COALESCE(price_id, ''), COALESCE(SUM(quantity), 0)
 		FROM claimed
 		GROUP BY price_id
 		ORDER BY MIN(ord) NULLS LAST

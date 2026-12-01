@@ -99,7 +99,7 @@ func (f *writeFixture) customerAndMeter(externalID string) (string, string) {
 	var meterID string
 	if err := tx.QueryRowContext(f.ctx, `SELECT id FROM meters WHERE event_name = 'tokens'`).Scan(&meterID); err != nil {
 		meterID = postgres.NewID("hc_mtr")
-		if _, err := tx.ExecContext(f.ctx, `INSERT INTO meters (id, tenant_id, name, event_name, unit, aggregation) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens', 'sum')`, meterID, f.tenantID); err != nil {
+		if _, err := tx.ExecContext(f.ctx, `INSERT INTO meters (id, tenant_id, name, event_name, unit) VALUES ($1, $2, 'Tokens', 'tokens', 'tokens')`, meterID, f.tenantID); err != nil {
 			f.t.Fatalf("meter: %v", err)
 		}
 	}

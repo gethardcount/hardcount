@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -15,7 +15,7 @@ import type { RecipeMeter } from './recipeMeter';
 import type { RecipePlan } from './recipePlan';
 
 /**
- * What an install creates: the meters, and each plan with its prices. Both arrays are always present. An install reuses a meter that already exists with the same `event_name` and aggregation.
+ * What an install creates: the meters, and each plan with its prices. Both arrays are always present. An install reuses a meter that already exists with the same `event_name`.
  */
 export interface RecipePreviewObjects {
   /** The meters the install creates or reuses. */

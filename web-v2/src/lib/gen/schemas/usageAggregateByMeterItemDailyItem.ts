@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -15,6 +15,6 @@
 export type UsageAggregateByMeterItemDailyItem = {
   /** The calendar day, `YYYY-MM-DD`, in `tz`. */
   date: string;
-  /** The day's usage under the meter's aggregation. */
+  /** The sum of the day's quantities. */
   value: string;
 };

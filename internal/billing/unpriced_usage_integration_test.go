@@ -71,7 +71,7 @@ func hasUnpricedWarn(logs string, meter domain.Meter, qty string) bool {
 func tokensMeter(t *testing.T, ctx context.Context, f *meteredFixture, key string) domain.Meter {
 	t.Helper()
 	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: key, Name: key, Unit: "tokens", Aggregation: "sum",
+		EventName: key, Name: key, Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -165,7 +165,7 @@ func TestUnpricedUsage_CycleClose_CountsEachMeter(t *testing.T) {
 
 	tok := tokensMeter(t, ctx, f, "tok_cyc")
 	single, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "seats_cyc", Name: "Seats", Unit: "seats", Aggregation: "sum",
+		EventName: "seats_cyc", Name: "Seats", Unit: "seats",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
@@ -328,93 +328,85 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 // TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod: a price added to a
 // used plan takes part from each subscriber's next period (ADR-130 §5).
 // There is no exception for a price that only prices unpriced usage: the
-// period open at the add leaves model=b unbilled on its close, for a sum
-// meter and a max meter alike, and the next period bills it.
+// period open at the add leaves model=b unbilled on its close, and the next
+// period bills it.
 func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
-	for _, mode := range []string{domain.AggregationSum, domain.AggregationMax} {
-		t.Run(mode, func(t *testing.T) {
-			f := newMeteredFixture(t, "Priced Mid-Period "+mode)
-			ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
-			defer cancel()
+	f := newMeteredFixture(t, "Priced Mid-Period")
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 120*time.Second)
+	defer cancel()
 
-			tok := tokensMeter(t, ctx, f, "tok_paf_"+mode)
-			// The meter has no events yet, so its aggregation can change.
-			if _, err := f.pricingSvc.UpdateMeter(ctx, f.tenantID, tok.ID, pricing.UpdateMeterInput{Aggregation: &mode}); err != nil {
-				t.Fatalf("set the tokens meter's aggregation: %v", err)
-			}
-			plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-				Code: "pln_paf_" + mode, Name: "Priced Mid-Period", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
-			})
-			if err != nil {
-				t.Fatalf("create plan: %v", err)
-			}
-			custID, subID := seedUnpricedSub(t, ctx, f, "cus_paf_"+mode, plan.ID)
+	tok := tokensMeter(t, ctx, f, "tok_paf")
+	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
+		Code: "pln_paf", Name: "Priced Mid-Period", Currency: "USD",
+		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
+	})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	custID, subID := seedUnpricedSub(t, ctx, f, "cus_paf", plan.ID)
 
-			// 1000c of priced calls; 70 tokens of model=b match no price.
-			for j := 0; j < 10; j++ {
-				ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
-			}
-			ingestUnpricedAt(t, ctx, f, custID, tok.ID, 70, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "b"})
+	// 1000c of priced calls; 70 tokens of model=b match no price.
+	for j := 0; j < 10; j++ {
+		ingestUnpricedAt(t, ctx, f, custID, f.meterID, 100, f.cycleStart.Add(time.Duration(j+1)*time.Minute), nil)
+	}
+	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 70, f.cycleStart.Add(20*time.Minute), map[string]any{"model": "b"})
 
-			pw, err := f.pricingSvc.AddPrice(ctx, f.tenantID, plan.ID, pricing.PriceInput{
-				MeterID: tok.ID, DimensionMatch: map[string]string{"model": "b"}, PriceShape: perUnitShape("2"),
-			})
-			if err != nil {
-				t.Fatalf("add a price for model b: %v", err)
-			}
-			if pw.Effective != pricing.EffectiveNextPeriod {
-				t.Fatalf("effective = %q, want next_period on a used plan", pw.Effective)
-			}
+	pw, err := f.pricingSvc.AddPrice(ctx, f.tenantID, plan.ID, pricing.PriceInput{
+		MeterID: tok.ID, DimensionMatch: map[string]string{"model": "b"}, PriceShape: perUnitShape("2"),
+	})
+	if err != nil {
+		t.Fatalf("add a price for model b: %v", err)
+	}
+	if pw.Effective != pricing.EffectiveNextPeriod {
+		t.Fatalf("effective = %q, want next_period on a used plan", pw.Effective)
+	}
 
-			time.Sleep(10 * time.Millisecond)
-			ingestUnpricedAt(t, ctx, f, custID, tok.ID, 30, time.Now().UTC(), map[string]any{"model": "b"})
-			time.Sleep(10 * time.Millisecond)
-			endPeriodNow(t, ctx, f, subID)
-			if _, failures := f.engine.RunCycleForTenant(ctx, f.tenantID, 50); len(failures) > 0 {
-				t.Fatalf("cycle failures: %v", failures)
-			}
+	time.Sleep(10 * time.Millisecond)
+	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 30, time.Now().UTC(), map[string]any{"model": "b"})
+	time.Sleep(10 * time.Millisecond)
+	endPeriodNow(t, ctx, f, subID)
+	if _, failures := f.engine.RunCycleForTenant(ctx, f.tenantID, 50); len(failures) > 0 {
+		t.Fatalf("cycle failures: %v", failures)
+	}
 
-			var billedB int64
-			var cycles []domain.Invoice
-			for _, inv := range f.listInvoices(t, ctx) {
-				if inv.SubscriptionID != subID {
-					continue
-				}
-				cycles = append(cycles, inv)
-				lines, err := f.invStore.ListLineItems(ctx, f.tenantID, inv.ID)
-				if err != nil {
-					t.Fatalf("lines: %v", err)
-				}
-				for _, li := range lines {
-					if li.PriceID == pw.Price.ID {
-						billedB += li.QuantityDecimal.IntPart()
-					}
-				}
+	var billedB int64
+	var cycles []domain.Invoice
+	for _, inv := range f.listInvoices(t, ctx) {
+		if inv.SubscriptionID != subID {
+			continue
+		}
+		cycles = append(cycles, inv)
+		lines, err := f.invStore.ListLineItems(ctx, f.tenantID, inv.ID)
+		if err != nil {
+			t.Fatalf("lines: %v", err)
+		}
+		for _, li := range lines {
+			if li.PriceID == pw.Price.ID {
+				billedB += li.QuantityDecimal.IntPart()
 			}
-			// The close bills the calls; model b has no price this period.
-			if len(cycles) != 1 || cycles[0].SubtotalCents != 1000 {
-				t.Fatalf("cycle invoices = %+v, want one of 1000c (the calls only)", cycles)
-			}
-			if sub, err := f.subStore.Get(ctx, f.tenantID, subID); err != nil || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodStart.Equal(f.cycleStart) {
-				t.Fatalf("the period must have closed: %+v, %v", sub.CurrentBillingPeriodStart, err)
-			}
-			if billedB != 0 {
-				t.Errorf("model b billed %d in the period the price was added in, want 0: it takes part from the next period", billedB)
-			}
+		}
+	}
+	// The close bills the calls; model b has no price this period.
+	if len(cycles) != 1 || cycles[0].SubtotalCents != 1000 {
+		t.Fatalf("cycle invoices = %+v, want one of 1000c (the calls only)", cycles)
+	}
+	if sub, err := f.subStore.Get(ctx, f.tenantID, subID); err != nil || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodStart.Equal(f.cycleStart) {
+		t.Fatalf("the period must have closed: %+v, %v", sub.CurrentBillingPeriodStart, err)
+	}
+	if billedB != 0 {
+		t.Errorf("model b billed %d in the period the price was added in, want 0: it takes part from the next period", billedB)
+	}
 
-			// The next period prices model b at the added price: 5 tokens at 2c.
-			time.Sleep(10 * time.Millisecond)
-			ingestUnpricedAt(t, ctx, f, custID, tok.ID, 5, time.Now().UTC(), map[string]any{"model": "b"})
-			var nextB int64
-			for _, l := range f.createPreview(t, ctx, custID, subID).Lines {
-				if l.PriceID == pw.Price.ID {
-					nextB += l.AmountCents
-				}
-			}
-			if nextB != 10 {
-				t.Errorf("model b in the next period = %dc, want 10c (5 tokens at the added 2c)", nextB)
-			}
-		})
+	// The next period prices model b at the added price: 5 tokens at 2c.
+	time.Sleep(10 * time.Millisecond)
+	ingestUnpricedAt(t, ctx, f, custID, tok.ID, 5, time.Now().UTC(), map[string]any{"model": "b"})
+	var nextB int64
+	for _, l := range f.createPreview(t, ctx, custID, subID).Lines {
+		if l.PriceID == pw.Price.ID {
+			nextB += l.AmountCents
+		}
+	}
+	if nextB != 10 {
+		t.Errorf("model b in the next period = %dc, want 10c (5 tokens at the added 2c)", nextB)
 	}
 }

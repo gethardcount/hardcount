@@ -47,10 +47,9 @@ type rawOverride struct {
 }
 
 type rawMeter struct {
-	EventName   string `yaml:"event_name"`
-	Name        string `yaml:"name"`
-	Unit        string `yaml:"unit"`
-	Aggregation string `yaml:"aggregation"`
+	EventName string `yaml:"event_name"`
+	Name      string `yaml:"name"`
+	Unit      string `yaml:"unit"`
 }
 
 type rawPlan struct {
@@ -67,9 +66,8 @@ type rawPlan struct {
 	Meters any `yaml:"meters"`
 }
 
-// rawPrice is one usage price of a plan. It has no aggregation (the meter
-// has one), no priority (the price with the most labels wins) and no
-// currency (it takes the plan's).
+// rawPrice is one usage price of a plan. It has no priority (the
+// price with the most labels wins) and no currency (it takes the plan's).
 type rawPrice struct {
 	Meter          string         `yaml:"meter"`
 	DimensionMatch map[string]any `yaml:"dimension_match"`
@@ -198,9 +196,6 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		}
 		if _, dup := meterKeys[m.EventName]; dup {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: duplicate meter event_name %q", raw.Key, m.EventName)
-		}
-		if !domain.ValidAggregation(m.Aggregation) {
-			return domain.Recipe{}, fmt.Errorf("recipe %q: meter %q aggregation %q is not one of sum, count, max, last", raw.Key, m.EventName, m.Aggregation)
 		}
 		meterKeys[m.EventName] = struct{}{}
 		out.Meters = append(out.Meters, domain.RecipeMeter(m))

@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -19,7 +19,7 @@ import type { RecipePlan } from './recipePlan';
  * A ready-made pricing setup built into Hardcount: its meters, and its plans with their prices, with every overridable value at its default. Installing it creates those objects. A recipe creates nothing else.
  */
 export interface Recipe {
-  /** The recipe's key, used in the recipe routes, such as `replicate_style`. */
+  /** The recipe's key, used in the recipe routes, such as `anthropic_style`. */
   key: string;
   /** The recipe's version. */
   version: string;

@@ -161,12 +161,12 @@ func NewBlinder(hexKey string) (*Blinder, error) {
 
 // NewNoopBlinder returns a Blinder that returns the empty string for any
 // input. It is used when HARDCOUNT_EMAIL_BIDX_KEY is not configured. The
-// column then gets NULL or empty, and the magic-link lookup path silently
-// returns "no match".
+// column then gets NULL or empty, and a lookup by email silently returns
+// "no match".
 func NewNoopBlinder() *Blinder { return &Blinder{key: nil} }
 
 // IsEnabled reports whether the blinder has a key configured. Callers use it
-// to decide whether to run the magic-link code path at all.
+// to decide whether to look up by email at all.
 func (b *Blinder) IsEnabled() bool { return b != nil && b.key != nil }
 
 // Blind returns hex-encoded HMAC-SHA256(key, value). An empty input and an

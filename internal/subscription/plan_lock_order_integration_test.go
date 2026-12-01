@@ -62,7 +62,7 @@ func newLockOrderRig(t *testing.T) *lockOrderRig {
 func (r *lockOrderRig) meterPlans(t *testing.T, key string) (meterID string, lo, hi domain.Plan) {
 	t.Helper()
 	m, err := r.pricing.CreateMeter(r.ctx, r.tenantID, pricing.CreateMeterInput{
-		EventName: key, Name: key, Unit: "tokens", Aggregation: "sum",
+		EventName: key, Name: key, Unit: "tokens",
 	})
 	if err != nil {
 		t.Fatalf("create meter %s: %v", key, err)

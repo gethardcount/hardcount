@@ -95,10 +95,10 @@ func (r *ppRig) refused(method, path string, body any, wantStatus int, wantCode 
 	return flowStr(out, "error", "message")
 }
 
-func (r *ppRig) meter(eventName, aggregation string) string {
+func (r *ppRig) meter(eventName string) string {
 	r.t.Helper()
 	return flowStr(r.must(time.Time{}, http.MethodPost, "/v1/meters", map[string]any{
-		"event_name": eventName, "name": eventName, "unit": "units", "aggregation": aggregation,
+		"event_name": eventName, "name": eventName, "unit": "units",
 	}, http.StatusCreated), "id")
 }
 
@@ -342,7 +342,7 @@ func recent(start time.Time) time.Time {
 // first plan, and one of the two invoices bills the other plan's rate.
 func TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently(t *testing.T) {
 	r := newPPRig(t, "two plans")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	pro, proPrices := r.plan("pro",
 		perUnit(tokens, "3", map[string]string{"model": "a"}),
 		perUnit(tokens, "1", nil))
@@ -370,7 +370,7 @@ func TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently(t *testing.T) {
 // 2-label price's events bill at the 1-label rate.
 func TestE2E_PlanPrices_MostSpecificWins(t *testing.T) {
 	r := newPPRig(t, "most specific")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, ids := r.plan("pro",
 		perUnit(tokens, "1", nil),
 		perUnit(tokens, "2", map[string]string{"model": "a"}),
@@ -400,7 +400,7 @@ func TestE2E_PlanPrices_MostSpecificWins(t *testing.T) {
 // Mutation: drop the tie check, and the conflicting add answers 201.
 func TestE2E_PlanPrices_TiesRefusedWhenSaved(t *testing.T) {
 	r := newPPRig(t, "ties")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, ids := r.plan("pro", perUnit(tokens, "2", map[string]string{"model": "a"}))
 	path := "/v1/plans/" + plan + "/prices"
 
@@ -490,7 +490,7 @@ func (r *ppRig) priceOf(planID, priceID string) map[string]any {
 // (pinned at its start, before the edit) bills the old rate.
 func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 	r := newPPRig(t, "never used")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("basic", perUnit(calls, "1", nil))
 	path := "/v1/plans/" + plan + "/prices/" + ids[0]
 
@@ -543,8 +543,8 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 // meanwhile. This subscriber arrives after them.
 func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing.T) {
 	r := newPPRig(t, "never used again")
-	tokens := r.meter("tokens", "sum")
-	calls := r.meter("calls", "sum")
+	tokens := r.meter("tokens")
+	calls := r.meter("calls")
 	current, _ := r.plan("current", perUnit(calls, "1", nil))
 	plan, ids := r.plan("pending", perUnit(tokens, "1", map[string]string{"model": "a"}), perUnit(calls, "1", nil))
 	removed, edited := ids[0], ids[1]
@@ -582,7 +582,7 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 // start, and the first close bills the edited rate.
 func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	r := newPPRig(t, "used")
-	tokens := r.meter("tokens", "sum")
+	tokens := r.meter("tokens")
 	plan, ids := r.plan("pro", perUnit(tokens, "1", nil))
 	catchAll := ids[0]
 	cust := r.customer("pp-used")
@@ -640,7 +640,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 // negotiated rate.
 func TestE2E_PlanPrices_RemovalEndsOverrides(t *testing.T) {
 	r := newPPRig(t, "removal overrides")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-ro")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
@@ -683,7 +683,7 @@ func TestE2E_PlanPrices_RemovalEndsOverrides(t *testing.T) {
 // period start, and P0 bills the new override.
 func TestE2E_PlanPrices_OverrideFromTheNextPeriod(t *testing.T) {
 	r := newPPRig(t, "override next period")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-onp")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
@@ -710,7 +710,7 @@ func TestE2E_PlanPrices_OverrideFromTheNextPeriod(t *testing.T) {
 // the list price.
 func TestE2E_PlanPrices_OverrideDeletedMidPeriod(t *testing.T) {
 	r := newPPRig(t, "override deleted mid-period")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-odm")
 	sub, p0, p1 := r.subscribe(time.Now().UTC().AddDate(0, 0, -40), cust, plan)
@@ -780,7 +780,7 @@ func TestE2E_PlanPrices_BaseBillTiming(t *testing.T) {
 // plan's meter list.
 func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 	r := newPPRig(t, "old contract")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	for _, path := range []string{"/v1/rating-rules", "/v1/meter-pricing-rules", "/v1/meters/" + calls + "/pricing-rules"} {
 		if code, _, raw := r.do(time.Time{}, http.MethodGet, path, nil); code != http.StatusNotFound {
 			t.Errorf("GET %s: %d %s, want 404", path, code, raw)
@@ -813,7 +813,7 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 // new plan's rate.
 func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	r := newPPRig(t, "swap")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	planA, aIDs := r.plan("plan_a", perUnit(calls, "1", nil))
 	planB, bIDs := r.plan("plan_b", perUnit(calls, "3", nil))
 	cust := r.customer("pp-swap")

@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -75,7 +75,6 @@ export * from './createHostedInvoiceCheckout200';
 export * from './createInvoicePreviewBody';
 export * from './createInvoicePreviewBodyPeriod';
 export * from './createMeterBody';
-export * from './createMeterBodyAggregation';
 export * from './createPlanBody';
 export * from './createPlanBodyBaseBillTiming';
 export * from './createPlanBodyBillingInterval';
@@ -343,7 +342,6 @@ export * from './marginReportByModelItem';
 export * from './memberInvitation';
 export * from './memberInvitationStatus';
 export * from './meter';
-export * from './meterAggregation';
 export * from './offsetParameter';
 export * from './payloadTooLargeResponse';
 export * from './paymentMethod';
@@ -451,7 +449,6 @@ export * from './unauthorizedResponse';
 export * from './updateCustomerBody';
 export * from './updateCustomerBodyStatus';
 export * from './updateMeterBody';
-export * from './updateMeterBodyAggregation';
 export * from './updatePlanBody';
 export * from './updatePlanBodyBaseBillTiming';
 export * from './updatePlanBodyStatus';
@@ -479,8 +476,8 @@ export * from './webhookEndpointStats';
 export * from './webhookEvent';
 export * from './webhookEventDeliveryAttempt';
 export * from './webhookEventDeliveryAttemptStatus';
+export * from './webhookEventDeliveryStatus';
 export * from './webhookEventPayload';
 export * from './webhookReplayResult';
 export * from './webhookReplayResultStatus';
 export * from './webhookSecretRotation';
-export * from './webhookStreamFrame';

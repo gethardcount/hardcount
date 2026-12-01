@@ -14,7 +14,7 @@ import (
 // the preview picks the newest subscription, and the lists start with it.
 func TestE2E_CustomerReads_FindTheActiveSubscriptionsBehindNewerCanceledOnes(t *testing.T) {
 	r := newPPRig(t, "customer reads")
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	plan, _ := r.plan("pro", perUnit(calls, "10", nil))
 	other, _ := r.plan("other")
 	cust := r.customer("cr-cus")

@@ -141,11 +141,7 @@ func (m *memStore) AggregateForBillingPeriod(_ context.Context, _, _ string, _ [
 	return map[string]decimal.Decimal{}, nil
 }
 
-func (m *memStore) AggregateForBillingPeriodByAgg(_ context.Context, _, _ string, _ map[string]string, _, _ time.Time) (map[string]decimal.Decimal, error) {
-	return map[string]decimal.Decimal{}, nil
-}
-
-func (m *memStore) AggregateClaims(_ context.Context, _, _, _, _ string, _ []domain.UsageClaim, _, _ time.Time) ([]domain.ClaimedUsage, error) {
+func (m *memStore) AggregateClaims(_ context.Context, _, _, _ string, _ []domain.UsageClaim, _, _ time.Time) ([]domain.ClaimedUsage, error) {
 	return nil, nil
 }
 
@@ -302,28 +298,6 @@ func TestIngest(t *testing.T) {
 	})
 }
 
-// TestAggregateClaims_RefusesAnUnknownAggregation: a meter's events bill
-// under the meter's own aggregation, never one it does not have, so the
-// service refuses anything but sum, count, max and last before the SQL
-// runs. last_ever and last_during_period, a pricing rule's modes before
-// ADR-130, are refused too.
-func TestAggregateClaims_RefusesAnUnknownAggregation(t *testing.T) {
-	svc := NewService(newMemStore())
-	ctx := context.Background()
-	from := time.Now().Add(-1 * time.Hour)
-	to := time.Now().Add(1 * time.Hour)
-	for _, agg := range []string{"last_ever", "last_during_period", "bogus", ""} {
-		if _, err := svc.AggregateClaims(ctx, "t1", "c1", "m1", agg, nil, from, to); err == nil {
-			t.Errorf("aggregation %q: want a refusal", agg)
-		}
-	}
-	for _, agg := range []string{"sum", "count", "max", "last"} {
-		if _, err := svc.AggregateClaims(ctx, "t1", "c1", "m1", agg, nil, from, to); err != nil {
-			t.Errorf("aggregation %q: %v", agg, err)
-		}
-	}
-}
-
 // TestAggregateServerSide is the regression guard for an under-count bug
 // first found in the removed usage summary: it used List(Limit:10000), but
 // List clamps to 1000, so a customer with >1000 events in the window
@@ -347,7 +321,7 @@ func TestAggregateServerSide(t *testing.T) {
 
 	from := time.Now().Add(-1 * time.Hour)
 	to := time.Now().Add(1 * time.Hour)
-	agg, err := svc.Aggregate(ctx, ListFilter{TenantID: "t1", CustomerID: "cus_big", From: &from, To: &to}, nil)
+	agg, err := svc.Aggregate(ctx, ListFilter{TenantID: "t1", CustomerID: "cus_big", From: &from, To: &to})
 	if err != nil {
 		t.Fatalf("Aggregate: %v", err)
 	}

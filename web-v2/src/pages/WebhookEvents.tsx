@@ -2,16 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { StatusBadge as SharedStatusBadge } from '@/components/StatusBadge'
 import { webhookStatus } from '@/lib/statusLabels'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Activity, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 
 import {
   api,
   formatDateTime,
-  type WebhookEventStreamFrame,
   type WebhookDeliveryView,
 } from '@/lib/api'
+import type { WebhookEvent } from '@/lib/gen/schemas/webhookEvent'
 // Webhook deliveries are infrastructure egress, so their timestamps are
 // genuinely wall-clock (wallClockNow), same family as the audit log and email
 // outbox (ADR-030 forensic layer).
@@ -33,40 +33,47 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { EmptyState } from '@/components/EmptyState'
+import { TableSkeleton } from '@/components/ui/TableSkeleton'
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination'
+import { cn } from '@/lib/utils'
 import { LoadError } from '@/components/LoadError'
+import { StaleNotice } from '@/components/StaleNotice'
 import { ScrollPane } from '@/components/ui/scroll-pane'
 
-// Live-tail buffer cap. The dashboard's table re-renders on every frame
-// flip; capping at 200 keeps the list snappy on a busy production tenant
-// without forcing the operator to refresh to see history (the SSE
-// snapshot path on connect already returns the last 50, so 200 in the
-// buffer means roughly 4× recent history is visible at any time).
-const MAX_BUFFER = 200
-
-// Connection-status pill states. The SSE handler reconnects automatically
-// on transient disconnects; we surface the status so the operator knows
-// the difference between "no events lately" and "we lost the stream".
-type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'error'
+const PAGE_SIZE = 50
 
 export default function WebhookEventsPage() {
   usePageTitle('Webhook events')
   const navigate = useNavigate()
-  // Buffer of frames keyed by event_id. We dedupe on event_id because the
-  // bus can emit two frames for the same event (pending → succeeded), and
-  // the snapshot path can race with the first live frame; collapsing in
-  // place is what keeps the row from flickering or duplicating.
-  const [frames, setFrames] = useState<WebhookEventStreamFrame[]>([])
-  // Resolve customer ids to display names for exactly the frames on
+  const [offset, setOffset] = useState(0)
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
+    queryKey: ['webhook-events', offset],
+    queryFn: () => api.listWebhookEvents({ limit: PAGE_SIZE, offset }),
+    // A pending event settles on the retry worker's cadence. A later page
+    // stays still: each new event moves its rows down by one.
+    refetchInterval: offset === 0 ? 10_000 : false,
+    // The page before stays on screen until the next one is there.
+    placeholderData: keepPreviousData,
+  })
+  const events = useMemo(() => data?.data ?? [], [data])
+  const total = data?.total ?? 0
+  // Resolve customer ids to display names for exactly the events on
   // screen (ids=). The old limit=100 page meant any event from a
   // customer past the 100th rendered a raw id forever (P11).
-  const frameCustomerIds = useMemo(
-    () => Array.from(new Set(frames.map(f => f.customer_id).filter((id): id is string => !!id))),
-    [frames],
+  const eventCustomerIds = useMemo(
+    () => Array.from(new Set(events.map(e => e.customer_id).filter((id): id is string => !!id))),
+    [events],
   )
   const { data: customersData } = useQuery({
-    queryKey: ['we-customers', frameCustomerIds],
-    queryFn: () => api.listCustomersByIds(frameCustomerIds),
-    enabled: frameCustomerIds.length > 0,
+    queryKey: ['we-customers', eventCustomerIds],
+    queryFn: () => api.listCustomersByIds(eventCustomerIds),
+    enabled: eventCustomerIds.length > 0,
     staleTime: 60_000,
   })
   const customerName = useMemo(() => {
@@ -74,7 +81,6 @@ export default function WebhookEventsPage() {
     for (const c of customersData?.data ?? []) m[c.id] = c.display_name
     return m
   }, [customersData])
-  const [status, setStatus] = useState<StreamStatus>('connecting')
   const [expanded, setExpanded] = useState<string | null>(null)
   // Clone event id of the operator's most recent replay. The timeline
   // highlights and scrolls to its deliveries — in a family of 30+ rows
@@ -83,72 +89,6 @@ export default function WebhookEventsPage() {
   // except the thing the operator just did.
   const [highlightEventId, setHighlightEventId] = useState<string | null>(null)
   const queryClient = useQueryClient()
-  const eventSourceRef = useRef<EventSource | null>(null)
-
-  useEffect(() => {
-    // EventSource opens with credentials: 'include' on same-origin reqs
-    // by default in the browsers we support. We're cookie-authed so this
-    // is the only thing we need to do — no Authorization header.
-    const es = new EventSource('/v1/webhook_events/stream', { withCredentials: true })
-    eventSourceRef.current = es
-    // No setStatus here: the state INITIALIZES to 'connecting', and the
-    // open/error listeners below own every later transition. Mount paths
-    // (incl. StrictMode double-invoke) can't observe anything else; the
-    // one exception is dev Fast Refresh, which re-runs this effect with
-    // state preserved — the pill may briefly keep its old label until
-    // the new socket's 'open' fires. Dev-only and self-correcting.
-
-    es.addEventListener('open', () => setStatus('live'))
-
-    es.addEventListener('webhook_event', (ev: MessageEvent) => {
-      try {
-        const frame = JSON.parse(ev.data) as WebhookEventStreamFrame
-        setFrames(prev => {
-          // Replace by event_id; new event_ids prepend so newest renders
-          // at the top. Cap to MAX_BUFFER to bound DOM / memory growth.
-          const idx = prev.findIndex(f => f.event_id === frame.event_id)
-          if (idx >= 0) {
-            const next = [...prev]
-            next[idx] = frame
-            return next
-          }
-          return [frame, ...prev].slice(0, MAX_BUFFER)
-        })
-      } catch (err) {
-        // Bad frame JSON shouldn't break the stream — log and move on.
-        console.error('parse webhook_event frame', err, ev.data)
-      }
-    })
-
-    es.addEventListener('error', () => {
-      // EventSource auto-reconnects; surface the in-between state so the
-      // operator knows the data freshness might be stale. readyState
-      // CLOSED (2) means the browser gave up; CONNECTING (0) means it's
-      // attempting reconnection.
-      if (es.readyState === EventSource.CLOSED) {
-        setStatus('error')
-      } else {
-        setStatus('reconnecting')
-      }
-    })
-
-    return () => {
-      es.close()
-      eventSourceRef.current = null
-    }
-  }, [])
-
-  // Sort by created_at desc as a stability guard — the buffer is mostly
-  // ordered by arrival but a snapshot frame interleaved with a live one
-  // can swap places on dedupe. Newest-first matches Stripe's events page
-  // and is what operators expect when scanning incidents.
-  const sortedFrames = useMemo(() => {
-    return [...frames].sort((a, b) => {
-      const ta = new Date(a.created_at).getTime()
-      const tb = new Date(b.created_at).getTime()
-      return tb - ta
-    })
-  }, [frames])
 
   // Single-flight: event replay fans out to EVERY matching endpoint and mints
   // a fresh clone per call (no server dedup), so a double-click would send the
@@ -168,6 +108,7 @@ export default function WebhookEventsPage() {
       // same stitched story, so all mounted copies must move together.
       setHighlightEventId(res.event_id)
       queryClient.invalidateQueries({ queryKey: ['webhook-deliveries'] })
+      queryClient.invalidateQueries({ queryKey: ['webhook-events'] })
       setExpanded(id)
     } catch (err) {
       showApiError(err, "Couldn't resend event")
@@ -177,10 +118,8 @@ export default function WebhookEventsPage() {
   return (
     <>
       {/* Same header + tab strip as /webhooks: Endpoints and Events are two
-          tabs of ONE surface, not two products. This page owns the Events
-          tab; selecting Endpoints navigates back. The duplicate plain list
-          that used to live behind /webhooks?tab=events is gone — this view
-          is the only events surface. */}
+          tabs of ONE surface. This page owns the Events tab; selecting
+          Endpoints navigates back. */}
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Webhooks</h1>
         <p className="text-sm text-muted-foreground mt-1">Hardcount calls a URL in your app when something happens, such as an invoice paid or a payment failed, so your app can react.</p>
@@ -193,24 +132,26 @@ export default function WebhookEventsPage() {
         </TabsList>
       </Tabs>
 
-      <div className="flex items-start justify-between gap-4 mt-4">
-        <p className="text-sm text-muted-foreground">
-          Every message sent to your URLs, newest first. Open one to see each try and to send it again.
-        </p>
-        <ConnectionPill status={status} count={sortedFrames.length} />
-      </div>
+      <p className="text-sm text-muted-foreground mt-4">
+        Every message sent to your URLs, newest first. Open one to see each try and to send it again.
+      </p>
 
+      {error && data && (
+        <div className="mt-4">
+          <StaleNotice what="the events" onRetry={() => void refetch()} />
+        </div>
+      )}
       <Card className="mt-4">
-        <CardContent className="p-0">
-          {sortedFrames.length === 0 ? (
+        <CardContent className={cn('p-0', isPlaceholderData && 'opacity-60')}>
+          {error && !data ? (
+            <LoadError what="webhook events" error={error} onRetry={() => void refetch()} />
+          ) : isLoading ? (
+            <TableSkeleton columns={6} />
+          ) : events.length === 0 ? (
             <EmptyState
               icon={Activity}
-              title={status === 'live' ? 'Waiting for events' : 'Connecting'}
-              description={
-                status === 'live'
-                  ? 'No webhook events yet. Trigger an event from your account and it will appear here in real time.'
-                  : 'Loading events\u2026'
-              }
+              title="No webhook events yet"
+              description="Trigger an event from your account and it will appear here."
             />
           ) : (
             <Table>
@@ -225,17 +166,17 @@ export default function WebhookEventsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sortedFrames.map(frame => {
-                  const isExpanded = expanded === frame.event_id
+                {events.map(event => {
+                  const isExpanded = expanded === event.id
                   return (
-                    <FrameRows
+                    <EventRows
                       customerName={customerName}
-                      key={frame.event_id}
-                      frame={frame}
+                      key={event.id}
+                      event={event}
                       expanded={isExpanded}
                       highlightEventId={highlightEventId}
-                      onToggle={() => setExpanded(isExpanded ? null : frame.event_id)}
-                      onReplay={() => handleReplay(frame.event_id)}
+                      onToggle={() => setExpanded(isExpanded ? null : event.id)}
+                      onReplay={() => handleReplay(event.id)}
                     />
                   )
                 })}
@@ -244,23 +185,47 @@ export default function WebhookEventsPage() {
           )}
         </CardContent>
       </Card>
+      {(total > PAGE_SIZE || offset > 0) && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {isPlaceholderData ? 'Loading\u2026'
+              : data && <>Showing {offset + 1}{'\u2013'}{offset + events.length} of {total} events, newest first.</>}
+          </p>
+          <Pagination className="mx-0 w-auto">
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious
+                  onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}
+                  className={cn(offset === 0 && 'pointer-events-none opacity-50')}
+                />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationNext
+                  onClick={() => setOffset(o => o + PAGE_SIZE)}
+                  className={cn(offset + PAGE_SIZE >= total && 'pointer-events-none opacity-50')}
+                />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        </div>
+      )}
     </>
   )
 }
 
-// FrameRows renders the summary row + (when expanded) the per-attempt
+// EventRows renders the summary row + (when expanded) the per-attempt
 // deliveries timeline. Split into its own component so each row can lazy-
-// fetch its deliveries only when expanded — a tenant with hundreds of
-// events in the tail shouldn't fire a deliveries query for every row.
-function FrameRows({
-  frame,
+// fetch its deliveries only when expanded — a page of events shouldn't fire a
+// deliveries query for every row.
+function EventRows({
+  event,
   expanded,
   highlightEventId,
   onToggle,
   onReplay,
   customerName,
 }: {
-  frame: WebhookEventStreamFrame
+  event: WebhookEvent
   expanded: boolean
   highlightEventId: string | null
   onToggle: () => void
@@ -278,26 +243,26 @@ function FrameRows({
         </TableCell>
         <TableCell>
           <div className="flex items-center gap-2">
-            <Badge variant="outline">{frame.event_type}</Badge>
-            {frame.replay_of_event_id && (
+            <Badge variant="outline">{event.event_type}</Badge>
+            {event.replay_of_event_id && (
               <Badge variant="secondary" className="text-xs">Resent</Badge>
             )}
           </div>
           <div className="text-xs text-muted-foreground font-mono mt-1">
-            {frame.event_id}
+            {event.id}
           </div>
         </TableCell>
         <TableCell className="text-sm text-muted-foreground">
-          {frame.customer_id
-            ? (customerName[frame.customer_id]
-              ?? <span className="font-mono" title={frame.customer_id}>{frame.customer_id.slice(0, 12)}…</span>)
+          {event.customer_id
+            ? (customerName[event.customer_id]
+              ?? <span className="font-mono" title={event.customer_id}>{event.customer_id.slice(0, 12)}…</span>)
             : '\u2014'}
         </TableCell>
         <TableCell>
-          <SharedStatusBadge status={webhookStatus(frame.status)} />
+          <SharedStatusBadge status={webhookStatus(event.delivery_status)} />
         </TableCell>
-        <TableCell className="text-muted-foreground" title={formatDateTime(frame.created_at)}>
-          {timeAgo(frame.created_at, wallClockNow())}
+        <TableCell className="text-muted-foreground" title={formatDateTime(event.created_at)}>
+          {timeAgo(event.created_at, wallClockNow())}
         </TableCell>
         <TableCell className="text-right">
           <Button
@@ -317,7 +282,7 @@ function FrameRows({
       {expanded && (
         <TableRow className="bg-muted/30">
           <TableCell colSpan={6} className="p-0">
-            <DeliveryTimeline eventID={frame.event_id} highlightEventId={highlightEventId} />
+            <DeliveryTimeline eventID={event.id} highlightEventId={highlightEventId} />
           </TableCell>
         </TableRow>
       )}
@@ -494,25 +459,6 @@ function DeliveryRow({
           {delivery.response_body || delivery.error}
         </ScrollPane>
       )}
-    </div>
-  )
-}
-
-
-function ConnectionPill({ status, count }: { status: StreamStatus; count: number }) {
-  const label =
-    status === 'live' ? `Live \u00b7 ${count} ${count === 1 ? 'event' : 'events'}`
-      : status === 'connecting' ? 'Connecting\u2026'
-      : status === 'reconnecting' ? 'Reconnecting\u2026'
-      : 'Disconnected'
-  const dotClass =
-    status === 'live' ? 'bg-emerald-500'
-      : status === 'connecting' || status === 'reconnecting' ? 'bg-amber-500 animate-pulse'
-      : 'bg-destructive'
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted px-3 py-1.5 rounded-full shrink-0">
-      <span className={`w-2 h-2 rounded-full ${dotClass}`} />
-      <span>{label}</span>
     </div>
   )
 }

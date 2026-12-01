@@ -17,7 +17,6 @@ meters:
   - event_name: tokens
     name: Tokens
     unit: tokens
-    aggregation: sum
 plans:
   - code: basic
     name: Basic
@@ -181,7 +180,7 @@ func TestEmbeddedRecipes_CatalogOnly(t *testing.T) {
 // the meters and each plan with its prices, and nothing else.
 func TestPreview_ListsTheCatalog(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
-	out, err := svc.Preview(t.Context(), "replicate_style", nil)
+	out, err := svc.Preview(t.Context(), "anthropic_style", nil)
 	if err != nil {
 		t.Fatalf("Preview: %v", err)
 	}
@@ -210,7 +209,7 @@ func TestPreview_ListsTheCatalog(t *testing.T) {
 	if err := json.Unmarshal(raw.Objects["plans"], &plans); err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 1 || len(plans[0].Prices) != 5 || plans[0].Prices[0].Meter != "gpu_seconds" {
-		t.Errorf("preview plans = %s, want one plan with the 5 GPU prices", raw.Objects["plans"])
+	if len(plans) != 1 || len(plans[0].Prices) != 135 || plans[0].Prices[0].Meter != "tokens" {
+		t.Errorf("preview plans = %.200s, want one plan with the 135 token prices", raw.Objects["plans"])
 	}
 }

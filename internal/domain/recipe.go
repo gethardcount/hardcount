@@ -69,10 +69,9 @@ type RecipeOverride struct {
 
 // RecipeMeter is a meter a recipe declares.
 type RecipeMeter struct {
-	EventName   string `json:"event_name"`
-	Name        string `json:"name"`
-	Unit        string `json:"unit"`
-	Aggregation string `json:"aggregation"`
+	EventName string `json:"event_name"`
+	Name      string `json:"name"`
+	Unit      string `json:"unit"`
 }
 
 // RecipePlan is a plan a recipe declares, with its usage prices.

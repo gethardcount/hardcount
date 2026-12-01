@@ -340,7 +340,7 @@ func TestE2E_SchedulePlanChange_RefusedWhenTheTimingIsEditedBesideIt(t *testing.
 	r := newPPRig(t, "timing race")
 	ctx := context.Background()
 	admin := testutil.AdminPool(t)
-	calls := r.meter("calls", "sum")
+	calls := r.meter("calls")
 	from, prices := r.shapePlan("from", "monthly", 1000, "in_advance", perUnit(calls, "10", nil))
 	to, _ := r.shapePlan("to", "monthly", 2000, "in_advance")
 	sub, p0, p1 := r.subscribe(time.Time{}, r.customer("tr-cus"), from)

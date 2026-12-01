@@ -26,10 +26,6 @@ type PollableInvoice = {
 //          gentler load
 //   - false for terminal states (paid/voided/draft) — refetchOnWindowFocus
 //          handles the rare "tab was open all day" case without polling
-//
-// Pre-launch / pre-SSE: polling is the right primitive here. Stripe
-// Dashboard does the same. Upgrade to `/v1/webhook_events/stream` SSE
-// when an operator complains about latency, not before.
 export function pollIntervalForInvoice(invoice?: PollableInvoice): number | false {
   if (!invoice) return false
   // Drafts + voided are terminal-no-trailing-events.

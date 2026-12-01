@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -98,154 +96,11 @@ func TestWireShape_EndpointDeliveries(t *testing.T) {
 	}
 }
 
-// TestWireShape_WebhookEventsStream_SnakeCase pins the SSE frame schema
-// the dashboard's EventSource consumer reads. Drift here (e.g. someone
-// drops a json:"event_id" tag) silently breaks the live tail at runtime
-// and the user sees a blank table — this test is the merge gate.
-//
-// The contract: each frame is a single JSON object with snake_case keys
-// only. No PascalCase / camelCase leaks. last_attempt_at / replay_of_event_id
-// are nullable and emit JSON null when unset (always-present idiom so the
-// frontend reads `frame.replay_of_event_id` without optional chaining).
-func TestWireShape_WebhookEventsStream_SnakeCase(t *testing.T) {
-	store := newMemStore()
-	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})
-	h := NewHandler(svc)
-
-	// Seed an endpoint + an event so the snapshot path emits a frame.
-	// Use livemode so the dashboard's default-live render path is
-	// exercised (the contract is identical for test mode but the live
-	// path is the one Track A's PR description anchors on).
-	tenantID := "hc_tenant_wireshape"
-	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), tenantID)
-	if _, err := svc.CreateEndpoint(ctx, tenantID, CreateEndpointInput{
-		URL:    "http://localhost:9001/sink",
-		Events: []string{"*"},
-	}); err != nil {
-		t.Fatalf("create endpoint: %v", err)
-	}
-	if err := svc.dispatchFromOutbox(ctx, "", tenantID, "invoice.finalized", map[string]any{
-		"customer_id": "hc_cus_wireshape",
-		"invoice_id":  "hc_inv_42",
-	}); err != nil {
-		t.Fatalf("dispatch: %v", err)
-	}
-
-	// Spin the SSE handler against a recorder. Use a context with a
-	// 100ms deadline so the heartbeat-loop exits cleanly after the
-	// snapshot frames flush — we only care about the bytes written
-	// before the deadline fires.
-	r := chi.NewRouter()
-	r.Get("/v1/webhook_events/stream", h.StreamHandler(func(*http.Request) (bool, error) { return false, nil }, StreamHeartbeatInterval))
-
-	streamCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-	defer cancel()
-	req := httptest.NewRequest("GET", "/v1/webhook_events/stream", nil).WithContext(streamCtx)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	// Verify SSE headers — these are the contract for any EventSource
-	// client (browser or curl) and proxies route on Content-Type.
-	if got := rec.Header().Get("Content-Type"); got != "text/event-stream" {
-		t.Errorf("Content-Type: got %q, want text/event-stream", got)
-	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
-		t.Errorf("Cache-Control: got %q, want no-cache", got)
-	}
-	if got := rec.Header().Get("X-Accel-Buffering"); got != "no" {
-		t.Errorf("X-Accel-Buffering: got %q, want no", got)
-	}
-
-	// Parse the first data: line out of the SSE stream. The format is
-	// "event: webhook_event\ndata: {<json>}\n\n" — split by "\ndata: "
-	// and take the first frame's payload (everything up to the next
-	// blank line).
-	body := rec.Body.String()
-	dataIdx := strings.Index(body, "data: ")
-	if dataIdx == -1 {
-		t.Fatalf("no data: line in SSE response, got: %q", body)
-	}
-	tail := body[dataIdx+len("data: "):]
-	end := strings.Index(tail, "\n")
-	if end == -1 {
-		t.Fatalf("data: line not terminated: %q", tail)
-	}
-	frameJSON := tail[:end]
-
-	var frame map[string]any
-	if err := json.Unmarshal([]byte(frameJSON), &frame); err != nil {
-		t.Fatalf("parse frame %q: %v", frameJSON, err)
-	}
-
-	// Required snake_case keys — the dashboard reads each one.
-	required := []string{
-		"event_id",
-		"event_type",
-		"customer_id",
-		"status",
-		"last_attempt_at",
-		"created_at",
-		"livemode",
-		"replay_of_event_id",
-	}
-	for _, k := range required {
-		if _, ok := frame[k]; !ok {
-			t.Errorf("frame missing %q (keys=%v)", k, mapKeys(frame))
-		}
-	}
-
-	// Forbidden PascalCase / camelCase leaks. If a struct tag is dropped
-	// on StreamFrame, encoding/json falls back to the Go field name,
-	// which is what we're guarding against.
-	for _, k := range []string{
-		"EventID", "EventType", "CustomerID", "Status",
-		"LastAttemptAt", "CreatedAt", "Livemode", "ReplayOfEventID",
-		"eventId", "eventType", "customerId", "lastAttemptAt", "replayOfEventId",
-	} {
-		if _, ok := frame[k]; ok {
-			t.Errorf("frame leaked non-snake_case key %q", k)
-		}
-	}
-
-	// Spot-check the values map back to the seeded event.
-	if frame["event_type"] != "invoice.finalized" {
-		t.Errorf("event_type: got %v, want invoice.finalized", frame["event_type"])
-	}
-	if frame["customer_id"] != "hc_cus_wireshape" {
-		t.Errorf("customer_id: got %v, want hc_cus_wireshape", frame["customer_id"])
-	}
-	// Snapshot frames are minted with no last_attempt yet — the value
-	// should be JSON null (present-but-nil), not the key omitted.
-	if v, ok := frame["last_attempt_at"]; !ok {
-		t.Errorf("last_attempt_at must be present (as null) on snapshot frames")
-	} else if v != nil {
-		// On synchronous-deliver test mode the dispatcher publishes a
-		// follow-up frame within the same handler tick; if the parser
-		// captured *that* frame instead, last_attempt_at is a string.
-		// Either is acceptable as long as the key is present.
-		if _, isString := v.(string); !isString {
-			t.Errorf("last_attempt_at: got %T (%v), want null or RFC3339 string", v, v)
-		}
-	}
-	// replay_of_event_id is nil for original events (not a clone) — must
-	// be present-as-null so the frontend can read frame.replay_of_event_id
-	// without an optional-chaining check.
-	if v, ok := frame["replay_of_event_id"]; !ok {
-		t.Errorf("replay_of_event_id must be present (as null) for original events")
-	} else if v != nil {
-		t.Errorf("replay_of_event_id should be null for original events, got %v", v)
-	}
-
-	// The heartbeat comment line ": heartbeat\n\n" may or may not have
-	// fired before the deadline; we don't assert on it. The data: line
-	// is what matters for the wire shape.
-}
-
 // TestWireShape_WebhookEventReplay pins the response shape for
 // POST /v1/webhook_events/{id}/replay. The dashboard's Replay button
 // reads {event_id, replay_of, status} — drift here breaks the toast
 // ("Event resent", or "Event copied, not sent" on no_matching_endpoints) and the
-// optimistic-highlight path that the live tail uses to flash the new row.
+// highlight of the new row.
 func TestWireShape_WebhookEventReplay(t *testing.T) {
 	store := newMemStore()
 	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})

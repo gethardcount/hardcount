@@ -3,6 +3,8 @@ package billing
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,26 +20,17 @@ import (
 // cancel's final invoice bill their usage lines from it.
 //
 // meters is every meter the invoice bills, read once for the invoice. The
-// totals are read with these meters' aggregations, and the rater of the
-// close or cancel reads its meters from here too (closeMeters). So every
-// read for the invoice uses one aggregation per meter, even if a PATCH
-// that changes a meter's aggregation commits meanwhile (allowed until the
-// meter's first event, ADR-130 §2).
+// rater of the close or cancel reads its meters from here too (closeMeters).
 type windowUsage struct {
-	e         *Engine
-	sub       domain.Subscription
-	meters    map[string]domain.Meter
-	meterAggs map[string]string                     // meters → aggregation
-	totals    map[string]map[string]decimal.Decimal // window → meter → total
-	buckets   map[string][]domain.ClaimedUsage      // meter|window|claims → price buckets
+	e       *Engine
+	sub     domain.Subscription
+	meters  map[string]domain.Meter
+	totals  map[string]map[string]decimal.Decimal // window → meter → total
+	buckets map[string][]domain.ClaimedUsage      // meter|window|claims → price buckets
 }
 
 func newWindowUsage(e *Engine, sub domain.Subscription, meters map[string]domain.Meter) *windowUsage {
-	aggs := make(map[string]string, len(meters))
-	for id, m := range meters {
-		aggs[id] = m.Aggregation
-	}
-	return &windowUsage{e: e, sub: sub, meters: meters, meterAggs: aggs,
+	return &windowUsage{e: e, sub: sub, meters: meters,
 		totals: map[string]map[string]decimal.Decimal{}, buckets: map[string][]domain.ClaimedUsage{}}
 }
 
@@ -45,14 +38,14 @@ func windowKey(iv usageInterval) string {
 	return iv.start.UTC().Format(time.RFC3339Nano) + "|" + iv.end.UTC().Format(time.RFC3339Nano)
 }
 
-// meterTotal is the meter's usage over iv by its own aggregation. One read
-// covers every meter of the invoice for that window.
+// meterTotal is the meter's usage over iv. One read covers every meter of the
+// invoice for that window.
 func (w *windowUsage) meterTotal(ctx context.Context, meterID string, iv usageInterval) (decimal.Decimal, error) {
 	k := windowKey(iv)
 	t, ok := w.totals[k]
 	if !ok {
 		var err error
-		t, err = w.e.usage.AggregateForBillingPeriodByAgg(ctx, w.sub.TenantID, w.sub.CustomerID, w.meterAggs, iv.start, iv.end)
+		t, err = w.e.usage.AggregateForBillingPeriod(ctx, w.sub.TenantID, w.sub.CustomerID, slices.Collect(maps.Keys(w.meters)), iv.start, iv.end)
 		if err != nil {
 			return decimal.Zero, fmt.Errorf("aggregate usage [%v, %v): %w", iv.start, iv.end, err)
 		}
@@ -61,9 +54,8 @@ func (w *windowUsage) meterTotal(ctx context.Context, meterID string, iv usageIn
 	return t[meterID], nil
 }
 
-// claimBuckets is the meter's buckets over iv, one per price, under the
-// meter's aggregation.
-func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, meter domain.Meter, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
+// claimBuckets is the meter's buckets over iv, one per price.
+func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
 	claims := domain.ClaimsOf(prices)
 	ids := make([]string, 0, len(claims))
 	for _, c := range claims {
@@ -73,7 +65,7 @@ func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, meter do
 	if b, ok := w.buckets[k]; ok {
 		return b, nil
 	}
-	b, err := w.e.usage.AggregateClaims(ctx, w.sub.TenantID, w.sub.CustomerID, meterID, meter.Aggregation, claims, iv.start, iv.end)
+	b, err := w.e.usage.AggregateClaims(ctx, w.sub.TenantID, w.sub.CustomerID, meterID, claims, iv.start, iv.end)
 	if err != nil {
 		return nil, fmt.Errorf("aggregate by price for meter %s [%v, %v): %w", meterID, iv.start, iv.end, err)
 	}

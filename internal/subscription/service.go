@@ -400,7 +400,7 @@ func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, tenantID,
 // rejectMeterOverlap refuses a write that would let two live (active)
 // subscriptions of a customer bill the same meter. Usage is aggregated per
 // customer and meter, with no subscription filter (billing's engine.go,
-// AggregateForBillingPeriodByAgg). Overlapping meter sets would invoice the
+// AggregateForBillingPeriod). Overlapping meter sets would invoice the
 // same usage once per subscription, with no error.
 //
 // No database index limits a customer to one live subscription, so this check

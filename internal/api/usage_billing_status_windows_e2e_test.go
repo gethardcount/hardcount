@@ -52,7 +52,7 @@ func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
 // Mutation check: drop the count from Release → the counter does not move.
 func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens", "sum")
+	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_held_metric", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
 	r.newSub("held", plan, lagP0)
 	n0 := unbilledCount(t, "no_price", string(domain.UsageOriginBackfill))
@@ -77,7 +77,7 @@ func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 func TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	subA := r.subID
-	r.newMeter("seats", "sum")
+	r.newMeter("seats")
 	subB := r.newSub("sub-b", r.planC, lagP0.AddDate(0, 0, 9))
 	r.run(lagB.Add(2 * time.Hour))
 	bEnd := *r.sub().CurrentBillingPeriodEnd

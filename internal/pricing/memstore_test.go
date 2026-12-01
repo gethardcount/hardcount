@@ -22,9 +22,6 @@ type memStore struct {
 	overrides map[string]domain.CustomerPriceOverride
 	// used is what PlanUsed and UpdatePlan's guard answer per plan id.
 	used map[string]bool
-	// hasUsage is what MeterHasUsageTx answers per meter id. The real read
-	// is pinned against Postgres in meter_aggregation_lock_integration_test.go.
-	hasUsage map[string]bool
 	// writes records every price change WritePrice was handed.
 	writes []PriceChange
 }
@@ -36,7 +33,6 @@ func newMemStore() *memStore {
 		prices:    map[string]domain.PlanPrice{},
 		overrides: map[string]domain.CustomerPriceOverride{},
 		used:      map[string]bool{},
-		hasUsage:  map[string]bool{},
 	}
 }
 
@@ -90,58 +86,39 @@ func window[T any](all []T, limit, offset int) []T {
 	return all[offset:min(offset+limit, len(all))]
 }
 
-func (m *memStore) ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
-	all, err := m.ListMeters(ctx, tenantID)
-	return window(all, limit, offset), len(all), err
-}
-
-func (m *memStore) ListMeters(_ context.Context, tenantID string) ([]domain.Meter, error) {
-	var out []domain.Meter
+func (m *memStore) ListMetersPage(_ context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
+	var all []domain.Meter
 	for _, meter := range m.meters {
 		if meter.TenantID == tenantID {
-			out = append(out, meter)
+			all = append(all, meter)
 		}
 	}
-	return out, nil
+	return window(all, limit, offset), len(all), nil
 }
 
-// UpdateMeterAudited runs guard, the write and emit, and rolls the write
-// back when emit fails, as the aborted transaction would. The real coupling
-// is pinned against Postgres in intx_audit_integration_test.go.
-func (m *memStore) UpdateMeterAudited(_ context.Context, tenantID string, meter domain.Meter, guard func(tx *sql.Tx) error, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error) {
-	before, ok := m.meters[meter.ID]
+// UpdateMeterAudited runs the write and emit, and rolls the write back when
+// emit fails, as the aborted transaction would. The real coupling is pinned
+// against Postgres in intx_audit_integration_test.go.
+func (m *memStore) UpdateMeterAudited(_ context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error) {
+	before, ok := m.meters[id]
 	if !ok || before.TenantID != tenantID {
 		return domain.Meter{}, errs.ErrNotFound
 	}
-	if guard != nil {
-		if err := guard(nil); err != nil {
-			return domain.Meter{}, err
-		}
+	meter := before
+	if name != nil {
+		meter.Name = *name
 	}
-	m.meters[meter.ID] = meter
+	if unit != nil {
+		meter.Unit = *unit
+	}
+	m.meters[id] = meter
 	if emit != nil {
 		if err := emit(nil, meter); err != nil {
-			m.meters[meter.ID] = before
+			m.meters[id] = before
 			return domain.Meter{}, fmt.Errorf("audit emission: %w", err)
 		}
 	}
 	return meter, nil
-}
-
-func (m *memStore) LockMeterTx(_ context.Context, _ *sql.Tx, meterID string) (domain.Meter, error) {
-	meter, ok := m.meters[meterID]
-	if !ok {
-		return domain.Meter{}, errs.ErrNotFound
-	}
-	return meter, nil
-}
-
-func (m *memStore) MeterHasUsageTx(_ context.Context, _ *sql.Tx, meter domain.Meter) (bool, error) {
-	return m.hasUsage[meter.ID], nil
-}
-
-func (m *memStore) MeterHasUsage(_ context.Context, _ string, meter domain.Meter) (bool, error) {
-	return m.hasUsage[meter.ID], nil
 }
 
 func (m *memStore) createPlan(tenantID string, p domain.Plan) (domain.Plan, error) {
@@ -374,7 +351,7 @@ func (m *memStore) ListOverrides(_ context.Context, tenantID, customerID, priceI
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {
-	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M", Aggregation: "sum"})
+	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M"})
 	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseBillTiming: domain.BillInArrears})
 	price := m.insertPrice(tenantID, plan.ID, PriceChange{Op: PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{Mode: domain.PricingPerUnit}})
 	return plan, price

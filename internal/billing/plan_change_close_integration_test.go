@@ -52,7 +52,7 @@ func newPlanChangeFixture(t *testing.T, db *postgres.DB, label string) *planChan
 	f := &planChangeFixture{parityFixture: pf, store: subs}
 	meter := func(name string, qty int64) domain.Meter {
 		m, err := pf.pricing.CreateMeter(pf.ctx, pf.tenantID, domain.Meter{
-			EventName: "p128_" + name, Name: name, Unit: name, Aggregation: "sum",
+			EventName: "p128_" + name, Name: name, Unit: name,
 		})
 		if err != nil {
 			t.Fatalf("create meter %s: %v", name, err)

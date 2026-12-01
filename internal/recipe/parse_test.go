@@ -12,14 +12,14 @@ func withPrice(shape string) string {
 }
 
 // TestParseRecipe_RefusesRemovedMeterFields: a meter is named by event_name,
-// not key, and a price has no aggregation of its own (ADR-130 §2). A recipe
-// that still uses either fails the load instead of installing a meter
-// without its event name or a price whose aggregation is ignored.
+// not key, and usage is summed, so neither a meter nor a price has an aggregation
+// (ADR-130 §2). A recipe that still uses one fails the load, so it is never
+// ignored.
 func TestParseRecipe_RefusesRemovedMeterFields(t *testing.T) {
 	for name, yaml := range map[string]string{
-		"meter key":                 strings.Replace(catalogRecipe, "  - event_name: tokens", "  - key: tokens", 1),
-		"price aggregation":         withPrice("        mode: per_unit\n        unit_amount_cents: '0.0003'\n        aggregation_mode: sum\n"),
-		"meter aggregation unknown": strings.Replace(catalogRecipe, "    aggregation: sum", "    aggregation: last_ever", 1),
+		"meter key":         strings.Replace(catalogRecipe, "  - event_name: tokens", "  - key: tokens", 1),
+		"price aggregation": withPrice("        mode: per_unit\n        unit_amount_cents: '0.0003'\n        aggregation_mode: sum\n"),
+		"meter aggregation": strings.Replace(catalogRecipe, "    unit: tokens\n", "    unit: tokens\n    aggregation: sum\n", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseRecipe([]byte(yaml)); err == nil {

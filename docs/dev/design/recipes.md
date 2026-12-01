@@ -8,16 +8,16 @@
 > The current design is recorded in [ADR-085](../../adr/085-recipe-idempotent-apply.md) (applying a recipe is idempotent and additive; supersedes [ADR-083](../../adr/083-recipe-adoption-conformance-gate.md)), with the token pricing shape in [ADR-044](../../adr/044-canonical-ai-token-metering-model.md) and [ADR-045](../../adr/045-decimal-per-unit-pricing-rates.md), rule adoption without republishing in [ADR-070](../../adr/070-price-change-semantics.md), and the cross-currency meter refusal in [ADR-100](../../adr/100-currency-coherence-guard-ring.md).
 > Where the body below is now out of date:
 >
-> 1. Only three built-ins ship (`anthropic_style`, `openai_style`, `replicate_style`); `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14.
+> 1. Only two built-ins ship (`anthropic_style`, `openai_style`); `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14, and the GPU one on 2026-12-01.
 > 2. The token dimension is one `token_type` enum (`input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), not `operation` + boolean `cached`, so rule counts differ from the "9 rules" shown; per-unit rates are decimals (ADR-044/045).
 > 3. The apply route is `POST /v1/recipes/{key}/instantiate`. Uninstall (`DELETE /v1/recipes/instances/{id}`) was removed with no replacement. Retire a generated plan by archiving it; the `recipe_instances` record is permanent.
 > 4. `force=true` was removed. A plan-code collision creates a new plan (`<code>_2`, `<code>_3`, …) instead.
 > 5. `seed_sample_data` and the YAML `sample_data` block were never wired to a writer and stay unused.
-> 6. A plan is never adopted by code, so ADR-083's plan conformance gate no longer exists. The shared `tokens` meter is still adopted by `event_name`, and apply is refused with a 409 when its aggregation differs. Rating rules, and their adoption and currency checks, are gone ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md), [#1386](https://github.com/gethardcount/hardcount/pull/1386)).
+> 6. A plan is never adopted by code, so ADR-083's plan conformance gate no longer exists. The shared `tokens` meter is still adopted by `event_name`, and nothing about it is compared (a meter only sums, since 2026-12-01). Rating rules, and their adoption and currency checks, are gone ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md), [#1386](https://github.com/gethardcount/hardcount/pull/1386)).
 > 7. Re-applying a recipe already installed in the same mode (test or live) is always a no-op that returns the existing instance (`201`, same `id`, same `created_objects`). The install record is per mode (ADR-085, 2026-07-26 amendment), so a test-mode install does not count as a live-mode one.
 > 8. The dunning policy's `final_action` was removed from the recipe format (ADR-112).
 > 9. The dunning policy's schedule is one list of days, `retry_days` (2026-10-23, ADR-036 amendment). It replaced `max_retries` and `intervals_hours`, which the parser now refuses.
-> 10. A recipe meter is named by `event_name`, not `key`, and a price has no `aggregation_mode`: it bills under its meter's aggregation ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §2). The built-ins are now at 10.0.0 (anthropic), 9.0.0 (openai) and 7.0.0 (replicate), not the `1.0.0` shown.
+> 10. A recipe meter is named by `event_name`, not `key`. Neither a meter nor a price has an aggregation: a meter sums its events ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-01-a-meter-sums-its-events)). The built-ins are now at 12.0.0 (anthropic) and 10.0.0 (openai), not the `1.0.0` shown.
 > 11. A price's rate is `unit_amount_cents` with `mode: per_unit` (not `flat`/`flat_amount_cents`), and graduated tiers are `tiers` with `up_to: null` on the last ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §3, [#1381](https://github.com/gethardcount/hardcount/pull/1381)).
 > 12. A recipe file holds only `meters` and `plans`, each plan with its `prices` (`meter`, `dimension_match` and the price shape), and an install creates nothing else ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §15, [#1389](https://github.com/gethardcount/hardcount/pull/1389)). The `rating_rules`, `pricing_rules`, `dunning` and `webhook` sections below are gone, and a file that has one fails to load. So items 8 and 9 no longer apply, and the preview lists `meters` and `plans` only.
 
@@ -34,7 +34,7 @@ This design depends on multi-dim meters being merged.
 ## Goals
 
 - **One-call instantiation.** `POST /v1/recipes/instantiate` atomically creates the full surface area for a given recipe key (plans, meters, multi-dim pricing rules, dunning policy, webhook endpoint placeholder, optional sample data). All-or-nothing transaction.
-- **Five built-ins shipping in v1:** `anthropic_style`, `openai_style`, `replicate_style`, `b2b_saas_pro`, `marketplace_gmv`. Each represents a real-world pricing pattern Hardcount-class buyers actually use.
+- **Built-ins shipping in v1:** `anthropic_style`, `openai_style`, `b2b_saas_pro`, `marketplace_gmv`. Each represents a real-world pricing pattern Hardcount-class buyers actually use.
 - **Preview before commit.** `POST /v1/recipes/{key}/preview` returns the full graph of objects that *would* be created, with no DB writes. Powers the "review and instantiate" dialog in the dashboard.
 - **Embedded YAML, no DB recipe table.** Recipes are versioned with the binary (`internal/recipe/recipes/*.yaml`, compiled in via Go's `embed.FS`, the standard library's file-embedding mechanism). Tenants don't author them in v1; built-ins only.
 - **Per-instantiation overrides.** Currency, customer-facing names, base prices accept overrides at instantiate time. Changes must round-trip through preview.
@@ -135,7 +135,6 @@ Response `200`:
       }
     },
     { "key": "openai_style", "...": "..." },
-    { "key": "replicate_style", "...": "..." },
     { "key": "b2b_saas_pro", "...": "..." },
     { "key": "marketplace_gmv", "...": "..." }
   ]
@@ -373,7 +372,6 @@ internal/recipe/
     recipes/                  # embedded YAML
         anthropic_style.yaml
         openai_style.yaml
-        replicate_style.yaml
         b2b_saas_pro.yaml
         marketplace_gmv.yaml
     embed.go                  # embed.FS + Load() at boot
@@ -453,7 +451,6 @@ The five v1 recipes are calibrated against real public pricing pages for the wed
 |---|---|---|---|
 | `anthropic_style` | claude-3.5-sonnet, claude-3-opus, claude-3-sonnet, claude-3-haiku × {input, output} × {cached, uncached} | 12 | LLM API resellers / inference platforms |
 | `openai_style` | gpt-4-turbo, gpt-4o, gpt-3.5-turbo × {input, output, embedding} × {cached, uncached} | 14 | LLM API resellers / inference platforms |
-| `replicate_style` | per-second GPU billing across {a100, a40, t4, cpu} with `last_during_period` for spot duration | 4 | GPU-time platforms |
 | `b2b_saas_pro` | seat-based with `last_ever` aggregation + per-seat overage | 2 | Vanilla SaaS that needs Hardcount for compliance, not AI |
 | `marketplace_gmv` | percentage-of-volume with min/max, monthly settle | 1 plus `count` for transaction count | Marketplaces using Hardcount without Connect |
 

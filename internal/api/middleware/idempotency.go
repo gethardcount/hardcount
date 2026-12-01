@@ -207,13 +207,9 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // storeAfterPanic stores a 500 internal_error under the key of a handler that
-// panicked, whatever the handler had already written. A retry gets the 500 at
-// once and runs nothing.
-//
-// What the handler wrote before it panicked is not used:
-//   - part of a 2xx is not the answer, so it is not replayed;
-//   - a 401, 403, 409, 422 or 503 would free the key (freesKey), but the
-//     handler may have changed something after it wrote that status.
+// panicked, whatever the handler had already written: after a panic we can't
+// tell what it changed, so a retry must not run it again. A retry gets the
+// 500 at once.
 //
 // The client is answered by the Recoverer middleware, not here. It writes
 // this same body, with the same request id, when the handler had written

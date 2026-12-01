@@ -58,7 +58,7 @@ func noteQuantities(t *testing.T, e domain.AuditEntry) map[string]string {
 func seatsMeter(t *testing.T, ctx context.Context, f *meteredFixture, key string) domain.Meter {
 	t.Helper()
 	m, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: key, Name: "Seats", Unit: "seats", Aggregation: "sum",
+		EventName: key, Name: "Seats", Unit: "seats",
 	})
 	if err != nil {
 		t.Fatalf("create meter: %v", err)

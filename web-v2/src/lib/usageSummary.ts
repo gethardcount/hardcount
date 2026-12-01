@@ -1,36 +1,7 @@
 // The per-meter summary rows on the Usage page. Each meter is shown in its
-// own unit and under its own aggregation, because adding tokens, calls and
-// GB together (the old "Total Units") or summing a Maximum meter's readings
-// (Storage 140 + 210 + 120 GB = "470 GB") contradicts what is billed.
-//
-// The server computes the value (GET /v1/usage-events/aggregate,
-// by_meter[].value); these helpers only name it and draw its daily shape.
-
-import { meterAggregationLabel } from './meterLabels'
-
-// meterValueCaption says what the number in a summary row is, so a peak is
-// never read as a total. `customers` is how many customers reported on the
-// meter in the window; max and last add one reading per customer.
-export function meterValueCaption(aggregation: string, customers: number): string {
-  const across = customers > 1 ? `, added across ${customers.toLocaleString('en-US')} customers` : ''
-  switch (aggregation) {
-    case 'count':
-      return 'Number of events'
-    case 'max':
-      return `Peak reading${customers > 1 ? ' per customer' : ''}${across}`
-    case 'last':
-      return `Latest reading${customers > 1 ? ' per customer' : ''}${across}`
-    case 'sum':
-      return 'Sum of reported values'
-    default:
-      return 'Sum of reported values (aggregation unknown)'
-  }
-}
-
-// meterModeBadge is the short aggregation label beside the meter name.
-export function meterModeBadge(aggregation: string): string {
-  return aggregation ? meterAggregationLabel(aggregation) : 'Sum'
-}
+// own unit: adding tokens, calls and GB together (the old "Total Units")
+// contradicts what is billed. The server computes the totals (GET
+// /v1/usage-events/aggregate); these helpers draw their daily shape.
 
 export interface DailyPoint {
   date: string

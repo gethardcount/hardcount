@@ -49,6 +49,79 @@ backup, and `made by Velox` for one from a later build.
 Install Hardcount fresh, with an empty database: a new VM, or a new Compose
 data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
 
+## Upgrade from v0.12.0
+
+These sections apply to an install on v0.12.0 that upgrades to a later
+release.
+
+### Migration 00266: a meter sums its events
+
+**Before you upgrade, run the query below,** on v0.12.0 and as the database
+owner. It lists the meters that do not sum, with their prices.
+
+```sql
+SET app.bypass_rls = 'on';
+WITH billed AS (
+  SELECT plan_id, current_billing_period_start AS at FROM subscriptions WHERE status = 'active'
+  UNION
+  SELECT b.plan_id, s.current_billing_period_start
+  FROM billing_intervals b JOIN subscriptions s ON s.id = b.subscription_id
+  WHERE s.status = 'active' AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)
+)
+SELECT m.tenant_id, CASE WHEN m.livemode THEN 'live' ELSE 'test' END AS mode,
+       m.id AS meter_id, m.event_name, m.aggregation,
+       p.id AS plan_id, p.code AS plan, pp.id AS price_id, pp.dimension_match, latest.removed,
+       COALESCE(NOT latest.removed OR EXISTS (
+         SELECT 1 FROM billed WHERE billed.plan_id = p.id AND billed.at < latest.valid_from), false) AS stops_upgrade
+FROM meters m
+LEFT JOIN plan_prices pp ON pp.meter_id = m.id
+LEFT JOIN plans p ON p.id = pp.plan_id
+LEFT JOIN LATERAL (SELECT v.removed, v.valid_from FROM plan_price_versions v
+                   WHERE v.price_id = pp.id ORDER BY v.valid_from DESC LIMIT 1) latest ON true
+WHERE m.aggregation <> 'sum'
+ORDER BY m.tenant_id, mode, m.event_name, p.code;
+```
+
+- **No row:** there is nothing to do.
+- **`stops_upgrade` is false on every row:** the upgrade runs. Those meters sum
+  from then on.
+- **`stops_upgrade` is true on a row:** the migration stops, and names the account,
+  the mode, the meter and the plan. Do the steps below first. The price can still
+  make a bill, which would be of the sum: it is on a plan (`removed` is false), also
+  one no one is subscribed to; or it was removed, and a subscription's period in
+  progress still bills it.
+
+The release with migration `00266_drop_meter_aggregation` drops a meter's
+aggregation. Every meter then sums the quantities of its events. A `sum`
+meter bills exactly as before. Invoices made before the upgrade do not change.
+
+For each such price, on v0.12.0:
+
+1. Make a new meter with an event name of its own, and add its prices to the
+   plan. Send it what to bill: for a `count` meter a quantity of 1 for each
+   event, for a `max` or `last` meter the number your app worked out, once
+   for the period. Give that event a `timestamp` inside the period, and send it
+   before the period's invoice is made
+   ([which period an event counts in](concepts/usage-events.md#which-period-an-event-counts-in)).
+2. Remove the old meter's price from the plan. A subscriber's period in
+   progress still bills it, and the next one does not. With no subscriber it is
+   done at once.
+3. Upgrade when each subscriber's period in progress has ended and been
+   invoiced. On a yearly plan that can be a year on v0.12.0: canceling the
+   subscription, which bills its usage, ends the period now.
+
+**If the migration stopped,** nothing of it was changed: the database is at
+migration 00265. Start v0.12.0 again on it, do the steps, then upgrade again.
+v0.12.0 runs on that database: its warning that the release is older than the
+database does not apply here, and there is no backup to restore.
+
+Code that calls the API stops sending `aggregation`, and reads `total` in
+place of `value` in `GET /v1/usage-events/aggregate`.
+
+Run one version at a time for this upgrade. A copy of v0.12.0 that keeps
+running fails on every meter it reads: the migration drops
+`meters.aggregation`.
+
 ## Upgrade to v0.12.0
 
 These sections apply on the way to v0.12.0, to an install on v0.11.0.

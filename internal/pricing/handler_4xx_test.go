@@ -70,7 +70,7 @@ func TestPricingHandler_Validation_Returns422(t *testing.T) {
 		{"plan missing name", `{"code":"p1","currency":"USD","billing_interval":"monthly"}`, h.createPlan},
 		{"plan bad billing_interval", `{"code":"p1","name":"P","currency":"USD","billing_interval":"weekly"}`, h.createPlan},
 		{"plan negative base fee", `{"code":"p1","name":"P","currency":"USD","billing_interval":"monthly","base_amount_cents":-5}`, h.createPlan},
-		{"meter missing name", `{"aggregation":"sum"}`, h.createMeter},
+		{"meter missing name", `{"event_name":"x"}`, h.createMeter},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestPricingHandler_NotFound_Returns404(t *testing.T) {
 	}
 }
 
-// A meter only counts and a plan's meters are its prices' meters (ADR-130
+// A meter has no price and a plan's meters are its prices' meters (ADR-130
 // §1): a meter sent with a default price, or a plan with a meter list, is
 // refused by name, not silently ignored, and nothing is written. A meter is
 // created by event_name; the old key field is refused the same way when it

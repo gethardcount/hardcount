@@ -4,7 +4,7 @@
  * Hardcount Billing API
  * The HTTP API of Hardcount, the open-source usage-based billing engine.
  * Send an API key as `Authorization: Bearer <key>`. Bodies are JSON (a few
- * routes answer a PDF, CSV or event stream), and amounts are whole numbers
+ * routes answer a PDF or CSV), and amounts are whole numbers
  * in the currency's minor unit (cents for USD). Routes tagged `Dashboard` or
  * `InboundWebhooks` are not for your code. More:
  * [The Hardcount API](https://gethardcount.com/docs/api/overview/).
@@ -2658,8 +2658,8 @@ export const getCreateMeterUrl = () => {
 
 /**
  * Creates a meter. `event_name` is what your usage events send for it,
- * and it cannot change later. `unit` defaults to `unit` and
- * `aggregation` to `sum`. A meter only counts: put its prices on a plan
+ * and it cannot change later. `unit` defaults to `unit`. A meter adds
+ * up the quantities of its events; put its prices on a plan
  * (`POST /v1/plans/{id}/prices`). The create is written to the audit
  * log.
  * @summary Create a meter
@@ -2740,8 +2740,7 @@ export const getListMetersUrl = (params?: ListMetersParams,) => {
 }
 
 /**
- * Meters in the mode of your API key, newest first. The list leaves out
- * `has_usage`.
+ * Meters in the mode of your API key, newest first.
  * @summary List meters
  */
 export const listMeters = async (params?: ListMetersParams, options?: RequestInit): Promise<ListMeters200> => {
@@ -2843,16 +2842,9 @@ export const getUpdateMeterUrl = (id: string,) => {
 }
 
 /**
- * Fields omitted are left unchanged. A meter only counts: its prices are
- * on the plans (`/v1/plans/{id}/prices`).
- *
- * `aggregation` can change until the meter has a usage event, then it is
- * fixed: a change is refused with 409 `meter_has_usage`. Usage events
- * are counted under the aggregation the meter has; to count differently,
- * make a new meter with another event name. Held usage for its
- * `event_name` does not fix it: it is counted under the meter's
- * aggregation once released. `name` and `unit` can always change, at
- * once. The change is written to the audit log.
+ * Fields omitted are left unchanged. Both apply at once. A meter's
+ * prices are on the plans (`/v1/plans/{id}/prices`). The change is
+ * written to the audit log.
  * @summary Update a meter
  */
 export const updateMeter = async (id: string,
@@ -4548,8 +4540,9 @@ export const getListWebhookEventsUrl = (params?: ListWebhookEventsParams,) => {
 
 /**
  * Returns the outbound events in the caller's mode, newest first,
- * replays included, each with its full `payload`. An event is listed
- * even when no endpoint subscribed to it.
+ * replays included, each with its full `payload` and its
+ * `delivery_status`. An event is listed even when no endpoint
+ * subscribed to it.
  * @summary List webhook events
  */
 export const listWebhookEvents = async (params?: ListWebhookEventsParams, options?: RequestInit): Promise<ListWebhookEvents200> => {
@@ -4829,131 +4822,6 @@ export const useReplayWebhookEvent = <TError = InvalidBodyResponse | Unauthorize
       > => {
       return useMutation(getReplayWebhookEventMutationOptions(options), queryClient);
     }
-
-export const getStreamWebhookEventsUrl = () => {
-
-
-
-
-  return `/v1/webhook_events/stream`
-}
-
-/**
- * A long-lived Server-Sent Events stream of the account's outbound
- * webhook events. Accepts the dashboard session cookie or a Bearer
- * key with `apikey:read`. It has no 30-second request timeout.
- *
- * On connect, the server sends the 50 newest events, newest first.
- * It then sends a frame for each new event and replay (status
- * `pending`), and for each delivery that succeeds or fails for good.
- * A failed attempt that will be retried sends no frame. Every frame is
- * `event: webhook_event` with a JSON `data:` line. A comment line
- * `: heartbeat` is sent every 15 seconds to keep proxies from closing
- * the connection. The same event can arrive more than once;
- * de-duplicate by `event_id`. A client that reads too slowly can miss
- * frames: reconnect to get the newest 50 again.
- *
- * Every 15 seconds the stream checks its cookie or key again. Once the
- * key is revoked or expires, or the session ends, the stream closes with
- * no final frame, and a reconnect with the same credential answers
- * `401`. A failure of the server's credential store does not close an
- * open stream.
- *
- * Frames sent after the first batch are not filtered by mode: check
- * `livemode` on each frame. The first batch holds only the caller's
- * mode. The later frames come from the server instance that handled the event, so with
- * several replicas a client sees only that replica's events.
- * @summary Stream webhook events as they happen
- */
-export const streamWebhookEvents = async ( options?: RequestInit): Promise<string> => {
-
-  return orvalClient<string>(getStreamWebhookEventsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getStreamWebhookEventsQueryKey = () => {
-    return [
-    `/v1/webhook_events/stream`
-    ] as const;
-    }
-
-
-export const getStreamWebhookEventsQueryOptions = <TData = Awaited<ReturnType<typeof streamWebhookEvents>>, TError = UnauthorizedResponse | Error | RateLimitedResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getStreamWebhookEventsQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamWebhookEvents>>> = () => streamWebhookEvents(requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type StreamWebhookEventsQueryResult = NonNullable<Awaited<ReturnType<typeof streamWebhookEvents>>>
-export type StreamWebhookEventsQueryError = UnauthorizedResponse | Error | RateLimitedResponse
-
-
-export function useStreamWebhookEvents<TData = Awaited<ReturnType<typeof streamWebhookEvents>>, TError = UnauthorizedResponse | Error | RateLimitedResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof streamWebhookEvents>>,
-          TError,
-          Awaited<ReturnType<typeof streamWebhookEvents>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamWebhookEvents<TData = Awaited<ReturnType<typeof streamWebhookEvents>>, TError = UnauthorizedResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof streamWebhookEvents>>,
-          TError,
-          Awaited<ReturnType<typeof streamWebhookEvents>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamWebhookEvents<TData = Awaited<ReturnType<typeof streamWebhookEvents>>, TError = UnauthorizedResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Stream webhook events as they happen
- */
-
-export function useStreamWebhookEvents<TData = Awaited<ReturnType<typeof streamWebhookEvents>>, TError = UnauthorizedResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamWebhookEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getStreamWebhookEventsQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
 
 export const getReceiveStripeWebhookUrl = (endpointId: string,) => {
 
@@ -7454,12 +7322,8 @@ export const getAggregateUsageEventsUrl = (params?: AggregateUsageEventsParams,)
 
 /**
  * Event count, quantity totals, and a per-meter breakdown over every
- * usage event matching the filters (no paging). Each `by_meter` row
- * carries `value`, the meter's usage under its own aggregation: a
- * sum, an event count, each customer's peak (Maximum) or each
- * customer's latest reading (Latest value), added across customers.
- * `total` stays the plain sum of reported quantities. `total_units`
- * adds quantities across all meters whatever their units, and is kept
+ * usage event matching the filters (no paging). Each `by_meter` row's
+ * `total` is the sum of the meter's quantities. `total_units` adds quantities across all meters whatever their units, and is kept
  * for compatibility only.
  * @summary Get usage totals
  */
@@ -13070,8 +12934,7 @@ export const getInstantiateRecipeUrl = (key: string,) => {
 
 /**
  * Installs the recipe in one transaction: it creates the recipe's
- * meters, reusing a meter that has the same `event_name` and
- * aggregation, then a new plan with the recipe's prices, then the
+ * meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
  * install record. If a step fails, nothing is installed. It creates
  * nothing else: no dunning policy and no webhook endpoint. Reusing a
  * meter that other plans price changes none of their prices. When the
