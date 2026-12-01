@@ -45,7 +45,7 @@ usage and never refuses it
    **You see:** the event on the **Usage** page, and on the customer's page
    under **Customers**.
 
-2. **A meter counts it.** A meter is a counter for one kind of usage,
+2. **A meter adds it up.** A meter adds up one kind of usage,
    such as tokens.
 
    **You see:** **Pricing**, then the meter. Its page lists the plans that

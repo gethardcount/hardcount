@@ -47,9 +47,9 @@ follows.
 
 ## Pricing and usage
 
-- **meter**: A counter for one kind of usage you charge for, such as tokens
-  or API requests. Each meter has a unique `event_name` and a unit. It sums the
-  quantities of its events, and plans price it. Usage events name the meter
+- **meter**: Adds up one kind of usage you charge for, such as tokens
+  or API requests. Each meter has a unique `event_name` and a unit. It adds up
+  the quantities of its events, and plans price it. Usage events name the meter
   by its `event_name`.
   [More](concepts/meters-and-prices.md#meters)
 - **usage event**: One "this customer used this much" record that your app

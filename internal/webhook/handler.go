@@ -244,7 +244,11 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]EventRow, len(events))
 	for i, e := range events {
-		rows[i] = EventRow{e, domain.WebhookEventCustomerID(e.EventType, e.Payload), cmp.Or(statuses[e.ID], "no_endpoints")}
+		rows[i] = EventRow{
+			WebhookEvent:   e,
+			CustomerID:     domain.WebhookEventCustomerID(e.EventType, e.Payload),
+			DeliveryStatus: cmp.Or(statuses[e.ID], "no_endpoints"),
+		}
 	}
 	respond.List(w, r, rows, total)
 }

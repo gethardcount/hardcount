@@ -89,6 +89,9 @@ the screen, and that the main things an operator does work end to end.
   way" on a failed card refund and "Record the loss" on a lost dispute ask
   first. Only Stripe makes those two states, so their answers are stubbed in
   the browser, and each test checks what the button sends.
+- `webhooks.spec.ts` answers the webhook events list itself, with 60 events. Each
+  row shows its delivery status. A refresh that fails says so and keeps the
+  list. A later page is not read again by itself, and the pager leads back.
 - `activity.spec.ts` takes screenshots of the activity cards for people to
   compare: the invoice and subscription Activity cards, a Dunning run and the
   customer's Sent emails, at 1440px and 390px wide. A person reads the

@@ -157,7 +157,7 @@ October 2026, v0.9.0 ([everything it changes](../CHANGELOG.md)):
 
 - **Velox is now Hardcount.** Binaries, settings, key and id prefixes, images, metrics, headers and the cookie carry the new name. v0.9.0 installs fresh: it refuses a database an earlier build made.
 - **Usage prices are set per plan.** Two plans can charge different rates for one meter. A price is `per_unit`, `graduated` or `package`, and a change applies from each subscriber's next billing period. The base fee stays locked while a subscription uses the plan; to change it, make a new plan ([ADR-130](adr/130-usage-prices-belong-to-the-plan.md)).
-- **A meter's `key` is now `event_name`.**
+- **A meter has one aggregation,** fixed once it has a usage event. Its `key` is now `event_name`.
 - **A usage event says when it will not be billed.** The 201 and each batch result carry a `billing_status`: no price takes it, the plan does not price its meter, no subscription covers its time, or its period was already invoiced.
 - **Prepaid credit carries its currency** and pays only invoices in that currency ([ADR-129](adr/129-credit-carries-its-own-currency.md)).
 - **3-D Secure is not a decline.** A card payment the bank wants the customer to confirm is no longer treated as a declined card.

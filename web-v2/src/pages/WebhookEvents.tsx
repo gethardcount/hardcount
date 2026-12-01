@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { StatusBadge as SharedStatusBadge } from '@/components/StatusBadge'
 import { webhookStatus } from '@/lib/statusLabels'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Activity, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 
@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/pagination'
 import { cn } from '@/lib/utils'
 import { LoadError } from '@/components/LoadError'
+import { StaleNotice } from '@/components/StaleNotice'
 import { ScrollPane } from '@/components/ui/scroll-pane'
 
 const PAGE_SIZE = 50
@@ -51,11 +52,14 @@ export default function WebhookEventsPage() {
   usePageTitle('Webhook events')
   const navigate = useNavigate()
   const [offset, setOffset] = useState(0)
-  const { data, isLoading, error, refetch } = useQuery({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['webhook-events', offset],
     queryFn: () => api.listWebhookEvents({ limit: PAGE_SIZE, offset }),
-    // A pending event settles on the retry worker's cadence.
-    refetchInterval: 10_000,
+    // A pending event settles on the retry worker's cadence. A later page
+    // stays still: each new event moves its rows down by one.
+    refetchInterval: offset === 0 ? 10_000 : false,
+    // The page before stays on screen until the next one is there.
+    placeholderData: keepPreviousData,
   })
   const events = useMemo(() => data?.data ?? [], [data])
   const total = data?.total ?? 0
@@ -114,10 +118,8 @@ export default function WebhookEventsPage() {
   return (
     <>
       {/* Same header + tab strip as /webhooks: Endpoints and Events are two
-          tabs of ONE surface, not two products. This page owns the Events
-          tab; selecting Endpoints navigates back. The duplicate plain list
-          that used to live behind /webhooks?tab=events is gone — this view
-          is the only events surface. */}
+          tabs of ONE surface. This page owns the Events tab; selecting
+          Endpoints navigates back. */}
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Webhooks</h1>
         <p className="text-sm text-muted-foreground mt-1">Hardcount calls a URL in your app when something happens, such as an invoice paid or a payment failed, so your app can react.</p>
@@ -134,9 +136,14 @@ export default function WebhookEventsPage() {
         Every message sent to your URLs, newest first. Open one to see each try and to send it again.
       </p>
 
+      {error && data && (
+        <div className="mt-4">
+          <StaleNotice what="the events" onRetry={() => void refetch()} />
+        </div>
+      )}
       <Card className="mt-4">
-        <CardContent className="p-0">
-          {error ? (
+        <CardContent className={cn('p-0', isPlaceholderData && 'opacity-60')}>
+          {error && !data ? (
             <LoadError what="webhook events" error={error} onRetry={() => void refetch()} />
           ) : isLoading ? (
             <TableSkeleton columns={6} />
@@ -178,10 +185,11 @@ export default function WebhookEventsPage() {
           )}
         </CardContent>
       </Card>
-      {total > PAGE_SIZE && (
+      {(total > PAGE_SIZE || offset > 0) && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
-            Showing {offset + 1}{'\u2013'}{offset + events.length} of {total} events, newest first.
+            {isPlaceholderData ? 'Loading\u2026'
+              : data && <>Showing {offset + 1}{'\u2013'}{offset + events.length} of {total} events, newest first.</>}
           </p>
           <Pagination className="mx-0 w-auto">
             <PaginationContent>
@@ -207,7 +215,8 @@ export default function WebhookEventsPage() {
 
 // EventRows renders the summary row + (when expanded) the per-attempt
 // deliveries timeline. Split into its own component so each row can lazy-
-// fetch its deliveries only when expanded — a page of events shouldn't fire a deliveries query for every row.
+// fetch its deliveries only when expanded — a page of events shouldn't fire a
+// deliveries query for every row.
 function EventRows({
   event,
   expanded,

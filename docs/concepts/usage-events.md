@@ -25,7 +25,7 @@ can send them for you: see [LiteLLM integration](../integrations/litellm.md).
 
 | Field | Required | What it is |
 |---|---|---|
-| `event_name` | Yes | Which meter counts the event: the meter's `event_name`, such as `tokens`. |
+| `event_name` | Yes | Which meter the event is for: the meter's `event_name`, such as `tokens`. |
 | `external_customer_id` | Yes | Whose usage it is: the customer's `external_id`, your own ID for them. |
 | `quantity` | Yes | How much. A JSON number (`5`) or a string holding one (`"5.5"`), with at most 12 decimal places. `0` is allowed. A negative value corrects earlier usage; a usage-only key cannot send one. |
 | `idempotency_key` | Yes | A unique ID for this one event, up to 255 characters. See [Counted once](#counted-once). |
@@ -67,9 +67,7 @@ back as `deduplicated`. A `422` names the bad events in `errors[]` and
 fails the same way again, so fix those events first.
 
 Events sent with no `timestamp` share the request's time: a batch's are all
-dated when Hardcount receives it. A `last` meter bills the event with the
-latest `timestamp`, so if the events of one request must have an order, send
-each one's `timestamp`.
+dated when Hardcount receives it.
 
 The usage routes ignore the `Idempotency-Key` header that other write
 routes take. On these routes, the `idempotency_key` in each event is the

@@ -10,7 +10,6 @@ import type { Meter } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
 import { priceRate } from '@/lib/priceDisplay'
 import { Labels } from '@/components/PlanPricesCard'
-import { METER_NAME_UNIT_SENTENCE } from '@/lib/meterLabels'
 import { LoadError } from '@/components/LoadError'
 
 import { Button } from '@/components/ui/button'
@@ -130,7 +129,7 @@ export default function MeterDetailPage() {
             Plans that price this meter ({plans?.length ?? 0})
           </CardTitle>
           <p className="text-xs text-muted-foreground mt-0.5">
-            A meter only counts. Each plan sets its own prices for the meter's usage; change them on the plan.
+            Each plan sets its own prices for the meter's usage; change them on the plan.
           </p>
         </CardHeader>
         <CardContent className="p-0">
@@ -235,7 +234,7 @@ function EditMeterDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Edit meter</DialogTitle>
-          <DialogDescription>{METER_NAME_UNIT_SENTENCE}</DialogDescription>
+          <DialogDescription>A new name or unit applies at once to new invoice lines.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">

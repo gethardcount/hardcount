@@ -99,7 +99,7 @@ type Aggregate struct {
 // MeterTotal is the per-meter row in Aggregate.ByMeter — one entry per
 // distinct meter_id matching the filter, sorted by Total DESC.
 //
-// Total is the sum of the reported quantities, the number billing uses.
+// Total is the sum of the matching events' quantities, priced or not.
 type MeterTotal struct {
 	MeterID   string          `json:"meter_id"`
 	Total     decimal.Decimal `json:"total"`

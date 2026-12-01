@@ -124,6 +124,11 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			keptBody: map[string]any{},
 		},
 		{
+			name:   "webhook event stream",
+			method: "GET", path: "/v1/webhook_events/stream",
+			keptMethod: "GET", kept: "/v1/webhook-endpoints/events",
+		},
+		{
 			name:   "customer invoice sub-list",
 			method: "GET", path: "/v1/customers/" + customerID + "/invoices",
 			keptMethod: "GET", kept: "/v1/invoices?customer_id=" + customerID,

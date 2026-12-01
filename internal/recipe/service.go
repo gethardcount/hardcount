@@ -112,7 +112,7 @@ func countCreates(r domain.Recipe) RecipeCreates {
 // tenant's install state. Each one is rendered with its declared defaults,
 // so no raw template syntax ("{{ .currency }}") leaks into the response. It
 // makes one indexed read per recipe. That is fine at the v1 catalog size
-// (3 recipes). Revisit it if the catalog grows past ~50.
+// (2 recipes). Revisit it if the catalog grows past ~50.
 func (s *Service) ListRecipes(ctx context.Context, tenantID string) ([]RecipeListItem, error) {
 	recipes := s.registry.List()
 	out := make([]RecipeListItem, 0, len(recipes))
@@ -308,10 +308,9 @@ func (s *Service) Instantiate(
 	objs := domain.CreatedObjects{}
 
 	// Meters: adopt one that already has the event name. Adoption never
-	// changes the meter: a meter only counts, and the prices go on the new
-	// plan (ADR-130 §15), so adopting a meter that other plans price changes
-	// none of their prices. Its name and unit are labels, which billing does
-	// not read.
+	// changes the meter, and the prices go on the new plan (ADR-130 §15), so
+	// adopting a meter that other plans price changes none of their prices.
+	// No amount depends on its name or unit.
 	meterIDByKey := make(map[string]string, len(rendered.Meters))
 	for _, m := range rendered.Meters {
 		if existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName); err == nil {

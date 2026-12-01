@@ -637,7 +637,7 @@ func (s *Service) DeleteEndpoint(ctx context.Context, tenantID, id string) error
 // the two would re-run the row and send a second event with a new id, which a
 // receiver cannot drop as a repeat.
 //
-// A call whose row is no longer pending writes nothing, publishes nothing and
+// A call whose row is no longer pending writes nothing and
 // starts no attempt. It returns an error that wraps ErrOutboxRowNotPending.
 // That happens when a second claim of the row wrote its event first, or gave
 // the row up, while this call was still at work.
@@ -819,7 +819,7 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, tenantID string, d do
 // it counts the attempts made, and giving up is not one. The stored error
 // keeps the last attempt's error, when there was one.
 //
-// The metric, the dashboard frame and the log line follow the mark, so a
+// The metric and the log line follow the mark, so a
 // mark that another worker beat counts nothing.
 func (s *Service) giveUpDelivery(ctx context.Context, d domain.WebhookDelivery, age time.Duration) {
 	now := time.Now().UTC()

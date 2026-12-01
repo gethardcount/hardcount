@@ -17,9 +17,7 @@ type Store interface {
 	// GetMeterByEventNameTx reads the meter on tx: the recipe install's
 	// adoption read.
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
-	// ListMeters returns every meter; ListMetersPage one page of them and
-	// the count.
-	ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error)
+	// ListMetersPage returns one page of the meters and the count.
 	ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error)
 	// UpdateMeterAudited sets the name and the unit, each unless nil, then
 	// runs emit, on one transaction (ADR-090 in-tx emission): the patched row

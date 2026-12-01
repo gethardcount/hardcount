@@ -109,8 +109,8 @@ type UpdateMeterInput struct {
 	Unit *string `json:"unit,omitempty"`
 }
 
-// UpdateMeter patches a meter's name and unit, which billing does not read. A
-// field the request leaves out is not written.
+// UpdateMeter patches a meter's name and unit, which no amount depends on: they
+// are printed on invoice lines. A field the request leaves out is not written.
 func (s *Service) UpdateMeter(ctx context.Context, tenantID, id string, input UpdateMeterInput) (domain.Meter, error) {
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
@@ -171,10 +171,6 @@ func (s *Service) GetMeterByEventName(ctx context.Context, tenantID, eventName s
 // read).
 func (s *Service) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
 	return s.store.GetMeterByEventNameTx(ctx, tx, eventName)
-}
-
-func (s *Service) ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error) {
-	return s.store.ListMeters(ctx, tenantID)
 }
 
 // ListMetersPage is one page of the meters, and how many there are.

@@ -73,7 +73,7 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
 | Word | Meaning |
 |---|---|
 | Test mode | The side of Hardcount where nothing charges real money. The dashboard opens in it. |
-| Meter | A counter for one kind of usage, here AI tokens. |
+| Meter | Adds up one kind of usage, here AI tokens. |
 | Recipe | A ready-made pricing setup that Hardcount creates in one call. |
 | Usage event | One "this customer used this much" record that your app sends to Hardcount. |
 | Provider cost | What your AI provider, such as Anthropic, charges you per token. |

@@ -123,7 +123,7 @@ export default function PricingPage() {
         <div className="max-w-3xl">
           <h1 className="text-2xl font-semibold text-foreground">Pricing</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Set what you charge. A meter counts something your customers use, like API calls or tokens.
+            Set what you charge. A meter adds up something your customers use, like API calls or tokens.
             A plan has a base fee and the prices of its meters' usage. To bill a customer, you put
             them on a plan with a subscription.
           </p>

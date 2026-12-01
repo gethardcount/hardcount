@@ -5,7 +5,7 @@ Everything below is in the one MIT edition. For what Hardcount doesn't do, see
 
 ## Pricing for AI and usage
 
-A meter is a counter for one kind of usage, such as tokens. Dimensions are
+A meter adds up one kind of usage, such as tokens. Dimensions are
 labels on a usage event, such as `model` or `token_type`.
 
 | Feature | What it does for you | Learn more |

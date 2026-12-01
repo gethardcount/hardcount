@@ -504,7 +504,7 @@ test('install a recipe: the preview lists what it will create, the install creat
     const { objects } = (await previewRes.json()) as RecipePreview
     expect(objects.plans.map(p => [p.name, p.code])).toEqual([[planName, planCode]])
     const section = (label: string | RegExp) => field(dialog, label).getByRole('listitem')
-    await expect(section('What gets counted')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
+    await expect(section('Meters')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
     const labels = (m: Record<string, string>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
     // A long list's label ends with how many it holds.
     await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>

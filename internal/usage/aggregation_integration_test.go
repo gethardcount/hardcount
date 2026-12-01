@@ -130,6 +130,22 @@ func TestAggregateClaims(t *testing.T) {
 		})
 	})
 
+	t.Run("the window takes its start and leaves its end", func(t *testing.T) {
+		tenantID := testutil.CreateTestTenant(t, db, "Agg Window")
+		customerID := insertTestCustomer(t, db, tenantID, "cus_bound")
+		meterID := insertTestMeter(t, db, tenantID, "mtr_bound", "tokens_bound")
+		rrvID := insertTestRatingRule(t, db, tenantID, "rate_bound")
+		c := insertTestPricingRule(t, db, tenantID, meterID, rrvID, map[string]any{"model": "gpt-4"}, 100)
+		to := time.Now().Add(-time.Hour).Truncate(time.Second)
+		from := to.Add(-time.Hour)
+		for at, qty := range map[time.Time]int64{from.Add(-time.Microsecond): 1, from: 10, to.Add(-time.Microsecond): 100, to: 1000} {
+			ingestAt(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(qty), map[string]any{"model": "gpt-4"}, at)
+		}
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
+			rrvID: decimal.NewFromInt(110),
+		})
+	})
+
 	t.Run("decimal precision round-trips through aggregation", func(t *testing.T) {
 		tenantID := testutil.CreateTestTenant(t, db, "Agg Decimal")
 		customerID := insertTestCustomer(t, db, tenantID, "cus_dec")

@@ -103,39 +103,20 @@ func (s *PostgresStore) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, e
 	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE event_name = $1`, eventName))
 }
 
-// ListMeters returns every meter of the tenant, newest first, for internal
-// callers that need them all. The API pages with ListMetersPage.
-func (s *PostgresStore) ListMeters(ctx context.Context, tenantID string) ([]domain.Meter, error) {
-	meters, _, err := s.listMeters(ctx, tenantID, 0, 0)
-	return meters, err
-}
-
 // ListMetersPage returns one page of the tenant's meters, newest first, and
 // how many meters the tenant has.
 func (s *PostgresStore) ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
-	return s.listMeters(ctx, tenantID, limit, offset)
-}
-
-// listMeters reads meters newest first; limit 0 reads them all and skips the
-// count.
-func (s *PostgresStore) listMeters(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer postgres.Rollback(tx)
 
-	query := `SELECT ` + meterColumns + ` FROM meters ORDER BY created_at DESC, id DESC`
-	var args []any
-	total := 0
-	if limit > 0 {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meters`).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-		query += ` LIMIT $1 OFFSET $2`
-		args = append(args, limit, offset)
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meters`).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT `+meterColumns+` FROM meters ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

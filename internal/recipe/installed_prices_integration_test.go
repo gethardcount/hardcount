@@ -56,9 +56,9 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 				t.Errorf("plan: code %q currency %q, want %q %q", plan.Code, plan.Currency, in.code, in.currency)
 			}
 
-			meters, err := f.pricingSvc.ListMeters(ctx, tenantID)
+			meters, _, err := f.pricingSvc.ListMetersPage(ctx, tenantID, 100, 0)
 			if err != nil {
-				t.Fatalf("ListMeters: %v", err)
+				t.Fatalf("ListMetersPage: %v", err)
 			}
 			eventName := make(map[string]string, len(meters))
 			for _, m := range meters {

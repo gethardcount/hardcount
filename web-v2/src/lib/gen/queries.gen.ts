@@ -2658,8 +2658,8 @@ export const getCreateMeterUrl = () => {
 
 /**
  * Creates a meter. `event_name` is what your usage events send for it,
- * and it cannot change later. `unit` defaults to `unit`. A meter sums
- * the quantities of its events; put its prices on a plan
+ * and it cannot change later. `unit` defaults to `unit`. A meter adds
+ * up the quantities of its events; put its prices on a plan
  * (`POST /v1/plans/{id}/prices`). The create is written to the audit
  * log.
  * @summary Create a meter

@@ -13,7 +13,7 @@
  */
 
 /**
- * A meter sums one kind of usage: the quantities of the events that
+ * A meter adds up one kind of usage: the quantities of the events that
  * send its `event_name`. A meter has no price of its own. Plans price it
  * (`/v1/plans/{id}/prices`). Create, list, get and update meters
  * under `/v1/meters`.

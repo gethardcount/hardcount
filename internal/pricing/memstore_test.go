@@ -86,19 +86,14 @@ func window[T any](all []T, limit, offset int) []T {
 	return all[offset:min(offset+limit, len(all))]
 }
 
-func (m *memStore) ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
-	all, err := m.ListMeters(ctx, tenantID)
-	return window(all, limit, offset), len(all), err
-}
-
-func (m *memStore) ListMeters(_ context.Context, tenantID string) ([]domain.Meter, error) {
-	var out []domain.Meter
+func (m *memStore) ListMetersPage(_ context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error) {
+	var all []domain.Meter
 	for _, meter := range m.meters {
 		if meter.TenantID == tenantID {
-			out = append(out, meter)
+			all = append(all, meter)
 		}
 	}
-	return out, nil
+	return window(all, limit, offset), len(all), nil
 }
 
 // UpdateMeterAudited runs the write and emit, and rolls the write back when

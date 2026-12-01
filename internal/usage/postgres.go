@@ -385,8 +385,8 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	return agg, nil
 }
 
-// AggregateForBillingPeriod — see Store interface for contract. One query
-// covers every meter of the window.
+// AggregateForBillingPeriod sums each meter of the window in one query. The
+// Store interface has the contract.
 func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

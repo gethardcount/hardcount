@@ -6,16 +6,18 @@ event, and how a base fee is billed.
 
 ## Meters
 
-A meter is a counter for one kind of usage, such as tokens, API requests
+A meter adds up one kind of usage, such as tokens, API requests
 or GPU seconds. It has:
 
-- an `event_name`, the name usage events send to say "count me here", such
+- an `event_name`, the name usage events send to say "add me here", such
   as `tokens`;
 - a `unit`, shown on invoices, such as `tokens`.
 
-A meter sums the quantities of a period's events. To bill the number of
+A meter adds up the quantities of a period's events. To bill the number of
 events, send a quantity of 1 in each. To bill a peak or a reading, such as
-seats, work the number out in your app and send it once for the period.
+seats, work the number out in your app and send it once for the period, with a
+`timestamp` inside the period and before the period's invoice is made
+([which period an event counts in](usage-events.md#which-period-an-event-counts-in)).
 
 A meter holds no price, so two plans can price one meter differently.
 

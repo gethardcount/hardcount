@@ -44,12 +44,12 @@ func TestPostgresStore_Meters(t *testing.T) {
 	}
 
 	// List
-	meters, err := store.ListMeters(ctx, tenantID)
+	meters, total, err := store.ListMetersPage(ctx, tenantID, 10, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(meters) != 1 {
-		t.Errorf("list: got %d, want 1", len(meters))
+	if len(meters) != 1 || total != 1 {
+		t.Errorf("list: got %d of %d, want 1 of 1", len(meters), total)
 	}
 
 	// RLS: different tenant can't see it

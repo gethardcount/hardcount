@@ -411,7 +411,7 @@ func TestService_Instantiate_LivemodePartitioned(t *testing.T) {
 	}
 }
 
-// TestService_Instantiate_AdoptsAMeterOtherPlansPrice: a meter only counts
+// TestService_Instantiate_AdoptsAMeterOtherPlansPrice: a meter has no price
 // and its prices are on the plans (ADR-130 §1, §15), so an install that
 // adopts a meter another plan prices puts its own prices on its own new plan
 // and changes nothing on the other plan. The install's currency is the new

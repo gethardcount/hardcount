@@ -126,8 +126,8 @@ func sessionOnly(task string) auth.Access { return auth.Access{Session: task} }
 //   - credits: customerWrite, but for the live balance (usageIngest, as the
 //     gate).
 //
-// apikeyRead guards webhook events and their stream, and the audit log and
-// its export.
+// apikeyRead guards an event's deliveries and its replay, and the audit log
+// and its export.
 var (
 	// anyCaller: any API key or dashboard session.
 	// TestRouteTable_AnyCallerStaysSmall lists the routes that take it.
@@ -310,7 +310,7 @@ var routeTable = map[routeKey]routeDecl{
 	// parameters to a link.
 	{"GET", "/v1/public/cost-dashboard/{token}"}: outsideAuth().withAnyQuery(),
 
-	// --- tenant-wide reads and streams ------------------------------------
+	// --- tenant-wide reads ------------------------------------------------
 	// The audit log's export needs what reading it does: the file is the
 	// same data.
 	{"GET", "/v1/exports/audit-log.csv"}:     needs(apikeyRead).withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type").withAudit(explicit("api.exportsHandler.exportAuditLog (auditExport, before the first byte)")),
