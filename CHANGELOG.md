@@ -25,6 +25,7 @@ original text.
 - **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.
 - **Work that goes on after a request has a time limit.** Recording a card payment's result, collecting an invoice, and the steps after a void, a write-off or a cancel had none: with the database stuck they waited for good. A refund's limits no longer add up.
 - **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
+- **Several large usage reads at once could fail on a Compose install,** with `could not resize shared memory segment`. Postgres now has 512 MB of shared memory; Docker gave it 64. The next `docker compose up -d` recreates its container, a short restart. In your own copy of the file, set `shm_size: 512mb`.
 
 ## [0.12.0] - 2026-11-30
 
