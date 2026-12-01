@@ -15,10 +15,11 @@ import type { Error } from './error';
 
 /**
  * The credential is valid but may not call this route. A usage-only
- * key (`hc_ingest_…`) can only send usage, read a customer's live
- * credit balance and call `GET /v1/whoami`; use a secret key. The `message` names the permission the key
- * lacks. A browser request that would change data (POST, PUT, PATCH
- * or DELETE) from a page on another site gets this 403 too, with the
- * message `cross-site request blocked`.
+ * key (`hc_ingest_…`) can only send usage, ask whether to serve a
+ * customer (`GET /v1/gate`), read a customer's live credit balance and
+ * call `GET /v1/whoami`; use a secret key. The `message` names the
+ * permission the key lacks. A browser request that would change data
+ * (POST, PUT, PATCH or DELETE) from a page on another site gets this 403
+ * too, with the message `cross-site request blocked`.
  */
 export type ForbiddenResponse = Error;

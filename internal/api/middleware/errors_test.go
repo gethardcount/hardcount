@@ -64,7 +64,7 @@ func TestRecoverer_RepanicsAbortHandler(t *testing.T) {
 }
 
 // An error of the request's own deadline answers 504. One of a shorter limit, one
-// of another kind and one for a client that hung up stay a 500.
+// of another kind and one of a canceled request stay a 500.
 func TestTimeout_AnErrorOfTheRequestsDeadlineIs504(t *testing.T) {
 	inner := func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
@@ -92,7 +92,7 @@ func TestTimeout_AnErrorOfTheRequestsDeadlineIs504(t *testing.T) {
 		{"the request's limit", 10 * time.Millisecond, false, cut, http.StatusGatewayTimeout, "timeout"},
 		{"a shorter limit", time.Minute, false, inner, http.StatusInternalServerError, "internal_error"},
 		{"another error after it", 10 * time.Millisecond, false, other, http.StatusInternalServerError, "internal_error"},
-		{"a client that hung up", time.Minute, true, gone, http.StatusInternalServerError, "internal_error"},
+		{"a deadline error of a canceled request", time.Minute, true, gone, http.StatusInternalServerError, "internal_error"},
 	} {
 		h := requesttest.Root(Timeout(tc.limit)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			respond.FromError(w, r, tc.do(r.Context()), "customer")

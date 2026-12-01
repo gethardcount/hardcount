@@ -1,14 +1,14 @@
 # ADR-133: API keys are secret or ingest; platform keys and /v1/tenants are gone
 
 **Date:** 2026-10-30
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-30, 2026-12-01)
 
 ## Summary
 
 Hardcount stores two API key types. A secret key (`hc_secret_`) can do
 everything in one account. An ingest key (`hc_ingest_`, "Usage only" in the
-dashboard) holds one permission, `usage:ingest`, and can only send usage
-events. The platform key type and the `/v1/tenants` routes it served are
+dashboard) holds one permission, `usage:ingest`: it sends usage events, asks the
+gate and reads a customer's live credit balance. The platform key type and the `/v1/tenants` routes it served are
 removed: nothing could issue the first platform key, and the routes read
 and created accounts across the whole server. Accounts are created only by
 the bootstrap.
@@ -125,11 +125,6 @@ asked to cut it.
 - Roles for dashboard users are still recorded and not enforced (ADR-081).
   This ADR does not change that.
 
-## Amendment 2026-12-01: the ingest key also asks the gate
-
-`GET /v1/gate` takes the customer's external ID, so the key learns whether an
-ID exists and what that customer has left ([ADR-142](142-the-server-decides-the-gate.md)).
-
 ## Amendment 2026-11-30: the ingest key also reads the live balance
 
 **What:** the gateway's key reports usage, which adds to a bill, and reads a
@@ -147,7 +142,13 @@ to remove.
 
 **What a leaked ingest key shows now:** the live balance of a customer in
 its mode whose Hardcount ID (`hc_cus_…`) the holder already has. The key
-cannot list customers or find one by its external ID.
+cannot list customers, and finds one by its external ID only by asking the gate
+(Amendment 2026-12-01).
+
+## Amendment 2026-12-01: the ingest key also asks the gate
+
+`GET /v1/gate` takes the customer's external ID, so the key learns whether an
+ID exists and what that customer has left ([ADR-142](142-the-server-decides-the-gate.md)).
 
 ## References
 

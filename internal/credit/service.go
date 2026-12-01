@@ -42,32 +42,6 @@ type Service struct {
 	auditLogger AuditEmitter
 	customers   CustomerReader
 	live        LiveBalanceReader
-	gate        Gate
-}
-
-// Gate forgets its answer for a customer whose credit changed. Implemented by
-// *gate.Service.
-type Gate interface {
-	Drop(ctx context.Context, tenantID, customerID string)
-}
-
-// SetGate wires the gate's forgetting. The boot wiring check requires it.
-func (s *Service) SetGate(g Gate) { s.gate = g }
-
-// MustHaveGate panics when no gate is wired: the gate would serve or refuse on
-// an answer from before a change.
-func (s *Service) MustHaveGate() {
-	if s.gate == nil {
-		panic("credit: no gate wired (SetGate)")
-	}
-}
-
-// CreditChanged makes the gate read the customer's credit anew. Call it after
-// the commit: a read that ran before it would hold the old figure.
-func (s *Service) CreditChanged(ctx context.Context, tenantID, customerID string) {
-	if s.gate != nil {
-		s.gate.Drop(ctx, tenantID, customerID)
-	}
 }
 
 // NewService builds the credit service. It reads the time from ctx: a
@@ -189,7 +163,7 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 			"must be empty or 'promotional' — commit grants are created when a top-up is paid")
 	}
 
-	out, err := s.store.AppendEntryAudited(ctx, tenantID, domain.CreditLedgerEntry{
+	return s.store.AppendEntryAudited(ctx, tenantID, domain.CreditLedgerEntry{
 		CustomerID:  input.CustomerID,
 		EntryType:   domain.CreditGrant,
 		Currency:    currency,
@@ -198,11 +172,6 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 		ExpiresAt:   input.ExpiresAt,
 		GrantKind:   input.GrantKind,
 	}, s.grantEmission(ctx))
-	if err != nil {
-		return domain.CreditLedgerEntry{}, err
-	}
-	s.CreditChanged(ctx, tenantID, input.CustomerID)
-	return out, nil
 }
 
 // grantEmission builds the in-tx audit emission for an operator/API grant.
@@ -691,6 +660,12 @@ func (s *Service) SpendableBalance(ctx context.Context, tenantID, customerID str
 	return s.store.GetSpendableBalance(ctx, tenantID, customerID, clock.Now(ctx))
 }
 
+// BalanceAfterDraws is SpendableBalance less what the customer's invoices still
+// have to draw.
+func (s *Service) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
+	return s.store.GetBalanceAfterDraws(ctx, tenantID, customerID, clock.Now(ctx))
+}
+
 // SetLiveBalanceReader wires the live figure behind LiveBalance.
 func (s *Service) SetLiveBalanceReader(r LiveBalanceReader) { s.live = r }
 
@@ -778,10 +753,5 @@ func (s *Service) Adjust(ctx context.Context, tenantID string, input AdjustInput
 			})
 		}
 	}
-	out, err := s.store.AdjustAtomicAudited(ctx, tenantID, input.CustomerID, currency, desc, input.AmountCents, emit)
-	if err != nil {
-		return domain.CreditLedgerEntry{}, err
-	}
-	s.CreditChanged(ctx, tenantID, input.CustomerID)
-	return out, nil
+	return s.store.AdjustAtomicAudited(ctx, tenantID, input.CustomerID, currency, desc, input.AmountCents, emit)
 }

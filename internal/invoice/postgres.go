@@ -65,8 +65,6 @@ type CommitFunder interface {
 	// LockCustomerCreditTx takes the customer's credit lock, which the grant
 	// takes too, so a caller can take it in its place in the lock order.
 	LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error
-	// CreditChanged is called after the settle's commit.
-	CreditChanged(ctx context.Context, tenantID, customerID string)
 }
 
 // errCommitLineAlone refuses a commit line beside any other line: an invoice
@@ -1339,9 +1337,6 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Invoice{}, false, err
-	}
-	if topup {
-		s.commitFunder.CreditChanged(ctx, tenantID, inv.CustomerID)
 	}
 	return inv, true, nil
 }

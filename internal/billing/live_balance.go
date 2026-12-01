@@ -19,6 +19,8 @@ import (
 // Implemented by *credit.Service.
 type CreditBalanceReader interface {
 	SpendableBalance(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
+	// BalanceAfterDraws is that, less what issued invoices still have to draw.
+	BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
 // CustomerSubscriptionLister lists a customer's subscriptions. Implemented by
@@ -69,7 +71,14 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 // of that customer's events in the window. Callers poll and cache; this is
 // not a per-request check.
 func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
-	balances, unbilled, err := e.creditAndUsage(ctx, tenantID, customerID)
+	if e.creditBalances == nil || e.customerSubs == nil {
+		return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: readers not wired")
+	}
+	balances, err := e.creditBalances.SpendableBalance(ctx, tenantID, customerID)
+	if err != nil {
+		return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: read balance: %w", err)
+	}
+	unbilled, err := e.unbilledByCurrency(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.CreditLiveBalance{}, err
 	}
@@ -98,12 +107,24 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 	return out, nil
 }
 
-// InvoicedCredit is LiveCreditBalance in the currency the customer's close
-// invoice is issued in, the one whose credit it draws. A customer invoiced in
-// several gets the one with the least left. false: no active subscription, so
-// no invoice. The gate (GET /v1/gate) refuses on it.
+// InvoicedCredit is what is left of the customer's credit in the currency their
+// close invoice is issued in, the one whose credit it draws, less what their
+// issued invoices still have to draw. A customer invoiced in several gets the
+// one with the least left. false: no active subscription, so no invoice. The
+// gate (GET /v1/gate) refuses on it.
+//
+// Its reads are separate transactions, as LiveCreditBalance's are: the gate
+// reads the customer's marks before and after, and a period that closed in
+// between makes it read again.
 func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error) {
-	balances, unbilled, err := e.creditAndUsage(ctx, tenantID, customerID)
+	if e.creditBalances == nil || e.customerSubs == nil {
+		return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: readers not wired")
+	}
+	balances, err := e.creditBalances.BalanceAfterDraws(ctx, tenantID, customerID)
+	if err != nil {
+		return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: read balance: %w", err)
+	}
+	unbilled, err := e.unbilledByCurrency(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.CreditLiveCurrency{}, false, err
 	}
@@ -121,39 +142,32 @@ func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string
 	return least, found, nil
 }
 
-// creditAndUsage reads the customer's spendable credit per currency, and the
-// unbilled usage of each active subscription in the currency its close invoice
-// is issued in. A subscription with no usage has an entry of 0.
-func (e *Engine) creditAndUsage(ctx context.Context, tenantID, customerID string) (balances, unbilled map[string]int64, err error) {
-	if e.creditBalances == nil || e.customerSubs == nil {
-		return nil, nil, fmt.Errorf("live credit balance: readers not wired")
-	}
-	balances, err = e.creditBalances.SpendableBalance(ctx, tenantID, customerID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("live credit balance: read balance: %w", err)
-	}
+// unbilledByCurrency sums the unbilled usage of each active subscription in the
+// currency its close invoice is issued in. A subscription with no usage has an
+// entry of 0.
+func (e *Engine) unbilledByCurrency(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
 	subs, err := e.billableSubscriptions(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("live credit balance: list subscriptions: %w", err)
+		return nil, fmt.Errorf("live credit balance: list subscriptions: %w", err)
 	}
-	unbilled = map[string]int64{}
+	unbilled := map[string]int64{}
 	for _, sub := range subs {
 		cents, planCurrency, err := e.unbilledUsageCents(ctx, sub)
 		if err != nil {
 			// No partial figure: leaving one subscription out would report
 			// more credit than the customer has.
-			return nil, nil, fmt.Errorf("live credit balance: subscription %s: %w", sub.ID, err)
+			return nil, fmt.Errorf("live credit balance: subscription %s: %w", sub.ID, err)
 		}
 		currency, err := e.invoiceCurrency(ctx, sub, planCurrency)
 		if err != nil {
-			return nil, nil, fmt.Errorf("live credit balance: subscription %s currency: %w", sub.ID, err)
+			return nil, fmt.Errorf("live credit balance: subscription %s currency: %w", sub.ID, err)
 		}
 		cur := strings.ToUpper(currency)
 		if unbilled[cur], err = addCents(unbilled[cur], cents); err != nil {
-			return nil, nil, fmt.Errorf("live credit balance: unbilled usage in %s: %w", cur, err)
+			return nil, fmt.Errorf("live credit balance: unbilled usage in %s: %w", cur, err)
 		}
 	}
-	return balances, unbilled, nil
+	return unbilled, nil
 }
 
 // liveCurrency is the live position in one currency. The unbilled usage comes

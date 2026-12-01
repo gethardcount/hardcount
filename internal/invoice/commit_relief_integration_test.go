@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/webhook"
@@ -496,7 +497,20 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 			row.custID = tc.pending(t)
 			topup := row.createTopup(t, ctx, "USD", 9000, 10000)
 			payOffline(t, &row, ctx, topup.ID)
-			_, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: topup.ID, RetireAll: true})
+			// The gate counts the draw too: its figure is less the 10.00 the
+			// invoice still draws, and it is one of the marks.
+			left, err := credit.NewService(credit.NewPostgresStore(h.db)).BalanceAfterDraws(ctx, h.tenantID, row.custID)
+			if err != nil || left["USD"] != 10000-1000 {
+				t.Errorf("after the draws still to come: %v, %v; want 9000", left, err)
+			}
+			cust, err := customer.NewPostgresStore(h.db).Get(ctx, h.tenantID, row.custID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, err := gate.NewPostgresStore(h.db).Marks(ctx, h.tenantID, cust.ExternalID); err != nil || !strings.HasSuffix(m.Draws, " 1000") {
+				t.Errorf("marks %+v, %v; want the invoice and its 1000", m, err)
+			}
+			_, err = cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: topup.ID, RetireAll: true})
 			if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("relief while a %s invoice waits to draw the credit: err = %v\nwant 409: %s", tc.name, err, tc.want)
 			}

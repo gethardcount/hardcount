@@ -109,28 +109,10 @@ type Service struct {
 	taxFlusher   TaxFlusher
 	subChecker   SubscriptionChecker
 	auditLogger  AuditEmitter
-	gate         Gate
-}
-
-// Gate forgets its answer for a customer who changed. Implemented by
-// *gate.Service.
-type Gate interface {
-	Drop(ctx context.Context, tenantID, customerID string)
 }
 
 func NewService(store Store) *Service {
 	return &Service{store: store}
-}
-
-// SetGate wires the gate's forgetting. The boot wiring check requires it.
-func (s *Service) SetGate(g Gate) { s.gate = g }
-
-// MustHaveGate panics when no gate is wired: the gate would serve or refuse on
-// an answer from before a change.
-func (s *Service) MustHaveGate() {
-	if s.gate == nil {
-		panic("customer: no gate wired (SetGate)")
-	}
 }
 
 // SetAuditLogger wires in-tx audit emission for customer creation (ADR-090).
@@ -404,10 +386,6 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 	if err != nil {
 		return domain.Customer{}, err
 	}
-	if s.gate != nil {
-		s.gate.Drop(ctx, tenantID, id) // the status and the switch decide its answer
-	}
-
 	// The email is the one field an edit changes at Stripe, so only an email
 	// change is pushed. The billing profile is pushed when it is saved, so a
 	// profile sync that failed is not repeated by a customer edit. The edit

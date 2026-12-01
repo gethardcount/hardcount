@@ -109,8 +109,8 @@ goes down after start-up, each limit acts differently:
 | Requests | In production | Elsewhere |
 |---|---|---|
 | The API and the dashboard, `/v1/bootstrap`, and the public pages | Every request gets `429`, with `Retry-After: 60`, until Redis is back | Not limited |
-| Usage, the gate, and the setup-link email | Not limited | Not limited |
-| Sign-in, password reset and invites | Counted by each server process on its own | Counted by each server process on its own |
+| Usage, and the setup-link email | Not limited | Not limited |
+| The gate, sign-in, password reset and invites | Counted by each server process on its own | Counted by each server process on its own |
 
 Without Redis, a server with several copies (replicas) lets one address sign
 in up to the limit on each copy. More:

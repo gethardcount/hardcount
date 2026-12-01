@@ -1,45 +1,55 @@
 package api
 
 import (
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // TestE2E_Gate asks the gate with a usage-only key, through the real router and
-// database. Each change the operator makes on this server shows on the next
-// ask, though the answer before it is held for 5 s.
+// database, on two servers over one database, as two replicas. Each change made
+// on the first shows on the next ask of both, though both hold the answer from
+// before it.
 func TestE2E_Gate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	t.Cleanup(ts.Close)
+	replica := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	t.Cleanup(replica.Close)
 	tenantID := testutil.CreateTestTenant(t, db, "Gate Co")
 	secret := createAPIKeyWithMode(t, db, tenantID, false)
 	otherMode := createAPIKeyWithMode(t, db, tenantID, true)
-	call := func(method, path string, body any) flowResp {
-		t.Helper()
-		return flowDo(t, ts, method, path, flowReq{bearer: secret, body: body})
-	}
 	do := func(status int, method, path string, body any) map[string]any {
 		t.Helper()
-		return call(method, path, body).want(t, status, method+" "+path).body
+		return flowDo(t, ts, method, path, flowReq{bearer: secret, body: body}).want(t, status, method+" "+path).body
 	}
 	ingest := flowStr(do(201, "POST", "/v1/api-keys", map[string]any{"name": "proxy", "key_type": "ingest"}), "raw_key")
-	answer := func(key, externalID string) flowResp {
+	const ext = "team/acme 1" // a path could not hold it
+	gate := func(srv *httptest.Server, key, query string) flowResp {
 		t.Helper()
-		return flowDo(t, ts, "GET", "/v1/gate?external_customer_id="+url.QueryEscape(externalID), flowReq{bearer: key}).want(t, 200, "gate")
+		return flowDo(t, srv, "GET", "/v1/gate"+query, flowReq{bearer: key})
 	}
-	expect := func(when, externalID string, serve bool, reason string) flowResp {
+	// expect asks both servers. cents below 0: no figure is read.
+	expect := func(when, reason string, cents int64) {
 		t.Helper()
-		r := answer(ingest, externalID)
-		if r.body["serve"] != serve || flowStr(r.body, "reason") != reason {
-			t.Errorf("%s: %s, want serve=%v %s", when, r.raw, serve, reason)
+		for i, srv := range []*httptest.Server{ts, replica} {
+			r := gate(srv, ingest, "?external_customer_id="+url.QueryEscape(ext)).want(t, 200, when)
+			serve := reason == "credit_left" || reason == "not_gated"
+			if r.body["serve"] != serve || flowStr(r.body, "reason") != reason || (r.body["estimated_remaining_cents"] == nil) != (cents < 0) ||
+				cents >= 0 && (flowInt(r.body, "estimated_remaining_cents") != cents || flowStr(r.body, "currency") != "USD") || flowStr(r.body, "external_customer_id") != ext {
+				t.Errorf("%s, server %d: %s, want serve=%v %s %d", when, i+1, r.raw, serve, reason, cents)
+			}
 		}
-		return r
 	}
 
 	meter := flowStr(do(201, "POST", "/v1/meters", map[string]any{"event_name": "calls", "name": "Calls", "unit": "calls", "aggregation": "sum"}), "id")
@@ -48,56 +58,186 @@ func TestE2E_Gate(t *testing.T) {
 		"prices": []map[string]any{{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "1"}},
 	}), "id")
 
-	const ext = "team/acme 1" // a path could not hold it
-	expect("before the customer exists", ext, false, "unknown_customer")
+	expect("before the customer exists", "unknown_customer", -1)
 	cust := flowStr(do(201, "POST", "/v1/customers", map[string]any{"external_id": ext, "display_name": "Acme"}), "id")
-	expect("a new customer is gated", ext, false, "no_subscription")
-	sub := flowStr(do(201, "POST", "/v1/subscriptions", map[string]any{"code": "acme", "display_name": "Acme", "customer_id": cust, "plan_id": plan}), "id")
-	// A subscription drops no answer, so this goes through the switch.
-	do(200, "PATCH", "/v1/customers/"+cust, map[string]any{"stop_when_credit_runs_out": false})
-	expect("the switch is off", ext, true, "not_gated")
-	do(200, "PATCH", "/v1/customers/"+cust, map[string]any{"stop_when_credit_runs_out": true})
-	expect("no credit", ext, false, "credit_used_up")
-
-	do(201, "POST", "/v1/credits/grant", map[string]any{"customer_id": cust, "currency": "USD", "amount_cents": 500, "description": "prepaid"})
-	r := expect("a grant", ext, true, "credit_left")
-	if flowStr(r.body, "currency") != "USD" || flowInt(r.body, "estimated_remaining_cents") != 500 || flowStr(r.body, "external_customer_id") != ext || flowInt(r.body, "ask_again_seconds") < 5 {
-		t.Errorf("a grant: %s", r.raw)
+	expect("a new customer", "no_subscription", -1)
+	subscribe := func(code string) string {
+		t.Helper()
+		return flowStr(do(201, "POST", "/v1/subscriptions", map[string]any{"code": code, "display_name": code, "customer_id": cust, "plan_id": plan}), "id")
 	}
-	// Credit in a currency the customer is not invoiced in counts for nothing.
-	do(201, "POST", "/v1/credits/grant", map[string]any{"customer_id": cust, "currency": "EUR", "amount_cents": 9000, "description": "euros"})
-	expect("euros as well", ext, true, "credit_left")
-	do(201, "POST", "/v1/credits/adjust", map[string]any{"customer_id": cust, "currency": "USD", "amount_cents": -500, "description": "taken back"})
-	expect("an adjustment to zero, with euros left", ext, false, "credit_used_up")
+	sub := subscribe("first")
+	expect("a subscription's start", "credit_used_up", 0)
+	patch := func(body map[string]any) { t.Helper(); do(200, "PATCH", "/v1/customers/"+cust, body) }
+	patch(map[string]any{"stop_when_credit_runs_out": false})
+	expect("the switch, off", "not_gated", -1)
+	patch(map[string]any{"stop_when_credit_runs_out": true})
+	expect("the switch, on", "credit_used_up", 0)
 
-	topup := flowStr(do(201, "POST", "/v1/invoices", map[string]any{
-		"customer_id": cust,
-		"line_items":  []map[string]any{{"description": "Prepaid credit", "quantity": 1, "unit_amount_cents": 900, "commit_granted_cents": 1000}},
-	}), "id")
-	expect("an unpaid top-up", ext, false, "credit_used_up")
-	do(200, "POST", "/v1/invoices/"+topup+"/record-payment", map[string]any{"note": "Wire"})
-	expect("the top-up is paid", ext, true, "credit_left")
+	credit := func(route, currency string, cents int) {
+		t.Helper()
+		do(201, "POST", "/v1/credits/"+route, map[string]any{"customer_id": cust, "currency": currency, "amount_cents": cents, "description": "test"})
+	}
+	credit("grant", "USD", 10000)
+	expect("a grant", "credit_left", 10000)
+	credit("grant", "EUR", 9000)
+	expect("a grant in a currency the customer is not invoiced in", "credit_left", 10000)
+	credit("adjust", "USD", -4000)
+	expect("an adjustment", "credit_left", 6000)
 
-	// Usage drops no answer. It shows once the answer is due.
-	do(201, "POST", "/v1/usage-events", map[string]any{"external_customer_id": ext, "event_name": "calls", "quantity": 1000, "idempotency_key": "gate-1"})
-	expect("usage past the credit, at once", ext, true, "credit_left")
-	waitUntil := time.Now().Add(20 * time.Second)
-	for flowStr(answer(ingest, ext).body, "reason") != "credit_used_up" {
-		if time.Now().After(waitUntil) {
+	topup := func(cents int) string {
+		t.Helper()
+		return flowStr(do(201, "POST", "/v1/invoices", map[string]any{
+			"customer_id": cust,
+			"line_items":  []map[string]any{{"description": "Prepaid credit", "quantity": 1, "unit_amount_cents": cents, "commit_granted_cents": cents}},
+		}), "id")
+	}
+	bank := topup(1000)
+	expect("an unpaid top-up", "credit_left", 6000)
+	do(200, "POST", "/v1/invoices/"+bank+"/record-payment", map[string]any{"note": "Wire"})
+	expect("a top-up's payment", "credit_left", 7000)
+	relief := do(201, "POST", "/v1/credit-notes", map[string]any{"invoice_id": bank, "commit_relief": map[string]any{"retire_all": true}})
+	expect("a top-up's refund", "credit_left", 7000-flowInt(relief, "commit_retired_cents"))
+	if flowInt(relief, "commit_retired_cents") != 1000 {
+		t.Fatalf("the refund took %d back, want 1000", flowInt(relief, "commit_retired_cents"))
+	}
+
+	invoice := func(cents int) string {
+		t.Helper()
+		id := flowStr(do(201, "POST", "/v1/invoices", map[string]any{
+			"customer_id": cust,
+			"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": cents}},
+		}), "id")
+		do(200, "POST", "/v1/invoices/"+id+"/finalize", nil)
+		// Draws the credit. It answers 409 when that leaves something to charge,
+		// since the customer has no card.
+		flowDo(t, ts, "POST", "/v1/invoices/"+id+"/collect", flowReq{bearer: secret})
+		return id
+	}
+	big := invoice(20000)
+	expect("an invoice draws the balance", "credit_used_up", 0)
+	do(200, "POST", "/v1/invoices/"+big+"/void", nil)
+	expect("a void's returned credit", "credit_left", 6000)
+	small := invoice(1000)
+	expect("an invoice paid by credit", "credit_left", 5000)
+	do(201, "POST", "/v1/credit-notes", map[string]any{
+		"invoice_id": small, "reason": "order_change", "auto_issue": true, "credit_amount_cents": 1000,
+		"lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}},
+	})
+	expect("a credit note to the balance", "credit_left", 6000)
+
+	// A card pays a top-up, and the bank takes the money back.
+	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
+		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_gate", PublishableKey: "pk_test_gate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const signingSecret = "whsec_gate"
+	endpoint := "/v1/webhooks/stripe/" + flowStr(do(200, "PATCH", "/v1/settings/stripe/test/webhook", map[string]any{"webhook_secret": signingSecret}), "id")
+	installStripeStub(t)
+	deliver := func(eventType string, object map[string]any) {
+		t.Helper()
+		payload, sig := signedStripeEvent(t, signingSecret, map[string]any{
+			"id": "evt_gate_" + eventType, "object": "event", "type": eventType, "created": time.Now().Unix(), "livemode": false,
+			"data": map[string]any{"object": object},
+		})
+		flowDo(t, ts, "POST", endpoint, flowReq{header: map[string]string{"Stripe-Signature": sig}, body: payload}).want(t, 200, eventType)
+	}
+	card := topup(3000)
+	deliver("payment_intent.succeeded", map[string]any{
+		"id": "pi_gate", "object": "payment_intent", "status": "succeeded", "amount": 3000, "currency": "usd",
+		"metadata": map[string]any{"hardcount_tenant_id": tenantID, "hardcount_invoice_id": card, "hardcount_customer_id": cust},
+	})
+	expect("a top-up paid by card", "credit_left", 9000)
+	deliver("charge.dispute.closed", map[string]any{
+		"id": "du_gate", "object": "dispute", "amount": 3000, "currency": "usd", "charge": "ch_gate", "payment_intent": "pi_gate",
+		"reason": "fraudulent", "status": "lost", "created": time.Now().Add(-time.Hour).Unix(), "livemode": false, "metadata": map[string]any{},
+		"is_charge_refundable": false, "balance_transactions": []any{},
+		"evidence_details": map[string]any{"due_by": time.Now().Unix(), "has_evidence": false, "past_due": false, "submission_count": 0},
+	})
+	expect("a lost dispute", "credit_left", 6000)
+
+	// Usage changes no mark. It shows once the figure's read is due.
+	do(201, "POST", "/v1/usage-events", map[string]any{"external_customer_id": ext, "event_name": "calls", "quantity": 7000, "idempotency_key": "gate-1"})
+	expect("usage past the credit, at once", "credit_left", 6000)
+	until := time.Now().Add(20 * time.Second)
+	for flowStr(gate(ts, ingest, "?external_customer_id="+url.QueryEscape(ext)).body, "reason") != "credit_used_up" {
+		if time.Now().After(until) {
 			t.Fatal("usage past the credit: still served after 20 s")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 
-	if got := flowStr(answer(otherMode, ext).body, "reason"); got != "unknown_customer" {
-		t.Errorf("asked in the other mode: %s", got)
-	}
-	expect("an empty ID", " ", false, "no_customer")
-	if r := flowDo(t, ts, "GET", "/v1/gate", flowReq{bearer: ingest}); r.status != 200 || flowStr(r.body, "reason") != "no_customer" {
-		t.Errorf("no parameter: %d %s", r.status, r.raw)
-	}
+	do(200, "POST", "/v1/subscriptions/"+sub+"/cancel", nil)
+	expect("a subscription's cancel", "no_subscription", -1)
+	second := subscribe("second")
+	expect("another subscription", "credit_used_up", 0)
+	do(200, "POST", "/v1/subscriptions/"+second+"/cancel", nil)
+	patch(map[string]any{"status": "archived"})
+	expect("an archive", "archived_customer", -1)
 
-	do(200, "POST", "/v1/subscriptions/"+sub+"/cancel", map[string]any{})
-	do(200, "PATCH", "/v1/customers/"+cust, map[string]any{"status": "archived"})
-	expect("archived", ext, false, "archived_customer")
+	for query, want := range map[string]string{"": "no_customer", "?external_customer_id=%20": "no_customer", "?external_customer_id=a%00b": "unknown_customer", "?external_customer_id=%ff": "unknown_customer"} {
+		if r := gate(ts, ingest, query); r.status != 200 || flowStr(r.body, "reason") != want {
+			t.Errorf("%q: %d %s, want 200 %s", query, r.status, r.raw, want)
+		}
+	}
+	if r := gate(ts, otherMode, "?external_customer_id="+url.QueryEscape(ext)).want(t, 200, "the other mode"); flowStr(r.body, "reason") != "unknown_customer" {
+		t.Errorf("asked in the other mode: %s", r.raw)
+	}
+	if r := gate(ts, ingest, "?customer_id=acme"); r.status != 422 || r.errCode() != "validation_error" {
+		t.Errorf("a misspelled parameter: %d %s, want 422 validation_error", r.status, r.raw)
+	}
+}
+
+// A period's close, and the plan change it makes, show on the next ask: the
+// usage is billed with the base fee, and the close's invoice draws the credit.
+func TestGate_PeriodClose(t *testing.T) {
+	r := newLagRigGranted(t, "in_arrears", 20000)
+	replica := NewServer(r.db, r.clk, nil)
+	expect := func(when string, at time.Time, cents int64) {
+		t.Helper()
+		first := r.srv
+		for i, srv := range []*Server{first, replica} {
+			r.srv = srv
+			got := r.must(http.MethodGet, "/v1/gate?external_customer_id="+r.custExt, at, nil, http.StatusOK)
+			r.srv = first
+			if fmt.Sprint(got["estimated_remaining_cents"]) != fmt.Sprint(cents) {
+				t.Errorf("%s, server %d: %v, want %d left", when, i+1, got, cents)
+			}
+		}
+	}
+	at := lagP0.AddDate(0, 0, 10)
+	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
+	expect("in the period", at, 18000)
+	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", at, map[string]any{"plan_id": r.planB}, http.StatusOK)
+	expect("a scheduled plan change", at, 18000)
+
+	closed := lagB.Add(2 * time.Hour)
+	if n := r.run(closed); n != 1 {
+		t.Fatalf("%d invoices at the close, want 1", n)
+	}
+	if s := r.sub(); s.PlanID != r.planB || s.Status != domain.SubscriptionActive {
+		t.Fatalf("after the close: plan %s %s, want plan B active", s.PlanID, s.Status)
+	}
+	expect("after the close", closed, 15000) // 20000 - 2000 of usage - 3000 base
+
+	// A close also moves the ledger and the draws, so each of a subscription's
+	// own marks is changed alone, by raw SQL.
+	marks := func() gate.Marks {
+		t.Helper()
+		m, err := gate.NewPostgresStore(r.db).Marks(postgres.WithLivemode(t.Context(), true), r.tenantID, r.custExt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	for _, change := range []string{
+		"plan_id = '" + r.planC + "'", "current_billing_period_start = current_billing_period_start + interval '1 day'",
+		"current_billing_period_end = current_billing_period_end + interval '1 day'",
+	} {
+		before := marks()
+		r.exec(`UPDATE subscriptions SET `+change+` WHERE id = $1`, r.subID)
+		if marks() == before {
+			t.Errorf("%s: the marks are the same", change)
+		}
+	}
 }

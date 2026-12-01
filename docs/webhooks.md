@@ -283,4 +283,4 @@ A typical receiver for prepaid customers subscribes to `credit.balance_low`
 (remind the customer to top up), `credit.balance_recovered` (a top-up
 landed), and `subscription.canceled` (turn off their service).
 
-**Next:** gate usage on the live credit balance: [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).
+**Next:** stop serving a customer at zero: [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).

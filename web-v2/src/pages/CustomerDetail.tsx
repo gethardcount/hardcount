@@ -1105,7 +1105,8 @@ function EditCustomerDialog({ customer, onClose, onSaved }: {
         display_name: data.display_name,
         email: data.email,
         additional_emails: splitEmails(data.additional_emails),
-        stop_when_credit_runs_out: data.stop_when_credit_runs_out,
+        // Sent only when changed, so the audit log names it only then.
+        ...(data.stop_when_credit_runs_out !== customer.stop_when_credit_runs_out && { stop_when_credit_runs_out: data.stop_when_credit_runs_out }),
       })
       onSaved()
     } catch (err) {

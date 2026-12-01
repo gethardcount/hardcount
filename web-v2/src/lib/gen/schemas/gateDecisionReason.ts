@@ -17,7 +17,8 @@
  * `stop_when_credit_runs_out` is off. Refused: `credit_used_up`;
  * `no_subscription`, no active subscription bills the usage;
  * `unknown_customer`, no customer has this ID in this account and
- * mode; `archived_customer`; `no_customer`, the ID is empty.
+ * mode; `archived_customer`; `no_customer`, the parameter is missing
+ * or empty.
  */
 export type GateDecisionReason = typeof GateDecisionReason[keyof typeof GateDecisionReason];
 

@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/tax"
@@ -230,11 +231,21 @@ func (lf *liveFixture) addSub(t *testing.T, planID string, start, end time.Time)
 // live figure is an estimate of.
 func (lf *liveFixture) closeEveryPeriod(t *testing.T) int {
 	t.Helper()
+	lf.endEveryPeriod(t)
+	return lf.runCycle(t)
+}
+
+func (lf *liveFixture) endEveryPeriod(t *testing.T) {
+	t.Helper()
 	newEnd := time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
 	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
 	if wait := time.Until(newEnd.Add(500 * time.Millisecond)); wait > 0 {
 		time.Sleep(wait)
 	}
+}
+
+func (lf *liveFixture) runCycle(t *testing.T) int {
+	t.Helper()
 	generated, failures := lf.engine.RunCycleForTenant(lf.ctx, lf.tenantID, 50)
 	if len(failures) > 0 {
 		t.Fatalf("cycle close failed: %v", failures)
@@ -486,6 +497,51 @@ func TestInvoicedCredit(t *testing.T) {
 
 	lf.exec(t, `UPDATE subscriptions SET status = 'canceled', canceled_at = now() WHERE customer_id = $1`, lf.customerID)
 	expect("no active subscription", "", 0, false)
+}
+
+// duringRead runs fn once, after the figure's balance read and before its usage
+// read.
+type duringRead struct {
+	*credit.Service
+	fn func()
+}
+
+func (d *duringRead) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
+	balances, err := d.Service.BalanceAfterDraws(ctx, tenantID, customerID)
+	if fn := d.fn; fn != nil {
+		d.fn = nil
+		fn()
+	}
+	return balances, err
+}
+
+// A period that closes in the middle of the gate's read makes it read again. The
+// torn figure would be the whole balance: read before the close drew it, with no
+// usage left after it.
+func TestGate_PeriodClosesDuringTheRead(t *testing.T) {
+	lf := newLiveFixture(t, "Gate Close During Read", 10000)
+	lf.ingestUsage(t, lf.ctx, 60, 100) // 6,000 calls at 1c = 60.00
+	// The fixture's store writes a customer with the switch off, as one from
+	// before it.
+	lf.exec(t, `UPDATE customers SET stop_when_credit_runs_out = TRUE WHERE id = $1`, lf.customerID)
+	cust, err := customer.NewPostgresStore(lf.db).Get(lf.ctx, lf.tenantID, lf.customerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf.endEveryPeriod(t)
+	closed := 0
+	lf.engine.SetLiveBalanceReaders(&duringRead{lf.creditSvc, func() { closed = lf.runCycle(t) }}, lf.subStore)
+	svc := gate.NewService(gate.NewPostgresStore(lf.db), lf.engine)
+	d, err := svc.Ask(lf.ctx, lf.tenantID, cust.ExternalID)
+	for until := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(until); {
+		d, err = svc.Ask(lf.ctx, lf.tenantID, cust.ExternalID)
+	}
+	if err != nil || closed != 1 {
+		t.Fatalf("%v, %d closed", err, closed)
+	}
+	if want := lf.balance(t); *d.EstimatedRemainingCents != want || want >= 10000 {
+		t.Errorf("%d left, want %d, what the close left", *d.EstimatedRemainingCents, want)
+	}
 }
 
 // The public dashboard shows this period's usage and the live figure, and

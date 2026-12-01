@@ -12546,26 +12546,26 @@ export const getAskGateUrl = (params?: AskGateParams,) => {
 }
 
 /**
- * Whether to serve a customer, for a gateway such as a LiteLLM proxy to
- * ask before a call. Hardcount decides, and the gateway obeys `serve`.
+ * Whether to serve a customer: your gateway's own code asks before a call
+ * and obeys `serve`. Hardcount decides.
  *
- * The answer is `200` for every customer, also an unknown one and an
- * empty ID, so any other status means only that there is no answer. The
+ * Every customer answers `200` with a reason, also an unknown one. The
  * figure is what is left of the customer's credit, in the currency they
- * are invoiced in: the same figure as the live credit balance.
+ * are invoiced in: the live credit balance, less what their issued
+ * invoices still have to draw.
  *
- * Hardcount holds each customer's answer in memory, so an answer can be
- * `age_seconds` old. It reads the figure again behind an ask, after ten
- * times as long as its last read took and at least 5 seconds. Keep an
- * answer for `ask_again_seconds`. A credit grant, an adjustment, a
- * top-up's payment, an archive and a change of
- * `stop_when_credit_runs_out` show on the next ask of the server copy
- * that handled them, and on another copy once its answer is due.
+ * Hardcount holds each customer's last figure in memory. An ask gets it
+ * at once while nothing it depends on changed: the customer's credit,
+ * subscriptions, billing periods, invoices still to draw, switch and
+ * status. After a change the ask waits up to 2 seconds for the new
+ * figure, then gets the one from before. Usage and a grant's expiry show
+ * when the figure is next read: after 10 times as long as its last read
+ * took, at least 5 seconds and at most 4 minutes. While a customer's
+ * read fails, their last answer is given until it is 5 minutes old.
  *
- * `503` with code `gate_unavailable` means there is no answer younger
- * than 5 minutes and the read failed or took over 2 seconds. The first
- * ask about a customer with much usage, after a restart, can answer it:
- * the read goes on, and a later ask gets its answer.
+ * `429` and `5xx` mean there is no answer now: use the last one you
+ * kept. `401`, `403` and `422` mean the call is wrong, and are the same
+ * on every ask: never serve because of one.
  *
  * A usage-only key (`hc_ingest_…`) or a secret key can call it.
  * @summary Ask whether to serve a customer
@@ -12592,7 +12592,7 @@ export const getAskGateQueryKey = (params?: AskGateParams,) => {
     }
 
 
-export const getAskGateQueryOptions = <TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+export const getAskGateQueryOptions = <TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -12611,10 +12611,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type AskGateQueryResult = NonNullable<Awaited<ReturnType<typeof askGate>>>
-export type AskGateQueryError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error
+export type AskGateQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
 
 
-export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
  params: undefined |  AskGateParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof askGate>>,
@@ -12624,7 +12624,7 @@ export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError =
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
  params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof askGate>>,
@@ -12634,7 +12634,7 @@ export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError =
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
  params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -12642,7 +12642,7 @@ export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError =
  * @summary Ask whether to serve a customer
  */
 
-export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
  params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {

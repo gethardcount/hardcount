@@ -38,7 +38,8 @@ The replica starts on the next attempt.
 This is a different situation:
 
 - General and hosted-invoice requests answer 429 (they fail closed).
-- Usage ingest and the gate keep working with no limit (they fail open).
+- Usage ingest keeps working with no limit (it fails open).
+- The gate keeps working; each replica counts its asks on its own.
 - Sign-in, `/v1/auth`, keeps working and stays limited. Each replica
   counts sign-in requests on its own. The limit is 100 a minute per address
   by default (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`), so with three replicas

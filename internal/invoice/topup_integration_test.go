@@ -23,7 +23,6 @@ type topupHarness struct {
 	tenantID  string
 	custID    string
 	invSvc    *invoice.Service
-	invStore  *invoice.PostgresStore
 	creditSvc *credit.Service
 }
 
@@ -46,7 +45,7 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 		t.Fatalf("create customer: %v", err)
 	}
 	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID,
-		invSvc: invoice.NewService(invStore, nil, settings), invStore: invStore, creditSvc: creditSvc}
+		invSvc: invoice.NewService(invStore, nil, settings), creditSvc: creditSvc}
 }
 
 func (h *topupHarness) create(t *testing.T, ctx context.Context, item invoice.AddLineItemInput) (domain.Invoice, error) {
@@ -94,37 +93,6 @@ func TestTopup_RecordPayment_IssuesPaysAndGrantsInOneCall(t *testing.T) {
 	}
 	if grants != 1 || granted != 10000 {
 		t.Errorf("commit grants %d of %d cents, want one of 10000", grants, granted)
-	}
-}
-
-// dropRecorder records what the ledger held when the settle said that the
-// customer's credit changed, read on another connection.
-type dropRecorder struct {
-	*credit.Service
-	h    *topupHarness
-	seen []int64
-}
-
-func (d *dropRecorder) CreditChanged(ctx context.Context, tenantID, customerID string) {
-	balance, err := d.SpendableBalance(ctx, tenantID, customerID)
-	if err != nil || customerID != d.h.custID {
-		balance = map[string]int64{"USD": -1}
-	}
-	d.seen = append(d.seen, balance["USD"])
-}
-
-// The gate is told after the settle's commit: told before it, a read in between
-// would hold the old figure.
-func TestTopup_CreditChangedAfterTheCommit(t *testing.T) {
-	h := newTopupHarness(t, "Topup Credit Changed")
-	recorder := &dropRecorder{Service: h.creditSvc, h: h}
-	h.invStore.SetCommitFunder(recorder)
-	draft := h.topup(t)
-	for range 2 { // paid, then paid again: a payment recorded twice changes nothing
-		_, _ = h.invSvc.RecordOfflinePayment(h.ctx, h.tenantID, draft.ID, "Wire 9")
-	}
-	if len(recorder.seen) != 1 || recorder.seen[0] != 10000 {
-		t.Errorf("the ledger held %v when told, want [10000]", recorder.seen)
 	}
 }
 

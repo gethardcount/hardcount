@@ -32,8 +32,9 @@ follows.
 - **API key types (secret, usage only)**: The two kinds of key you send as
   `Authorization: Bearer <key>`. A secret key (`hc_secret_`) has full
   access to one account and stays on your server. A usage-only key
-  (`hc_ingest_`, `ingest` in the API) can only send usage events and read
-  a customer's live credit balance, for LiteLLM or another gateway. [More](api-keys.md)
+  (`hc_ingest_`, `ingest` in the API) can only send usage events, ask whether
+  to serve a customer and read a customer's live credit balance, for LiteLLM
+  or another gateway. [More](api-keys.md)
 - **API key prefixes (type prefix, lookup prefix)**: A key's type prefix,
   such as `hc_secret_live_`, says its type and mode. Its lookup prefix, the
   type prefix and the first 12 hex characters of its secret, is what the key
@@ -224,8 +225,10 @@ follows.
   withdraw it. [More](concepts/credits.md#prepaid-commits)
 - **live balance**: What a customer's credit is worth right now: the
   balance, less the usage of the open period that no invoice has billed
-  yet, priced. Your gateway reads it to decide when to stop serving a
-  customer. [More](stop-usage-when-credit-runs-out.md#the-read)
+  yet, priced. [More](stop-usage-when-credit-runs-out.md#the-live-balance)
+- **gate**: The read your gateway makes before a call: whether to serve this
+  customer, and why (`GET /v1/gate`).
+  [More](stop-usage-when-credit-runs-out.md#ask-the-gate)
 - **drawdown**: Using a customer's credit balance to pay part of an invoice
   right after it is issued, so less is charged. Free promotional credit is
   used before other credit. Within each, the credit that expires soonest

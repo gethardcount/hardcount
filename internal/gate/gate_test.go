@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,35 +12,41 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// world is the customers and the figures the gate reads. A customer's lookup
-// takes lookup, and a figure's read takes takes and fails with err. Both answers
-// are from when the read started.
+// world is the customers' marks and the figure the gate reads. A read takes
+// takes, its answer is from when it started, and after it onRead changes the
+// world. Marks take lookup.
 type world struct {
 	mu        sync.Mutex
-	customers map[string]domain.Customer
+	customers map[string]Marks
 	remaining int64
-	noSub     bool
 	takes     time.Duration
 	lookup    time.Duration
 	err       error
+	marksErr  error
+	onRead    func()
+	lookups   int
 	figures   int
 	atOnce    int
 	most      int
 }
 
-func (w *world) GetByExternalID(_ context.Context, _, externalID string) (domain.Customer, error) {
+func (w *world) Marks(ctx context.Context, _, externalID string) (Marks, error) {
 	w.mu.Lock()
-	c, ok := w.customers[externalID]
-	lookup := w.lookup
+	w.lookups++
+	m, ok := w.customers[externalID]
+	lookup, err := w.lookup, w.marksErr
 	w.mu.Unlock()
-	time.Sleep(lookup)
-	if ok {
-		return c, nil
+	select {
+	case <-time.After(lookup):
+	case <-ctx.Done():
+		return Marks{}, ctx.Err()
 	}
-	return domain.Customer{}, errs.ErrNotFound
+	if err == nil && !ok {
+		err = errs.ErrNotFound
+	}
+	return m, err
 }
 
 func (w *world) InvoicedCredit(ctx context.Context, _, _ string) (domain.CreditLiveCurrency, bool, error) {
@@ -47,226 +54,290 @@ func (w *world) InvoicedCredit(ctx context.Context, _, _ string) (domain.CreditL
 	w.figures++
 	w.atOnce++
 	w.most = max(w.most, w.atOnce)
-	remaining, noSub, err := w.remaining, w.noSub, w.err
+	remaining, takes, err, onRead := w.remaining, w.takes, w.err, w.onRead
 	w.mu.Unlock()
-	defer func() {
-		w.mu.Lock()
-		w.atOnce--
-		w.mu.Unlock()
-	}()
 	select {
-	case <-time.After(w.takes):
+	case <-time.After(takes):
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	return domain.CreditLiveCurrency{Currency: "USD", EstimatedRemainingCents: remaining}, !noSub, err
+	w.mu.Lock()
+	w.atOnce--
+	if onRead != nil {
+		onRead()
+	}
+	w.mu.Unlock()
+	return domain.CreditLiveCurrency{Currency: "USD", EstimatedRemainingCents: remaining}, true, err
 }
 
-func gated(id string) domain.Customer {
-	return domain.Customer{ID: id, Status: domain.CustomerStatusActive, StopWhenCreditRunsOut: true}
+// set changes the world, and marks acme's ledger as changed.
+func (w *world) set(fn func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fn()
+	m := w.customers["acme"]
+	m.Ledger += "."
+	w.customers["acme"] = m
 }
+
+func gated(id string) Marks { return Marks{CustomerID: id, Gated: true, Subscriptions: "hc_sub_1"} }
 
 // inGate runs fn in virtual time with one gated customer, "acme".
-func inGate(t *testing.T, fn func(t *testing.T, w *world, s *Service, ctx context.Context)) {
+func inGate(t *testing.T, fn func(t *testing.T, w *world, s *Service)) {
 	synctest.Test(t, func(t *testing.T) {
-		w := &world{customers: map[string]domain.Customer{"acme": gated("hc_cus_1")}, remaining: 100}
-		fn(t, w, NewService(w, w), postgres.WithLivemode(t.Context(), true))
+		w := &world{customers: map[string]Marks{"acme": gated("hc_cus_1")}, remaining: 100}
+		fn(t, w, NewService(w, w))
 		time.Sleep(readLimit) // a read still going on ends
 		synctest.Wait()
 	})
 }
 
-func ask(t *testing.T, s *Service, ctx context.Context, externalID string) Decision {
+func ask(t *testing.T, s *Service, externalID string) Decision {
 	t.Helper()
-	d, err := s.Ask(ctx, "t1", externalID)
+	d, err := s.Ask(t.Context(), "t1", externalID)
 	if err != nil {
 		t.Fatalf("ask %q: %v", externalID, err)
 	}
 	return d
 }
 
+func wantUnavailable(t *testing.T, s *Service, when string, after time.Duration) {
+	t.Helper()
+	start := time.Now()
+	_, err := s.Ask(t.Context(), "t1", "acme")
+	if !errors.Is(err, errs.ErrUnavailable) || errs.Code(err) != "gate_unavailable" || time.Since(start) != after {
+		t.Errorf("%s: %v after %s, want gate_unavailable after %s", when, err, time.Since(start), after)
+	}
+}
+
 func TestAsk_Reasons(t *testing.T) {
-	invoiced, archived := gated("hc_cus_2"), gated("hc_cus_3")
-	invoiced.StopWhenCreditRunsOut = false
-	archived.Status = domain.CustomerStatusArchived
 	for _, tc := range []struct {
 		name, externalID string
 		remaining        int64
-		noSub, serve     bool
+		change           func(*Marks)
+		serve            bool
 		reason           Reason
-		figures          int
 	}{
-		{"credit left", "acme", 1, false, true, CreditLeft, 1},
-		{"used up", "acme", 0, false, false, CreditUsedUp, 1},
-		{"no subscription", "acme", 100, true, false, NoSubscription, 1},
-		{"spaces around the ID", " acme ", 1, false, true, CreditLeft, 1},
-		{"not gated, at zero", "invoiced", 0, false, true, NotGated, 0},
-		{"archived", "archived", 100, false, false, ArchivedCustomer, 0},
-		{"unknown", "nobody", 100, false, false, UnknownCustomer, 0},
-		{"no customer", "  ", 100, false, false, NoCustomer, 0},
+		{"credit left", "acme", 1, nil, true, CreditLeft},
+		{"used up", "acme", 0, nil, false, CreditUsedUp},
+		{"spaces around the ID", " acme ", 1, nil, true, CreditLeft},
+		{"no subscription", "acme", 100, func(m *Marks) { m.Subscriptions = "" }, false, NoSubscription},
+		{"not gated, at zero", "acme", 0, func(m *Marks) { m.Gated = false }, true, NotGated},
+		{"archived", "acme", 100, func(m *Marks) { m.Archived, m.Gated = true, false }, false, ArchivedCustomer},
+		{"unknown", "nobody", 100, nil, false, UnknownCustomer},
+		{"a NUL", "acme\x00", 100, nil, false, UnknownCustomer},
+		{"not UTF-8", "acme\xff", 100, nil, false, UnknownCustomer},
+		{"256 bytes", strings.Repeat("a", 256), 100, nil, false, UnknownCustomer},
+		{"255 bytes", strings.Repeat("a", 255), 100, nil, true, CreditLeft},
+		{"no customer", "  ", 100, nil, false, NoCustomer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-				w.customers["invoiced"], w.customers["archived"] = invoiced, archived
-				w.remaining, w.noSub = tc.remaining, tc.noSub
-				d := ask(t, s, ctx, tc.externalID)
-				if d.Serve != tc.serve || d.Reason != tc.reason || w.figures != tc.figures || d.AskAgainSeconds != 5 {
-					t.Errorf("%+v after %d figure reads, want serve=%v %s after %d, again in 5 s", d, w.figures, tc.serve, tc.reason, tc.figures)
+			inGate(t, func(t *testing.T, w *world, s *Service) {
+				m := w.customers["acme"]
+				if tc.change != nil {
+					tc.change(&m)
 				}
+				w.customers["acme"], w.customers[strings.Repeat("a", 255)], w.remaining = m, m, tc.remaining
+				d := ask(t, s, tc.externalID)
 				hasFigure := tc.reason == CreditLeft || tc.reason == CreditUsedUp
+				if d.Serve != tc.serve || d.Reason != tc.reason || (w.figures == 1) != hasFigure || d.AskAgainSeconds != 5 {
+					t.Errorf("%+v after %d figure reads, want serve=%v %s, a figure read: %v, again in 5 s", d, w.figures, tc.serve, tc.reason, hasFigure)
+				}
 				if (d.Currency != nil) != hasFigure || (d.EstimatedRemainingCents != nil) != hasFigure || (d.AgeSeconds != nil) != hasFigure || (d.ComputedAt != nil) != hasFigure {
 					t.Errorf("figure fields %+v, want them set: %v", d, hasFigure)
+				}
+				impossible := tc.reason == NoCustomer || tc.reason == UnknownCustomer && tc.externalID != "nobody"
+				if (w.lookups == 0) != impossible {
+					t.Errorf("%d marks reads, want none for an ID no customer can have: %v", w.lookups, impossible)
+				}
+				if !hasFigure && len(s.held) != 0 {
+					t.Errorf("%d held, want none without a figure", len(s.held))
 				}
 			})
 		})
 	}
 }
 
-// A held answer is given at once and read again behind the ask, after ten times
-// as long as its read took.
-func TestAsk_HeldAnswerIsReadAgainBehindTheAsk(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
+// A held figure is given at once and read again behind the ask, after ten times
+// as long as its read took. A gateway is told to ask by then.
+func TestAsk_HeldFigureIsReadAgainBehindTheAsk(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
 		w.takes = time.Second
-		if d := ask(t, s, ctx, "acme"); d.AskAgainSeconds != 10 {
-			t.Fatalf("a read of 1 s: ask again in %d s, want 10", d.AskAgainSeconds)
+		if d := ask(t, s, "acme"); d.AskAgainSeconds != 5 {
+			t.Errorf("due in 10 s: ask again in %d s, want 5", d.AskAgainSeconds)
 		}
 		w.remaining = 0
-		time.Sleep(9 * time.Second)
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft || *d.AgeSeconds != 10 || w.figures != 1 {
-			t.Fatalf("before it is due: %s, age %d, %d reads; want credit_left, 10, 1", d.Reason, *d.AgeSeconds, w.figures)
+		time.Sleep(8 * time.Second)
+		if d := ask(t, s, "acme"); d.Reason != CreditLeft || *d.AgeSeconds != 9 || d.AskAgainSeconds != 2 || w.figures != 1 {
+			t.Errorf("due in 2 s: %s, age %d, again in %d, %d reads; want credit_left, 9, 2, 1", d.Reason, *d.AgeSeconds, d.AskAgainSeconds, w.figures)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(2 * time.Second)
 		start := time.Now()
 		for range 3 {
-			if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft || time.Since(start) != 0 {
-				t.Fatalf("due: %s after %s, want the held answer at once", d.Reason, time.Since(start))
+			if d := ask(t, s, "acme"); d.Reason != CreditLeft || time.Since(start) != 0 || d.AskAgainSeconds != 1 {
+				t.Errorf("due: %s after %s, again in %d; want the held figure at once, again in 1 s", d.Reason, time.Since(start), d.AskAgainSeconds)
 			}
 		}
 		time.Sleep(2 * time.Second)
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditUsedUp || w.figures != 2 {
+		if d := ask(t, s, "acme"); d.Reason != CreditUsedUp || w.figures != 2 {
 			t.Errorf("after the refresh: %s, %d reads; want credit_used_up from one refresh", d.Reason, w.figures)
 		}
 	})
 }
 
-// With no held answer an ask waits up to 2 s. The read goes on, also past a
-// client that hung up, and the next ask finds its answer.
+// With nothing held an ask waits up to 2 s. The read goes on, also past a client
+// that hung up, and the next ask finds its figure.
 func TestAsk_SlowFirstRead(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
 		w.takes = 2500 * time.Millisecond
-		client, hangUp := context.WithCancel(ctx)
+		client, hangUp := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, hangUp)
 		if _, err := s.Ask(client, "t1", "acme"); !errors.Is(err, errs.ErrUnavailable) {
 			t.Fatalf("a client that hung up: %v, want unavailable", err)
 		}
 		start := time.Now()
-		if _, err := s.Ask(ctx, "t1", "acme"); err != nil || time.Since(start) != 1500*time.Millisecond {
-			t.Fatalf("the read ends in 1.5 s: %v after %s", err, time.Since(start))
-		}
-		if w.figures != 1 {
-			t.Errorf("%d reads, want the one the first ask started", w.figures)
+		if ask(t, s, "acme"); time.Since(start) != 1500*time.Millisecond || w.figures != 1 {
+			t.Errorf("the read ends in 1.5 s: %s, %d reads, want the one the first ask started", time.Since(start), w.figures)
 		}
 	})
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
 		w.takes = time.Minute
-		start := time.Now()
-		_, err := s.Ask(ctx, "t1", "acme")
-		if !errors.Is(err, errs.ErrUnavailable) || errs.Code(err) != "gate_unavailable" || time.Since(start) != 2*time.Second {
-			t.Errorf("%v after %s, want gate_unavailable after 2 s", err, time.Since(start))
+		wantUnavailable(t, s, "a read over its limit", 2*time.Second)
+	})
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.lookup = time.Minute
+		wantUnavailable(t, s, "slow marks", 2*time.Second)
+		w.lookup, w.marksErr = 0, errors.New("no database")
+		wantUnavailable(t, s, "marks that fail", 0)
+		if len(s.held) != 0 {
+			t.Errorf("%d held after failed marks, want none", len(s.held))
 		}
 	})
 }
 
-// A failed refresh keeps the held answer until it is 5 minutes old, and is
-// tried again every 5 s at most.
-func TestAsk_FailedRefresh(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-		ask(t, s, ctx, "acme")
-		w.err = errors.New("no database")
-		for range 298 {
-			time.Sleep(time.Second)
-			ask(t, s, ctx, "acme")
-		}
-		if w.figures > 61 {
-			t.Errorf("%d reads in 298 s, want one every 5 s", w.figures)
-		}
-		time.Sleep(2 * time.Second)
-		if _, err := s.Ask(ctx, "t1", "acme"); !errors.Is(err, errs.ErrUnavailable) {
-			t.Errorf("at 5 minutes: %v, want unavailable", err)
-		}
-		w.err = nil
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft {
-			t.Errorf("once the database is back: %s", d.Reason)
-		}
-	})
-}
-
-// After a Drop the next ask reads anew, also when a read from before the change
-// is still in flight, and that read's answer is not held.
-func TestDrop(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-		w.customers["other"] = gated("hc_cus_2")
+// A change of the marks makes the next ask read again, and it waits for the new
+// figure up to 2 s. Then it gets the old one, and a gateway is told to ask again
+// in a second.
+func TestAsk_ChangedMarks(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
 		w.remaining = 0
-		ask(t, s, ctx, "acme")
-		ask(t, s, ctx, "other")
-		w.remaining = 500
-		s.Drop(postgres.WithLivemode(ctx, false), "t1", "hc_cus_1")
-		s.Drop(ctx, "t2", "hc_cus_1")
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditUsedUp {
-			t.Errorf("another mode's and another account's drop: %s", d.Reason)
+		ask(t, s, "acme")
+		w.takes = time.Second
+		w.set(func() { w.remaining = 500 })
+		if d := ask(t, s, "acme"); d.Reason != CreditLeft || w.figures != 2 {
+			t.Errorf("after a grant: %s, %d reads", d.Reason, w.figures)
 		}
-		s.Drop(ctx, "t1", "hc_cus_1")
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft {
-			t.Errorf("after the drop: %s", d.Reason)
+		w.takes = 5 * time.Second
+		w.set(func() { w.remaining = 0 })
+		for range 2 {
+			start := time.Now()
+			if d := ask(t, s, "acme"); d.Reason != CreditLeft || d.AskAgainSeconds != 1 || time.Since(start) != 2*time.Second {
+				t.Errorf("a slow read: %s, again in %d, after %s; want the old answer after 2 s, again in 1", d.Reason, d.AskAgainSeconds, time.Since(start))
+			}
 		}
-		if d := ask(t, s, ctx, "other"); d.Reason != CreditUsedUp {
-			t.Errorf("the other customer: %s, want its held answer", d.Reason)
+		if d := ask(t, s, "acme"); d.Reason != CreditUsedUp || w.figures != 3 {
+			t.Errorf("once it ended: %s, %d reads, want one read in flight", d.Reason, w.figures)
 		}
 	})
-	for name, age := range map[string]time.Duration{"first read": 0, "refresh": 6 * time.Second} {
-		t.Run(name, func(t *testing.T) {
-			inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-				w.remaining = 0
-				if age > 0 {
-					ask(t, s, ctx, "acme")
-					time.Sleep(age)
-				}
-				w.takes = time.Second
-				go func() { _, _ = s.Ask(ctx, "t1", "acme") }()
-				synctest.Wait() // the read before the grant is in flight
-				w.remaining = 500
-				s.Drop(ctx, "t1", "hc_cus_1")
-				if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft {
-					t.Errorf("asked after the grant: %s", d.Reason)
-				}
-				time.Sleep(time.Second)
-				if d := ask(t, s, ctx, "acme"); d.Reason != CreditLeft {
-					t.Errorf("held once both reads ended: %s", d.Reason)
-				}
-			})
-		})
-	}
 }
 
-// The switch is turned on while a first read is still looking the customer up:
-// what that lookup saw is not held.
-func TestDrop_DuringTheFirstLookup(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-		c := gated("hc_cus_1")
-		c.StopWhenCreditRunsOut = false
-		w.customers["acme"], w.remaining, w.lookup = c, 0, time.Second
-		go func() { _, _ = s.Ask(ctx, "t1", "acme") }()
-		synctest.Wait()
-		w.mu.Lock()
-		w.customers["acme"], w.lookup = gated("hc_cus_1"), 0
-		w.mu.Unlock()
-		s.Drop(ctx, "t1", "hc_cus_1")
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditUsedUp {
-			t.Errorf("asked after the switch: %s", d.Reason)
+// A read that was in flight when the customer changed answers no ask from after
+// the change: its own second look at the marks sees the change and it starts
+// over, or else the ask waits for another. One read is in flight at a time.
+func TestAsk_ChangedDuringARead(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.takes, w.remaining = time.Second, 0
+		go func() { _, _ = s.Ask(t.Context(), "t1", "acme") }()
+		time.Sleep(500 * time.Millisecond)
+		w.set(func() { w.remaining = 500 })
+		if d := ask(t, s, "acme"); d.Reason != CreditLeft || w.figures != 2 || w.most != 1 {
+			t.Errorf("%s after %d reads, %d at once; want credit_left after the first started over", d.Reason, w.figures, w.most)
 		}
-		time.Sleep(2 * time.Second)
-		if d := ask(t, s, ctx, "acme"); d.Reason != CreditUsedUp {
-			t.Errorf("held once both reads ended: %s", d.Reason)
+	})
+	// The change lands after the read's second look and before it is kept.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.takes, w.lookup, w.remaining = 200*time.Millisecond, 200*time.Millisecond, 0
+		go func() { _, _ = s.Ask(t.Context(), "t1", "acme") }()
+		time.Sleep(450 * time.Millisecond) // the second look has begun, and ends at 600
+		w.set(func() { w.remaining, w.lookup = 500, 0 })
+		if d := ask(t, s, "acme"); d.Reason != CreditLeft {
+			t.Errorf("asked after the change: %s", d.Reason)
+		}
+	})
+	// It changes under every read: no torn figure is held.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.onRead = func() {
+			m := w.customers["acme"]
+			m.Ledger += "."
+			w.customers["acme"] = m
+		}
+		wantUnavailable(t, s, "changed under every read", 0)
+		if w.figures != maxReads {
+			t.Errorf("%d reads, want %d", w.figures, maxReads)
+		}
+	})
+	// It needs no figure any more.
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.onRead = func() {
+			m := w.customers["acme"]
+			m.Subscriptions = ""
+			w.customers["acme"] = m
+		}
+		wantUnavailable(t, s, "the subscription ended under the read", 0)
+		if d := ask(t, s, "acme"); d.Reason != NoSubscription || w.figures != 1 {
+			t.Errorf("then: %s after %d reads", d.Reason, w.figures)
+		}
+	})
+}
+
+// A failed refresh keeps the held figure until it is 5 minutes old. Failed reads
+// wait 5 s, 10, 20, 40, then a minute, with nothing held as well. A change of the
+// marks is read at once.
+func TestAsk_FailedReads(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		ask(t, s, "acme")
+		w.err = errors.New("a price is missing")
+		for range 299 {
+			time.Sleep(time.Second)
+			ask(t, s, "acme")
+		}
+		if w.figures != 1+8 { // at 5, 10, 20, 40, 80, 140, 200 and 260 s
+			t.Errorf("%d reads in 299 s, want the first and 8 that failed", w.figures)
+		}
+		time.Sleep(time.Second)
+		wantUnavailable(t, s, "at 5 minutes", 0)
+		w.set(func() { w.err = nil })
+		if d := ask(t, s, "acme"); d.Reason != CreditLeft {
+			t.Errorf("a change, in the wait after a failure: %s", d.Reason)
+		}
+	})
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.err = errors.New("a price is missing")
+		for range 100 {
+			wantUnavailable(t, s, "nothing held", 0)
+			time.Sleep(time.Second)
+		}
+		if w.figures != 5 { // at 0, 5, 15, 35 and 75 s
+			t.Errorf("%d reads in 100 s, want 5", w.figures)
+		}
+	})
+}
+
+// A read just under its limit never leaves an ask with no answer.
+func TestAsk_SlowReadsLeaveNoGap(t *testing.T) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		w.takes = 29 * time.Second
+		for range 30 {
+			if _, err := s.Ask(t.Context(), "t1", "acme"); err == nil {
+				break
+			}
+		}
+		for i := range 1000 {
+			time.Sleep(time.Second)
+			d, err := s.Ask(t.Context(), "t1", "acme")
+			if err != nil || *d.AgeSeconds >= 300 || d.AskAgainSeconds+*d.AgeSeconds > 300 {
+				t.Fatalf("after %d s: %+v, %v; want an answer, kept until 5 minutes at most", i+1, d, err)
+			}
 		}
 	})
 }
@@ -274,18 +345,17 @@ func TestDrop_DuringTheFirstLookup(t *testing.T) {
 // Five figures are read at once. A customer with no figure to read does not
 // wait for them.
 func TestAsk_FiguresAtOnce(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
+	inGate(t, func(t *testing.T, w *world, s *Service) {
 		w.takes = time.Second
 		for i := range 10 {
-			id := fmt.Sprintf("c%d", i)
-			w.customers[id] = gated(id)
+			w.customers[fmt.Sprintf("c%d", i)] = gated(fmt.Sprintf("hc_cus_c%d", i))
 		}
 		for i := range 10 {
-			go func() { _, _ = s.Ask(ctx, "t1", fmt.Sprintf("c%d", i)) }()
+			go func() { _, _ = s.Ask(t.Context(), "t1", fmt.Sprintf("c%d", i)) }()
 		}
 		synctest.Wait()
 		start := time.Now()
-		if d := ask(t, s, ctx, "nobody"); d.Reason != UnknownCustomer || time.Since(start) != 0 {
+		if d := ask(t, s, "nobody"); d.Reason != UnknownCustomer || time.Since(start) != 0 {
 			t.Errorf("unknown: %s after %s", d.Reason, time.Since(start))
 		}
 		time.Sleep(3 * time.Second)
@@ -296,18 +366,25 @@ func TestAsk_FiguresAtOnce(t *testing.T) {
 	})
 }
 
-// Made-up IDs and customers nobody asks about any more are not held.
+// One entry is held for each customer asked about in the last 5 minutes, and one
+// customer of two accounts is two.
 func TestHeld_DoesNotGrow(t *testing.T) {
-	inGate(t, func(t *testing.T, w *world, s *Service, ctx context.Context) {
-		ask(t, s, ctx, "nobody")
-		ask(t, s, ctx, "acme")
-		w.customers["nobody"] = gated("hc_cus_2")
-		if d := ask(t, s, ctx, "nobody"); d.Reason != CreditLeft {
-			t.Errorf("just created: %s", d.Reason)
+	inGate(t, func(t *testing.T, w *world, s *Service) {
+		for i := range 1000 {
+			_, _ = s.Ask(t.Context(), "t1", fmt.Sprintf("made up %d", i))
+			_, _ = s.Ask(t.Context(), "t1", fmt.Sprintf("bytes %d\xff", i))
 		}
-		w.customers["later"] = gated("hc_cus_3")
+		ask(t, s, "acme")
+		ask(t, s, "acme")
+		if _, err := s.Ask(t.Context(), "t2", "acme"); err != nil || len(s.held) != 2 || w.figures != 2 {
+			t.Errorf("%v, %d held, %d reads; want one entry for each account", err, len(s.held), w.figures)
+		}
+		w.customers["failing"], w.customers["later"] = gated("hc_cus_2"), gated("hc_cus_3")
+		w.err = errors.New("a price is missing")
+		_, _ = s.Ask(t.Context(), "t1", "failing")
+		w.err = nil
 		time.Sleep(6 * time.Minute)
-		ask(t, s, ctx, "later")
+		ask(t, s, "later")
 		if len(s.held) != 1 {
 			t.Errorf("%d held, want only the one just asked about", len(s.held))
 		}
@@ -321,8 +398,8 @@ func (*panicking) InvoicedCredit(context.Context, string, string) (domain.Credit
 }
 
 func TestAsk_APanicIsUnavailable(t *testing.T) {
-	w := &panicking{world{customers: map[string]domain.Customer{"acme": gated("hc_cus_1")}}}
-	if _, err := NewService(w, w).Ask(postgres.WithLivemode(t.Context(), true), "t1", "acme"); !errors.Is(err, errs.ErrUnavailable) {
+	w := &panicking{world{customers: map[string]Marks{"acme": gated("hc_cus_1")}}}
+	if _, err := NewService(w, w).Ask(t.Context(), "t1", "acme"); !errors.Is(err, errs.ErrUnavailable) {
 		t.Errorf("%v, want unavailable", err)
 	}
 }

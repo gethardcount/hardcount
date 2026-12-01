@@ -27,7 +27,8 @@ export interface GateDecision {
      * `stop_when_credit_runs_out` is off. Refused: `credit_used_up`;
      * `no_subscription`, no active subscription bills the usage;
      * `unknown_customer`, no customer has this ID in this account and
-     * mode; `archived_customer`; `no_customer`, the ID is empty.
+     * mode; `archived_customer`; `no_customer`, the parameter is missing
+     * or empty.
      */
   reason: GateDecisionReason;
   /** The ID asked about. */
@@ -54,6 +55,9 @@ export interface GateDecision {
      * @nullable
      */
   age_seconds: number | null;
-  /** How long to keep this answer, in seconds. */
+  /**
+     * How long to keep this answer, in seconds, 1 to 5. Asking sooner
+     * gives the same answer, unless the customer changed.
+     */
   ask_again_seconds: number;
 }

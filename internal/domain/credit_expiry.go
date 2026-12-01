@@ -106,7 +106,15 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 		LIMIT 1`
 }
 
-// creditDrawPendingWhereSQL is the rule both forms read: an invoice row
+// CustomerDrawsPendingSQL is a FROM list of the invoices, aliased i, that are
+// still to draw on credit of the customer, given as SQL expressions: case (ii) of
+// CreditDrawOwedSQL for a grant with no expiry.
+func CustomerDrawsPendingSQL(tenantID, customerID string) string {
+	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id, NULL::timestamptz AS expires_at) g
+		   JOIN invoices i ON ` + creditDrawPendingWhereSQL("g", "")
+}
+
+// creditDrawPendingWhereSQL is the rule every form reads: an invoice row
 // aliased i, issued while the grant row aliased g was live, that is a draft or
 // queued for collection, so its collection is still to draw on the grant.
 func creditDrawPendingWhereSQL(g, except string) string {

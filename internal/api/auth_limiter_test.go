@@ -75,7 +75,7 @@ func TestAuthLimiter_KeepsLimitingWithoutRedis(t *testing.T) {
 // had /v1/auth or /v1/bootstrap kept it, password guessing would have got
 // ten times looser with it.
 func TestPreSignInRoutes_UseTheAuthLimit(t *testing.T) {
-	limits := config.RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 3, IngestPerSecond: 1000}
+	limits := config.RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 3, IngestPerSecond: 1000, GatePerSecond: 200}
 	srv := NewServer(&postgres.DB{}, nil, nil, WithRateLimits(limits))
 
 	// An invalid body is refused with 400 before either handler touches the
@@ -139,7 +139,7 @@ func TestLimiters_OutageModesInProduction(t *testing.T) {
 		"public pages": {srv.publicPageLimiter, 60, "fails closed"},
 		"sign-in":      {srv.authLimiter, 3, "counts locally"},
 		"ingest":       {srv.ingestLimiter, 3, "fails open"},
-		"gate":         {srv.gateLimiter, 3, "fails open"},
+		"gate":         {srv.gateLimiter, 3, "counts locally"},
 	} {
 		if got := mode(tc.limiter, tc.limit); got != tc.want {
 			t.Errorf("%s limiter without Redis in production: %s, want %s", name, got, tc.want)

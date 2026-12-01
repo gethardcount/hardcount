@@ -21,7 +21,7 @@ original text.
 
 ### Added
 
-- **A gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses a customer whose prepaid credit is used up, if **Stop when credit runs out** is on: it is for new customers, and off for yours from before, so turn it on for prepaid ones ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
+- **Your gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses one whose prepaid credit is used up, when **Stop when credit runs out** is on: for new customers, so turn it off for those you bill by invoice. Yours from before have it off ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
 
 ### Fixed
 

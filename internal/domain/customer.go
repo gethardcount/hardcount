@@ -60,8 +60,8 @@ type Customer struct {
 	AdditionalEmails []string       `json:"additional_emails,omitempty"`
 	Status           CustomerStatus `json:"status"`
 	// StopWhenCreditRunsOut is whether the gate (GET /v1/gate) refuses the
-	// customer once their credit is used up. A customer billed by invoice has
-	// it off: with no credit, the gate would refuse every request of theirs.
+	// customer once their credit is used up. An operator turns it off for a
+	// customer billed by invoice, who holds no credit and would be refused.
 	StopWhenCreditRunsOut bool `json:"stop_when_credit_runs_out"`
 	// EmailStatus is the deliverability signal that bounce-capture hooks set.
 	// Most rows stay 'unknown' until a send outcome is seen. A partner that

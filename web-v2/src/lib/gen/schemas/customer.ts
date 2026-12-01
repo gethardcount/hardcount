@@ -64,9 +64,10 @@ export interface Customer {
   status: CustomerStatus;
   /**
      * Whether `GET /v1/gate` refuses the customer once their prepaid
-     * credit is used up. Off for a customer billed by invoice, who has
-     * no credit. It changes nothing else: Hardcount itself never refuses
-     * usage.
+     * credit is used up. On for a new customer, off for one from before
+     * the release that added it. Turn it off for a customer you bill by
+     * invoice: they hold no credit, so the gate would refuse them. It
+     * changes nothing else: Hardcount itself never refuses usage.
      */
   stop_when_credit_runs_out: boolean;
   /** When the customer was created. */

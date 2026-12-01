@@ -15,7 +15,8 @@
 export type AskGateParams = {
 /**
  * Your ID for the customer (`external_id`), as your usage names it.
- * Spaces at the ends are trimmed.
+ * Spaces at the ends are trimmed. Missing or empty answers
+ * `no_customer`.
  */
 external_customer_id?: string;
 };

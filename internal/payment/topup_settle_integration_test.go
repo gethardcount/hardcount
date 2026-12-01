@@ -220,8 +220,6 @@ type failingFunder struct{}
 
 func (failingFunder) LockCustomerCreditTx(context.Context, *sql.Tx, string, string) error { return nil }
 
-func (failingFunder) CreditChanged(context.Context, string, string) {}
-
 func (failingFunder) GrantCommitForInvoiceTx(context.Context, *sql.Tx, string, string, string, string, string, int64, *time.Time) (domain.CreditLedgerEntry, error) {
 	return domain.CreditLedgerEntry{}, errors.New("ledger unavailable")
 }
