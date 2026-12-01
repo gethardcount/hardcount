@@ -278,7 +278,11 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.Cu
 		return domain.Customer{}, err
 	}
 	defer postgres.Rollback(tx)
+	return s.GetTx(ctx, tx, id)
+}
 
+// GetTx is Get on the caller's transaction (TxTenant).
+func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, id string) (domain.Customer, error) {
 	c, err := s.scanCustomerFull(tx.QueryRowContext(ctx,
 		`SELECT `+customerFullCols+` FROM customers WHERE id = $1`, id))
 	if err == sql.ErrNoRows {

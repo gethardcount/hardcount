@@ -180,10 +180,13 @@ func (m *memStore) GetPlan(_ context.Context, tenantID, id string) (domain.Plan,
 	return p, nil
 }
 
+// GetPlanTx finds the plan in any tenant: the fake has no transaction to name
+// one, so a test of what a transaction sees needs the real store.
 func (m *memStore) GetPlanTx(_ context.Context, _ *sql.Tx, id string) (domain.Plan, error) {
 	return m.GetPlan(context.Background(), m.plans[id].TenantID, id)
 }
 
+// PlanCodesTx returns every tenant's, for the same reason.
 func (m *memStore) PlanCodesTx(context.Context, *sql.Tx) ([]string, error) {
 	var out []string
 	for _, p := range m.plans {

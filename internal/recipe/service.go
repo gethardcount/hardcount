@@ -27,8 +27,8 @@ type PricingWriter interface {
 	// CreatePlanWithPricesTx creates a plan and its prices on tx, with the
 	// checks POST /v1/plans runs.
 	CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error)
-	// PlanCodesTx returns the codes of the account's plans, on the install's
-	// own transaction.
+	// PlanCodesTx returns the codes of the plans the install's own transaction
+	// sees: its account's, in its mode.
 	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
 }
 

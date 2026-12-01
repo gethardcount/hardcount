@@ -46,9 +46,11 @@ type Store interface {
 	CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error)
 	CreatePlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error)
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
-	// GetPlanTx is GetPlan on the caller's transaction.
+	// GetPlanTx is GetPlan on the caller's transaction, which names the tenant
+	// and the mode (TxTenant).
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
-	// PlanCodesTx returns the plans' codes, on the caller's transaction.
+	// PlanCodesTx returns the codes of the plans the caller's transaction sees:
+	// one tenant's, in one mode (TxTenant).
 	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
 	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)

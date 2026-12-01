@@ -398,7 +398,7 @@ type UsageAggregator interface {
 // PricingReader reads plans, meters, plan prices and overrides.
 type PricingReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
-	// GetPlanTx is GetPlan on the caller's transaction.
+	// GetPlanTx is GetPlan on the caller's transaction (TxTenant).
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 	// PlanPricesAt returns the plan's prices that take part at `at`, each with

@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -128,11 +133,11 @@ func TestE2E_PoolConnections_AsManyInstallsAtOnceAsConnections(t *testing.T) {
 	}
 }
 
-// Issuing one credit note many times at once, with fewer connections than
-// requests: one issues it, the others answer, and none waits for the pool with
-// the invoice locked.
+// Issuing one credit note many times at once, when each has its transaction and
+// the pool has no connection left: one issues it, and each of the others ends
+// its transaction before it reads what the note has become.
 func TestE2E_PoolConnections_OneCreditNoteIssuedManyTimesAtOnce(t *testing.T) {
-	const issues, connections = 6, 3
+	const issues = 6
 	r := newPoolRig(t)
 	admin := testutil.AdminPool(t)
 	inv := flowStr(r.call(http.MethodPost, "/v1/invoices", map[string]any{
@@ -143,7 +148,7 @@ func TestE2E_PoolConnections_OneCreditNoteIssuedManyTimesAtOnce(t *testing.T) {
 		"invoice_id": inv, "reason": "goodwill", "lines": []map[string]any{{"description": "Off", "quantity": 1, "unit_amount_cents": 1000}},
 	}, 201), "id")
 	held := hold(t, admin, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv)
-	r.capPool(connections)
+	r.capPool(issues)
 	codes := make(chan int, issues)
 	for range issues {
 		r.running.Go(func() {
@@ -151,19 +156,80 @@ func TestE2E_PoolConnections_OneCreditNoteIssuedManyTimesAtOnce(t *testing.T) {
 			codes <- code
 		})
 	}
-	testutil.WaitForLockWaiters(t, context.Background(), admin, "", connections)
+	testutil.WaitForLockWaiters(t, context.Background(), admin, "", issues)
+	r.capPool(issues - 1)
 	held.release()
 	for i := range issues {
 		select {
 		case code := <-codes:
-			if code != http.StatusOK && code != http.StatusConflict {
-				t.Errorf("issue answered %d, want 200 or 409", code)
+			if code != http.StatusOK {
+				t.Errorf("issue answered %d, want 200", code)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%d of %d issues answered in 10 s", i, issues)
 		}
 	}
 }
+
+// As many customers as the pool has connections open the link of a
+// payment-update email at once. gate lets none go on until each has its
+// transaction.
+func TestE2E_PoolConnections_AsManyPaymentLinksAtOnceAsConnections(t *testing.T) {
+	const opens = 4
+	_ = testutil.SetupTestDB(t)
+	gate := &queryGate{sql: "SELECT COALESCE(invoice_number, ''), amount_due_cents", n: opens, open: make(chan struct{})}
+	r := newPoolRigOn(t, testutil.OpenTracedDB(t, gate))
+	cust := r.customer(0)
+	inv := flowStr(r.call(http.MethodPost, "/v1/invoices", map[string]any{
+		"customer_id": cust, "line_items": []map[string]any{{"description": "Work", "quantity": 1, "unit_amount_cents": 5000}},
+	}, 201), "id")
+	token, err := payment.NewTokenService(r.db).Create(callerCtx(r.tenantID, false), r.tenantID, cust, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.capPool(opens)
+	codes := make(chan int, opens)
+	for range opens {
+		r.running.Go(func() {
+			code, _ := serveJSON(r.srv, "", http.MethodGet, "/v1/public/payment-updates/"+token, context.Background(), nil)
+			codes <- code
+		})
+	}
+	for i := range opens {
+		select {
+		case code := <-codes:
+			if code != http.StatusOK {
+				t.Errorf("the link answered %d, want 200", code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%d of %d links answered in 10 s", i, opens)
+		}
+	}
+}
+
+// queryGate holds each query that starts with sql until n of them have come,
+// or for ten seconds.
+type queryGate struct {
+	sql  string
+	n    int64
+	come atomic.Int64
+	open chan struct{}
+}
+
+func (g *queryGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.TrimSpace(d.SQL), g.sql) {
+		if g.come.Add(1) == g.n {
+			close(g.open)
+		}
+		select {
+		case <-g.open:
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return ctx
+}
+
+func (*queryGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type poolRig struct {
 	t            *testing.T
@@ -186,7 +252,11 @@ func startPoolRig(t *testing.T, db *postgres.DB) *poolRig {
 
 func newPoolRig(t *testing.T) *poolRig {
 	t.Helper()
-	db := testutil.SetupTestDB(t)
+	return newPoolRigOn(t, testutil.SetupTestDB(t))
+}
+
+func newPoolRigOn(t *testing.T, db *postgres.DB) *poolRig {
+	t.Helper()
 	r := startPoolRig(t, db)
 	r.tenantID = testutil.CreateTestTenant(t, db, "Pool Connections Co")
 	r.auth = "Bearer " + createAPIKeyWithMode(t, db, r.tenantID, false)

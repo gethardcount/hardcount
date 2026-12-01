@@ -318,13 +318,14 @@ func (s *PostgresStore) GetPlan(ctx context.Context, tenantID, id string) (domai
 	return s.GetPlanTx(ctx, tx, id)
 }
 
-// GetPlanTx is GetPlan on the caller's transaction.
+// GetPlanTx is GetPlan on the caller's transaction, whose row-level security
+// limits it to one tenant and mode (TxTenant).
 func (s *PostgresStore) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
 	return scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1`, id))
 }
 
-// PlanCodesTx returns the codes of the tenant's plans, on the caller's
-// transaction.
+// PlanCodesTx returns the codes of the plans the caller's transaction sees,
+// whose row-level security limits it to one tenant and mode (TxTenant).
 func (s *PostgresStore) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT code FROM plans`)
 	if err != nil {
