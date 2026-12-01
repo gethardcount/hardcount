@@ -91,7 +91,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [048](048-credit-clawback-tax-reversal.md) | 2026-06-06 | Deprecated (2026-11-29) | Credits | Credit clawbacks go through a credit note, so the proportional tax is reversed too |
 | [049](049-payment-settlement-primitive.md) | 2026-06-07 | Accepted | Payments | One idempotent settle step owns each Stripe charge's paid or failed outcome and side effects |
 | [050](050-unpaid-source-proration-policy.md) | 2026-06-08 | Deprecated (2026-11-29) | Subscriptions | While the period invoice is unpaid, block changes that charge more; adjust ones that credit |
-| [051](051-remove-customer-self-serve-portal.md) | 2026-06-09 | Accepted | Product scope | Remove the customer self-serve portal; it is a B2C pattern our users do not need |
+| [051](051-remove-customer-self-serve-portal.md) | 2026-06-09 | Accepted (amended 2026-12-01) | Product scope | Remove the customer self-serve portal; it is a B2C pattern our users do not need |
 | [052](052-customer-tax-status-engine-determined-vs-override.md) | 2026-06-15 | Accepted | Tax | The tax engine decides tax status by default; manual reverse-charge or exempt overrides it |
 | [053](053-explicit-payment-method-at-charge.md) | 2026-06-17 | Accepted | Payments | Hardcount picks the card to charge and names it on the charge; Stripe never chooses |
 | [054](054-effective-unit-price-decimal-display.md) | 2026-06-17 | Accepted | Invoices | Show per-unit prices at full precision; one backend function picks the billed or effective rate |

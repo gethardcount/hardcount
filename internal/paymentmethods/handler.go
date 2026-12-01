@@ -87,10 +87,7 @@ func (h *Handler) SetAuditLogger(a AuditWriter) { h.auditLogger = a }
 func (h *Handler) SetCooldown(c CooldownGate) { h.cooldown = c }
 
 // OperatorRoutes mounts the operator-side PM surface under
-// /v1/customers/{customer_id}/payment-methods. Same Service backs both
-// surfaces — the only difference is where customer_id comes from
-// (portal session ctx vs URL path) and how auth is gated (portal
-// session vs operator API key). Industry parity: Chargebee, Lago, Orb
+// /v1/customers/{customer_id}/payment-methods. Industry parity: Chargebee, Lago, Orb
 // all expose operator-side list/setDefault/detach + a "send setup
 // link" affordance. Card-data entry stays customer-side via Stripe
 // Checkout, keeping every tenant in PCI SAQ-A scope. See
@@ -101,7 +98,7 @@ func (h *Handler) OperatorRoutes() chi.Router {
 	r.Post("/{pmID}/default", h.operatorSetDefault)
 	r.Delete("/{pmID}", h.operatorDetach)
 	// Mint a Stripe Checkout setup-session URL that the operator can
-	// hand to the customer (copy, email, magic-link wrap) so the
+	// hand to the customer (copy, email) so the
 	// customer can add a card themselves. The card data never touches
 	// the operator's dashboard — it goes browser → Stripe.js → Stripe.
 	r.Post("/setup-session", h.operatorCreateSetupSession)
@@ -237,7 +234,7 @@ type SendSetupEmailRequest struct {
 // SendSetupEmailResponse echoes the recipient address back to the
 // dashboard so the toast can read "Setup link sent to billing@acme.com"
 // — useful confirmation when a customer has multiple addresses on
-// different surfaces (profile vs billing_profile vs portal session).
+// different surfaces (profile vs billing_profile).
 type SendSetupEmailResponse struct {
 	To      string `json:"to"`
 	Subject string `json:"subject"`
@@ -257,7 +254,7 @@ type SendSetupEmailResponse struct {
 // don't fail the operator's action; they show up as stuck-pending
 // rows on the email_outbox dashboard. Bringing this path into the
 // outbox parity matches every other email producer (invoice /
-// dunning / receipt / magic-link / etc.).
+// dunning / receipt / etc.).
 //
 // Failure modes:
 //   - Customer has no email → 422 with code 'missing_email'

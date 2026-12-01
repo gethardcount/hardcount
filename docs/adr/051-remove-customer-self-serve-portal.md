@@ -1,6 +1,6 @@
 # ADR-051: Remove the customer self-serve portal
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-01)
 - Date: 2026-06-09
 - Relates: ADR-039 (coupons cut — same retain-schema pattern), the B2B-not-B2B2C auth stance, the positioning wedge (AI-native, self-host)
 
@@ -38,12 +38,16 @@ This reverses the freeze-don't-cut call recorded earlier the same day: the resea
 - **Lifecycle** — cancel/resume via the **operator dashboard** (the B2B norm).
 - **Email blind index** — retained (it also powers bounce reporting + recipient suppression, not just magic-link lookup).
 
-## Retain, don't drop
+## Retain, don't drop (until 2026-12-01)
 
-The `customer_portal_sessions` and `customer_portal_magic_links` **tables are retained** (same pattern as ADR-039 coupons): rebuild is a thin handler over surviving services if a future ICP (B2C/SMB self-serve SaaS) needs it. No DROP migration.
+The `customer_portal_sessions` and `customer_portal_magic_links` tables were kept, because a rebuild would have been a thin handler over them. Migration 00265 drops them, with `billing_provider_connections`, which nothing used either (see the amendment).
 
 ## Consequences
 
 - ~3,000 LOC removed; cleaner B2B positioning; the codebase no longer carries a customer-facing surface for an audience that doesn't exist yet.
 - Customer auth surfaces are now: **hosted-invoice token + cost-dashboard token** only (portal-session + magic-link removed). Amends the B2B-not-B2B2C surface list.
 - Rebuild trigger: a design partner whose end-customers self-manage billing (a B2C/SMB ICP shift). Until then, operator + hosted-invoice + cost-dashboard cover the B2B flows.
+
+## Amendment 2026-12-01: the tables are gone
+
+Nothing read or wrote `customer_portal_sessions`, `customer_portal_magic_links` or `billing_provider_connections`. Migration 00265 drops all three; its Down makes them again, empty. A portal would be designed anew.

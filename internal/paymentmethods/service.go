@@ -88,8 +88,7 @@ type Service struct {
 
 // setupCompletePath is the SPA route Stripe Checkout redirects to
 // after a successful (or canceled) setup-session. Public, no auth —
-// the customer landing here got there from an email link, they don't
-// have a portal session. The page reads ?status=success|cancel from
+// the customer landing here got there from an email link. The page reads ?status=success|cancel from
 // the query string for the appropriate copy.
 const setupCompletePath = "/payment-method-added"
 
