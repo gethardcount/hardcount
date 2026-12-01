@@ -2,6 +2,7 @@
 import asyncio
 import http.server
 import json
+import logging
 import pathlib
 import threading
 import types
@@ -35,18 +36,20 @@ class Hardcount:
         if isinstance(answer, Exception):
             raise answer
         status, body = answer if isinstance(answer, tuple) else (200, answer)
-        return httpx.Response(status, json=body)
+        return httpx.Response(status, content=body if isinstance(body, bytes) else json.dumps(body), headers={"location": "/login"} if status // 100 == 3 else {})
 
 
 class Clock:
+    """The gate's own clock. asyncio's goes on."""
     now = 1000.0
+
+    def __call__(self):
+        return self.now
 
 
 @pytest.fixture
-def clock(monkeypatch):
-    monkeypatch.setattr(hardcount_litellm.time, "monotonic", lambda: Clock.now)
-    Clock.now = 1000.0
-    return Clock
+def clock():
+    return Clock()
 
 
 def make(hardcount, **settings):
@@ -129,38 +132,80 @@ def test_what_hardcount_bills_is_asked_about():
     assert hardcount_litellm.NOT_ASKED <= {row[0] for row in rows}  # no name LiteLLM does not have
 
 
-@pytest.mark.parametrize("call_type, customer, want", [
-    ("agenerate_content", "acme", 402),
-    ("agenerate_content_stream", "acme", 402),
-    ("acompletion", "acme", None),  # already asked about
-    (None, "acme", None),
-])
-def test_the_generate_content_routes(call_type, customer, want):
-    hardcount = Hardcount(ZERO)
-    enum = types.SimpleNamespace(value=call_type) if call_type else None
+ME, OTHER = {"user_api_key_end_user_id": "zero-me"}, {"user_api_key_end_user_id": "good"}
+NONE = {"user_api_key_end_user_id": None}
 
-    async def run():
-        return await make(hardcount).async_pre_call_deployment_hook({"metadata": {"user_api_key_end_user_id": customer}}, enum)
+
+# Where LiteLLM puts the customer depends on the path; a caller can fill the other place.
+@pytest.mark.parametrize("call_type, kwargs, asked, want", [
+    ("agenerate_content", {"metadata": ME}, {"zero-me"}, 402),
+    ("agenerate_content_stream", {"metadata": ME}, {"zero-me"}, 402),
+    ("agenerate_content", {"litellm_metadata": ME, "metadata": {}}, {"zero-me"}, 402),
+    ("agenerate_content", {"litellm_metadata": ME, "metadata": OTHER}, None, 402),
+    ("agenerate_content", {"metadata": ME, "litellm_metadata": OTHER}, None, 402),
+    ("agenerate_content", {"litellm_metadata": NONE, "metadata": OTHER}, None, 403),
+    ("agenerate_content", {"litellm_metadata": OTHER, "metadata": OTHER}, {"good"}, None),
+    ("agenerate_content", {}, {""}, 403),
+    ("agenerate_content", {"metadata": "text", "litellm_metadata": None}, {""}, 403),
+    ("allm_passthrough_route", {}, {""}, 403),
+    ("allm_passthrough_route", {"metadata": OTHER}, {"good"}, None),
+    (None, {"retrieval_config": {}, "metadata": ME}, {"zero-me"}, 402),
+    (None, {"retrieval_config": {}, "metadata": OTHER}, {"good"}, None),
+    (None, {"ingest_options": {}, "metadata": ME}, {"zero-me"}, 402),
+    (None, {"ingest_options": {}}, {""}, 403),
+    (None, {"metadata": ME}, set(), None),  # a read, such as the list of batches
+    ("acompletion", {"metadata": ME}, set(), None),  # asked about already
+    ("acompletion", {"metadata": NONE}, set(), None),  # LiteLLM's own calls, such as a health check
+    ("aretrieve_batch", {"metadata": ME}, set(), None),
+])
+def test_the_deployment_hook(call_type, kwargs, asked, want):
+    def answer(request):
+        customer = request.url.params.get("external_customer_id")
+        seen.add(customer)
+        return httpx.Response(200, json=refused("no_customer") if not customer else ZERO if customer.startswith("zero") else SERVE)
+    seen = set()
+    gate = Gate("http://hardcount", "k", transport=httpx.MockTransport(answer))
+    enum = types.SimpleNamespace(value=call_type) if call_type else None
     if want is None:
-        assert asyncio.run(run()) is None and hardcount.asked == []
+        assert asyncio.run(gate.async_pre_call_deployment_hook(kwargs, enum)) is None
     else:
         with pytest.raises(HTTPException) as err:
-            asyncio.run(run())
-        assert err.value.status_code == want and hardcount.asked == [customer]
+            asyncio.run(gate.async_pre_call_deployment_hook(kwargs, enum))
+        assert err.value.status_code == want
+    assert asked is None or seen == asked
 
 
-def test_an_answer_is_kept_as_long_as_the_server_says(clock):
-    hardcount = Hardcount(SERVE, ZERO)
-    gate = make(hardcount)
+@pytest.mark.parametrize("says, kept", [
+    (5, 5), (1, 1), (2.5, 2.5), ("3", 3),
+    (0, 1), (-1, 1), (None, 1), ([], 1), ("soon", 1), (float("nan"), 1), (10**9, 5), (10**400, 1), (float("inf"), 5),
+])
+def test_an_answer_is_kept_for_1_to_5_seconds_as_the_server_says(clock, says, kept):
+    hardcount = Hardcount({**SERVE, "ask_again_seconds": says}, ZERO)
+    gate = make(hardcount, clock=clock)
 
     async def run():
         got = [await call(gate)]
-        clock.now += 4.9
+        clock.now += kept - 0.1
         got.append(await call(gate))
         clock.now += 0.2
         got.append(await call(gate))
         return got
     assert asyncio.run(run()) == [200, 200, 402]
+    assert len(hardcount.asked) == 2
+
+
+def test_an_answer_with_no_time_to_keep_it_is_kept_a_second(clock):
+    hardcount = Hardcount({"serve": True, "reason": "credit_left"})
+    gate = make(hardcount, clock=clock)
+
+    async def run():
+        await call(gate)
+        clock.now += 0.9
+        await call(gate)
+        assert len(hardcount.asked) == 1
+        clock.now += 0.2
+        await call(gate)
+    asyncio.run(run())
     assert len(hardcount.asked) == 2
 
 
@@ -198,7 +243,7 @@ def test_a_caller_that_goes_away_does_not_end_the_ask():
     (None, "refuse", 0, 503),
 ])
 def test_when_hardcount_cannot_answer(clock, failure, last, on_error, age, want):
-    gate = make(Hardcount(*([last] if last else []), failure), on_error=on_error, last_answer_seconds=300)
+    gate = make(Hardcount(*([last] if last else []), failure), on_error=on_error, last_answer_seconds=300, clock=clock)
 
     async def run():
         if last:
@@ -208,9 +253,14 @@ def test_when_hardcount_cannot_answer(clock, failure, last, on_error, age, want)
     assert asyncio.run(run()) == want
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
-def test_a_wrong_call_never_serves(clock, status):
-    gate = make(Hardcount(SERVE, (status, {})), on_error="serve", unknown="serve")
+@pytest.mark.parametrize("answer", [
+    (400, {}), (401, {}), (403, {}), (404, {}), (414, b""), (422, {}), (201, SERVE), (204, b""),
+    (301, b""), (302, b""), (307, b""), (308, b"Moved"),  # not followed
+    (200, b"<!doctype html>"), (200, b"text"), (200, b""), (200, b"\xff\xfe"), (200, []), (200, {}), (200, {"serve": "yes"}), (200, {"serve": 1}),
+    httpx.UnsupportedProtocol("no http://"), httpx.LocalProtocolError("illegal header"), httpx.DecodingError("not gzip"),
+])
+def test_an_answer_that_is_not_the_gates_never_serves(clock, answer):
+    gate = make(Hardcount(SERVE, answer), on_error="serve", unknown="serve", clock=clock)
 
     async def run():
         got = [await call(gate)]
@@ -219,15 +269,47 @@ def test_a_wrong_call_never_serves(clock, status):
     assert asyncio.run(run()) == [200, 503, 503]
 
 
-@pytest.mark.parametrize("body", [[], {}, {"serve": "yes"}, "text"])
-def test_an_answer_that_is_not_the_gates_never_serves(body):
-    assert statuses(make(Hardcount((200, body)), on_error="serve"), "acme") == [503]
+def test_a_fault_of_the_plugin_never_serves(clock, caplog):
+    gate = make(Hardcount(SERVE, TypeError("a bug")), on_error="serve", unknown="serve", clock=clock)
+
+    async def run():
+        got = [await call(gate)]
+        clock.now += 6
+        return got + [await call(gate), await call(gate)]
+    assert asyncio.run(run()) == [200, 503, 503]
+    assert [(r.levelname, "fault of the plugin" in r.message, r.exc_info[0]) for r in caplog.records if r.name == "hardcount"] == [("ERROR", True, TypeError)]
+
+
+# One line a second for each kind, saying what happened to which customer.
+@pytest.mark.parametrize("failure, level, text", [
+    ((503, {}), "WARNING", "no answer about customer 'c0': HTTP 503"),
+    ((401, b"revoked"), "ERROR", "the ask about customer 'c0' did not get the gate's answer: HTTP 401: revoked. The call is refused"),
+])
+def test_what_is_logged_in_a_second(clock, caplog, failure, level, text):
+    gate = make(Hardcount(failure), clock=clock)
+
+    async def run(first, calls):
+        for i in range(first, first + calls):
+            await call(gate, "c%d" % i)
+            await call(gate, "c%d" % i)
+    asyncio.run(run(0, 100))
+    lines = [(r.levelname, r.message) for r in caplog.records if r.name == "hardcount"]
+    assert len(lines) == 1 and lines[0][0] == level and text in lines[0][1]
+    clock.now += 1.1
+    gate.client = None  # of the loop that ended
+    asyncio.run(run(100, 1))
+    assert len([r for r in caplog.records if r.name == "hardcount"]) == 2
+
+
+def test_an_ask_that_takes_too_long_is_no_answer(monkeypatch):
+    monkeypatch.setattr(hardcount_litellm, "TIMEOUT", 0.05)
+    assert statuses(make(Hardcount(SERVE, wait=5), on_error="refuse"), "acme") == [503]
 
 
 @pytest.mark.parametrize("failure, want", [((503, {}), 200), ((401, {}), 503)])
 def test_a_failed_ask_is_not_made_again_for_a_second(clock, failure, want):
     hardcount = Hardcount(failure, failure, SERVE)
-    gate = make(hardcount, on_error="serve")
+    gate = make(hardcount, on_error="serve", clock=clock)
 
     async def run():
         got = [await call(gate) for _ in range(3)] + [await call(gate, "other")]
@@ -237,22 +319,32 @@ def test_a_failed_ask_is_not_made_again_for_a_second(clock, failure, want):
     assert hardcount.asked == ["acme", "other", "acme"] and "acme" not in gate.failed
 
 
-@pytest.mark.parametrize("answer", [SERVE, (503, {})])
-def test_it_holds_no_more_than_it_needs(clock, answer):
-    hardcount = Hardcount(*[answer] * 10000, SERVE)
-    gate = make(hardcount)
+@pytest.mark.parametrize("answer, kind", [(SERVE, "answers"), ((503, {}), "failed")])
+def test_it_holds_the_newest_customers_only(clock, answer, kind):
+    gate = make(Hardcount(answer), held=3, clock=clock)
 
     async def run():
-        for i in range(10000):
-            await call(gate, "c%d" % i)
-        clock.now += 301
-        await call(gate, "last")
+        for customer in ("a", "b", "c"):
+            await call(gate, customer)
+        clock.now += 6
+        for customer in ("a", "d"):  # a is asked about again: b is now the oldest
+            await call(gate, customer)
     asyncio.run(run())
-    assert list(gate.answers) == ["last"] and gate.asking == {} and gate.failed == {}
+    assert list(getattr(gate, kind)) == ["c", "a", "d"] and gate.asking == {}
+
+
+def test_a_name_no_customer_can_have_is_not_asked_about():
+    hardcount = Hardcount(SERVE)
+    gate = make(hardcount)
+    assert statuses(gate, "a" * 256, "é" * 128, "\ud800", "a" * 255) == [403, 403, 403, 200]
+    assert hardcount.asked == ["a" * 255]
+    assert statuses(make(hardcount, unknown="serve"), "a" * 256) == [200]
 
 
 @pytest.mark.parametrize("settings", [
     {"url": None}, {"key": ""}, {"on_error": "maybe"}, {"unknown": "yes"},
+    {"last_answer_seconds": "abc"}, {"last_answer_seconds": "nan"}, {"last_answer_seconds": "inf"}, {"last_answer_seconds": "-1"}, {"last_answer_seconds": "3601"},
+    {"last_answer_seconds": ""}, {"last_answer_seconds": "0.5"},
 ])
 def test_wrong_settings_stop_the_proxy(settings):
     with pytest.raises(Misconfigured):
@@ -266,8 +358,10 @@ def server():
         def do_GET(self):
             status, body = httpd.answer
             self.send_response(status)
+            if status // 100 == 3:
+                self.send_header("location", httpd.url + "/elsewhere")
             self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
+            self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
         def log_message(self, *args):
             pass
@@ -286,7 +380,12 @@ def server():
     ((403, {}), True),
     ((404, {}), True),
     ((200, {"status": "ok"}), True),  # something else answers there
+    ((200, b"<!doctype html>"), True),
+    ((200, b""), True),
+    ((301, b""), True),
+    ((308, b""), True),
     ((200, SERVE), True),
+    ((200, {"serve": True, "reason": "no_customer"}), True),
 ])
 def test_the_ask_at_start(server, answer, stops):
     server.answer = answer
@@ -296,6 +395,18 @@ def test_the_ask_at_start(server, answer, stops):
             gate.check()
     else:
         gate.check()
+
+
+@pytest.mark.parametrize("url, key", [
+    ("hardcount.example.com", "k"),  # no http://
+    ("ftp://hardcount.example.com", "k"),
+    ("http://hardcount.example.com:port", "k"),
+    (None, "k\n"),
+    (None, "hc_ingest_test_…"),  # as the docs write it
+])
+def test_a_url_or_key_that_cannot_be_sent_stops_the_proxy(server, url, key):
+    with pytest.raises(Misconfigured):
+        Gate(url or server.url, key).check()
 
 
 def test_no_hardcount_at_start_is_not_a_reason_to_stop(server):
@@ -309,8 +420,8 @@ def test_the_environment(server, monkeypatch):
     for name, value in {"URL": server.url + "/", "INGEST_KEY": "k", "ON_ERROR": "refuse", "UNKNOWN_CUSTOMER": "serve", "LAST_ANSWER_SECONDS": "60"}.items():
         monkeypatch.setenv("HARDCOUNT_" + name, value)
     gate = hardcount_litellm.from_environment()
-    assert (gate.url, gate.on_error, gate.unknown, gate.last_answer_seconds) == (server.url + "/v1/gate", "refuse", "serve", 60.0)
+    assert (gate.url, gate.on_error, gate.unknown, gate.last_answer_seconds) == (server.url + "/v1/gate", "refuse", "serve", 60)
     for name in ("ON_ERROR", "UNKNOWN_CUSTOMER", "LAST_ANSWER_SECONDS"):
         monkeypatch.delenv("HARDCOUNT_" + name)
     gate = hardcount_litellm.from_environment()
-    assert (gate.on_error, gate.unknown, gate.last_answer_seconds) == ("serve", "refuse", 300.0)
+    assert (gate.on_error, gate.unknown, gate.last_answer_seconds) == ("serve", "refuse", 300)

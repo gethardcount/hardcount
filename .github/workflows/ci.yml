@@ -861,9 +861,10 @@ jobs:
         with:
           python-version: '3.13'
           cache: 'pip'
-          cache-dependency-path: integrations/litellm/requirements-test.txt
+          cache-dependency-path: integrations/litellm/requirements-test.lock
 
-      - run: pip install -r integrations/litellm/requirements-test.txt
+      # Every package is pinned. The lock's first lines say how it is made.
+      - run: pip install --require-hashes -r integrations/litellm/requirements-test.lock
       - run: python -m pytest -q
         working-directory: integrations/litellm
         env:

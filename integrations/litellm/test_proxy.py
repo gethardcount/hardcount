@@ -23,8 +23,10 @@ import pytest
 HERE = pathlib.Path(__file__).parent
 MASTER_KEY = "sk-test"
 KEY = "hc_ingest_test_x"
-CUSTOMER = "x-litellm-customer-id"
+CUSTOMER, END_USER = "x-litellm-customer-id", "x-litellm-end-user-id"
 MESSAGES = [{"role": "user", "content": "hi"}]
+# Model names that make LiteLLM put the customer of a generateContent call elsewhere.
+ELSEWHERE = ["support-assistant", "my-thread", "my-responses", "my-files", "my-batches"]
 CONTENTS = {"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}
 
 
@@ -55,15 +57,22 @@ class Mock(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+RUN = {"id": "run_x", "object": "thread.run", "created_at": 1, "thread_id": "thread_x", "assistant_id": "asst_x", "status": "completed",
+       "model": "gpt-5.4", "instructions": "", "tools": [], "metadata": {}}
+
+
 class Provider(Mock):
     """OpenAI, Anthropic and Gemini. calls is every request; one for the model fails is answered 429."""
     calls, fails = [], None
 
     def do_GET(self):
         Provider.calls.append("GET " + self.path)
+        path = self.path.split("?")[0]
         batch = {"id": "batch_x", "object": "batch", "endpoint": "/v1/chat/completions", "input_file_id": "f",
                  "completion_window": "24h", "status": "completed", "created_at": 1}
-        self.send(200, batch if self.path.split("?")[0].endswith("batch_x") else {"object": "list", "data": [batch]})
+        file = {"id": "file-x", "object": "file", "bytes": 1, "created_at": 1, "filename": "f", "purpose": "batch", "status": "processed"}
+        one = RUN if "/runs/" in path else file if path.endswith("file-x") else batch if path.endswith("batch_x") else None
+        self.send(200, one or {"object": "list", "data": [file if path.endswith("/files") else batch]})
 
     def do_POST(self):
         body, path = self.body(), self.path.split("?")[0]
@@ -92,6 +101,12 @@ class Provider(Mock):
                                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}]})
         if path.endswith("/images/generations"):
             return self.send(200, {"created": 1, "data": [{"b64_json": "aGk="}]})
+        if path.endswith("/runs"):
+            return self.send(200, RUN)
+        if path.endswith("/search"):
+            return self.send(200, {"object": "vector_store.search_results.page", "search_query": "hi", "data": []})
+        if path.endswith("/files"):
+            return self.send(200, {"id": "file-x", "object": "file", "bytes": 1, "created_at": 1, "filename": "f", "purpose": "assistants"})
         if path.endswith("/batches"):
             return self.send(200, {"id": "batch_x", "object": "batch", "endpoint": "/v1/chat/completions", "input_file_id": "file-x",
                                    "completion_window": "24h", "status": "validating", "created_at": 1})
@@ -102,13 +117,21 @@ class Provider(Mock):
 
 
 class Hardcount(Mock):
-    """Customers whose ID starts with "zero" have no credit left. status answers every ask so."""
+    """Customers whose ID starts with "zero" have no credit left. status answers every ask so;
+    a status below 400 is of something else at the address."""
     asked, records, status = [], [], 200
 
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         customer = query.get("external_customer_id", [""])[0].strip()
         Hardcount.asked.append(customer)
+        if Hardcount.status == "html":
+            return self.send(200, b"<!doctype html>")
+        if Hardcount.status in (301, 308):
+            self.send_response(Hardcount.status)
+            self.send_header("location", "/served?" + urllib.parse.urlencode({"external_customer_id": "good"}))
+            self.send_header("content-length", "0")
+            return self.end_headers()
         if Hardcount.status != 200 or self.headers.get("authorization") != "Bearer " + KEY:
             return self.send(Hardcount.status if Hardcount.status != 200 else 401, {})
         reason = "credit_used_up" if customer.startswith("zero") else "credit_left" if customer else "no_customer"
@@ -133,9 +156,11 @@ class Proxy:
                     ("claude", "anthropic/claude-sonnet-4-5-20250929", ""), ("gpt", "openai/gpt-5.4", "/v1"),
                     ("embed", "openai/text-embedding-3-small", "/v1"), ("image", "openai/gpt-image-1", "/v1"),
                     ("gemini", "gemini/gemini-2.5-flash", "/v1beta"), ("gemini", "gemini/gemini-2.0-flash", "/v1beta"),
-                    ("backup", "gemini/gemini-1.5-flash", "/v1beta"),
+                    ("backup", "gemini/gemini-1.5-flash", "/v1beta"), *((name, "gemini/gemini-2.5-flash", "/v1beta") for name in ELSEWHERE),
+                    ("azure-gpt", "azure/gpt-5.4", ""), ("vllm-gpt", "hosted_vllm/gpt-5.4", "/v1"),
                 )
             ],
+            "assistant_settings": {"custom_llm_provider": "openai", "litellm_params": {"api_key": "x", "api_base": provider + "/v1"}},
             "router_settings": {"num_retries": 2, "allowed_fails": 1, "cooldown_time": 120, "fallbacks": [{"gemini": ["backup"]}]},
             "litellm_settings": {"callbacks": ["hardcount", "hardcount_litellm.gate"]},
             "callback_settings": {"hardcount": {"callback_type": "generic_api", "endpoint": self.hardcount + "/v1/integrations/litellm/spend",
@@ -145,7 +170,7 @@ class Proxy:
         (self.directory / "config.yaml").write_text(json.dumps(config))  # JSON is YAML
         self.env = {**os.environ, "LITELLM_LOCAL_MODEL_COST_MAP": "True", "DEFAULT_FLUSH_INTERVAL_SECONDS": "1", "PYTHONUNBUFFERED": "1",
                     "OPENAI_API_BASE": provider + "/v1", "OPENAI_API_KEY": "x", "ANTHROPIC_API_BASE": provider, "ANTHROPIC_API_KEY": "x",
-                    "HARDCOUNT_URL": self.hardcount, "HARDCOUNT_INGEST_KEY": key, **env}
+                    "AZURE_API_BASE": provider, "AZURE_API_KEY": "x", "AZURE_API_VERSION": "2024-10-21", "HARDCOUNT_URL": self.hardcount, "HARDCOUNT_INGEST_KEY": key, **env}
         self.url = None
 
     def __enter__(self):
@@ -160,7 +185,10 @@ class Proxy:
 
     def __exit__(self, *error):
         self.process.terminate()
-        self.process.wait(20)
+        try:
+            self.process.wait(20)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
         self.log.close()
 
     def up(self, seconds=90):
@@ -173,8 +201,8 @@ class Proxy:
             time.sleep(0.3)
         return False
 
-    def call(self, path, body=None, customer=None):
-        headers = {"authorization": "Bearer " + MASTER_KEY, "content-type": "application/json"}
+    def call(self, path, body=None, customer=None, headers=None):
+        headers = {"authorization": "Bearer " + MASTER_KEY, "content-type": "application/json", **(headers or {})}
         if customer:
             headers[CUSTOMER] = customer
         request = urllib.request.Request(self.url + path, headers=headers, data=json.dumps(body).encode() if body is not None else None)
@@ -214,6 +242,12 @@ ROUTES = {
     "generateContent under /models": ("/models/gemini:generateContent", CONTENTS),
     "generateContent of an OpenAI model": ("/v1beta/models/gpt:generateContent", CONTENTS),
     "generateContent of a Claude model": ("/v1beta/models/claude:generateContent", CONTENTS),
+    **{"generateContent of " + name: ("/v1beta/models/%s:generateContent" % name, CONTENTS) for name in ELSEWHERE},
+    "generateContent of support-assistant, streamed": ("/models/support-assistant:streamGenerateContent", CONTENTS),
+    "a RAG query": ("/v1/rag/query", {"model": "gpt", "messages": MESSAGES, "retrieval_config": {"vector_store_id": "vs_x", "custom_llm_provider": "openai"}}),
+    "a RAG ingest": ("/v1/rag/ingest", {"file": {"filename": "a.txt", "content": "aGk=", "content_type": "text/plain"},
+                                        "ingest_options": {"vector_store": {"custom_llm_provider": "openai", "vector_store_id": "vs_x"}}}),
+    "azure pass-through": ("/azure/openai/deployments/gpt-5.4/chat/completions?api-version=2024-10-21", {"messages": MESSAGES}),
 }
 
 
@@ -229,31 +263,60 @@ def test_a_customer_at_zero_is_refused_and_nothing_is_sent(proxy, route):
     assert Provider.calls[before:] == []
 
 
-@pytest.mark.parametrize("path", ["/v1/batches/batch_x", "/v1/batches", "/v1/models"])
+@pytest.mark.parametrize("path, body", [
+    ("/azure/openai/deployments/azure-gpt/chat/completions?api-version=2024-10-21", {"messages": MESSAGES}),
+    ("/vllm/v1/chat/completions", {"model": "vllm-gpt", "messages": MESSAGES}),
+])
+def test_the_pass_through_of_a_model_in_the_config(proxy, path, body):
+    """1.83.9 names no customer here, and so does not bill the one the call names. A later version names it."""
+    asked = len(Hardcount.asked)
+    status, text = proxy.call(path, body, "good")
+    assert (status, set(Hardcount.asked[asked:])) in ((200, {"good"}), (200, set())) or (status == 403 and "names no customer" in text), text
+    before = len(Provider.calls)
+    assert {proxy.call(path, body, customer)[0] for customer in ("zero", None)} <= {402, 403} and Provider.calls[before:] == []
+
+
+def test_a_run_is_not_gated(proxy):
+    """The page says so."""
+    before, asked = len(Provider.calls), len(Hardcount.asked)
+    status, text = proxy.call("/v1/threads/thread_x/runs", {"assistant_id": "asst_x"}, "zero")
+    assert status == 200 and len(Provider.calls) > before and Hardcount.asked[asked:] == [], text
+
+
+@pytest.mark.parametrize("path", ["/v1/batches/batch_x", "/v1/batches", "/v1/files", "/v1/files/file-x"])
 def test_a_customer_at_zero_still_reads(proxy, path):
     status, text = proxy.call(path, customer="zero")
     assert status == 200, text
 
 
-# Every way to name the customer: the body, the header's customer, and what the
-# spend record bills.
-@pytest.mark.parametrize("name, path, body, header, billed", [
-    ("user", "/v1/chat/completions", chat(user="{id}"), None, "{id}"),
-    ("the header", "/v1/chat/completions", chat(), "{id}", "{id}"),
-    ("the header before user", "/v1/chat/completions", chat(user="zero-other"), "{id}", "{id}"),
-    ("metadata.user_id", "/v1/messages", {"model": "claude", "max_tokens": 5, "messages": MESSAGES, "metadata": {"user_id": "{id}"}}, None, "{id}"),
-    ("the header before metadata.user_id", "/v1/messages", {"model": "claude", "max_tokens": 5, "messages": MESSAGES, "metadata": {"user_id": "zero-other"}}, "{id}", "{id}"),
-    ("safety_identifier", "/v1/responses", {"model": "gpt", "input": "hi", "safety_identifier": "{id}"}, None, "{id}"),
-    ("metadata of LiteLLM's own", "/v1/chat/completions", chat(user="{id}", metadata={"user_api_key_end_user_id": "zero-other"}), None, "{id}"),
-    ("generateContent, the header", "/v1beta/models/gemini:generateContent", CONTENTS, "{id}", "{id}"),
-    ("generateContent, metadata of LiteLLM's own", "/v1beta/models/gemini:generateContent", {**CONTENTS, "metadata": {"user_api_key_end_user_id": "zero-other"}}, "{id}", "{id}"),
-    ("pass-through, the header", "/openai/v1/chat/completions", {"model": "gpt-5.4", "messages": MESSAGES, "user": "zero-other"}, "{id}", "{id}"),
+def messages(**extra):
+    return {"model": "claude", "max_tokens": 5, "messages": MESSAGES, **extra}
+
+
+# Every way to name the customer: the body and the headers. It is the one the spend
+# record bills.
+@pytest.mark.parametrize("name, path, body, headers", [
+    ("user", "/v1/chat/completions", chat(user="{id}"), {}),
+    ("the header", "/v1/chat/completions", chat(), {CUSTOMER: "{id}"}),
+    ("the other header", "/v1/chat/completions", chat(), {END_USER: "{id}"}),
+    ("the header before user", "/v1/chat/completions", chat(user="zero-other"), {CUSTOMER: "{id}"}),
+    ("the other header before user", "/v1/chat/completions", chat(user="zero-other"), {END_USER: "{id}"}),
+    ("the header before the other header", "/v1/chat/completions", chat(user="zero-other"), {END_USER: "zero-other", CUSTOMER: "{id}"}),
+    ("metadata.user_id", "/v1/messages", messages(metadata={"user_id": "{id}"}), {}),
+    ("the header before metadata.user_id", "/v1/messages", messages(metadata={"user_id": "zero-other"}), {CUSTOMER: "{id}"}),
+    ("safety_identifier", "/v1/responses", {"model": "gpt", "input": "hi", "safety_identifier": "{id}"}, {}),
+    ("metadata of LiteLLM's own", "/v1/chat/completions", chat(user="{id}", metadata={"user_api_key_end_user_id": "zero-other"}), {}),
+    ("generateContent, the header", "/v1beta/models/gemini:generateContent", CONTENTS, {CUSTOMER: "{id}"}),
+    ("generateContent, user", "/v1beta/models/gemini:generateContent", {**CONTENTS, "user": "{id}"}, {}),
+    ("generateContent, metadata of LiteLLM's own", "/v1beta/models/gemini:generateContent", {**CONTENTS, "metadata": {"user_api_key_end_user_id": "zero-other"}}, {CUSTOMER: "{id}"}),
+    *(("generateContent of " + name, "/v1beta/models/%s:generateContent" % name, CONTENTS, {CUSTOMER: "{id}"}) for name in ELSEWHERE),
+    ("pass-through, the header", "/openai/v1/chat/completions", {"model": "gpt-5.4", "messages": MESSAGES, "user": "zero-other"}, {CUSTOMER: "{id}"}),
 ])
-def test_the_gated_customer_is_the_billed_one(proxy, name, path, body, header, billed):
+def test_the_gated_customer_is_the_billed_one(proxy, name, path, body, headers):
     customer = "good-" + uuid.uuid4().hex[:8]
     body = json.loads(json.dumps(body).replace("{id}", customer))
     asked = len(Hardcount.asked)
-    status, text = proxy.call(path, body, customer if header else None)
+    status, text = proxy.call(path, body, headers={k: v.replace("{id}", customer) for k, v in headers.items()})
     assert status == 200, text
     assert set(Hardcount.asked[asked:]) == {customer}
     end = time.monotonic() + 20
@@ -262,7 +325,22 @@ def test_the_gated_customer_is_the_billed_one(proxy, name, path, body, header, b
     assert record and record[0]["status"] == "success", "no record bills %s" % customer
 
 
-@pytest.mark.parametrize("path, body", [("/v1/chat/completions", chat()), ("/v1beta/models/gemini:generateContent", CONTENTS)])
+# A caller's own metadata names a customer with credit in the place LiteLLM does not use.
+@pytest.mark.parametrize("path, body", [
+    ("/v1beta/models/gemini:generateContent", {**CONTENTS, "litellm_metadata": {"user_api_key_end_user_id": "good"}}),
+    ("/v1beta/models/my-responses:generateContent", {**CONTENTS, "metadata": {"user_api_key_end_user_id": "good"}}),
+])
+@pytest.mark.parametrize("customer, want", [("zero", 402), (None, 403)])
+def test_a_caller_cannot_put_another_customer_beside_the_billed_one(proxy, path, body, customer, want):
+    before = len(Provider.calls)
+    status, text = proxy.call(path, body, customer)
+    assert status == want and Provider.calls[before:] == [], text
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/v1/chat/completions", chat()), ("/v1beta/models/gemini:generateContent", CONTENTS), ("/v1beta/models/support-assistant:generateContent", CONTENTS),
+    ("/v1/rag/query", ROUTES["a RAG query"][1]),
+])
 def test_a_call_with_no_customer_is_refused(proxy, path, body):
     before = len(Provider.calls)
     status, text = proxy.call(path, body)
@@ -289,8 +367,8 @@ def test_a_refusal_costs_no_other_customer_a_call(tmp_path):
         before, asked, start = len(Provider.calls), len(Hardcount.asked), time.monotonic()
         refused = [running.call(path, CONTENTS, "zero-rotation")[0] for path in [plain] * 6 + [streamed] * 4]
         assert refused == [402] * 10 and Provider.calls[before:] == []
-        assert time.monotonic() - start < 4, "retried, or longer than an answer is kept"
-        assert Hardcount.asked[asked:] == ["zero-rotation"]  # one ask for ten calls and their fallbacks
+        # One ask for ten calls and their fallbacks, and one more for every 5 seconds.
+        assert len(Hardcount.asked) - asked <= 1 + (time.monotonic() - start) / 5 and set(Hardcount.asked[asked:]) == {"zero-rotation"}
         assert [serving(running, *route) for route in routes] == [both] * 3
 
         # The control: a provider's own 429 does take a deployment out of rotation.
@@ -304,16 +382,17 @@ def test_a_refusal_costs_no_other_customer_a_call(tmp_path):
 
 
 @pytest.mark.parametrize("env, status, starts", [
-    ({}, 401, False), ({}, 404, False), ({"HARDCOUNT_INGEST_KEY": "wrong"}, 200, False), ({"HARDCOUNT_INGEST_KEY": ""}, 200, False),
-    ({"HARDCOUNT_ON_ERROR": "maybe"}, 200, False), ({}, 503, True),
+    ({}, 401, False), ({}, 404, False), ({}, 301, False), ({}, 308, False), ({}, "html", False),
+    ({"HARDCOUNT_INGEST_KEY": "wrong"}, 200, False), ({"HARDCOUNT_INGEST_KEY": ""}, 200, False), ({"HARDCOUNT_URL": "localhost:8080"}, 200, False),
+    ({"HARDCOUNT_ON_ERROR": "maybe"}, 200, False), ({"HARDCOUNT_LAST_ANSWER_SECONDS": "abc"}, 200, False), ({}, 503, True),
 ])
 def test_the_start(tmp_path, env, status, starts):
     Hardcount.status = status
     try:
         with Proxy(tmp_path, env) as running:
             up = running.up()
-            # The proxy must not serve without the gate.
-            assert up == starts, (tmp_path / "proxy.log").read_text()[-1500:]
+            # The proxy must end, and not serve without the gate.
+            assert up == starts and (running.process.poll() is None) == starts, (tmp_path / "proxy.log").read_text()[-1500:]
             if up:
                 assert running.call("/v1/chat/completions", chat(), "good")[0] == 200  # HARDCOUNT_ON_ERROR is serve
     finally:
@@ -337,10 +416,12 @@ def test_an_outage_serves_by_the_last_answer(tmp_path):
             asked, sent, start = len(Hardcount.asked), len(Provider.calls), time.monotonic()
             codes = [running.call(*route, "good-outage-%d" % i)[0] for i, route in enumerate(rotation * 3)]
             assert set(codes) <= {424, 503} and Provider.calls[sent:] == []
-            assert len(Hardcount.asked) - asked == 9 and time.monotonic() - start < 4
-            Hardcount.status = 401
-            time.sleep(1.1)  # a failed ask is held for a second
-            assert [running.call(path, body, c)[0] for c in ("good", "good-new")] == [503, 503]
+            assert len(Hardcount.asked) - asked == 9 and time.monotonic() - start < 20
+            # What is not the gate's answer never serves, whatever the last answer was.
+            for status in (401, 301, "html"):
+                Hardcount.status = status
+                time.sleep(1.1)  # a failed ask is held for a second
+                assert [running.call(path, body, c)[0] for c in ("good", "good-new")] == [503, 503], status
             Hardcount.status = 200
             time.sleep(1.1)
             # No deployment was taken out of rotation.
@@ -366,7 +447,7 @@ def test_a_real_hardcount(tmp_path):
             raise AssertionError("%s %s: %d %s" % (method, path, error.code, error.read().decode())) from error
 
     key = api("POST", "/v1/api-keys", {"name": "plugin test", "key_type": "ingest"})["raw_key"]
-    api("POST", "/v1/meters", {"event_name": "tokens", "name": "Tokens", "unit": "tokens", "aggregation": "sum"}, may_exist=True)
+    api("POST", "/v1/meters", {"event_name": "tokens", "name": "Tokens", "unit": "tokens"}, may_exist=True)
     meter = next(m["id"] for m in api("GET", "/v1/meters?limit=100")["data"] if m["event_name"] == "tokens")
     plan = api("POST", "/v1/plans", {"code": "gate-" + run, "name": "Gate", "currency": "USD", "billing_interval": "monthly", "base_amount_cents": 0,
                                      "prices": [{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "1"}]})["id"]

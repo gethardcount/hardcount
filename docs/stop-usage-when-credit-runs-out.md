@@ -32,7 +32,12 @@ grant (credit you add to their balance).
 
 ## Ask the gate
 
+With the usage-only key your gateway sends usage with
+([make one](api-keys.md#key-types)):
+
 ```bash
+export HARDCOUNT=http://localhost:8080
+export HARDCOUNT_INGEST_KEY=hc_ingest_test_…
 curl -s -G "$HARDCOUNT/v1/gate" --data-urlencode "external_customer_id=acme-1" \
   -H "Authorization: Bearer $HARDCOUNT_INGEST_KEY"
 ```

@@ -22,8 +22,7 @@ your first invoice](../first-invoice.md).
 
 2. **A LiteLLM proxy that can reach Hardcount.** This page was tested with
    LiteLLM 1.83.9, installed with `pip install 'litellm[proxy]==1.83.9'` on
-   Python 3.13. On Python 3.9 that version logs four `guardrail_registry`
-   errors at start, which do not matter here.
+   Python 3.13.
    The proxy needs your provider's API key and a `model_list` entry for each
    model (step 3 shows one). If the proxy runs in Docker, it reaches a
    Hardcount on the same computer at `http://host.docker.internal:8080`,
@@ -200,12 +199,17 @@ same way. Calling LiteLLM as a Python library (`litellm.completion()`)
 does not go through the proxy, so the proxy config above does not apply.
 
 The proxy logs `user` as `end_user`, and Hardcount reads it from there. A
-record you build by hand can send `user` instead. When a call carries both the
-`x-litellm-customer-id` header and `user`, LiteLLM takes the header.
+record you build by hand can send `user` instead. The customer is the first of
+these that a call carries: the `x-litellm-customer-id` header, the
+`x-litellm-end-user-id` header, `user`.
 
-**Whoever calls the proxy chooses the customer they are billed as.** If your
-customers call it directly, do not let them: give each a LiteLLM virtual key and
-have your own service, or the key, set the customer.
+**The call names the customer, so whoever makes the call chooses who is billed.**
+A virtual key does not choose it: not by its `user_id`, its alias or its metadata.
+If your customers call the proxy with keys of their own, put a service of yours in
+front, and let nothing reach the proxy but through it. The service knows the
+customer by the key. It drops both headers from what the caller sent, and sets
+`x-litellm-customer-id` itself, which goes before anything in the body. Nothing on
+the proxy, or in Hardcount, does this for you.
 
 A call without `user` is refused, and the refused row is lost
 ([Response](#response)).
@@ -325,7 +329,8 @@ Which customers are refused, and how far past zero one can go:
 
 1. **Copy the plugin** next to your `litellm_config.yaml`:
    [`hardcount_litellm.py`](../../integrations/litellm/hardcount_litellm.py), from
-   the tag of your Hardcount version.
+   the tag of your Hardcount version. If the proxy runs in Docker, mount it in the
+   directory of the config.
 2. **Add it to the callbacks:**
 
    ```yaml
@@ -341,8 +346,10 @@ Which customers are refused, and how far past zero one can go:
    litellm --config litellm_config.yaml
    ```
 
-   The proxy does not start when the key is wrong or something else answers at
-   the address. It does start when nothing answers there.
+   In Docker, pass both with `-e`. The proxy does not start when a setting is
+   wrong, or when what answers at the address is not the gate: a refused key, a
+   redirect (give the address it leads to), a web page. It does start when nothing
+   answers there, and calls then go by `HARDCOUNT_ON_ERROR`.
 
 4. **Try it.** Make a call for a customer with no credit, as in step 4.
 
@@ -356,7 +363,19 @@ Which customers are refused, and how far past zero one can go:
 | `HARDCOUNT_INGEST_KEY` | required | The usage-only key |
 | `HARDCOUNT_ON_ERROR` | `serve` | What a call gets when Hardcount cannot answer (`429`, `5xx`, no connection) and no recent answer is held: `serve` or `refuse`. Serving can cost you usage on credit the customer does not have. |
 | `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is held or lost, not billed. |
-| `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
+| `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | Whole seconds, 0 to 3600. How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
+
+**How far past zero while Hardcount cannot answer,** with the defaults:
+
+- **A customer served in the last 300 seconds** is served until their last answer
+  is that old. At 2 calls a second of $0.01 each, that is $6. It is
+  `HARDCOUNT_LAST_ANSWER_SECONDS` of usage.
+- **A customer with no such answer** is served until Hardcount answers, with no
+  limit: one not heard of since the proxy started, or in the last 300 seconds. With
+  `HARDCOUNT_ON_ERROR=refuse` they are refused.
+- **More than 200 asks a second** with one key get a `429`, which counts as no
+  answer. An ask is made per customer, every 1 to 5 seconds while they call
+  ([raise it](../api/rate-limits.md)).
 
 What a caller gets:
 
@@ -364,29 +383,37 @@ What a caller gets:
 |---|---|
 | `402` | The credit is used up |
 | `403` | No active subscription, an archived or unknown customer, or no customer named |
-| `503`, or `424` on the native `generateContent` routes | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`, or the plugin's key or address is wrong, which never serves |
+| `503`, or `424` on the native `generateContent` routes | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
+
+The text is in `error.message`, or in `detail` on `generateContent`, RAG and speech.
 
 How it works:
 
 - **The customer is the one LiteLLM bills:** what it logs as `end_user`.
 - **An answer is kept for 1 to 5 seconds,** as Hardcount says, in each proxy
   worker. One ask for a customer is in flight at a time, and one that failed is
-  not made again for a second.
-- **Every route that makes new work is gated:** chat, completions, messages,
+  not made again for a second. A worker holds the last 50,000 customers' answers.
+- **The routes that make new work are gated:** chat, completions, messages,
   responses, embeddings, images, speech, batches and the pass-through routes. The
-  plugin also gates the native `generateContent` routes, through LiteLLM's
+  native `generateContent` routes and `/v1/rag` are gated through LiteLLM's
   deployment hook; with a fallback configured the check runs once per deployment
   tried.
 - **A refused customer can still read what they have:** batches, files, stored
-  responses.
+  responses. Through a pass-through route every call is asked about.
+- **What goes wrong is logged** under `hardcount`, at most one line a second for
+  each kind: no answer (a warning), an answer that is not the gate's, or a fault of
+  the plugin (errors).
 
 Limits:
 
-- A websocket (realtime, responses) is asked about once, when it opens, so a long
-  session can run past zero.
+- A websocket (realtime, responses, `/vertex_ai/live`) is asked about once, when it
+  opens, so a long session can run past zero.
 - A batch is asked about by the customer of the call that creates it. The
   customers named inside its file are not read.
-- Token counting and MCP tool calls are not gated.
+- Token counting, MCP tool calls and an assistant's runs
+  (`POST /v1/threads/{id}/runs`) are not gated.
+- On 1.83.9 an `/azure` or `/vllm` call of a model in your config names no customer,
+  so it is refused as one (`403`).
 
 Not tested:
 
@@ -394,8 +421,7 @@ Not tested:
 - A proxy with several workers.
 - Python below 3.13.
 
-Tested with LiteLLM 1.83.9 and 1.109.1 on Python 3.13. On 1.109.1 without the
-`prisma` package, a refused `POST /v1/batches` answers `500` instead of `402`.
+Tested with LiteLLM 1.83.9, on each change, and with 1.109.1, both on Python 3.13.
 
 ## What lands in Hardcount
 
