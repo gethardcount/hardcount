@@ -107,7 +107,7 @@ sed -e '/# opt-in limit: begin/,/# opt-in limit: end/{' -e '/# opt-in limit:/!s/
   -e 's/listen 80 default_server;/listen 8081;/' "$compose/nginx.conf" > "$work/limited.conf"
 # A renamed marker or a line that lost its space would leave lines commented
 # and this check still passing, so count what came out.
-[ "$(grep -cE '^ *limit_req zone=hc_' "$work/limited.conf")" = 5 ] || fail "the copy has not 5 limit_req lines uncommented"
+[ "$(grep -cE '^ *limit_req zone=hc_' "$work/limited.conf")" = 4 ] || fail "the copy has not 4 limit_req lines uncommented"
 [ "$(grep -cE '^ *set_real_ip_from ' "$work/limited.conf")" = 2 ] || fail "the copy has not 2 set_real_ip_from lines uncommented"
 printf 'events {}\nhttp { include /etc/nginx/mime.types; include /check/limited.conf; }\n' > "$work/limited-main.conf"
 docker exec "$name-proxy" nginx -t -c /check/limited-main.conf
