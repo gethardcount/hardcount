@@ -62,7 +62,7 @@ services:
     # drop billable events), and /v1/auth counts in the hardcount-api process
     # while Redis is down (a blip must not lock out login or lift its
     # limit) — see internal/api/router.go. Used for rate limiting only.
-    image: redis:8.10.2-alpine
+    image: redis:8.10.3-alpine
     restart: unless-stopped
     logging: *logging
     healthcheck:
