@@ -196,9 +196,8 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	returned = true
 
 	// Store the answer, or delete the key's row so the key is free again
-	// (freesKey decides). Each key statement records it whatever became of
-	// ctx (inKeyTx): the answer is kept for a retry even if the client hung up
-	// after the change committed.
+	// (freesKey decides). Both run on run.Record, not on ctx: the answer is kept
+	// for a retry even if the request used up requestLimit.
 	if freesKey(recorder.statusCode, bodyRefused()) {
 		releaseKey(ctx, g.db, tenantID, key, recorder.statusCode)
 		return
