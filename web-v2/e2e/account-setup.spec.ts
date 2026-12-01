@@ -503,10 +503,11 @@ test('install a recipe: the preview lists what it will create, the install creat
     expect(previewRes.ok()).toBe(true)
     const { objects } = (await previewRes.json()) as RecipePreview
     expect(objects.plans.map(p => [p.name, p.code])).toEqual([[planName, planCode]])
-    const section = (label: string) => field(dialog, label).getByRole('listitem')
+    const section = (label: string | RegExp) => field(dialog, label).getByRole('listitem')
     await expect(section('What gets counted')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
     const labels = (m: Record<string, string>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
-    await expect(section('Prices')).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
+    // A long list's label ends with how many it holds.
+    await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
     await expect(section('Plan')).toHaveText(objects.plans.map(p =>
       `· ${p.name} — ${p.billing_interval}, ${p.currency}${p.base_amount_cents > 0 ? `, ${usd(p.base_amount_cents)} base` : ''}`))
