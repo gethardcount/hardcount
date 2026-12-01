@@ -105,7 +105,7 @@ func main() {
 	live := benchLivemode()
 	// The key-minting path reads WithLivemode (auth opens a TxTenant). It
 	// does not reach the fixture INSERTs: see the note in bootstrapFixtures.
-	ctx := postgres.WithLivemode(context.Background(), live)
+	ctx := postgres.WithLivemode(context.Background(), live) //nolint:forbidigo // ctx-root: a command
 
 	n := benchCustomerCount()
 	bootstrapFixtures(ctx, db, n, live)

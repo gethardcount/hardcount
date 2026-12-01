@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -124,7 +125,7 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 	// This is the residual own-tx path (ADR-090): it carries a real
 	// post-commit window, which is exactly why LogInTx is the destination for
 	// every writer that owns a transaction.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	writeCtx, cancel := run.Record(ctx)
 	defer cancel()
 
 	tx, err := l.db.BeginTx(writeCtx, postgres.TxTenant, tenantID)

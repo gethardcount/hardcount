@@ -101,6 +101,22 @@ func TestResourceLabel_IsResolvedNotStored_SoErasureWorks(t *testing.T) {
 	}
 }
 
+// Log writes its row on an ended context: what it records has already happened.
+func TestLog_CallerContextEnded_StillWritesTheRow(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Audit Ended Ctx")
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := audit.NewLogger(db).Log(ended, tenantID, domain.AuditActionExport, "invoice", "", "", nil); err != nil {
+		t.Fatalf("log on an ended context: %v", err)
+	}
+	var n int
+	if err := testutil.AdminPool(t).QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE tenant_id = $1`, tenantID).Scan(&n); err != nil || n != 1 {
+		t.Errorf("audit rows = %d, %v; want 1", n, err)
+	}
+}
+
 // TestLog_UnmarshalableMetadata_StillWritesTheRow is the regression lock for a row
 // that was being silently DELETED by a telemetry bug.
 //

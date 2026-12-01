@@ -3,6 +3,8 @@ package billing_test
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,11 +14,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/dunning"
+	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tax"
@@ -367,5 +372,156 @@ func execTx(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, q stri
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
+	}
+}
+
+// A collect whose invoice row stays locked ends with its run. The invoice is
+// still queued, so the sweep after the lock is gone charges it, once.
+func TestCollect_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
+	h := newCollectHarness(t)
+	inv := h.seed(t, "INV-LOCKED")
+	charger := &countingCharger{store: h.invoices}
+	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
+
+	ctx, cancel := run.Detach(h.ctx, 300*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.CollectInvoice(ctx, h.tenantID, inv.ID, nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the collect still waits for the row after 10s, want it ended at its deadline")
+	}
+	if got := charger.count(inv.ID); got != 0 {
+		t.Fatalf("charges = %d while the row was locked, want 0", got)
+	}
+
+	release()
+	for range 2 {
+		e.RetryPendingCharges(h.ctx, 50, nil)
+	}
+	if got := charger.count(inv.ID); got != 1 {
+		t.Errorf("charges = %d after the lock is gone, want 1", got)
+	}
+}
+
+// A collect sends no charge with less left of its run than the charge and its
+// settle take. The hold is freed, so the next sweep charges the invoice.
+func TestCollect_RunNearItsEnd_SendsNoCharge(t *testing.T) {
+	h := newCollectHarness(t)
+	charger := &countingCharger{store: h.invoices}
+	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	collect := func(inv domain.Invoice, left time.Duration) {
+		ctx, cancel := run.Detach(h.ctx, left)
+		defer cancel()
+		e.CollectInvoice(ctx, h.tenantID, inv.ID, nil)
+	}
+
+	short := h.seed(t, "INV-SHORT")
+	collect(short, 55*time.Second)
+	if got := charger.count(short.ID); got != 0 {
+		t.Fatalf("charges = %d with 55s left, want 0", got)
+	}
+	e.RetryPendingCharges(h.ctx, 50, nil)
+	if got := charger.count(short.ID); got != 1 {
+		t.Errorf("charges = %d after the sweep, want 1", got)
+	}
+
+	enough := h.seed(t, "INV-ENOUGH")
+	collect(enough, 70*time.Second)
+	if got := charger.count(enough.ID); got != 1 {
+		t.Errorf("charges = %d with 70s left, want 1", got)
+	}
+}
+
+// oneRecipient resolves every customer to one address.
+type oneRecipient struct{}
+
+func (oneRecipient) GetCustomerEmail(context.Context, string, string) (string, string, []string, error) {
+	return "pay@example.test", "Payer", nil, nil
+}
+
+// confirmGate runs atConfirm before Stripe answers a PaymentIntent's confirm.
+type confirmGate struct {
+	*stripeReply
+	atConfirm func()
+}
+
+func (g confirmGate) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/confirm") {
+		g.atConfirm()
+	}
+	return g.stripeReply.RoundTrip(req)
+}
+
+// A charge that succeeds and whose settle is cut leaves the invoice unknown on
+// its PaymentIntent with the hold set, so nothing charges it again. The webhook
+// settles it and clears both, and one receipt is sent. The settle here waits
+// for the invoice's row, and its statement is cancelled.
+func TestCollect_SettleCut_TheWebhookSettlesOnce(t *testing.T) {
+	h := newCollectHarness(t)
+	admin := testutil.AdminPool(t)
+	inv := h.seed(t, "INV-CUT")
+	stub := &stripeReply{}
+	stub.set(200, `{"id":"pi_cut","object":"payment_intent","status":"succeeded","amount":5000,"currency":"usd"}`)
+	var release func()
+	charger := liveCharger(h, confirmGate{stub, func() {
+		release = testutil.HoldLock(t, admin, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
+	}}, &countingDunning{})
+	charger.SetEmailReceipt(email.NewOutboxSender(email.NewOutboxStore(h.db)), oneRecipient{})
+	receipts := func() (n int) {
+		if err := admin.QueryRowContext(h.ctx, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, h.tenantID, email.TypePaymentReceipt).Scan(&n); err != nil {
+			t.Fatalf("count receipts: %v", err)
+		}
+		return n
+	}
+	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.CollectInvoice(h.ctx, h.tenantID, inv.ID, nil)
+	}()
+	testutil.WaitForLockWaiter(t, h.ctx, admin, "")
+	if _, err := admin.ExecContext(h.ctx, `SELECT pg_cancel_backend(pid) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`); err != nil {
+		t.Fatalf("cancel the settle's statement: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond) // the statement ends; its row is still held
+	release()
+	<-done
+
+	state := func() (domain.Invoice, bool) {
+		got, err := h.invoices.Get(h.ctx, h.tenantID, inv.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		var held bool
+		if err := admin.QueryRowContext(h.ctx, `SELECT auto_charge_claimed_until IS NOT NULL FROM invoices WHERE id = $1`, inv.ID).Scan(&held); err != nil {
+			t.Fatalf("read the hold: %v", err)
+		}
+		return got, held
+	}
+	got, held := state()
+	if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != "pi_cut" || !held || receipts() != 0 {
+		t.Fatalf("after the cut: %s on %q, held %v, %d receipts; want unknown on pi_cut, held, none", got.PaymentStatus, got.StripePaymentIntentID, held, receipts())
+	}
+	e.RetryPendingCharges(h.ctx, 50, nil)
+	if calls, _ := stub.counts(); calls != 2 {
+		t.Errorf("%d calls to Stripe, want 2 (create and confirm): the sweep must not charge it again", calls)
+	}
+
+	for range 2 { // Stripe may deliver the event twice
+		if err := charger.SettleSucceeded(h.ctx, h.tenantID, got, "pi_cut", 5000, payment.SourceWebhook); err != nil {
+			t.Fatalf("the webhook's settle: %v", err)
+		}
+	}
+	got, held = state()
+	if got.Status != domain.InvoicePaid || held || got.AutoChargePending || receipts() != 1 {
+		t.Errorf("after the webhook: %s, held %v, queued %v, %d receipts; want paid, free, out of the queue, one", got.Status, held, got.AutoChargePending, receipts())
 	}
 }

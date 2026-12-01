@@ -29,6 +29,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -57,19 +58,18 @@ const maxRetries = 5
 //     (~13s budgeted), times the batch, plus margin. Derived from the
 //     batch size, never hand-tuned — an undersized lease re-claims rows
 //     under a live worker and double-POSTs. A row's mark runs after its
-//     budget, on its own deliveryMarkTimeout, and the margin covers it.
+//     budget, on a limit of its own (run.Record); retryConcurrency rows at a
+//     time, the lease covers both.
 //
 // A marked outcome always overwrites next_retry_at, so neither lease
 // ever delays a legitimately-scheduled retry; they only bound crash
 // recovery and cross-worker exclusion.
 const (
-	birthLeaseWindow  = 120 * time.Second
-	perRetryRowBudget = 13 * time.Second
+	birthLeaseWindow = 120 * time.Second
 
-	// deliveryMarkTimeout bounds one delivery mark. A mark runs on a context
-	// detached from its attempt (see markDelivery), so it needs a limit of
-	// its own.
-	deliveryMarkTimeout = 5 * time.Second
+	// perRetryRowBudget bounds one delivery attempt, a first one or a retry:
+	// the 10s POST and the reads around it.
+	perRetryRowBudget = 13 * time.Second
 
 	// retryConcurrency bounds how many claimed deliveries are attempted at
 	// once. Four keeps a background worker to a small share of the shared DB
@@ -267,7 +267,7 @@ func ssrfSafeDialContext(ctx context.Context, network, addr string, allowLoopbac
 func dialControl(allowLoopback bool) func(network, address string, _ syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) (err error) {
 		// Control is given no context.
-		defer recoverDialHook(context.Background(), address, &err)
+		defer recoverDialHook(context.Background(), address, &err) //nolint:forbidigo // ctx-root: a log line in a dial hook, which is given no context
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return fmt.Errorf("refusing to dial unparseable address %q: %w", address, err)
@@ -711,11 +711,11 @@ func (s *Service) dispatchFromOutbox(ctx context.Context, outboxRowID, tenantID,
 }
 
 // spawnAttempts fires the first-attempt goroutines for freshly created
-// (born-leased) delivery rows. Goroutines run on a fresh ctx pinned to
-// the event's livemode (the producing request may return first); the
-// sync path (tests) re-pins the caller ctx for the same reason. Nothing
-// waits for a goroutine: after a crash the retry worker takes the row when
-// its birth lease ends.
+// (born-leased) delivery rows. A goroutine outlives the request or tick that
+// made the event, in the event's mode, with a retry's limit; the sync path
+// (tests) runs on the caller's ctx in that mode. Nothing waits for a
+// goroutine: after a crash the retry worker takes the row when its birth
+// lease ends.
 func (s *Service) spawnAttempts(ctx context.Context, event domain.WebhookEvent, matched []domain.WebhookEndpoint, deliveries []domain.WebhookDelivery) {
 	for i := range matched {
 		ep, d := matched[i], deliveries[i]
@@ -723,8 +723,11 @@ func (s *Service) spawnAttempts(ctx context.Context, event domain.WebhookEvent, 
 			s.attemptDelivery(postgres.WithLivemode(ctx, event.Livemode), d, ep, event)
 			continue
 		}
-		dCtx := postgres.WithLivemode(context.Background(), event.Livemode)
-		go s.guardAttempt(dCtx, d, func() { s.attemptDelivery(dCtx, d, ep, event) })
+		dCtx, cancel := run.Detach(postgres.WithLivemode(ctx, event.Livemode), perRetryRowBudget)
+		go func() {
+			defer cancel()
+			s.guardAttempt(dCtx, d, func() { s.attemptDelivery(dCtx, d, ep, event) })
+		}()
 	}
 }
 
@@ -782,14 +785,14 @@ func (s *Service) guardAttempt(ctx context.Context, d domain.WebhookDelivery, at
 // through it. expectedAttempts is the attempt_count the caller read (see
 // Store.UpdateDelivery).
 //
-// The mark runs on a context detached from ctx, under deliveryMarkTimeout.
+// The mark runs on a context detached from ctx (run.Record).
 // A retry's ctx ends with its tick: at shutdown, when the leader lease is
 // lost, or when the row's budget runs out. The work is done by then, and a
 // 2xx left unrecorded is sent again at the end of the lease. The detached
 // context keeps ctx's values, so the mark still runs in the row's mode.
 // (See ADR-072, decision 3.)
 func (s *Service) markDelivery(ctx context.Context, d domain.WebhookDelivery, expectedAttempts int) error {
-	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryMarkTimeout)
+	markCtx, cancel := run.Record(ctx)
 	defer cancel()
 	_, err := s.store.UpdateDelivery(markCtx, d.TenantID, d, expectedAttempts)
 	return err
@@ -1185,9 +1188,8 @@ func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 	// its two short queries (endpoint + event read, outcome write), never
 	// across the HTTP call, so retryConcurrency in flight costs a handful of
 	// transient connections — while the wall-clock ceiling drops to
-	// ceil(batch/retryConcurrency) x perRetryRowBudget. The claim lease
-	// (retryClaimLease) is sized for the sequential worst case, so it stays a
-	// safe over-estimate.
+	// ceil(batch/retryConcurrency) rounds of a row and its mark, which the
+	// claim lease (retryClaimLease) covers.
 	sem := make(chan struct{}, retryConcurrency)
 	var wg sync.WaitGroup
 	for _, d := range deliveries {

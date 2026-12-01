@@ -368,7 +368,7 @@ func TestSettleFailed_OutOfOrderGuardLivesInPrimitive(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Post-commit durability tiering (2026-07-05): the receipt enqueue runs FIRST
 // post-commit — before any Stripe network call — and the whole side-effect
-// block is detached from the caller's cancellation via context.WithoutCancel.
+// block is detached from the caller's cancellation via run.Detach.
 // Pre-fix the receipt sat at the very bottom, below the checkout-session
 // expire sweep and the card fetch: a process death or a webhook-client
 // disconnect during those seconds-wide network calls silently dropped the
@@ -451,7 +451,7 @@ func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T
 	}
 	for name, err := range seq.ctxErrs {
 		if err != nil {
-			t.Errorf("%s observed a canceled ctx (%v) — post-commit side effects must run on context.WithoutCancel", name, err)
+			t.Errorf("%s observed a canceled ctx (%v) — post-commit side effects must run detached (run.Detach)", name, err)
 		}
 	}
 }
@@ -491,7 +491,7 @@ func TestSettleFailed_NoticeRidesFailStampTx_BeforeDunningStart(t *testing.T) {
 	}
 	for name, err := range seq.ctxErrs {
 		if err != nil {
-			t.Errorf("%s observed a canceled ctx (%v) — post-commit side effects must run on context.WithoutCancel", name, err)
+			t.Errorf("%s observed a canceled ctx (%v) — post-commit side effects must run detached (run.Detach)", name, err)
 		}
 	}
 

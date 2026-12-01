@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 var slugPattern = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
@@ -724,6 +725,10 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 	})
 }
 
+// stepsBudget bounds the steps after a cancel: its final invoice's tax commit
+// (92s at its limit) and its collection.
+const stepsBudget = 5 * time.Minute
+
 // collectFinalInvoice runs the after-commit steps of a committed cancel's
 // final invoice: FinalizeOnCreateInvoice commits its tax and collects it,
 // credits first, then the card (ADR-088). inv is empty when the cancel billed
@@ -734,15 +739,14 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 // queued for collection when it was created). The invoice's
 // invoice.finalized event needs no sweep: it committed with the cancel.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
-	// The cancel has committed, so collection runs to the end even if the
-	// caller's context ends now: an API request's timeout or a client
-	// disconnect, a dunning tick stopping. Each Stripe call is bounded by the
-	// client's own 30s timeout, and the published shutdown budget
-	// (cmd/hardcount/main.go) bounds how long the process waits for this.
-	ctx = context.WithoutCancel(ctx)
 	if s.biller == nil || inv.ID == "" {
 		return
 	}
+	// The cancel has committed, so collection runs on when the caller's
+	// context ends: an API request's timeout or a client disconnect, a dunning
+	// tick stopping.
+	ctx, cancel := run.Detach(ctx, stepsBudget)
+	defer cancel()
 	s.biller.FinalizeOnCreateInvoice(ctx, sub, inv)
 }
 

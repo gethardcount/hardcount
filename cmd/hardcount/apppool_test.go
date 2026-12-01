@@ -88,7 +88,7 @@ func TestCheckRLSCapability_FlagsBypassRoles(t *testing.T) {
 
 	// The admin role itself (superuser in the dev compose) must be
 	// flagged as bypass-capable.
-	role, canBypass, err := checkRLSCapability(adminPool)
+	role, canBypass, err := checkRLSCapability(t.Context(), adminPool)
 	if err != nil {
 		t.Fatalf("capability(admin): %v", err)
 	}
@@ -104,7 +104,7 @@ func TestCheckRLSCapability_FlagsBypassRoles(t *testing.T) {
 		t.Fatalf("open bypass: %v", err)
 	}
 	defer func() { _ = bypassPool.Close() }()
-	role, canBypass, err = checkRLSCapability(bypassPool)
+	role, canBypass, err = checkRLSCapability(t.Context(), bypassPool)
 	if err != nil {
 		t.Fatalf("capability(bypass): %v", err)
 	}
@@ -150,7 +150,7 @@ func TestWarnIfNoIdleTxTimeout_WarnsOnlyAtZero(t *testing.T) {
 			defer func() { _ = pool.Close() }()
 
 			var out bytes.Buffer
-			warnIfNoIdleTxTimeout(slog.New(slog.NewTextHandler(&out, nil)), pool, role)
+			warnIfNoIdleTxTimeout(t.Context(), slog.New(slog.NewTextHandler(&out, nil)), pool, role)
 
 			got := out.String()
 			if !tc.wantWarn {
@@ -188,7 +188,7 @@ func TestWarnIfNoIdleTxTimeout_ReadFailureIsLogged(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	var out bytes.Buffer
-	warnIfNoIdleTxTimeout(slog.New(slog.NewTextHandler(&out, nil)), pool, "hardcount_app")
+	warnIfNoIdleTxTimeout(t.Context(), slog.New(slog.NewTextHandler(&out, nil)), pool, "hardcount_app")
 	got := out.String()
 	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "idle_in_transaction_session_timeout") ||
 		!strings.Contains(got, "database is closed") {

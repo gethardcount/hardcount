@@ -356,7 +356,7 @@ func OpenPostgres(cfg DBConfig) (*sql.DB, error) {
 	db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	db.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout) //nolint:forbidigo // ctx-root: start-up, the first ping
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()

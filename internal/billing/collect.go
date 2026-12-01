@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/payment"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // Labels for the no-payment-method email, read back by the invoice email
@@ -17,6 +18,11 @@ const (
 	noPMTriggerFinalize = "finalize_no_pm"
 	noPMTriggerSweep    = "auto_charge_retry_no_pm"
 )
+
+// collectBudget bounds one collect: credits, the charge (chargeLimit) and the
+// settle or decline after it, or the email and dunning of a customer with no
+// card.
+const collectBudget = 5 * time.Minute
 
 // CollectInvoice collects one just-finalized invoice now, in the caller's
 // request or tick, instead of waiting for the next auto-charge sweep.
@@ -42,12 +48,13 @@ const (
 // Collection is not abortable by the caller's cancellation. Request-time
 // callers would otherwise abort the Stripe call at its most ambiguous moment
 // on a client disconnect, along with the charger's 'unknown' outcome write.
-// The charge itself is still bounded by processAutoCharge's 30s deadline.
+// The collect has collectBudget, and the charge in it chargeLimit.
 func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, at *time.Time) {
 	if e.charger == nil || e.paymentSetups == nil {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := run.Detach(ctx, collectBudget)
+	defer cancel()
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
 		slog.WarnContext(ctx, "collect: invoice reload failed; the auto-charge sweep will collect it",
@@ -73,13 +80,16 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 // collect did not finish. "The auto-charge sweep will retry" is true only
 // while the invoice is still queued: a definite refusal took it out of the
 // queue (ClaimAutoCharge needs payment_status 'pending', and processAutoCharge
-// cleared the flag), and an unclear answer moved it to 'unknown'. Saying it
-// for those sent the reader to a sweep that would never touch the invoice
+// cleared the flag), and an unclear answer, or a payment whose settle failed,
+// left it 'unknown'. Saying it for those sent the reader to a sweep that would never touch the invoice
 // (min-charge check 2026-10-22, finding 4.2).
 func collectFailureNext(err error) string {
 	var notMade *chargeNotMade
 	var pe *payment.PaymentError
+	var unsaved *payment.ChargedNotSavedError
 	switch {
+	case errors.As(err, &unsaved):
+		return "Stripe took the payment and it could not be saved in time: the invoice is unknown, and its webhook or the next payment check marks it paid"
 	case errors.As(err, &notMade):
 		return notMade.OperatorSafeMessage()
 	case errors.As(err, &pe) && !pe.Unknown:

@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/version"
 )
 
@@ -42,6 +43,11 @@ const (
 
 	// keyQueryTimeout bounds each transaction on idempotency_keys.
 	keyQueryTimeout = 2 * time.Second
+
+	// requestLimit bounds one guarded request with every run it starts: its
+	// route's 30 seconds, then the steps after a commit (5 minutes), and as
+	// much again, so it never cuts a run that keeps its own limit.
+	requestLimit = 11 * time.Minute
 )
 
 // Idempotency returns the middleware that makes a retried write safe: the
@@ -173,7 +179,9 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A slow request still ends: the Timeout middleware runs inside this one
 	// and gives the handler a child context with the route's time limit.
 	// That child context is cancelled when the handler returns.
-	ctx, bodyRefused := respond.TrackBodyRefusal(context.WithoutCancel(r.Context()))
+	detached, cancel := run.Detach(r.Context(), requestLimit)
+	defer cancel()
+	ctx, bodyRefused := respond.TrackBodyRefusal(detached)
 	req := r.WithContext(ctx)
 	// Store a 500 under the key if the handler panics (storeAfterPanic). A
 	// panic skips the lines after ServeHTTP, so a deferred call does it. The
@@ -188,10 +196,8 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	returned = true
 
 	// Store the answer, or delete the key's row so the key is free again
-	// (freesKey decides), on ctx, which the client cannot cancel: the answer
-	// is kept for a retry even if the client hung up after the change
-	// committed. ctx has no deadline of its own. Each key statement runs
-	// under keyQueryTimeout.
+	// (freesKey decides). Both run on run.Record, not on ctx: the answer is kept
+	// for a retry even if the request used up requestLimit.
 	if freesKey(recorder.statusCode, bodyRefused()) {
 		releaseKey(ctx, g.db, tenantID, key, recorder.statusCode)
 		return
@@ -347,6 +353,8 @@ func reserveKey(ctx context.Context, db *postgres.DB, tenantID, key, method, pat
 // retry with the key gets 409 for the rest of its 24 hours and never this
 // answer. The failure is counted and logged.
 func finalizeKey(ctx context.Context, db *postgres.DB, tenantID, key string, statusCode int, body []byte) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	stage, err := inKeyTx(ctx, db, tenantID, "update", func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			`UPDATE idempotency_keys SET status_code = $3, response_body = $4
@@ -366,6 +374,8 @@ func finalizeKey(ctx context.Context, db *postgres.DB, tenantID, key string, sta
 // retry with the key gets 409. The failure is counted and logged with
 // answerStatus, the status the request answered.
 func releaseKey(ctx context.Context, db *postgres.DB, tenantID, key string, answerStatus int) {
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
 	stage, err := inKeyTx(ctx, db, tenantID, "delete", func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			`DELETE FROM idempotency_keys WHERE tenant_id = $1 AND key = $2 AND status_code = $3`,

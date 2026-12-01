@@ -107,12 +107,13 @@ func serve() {
 
 	// OpenTelemetry tracing is a no-op unless OTEL_EXPORTER_OTLP_ENDPOINT
 	// is set.
-	tracingShutdown, err := telemetry.Init(context.Background())
+	root := context.Background() //nolint:forbidigo // ctx-root: the process
+	tracingShutdown, err := telemetry.Init(root)
 	if err != nil {
 		slog.Error("init tracing", "error", err)
 		os.Exit(1)
 	}
-	defer func() { _ = tracingShutdown(context.Background()) }()
+	defer func() { _ = tracingShutdown(root) }()
 
 	slog.Info("hardcount starting", "env", cfg.Env, "port", cfg.Port)
 
@@ -148,7 +149,7 @@ func serve() {
 	// after the backup, so any request or job could charge or refund that
 	// money again. This runs before anything listens or takes a lease, and
 	// after RUN_MIGRATIONS_ON_BOOT, which keeps the marker.
-	if m, restored, err := readRestoreMarker(context.Background(), pool); err != nil {
+	if m, restored, err := readRestoreMarker(root, pool); err != nil {
 		slog.Error("refusing to start: could not read the restore marker", "error", err)
 		os.Exit(1)
 	} else if restored {
@@ -157,7 +158,7 @@ func serve() {
 		os.Exit(2)
 	}
 
-	appPool, closeAppPool := openAppPool(cfg, pool)
+	appPool, closeAppPool := openAppPool(root, cfg, pool)
 	defer closeAppPool()
 
 	db := postgres.NewDB(appPool, cfg.DB.QueryTimeout)
@@ -180,7 +181,7 @@ func serve() {
 	// this check catches an invalid or unreachable one. Other environments
 	// warn and fail open, except /v1/auth, whose limiter counts in this
 	// process.
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
+	pingCtx, cancelPing := context.WithTimeout(root, redisPingLimit)
 	rdb, err := mw.OpenRedis(pingCtx, cfg.RedisURL)
 	cancelPing()
 	if redisBootFatal(cfg.Env, err) {
@@ -262,7 +263,7 @@ func serve() {
 	// 30s (see EventBus.CloseAll).
 	srv.RegisterOnShutdown(server.WebhookOutSvc.EventBus().CloseAll)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(root, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Track the background workers, so shutdown can wait for each to finish
@@ -334,7 +335,7 @@ func serve() {
 	// waiting on a slow Stripe can outlive it and be stopped mid-call: its
 	// note is then issued with no refund outcome recorded, which Retry
 	// refund settles (it finds the refund at Stripe by its key).
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownHTTPDrain)
+	shutdownCtx, cancel := context.WithTimeout(root, shutdownHTTPDrain)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "error", err)
@@ -342,8 +343,8 @@ func serve() {
 
 	// Stage 2 (at most 30s): the scheduler and the dispatchers. Their ticks
 	// run on ctx, which is now cancelled, and abort atomically at their next
-	// database call. This wait is for the work that runs with
-	// context.WithoutCancel: a Stripe charge, a tax retry's finalize and its
+	// database call. This wait is for the work that runs
+	// detached (run.Detach, run.Record): a Stripe charge, a tax retry's finalize and its
 	// CommitTax, and an outbox row's detached mark. Waiting lets a tick that
 	// is part-way through record its result, instead of leaving a claimed
 	// row for its lease to expire. Each Stripe attempt has a 30s client
@@ -544,11 +545,18 @@ func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err 
 	return derived, "", nil
 }
 
+// redisPingLimit and roleCheckLimit bound start-up's first call to Redis and
+// its reads of the app role.
+const (
+	redisPingLimit = 5 * time.Second
+	roleCheckLimit = 30 * time.Second
+)
+
 // checkRLSCapability reports whether the pool's role can bypass RLS.
 // Superuser and BYPASSRLS defeat row-level security wholesale; table
 // ownership does not (every RLS table is FORCE ROW LEVEL SECURITY).
-func checkRLSCapability(pool *sql.DB) (role string, canBypass bool, err error) {
-	err = pool.QueryRow(
+func checkRLSCapability(ctx context.Context, pool *sql.DB) (role string, canBypass bool, err error) {
+	err = pool.QueryRowContext(ctx,
 		`SELECT current_user, (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname = current_user`,
 	).Scan(&role, &canBypass)
 	return role, canBypass, err
@@ -561,9 +569,9 @@ func checkRLSCapability(pool *sql.DB) (role string, canBypass bool, err error) {
 // server works without the setting, and a Compose data volume created before
 // the stack set it has none. A failed read is logged too, so a check that did
 // not run never looks like a role that passed it.
-func warnIfNoIdleTxTimeout(logger *slog.Logger, pool *sql.DB, role string) {
+func warnIfNoIdleTxTimeout(ctx context.Context, logger *slog.Logger, pool *sql.DB, role string) {
 	var timeout string
-	if err := pool.QueryRow(`SELECT current_setting('idle_in_transaction_session_timeout')`).Scan(&timeout); err != nil {
+	if err := pool.QueryRowContext(ctx, `SELECT current_setting('idle_in_transaction_session_timeout')`).Scan(&timeout); err != nil {
 		logger.Warn("could not read the app database role's idle_in_transaction_session_timeout, so start-up did not check it — see docs/ops/postgres-requirements.md#timeouts-on-the-limited-user.",
 			"role", role, "error", err)
 		return
@@ -584,7 +592,9 @@ func warnIfNoIdleTxTimeout(logger *slog.Logger, pool *sql.DB, role string) {
 // that URL cannot be used, openAppPool falls back to the admin pool with a
 // warning. The returned cleanup does nothing after a fallback. On the app
 // pool it also warns when the role has no idle-transaction timeout.
-func openAppPool(cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
+func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
+	ctx, cancel := context.WithTimeout(ctx, roleCheckLimit)
+	defer cancel()
 	noop := func() {}
 
 	appURL, fallbackWarn, err := resolveAppURL(cfg.Env, cfg.DB.URL, cfg.DB.AppURL)
@@ -613,7 +623,7 @@ func openAppPool(cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
 		return adminPool, noop
 	}
 
-	role, canBypass, err := checkRLSCapability(appPool)
+	role, canBypass, err := checkRLSCapability(ctx, appPool)
 	if err != nil {
 		slog.Error("refusing to start: could not verify the app role's RLS posture", "error", err, "env", cfg.Env)
 		os.Exit(1)
@@ -631,7 +641,7 @@ func openAppPool(cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
 	// would fail later with 500s (#1317). When a grant is missing, the server
 	// refuses to start in every environment, and the log names the missing
 	// grants.
-	if _, missing, err := missingAppGrants(appPool); err != nil {
+	if _, missing, err := missingAppGrants(ctx, appPool); err != nil {
 		slog.Error("refusing to start: could not read the app role's table privileges", "role", role, "error", err)
 		os.Exit(1)
 	} else if len(missing) > 0 {
@@ -640,7 +650,7 @@ func openAppPool(cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
 		os.Exit(1)
 	}
 
-	warnIfNoIdleTxTimeout(slog.Default(), appPool, role)
+	warnIfNoIdleTxTimeout(ctx, slog.Default(), appPool, role)
 
 	slog.Info("using app database connection (RLS enforced)", "role", role)
 	return appPool, func() { _ = appPool.Close() }

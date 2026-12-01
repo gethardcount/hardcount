@@ -165,10 +165,8 @@ If the server stops, or its database fails, between running the request and
 storing the answer, the key stays reserved. A retry then gets `409`
 `conflict_idempotency`. Once 15 minutes have passed since the first request,
 it gets `409` `conflict_idempotency_unresolved`. That is longer
-than any request that has a time limit. Some work after a saved change, such
-as stopping a payment at Stripe after a void, has none, so the first request
-may still be running. A retry with the key never runs it twice. Whether the first
-one made its change is unknown:
+than any request can run, so the first one has ended. A retry with the key
+never runs it twice. Whether the first one made its change is unknown:
 
 1. Read the resource to see whether the change happened.
 2. If it did not, send the request again with a new key.

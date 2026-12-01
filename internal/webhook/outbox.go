@@ -13,6 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // OutboxRow is a single queued outbound-event intent. Produced inside the
@@ -275,7 +276,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 	}()
 	cancel()
 
-	markCtx, markCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	markCtx, markCancel := run.Record(ctx)
 	defer markCancel()
 
 	mtx, err := s.db.BeginTx(markCtx, postgres.TxBypass, "")

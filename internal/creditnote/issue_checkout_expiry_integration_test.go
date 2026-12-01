@@ -3,10 +3,12 @@ package creditnote_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // expiryRecorder records the invoices whose Checkout sessions Issue expired.
@@ -144,5 +146,32 @@ func TestIssue_CheckoutExpiryIsDetachedAndAfterTheCommit(t *testing.T) {
 	}
 	if len(rec.claim) != 1 || rec.claim[0] == "open" {
 		t.Errorf("claim status at the expiry = %v, want closed: the expiry ran before the commit", rec.claim)
+	}
+}
+
+// deadlineRecorder notes the deadline of the expiry's context.
+type deadlineRecorder struct{ ends []time.Time }
+
+func (d *deadlineRecorder) ExpireCheckoutSessions(ctx context.Context, _ string, _ domain.Invoice) {
+	end, _ := ctx.Deadline()
+	d.ends = append(d.ends, end)
+}
+
+// The expiry inside Issue ends with the run that issues the note: the two
+// limits do not add up.
+func TestIssue_CheckoutExpiryEndsWithItsRun(t *testing.T) {
+	r := newOverCreditRig(t, "CN Checkout Expiry In A Run")
+	rec := &deadlineRecorder{}
+	r.notes.SetCheckoutExpirer(rec)
+	cn := r.draft(t, 3000)
+
+	ctx, cancel := run.Detach(r.ctx, time.Minute)
+	defer cancel()
+	if _, err := r.notes.Issue(ctx, r.tenantID, cn.ID); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	end, _ := ctx.Deadline()
+	if len(rec.ends) != 1 || !rec.ends[0].Equal(end) {
+		t.Errorf("the expiry's deadline = %v, want its run's: %v", rec.ends, end)
 	}
 }

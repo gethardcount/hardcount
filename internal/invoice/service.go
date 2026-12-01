@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
@@ -71,11 +72,9 @@ type CreditNoteTotaler interface {
 }
 
 // stepsBudget bounds the steps after a commit that run on a context their
-// caller cannot cancel: a tax retry's finalize steps and $0 settle (RetryTax),
-// and an offline payment's dunning resolve and Checkout expiry
-// (RecordOfflinePayment). It starts after that commit and is above three
-// Stripe calls at their limit (3 × 92s), so a call that can still succeed is
-// not cut; docs/dev/code-standard.md names it.
+// caller cannot cancel: a tax retry's, an offline payment's, a void's and a
+// write-off's. It is above three Stripe calls at their limit (3 × 92s), so a
+// call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
 // TaxRetrier is the narrow view into tax recompute + persistence the
@@ -1973,9 +1972,10 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 // re-drives the reversal (tax_reversed_at stays NULL); dunning's next tick
 // on the run resolves it (processRun reads the voided invoice).
 func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.Invoice) {
-	// The void has committed, so every leg runs to the end even if the
-	// caller's context ends now (an API timeout, a client disconnect).
-	ctx = context.WithoutCancel(ctx)
+	// The void has committed, so the legs run on when the caller's context
+	// ends (an API timeout, a client disconnect).
+	ctx, cancel := run.Detach(ctx, stepsBudget)
+	defer cancel()
 	if s.collectionStopper != nil {
 		s.collectionStopper.StopCollection(ctx, tenantID, voided)
 	}
@@ -2105,12 +2105,13 @@ func (s *Service) MarkUncollectibleThen(ctx context.Context, tenantID, id string
 	// asymmetry is the decision: they change what was supplied; this does not.
 
 	// The write-off has committed, and its transaction queued
-	// invoice.marked_uncollectible (the store's statusChangedTx). Every leg
-	// below runs to the end even if the caller's context ends now (an API
-	// timeout, a client disconnect, a dunning tick stopping), as in
-	// AfterVoid. The audit row goes first: it is a local write, and the
-	// Stripe expiry after it can take as long as Stripe does.
-	ctx = context.WithoutCancel(ctx)
+	// invoice.marked_uncollectible (the store's statusChangedTx). The legs
+	// below run on when the caller's context ends (an API timeout, a client
+	// disconnect, a dunning tick stopping), as in AfterVoid. The audit row
+	// goes first: it is a local write, and the Stripe expiry after it can take
+	// as long as Stripe does.
+	ctx, cancel := run.Detach(ctx, stepsBudget)
+	defer cancel()
 
 	if s.audit != nil {
 		_ = s.audit.Log(ctx, tenantID, domain.AuditActionUpdate, "invoice", updated.ID, updated.InvoiceNumber, map[string]any{
@@ -2246,7 +2247,7 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	}
 	// The steps after the commit run on a context the caller cannot cancel:
 	// the payment is recorded whatever happens to the request.
-	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+	stepsCtx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
 	// Close the invoice's dunning run, active or escalated. The dunning ticks
 	// skip an escalated run, so nothing else would close it. This comes before
@@ -2492,7 +2493,7 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	if !finalized {
 		return s.attachAttention(ctx, inv), nil
 	}
-	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+	stepsCtx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
 	final := s.afterFinalize(stepsCtx, tenantID, inv)
 	// Nothing owed after finalize (a $0 invoice): settle it now so the

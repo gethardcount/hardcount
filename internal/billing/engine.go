@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
@@ -563,15 +564,22 @@ type TaxCalculationWriter interface {
 // Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
-// commitBudget is the deadline of one transaction of local statements that
-// runs on a ctx its caller cannot cancel (computeAndPersistInvoiceTax):
-//   - a tax retry's write, with the finalize that runs inside it;
-//   - the write that counts a failed try.
-//
-// Each transaction takes its own budget just before it starts, and nothing
-// else runs on it. 30s is the limit the same transaction has on an API
-// request; docs/dev/code-standard.md names it. A var so a test can shorten it.
-var commitBudget = 30 * time.Second
+// commitBudget bounds a tax retry's write, with the finalize that runs inside
+// it: one transaction of local statements on a ctx its caller cannot cancel
+// (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
+// an API request. Inside a longer run it ends with that run if that is earlier.
+const commitBudget = 30 * time.Second
+
+// chargeLimit bounds one card charge of a collect, and settleRoom is what its
+// run must have left after it for the settle's transaction. A charge is not
+// sent on a run with less than both left.
+const (
+	chargeLimit = 30 * time.Second
+	settleRoom  = 30 * time.Second
+)
+
+// errRunEnding is why a run with too little time left did not charge.
+var errRunEnding = errors.New("the run is near its end")
 
 // SetTaxProviderResolver wires the per-tenant tax provider resolver. It is
 // required: MustValidate refuses to boot without it. Without it a new
@@ -3411,7 +3419,17 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		return charged, errs
 	}
 
-	chargeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// Nothing is sent that the run has no time to hear of and save: the card
+	// would be charged and the invoice unknown until its webhook.
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < chargeLimit+settleRoom {
+		release()
+		if nerr := e.chargeNotMadeFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding); nerr != nil {
+			errs = append(errs, nerr)
+		}
+		return charged, errs
+	}
+
+	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
 	_, err = e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
 	cancel()
 	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
@@ -3599,10 +3617,11 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 // its net, and taxing that net again would take the tax out twice.
 //
 // The calculation runs on the caller's ctx. The write runs on a ctx the
-// caller cannot cancel, with a commitBudget deadline taken just before it.
-// pgx commits on the transaction's ctx, so a cancel while the commit is in
-// flight could apply it and still return an error. A caller canceled during
-// the calculation writes nothing (the ctx.Err check).
+// caller cannot cancel, for commitBudget, or until the caller's run ends if
+// that is earlier (the post-connect retry's last invoice). pgx commits on the
+// transaction's ctx, so an end while the commit is in flight can apply it and
+// still return an error; the sweeps then do the steps after it. A caller
+// canceled during the calculation writes nothing (the ctx.Err check).
 //
 // When then fails, the write is rolled back and the error returned. The
 // failed retry is still counted, on its own ctx (RecordTaxRetryAttempt), and
@@ -3679,7 +3698,7 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	if err := ctx.Err(); err != nil {
 		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+	writeCtx, cancel := run.Detach(ctx, commitBudget)
 	defer cancel()
 	var hookErr error
 	var hook func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error
@@ -3691,10 +3710,9 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	}
 	out, err := e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis, hook)
 	if err != nil && hookErr != nil {
-		// Count the failed retry on a commitBudget of its own: the write's
-		// budget may be what ran out (a lock wait in the finalize), and the
-		// retry must still be counted.
-		countCtx, countCancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+		// Count the failed retry, also when the write's budget is what ran out
+		// (a lock wait in the finalize).
+		countCtx, countCancel := run.Record(ctx)
 		defer countCancel()
 		next := nextTaxRetry(countCtx, domain.InvoiceTaxPending, inv.TaxErrorCode, inv.TaxRetryCount)
 		if rerr := e.invoices.RecordTaxRetryAttempt(countCtx, tenantID, invoiceID, next); rerr != nil {

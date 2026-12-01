@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // memStore is an in-memory Store implementation used across the subscription
@@ -526,6 +527,26 @@ func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testi
 	}
 }
 
+// The collect of a cancel's final invoice ends with its run when it is stuck.
+// The cancel stands.
+func TestCancel_StuckCollect_EndsAtItsDeadline(t *testing.T) {
+	svc := NewService(newMemStore(), nil)
+	fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
+	svc.SetBiller(fb)
+	id := seedActiveSub(t, svc, fb)
+	fb.stuck = true
+	ctx, cancel := run.Detach(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	got, err := svc.Cancel(ctx, "t1", id)
+	if err != nil || got.Status != domain.SubscriptionCanceled {
+		t.Fatalf("Cancel: %s, %v; want canceled", got.Status, err)
+	}
+	if !slices.Equal(fb.postCommitCtxErr, []error{context.DeadlineExceeded}) {
+		t.Errorf("the collect ended with %v, want its deadline", fb.postCommitCtxErr)
+	}
+}
+
 // fakeBiller captures the billing calls a subscription change makes, for the
 // ADR-031 / ADR-056 tests.
 type fakeBiller struct {
@@ -563,6 +584,9 @@ type fakeBiller struct {
 	// postCommitCtxErr is ctx.Err() as each post-commit leg saw it, in
 	// postCommit's order.
 	postCommitCtxErr []error
+	// stuck makes FinalizeOnCreateInvoice wait until its context ends, for
+	// ten seconds at most.
+	stuck bool
 }
 
 // PlanCancelBill counts the plan in finalCalls, records its instant in
@@ -609,6 +633,12 @@ func (f *fakeBiller) FinalizeOnCreateInvoice(ctx context.Context, _ domain.Subsc
 	f.finalizeCalls++
 	f.finalizedAt = append(f.finalizedAt, clock.Now(ctx))
 	f.postCommit = append(f.postCommit, "finalize:"+inv.ID)
+	if f.stuck {
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
 	f.postCommitCtxErr = append(f.postCommitCtxErr, ctx.Err())
 }
 

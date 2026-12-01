@@ -24,6 +24,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
@@ -282,13 +283,16 @@ func checkRecipients(to string, cc []string) error {
 	return nil
 }
 
+// lookupLimit bounds one database read of a send: suppression, branding.
+const lookupLimit = 5 * time.Second
+
 func (s *Sender) checkSuppression(ctx context.Context, tenantID, to string) error {
 	if s.suppression == nil || tenantID == "" || to == "" {
 		return nil
 	}
 	// Bounded: this DB lookup is part of the outbox per-row budget —
 	// unbounded it invalidated the whole lease arithmetic (P5 panel).
-	supCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	supCtx, cancel := context.WithTimeout(ctx, lookupLimit)
 	defer cancel()
 	suppressed, reason, err := s.suppression.IsSuppressed(supCtx, tenantID, to)
 	if err != nil {
@@ -412,9 +416,8 @@ func isPermanentSMTPBounce(err error) (bool, string) {
 // without livemode the row update would default to live mode and
 // either trip the propagation WARN or flip status on the wrong row.
 //
-// the configured BounceReporter. 5s timeout derived from the caller's
-// ctx so a slow DB lookup doesn't starve the next send and the
-// livemode pin propagates into customers.MarkEmailBounced.
+// the configured BounceReporter. The report is a run.Record: nothing sends an
+// SMTP bounce again, so it is written also when the row's time is used up.
 func (s *Sender) reportBounceIfPermanent(ctx context.Context, tenantID, to string, err error) {
 	if s.bounceReporter == nil {
 		return
@@ -423,7 +426,7 @@ func (s *Sender) reportBounceIfPermanent(ctx context.Context, tenantID, to strin
 	if !permanent {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := run.Record(ctx)
 	defer cancel()
 	s.bounceReporter.ReportBounce(ctx, tenantID, to, reason)
 }
@@ -438,9 +441,9 @@ func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 	if s.settings == nil || tenantID == "" {
 		return Branding{}
 	}
-	// 5s bound on settings query so a slow tenant lookup doesn't stall
+	// lookupLimit on the settings query, so a slow tenant lookup doesn't stall
 	// the send path. Inherits livemode + tenant from the caller's ctx.
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, lookupLimit)
 	defer cancel()
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -1078,7 +1081,7 @@ func (s *Sender) filterSuppressedCC(ctx context.Context, tenantID string, cc []s
 	if len(cc) == 0 || s.suppression == nil || tenantID == "" {
 		return cc
 	}
-	supCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	supCtx, cancel := context.WithTimeout(ctx, lookupLimit)
 	defer cancel()
 	kept := make([]string, 0, len(cc))
 	for _, addr := range cc {

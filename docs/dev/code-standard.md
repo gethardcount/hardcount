@@ -10,6 +10,9 @@ New and changed code follows this page. Older code does not all follow it yet; s
 
 - In the billing packages, time comes from the clock, not `time.Now()`: `s.clock.Now(ctx)` in a service, `clock.Now(ctx)` in a store. So one piece of work reads one time, and a test can fix it. `.golangci.yml` lists the packages. (forbidigo)
 - Production code binds a real instant only by reading a clock: `clock.EnsureEffectiveNow`, or `clock.AtArrival` for a payment's result. `clock.WithEffectiveNow` is for tests; a place that must name an instant says why: `//nolint:forbidigo // real-instant: <reason>`. (forbidigo)
+- A context made without a cancel has no deadline, so `context.WithoutCancel`, `Background` and `TODO` are refused outside `internal/platform/run` ([Work that outlives a request](#work-that-outlives-a-request)). A root, such as a command, says why: `//nolint:forbidigo // ctx-root: <reason>`. (forbidigo)
+- A database call takes a context: `QueryContext`, not `Query`. (forbidigo)
+- The cancel of a `run.Detach` or `run.Record` is used. (`run_cancel_test.go`)
 - A lint waiver names its linter and a reason: `//nolint:forbidigo // wall-clock: <reason>`. (nolintlint)
 - A calendar date shown to a person is formatted in a named time zone: `t.In(loc).Format(...)`. A real UTC or filename format carries a same-line `//tz:ok`. (`civil_date_timezone_test.go`)
 - `internal/api/respond` writes every error response and decodes every request body Hardcount defines. Return an `errs.DomainError`, and `respond.FromError` picks the status and error code. (`error_writes_test.go`, `respond_error_args_test.go`; request bodies: `internal/api/strict_bodies_integration_test.go`)
@@ -45,17 +48,25 @@ New and changed code follows this page. Older code does not all follow it yet; s
 
 ### Work that outlives a request
 
-Work that must finish after its request ends runs on `context.WithoutCancel(ctx)` with a timeout. `context.Background()` drops the request ID and the tenant. Work that runs through many rows after its request has answered also drops the request's instant (`clock.WithoutInstant`), so each row binds its own.
+A run is work that goes on after the request or the job that started it has ended. It runs on `run.Detach(ctx, limit)` ([internal/platform/run](../../internal/platform/run/run.go)): ctx's values, no cancel, one deadline. A run inside another ends with it, so limits never add up.
 
-A cancel during COMMIT can apply the commit and still return an error. So a transaction whose follow-up steps must run takes its own `commitBudget` context (30s) just before it starts, and nothing else runs on it:
+| You have | Use |
+|---|---|
+| Steps after a commit, or a transaction whose steps must follow | One `run.Detach`, before the first of them. A function that calls Stripe between two of its transactions, such as a refund, detaches before the first transaction. |
+| One write that saves what already happened: a mark, a stamp, a hold's release, an audit row | `run.Record(ctx)`: 10 seconds wherever it runs, also after its run has ended. |
+| A goroutine that a request or a job leaves running | `run.Detach` before the `go`, with its cancel called in the goroutine. |
+| One row of a job | `context.WithTimeout` on the job's context: a shutdown or a lost lease still ends it. |
 
 ```go
-writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+ctx, cancel := run.Detach(ctx, stepsBudget) // the commit has happened; the caller may leave
 defer cancel()
-err := s.store.Save(writeCtx, tenantID, inv) // one transaction
 ```
 
-Create one `stepsBudget` context (5 minutes) after the commit, for every step that follows. A function that calls Stripe between two of its transactions, such as a refund, creates that context before its first transaction. Each budget is unexported in its package: copy the constants `stepsBudget` in `internal/invoice/service.go` and `commitBudget` in `internal/creditnote/service.go`.
+- **Each limit is a named constant beside its run,** with a line that says what it has to cover. Steps after a commit have 5 minutes, above three Stripe calls at their limit (92 seconds each). A test runs past a limit by starting its work inside a shorter `run.Detach`.
+- **An end during COMMIT can apply the commit and still return an error.** Detaching keeps the caller's cancel out; the run's own end can still fall there. So the steps after a commit have a sweep that repeats them, or read the row back.
+- **Nothing is sent that the run has no time to hear of and save,** such as a card charge (`chargeLimit` and `settleRoom` in `internal/billing`).
+
+Work that runs through many rows after its request has answered also drops the request's instant (`clock.WithoutInstant`), so each row binds its own.
 
 Every goroutine has an owner that waits for it at shutdown, or a comment naming the job that retries its work.
 

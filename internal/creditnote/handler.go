@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // CustomerGetter resolves customer IDs to display names and billing profiles
@@ -175,7 +176,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if input.AutoIssue {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), stepsBudget)
+		ctx, cancel = run.Detach(ctx, stepsBudget)
 		defer cancel()
 	}
 	cn, err := h.svc.Create(ctx, tenantID, input)
