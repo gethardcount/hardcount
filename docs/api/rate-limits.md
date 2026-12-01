@@ -7,20 +7,21 @@ headers that report it, and how to retry.
 ## The limits
 
 These are the defaults. The person who runs your Hardcount server can change
-the first three (see [Change a limit](#change-a-limit)).
+the first four (see [Change a limit](#change-a-limit)).
 
 | Requests | Limit | Counted for each |
 |---|---|---|
 | The API and the dashboard: every `/v1` route not listed below | 1,000 a minute | API key. Dashboard users share one count per account and mode (test or live). |
 | Usage: `/v1/usage-events…` and `/v1/integrations/litellm…` | 1,000 a second | API key, or account and mode for the dashboard |
+| The gate: `GET /v1/gate` | 200 a second | API key, or account and mode for the dashboard |
 | Sign-in, password reset and invites (`/v1/auth…`), and `/v1/bootstrap` | 100 a minute | Client IP address |
 | The hosted invoice page, the payment-update page and the public cost dashboard (`/v1/public/…`) | 60 a minute | Client IP address |
 | `POST /v1/customers/{customer_id}/payment-methods/send-setup-email` | 1 a minute, only on a server with Redis | Customer |
 
 - Each API key has its own counts. A usage-only key on a gateway and a
   secret key on your server never use up each other's limit.
-- One key has two separate counts: one for usage routes, one for every other
-  route.
+- One key has three separate counts: one for usage routes, one for the gate
+  and one for every other route.
 - `/health`, `/health/ready`, `/metrics` and the routes Stripe and Postmark
   call are not counted.
 
@@ -109,7 +110,7 @@ goes down after start-up, each limit acts differently:
 |---|---|---|
 | The API and the dashboard, `/v1/bootstrap`, and the public pages | Every request gets `429`, with `Retry-After: 60`, until Redis is back | Not limited |
 | Usage, and the setup-link email | Not limited | Not limited |
-| Sign-in, password reset and invites | Counted by each server process on its own | Counted by each server process on its own |
+| The gate, sign-in, password reset and invites | Counted by each server process on its own | Counted by each server process on its own |
 
 Without Redis, a server with several copies (replicas) lets one address sign
 in up to the limit on each copy. More:
@@ -126,6 +127,7 @@ value stops start-up.
 |---|---|---|
 | `HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN` | `1000` | The API and the dashboard, a minute |
 | `HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC` | `1000` | Usage, a second |
+| `HARDCOUNT_RATE_LIMIT_GATE_PER_SEC` | `200` | The gate (`GET /v1/gate`), a second |
 | `HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN` | `100` | Sign-in, password reset, invites and `/v1/bootstrap`, a minute |
 
 The public-page limit and the setup-link limit cannot be changed. Behind a

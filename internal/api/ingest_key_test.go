@@ -132,6 +132,7 @@ var ingestKeyRoutes = map[string]bool{
 	"POST /v1/integrations/litellm/spend":        true,
 	"GET /v1/whoami":                             true,
 	"GET /v1/credits/balance/{customer_id}/live": true,
+	"GET /v1/gate":                               true,
 
 	"GET /v1/credits/balance/{customer_id}": false,
 	"GET /v1/credits/grants/{customer_id}":  false,

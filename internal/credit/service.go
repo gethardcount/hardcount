@@ -660,6 +660,12 @@ func (s *Service) SpendableBalance(ctx context.Context, tenantID, customerID str
 	return s.store.GetSpendableBalance(ctx, tenantID, customerID, clock.Now(ctx))
 }
 
+// BalanceAfterDraws is SpendableBalance less what the customer's invoices still
+// have to draw.
+func (s *Service) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
+	return s.store.GetBalanceAfterDraws(ctx, tenantID, customerID, clock.Now(ctx))
+}
+
 // SetLiveBalanceReader wires the live figure behind LiveBalance.
 func (s *Service) SetLiveBalanceReader(r LiveBalanceReader) { s.live = r }
 

@@ -170,6 +170,9 @@ type CreateInput struct {
 	// AdditionalEmails are CC'd on billing emails (ADR-082) —
 	// normalized, deduped, capped at 10, never equal to the primary.
 	AdditionalEmails []string `json:"additional_emails,omitempty"`
+	// StopWhenCreditRunsOut is true when left out: credit is sold first, so an
+	// operator turns it off for a customer billed by invoice.
+	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
 }
 
 func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.Customer, error) {
@@ -206,6 +209,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		DisplayName:      input.DisplayName,
 		Email:            input.Email,
 		AdditionalEmails: cc,
+
+		StopWhenCreditRunsOut: input.StopWhenCreditRunsOut == nil || *input.StopWhenCreditRunsOut,
 	}, s.createEmission(ctx))
 }
 
@@ -282,6 +287,8 @@ type UpdateInput struct {
 	// same omitted-vs-clear distinction: nil = leave as-is; *[] =
 	// clear; *[...] = validated replacement.
 	AdditionalEmails *[]string `json:"additional_emails,omitempty"`
+	// StopWhenCreditRunsOut: nil = leave as-is.
+	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
 }
 
 // Update applies input to the customer and saves it. It reads the customer,
@@ -347,6 +354,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 			}
 			next.Status = status
 		}
+		if input.StopWhenCreditRunsOut != nil {
+			next.StopWhenCreditRunsOut = *input.StopWhenCreditRunsOut
+		}
 		if input.AdditionalEmails != nil {
 			cc, err := normalizeAdditionalEmails(*input.AdditionalEmails, next.Email)
 			if err != nil {
@@ -376,7 +386,6 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 	if err != nil {
 		return domain.Customer{}, err
 	}
-
 	// The email is the one field an edit changes at Stripe, so only an email
 	// change is pushed. The billing profile is pushed when it is saved, so a
 	// profile sync that failed is not repeated by a customer edit. The edit

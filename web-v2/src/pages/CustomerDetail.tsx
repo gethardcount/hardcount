@@ -64,6 +64,7 @@ import { Loader2, Pencil, CreditCard, Archive, Wand2, FilePlus2, Plus, Trash2, C
 import { Textarea } from '@/components/ui/textarea'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailRow } from '@/components/DetailRow'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
 import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
 import { Combobox } from '@/components/Combobox'
@@ -86,6 +87,7 @@ const editCustomerSchema = z.object({
   // Comma-separated in the form; split/trimmed before submit. Server
   // validates each address, dedupes, and caps at 10 (ADR-082).
   additional_emails: z.string(),
+  stop_when_credit_runs_out: z.boolean(),
 })
 type EditCustomerData = z.infer<typeof editCustomerSchema>
 
@@ -824,6 +826,7 @@ export default function CustomerDetailPage() {
                   <span className="min-w-0 font-mono">{customer.id}</span>
                   <CopyButton text={customer.id} />
                 </DetailRow>
+                <DetailRow label="Stop when credit runs out">{customer.stop_when_credit_runs_out ? 'Yes' : 'No'}</DetailRow>
               </div>
             </CardContent>
           </Card>
@@ -1090,6 +1093,7 @@ function EditCustomerDialog({ customer, onClose, onSaved }: {
       display_name: customer.display_name,
       email: customer.email || '',
       additional_emails: (customer.additional_emails || []).join(', '),
+      stop_when_credit_runs_out: customer.stop_when_credit_runs_out,
     },
   })
   const { register, handleSubmit, formState: { errors, isSubmitting, isDirty } } = form
@@ -1101,6 +1105,8 @@ function EditCustomerDialog({ customer, onClose, onSaved }: {
         display_name: data.display_name,
         email: data.email,
         additional_emails: splitEmails(data.additional_emails),
+        // Sent only when changed, so the audit log names it only then.
+        ...(data.stop_when_credit_runs_out !== customer.stop_when_credit_runs_out && { stop_when_credit_runs_out: data.stop_when_credit_runs_out }),
       })
       onSaved()
     } catch (err) {
@@ -1132,6 +1138,21 @@ function EditCustomerDialog({ customer, onClose, onSaved }: {
               CC&apos;d on invoices, receipts, credit notes and payment-issue emails. Separate with commas (up to 10).
             </p>
             {errors.additional_emails && <p className="text-xs text-destructive">{errors.additional_emails.message}</p>}
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Controller
+                name="stop_when_credit_runs_out"
+                control={form.control}
+                render={({ field }) => (
+                  <Checkbox id="stop_when_credit_runs_out" checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
+                )}
+              />
+              <Label htmlFor="stop_when_credit_runs_out">Stop when credit runs out</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              A gateway that asks Hardcount before a call is told to refuse this customer once their prepaid credit is used up. Turn it off for a customer you bill by invoice.
+            </p>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

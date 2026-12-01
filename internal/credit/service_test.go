@@ -3,6 +3,7 @@ package credit
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"testing"
@@ -159,6 +160,10 @@ func (m *memStore) AppendEntry(ctx context.Context, tenantID string, entry domai
 
 func (m *memStore) GetSpendableBalanceTx(ctx context.Context, _ *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
 	return m.GetSpendableBalance(ctx, tenantID, customerID, at)
+}
+
+func (m *memStore) GetBalanceAfterDraws(context.Context, string, string, time.Time) (map[string]int64, error) {
+	return nil, errors.New("not in this double")
 }
 
 func (m *memStore) GetSpendableBalance(_ context.Context, _, customerID string, at time.Time) (map[string]int64, error) {

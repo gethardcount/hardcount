@@ -83,11 +83,15 @@ type RateLimits struct {
 	// IngestPerSecond is HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC, default 1000:
 	// usage events and LiteLLM callbacks.
 	IngestPerSecond int
+	// GatePerSecond is HARDCOUNT_RATE_LIMIT_GATE_PER_SEC, default 200: GET
+	// /v1/gate, which a gateway asks for each active customer every few
+	// seconds.
+	GatePerSecond int
 }
 
 // DefaultRateLimits are the limits when no HARDCOUNT_RATE_LIMIT_* is set.
 func DefaultRateLimits() RateLimits {
-	return RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000}
+	return RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000, GatePerSecond: 200}
 }
 
 // DBConfig is the database connection and pool settings.
@@ -631,7 +635,11 @@ func loadRateLimits() (RateLimits, error) {
 	if err != nil {
 		return RateLimits{}, err
 	}
-	return RateLimits{GeneralPerMinute: general, AuthPerMinute: authPerMin, IngestPerSecond: ingest}, nil
+	gate, err := rateLimitEnv("HARDCOUNT_RATE_LIMIT_GATE_PER_SEC", def.GatePerSecond)
+	if err != nil {
+		return RateLimits{}, err
+	}
+	return RateLimits{GeneralPerMinute: general, AuthPerMinute: authPerMin, IngestPerSecond: ingest, GatePerSecond: gate}, nil
 }
 
 func rateLimitEnv(key string, fallback int) (int, error) {

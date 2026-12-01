@@ -1369,7 +1369,32 @@ func (s *PostgresStore) GetSpendableBalance(ctx context.Context, tenantID, custo
 // GetSpendableBalanceTx is GetSpendableBalance on the caller's tx, so a writer
 // holding the customer's credit lock reads the balance it is about to change.
 func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
-	rows, err := tx.QueryContext(ctx, `
+	return currencyCentsTx(ctx, tx, spendableSQL, tenantID, customerID, at)
+}
+
+// GetBalanceAfterDraws is GetSpendableBalance less what the customer's invoices
+// still have to draw (domain.CustomerDrawsPendingSQL). Between a period's close
+// and its draw the period's usage is billed and its credit still in the
+// balance. One statement, so both are of one instant. A currency may be below
+// zero.
+func (s *PostgresStore) GetBalanceAfterDraws(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer postgres.Rollback(tx)
+	return currencyCentsTx(ctx, tx, `
+		SELECT currency, SUM(cents)::bigint FROM (
+			SELECT * FROM (`+spendableSQL+`) spendable (currency, cents)
+			UNION ALL
+			SELECT UPPER(i.currency), -i.amount_due_cents
+			  FROM `+domain.CustomerDrawsPendingSQL("$1::text", "$2::text")+`
+		) x GROUP BY currency`, tenantID, customerID, at)
+}
+
+// spendableSQL: see GetSpendableBalance. $1 is the tenant, $2 the customer, $3
+// the instant.
+const spendableSQL = `
 		SELECT currency,
 		       COALESCE(SUM(amount_cents), 0)
 		     - COALESCE(SUM(CASE
@@ -1380,8 +1405,11 @@ func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, t
 		           ELSE 0
 		       END), 0)
 		FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2
-		GROUP BY currency
-	`, tenantID, customerID, at)
+		GROUP BY currency`
+
+// currencyCentsTx reads rows of a currency and cents.
+func currencyCentsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

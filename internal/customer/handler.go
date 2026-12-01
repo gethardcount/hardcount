@@ -289,6 +289,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 			meta["additional_emails_changed"] = true
 			meta["additional_emails_count"] = len(customer.AdditionalEmails)
 		}
+		if input.StopWhenCreditRunsOut != nil {
+			meta["stop_when_credit_runs_out"] = customer.StopWhenCreditRunsOut
+		}
 		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customer.ID, customer.DisplayName, meta)
 	}
 

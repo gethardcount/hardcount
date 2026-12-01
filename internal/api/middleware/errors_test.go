@@ -1,12 +1,16 @@
 package middleware
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 )
 
@@ -57,6 +61,53 @@ func TestRecoverer_RepanicsAbortHandler(t *testing.T) {
 		}
 	}()
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}
+
+// An error of the request's own deadline answers 504. One of a shorter limit, one
+// of another kind and one of a canceled request stay a 500.
+func TestTimeout_AnErrorOfTheRequestsDeadlineIs504(t *testing.T) {
+	inner := func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		<-ctx.Done()
+		return fmt.Errorf("read the key: %w", ctx.Err())
+	}
+	cut := func(ctx context.Context) error {
+		<-ctx.Done()
+		return fmt.Errorf("read the customer: %w", ctx.Err())
+	}
+	other := func(ctx context.Context) error {
+		<-ctx.Done()
+		return errors.New("no such column")
+	}
+	gone := func(context.Context) error { return context.DeadlineExceeded }
+	for _, tc := range []struct {
+		name   string
+		limit  time.Duration
+		hangUp bool
+		do     func(context.Context) error
+		want   int
+		code   string
+	}{
+		{"the request's limit", 10 * time.Millisecond, false, cut, http.StatusGatewayTimeout, "timeout"},
+		{"a shorter limit", time.Minute, false, inner, http.StatusInternalServerError, "internal_error"},
+		{"another error after it", 10 * time.Millisecond, false, other, http.StatusInternalServerError, "internal_error"},
+		{"a deadline error of a canceled request", time.Minute, true, gone, http.StatusInternalServerError, "internal_error"},
+	} {
+		h := requesttest.Root(Timeout(tc.limit)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			respond.FromError(w, r, tc.do(r.Context()), "customer")
+		})))
+		ctx, cancel := context.WithCancel(t.Context())
+		if tc.hangUp {
+			cancel()
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+		cancel()
+		if rec.Code != tc.want || errorCode(t, rec) != tc.code {
+			t.Errorf("%s: %d %s, want %d %s", tc.name, rec.Code, rec.Body.String(), tc.want, tc.code)
+		}
+	}
 }
 
 // A handler that runs out of time before writing gets the JSON 504; one

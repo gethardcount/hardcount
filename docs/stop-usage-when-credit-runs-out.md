@@ -1,45 +1,146 @@
 # Stop usage when credit runs out
 
-This page is for customers who pay in advance with prepaid credit. It
-shows how your app can stop serving one of them when the credit is used
-up. The short version:
-
-1. Ask Hardcount for the customer's live credit balance on an interval.
-2. Keep the answer in your own cache.
-3. Check your cache before you serve a request.
+This page is for customers who pay in advance with prepaid credit. It shows how
+your gateway stops serving one of them when the credit is used up. The short
+version: before a call, ask the gate, and refuse the customer when it says so.
 
 ## Hardcount records usage. It never refuses it.
 
 Hardcount accepts every usage event you send, including for a customer who has
-no credit left. It does not block, throttle or reject usage. The decision to
-stop serving a customer is always yours, and it runs in your code.
+no credit left. It does not block, throttle or reject usage. Whether a call is
+served is decided at your gateway, and the gate tells it.
 
-This is deliberate. A billing system that goes down, or answers slowly,
-should not take your product down with it.
+This is deliberate. A billing system that goes down, or answers slowly, should
+not take your product down with it. So your gateway also needs a rule for when
+Hardcount cannot answer ([below](#when-there-is-no-answer)).
 
-## Which customers to gate
+## Which customers are gated
 
-To gate a customer is to check their credit before you serve them. Gate
-only the customers you sell prepaid credit to: a prepaid commit (credit
-they pay for up front) or a credit grant (credit you add to their
-balance). A pay-as-you-go customer, billed at the end of each period,
-has no credit, so their figure is always 0: gating on it would refuse them
-from their first request.
+Each customer has a switch, **Stop when credit runs out**: on their page under
+**Edit**, `stop_when_credit_runs_out` in the API. The gate refuses a customer
+whose switch is on once their credit is used up.
 
-Credit pays only invoices in its own currency. So gate each customer on
-the entry in the currency you bill them in. Hardcount writes currencies in
-capitals, such as `USD`.
+- **A new customer has it on.** Turn it off for one you bill by invoice. They
+  hold no credit, so the gate would refuse every call of theirs.
+- **A customer from before the release that added it has it off.** Turn it on
+  for your prepaid ones.
 
-## The read
+Prepaid credit is a prepaid commit (credit they pay for up front) or a credit
+grant (credit you add to their balance).
+
+## Ask the gate
+
+```bash
+curl -s -G "$HARDCOUNT/v1/gate" --data-urlencode "external_customer_id=acme-1" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY"
+```
+
+**You see:**
+
+```json
+{
+  "serve": false,
+  "reason": "credit_used_up",
+  "external_customer_id": "acme-1",
+  "currency": "USD",
+  "estimated_remaining_cents": 0,
+  "computed_at": "2026-12-01T09:30:00Z",
+  "age_seconds": 3,
+  "ask_again_seconds": 2
+}
+```
+
+Serve the customer when `serve` is true. Use your gateway's usage-only key.
+Hardcount finds the customer as it does for your usage, and looks at the credit
+in the currency they are invoiced in.
+
+| `reason` | `serve` | Means |
+|---|---|---|
+| `credit_left` | true | Credit is left |
+| `not_gated` | true | The customer's switch is off |
+| `credit_used_up` | false | No credit is left |
+| `no_subscription` | false | No active subscription, so their usage is not billed |
+| `unknown_customer` | false | No customer has this ID in this account and mode |
+| `archived_customer` | false | The customer is archived |
+| `no_customer` | false | The parameter is missing or empty |
+
+**How long an ask takes.** One is answered in a few milliseconds when Hardcount
+holds the customer's figure, and within 2 seconds when it has to be read. Set
+your client's timeout above that.
+
+**Keep an answer for `ask_again_seconds`,** 1 to 5 seconds. Asking sooner gives
+the same answer, unless the customer changed.
+
+**What shows on the next ask, on every server copy:** a change of the customer's
+credit (a grant, an adjustment, a top-up's payment or refund, a void, a credit
+note, an invoice), of their subscriptions and billing periods, of their switch,
+and an archive. While the new figure is read, for up to 2 seconds, the ask
+waits. Then it gets the figure from before, and the next ask gets the new one.
+
+**What shows later:** usage, and a grant's expiry. Hardcount reads the figure
+again after 10 times as long as its last read took: at least 5 seconds, at most 4
+minutes.
+
+### How far past zero a customer can go
+
+The usage of this much time: the wait until the figure is read again, the read,
+the time your gateway keeps the answer, and the time a finished call takes to
+reach Hardcount.
+
+For a customer with 100,000 events in the period, whose read takes 0.2 seconds:
+5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
+calls a second of $0.01 each, that is about 15 seconds and $0.30. With 1,000,000
+events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
+
+While a customer's read fails, such as when a price is missing, Hardcount gives
+their last answer until it is 5 minutes old, also when it says serve.
+
+Usage past the balance is invoiced when the period closes, and a card on file is
+charged for it.
+
+### When there is no answer
+
+| Status | Means | What your gateway does |
+|---|---|---|
+| `429`, `5xx`, no answer | Hardcount cannot answer now | Use the last answer you kept for the customer, up to an age you choose. Past that, serve or refuse: your choice. |
+| `401`, `403`, `422` | You are calling it wrong | Fix the call. Never serve because of one: it is the same on every ask. |
+
+A key that is wrong or revoked answers `401`. A misspelled parameter answers
+`422`, not `no_customer`.
+
+`503` with code `gate_unavailable` means that no figure younger than 5 minutes is
+held, and the read failed or takes over 2 seconds. A customer with much usage can
+meet it on the first ask after a restart, on each server copy, and after 5
+minutes with no ask about them. The read goes on, and a later ask gets its
+answer. A read is cut off at 30 seconds, so a customer whose read takes longer
+always meets it. When Hardcount's database is down, every ask answers `503` with
+code `authentication_unavailable`: Hardcount cannot check your key.
+
+### How many customers
+
+- **Asks:** 200 a second for each API key, its own limit
+  ([Rate limits](api/rate-limits.md)). A gateway that asks about each active
+  customer every 2 to 5 seconds asks about 400 to 1,000.
+- **Reads:** 5 figures at once for each server copy, all accounts together. A
+  customer who is asked about takes the time of one read in each 5 seconds, or
+  in each 10 reads' time when that is longer. Past that, figures are read later
+  than they are due, and first asks answer `503`.
+
+## The live balance
+
+To hold a figure of your own instead, read the live balance in the background
+and decide from it yourself. Gate on the entry in the currency you bill the
+customer in: credit pays only invoices in its own currency. Hardcount writes
+currencies in capitals, such as `USD`. A customer billed at the end of each
+period has no credit, so their figure is always 0.
 
 ```
 GET /v1/credits/balance/{customer_id}/live
 Authorization: Bearer <usage-only key>
 ```
 
-Use the usage-only key your gateway sends usage with: besides
-`GET /v1/whoami`, this is the one read it can make. A secret key can make it
-too.
+Use the usage-only key your gateway sends usage with. A secret key can make
+it too.
 
 `customer_id` is Hardcount's ID for the customer (`hc_cus_…`), not your
 external ID. Look it up once with a secret key, since a usage-only key
@@ -90,11 +191,12 @@ A customer ID that is not in your account and mode answers `404`.
 customer has gone, subtract `unbilled_usage_cents` from `balance_cents`
 yourself.
 
-## Poll it and cache it. Do not call it on every request.
+### Poll it and cache it
 
 Each call adds up the customer's usage for the period, so it slows as usage
-grows. On one laptop: about 0.2 s at 100,000 events, 1.7 to 2.5 s at
-1,000,000 ([how it was measured](../internal/billing/live_balance_timing_integration_test.go)).
+grows. On one laptop: 0.1 to 0.3 s at 100,000 events in the period, 0.9 to 1.7 s
+at 1,000,000, once 8.9 s
+([how to measure it](../internal/billing/live_balance_timing_integration_test.go)).
 The read gives up after 30 seconds. Measure your largest customers first.
 
 So treat it as a background read:
@@ -106,8 +208,7 @@ So treat it as a background read:
   again.
 - Store `estimated_remaining_cents` with its `computed_at` in your own cache
   (Redis, memory, your database), with no expiry time.
-- Before you serve a request, read your cache. Never call Hardcount in the
-  request path.
+- Before you serve a request, read your cache, not Hardcount.
 
 A stored zero must stay until a later read replaces it. If the entry expires,
 or your cache drops it, a customer you were refusing is served again. So
@@ -130,7 +231,7 @@ read works again. Add the gaps in
 [What the figure leaves out](#what-the-figure-leaves-out). Poll faster for a
 customer who is close to zero if that matters to you.
 
-### The rate limit
+#### The rate limit
 
 Each read counts toward the API's general limit: 1,000 requests a minute
 for each API key. A poller that reads 1,000 customers a minute uses all of
@@ -150,7 +251,7 @@ it. Every limit, its headers and the `429` answer:
   read answers `429` with `Retry-After: 60`. The poller below then waits,
   and keeps each customer's last figure until it is `STALE_AFTER` old.
 
-### A poller you can run
+#### A poller you can run
 
 This script uses only Python's standard library (Python 3.8 or later). It
 reads each customer once a minute, keeps the last good figure with its
@@ -242,7 +343,7 @@ dictionary, and call `may_serve()` from the request path. The age is
 measured against `computed_at`, Hardcount's clock, so keep your server's
 clock in sync with it.
 
-## When the read fails
+### When the read fails
 
 The read answers `500` when Hardcount cannot work the figure out,
 including when it is cut off at 30 seconds. It never returns part of a
@@ -254,13 +355,16 @@ figure. A read over the rate limit answers `429`.
 - Alert yourself. If a customer's pricing is set up wrongly, the read fails
   for that customer every time until the pricing is fixed.
 
-## A top-up shows at once
+### A top-up shows at once
 
 Hardcount stores nothing for this read. It works the figure out again on every
 call. When you grant credit, the next read already includes it, so poll that
 customer again straight after a top-up and update your cache.
 
 ## What the figure includes
+
+The gate and the live balance use one figure, but for the two the gate corrects
+below.
 
 - Every credit grant, adjustment and expiry.
 - Every invoice that has already drawn on the credit.
@@ -287,7 +391,8 @@ has left, because these are not subtracted:
 - **A base fee billed at the end of the period.** It appears only when the
   period closes, that is, when Hardcount makes and issues its invoice.
 - **Unpaid invoices.** An invoice that is issued but not yet settled can
-  still draw on the credit.
+  still draw on the credit. The gate subtracts the invoices of closed periods
+  that are still to draw.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by
@@ -299,7 +404,7 @@ has left, because these are not subtracted:
   the usage in separate steps. When a period closes in between, one answer
   can take the balance from before that invoice drew on it and the usage
   from after it, so the invoice's usage is counted in neither. The next read
-  is right again.
+  is right again. The gate sees the close and reads again.
 
 It can read lower than the truth in one case:
 
@@ -322,14 +427,13 @@ rather than at zero.
 The `credit.balance_*` webhooks follow the settled balance, which moves when
 an invoice, grant, adjustment or expiry is written, not when usage arrives.
 So they can fire weeks after the credit ran out. Use them for top-up
-reminders, and the live balance read to decide whether to serve
+reminders, and the gate to decide whether to serve
 ([why](webhooks.md#the-credit-events-follow-the-settled-balance)).
 
 ## The same figure on the public cost page
 
 The public cost dashboard, `GET /v1/public/cost-dashboard/{token}`, returns
-the same three numbers for each currency in its `credits` array. Your
-customer sees the figure your backend gates on.
+the live balance's three numbers for each currency in its `credits` array.
 
 **Next:** how credit is granted, used and expired: [Credits](concepts/credits.md).
 Remind customers to top up with the [credit webhooks](webhooks.md#credit-datacredit_balance).

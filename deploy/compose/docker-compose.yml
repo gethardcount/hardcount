@@ -141,10 +141,11 @@ services:
       # you pin a custom subnet.
       TRUST_PROXY: ${TRUST_PROXY:-172.16.0.0/12,192.168.0.0/16}
       # Optional — request limits (empty = the defaults: 1000 a minute,
-      # 100 a minute, 1000 a second; see docs/api/rate-limits.md).
+      # 100 a minute, 1000 and 200 a second; see docs/api/rate-limits.md).
       HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN: ${HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN:-}
       HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN: ${HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN:-}
       HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC: ${HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC:-}
+      HARDCOUNT_RATE_LIMIT_GATE_PER_SEC: ${HARDCOUNT_RATE_LIMIT_GATE_PER_SEC:-}
       # Optional — how long a stopping API keeps serving after /health/ready
       # turns 503 (empty = 5s, or 0 with APP_ENV=local). Keep
       # stop_grace_period above it plus 60s.

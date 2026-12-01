@@ -221,7 +221,8 @@ and run every time:
 ## A retry loop
 
 1. Make the key before the first attempt, and keep it with the job.
-2. On a network error or a timeout, send the same request with the same key.
+2. On a network error, or when your own client timed out with no answer, send
+   the same request with the same key.
 3. On `429`, wait the seconds in `Retry-After`, then send it with the same
    key. See [Rate limits](rate-limits.md).
 4. On `409` `conflict_idempotency`, the first request with the key is still

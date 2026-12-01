@@ -426,7 +426,7 @@ export const api = {
     ),
 
   // Customer updates
-  updateCustomer: (id: string, data: { display_name?: string; email?: string; additional_emails?: string[]; status?: 'active' | 'archived' }) =>
+  updateCustomer: (id: string, data: { display_name?: string; email?: string; additional_emails?: string[]; status?: 'active' | 'archived'; stop_when_credit_runs_out?: boolean }) =>
     apiRequest<Customer>('PATCH', `/customers/${id}`, data),
 
   // Subscription detail
@@ -643,6 +643,8 @@ export interface Customer {
   // payment-issue notices). ADR-082.
   additional_emails?: string[]
   status: string
+  // Whether GET /v1/gate refuses the customer once their credit is used up.
+  stop_when_credit_runs_out: boolean
   created_at: string
   // Deliverability signal populated by the email bounce-capture hook
   // (T0-20). Absent on cold tenants; defaults to 'unknown' server-side.

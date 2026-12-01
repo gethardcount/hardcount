@@ -1106,7 +1106,7 @@ test('a usage-only API key is made from the dialog and shows its type in the lis
   await dialog.getByRole('radio', { name: /^Usage only/ }).click()
   await expect(dialog.getByRole('radio', { name: /^Usage only/ })).toHaveAttribute('aria-checked', 'true')
   await expect(dialog.getByRole('radio', { name: /^Secret/ })).toHaveAttribute('aria-checked', 'false')
-  await expect(dialog.getByText('Can only send usage events and read live credit balances. Use it in LiteLLM or another gateway.')).toBeVisible()
+  await expect(dialog.getByText('Can only send usage events, read live credit balances and ask whether to serve a customer. Use it in LiteLLM or another gateway.')).toBeVisible()
   await dialog.getByPlaceholder('e.g. Production server').fill(name)
   await dialog.getByRole('button', { name: 'Create key' }).click()
 

@@ -88,8 +88,8 @@ it, so the full key is shown only once
 
 There are two: a **secret** key (`hc_secret_…`) for your own server, and a
 **usage-only** key (`hc_ingest_…`, `ingest` in the API) for LiteLLM or
-another gateway that sends usage and reads the live credit balance. What each one can call, and which
-one goes where: [Key types](api/authentication.md#key-types). Keep a secret
+another gateway that sends usage and asks whether to serve a customer. What
+each one can call, and which one goes where: [Key types](api/authentication.md#key-types). Keep a secret
 key out of browsers and out of source control.
 
 ## Rotate a key

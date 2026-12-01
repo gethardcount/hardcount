@@ -90,8 +90,8 @@ components:
         - `hc_ingest_test_…` and `hc_ingest_live_…`: a usage-only key, for a
           gateway such as LiteLLM. It can call `POST /v1/usage-events`,
           `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`,
-          `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami`.
-          Every other route that needs a credential answers it 403.
+          `GET /v1/gate`, `GET /v1/credits/balance/{customer_id}/live` and
+          `GET /v1/whoami`. Every other route that needs a credential answers it 403.
 
         A missing, wrong, expired or revoked key gets 401. When the server
         cannot check the key (its database is down), the answer is 503 with
@@ -274,7 +274,8 @@ components:
 
         Each API key has its own limit, by default 1,000 requests a minute
         (`HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN`), and 1,000 a second on the
-        usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`). The dashboard
+        usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`) and 200 a
+        second on the gate (`HARDCOUNT_RATE_LIMIT_GATE_PER_SEC`). The dashboard
         sessions of one account share one limit per mode. The routes under
         `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
         accept, setup) count per client address, by default 100 a minute
@@ -303,11 +304,12 @@ components:
     Forbidden:
       description: |
         The credential is valid but may not call this route. A usage-only
-        key (`hc_ingest_…`) can only send usage, read a customer's live
-        credit balance and call `GET /v1/whoami`; use a secret key. The `message` names the permission the key
-        lacks. A browser request that would change data (POST, PUT, PATCH
-        or DELETE) from a page on another site gets this 403 too, with the
-        message `cross-site request blocked`.
+        key (`hc_ingest_…`) can only send usage, ask whether to serve a
+        customer (`GET /v1/gate`), read a customer's live credit balance and
+        call `GET /v1/whoami`; use a secret key. The `message` names the
+        permission the key lacks. A browser request that would change data
+        (POST, PUT, PATCH or DELETE) from a page on another site gets this 403
+        too, with the message `cross-site request blocked`.
       content:
         application/json:
           schema:
@@ -516,7 +518,7 @@ components:
         the whole record. The list and create answers leave out
         `email_status`, the bounce fields and `stripe_customer_id`, and the
         list also leaves out `additional_emails`.
-      required: [id, external_id, display_name, status, created_at, updated_at]
+      required: [id, external_id, display_name, status, stop_when_credit_runs_out, created_at, updated_at]
       properties:
         id:
           type: string
@@ -558,6 +560,14 @@ components:
           description: |
             `archived` blocks new subscriptions for the customer. Its
             unpaid invoices stay collectible.
+        stop_when_credit_runs_out:
+          type: boolean
+          description: |
+            Whether `GET /v1/gate` refuses the customer once their prepaid
+            credit is used up. On for a new customer, off for one from before
+            the release that added it. Turn it off for a customer you bill by
+            invoice: they hold no credit, so the gate would refuse them. It
+            changes nothing else: Hardcount itself never refuses usage.
         created_at:
           type: string
           format: date-time
@@ -611,6 +621,7 @@ components:
         email: billing@acme.example
         additional_emails: [finance@acme.example]
         status: active
+        stop_when_credit_runs_out: true
         email_status: unknown
         stripe_customer_id: cus_RkT9qW2xYz3AbC
         created_at: "2026-09-30T16:20:00Z"
@@ -3195,6 +3206,67 @@ components:
             unbilled_usage_cents: 2400
             estimated_remaining_cents: 2600
         computed_at: "2026-10-20T12:00:00Z"
+
+    GateDecision:
+      type: object
+      description: |
+        Whether to serve a customer, from `GET /v1/gate`. `currency`,
+        `estimated_remaining_cents`, `computed_at` and `age_seconds` are null
+        when no figure was read: every reason but `credit_left` and
+        `credit_used_up`.
+      required: [serve, reason, external_customer_id, currency, estimated_remaining_cents, computed_at, age_seconds, ask_again_seconds]
+      properties:
+        serve:
+          type: boolean
+          description: Whether to serve the customer.
+        reason:
+          type: string
+          enum: [credit_left, not_gated, credit_used_up, no_subscription, unknown_customer, archived_customer, no_customer]
+          description: |
+            Served: `credit_left`, and `not_gated` when the customer's
+            `stop_when_credit_runs_out` is off. Refused: `credit_used_up`;
+            `no_subscription`, no active subscription bills the usage;
+            `unknown_customer`, no customer has this ID in this account and
+            mode; `archived_customer`; `no_customer`, the parameter is missing
+            or empty.
+        external_customer_id:
+          type: string
+          description: The ID asked about.
+        currency:
+          type: string
+          nullable: true
+          description: The currency the customer is invoiced in, uppercase.
+        estimated_remaining_cents:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            What is left of the customer's credit, in the currency's minor
+            unit (cents for USD), never below zero. A customer invoiced in
+            several currencies gets the one with the least left.
+        computed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the server computed the figure.
+        age_seconds:
+          type: integer
+          nullable: true
+          description: How old the figure is, in seconds.
+        ask_again_seconds:
+          type: integer
+          description: |
+            How long to keep this answer, in seconds, 1 to 5. Asking sooner
+            gives the same answer, unless the customer changed.
+      example:
+        serve: false
+        reason: credit_used_up
+        external_customer_id: acme-42
+        currency: USD
+        estimated_remaining_cents: 0
+        computed_at: "2026-10-20T12:00:00Z"
+        age_seconds: 3
+        ask_again_seconds: 5
 
     CreditLiveCurrency:
       type: object
@@ -9398,6 +9470,13 @@ paths:
                     like `email`, lowercased and deduplicated. None may equal
                     `email`. More than 10 after deduplication is refused with
                     422.
+                stop_when_credit_runs_out:
+                  type: boolean
+                  default: true
+                  description: |
+                    Whether `GET /v1/gate` refuses the customer once their
+                    prepaid credit is used up. Send `false` for a customer
+                    billed by invoice.
             example:
               external_id: acme-42
               display_name: Acme Inc
@@ -9422,6 +9501,7 @@ paths:
                 additional_emails:
                   - finance@acme.example
                 status: active
+                stop_when_credit_runs_out: true
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-09-30T16:20:00Z"
         "400":
@@ -9552,6 +9632,7 @@ paths:
                     display_name: Acme Inc
                     email: billing@acme.example
                     status: active
+                    stop_when_credit_runs_out: true
                     created_at: "2026-09-30T16:20:00Z"
                     updated_at: "2026-09-30T16:20:00Z"
                 total: 1
@@ -9693,6 +9774,7 @@ paths:
                 additional_emails:
                   - finance@acme.example
                 status: active
+                stop_when_credit_runs_out: true
                 email_status: unknown
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
@@ -9782,6 +9864,12 @@ paths:
                     The new CC list, which replaces the whole list. `[]`
                     clears it. Left out keeps the current list. More than 10
                     after deduplication is refused with 422.
+                stop_when_credit_runs_out:
+                  type: boolean
+                  description: |
+                    Whether `GET /v1/gate` refuses the customer once their
+                    prepaid credit is used up. Left out keeps the current
+                    setting.
             example:
               additional_emails:
                 - finance@acme.example
@@ -9801,6 +9889,7 @@ paths:
                 additional_emails:
                   - finance@acme.example
                 status: active
+                stop_when_credit_runs_out: true
                 email_status: unknown
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
@@ -22737,8 +22826,9 @@ paths:
         The read aggregates the customer's usage events for the current
         period on every call, so its cost grows with the number of events.
         Poll it on an interval (for example once a minute per active
-        customer) and cache the answer. Do not call it on every request.
-        A top-up shows on the next read.
+        customer) and cache the answer. Do not call it on every request: ask
+        `GET /v1/gate`, which holds its answers. A top-up shows on the next
+        read.
 
         Not included, so the figure can read high: tax, base fees billed at
         period end, and amounts due on unpaid invoices. A usage-only key
@@ -22783,6 +22873,99 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /v1/gate:
+    get:
+      tags: [Credits]
+      summary: Ask whether to serve a customer
+      operationId: askGate
+      description: |
+        Whether to serve a customer: your gateway's own code asks before a call
+        and obeys `serve`. Hardcount decides.
+
+        Every customer answers `200` with a reason, also an unknown one. The
+        figure is what is left of the customer's credit, in the currency they
+        are invoiced in: the live credit balance, less what their issued
+        invoices still have to draw.
+
+        Hardcount holds each customer's last figure in memory. An ask gets it
+        at once while nothing it depends on changed: the customer's credit,
+        subscriptions, billing periods, invoices still to draw, switch and
+        status. After a change the ask waits up to 2 seconds for the new
+        figure, then gets the one from before. Usage and a grant's expiry show
+        when the figure is next read: after 10 times as long as its last read
+        took, at least 5 seconds and at most 4 minutes. While a customer's
+        read fails, their last answer is given until it is 5 minutes old.
+
+        `429` and `5xx` mean there is no answer now: use the last one you
+        kept. `401`, `403` and `422` mean the call is wrong, and are the same
+        on every ask: never serve because of one.
+
+        A usage-only key (`hc_ingest_…`) or a secret key can call it.
+      parameters:
+        - name: external_customer_id
+          in: query
+          description: |
+            Your ID for the customer (`external_id`), as your usage names it.
+            Spaces at the ends are trimmed. Missing or empty answers
+            `no_customer`.
+          schema:
+            type: string
+          example: acme-42
+      responses:
+        "200":
+          description: The decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GateDecision"
+              example:
+                serve: false
+                reason: credit_used_up
+                external_customer_id: acme-42
+                currency: USD
+                estimated_remaining_cents: 0
+                computed_at: "2026-10-20T12:00:00Z"
+                age_seconds: 3
+                ask_again_seconds: 5
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: A query parameter the operation does not take, such as a misspelled one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: unknown query parameter "customer_id"
+                  param: customer_id
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: |
+            No figure younger than 5 minutes is held, and the read failed or
+            takes over 2 seconds. Use the last answer you kept, and ask again
+            after `Retry-After`. The code is `authentication_unavailable`, with
+            no `Retry-After`, when Hardcount cannot check your key.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: gate_unavailable
+                  message: no recent answer for this customer; ask again
+                  request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/recipes:
     get:

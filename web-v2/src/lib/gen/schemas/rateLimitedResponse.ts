@@ -20,7 +20,8 @@ import type { Error } from './error';
  *
  * Each API key has its own limit, by default 1,000 requests a minute
  * (`HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN`), and 1,000 a second on the
- * usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`). The dashboard
+ * usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`) and 200 a
+ * second on the gate (`HARDCOUNT_RATE_LIMIT_GATE_PER_SEC`). The dashboard
  * sessions of one account share one limit per mode. The routes under
  * `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
  * accept, setup) count per client address, by default 100 a minute
