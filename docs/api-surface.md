@@ -15,7 +15,7 @@ Every call needs three things:
   start with `/v1/`.
 - **An API key** in the header `Authorization: Bearer <key>`. Use a secret
   key from your server. A gateway that sends usage, such as LiteLLM, gets a
-  usage-only key, which can also read a customer's live credit balance. See [Key types](api/authentication.md#key-types).
+  usage-only key, which can also ask the gate and read a customer's live credit balance. See [Key types](api/authentication.md#key-types).
 - **`Content-Type: application/json`** on calls that send a body.
 
 Send an `Idempotency-Key` header on every `POST`, `PUT` and `PATCH` you may
@@ -224,9 +224,10 @@ could not be billed.
 | `POST` | `/v1/credit-notes` | Create a credit note that lowers what a customer owes, as a balance credit or a refund. It is a draft until you issue it (`POST /v1/credit-notes/{id}/issue`); send `auto_issue: true` to issue it at once |
 | `POST` | `/v1/credits/grant` | Give a customer prepaid credit in one currency. It pays only invoices in that currency |
 | `GET` | `/v1/credits/balance/{customer_id}` | The settled balance, one per currency: changes when an invoice, grant, adjustment or expiry is written |
+| `GET` | `/v1/gate` | Whether to serve a customer, by your own ID: the read a gateway makes before a call |
 | `GET` | `/v1/credits/balance/{customer_id}/live` | The balance you can spend now, per currency: settled, without expired grants, minus usage not yet invoiced. Poll it and cache it. |
 
-To stop serving a customer when credit runs out, use the live balance. See
+To stop serving a customer when credit runs out, ask the gate. See
 [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).
 
 ### Payment retries and webhooks

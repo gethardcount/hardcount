@@ -2,11 +2,9 @@
 
 This page is for customers who pay in advance with prepaid credit. It
 shows how your app can stop serving one of them when the credit is used
-up. The short version:
-
-1. Ask Hardcount for the customer's live credit balance on an interval.
-2. Keep the answer in your own cache.
-3. Check your cache before you serve a request.
+up. The short version: before a call, ask the gate, and refuse the customer
+when it says so. To hold a figure of your own instead, poll the live balance
+([below](#the-read)).
 
 ## Hardcount records usage. It never refuses it.
 
@@ -26,9 +24,69 @@ balance). A pay-as-you-go customer, billed at the end of each period,
 has no credit, so their figure is always 0: gating on it would refuse them
 from their first request.
 
+Each customer has a switch for this, **Stop when credit runs out** on their
+page, `stop_when_credit_runs_out` in the API. It is on for a new customer, so
+turn it off for one you bill by invoice. It is off for customers from before the
+release that added it, so turn it on for your prepaid ones.
+
 Credit pays only invoices in its own currency. So gate each customer on
 the entry in the currency you bill them in. Hardcount writes currencies in
 capitals, such as `USD`.
+
+## Ask the gate
+
+```bash
+curl -s -G "$HARDCOUNT/v1/gate" --data-urlencode "external_customer_id=acme-1" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY"
+```
+
+**You see:**
+
+```json
+{
+  "serve": false,
+  "reason": "credit_used_up",
+  "external_customer_id": "acme-1",
+  "currency": "USD",
+  "estimated_remaining_cents": 0,
+  "computed_at": "2026-12-01T09:30:00Z",
+  "age_seconds": 3,
+  "ask_again_seconds": 5
+}
+```
+
+Serve the customer when `serve` is true. Hardcount picks the customer as it
+does for your usage, and the currency they are invoiced in. Use your gateway's
+usage-only key.
+
+| `reason` | `serve` | Means |
+|---|---|---|
+| `credit_left` | true | Credit is left |
+| `not_gated` | true | The customer's switch is off |
+| `credit_used_up` | false | No credit is left |
+| `no_subscription` | false | No active subscription, so their usage is not billed |
+| `unknown_customer` | false | No customer has this ID in this account and mode |
+| `archived_customer` | false | The customer is archived |
+| `no_customer` | false | The ID is empty |
+
+- **Every customer answers `200`.** Any other status means there is no answer,
+  and your gateway decides what that call gets. `503` with code
+  `gate_unavailable` means no answer is younger than 5 minutes and the read
+  failed or took over 2 seconds. The first ask about a customer with much usage,
+  after a restart, can answer it; the next one gets the figure.
+- **Keep an answer for `ask_again_seconds`.** Hardcount holds each customer's
+  answer in memory and reads it again behind an ask, after ten times as long as
+  its read took and at least 5 seconds.
+- **A grant, an adjustment, a top-up's payment, an archive and the switch show
+  at once** on the server copy that handled them, and on another copy once its
+  answer is due. Usage shows once the answer is due.
+- **How far past zero a customer can go:** the usage of the answer's age, the
+  time your gateway keeps it, and the time a finished call takes to reach
+  Hardcount.
+- **The limit of this design is about ten customers with a million events a
+  period.** A read of a million events took 0.9 to 1.7 seconds on one laptop.
+- **Its rate limit is its own:** 200 a second for each API key
+  ([Rate limits](api/rate-limits.md)).
 
 ## The read
 
@@ -37,9 +95,8 @@ GET /v1/credits/balance/{customer_id}/live
 Authorization: Bearer <usage-only key>
 ```
 
-Use the usage-only key your gateway sends usage with: besides
-`GET /v1/whoami`, this is the one read it can make. A secret key can make it
-too.
+Use the usage-only key your gateway sends usage with. A secret key can make
+it too.
 
 `customer_id` is Hardcount's ID for the customer (`hc_cus_…`), not your
 external ID. Look it up once with a secret key, since a usage-only key

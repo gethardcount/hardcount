@@ -39,6 +39,7 @@ import type {
   AdjustCreditsBody,
   AggregateUsageEventsParams,
   AnalyticsOverview,
+  AskGateParams,
   AttachStripeRefundToCreditNoteBody,
   AuditLogFilters,
   AuthenticationUnavailableResponse,
@@ -93,6 +94,7 @@ import type {
   ExportSubscriptionsCsvParams,
   ExportUsageEventsCsvParams,
   ForbiddenResponse,
+  GateDecision,
   GetAnalyticsOverviewParams,
   GetAnalyticsRevenueChart200,
   GetAnalyticsRevenueChartParams,
@@ -12429,8 +12431,9 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * The read aggregates the customer's usage events for the current
  * period on every call, so its cost grows with the number of events.
  * Poll it on an interval (for example once a minute per active
- * customer) and cache the answer. Do not call it on every request.
- * A top-up shows on the next read.
+ * customer) and cache the answer. Do not call it on every request: ask
+ * `GET /v1/gate`, which holds its answers. A top-up shows on the next
+ * read.
  *
  * Not included, so the figure can read high: tax, base fees billed at
  * period end, and amounts due on unpaid invoices. A usage-only key
@@ -12515,6 +12518,136 @@ export function useGetLiveCreditBalance<TData = Awaited<ReturnType<typeof getLiv
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetLiveCreditBalanceQueryOptions(customerId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAskGateUrl = (params?: AskGateParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/gate?${stringifiedParams}` : `/v1/gate`
+}
+
+/**
+ * Whether to serve a customer, for a gateway such as a LiteLLM proxy to
+ * ask before a call. Hardcount decides, and the gateway obeys `serve`.
+ *
+ * The answer is `200` for every customer, also an unknown one and an
+ * empty ID, so any other status means only that there is no answer. The
+ * figure is what is left of the customer's credit, in the currency they
+ * are invoiced in: the same figure as the live credit balance.
+ *
+ * Hardcount holds each customer's answer in memory, so an answer can be
+ * `age_seconds` old. It reads the figure again behind an ask, after ten
+ * times as long as its last read took and at least 5 seconds. Keep an
+ * answer for `ask_again_seconds`. A credit grant, an adjustment, a
+ * top-up's payment, an archive and a change of
+ * `stop_when_credit_runs_out` show on the next ask of the server copy
+ * that handled them, and on another copy once its answer is due.
+ *
+ * `503` with code `gate_unavailable` means there is no answer younger
+ * than 5 minutes and the read failed or took over 2 seconds. The first
+ * ask about a customer with much usage, after a restart, can answer it:
+ * the read goes on, and a later ask gets its answer.
+ *
+ * A usage-only key (`hc_ingest_…`) or a secret key can call it.
+ * @summary Ask whether to serve a customer
+ */
+export const askGate = async (params?: AskGateParams, options?: RequestInit): Promise<GateDecision> => {
+
+  return orvalClient<GateDecision>(getAskGateUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAskGateQueryKey = (params?: AskGateParams,) => {
+    return [
+    `/v1/gate`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAskGateQueryOptions = <TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAskGateQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof askGate>>> = () => askGate(params, requestOptions);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AskGateQueryResult = NonNullable<Awaited<ReturnType<typeof askGate>>>
+export type AskGateQueryError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error
+
+
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+ params: undefined |  AskGateParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof askGate>>,
+          TError,
+          Awaited<ReturnType<typeof askGate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+ params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof askGate>>,
+          TError,
+          Awaited<ReturnType<typeof askGate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+ params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Ask whether to serve a customer
+ */
+
+export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse | Error>(
+ params?: AskGateParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof askGate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAskGateQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

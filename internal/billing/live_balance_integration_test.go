@@ -455,6 +455,39 @@ func TestLiveBalance_NoActiveSubscription_EqualsSettled(t *testing.T) {
 	}
 }
 
+// The gate's figure is in a currency the customer is invoiced in, whatever other
+// credit they hold, the least of several, and there is none without an active
+// subscription.
+func TestInvoicedCredit(t *testing.T) {
+	lf := newLiveFixture(t, "Invoiced Credit", 10000)
+	expect := func(when, currency string, cents int64, want bool) {
+		t.Helper()
+		got, ok, err := lf.engine.InvoicedCredit(lf.ctx, lf.tenantID, lf.customerID)
+		if err != nil || ok != want || got.Currency != currency || got.EstimatedRemainingCents != cents {
+			t.Errorf("%s: %+v, %v, %v; want %s %d, %v", when, got, ok, err, currency, cents, want)
+		}
+	}
+	if _, err := lf.creditSvc.Grant(lf.ctx, lf.tenantID, credit.GrantInput{Currency: "EUR", CustomerID: lf.customerID, AmountCents: 1, Description: "EUR"}); err != nil {
+		t.Fatal(err)
+	}
+	expect("invoiced in USD, with less EUR", "USD", 10000, true)
+
+	// The service refuses a customer two currencies, so the second
+	// subscription is made by raw SQL, as one from before that rule.
+	eur, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
+		Code: "pln_eur", Name: "EUR Plan", Currency: "EUR", BillingInterval: domain.BillingMonthly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	lf.addSub(t, eur.ID, now.AddDate(0, 0, -1), now.AddDate(0, 1, 0))
+	expect("invoiced in both", "EUR", 1, true)
+
+	lf.exec(t, `UPDATE subscriptions SET status = 'canceled', canceled_at = now() WHERE customer_id = $1`, lf.customerID)
+	expect("no active subscription", "", 0, false)
+}
+
 // The public dashboard shows this period's usage and the live figure, and
 // both need the same aggregation of the same meter over the same period. One
 // request must scan the usage once, not once per reader.
@@ -543,6 +576,12 @@ func TestLiveBalance_UsageCountsAgainstTheInvoiceCurrency(t *testing.T) {
 		if gotD := [3]int64{d.BalanceCents, d.UnbilledUsageCents, d.EstimatedRemainingCents}; gotD != w {
 			t.Errorf("dashboard %s balance/unbilled/estimated = %v, want %v", ccy, gotD, w)
 		}
+	}
+
+	// The gate refuses on the EUR figure alone.
+	gate, ok, err := lf.engine.InvoicedCredit(lf.ctx, lf.tenantID, lf.customerID)
+	if err != nil || !ok || gate != live["EUR"] {
+		t.Errorf("the gate's figure %+v, %v, %v; want %+v", gate, ok, err, live["EUR"])
 	}
 
 	if n := lf.closeEveryPeriod(t); n != 1 {

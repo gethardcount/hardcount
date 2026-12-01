@@ -655,38 +655,42 @@ func TestLoad_RateLimits(t *testing.T) {
 		general = "HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN"
 		authKey = "HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN"
 		ingest  = "HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC"
+		gate    = "HARDCOUNT_RATE_LIMIT_GATE_PER_SEC"
 	)
 
 	t.Setenv(general, "")
 	t.Setenv(authKey, "")
 	t.Setenv(ingest, "")
+	t.Setenv(gate, "")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("unset: %v", err)
 	}
 	// The general limit is sized for the dashboard (about 10 requests a
 	// page); sign-in and bootstrap keep 100 a minute per address.
-	if want := (RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000}); cfg.RateLimits != want || DefaultRateLimits() != want {
+	if want := (RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000, GatePerSecond: 200}); cfg.RateLimits != want || DefaultRateLimits() != want {
 		t.Fatalf("unset: got %+v, defaults %+v, want %+v", cfg.RateLimits, DefaultRateLimits(), want)
 	}
 
 	t.Setenv(general, " 250 ")
 	t.Setenv(authKey, "30")
 	t.Setenv(ingest, "5000")
+	t.Setenv(gate, "50")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("set: %v", err)
 	}
-	if want := (RateLimits{GeneralPerMinute: 250, AuthPerMinute: 30, IngestPerSecond: 5000}); cfg.RateLimits != want {
+	if want := (RateLimits{GeneralPerMinute: 250, AuthPerMinute: 30, IngestPerSecond: 5000, GatePerSecond: 50}); cfg.RateLimits != want {
 		t.Fatalf("set: got %+v, want %+v", cfg.RateLimits, want)
 	}
 
-	for _, key := range []string{general, authKey, ingest} {
+	for _, key := range []string{general, authKey, ingest, gate} {
 		for _, bad := range []string{"abc", "0", "-5", "1.5", "100/min"} {
 			t.Run(key+"="+bad, func(t *testing.T) {
 				t.Setenv(general, "")
 				t.Setenv(authKey, "")
 				t.Setenv(ingest, "")
+				t.Setenv(gate, "")
 				t.Setenv(key, bad)
 				_, err := Load()
 				if err == nil || !strings.Contains(err.Error(), key+"=") {

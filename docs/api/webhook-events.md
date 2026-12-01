@@ -1461,6 +1461,7 @@ An email to a customer bounced, and Hardcount stopped emailing that address.
       "external_id": "acme-1",
       "id": "hc_cus_golden",
       "status": "active",
+      "stop_when_credit_runs_out": false,
       "stripe_customer_id": "cus_golden",
       "tenant_id": "hc_ten_golden",
       "updated_at": "2026-10-01T12:00:00Z"
@@ -1498,6 +1499,7 @@ emailing that address. `reason` is the email provider's.
       "external_id": "acme-1",
       "id": "hc_cus_golden",
       "status": "active",
+      "stop_when_credit_runs_out": false,
       "stripe_customer_id": "cus_golden",
       "tenant_id": "hc_ten_golden",
       "updated_at": "2026-10-01T12:00:00Z"

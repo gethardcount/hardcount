@@ -92,8 +92,9 @@ jq -n --arg ref "$CUSTOMER_REF" --arg cus "$CUSTOMER_ID" --arg plan "$PLAN_ID" \
 
 ## 3. Add Hardcount to the proxy config
 
-First create a usage-only key for the proxy. It can send usage and read a
-customer's live credit balance, and nothing else, so the key in the proxy's
+First create a usage-only key for the proxy. It can send usage, read a
+customer's live credit balance and ask whether to serve one, and nothing
+else, so the key in the proxy's
 config cannot refund, void, or read your customers or invoices ([key types](../api/authentication.md#key-types)). In the dashboard, open **API
 keys**, click **Create API key** and pick **Usage only**. Or:
 

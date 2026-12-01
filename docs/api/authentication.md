@@ -56,7 +56,7 @@ switches it.
 | Type | `key_type` | Can call |
 |---|---|---|
 | Secret | `secret` | Every route of one account, in the key's mode, except the few only a dashboard session can call (below) |
-| Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`, `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami` |
+| Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`, `GET /v1/gate`, `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami` |
 
 A usage-only key cannot backfill past usage, release held usage, read usage,
 read customers, read the credit balance other than the live one
@@ -79,7 +79,7 @@ create a live secret key. Only a session can:
 | Where the key lives | Give it |
 |---|---|
 | Your backend server | A secret key |
-| LiteLLM or another gateway that reports usage, and may read the live credit balance | A usage-only key |
+| LiteLLM or another gateway that reports usage, and may ask whether to serve a customer | A usage-only key |
 | A browser, a mobile app or any code your customers can read | No key. Call Hardcount from your server instead. |
 
 Give each server or gateway its own key. You can then rotate or revoke one
@@ -95,7 +95,9 @@ without touching the others, and each has its own
 - **A usage-only key** can send usage for any customer in its mode. Usage
   can raise a bill. It cannot send a negative quantity, which lowers one.
   It can read `GET /v1/whoami`, and the live credit balance of a customer
-  whose Hardcount ID (`hc_cus_…`) it is given: it cannot list customers. A
+  whose Hardcount ID (`hc_cus_…`) it is given. The gate tells it whether a
+  customer with a given external ID exists and what is left of their credit.
+  It cannot list customers. A
   repeated `idempotency_key` answers with the event that first used that key
   in its mode. Rotate it too.
 

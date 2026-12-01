@@ -125,6 +125,11 @@ asked to cut it.
 - Roles for dashboard users are still recorded and not enforced (ADR-081).
   This ADR does not change that.
 
+## Amendment 2026-12-01: the ingest key also asks the gate
+
+`GET /v1/gate` takes the customer's external ID, so the key learns whether an
+ID exists and what that customer has left ([ADR-142](142-the-server-decides-the-gate.md)).
+
 ## Amendment 2026-11-30: the ingest key also reads the live balance
 
 **What:** the gateway's key reports usage, which adds to a bill, and reads a

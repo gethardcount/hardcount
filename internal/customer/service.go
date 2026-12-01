@@ -109,10 +109,28 @@ type Service struct {
 	taxFlusher   TaxFlusher
 	subChecker   SubscriptionChecker
 	auditLogger  AuditEmitter
+	gate         Gate
+}
+
+// Gate forgets its answer for a customer who changed. Implemented by
+// *gate.Service.
+type Gate interface {
+	Drop(ctx context.Context, tenantID, customerID string)
 }
 
 func NewService(store Store) *Service {
 	return &Service{store: store}
+}
+
+// SetGate wires the gate's forgetting. The boot wiring check requires it.
+func (s *Service) SetGate(g Gate) { s.gate = g }
+
+// MustHaveGate panics when no gate is wired: the gate would serve or refuse on
+// an answer from before a change.
+func (s *Service) MustHaveGate() {
+	if s.gate == nil {
+		panic("customer: no gate wired (SetGate)")
+	}
 }
 
 // SetAuditLogger wires in-tx audit emission for customer creation (ADR-090).
@@ -170,6 +188,9 @@ type CreateInput struct {
 	// AdditionalEmails are CC'd on billing emails (ADR-082) —
 	// normalized, deduped, capped at 10, never equal to the primary.
 	AdditionalEmails []string `json:"additional_emails,omitempty"`
+	// StopWhenCreditRunsOut is true when left out: credit is sold first, so an
+	// operator turns it off for a customer billed by invoice.
+	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
 }
 
 func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.Customer, error) {
@@ -206,6 +227,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		DisplayName:      input.DisplayName,
 		Email:            input.Email,
 		AdditionalEmails: cc,
+
+		StopWhenCreditRunsOut: input.StopWhenCreditRunsOut == nil || *input.StopWhenCreditRunsOut,
 	}, s.createEmission(ctx))
 }
 
@@ -282,6 +305,8 @@ type UpdateInput struct {
 	// same omitted-vs-clear distinction: nil = leave as-is; *[] =
 	// clear; *[...] = validated replacement.
 	AdditionalEmails *[]string `json:"additional_emails,omitempty"`
+	// StopWhenCreditRunsOut: nil = leave as-is.
+	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
 }
 
 // Update applies input to the customer and saves it. It reads the customer,
@@ -347,6 +372,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 			}
 			next.Status = status
 		}
+		if input.StopWhenCreditRunsOut != nil {
+			next.StopWhenCreditRunsOut = *input.StopWhenCreditRunsOut
+		}
 		if input.AdditionalEmails != nil {
 			cc, err := normalizeAdditionalEmails(*input.AdditionalEmails, next.Email)
 			if err != nil {
@@ -375,6 +403,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 	})
 	if err != nil {
 		return domain.Customer{}, err
+	}
+	if s.gate != nil {
+		s.gate.Drop(ctx, tenantID, id) // the status and the switch decide its answer
 	}
 
 	// The email is the one field an edit changes at Stripe, so only an email

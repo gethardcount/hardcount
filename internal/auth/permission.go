@@ -32,8 +32,8 @@ const (
 )
 
 // Writes reports whether p is a write permission: one that lets its holder
-// change an account's data. usage:ingest is not one; it sends usage and
-// reads a customer's live credit balance.
+// change an account's data. usage:ingest is not one; it sends usage, reads a
+// customer's live credit balance and asks the gate.
 func (p Permission) Writes() bool { return strings.HasSuffix(string(p), ":write") }
 
 // KeyType is an API key's type, which sets the key's permissions
@@ -42,7 +42,7 @@ type KeyType string
 
 const (
 	KeyTypeSecret KeyType = "secret" // hc_secret_: every permission
-	KeyTypeIngest KeyType = "ingest" // hc_ingest_: PermUsageIngest only (ADR-133): send usage, read the live balance
+	KeyTypeIngest KeyType = "ingest" // hc_ingest_: PermUsageIngest only (ADR-133): send usage, read the live balance, ask the gate
 )
 
 // keyTypes is every KeyType; typePrefixes and checkCreateInput derive from it.

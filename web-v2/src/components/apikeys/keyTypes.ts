@@ -4,7 +4,7 @@ import type { APIKeyKeyType } from '@/lib/gen/schemas/aPIKeyKeyType'
 /** The key types in the dashboard's words, in the order the create dialog offers them. */
 export const KEY_TYPES: readonly { value: APIKeyKeyType; label: string; noun: string; hint: string; icon: LucideIcon }[] = [
   { value: 'secret', label: 'Secret', noun: 'secret key', hint: 'Full access. Keep it on your server.', icon: Shield },
-  { value: 'ingest', label: 'Usage only', noun: 'usage-only key', hint: 'Can only send usage events and read live credit balances. Use it in LiteLLM or another gateway.', icon: Activity },
+  { value: 'ingest', label: 'Usage only', noun: 'usage-only key', hint: 'Can only send usage events, read live credit balances and ask the gate. Use it in LiteLLM or another gateway.', icon: Activity },
 ]
 
 /** The type as the list names it. A type this table lacks shows as the server sent it. */

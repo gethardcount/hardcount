@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Added
+
+- **A gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses a customer whose prepaid credit is used up, if **Stop when credit runs out** is on: it is for new customers, and off for yours from before, so turn it on for prepaid ones ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
+
 ### Fixed
 
 - **Many requests at once no longer wait for each other until they time out.** Plan changes, customer archives, billing-profile saves, recipe installs, credit-note issues and the payment-update page each took a second database connection while they held one. Now each takes one.

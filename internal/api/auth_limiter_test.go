@@ -116,7 +116,7 @@ func TestPreSignInRoutes_UseTheAuthLimit(t *testing.T) {
 // a refusal at once fails closed, a refusal once the limit is spent counts
 // locally.
 func TestLimiters_OutageModesInProduction(t *testing.T) {
-	limits := config.RateLimits{GeneralPerMinute: 3, AuthPerMinute: 3, IngestPerSecond: 3}
+	limits := config.RateLimits{GeneralPerMinute: 3, AuthPerMinute: 3, IngestPerSecond: 3, GatePerSecond: 3}
 	srv := NewServer(&postgres.DB{}, nil, nil, WithAppEnv("production"), WithRateLimits(limits))
 	mode := func(l *mw.RateLimiter, limit int) string {
 		for i := 0; i <= limit; i++ {
@@ -139,6 +139,7 @@ func TestLimiters_OutageModesInProduction(t *testing.T) {
 		"public pages": {srv.publicPageLimiter, 60, "fails closed"},
 		"sign-in":      {srv.authLimiter, 3, "counts locally"},
 		"ingest":       {srv.ingestLimiter, 3, "fails open"},
+		"gate":         {srv.gateLimiter, 3, "fails open"},
 	} {
 		if got := mode(tc.limiter, tc.limit); got != tc.want {
 			t.Errorf("%s limiter without Redis in production: %s, want %s", name, got, tc.want)

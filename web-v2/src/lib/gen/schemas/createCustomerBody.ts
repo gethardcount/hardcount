@@ -39,4 +39,10 @@ export type CreateCustomerBody = {
      * @maxItems 10
      */
   additional_emails?: string[];
+  /**
+     * Whether `GET /v1/gate` refuses the customer once their
+     * prepaid credit is used up. Send `false` for a customer
+     * billed by invoice.
+     */
+  stop_when_credit_runs_out?: boolean;
 };

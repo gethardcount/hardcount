@@ -23,6 +23,7 @@ var configOwnedSettings = map[string]bool{
 	"HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN": true,
 	"HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN":    true,
 	"HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC":  true,
+	"HARDCOUNT_RATE_LIMIT_GATE_PER_SEC":    true,
 	"INVOICE_GRACE_PERIOD":                 true,
 	"SHUTDOWN_DRAIN_DELAY":                 true,
 	"DB_MAX_OPEN_CONNS":                    true,

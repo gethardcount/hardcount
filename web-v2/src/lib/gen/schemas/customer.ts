@@ -62,6 +62,13 @@ export interface Customer {
      * unpaid invoices stay collectible.
      */
   status: CustomerStatus;
+  /**
+     * Whether `GET /v1/gate` refuses the customer once their prepaid
+     * credit is used up. Off for a customer billed by invoice, who has
+     * no credit. It changes nothing else: Hardcount itself never refuses
+     * usage.
+     */
+  stop_when_credit_runs_out: boolean;
   /** When the customer was created. */
   created_at: string;
   /** The account the customer belongs to. */

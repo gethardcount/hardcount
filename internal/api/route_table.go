@@ -123,7 +123,8 @@ func sessionOnly(task string) auth.Access { return auth.Access{Session: task} }
 //     apikeyWrite;
 //   - price overrides, recipes: pricingWrite;
 //   - credit notes: invoiceWrite;
-//   - credits: customerWrite, but for the live balance (usageIngest).
+//   - credits: customerWrite, but for the live balance (usageIngest, as the
+//     gate).
 //
 // apikeyRead guards webhook events and their stream, and the audit log and
 // its export.
@@ -420,6 +421,7 @@ var routeTable = map[routeKey]routeDecl{
 	// more. Accepted loss, for the three routes that send usage: which key
 	// sent an event, since usage_events has no key_id. Close it with that
 	// column at the first billing dispute that turns on which key sent usage.
+	{"GET", "/v1/gate"}:                        needs(usageIngest).withQuery("external_customer_id"),
 	{"POST", "/v1/usage-events"}:               needs(usageIngest).withAudit(exempt(reasonMachineIngest, "usage_events is the record, and a row per call would double the writes of the busiest path.")),
 	{"POST", "/v1/usage-events/batch"}:         needs(usageIngest).withAudit(exempt(reasonMachineIngest, "The batch form of the same ingest.")),
 	{"POST", "/v1/integrations/litellm/spend"}: needs(usageIngest).withAudit(exempt(reasonMachineIngest, "LiteLLM's spend callback, which writes usage events like the ingest above.")),

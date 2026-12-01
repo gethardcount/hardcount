@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/dashmembers"
 	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/payment"
@@ -419,6 +420,10 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	customerUsageSvc.SetRater(engine)
 	creditSvc.SetLiveBalanceReader(engine)
 	costDashboardSvc.SetLiveBalanceReader(engine)
+	// A commit that changes what the gate answers makes it read anew.
+	gateSvc := gate.NewService(customerStore, engine)
+	creditSvc.SetGate(gateSvc)
+	customerSvc.SetGate(gateSvc)
 	// Usage reads through the server's clock: the request's instant when ctx
 	// carries one, else a read of that clock.
 	usageSvc.SetClock(clk)
@@ -477,6 +482,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceStore.MustHaveDisputeLossRecorder()
 	invoiceSvc.MustHaveTopupCreditReader()
 	creditNoteSvc.MustRecordTopupReturns()
+	creditSvc.MustHaveGate()
+	customerSvc.MustHaveGate()
 
 	// Tax goes through the engine, which owns the tax provider.
 	invoiceSvc.SetTaxCommitter(engine)
@@ -625,6 +632,10 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// Ingest never fails closed: LiteLLM does not retry, so a 429 is an event
 	// never billed.
 	ingestLimiter := mw.NewRateLimiter(rdb, "ingest", o.rateLimits.IngestPerSecond, time.Second, mw.FailOpen)
+	// The gate never fails closed: a 429 would stop the operator's customers,
+	// and an answer from memory costs little, with one read per customer behind
+	// it however often the customer is asked about.
+	gateLimiter := mw.NewRateLimiter(rdb, "gate", o.rateLimits.GatePerSecond, time.Second, mw.FailOpen)
 	// The public pages: 60 a minute per address, room for about ten customers
 	// behind one NAT. The Redis key keeps its first name, "hosted_invoice".
 	publicPageLimiter := mw.NewRateLimiter(rdb, "hosted_invoice", 60, time.Minute, failClosedInProd)
@@ -678,6 +689,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.bootstrapLimiter = bootstrapLimiter
 	s.authLimiter = authLimiter
 	s.ingestLimiter = ingestLimiter
+	s.gateLimiter = gateLimiter
+	s.gateH = gate.NewHandler(gateSvc)
 	s.publicPageLimiter = publicPageLimiter
 	s.opts = o
 	s.settings = srv

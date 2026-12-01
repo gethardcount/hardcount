@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/dashmembers"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/dunning"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/integrations/litellm"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -55,6 +56,7 @@ var responseTypes = map[string][]any{
 	"CreditGrants":                {credit.GrantsResponse{}},
 	"CreditLedgerEntry":           {domain.CreditLedgerEntry{}},
 	"CreditLiveBalance":           {domain.CreditLiveBalance{}},
+	"GateDecision":                {gate.Decision{}},
 	"CreditNote":                  {domain.CreditNote{}},
 	"CreditNoteStats":             {creditnote.Stats{}},
 	"Customer":                    {domain.Customer{}},

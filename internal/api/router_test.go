@@ -131,9 +131,9 @@ func TestRouter_AV1RequestWithNoCredentialsIs401BeforeTheRateLimit(t *testing.T)
 // it: the CSRF guard, authentication, the permission check, the rate limit,
 // the query check, Idempotency, the timeout, then binding the request's time.
 // Every route has the query check. Each
-// authenticated route is in one of the four /v1 groups, read from its
-// limiter, its Idempotency and its time limit: the ingest, export and stream
-// groups hold exactly the routes listed here, and every other authenticated
+// authenticated route is in one of the five /v1 groups, read from its
+// limiter, its Idempotency and its time limit: the ingest, gate, export and
+// stream groups hold exactly the routes listed here, and every other authenticated
 // route is an ordinary one.
 func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	srv := newTestServer()
@@ -145,6 +145,7 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	}
 	ordinary := group{"ordinary", srv.rateLimiter, true, 30 * time.Second}
 	ingest := group{"ingest", srv.ingestLimiter, false, 30 * time.Second}
+	gate := group{"gate", srv.gateLimiter, false, 30 * time.Second}
 	exports := group{"exports", srv.rateLimiter, false, exportTimeout}
 	stream := group{"stream", srv.rateLimiter, false, 0}
 	want := map[group][]string{
@@ -153,6 +154,7 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 			"POST /v1/integrations/litellm/spend", "POST /v1/usage-events", "POST /v1/usage-events/backfill",
 			"POST /v1/usage-events/batch", "POST /v1/usage-events/held/discard", "POST /v1/usage-events/held/release",
 		},
+		gate: {"GET /v1/gate"},
 		exports: {
 			"GET /v1/exports/audit-log.csv", "GET /v1/exports/customers.csv", "GET /v1/exports/invoices.csv",
 			"GET /v1/exports/subscriptions.csv", "GET /v1/exports/usage-events.csv",
@@ -191,7 +193,7 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 			t.Errorf("%s: the permission check does not come right after authentication", key)
 		}
 		g := group{idempotency: at[idem] >= 0}
-		for _, l := range []*mw.RateLimiter{srv.rateLimiter, srv.ingestLimiter} {
+		for _, l := range []*mw.RateLimiter{srv.rateLimiter, srv.ingestLimiter, srv.gateLimiter} {
 			if makesSame(mws[at[limit]], l.Middleware()) {
 				g.limiter = l
 			}
@@ -203,13 +205,13 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 				}
 			}
 		}
-		for _, known := range []group{ordinary, ingest, exports, stream} {
+		for _, known := range []group{ordinary, ingest, gate, exports, stream} {
 			if g.limiter == known.limiter && g.idempotency == known.idempotency && g.timeout == known.timeout {
 				got[known] = append(got[known], key)
 				return nil
 			}
 		}
-		t.Errorf("%s: in none of the four groups: its limiter, Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
+		t.Errorf("%s: in none of the five groups: its limiter, Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
 		return nil
 	}); err != nil {
 		t.Fatalf("walk: %v", err)

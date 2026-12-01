@@ -37,4 +37,10 @@ export type UpdateCustomerBody = {
      * @maxItems 10
      */
   additional_emails?: string[];
+  /**
+     * Whether `GET /v1/gate` refuses the customer once their
+     * prepaid credit is used up. Left out keeps the current
+     * setting.
+     */
+  stop_when_credit_runs_out?: boolean;
 };

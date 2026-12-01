@@ -59,6 +59,10 @@ type Customer struct {
 	// normalizes them to lowercase addr-specs (ADR-082).
 	AdditionalEmails []string       `json:"additional_emails,omitempty"`
 	Status           CustomerStatus `json:"status"`
+	// StopWhenCreditRunsOut is whether the gate (GET /v1/gate) refuses the
+	// customer once their credit is used up. A customer billed by invoice has
+	// it off: with no credit, the gate would refuse every request of theirs.
+	StopWhenCreditRunsOut bool `json:"stop_when_credit_runs_out"`
 	// EmailStatus is the deliverability signal that bounce-capture hooks set.
 	// Most rows stay 'unknown' until a send outcome is seen. A partner that
 	// never sends stays at the default forever.

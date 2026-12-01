@@ -29,6 +29,7 @@ var goroutines = map[string][]string{
 	},
 	"internal/api/middleware/audit_detector.go AuditUncoveredMutationsByRoute": {"the function drains it"},
 	"internal/billing/scheduler.go Scheduler.Start":                            {"Start waits for both", "Start waits for both"},
+	"internal/gate/gate.go Service.startRead":                                  {"it only reads, and the next ask reads again"},
 	"internal/platform/leader/manager.go Manager.startHeartbeat":               {"heartbeat.stop waits for it"},
 	"internal/tenantstripe/service.go Service.startPostConnectRetry": {
 		"the tax retry sweep repeats provider_not_configured; provider_auth waits for Retry tax or the next connect",

@@ -25,6 +25,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/dashmembers"
 	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
+	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/integrations/litellm"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -95,6 +96,8 @@ type Server struct {
 	bootstrapLimiter    *mw.RateLimiter
 	authLimiter         *mw.RateLimiter
 	ingestLimiter       *mw.RateLimiter
+	gateLimiter         *mw.RateLimiter
+	gateH               *gate.Handler
 	publicPageLimiter   *mw.RateLimiter
 	opts                serverOptions
 	settings            config.Server
@@ -228,7 +231,7 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// Every other /v1 route takes a session cookie or a Bearer key, passes the
-	// route table's permission check, then joins one of four groups, which
+	// route table's permission check, then joins one of five groups, which
 	// differ in rate limit, Idempotency and time limit. The CSRF guard comes
 	// before authentication, so a cross-site write is refused before the
 	// session cookie is read. The permission check answers a path no route
@@ -277,6 +280,16 @@ func (s *Server) routes() chi.Router {
 			r.Post("/usage-events/backfill", s.usageH.Backfill)
 			r.Mount("/usage-events", s.usageH.Routes())
 			r.Mount("/integrations/litellm", litellm.New(s.customerStore, s.pricingSvc, s.usageSvc, s.usageSvc).Routes())
+		})
+
+		// The gate: its own bucket, for a gateway that asks about each active
+		// customer every few seconds.
+		r.Group(func(r chi.Router) {
+			r.Use(s.gateLimiter.Middleware())
+			r.Use(refuseUnknownQuery)
+			r.Use(mw.Timeout(requestTimeout))
+			r.Use(requestTime)
+			r.Get("/gate", s.gateH.Get)
 		})
 
 		// Ordinary routes: replayable by Idempotency-Key, 30 s.

@@ -63,6 +63,7 @@ var notListRoutes = map[string]string{
 	"/v1/usage-events/held":                  "a summary: the first customers' held groups, plus totals that count them all",
 	"/v1/credits/balance/{customer_id}":      "one customer's balance, one row per currency",
 	"/v1/credits/balance/{customer_id}/live": "one object: the customer's balance now",
+	"/v1/gate":                               "one object: whether to serve a customer",
 	"/v1/credits/grants/{customer_id}":       "one object: the customer's grants and their subtotals",
 	"/v1/invoices/{id}/payment-timeline":     "one invoice's timeline, with its own truncated flag",
 	"/v1/invoices/{id}/unused-credit":        "one object: what refunding a top-up's unused credit returns",

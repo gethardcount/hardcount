@@ -210,11 +210,11 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 		return domain.Customer{}, err
 	}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO customers (id, tenant_id, external_id, display_name, email, email_bidx, additional_emails, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), $7, $8, $9, $9)
+		INSERT INTO customers (id, tenant_id, external_id, display_name, email, email_bidx, additional_emails, status, created_at, updated_at, stop_when_credit_runs_out)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), $7, $8, $9, $9, $10)
 		RETURNING id, tenant_id, external_id, display_name, email, status, created_at, updated_at
 	`, id, tenantID, c.ExternalID, enc.DisplayName, enc.Email,
-		s.EmailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now,
+		s.EmailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now, c.StopWhenCreditRunsOut,
 	).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt)
 
 	if err != nil {
@@ -244,13 +244,14 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 	return c, nil
 }
 
-// customerFullCols is the column list Get and GetMany read: the whole
-// customer record, scanned by scanCustomerFull. One list, so a batch read
-// returns the same customer a single read does, field for field.
+// customerFullCols is the column list Get, GetMany and GetByExternalID read:
+// the whole customer record, scanned by scanCustomerFull. One list, so every
+// one of them returns the same customer, field for field.
 const customerFullCols = `id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
 			email_status, email_last_bounced_at, COALESCE(email_bounce_reason,''),
 			COALESCE(stripe_customer_id, ''),
 			additional_emails,
+			stop_when_credit_runs_out,
 			created_at, updated_at`
 
 // scanCustomerFull scans one customerFullCols row and finishes it the way
@@ -262,6 +263,7 @@ func (s *PostgresStore) scanCustomerFull(row interface{ Scan(...any) error }) (d
 		(*string)(&c.EmailStatus), &c.EmailLastBouncedAt, &c.EmailBounceReason,
 		&c.StripeCustomerID,
 		&storedCC,
+		&c.StopWhenCreditRunsOut,
 		&c.CreatedAt, &c.UpdatedAt); err != nil {
 		return domain.Customer{}, err
 	}
@@ -488,29 +490,12 @@ func (s *PostgresStore) GetByExternalID(ctx context.Context, tenantID, externalI
 	}
 	defer postgres.Rollback(tx)
 
-	var c domain.Customer
-	var storedCC string
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
-			email_status, email_last_bounced_at, COALESCE(email_bounce_reason,''),
-			additional_emails,
-			created_at, updated_at
-		FROM customers WHERE external_id = $1
-	`, externalID).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
-		(*string)(&c.EmailStatus), &c.EmailLastBouncedAt, &c.EmailBounceReason,
-		&storedCC,
-		&c.CreatedAt, &c.UpdatedAt)
-
+	c, err := s.scanCustomerFull(tx.QueryRowContext(ctx,
+		`SELECT `+customerFullCols+` FROM customers WHERE external_id = $1`, externalID))
 	if err == sql.ErrNoRows {
 		return domain.Customer{}, errs.ErrNotFound
 	}
-	if err != nil {
-		return domain.Customer{}, err
-	}
-	if c.AdditionalEmails, err = s.additionalEmailsLoaded(storedCC); err != nil {
-		return domain.Customer{}, err
-	}
-	return s.decryptCustomer(c)
+	return c, err
 }
 
 // GetByStripeCustomerID resolves a customer from its Stripe Customer ID.
@@ -646,7 +631,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	if err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, created_at, updated_at
+	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
 		FROM customers` + where +
 		` ORDER BY ` + orderBy +
 		` LIMIT $` + fmt.Sprintf("%d", len(args)+1) + ` OFFSET $` + fmt.Sprintf("%d", len(args)+2)
@@ -661,7 +646,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	var customers []domain.Customer
 	for rows.Next() {
 		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		c, err = s.decryptCustomer(c)
@@ -749,7 +734,7 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 	if err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, created_at, updated_at
+	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
 		FROM customers` + where +
 		` ORDER BY ` + orderBy +
 		` LIMIT $` + fmt.Sprintf("%d", len(args)+1)
@@ -765,7 +750,7 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 	var matched []domain.Customer
 	for rows.Next() {
 		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		c, err = s.decryptCustomer(c)
@@ -858,7 +843,7 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 
 	where, args := buildCustomerWhere(filter)
 	// Deterministic scan window: the searchScanCap most recent rows.
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, created_at, updated_at
+	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
 		FROM customers` + where +
 		` ORDER BY created_at DESC, id DESC LIMIT $` + fmt.Sprintf("%d", len(args)+1)
 	args = append(args, searchScanCap)
@@ -872,7 +857,7 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 	var customers []domain.Customer
 	for rows.Next() {
 		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		c, err = s.decryptCustomer(c)
@@ -939,14 +924,14 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 	}
 	out, err := s.scanCustomerFull(tx.QueryRowContext(ctx, `
 		UPDATE customers SET display_name = $1, email = $2, email_bidx = NULLIF($3,''),
-			additional_emails = $4, status = $5, updated_at = $6,
+			additional_emails = $4, status = $5, updated_at = $6, stop_when_credit_runs_out = $9,
 			email_status = CASE WHEN $8::boolean THEN 'unknown' ELSE email_status END,
 			email_bounce_reason = CASE WHEN $8::boolean THEN NULL ELSE email_bounce_reason END,
 			email_last_bounced_at = CASE WHEN $8::boolean THEN NULL ELSE email_last_bounced_at END
 		WHERE id = $7
 		RETURNING `+customerFullCols,
 		enc.DisplayName, enc.Email, s.EmailBlindIndex(c.Email), storedCC, c.Status,
-		clock.Now(ctx), c.ID, emailChanged,
+		clock.Now(ctx), c.ID, emailChanged, c.StopWhenCreditRunsOut,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Customer{}, errs.ErrNotFound
