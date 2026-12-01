@@ -70,7 +70,7 @@ func TestPricingHandler_Validation_Returns422(t *testing.T) {
 		{"plan missing name", `{"code":"p1","currency":"USD","billing_interval":"monthly"}`, h.createPlan},
 		{"plan bad billing_interval", `{"code":"p1","name":"P","currency":"USD","billing_interval":"weekly"}`, h.createPlan},
 		{"plan negative base fee", `{"code":"p1","name":"P","currency":"USD","billing_interval":"monthly","base_amount_cents":-5}`, h.createPlan},
-		{"meter missing name", `{"aggregation":"sum"}`, h.createMeter},
+		{"meter missing name", `{"event_name":"x"}`, h.createMeter},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
