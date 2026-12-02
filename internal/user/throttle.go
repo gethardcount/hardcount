@@ -318,9 +318,7 @@ func (t *LoginThrottle) proved(w http.ResponseWriter, r *http.Request, email str
 	tok := deviceToken(r)
 	if tok == "" {
 		buf := make([]byte, 32)
-		if _, err := rand.Read(buf); err != nil {
-			return fmt.Errorf("login throttle: browser token: %w", err)
-		}
+		rand.Read(buf)
 		tok = hex.EncodeToString(buf)
 	}
 	cleared := []string{t.subject("pair", request.Of(r.Context()).ClientIP(), email)}

@@ -62,10 +62,8 @@ func wellFormed(raw string) bool {
 }
 
 // newRawID mints a 256-bit random id encoded as 64 hex chars.
-func newRawID() (string, error) {
+func newRawID() string {
 	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }

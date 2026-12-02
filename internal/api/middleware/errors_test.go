@@ -28,13 +28,18 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 // rawPath is the path function for tests whose paths hold no secret.
 func rawPath(r *http.Request) string { return r.URL.Path }
 
-// A panic answers the JSON 500, not chi's empty one.
+// A panic answers the JSON 500, not chi's empty one, also to a client that
+// sends Connection: Upgrade: no route upgrades a connection.
 func TestRecoverer_PanicAnswersTheEnvelope(t *testing.T) {
 	h := requesttest.Root(Recoverer(rawPath)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != "internal_error" {
-		t.Errorf("panic = %d %q, want 500 internal_error", rec.Code, rec.Body.String())
+	for _, connection := range []string{"", "Upgrade"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Connection", connection)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != "internal_error" {
+			t.Errorf("panic with Connection %q = %d %q, want 500 internal_error", connection, rec.Code, rec.Body.String())
+		}
 	}
 }
 

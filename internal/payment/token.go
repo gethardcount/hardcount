@@ -39,11 +39,8 @@ type PaymentUpdateToken struct {
 
 // Create generates a new payment update token. Returns the raw token (shown once in email).
 func (s *TokenService) Create(ctx context.Context, tenantID, customerID, invoiceID string) (string, error) {
-	// Generate 32 random bytes
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
-	}
+	rand.Read(buf)
 	rawToken := "hc_pt_" + hex.EncodeToString(buf)
 
 	// Hash for storage

@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strings"
 )
 
@@ -66,19 +65,15 @@ type storedHash struct {
 
 // mintKey returns a new raw key of kt in mode livemode, its lookup prefix,
 // and its stored hash.
-func mintKey(kt KeyType, livemode bool) (raw, lookup string, h storedHash, err error) {
+func mintKey(kt KeyType, livemode bool) (raw, lookup string, h storedHash) {
 	secret := make([]byte, secretBytes)
-	if _, err := rand.Read(secret); err != nil {
-		return "", "", storedHash{}, fmt.Errorf("generate key: %w", err)
-	}
+	rand.Read(secret)
 	salt := make([]byte, saltBytes)
-	if _, err := rand.Read(salt); err != nil {
-		return "", "", storedHash{}, fmt.Errorf("generate salt: %w", err)
-	}
+	rand.Read(salt)
 	secretHex := hex.EncodeToString(secret)
 	p := typePrefix(kt, livemode)
 	raw = p + secretHex
-	return raw, p + secretHex[:lookupHexLen], storedHash{salt: hex.EncodeToString(salt), hash: hashKey(salt, raw)}, nil
+	return raw, p + secretHex[:lookupHexLen], storedHash{salt: hex.EncodeToString(salt), hash: hashKey(salt, raw)}
 }
 
 // hashKey returns hex(SHA-256(salt || raw)). salt is empty for a key the

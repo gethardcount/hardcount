@@ -50,10 +50,7 @@ func TestPublicToken_HashLookupAndNoPlaintextAtRest(t *testing.T) {
 		t.Fatalf("create invoice: %v", err)
 	}
 
-	rawToken, err := invoice.GeneratePublicToken()
-	if err != nil {
-		t.Fatalf("generate token: %v", err)
-	}
+	rawToken := invoice.GeneratePublicToken()
 	if err := store.SetPublicToken(ctx, tenantID, inv.ID, rawToken); err != nil {
 		t.Fatalf("set public token: %v", err)
 	}

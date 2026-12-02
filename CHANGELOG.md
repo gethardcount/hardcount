@@ -40,6 +40,7 @@ original text.
 ### Fixed
 
 - **Many requests at once no longer wait for each other until they time out.** Plan changes, customer archives, billing-profile saves, recipe installs, credit-note issues and the payment-update page each took a second database connection while they held one. Now each takes one.
+- **A request that sends `Connection: Upgrade` and meets a server fault answers `500` `internal_error`.** It answered `200` with an empty body.
 - **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.
 - **Work that goes on after a request has a time limit.** Recording a card payment's result, collecting an invoice, and the steps after a void, a write-off or a cancel had none: with the database stuck they waited for good. A refund's limits no longer add up.
 - **A stuck subscription, invoice, dunning run or credit grant no longer stops its background job.** One that waits for a lock gives up after 5 minutes, and the job goes on. A subscription's period that gives up counts as a failed attempt, with a message that says so; find the session that holds the lock ([runbook](docs/ops/runbook/billing-failing.md)).

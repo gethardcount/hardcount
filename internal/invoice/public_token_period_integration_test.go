@@ -54,10 +54,7 @@ func TestGetByPublicToken_PeriodInTheTenantsZone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create invoice: %v", err)
 	}
-	token, err := invoice.GeneratePublicToken()
-	if err != nil {
-		t.Fatalf("generate token: %v", err)
-	}
+	token := invoice.GeneratePublicToken()
 	if err := store.SetPublicToken(ctx, tenantID, inv.ID, token); err != nil {
 		t.Fatalf("set public token: %v", err)
 	}

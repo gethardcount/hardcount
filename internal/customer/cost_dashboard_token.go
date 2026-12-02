@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 )
 
 // costDashboardTokenPrefix — visible in logs, distinguishes the public
@@ -19,12 +18,10 @@ const costDashboardTokenPrefix = "hc_pcd_"
 // is the sole credential for GET /v1/public/cost-dashboard/{token} —
 // the operator copies it once at rotate-time; rotation invalidates
 // the old token immediately.
-func NewCostDashboardToken() (string, error) {
+func NewCostDashboardToken() string {
 	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("cost dashboard token: %w", err)
-	}
-	return costDashboardTokenPrefix + hex.EncodeToString(raw[:]), nil
+	rand.Read(raw[:])
+	return costDashboardTokenPrefix + hex.EncodeToString(raw[:])
 }
 
 // HashCostDashboardToken is the deterministic blind index that resolves a

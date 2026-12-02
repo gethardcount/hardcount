@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 )
 
 // PublicTokenPrefix is the hc_pinv_ identifier that tags hosted-invoice URL
@@ -17,12 +16,10 @@ const PublicTokenPrefix = "hc_pinv_"
 // email or any public channel. Prefix mirrors the hc_pt_ style used by
 // payment-update tokens; livemode is NOT encoded in the token because the
 // server resolves it from the underlying invoice row.
-func GeneratePublicToken() (string, error) {
+func GeneratePublicToken() string {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("generate public token: %w", err)
-	}
-	return PublicTokenPrefix + hex.EncodeToString(buf), nil
+	rand.Read(buf)
+	return PublicTokenPrefix + hex.EncodeToString(buf)
 }
 
 // HashPublicToken is the deterministic blind index used to resolve a presented

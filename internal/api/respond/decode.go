@@ -119,8 +119,7 @@ func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if BodyTooLarge(w, r, err) {
 		return
 	}
-	var be *BodyError
-	if errors.As(err, &be) && be.Field != "" {
+	if be, ok := errors.AsType[*BodyError](err); ok && be.Field != "" {
 		ValidationField(w, r, be.Field, be.Error())
 		return
 	}
@@ -134,8 +133,8 @@ func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 // over-cap body is valid input cut short, so a 400 for malformed JSON or a
 // failed read would not tell the client to send less.
 func BodyTooLarge(w http.ResponseWriter, r *http.Request, err error) bool {
-	var tooBig *http.MaxBytesError
-	if !errors.As(err, &tooBig) {
+	tooBig, ok := errors.AsType[*http.MaxBytesError](err)
+	if !ok {
 		return false
 	}
 	limit := fmt.Sprintf("%d bytes", tooBig.Limit)

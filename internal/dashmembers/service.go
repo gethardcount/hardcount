@@ -131,13 +131,11 @@ func NewService(store *PostgresStore, users UserDirectory, sessions SessionWrite
 // generateInviteToken mirrors the password-reset token discipline: 32
 // random bytes, hex on the wire, only sha256(token) persisted so a DB
 // snapshot can't be replayed as an accept link.
-func generateInviteToken() (plaintext, hash string, err error) {
+func generateInviteToken() (plaintext, hash string) {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", fmt.Errorf("generate invite token: %w", err)
-	}
+	rand.Read(buf)
 	plaintext = hex.EncodeToString(buf)
-	return plaintext, hashInviteToken(plaintext), nil
+	return plaintext, hashInviteToken(plaintext)
 }
 
 func hashInviteToken(plaintext string) string {
@@ -205,10 +203,7 @@ func (s *Service) Invite(ctx context.Context, tenantID, inviterUserID, email str
 		}
 	}
 
-	rawToken, tokenHash, err := generateInviteToken()
-	if err != nil {
-		return Invitation{}, err
-	}
+	rawToken, tokenHash := generateInviteToken()
 	tenantName := s.tenantName(ctx, tenantID)
 	acceptURL, err := weblink.Build(s.dashboardBaseURL, url.Values{"token": {rawToken}}, "accept-invite")
 	if err != nil {

@@ -850,12 +850,7 @@ func (h *Handler) rotatePublicToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	previousToken := inv.PublicToken
-	token, err := GeneratePublicToken()
-	if err != nil {
-		slog.ErrorContext(r.Context(), "rotate public token: generate", "invoice_id", id, "error", err)
-		respond.InternalError(w, r)
-		return
-	}
+	token := GeneratePublicToken()
 	if err := h.svc.SetPublicToken(r.Context(), tenantID, id, token); err != nil {
 		respond.FromError(w, r, err, "invoice")
 		return

@@ -248,10 +248,8 @@ func (m *memStore) FinalizeDraft(ctx context.Context, tenantID, id string, onFin
 func (m *memStore) mintToken(id string) domain.Invoice {
 	inv := m.invoices[id]
 	if inv.PublicToken == "" {
-		if token, err := GeneratePublicToken(); err == nil {
-			inv.PublicToken = token
-			m.invoices[id] = inv
-		}
+		inv.PublicToken = GeneratePublicToken()
+		m.invoices[id] = inv
 	}
 	return inv
 }
@@ -824,10 +822,7 @@ func TestFinalizeAndVoid(t *testing.T) {
 		if original == "" {
 			t.Fatal("precondition: finalized invoice should have a token")
 		}
-		newToken, err := GeneratePublicToken()
-		if err != nil {
-			t.Fatalf("generate: %v", err)
-		}
+		newToken := GeneratePublicToken()
 		if err := svc.SetPublicToken(ctx, "t1", inv.ID, newToken); err != nil {
 			t.Fatalf("SetPublicToken: %v", err)
 		}

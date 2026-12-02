@@ -257,10 +257,7 @@ func (s *Service) RotateCostDashboardToken(ctx context.Context, tenantID, custom
 	if _, err := s.store.Get(ctx, tenantID, customerID); err != nil {
 		return "", err
 	}
-	token, err := NewCostDashboardToken()
-	if err != nil {
-		return "", err
-	}
+	token := NewCostDashboardToken()
 	if err := s.store.SetCostDashboardToken(ctx, tenantID, customerID, token); err != nil {
 		return "", err
 	}

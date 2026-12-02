@@ -548,14 +548,8 @@ func (s *Service) CreateEndpoint(ctx context.Context, tenantID string, input Cre
 		return CreateEndpointResult{}, err
 	}
 
-	// Generate signing secret. A short read from the entropy pool would yield a
-	// low-entropy or partially-zeroed HMAC key that still validates downstream —
-	// treat any rand.Read error as fatal to endpoint creation rather than
-	// minting a compromised secret.
 	secretBytes := make([]byte, 24)
-	if _, err := rand.Read(secretBytes); err != nil {
-		return CreateEndpointResult{}, fmt.Errorf("generate webhook secret: %w", err)
-	}
+	rand.Read(secretBytes)
 	secret := "whsec_" + hex.EncodeToString(secretBytes)
 
 	ep, err := s.store.CreateEndpoint(ctx, tenantID, domain.WebhookEndpoint{
@@ -596,9 +590,7 @@ const SecretRotationGracePeriod = 72 * time.Hour
 // then it's no longer retrievable).
 func (s *Service) RotateSecret(ctx context.Context, tenantID, endpointID string) (RotateSecretResult, error) {
 	secretBytes := make([]byte, 24)
-	if _, err := rand.Read(secretBytes); err != nil {
-		return RotateSecretResult{}, fmt.Errorf("generate webhook secret: %w", err)
-	}
+	rand.Read(secretBytes)
 	newSecret := "whsec_" + hex.EncodeToString(secretBytes)
 
 	ep, err := s.store.RotateEndpointSecret(ctx, tenantID, endpointID, newSecret, SecretRotationGracePeriod)

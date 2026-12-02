@@ -173,11 +173,7 @@ func checkCreateInput(input CreateKeyInput, now time.Time) (CreateKeyInput, erro
 
 // mintAndInsert mints k for tenantID in mode livemode and inserts it on tx.
 func (s *Service) mintAndInsert(ctx context.Context, tx *sql.Tx, tenantID string, k CreateKeyInput, livemode bool) (CreateKeyResult, error) {
-	rawKey, lookup, hash, err := mintKey(k.KeyType, livemode)
-	if err != nil {
-		return CreateKeyResult{}, err
-	}
-
+	rawKey, lookup, hash := mintKey(k.KeyType, livemode)
 	key, err := s.store.insert(ctx, tx, domain.APIKey{
 		ID:        postgres.NewID("hc_key"),
 		KeyPrefix: lookup,
