@@ -541,10 +541,6 @@ func diffSettings(before, after domain.TenantSettings) map[string]any {
 	return changed
 }
 
-// validateSettings validates + applies defaults to a settings struct, returning
-// a DomainError keyed to the offending field on failure. Structured as field
-// errors so respond.FromError can route each message to the right input in the
-// UI.
 // nullForAValue returns a key of body that sends null for a setting that
 // holds a value, such as tax_rate. The decode sets it to zero, and 0% tax is
 // not what null says. A pointer may be null: the threshold and the validity
@@ -569,6 +565,10 @@ func nullForAValue(body []byte) string {
 	return ""
 }
 
+// validateSettings validates + applies defaults to a settings struct, returning
+// a DomainError keyed to the offending field on failure. Structured as field
+// errors so respond.FromError can route each message to the right input in the
+// UI.
 func validateSettings(ts *domain.TenantSettings) error {
 	// Shown on invoices, credit notes and the hosted pages as the address to
 	// contact, so it gets the same check as every other address.
