@@ -97,6 +97,25 @@ func TestSettingsUpsert_MergePatch(t *testing.T) {
 		t.Errorf("invoice_prefix after explicit \"\": got %q, want the HC default", got.InvoicePrefix)
 	}
 
+	// null for a setting that holds a value is refused by name, and a body
+	// that is null is refused whole. Neither changes anything; null on the
+	// low-balance threshold, a pointer, clears it.
+	for body, want := range map[string]int{
+		`{"tax_rate":null}`: http.StatusUnprocessableEntity,
+		`null`:              http.StatusBadRequest,
+		`{"credit_balance_low_threshold_cents":null}`: http.StatusOK,
+	} {
+		rr, req = settingsRequest(t, tenantID, body)
+		h.upsert(rr, req)
+		if rr.Code != want {
+			t.Errorf("%s: status %d body=%s, want %d", body, rr.Code, rr.Body.String(), want)
+		}
+	}
+	got, _ = store.Get(ctx, tenantID)
+	if got.CompanyName != "Acme GmbH" || got.DefaultCurrency != "EUR" || got.InvoicePrefix != "HC" || got.CreditBalanceLowThresholdCents != nil {
+		t.Errorf("after the null bodies: %+v; want the stored settings, threshold cleared", got)
+	}
+
 	// A low-balance threshold changed from one amount to another gets an audit
 	// row. The threshold is a pointer, and decoding a number into a non-nil
 	// pointer writes into the int64 it points at. A "before" that shares that

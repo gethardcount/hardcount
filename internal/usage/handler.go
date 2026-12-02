@@ -503,10 +503,15 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 		// The router caps request bodies via MaxBytesReader; a too-big
 		// batch must read as "split your batch" (413), not as malformed
 		// JSON (400) — the byte cap fires mid-array on valid JSON.
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			respond.Error(w, r, http.StatusRequestEntityTooLarge, "batch_too_large",
 				fmt.Sprintf("request body exceeds %d bytes — send smaller batches", maxErr.Limit))
+			return
+		}
+		// A body that is not one whole JSON value, such as a key sent twice or
+		// invalid UTF-8 in any event, is answered as any body is.
+		if be, ok := errors.AsType[*respond.BodyError](err); ok && be.Malformed {
+			respond.WriteBodyError(w, r, err)
 			return
 		}
 		respond.BadRequest(w, r, "expected JSON array of events")
@@ -528,8 +533,7 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	keyErrs := make([]error, len(raws))
 	for i, raw := range raws {
 		if err := respond.DecodeValue(raw, &events[i]); err != nil {
-			var bodyErr *respond.BodyError
-			if errors.As(err, &bodyErr) && bodyErr.Field != "" {
+			if be, ok := errors.AsType[*respond.BodyError](err); ok && (be.Field != "" || be.Null) {
 				keyErrs[i] = err
 				continue
 			}

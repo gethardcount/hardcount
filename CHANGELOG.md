@@ -30,6 +30,17 @@ original text.
 - **A LiteLLM plugin refuses a customer whose prepaid credit has run out.** Copy one file next to your proxy's config; it asks `GET /v1/gate` before each call ([how](docs/integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 - **`GET /v1/webhook-endpoints/events` answers `delivery_status` and `customer_id`** beside each event.
 
+### Changed
+
+- **Breaking for API callers: request bodies are read more strictly.** Each of these answers `400`.
+  - A field sent twice in one object: `param` names it, and a usage batch with one is refused whole. The last value was taken.
+  - Text that is not valid UTF-8, or a `\u` escape of half a surrogate pair (`"\ud800"`, which `JSON.stringify` writes for a cut emoji): `invalid JSON body`. U+FFFD was put in.
+  - A body that is `null`, where the body is not optional. It decoded as `{}`.
+  - A timestamp, such as `expires_at`, with a comma before its fraction, a one-digit hour or an offset of 24 hours. It was accepted.
+
+  A field sent twice or invalid UTF-8 is answered before any other fault in the body. Otherwise the first fault in the body is answered, so a body with two can get another status or `param` than before. A body over the size limit answers `413` also when it is malformed early on; that was `400`. A server-set field sent in another case, such as `ID`, is refused as an unknown field.
+- **`PUT /v1/settings` refuses `null` for a setting that holds a value,** such as `tax_rate` or `net_payment_terms`: `422` naming it. Only the low-balance threshold and the top-up validity take `null`, which turns them off. It kept the stored value.
+
 ### Removed
 
 - **Breaking for API callers: the live stream of webhook events.** `GET /v1/webhook_events/stream` answers `404`: read `GET /v1/webhook-endpoints/events`, newest first. The dashboard's Events page is a paged list that refreshes every 10 seconds. If your own proxy has a rule for the stream's path, remove it.

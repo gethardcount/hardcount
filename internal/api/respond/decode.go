@@ -3,17 +3,13 @@ package respond
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
-	"strconv"
-	"strings"
 	"sync/atomic"
-
-	kjson "sigs.k8s.io/json"
 )
 
 // DecodeOption changes what DecodeStrict, DecodeBody and DecodeValue accept:
@@ -39,18 +35,26 @@ func ReadOnly(keys ...string) DecodeOption {
 	return func(r *decodeRule) { r.readOnly = append(r.readOnly, keys...) }
 }
 
-// BodyError says why DecodeBody refused a body. Field is the refused key. It
-// is empty when the body is not valid JSON for the type.
+// BodyError says why DecodeBody refused a body. Field names the refused key
+// for an unknown key, a read-only key and a key sent twice, and is empty
+// otherwise.
 type BodyError struct {
-	Field    string
-	ReadOnly bool
-	Err      error
+	Field     string
+	ReadOnly  bool
+	Duplicate bool // Field is sent twice in one object
+	Malformed bool // not one whole JSON value; true for Duplicate too
+	Null      bool // the whole body is null
+	Err       error
 }
 
 func (e *BodyError) Error() string {
 	switch {
 	case e.ReadOnly:
 		return fmt.Sprintf("%s is set by the server and cannot be sent", e.Field)
+	case e.Duplicate:
+		return fmt.Sprintf("duplicate key %q", e.Field)
+	case e.Null:
+		return "must be a JSON object, not null"
 	case e.Field != "":
 		return fmt.Sprintf("unknown field %q", e.Field)
 	default:
@@ -64,7 +68,9 @@ func (e *BodyError) Unwrap() error { return e.Err }
 // not fit v exactly. On a refusal it writes the response and returns false;
 // the handler must then return. It refuses:
 //
-//   - anything but one JSON value: 400 "invalid JSON body";
+//   - anything but one JSON value in valid UTF-8: 400 "invalid JSON body";
+//   - a key sent twice in one object: 400 with param set to the key;
+//   - a body that is null, unless EmptyBodyOK: 400;
 //   - a body over the size cap the router sets with http.MaxBytesReader:
 //     413 payload_too_large;
 //   - a key, at any depth, that matches no field of v's type exactly, case
@@ -109,9 +115,9 @@ func DecodeBody(r *http.Request, v any, opts ...DecodeOption) error {
 }
 
 // WriteBodyError writes the response for a DecodeBody error: a 413 for a
-// body over the router's cap (BodyTooLarge), a 422 naming the field for a
-// refused key, otherwise a 400 "invalid JSON body". It marks the request as
-// refused for TrackBodyRefusal.
+// body over the router's cap (BodyTooLarge), a 400 naming a key sent twice,
+// a 422 naming the field for a refused key, otherwise a 400 "invalid JSON
+// body". It marks the request as refused for TrackBodyRefusal.
 func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if refused, ok := r.Context().Value(bodyRefusalKey{}).(*atomic.Bool); ok {
 		refused.Store(true)
@@ -119,11 +125,17 @@ func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if BodyTooLarge(w, r, err) {
 		return
 	}
-	if be, ok := errors.AsType[*BodyError](err); ok && be.Field != "" {
+	be, ok := errors.AsType[*BodyError](err)
+	switch {
+	case ok && be.Duplicate:
+		writeError(w, r, http.StatusBadRequest, "invalid_request", be.Field, be.Error())
+	case ok && be.Null:
+		BadRequest(w, r, "the body "+be.Error())
+	case ok && be.Field != "":
 		ValidationField(w, r, be.Field, be.Error())
-		return
+	default:
+		BadRequest(w, r, "invalid JSON body")
 	}
-	BadRequest(w, r, "invalid JSON body")
 }
 
 // BodyTooLarge answers a body read that stopped at the router's cap
@@ -161,29 +173,14 @@ func TrackBodyRefusal(ctx context.Context) (context.Context, func() bool) {
 }
 
 func decodeBody(r *http.Request, v any, rule decodeRule) error {
-	if r.Body == nil {
-		if rule.emptyOK {
-			return nil
+	var raw []byte
+	if r.Body != nil {
+		var err error
+		if raw, err = io.ReadAll(r.Body); err != nil {
+			// Keep the read error, such as the router's cap, so the caller can
+			// answer it (BodyTooLarge).
+			return &BodyError{Err: err}
 		}
-		return &BodyError{Err: io.EOF}
-	}
-	// Read the one value first, so trailing data after it is refused and
-	// the read-only check sees the same bytes the decode does.
-	dec := json.NewDecoder(r.Body)
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		if errors.Is(err, io.EOF) && rule.emptyOK {
-			return nil
-		}
-		return &BodyError{Err: err}
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		// Keep a read error, such as the router's cap, so the caller can
-		// answer it (BodyTooLarge).
-		if err != nil {
-			return &BodyError{Err: fmt.Errorf("data after the JSON value: %w", err)}
-		}
-		return &BodyError{Err: errors.New("data after the JSON value")}
 	}
 	return decodeValue(raw, v, rule)
 }
@@ -192,7 +189,7 @@ func decodeBody(r *http.Request, v any, rule decodeRule) error {
 // as one event of the usage batch. It checks the keys as DecodeStrict does:
 // a key that v does not declare with exactly that spelling and case is a
 // *BodyError naming it.
-func DecodeValue(raw json.RawMessage, v any, opts ...DecodeOption) error {
+func DecodeValue(raw []byte, v any, opts ...DecodeOption) error {
 	return decodeValue(raw, v, ruleOf(opts))
 }
 
@@ -204,77 +201,63 @@ func ruleOf(opts []DecodeOption) decodeRule {
 	return rule
 }
 
-func decodeValue(raw json.RawMessage, v any, rule decodeRule) error {
-	if string(raw) == "null" && rule.emptyOK {
+// decodeValue checks that raw is one JSON value (oneValue), then decodes it
+// into v with json/v2, which refuses a key that matches no field exactly,
+// case included. A null for a field sets it to its zero value.
+func decodeValue(raw []byte, v any, rule decodeRule) error {
+	t := bytes.Trim(raw, " \t\r\n")
+	if rule.emptyOK && (len(t) == 0 || string(t) == "null") {
 		return nil
 	}
+	if err := oneValue(raw); err != nil {
+		return err
+	}
+	// A null body would set all of v to zero: over a stored value, as the
+	// settings save decodes, every setting.
+	if string(t) == "null" {
+		return &BodyError{Null: true}
+	}
 	if len(rule.readOnly) > 0 {
-		var top map[string]json.RawMessage
+		var top map[string]jsontext.Value
 		// Refuse a top-level key named in ReadOnly. A body that is not an
 		// object skips this check and fails the decode below.
 		if json.Unmarshal(raw, &top) == nil {
 			for _, ro := range rule.readOnly {
-				for k := range top {
-					// Ignore case: encoding/json sets the field from "ID" as
-					// well as from "id".
-					if strings.EqualFold(k, ro) {
-						return &BodyError{Field: k, ReadOnly: true}
-					}
+				if _, ok := top[ro]; ok {
+					return &BodyError{Field: ro, ReadOnly: true}
 				}
 			}
 		}
 	}
-	strict := json.NewDecoder(bytes.NewReader(raw))
-	strict.DisallowUnknownFields()
-	if err := strict.Decode(v); err != nil {
-		if key, ok := unknownField(err); ok {
-			return &BodyError{Field: key, Err: err}
+	err := json.Unmarshal(raw, v, json.RejectUnknownMembers(true))
+	if err == nil {
+		return nil
+	}
+	// The key is the last token of the error's JSON Pointer: price from
+	// /items/0/price.
+	if se, ok := errors.AsType[*json.SemanticError](err); ok && errors.Is(err, json.ErrUnknownName) {
+		return &BodyError{Field: se.JSONPointer.LastToken(), Err: err}
+	}
+	return &BodyError{Err: err}
+}
+
+// oneValue checks that raw is one JSON value, whole, before it is decoded.
+// json/v2 reports a fault where it meets it, so an unknown key ahead of a
+// syntax error or trailing data would be named instead of the 400. A key
+// sent twice is found here too, and named.
+func oneValue(raw []byte) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	_, err := dec.ReadValue()
+	if err == nil {
+		if _, err = dec.ReadToken(); errors.Is(err, io.EOF) {
+			return nil
 		}
-		return &BodyError{Err: err}
+		if err == nil {
+			err = errors.New("data after the JSON value")
+		}
 	}
-	// Refuse a key that matches its field only in another case, such as
-	// {"Email": ...} for email. encoding/json accepts it, but the API
-	// reference (api/openapi.yaml) lists one spelling. inexactKey finds it
-	// with sigs.k8s.io/json, which matches case exactly. That second decode
-	// only finds the key. v keeps the values encoding/json gave it, because
-	// sigs.k8s.io/json reads a whole number in an `any` as int64, where
-	// encoding/json gives float64.
-	if key := inexactKey(raw, v); key != "" {
-		return &BodyError{Field: key}
+	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok && errors.Is(err, jsontext.ErrDuplicateName) {
+		return &BodyError{Field: se.JSONPointer.LastToken(), Duplicate: true, Malformed: true, Err: err}
 	}
-	return nil
-}
-
-// inexactKey returns a key in raw, at any depth, that names a field of v's
-// type only in another case. raw has already decoded into v, so every key
-// matches a field in some case.
-func inexactKey(raw json.RawMessage, v any) string {
-	fresh := reflect.New(reflect.TypeOf(v).Elem()).Interface()
-	strictErrs, err := kjson.UnmarshalStrict(raw, fresh, kjson.DisallowUnknownFields)
-	if err != nil || len(strictErrs) == 0 {
-		return ""
-	}
-	var fe kjson.FieldError
-	if !errors.As(strictErrs[0], &fe) {
-		return ""
-	}
-	// Return the last key of the field path: Name from items[0].Name. The
-	// answer's `param` then names the key alone, as it does for an unknown
-	// key (unknownField).
-	path := fe.FieldPath()
-	return path[strings.LastIndexAny(path, ".]")+1:]
-}
-
-// unknownField pulls the key out of encoding/json's `json: unknown field "x"`,
-// the only form DisallowUnknownFields reports.
-func unknownField(err error) (string, bool) {
-	quoted, ok := strings.CutPrefix(err.Error(), "json: unknown field ")
-	if !ok {
-		return "", false
-	}
-	key, uerr := strconv.Unquote(quoted)
-	if uerr != nil {
-		return "", false
-	}
-	return key, true
+	return &BodyError{Malformed: true, Err: err}
 }
