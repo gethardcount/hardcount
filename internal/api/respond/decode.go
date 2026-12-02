@@ -35,12 +35,15 @@ func ReadOnly(keys ...string) DecodeOption {
 	return func(r *decodeRule) { r.readOnly = append(r.readOnly, keys...) }
 }
 
-// BodyError says why DecodeBody refused a body. Field is the refused key. It
-// is empty when the body is not valid JSON for the type.
+// BodyError says why DecodeBody refused a body. Field names the refused key
+// for an unknown key, a read-only key and a key sent twice, and is empty
+// otherwise.
 type BodyError struct {
 	Field     string
 	ReadOnly  bool
 	Duplicate bool // Field is sent twice in one object
+	Malformed bool // not one whole JSON value; true for Duplicate too
+	Null      bool // the whole body is null
 	Err       error
 }
 
@@ -50,6 +53,8 @@ func (e *BodyError) Error() string {
 		return fmt.Sprintf("%s is set by the server and cannot be sent", e.Field)
 	case e.Duplicate:
 		return fmt.Sprintf("duplicate key %q", e.Field)
+	case e.Null:
+		return "must be a JSON object, not null"
 	case e.Field != "":
 		return fmt.Sprintf("unknown field %q", e.Field)
 	default:
@@ -65,6 +70,7 @@ func (e *BodyError) Unwrap() error { return e.Err }
 //
 //   - anything but one JSON value in valid UTF-8: 400 "invalid JSON body";
 //   - a key sent twice in one object: 400 with param set to the key;
+//   - a body that is null, unless EmptyBodyOK: 400;
 //   - a body over the size cap the router sets with http.MaxBytesReader:
 //     413 payload_too_large;
 //   - a key, at any depth, that matches no field of v's type exactly, case
@@ -123,6 +129,8 @@ func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case ok && be.Duplicate:
 		writeError(w, r, http.StatusBadRequest, "invalid_request", be.Field, be.Error())
+	case ok && be.Null:
+		BadRequest(w, r, "the body "+be.Error())
 	case ok && be.Field != "":
 		ValidationField(w, r, be.Field, be.Error())
 	default:
@@ -193,17 +201,21 @@ func ruleOf(opts []DecodeOption) decodeRule {
 	return rule
 }
 
-// decodeValue decodes raw into v with json/v2, which refuses a key that
-// matches no field exactly, case included, a key sent twice, invalid UTF-8
-// and data after the value. A null sets a field to its zero value.
+// decodeValue checks that raw is one JSON value (oneValue), then decodes it
+// into v with json/v2, which refuses a key that matches no field exactly,
+// case included. A null for a field sets it to its zero value.
 func decodeValue(raw []byte, v any, rule decodeRule) error {
-	if rule.emptyOK {
-		if t := bytes.Trim(raw, " \t\r\n"); len(t) == 0 || string(t) == "null" {
-			return nil
-		}
+	t := bytes.Trim(raw, " \t\r\n")
+	if rule.emptyOK && (len(t) == 0 || string(t) == "null") {
+		return nil
 	}
 	if err := oneValue(raw); err != nil {
 		return err
+	}
+	// A null body would set all of v to zero: over a stored value, as the
+	// settings save decodes, every setting.
+	if string(t) == "null" {
+		return &BodyError{Null: true}
 	}
 	if len(rule.readOnly) > 0 {
 		var top map[string]jsontext.Value
@@ -245,7 +257,7 @@ func oneValue(raw []byte) error {
 		}
 	}
 	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok && errors.Is(err, jsontext.ErrDuplicateName) {
-		return &BodyError{Field: se.JSONPointer.LastToken(), Duplicate: true, Err: err}
+		return &BodyError{Field: se.JSONPointer.LastToken(), Duplicate: true, Malformed: true, Err: err}
 	}
-	return &BodyError{Err: err}
+	return &BodyError{Malformed: true, Err: err}
 }

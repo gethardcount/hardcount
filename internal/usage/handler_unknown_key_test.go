@@ -50,18 +50,32 @@ func TestUsageBatch_UnknownKeyNamesItsIndex(t *testing.T) {
 	}
 }
 
-// A key sent twice in one event refuses the whole batch with 400, naming the
-// key: the body is read whole before any event is.
-func TestUsageBatch_KeySentTwiceRefusesTheBody(t *testing.T) {
-	store := newMemStore()
-	h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})
-	twice := strings.Replace(quantityBody(`1`, "evt_d1"), `{`, `{"quantity":2,`, 1)
-	rr := usageReq(t, h.batchIngest, "["+quantityBody(`1`, "evt_d0")+","+twice+"]")
-	var resp struct {
-		Error struct{ Code, Param string } `json:"error"`
-	}
-	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
-	if rr.Code != http.StatusBadRequest || resp.Error.Param != "quantity" || len(store.events) != 0 {
-		t.Errorf("status %d %s, %d stored; want 400 naming quantity, none stored", rr.Code, rr.Body.String(), len(store.events))
+// A batch body that is not one whole JSON value, such as a key sent twice or
+// invalid UTF-8 in one event, is refused whole as any body is. One that is
+// JSON but not an array keeps its own answer, and a null event is that
+// event's failure.
+func TestUsageBatch_MalformedBodies(t *testing.T) {
+	h := NewHandler(NewService(newMemStore()), &stubCustomers{}, &stubMeters{})
+	ok := quantityBody(`1`, "evt_d0")
+	for _, c := range []struct{ body, code, param, msg string }{
+		{"[" + ok + "," + strings.Replace(quantityBody(`1`, "evt_d1"), `{`, `{"quantity":2,`, 1) + "]", "invalid_request", "quantity", `duplicate key "quantity"`},
+		{"[" + ok + "," + strings.Replace(quantityBody(`1`, "evt_d1"), `{`, "{\"bo\xffgus\":1,", 1) + "]", "invalid_request", "", "invalid JSON body"},
+		{"[" + ok + "," + strings.Replace(quantityBody(`1`, "evt_d1"), `{`, `{"bogus":"\ud800",`, 1) + "]", "invalid_request", "", "invalid JSON body"},
+		{`null`, "invalid_request", "", "expected JSON array of events"},
+		{`[null]`, "batch_rejected", "", "event[0]: must be a JSON object, not null"},
+	} {
+		rr := usageReq(t, h.batchIngest, c.body)
+		var resp struct {
+			Error  struct{ Code, Param, Message string } `json:"error"`
+			Errors []string                              `json:"errors"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		msg := resp.Error.Message
+		if len(resp.Errors) > 0 {
+			msg = resp.Errors[0]
+		}
+		if resp.Error.Code != c.code || resp.Error.Param != c.param || msg != c.msg {
+			t.Errorf("%.60s: %d %s; want %s param %q %q", c.body, rr.Code, rr.Body.String(), c.code, c.param, c.msg)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -450,6 +451,9 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		if err := respond.DecodeValue(body, ts, respond.ReadOnly("tenant_id", "created_at", "updated_at")); err != nil {
 			return err
 		}
+		if key := nullForAValue(body); key != "" {
+			return errs.Invalid(key, "cannot be null")
+		}
 		return validateSettings(ts)
 	})
 	var bodyErr *respond.BodyError
@@ -541,6 +545,30 @@ func diffSettings(before, after domain.TenantSettings) map[string]any {
 // a DomainError keyed to the offending field on failure. Structured as field
 // errors so respond.FromError can route each message to the right input in the
 // UI.
+// nullForAValue returns a key of body that sends null for a setting that
+// holds a value, such as tax_rate. The decode sets it to zero, and 0% tax is
+// not what null says. A pointer may be null: the threshold and the validity
+// clear on it.
+func nullForAValue(body []byte) string {
+	var top map[string]jsontext.Value
+	if json.Unmarshal(body, &top) != nil {
+		return ""
+	}
+	t := reflect.TypeFor[domain.TenantSettings]()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		switch f.Type.Kind() {
+		case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if v, ok := top[name]; ok && v.Kind() == 'n' {
+			return name
+		}
+	}
+	return ""
+}
+
 func validateSettings(ts *domain.TenantSettings) error {
 	// Shown on invoices, credit notes and the hosted pages as the address to
 	// contact, so it gets the same check as every other address.

@@ -44,6 +44,7 @@ func TestDecodeStrict_TheRule(t *testing.T) {
 		{name: "empty body", body: ``, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "two values", body: `{"code":"a"} {"code":"b"}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "trailing brace", body: `{"code":"a"}}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
+		{name: "null body", body: ` null `, wantStatus: http.StatusBadRequest, wantMsg: "the body must be a JSON object, not null"},
 		{name: "an unknown key, then the body ends", body: `{"cod":`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "an unknown key, then trailing data", body: `{"cod":"a"} x`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "an unknown key, then a second value", body: `{"cod":"a"} {}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
@@ -251,6 +252,19 @@ func TestDecodeBody_TypesThatDecodeThemselves(t *testing.T) {
 		at := time.Date(2030, 1, 2, 3, 4, 5, 5e8, time.FixedZone("", 5*3600+1800))
 		if v.Region != "eu" || v.Quantity.String() != c.quantity || !v.At.Equal(at) || string(v.Raw) != c.raw {
 			t.Errorf("%s: decoded %+v", c.body, v)
+		}
+	}
+}
+
+// A body that is null leaves a filled value as it was: refused, or, where the
+// body is optional, empty. Over a stored value, as the settings save decodes,
+// null would otherwise set every field to zero.
+func TestDecodeValue_NullBodyLeavesAFilledValue(t *testing.T) {
+	for _, opts := range [][]DecodeOption{nil, {EmptyBodyOK}} {
+		v := strictBody{Code: "keep"}
+		err := DecodeValue([]byte(" null\n"), &v, opts...)
+		if be, refused := errors.AsType[*BodyError](err); v.Code != "keep" || (opts == nil) != (refused && be.Null) {
+			t.Errorf("optional %v: %v, code %q; want code kept, refused unless optional", opts != nil, err, v.Code)
 		}
 	}
 }

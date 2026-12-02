@@ -147,3 +147,20 @@ func TestValidateSettings_TaxOnFailureBlockOnly(t *testing.T) {
 		}
 	}
 }
+
+// A null for a setting that holds a value is named; a pointer setting may be
+// null, and clears.
+func TestNullForAValue(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"tax_rate":null}`:                            "tax_rate",
+		`{"net_payment_terms":null}`:                   "net_payment_terms",
+		`{"tax_inclusive":null}`:                       "tax_inclusive",
+		`{"company_name":"A","default_currency":null}`: "default_currency",
+		`{"credit_balance_low_threshold_cents":null,"topup_credit_valid_days":null}`: "",
+		`{"tax_rate":0,"company_name":""}`:                                           "",
+	} {
+		if got := nullForAValue([]byte(body)); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+}

@@ -32,8 +32,14 @@ original text.
 
 ### Changed
 
-- **Breaking for API callers: a request body that sends a field twice, or text that is not valid UTF-8, is refused.** A field sent twice in one object answers `400` with `param` naming it, and a usage batch with one is refused whole. Invalid UTF-8 answers `400` `invalid JSON body`. Both were accepted, with the last value and with U+FFFD for the bad bytes.
-- **On the dashboard's settings save, `null` clears a field as `""` does,** and a field with a default takes it. It kept the stored value.
+- **Breaking for API callers: request bodies are read more strictly.** Each of these answers `400`.
+  - A field sent twice in one object: `param` names it, and a usage batch with one is refused whole. The last value was taken.
+  - Text that is not valid UTF-8, or a `\u` escape of half a surrogate pair (`"\ud800"`, which `JSON.stringify` writes for a cut emoji): `invalid JSON body`. U+FFFD was put in.
+  - A body that is `null`, where the body is not optional. It decoded as `{}`.
+  - A timestamp, such as `expires_at`, with a comma before its fraction, a one-digit hour or an offset of 24 hours. It was accepted.
+
+  A field sent twice or invalid UTF-8 is answered before any other fault in the body. Otherwise the first fault in the body is answered, so a body with two can get another status or `param` than before. A body over the size limit answers `413` also when it is malformed early on; that was `400`. A server-set field sent in another case, such as `ID`, is refused as an unknown field.
+- **`PUT /v1/settings` refuses `null` for a setting that holds a value,** such as `tax_rate` or `net_payment_terms`: `422` naming it. Only the low-balance threshold and the top-up validity take `null`, which turns them off. It kept the stored value.
 
 ### Removed
 
