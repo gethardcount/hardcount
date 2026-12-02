@@ -51,8 +51,7 @@ func (e *DomainError) Is(target error) bool {
 
 // Code returns the Code of a DomainError anywhere in the error chain, or "".
 func Code(err error) string {
-	var de *DomainError
-	if errors.As(err, &de) {
+	if de, ok := errors.AsType[*DomainError](err); ok {
 		return de.Code
 	}
 	return ""
@@ -60,8 +59,7 @@ func Code(err error) string {
 
 // Field returns the Field of a DomainError anywhere in the error chain, or "".
 func Field(err error) string {
-	var de *DomainError
-	if errors.As(err, &de) {
+	if de, ok := errors.AsType[*DomainError](err); ok {
 		return de.Field
 	}
 	return ""

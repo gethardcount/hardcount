@@ -36,10 +36,7 @@ func TestCostDashboardToken_HashLookupAndNoPlaintextAtRest(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	token, err := customer.NewCostDashboardToken()
-	if err != nil {
-		t.Fatalf("mint token: %v", err)
-	}
+	token := customer.NewCostDashboardToken()
 	if err := store.SetCostDashboardToken(ctx, tenantID, cust.ID, token); err != nil {
 		t.Fatalf("set token: %v", err)
 	}
@@ -78,10 +75,7 @@ func TestCostDashboardToken_HashLookupAndNoPlaintextAtRest(t *testing.T) {
 
 	// A stale token must stop resolving the instant it is rotated — the
 	// rotate button's whole purpose is "kill the previous URL now".
-	second, err := customer.NewCostDashboardToken()
-	if err != nil {
-		t.Fatalf("mint second token: %v", err)
-	}
+	second := customer.NewCostDashboardToken()
 	if err := store.SetCostDashboardToken(ctx, tenantID, cust.ID, second); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
@@ -101,10 +95,7 @@ func TestCostDashboardToken_HashLookupAndNoPlaintextAtRest(t *testing.T) {
 func TestHashCostDashboardToken_MatchesSQLBackfill(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
-	token, err := customer.NewCostDashboardToken()
-	if err != nil {
-		t.Fatalf("mint token: %v", err)
-	}
+	token := customer.NewCostDashboardToken()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
 	if err != nil {
 		t.Fatalf("begin bypass: %v", err)

@@ -17,12 +17,14 @@ import (
 // (docs/glossary.md). It reads this answer in the dashboard or through the
 // API.
 type operatorCodeError interface {
+	error
 	OperatorErrorCode() string
 }
 
 // leveledError is an error that names the level it is logged at, such as a
 // declined card, which is an ordinary outcome and not a fault.
 type leveledError interface {
+	error
 	LogLevel() slog.Level
 }
 
@@ -85,11 +87,9 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 		ValidationCoded(w, r, field, code, err.Error())
 
 	default:
-		var sme errs.SafeMessageError
-		if errors.As(err, &sme) {
+		if sme, ok := errors.AsType[errs.SafeMessageError](err); ok {
 			level := logging.ErrorLevel(r.Context(), err)
-			var le leveledError
-			if errors.As(err, &le) {
+			if le, ok := errors.AsType[leveledError](err); ok {
 				level = le.LogLevel()
 			}
 			slog.Log(r.Context(), level, "safe-message error returned",
@@ -97,8 +97,7 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 				"resource", resource,
 			)
 			code := "provider_error"
-			var oc operatorCodeError
-			if errors.As(err, &oc) && oc.OperatorErrorCode() != "" {
+			if oc, ok := errors.AsType[operatorCodeError](err); ok && oc.OperatorErrorCode() != "" {
 				code = oc.OperatorErrorCode()
 			}
 			Error(w, r, http.StatusBadGateway, code, sme.OperatorSafeMessage())
@@ -139,8 +138,7 @@ func unavailable(w http.ResponseWriter, r *http.Request, err error, code, resour
 // It returns otherwise when the chain has no DomainError or that Message is
 // empty.
 func domainMessage(err error, otherwise string) string {
-	var de *errs.DomainError
-	if errors.As(err, &de) && de.Message != "" {
+	if de, ok := errors.AsType[*errs.DomainError](err); ok && de.Message != "" {
 		return de.Message
 	}
 	return otherwise

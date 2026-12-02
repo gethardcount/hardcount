@@ -53,8 +53,7 @@ func ConcurrentChangeAsConflict(r *http.Request, err error) error {
 		return err
 	}
 	var detail string
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		detail = pgErr.Detail
 	}
 	slog.WarnContext(r.Context(), "request lost a database deadlock; answering 409",

@@ -12,6 +12,22 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
+// Each key gets a secret and a salt of its own, drawn at random: two keys
+// share neither, and neither is all zeros.
+func TestMintKey_DrawsASecretAndASaltPerKey(t *testing.T) {
+	raw1, lookup1, h1 := mintKey(KeyTypeSecret, false)
+	raw2, lookup2, h2 := mintKey(KeyTypeSecret, false)
+	if raw1 == raw2 || lookup1 == lookup2 || h1.salt == h2.salt {
+		t.Errorf("two keys share a secret, lookup or salt: %q %q %q", lookup1, h1.salt, h2.salt)
+	}
+	p := typePrefix(KeyTypeSecret, false)
+	for _, hex := range []string{strings.TrimPrefix(raw1, p), strings.TrimPrefix(raw2, p), h1.salt, h2.salt} {
+		if strings.Trim(hex, "0") == "" {
+			t.Errorf("%q is all zeros", hex)
+		}
+	}
+}
+
 // A key's last_used_at write is due at most once per lastUsedTouchInterval,
 // per key: again once the interval has passed, and never held back by
 // another key's write.

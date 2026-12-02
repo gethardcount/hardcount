@@ -21,8 +21,8 @@ import (
 // must return a path that holds no link token.
 //
 // http.ErrAbortHandler is re-panicked, as net/http expects: it aborts the
-// response on purpose. A panic after the handler started its answer, or on a
-// connection upgrade, writes nothing, but the log still records it.
+// response on purpose. A panic after the handler started its answer writes
+// nothing, but the log still records it.
 func Recoverer(path func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +35,7 @@ func Recoverer(path func(*http.Request) string) func(http.Handler) http.Handler 
 					panic(rvr)
 				}
 				slog.ErrorContext(r.Context(), "handler panic", "panic", rvr, "method", r.Method, "path", path(r), "stack", string(debug.Stack()))
-				if request.Of(r.Context()).Status() == 0 && r.Header.Get("Connection") != "Upgrade" {
+				if request.Of(r.Context()).Status() == 0 {
 					respond.InternalError(w, r)
 				}
 			}()

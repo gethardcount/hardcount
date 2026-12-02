@@ -449,6 +449,32 @@ func TestEndpointSuccessRate(t *testing.T) {
 	}
 }
 
+// Each endpoint's signing secret, made at create and again at each rotation,
+// is drawn at random: no two are the same, and none is all zeros.
+func TestEndpointSecrets_AreRandom(t *testing.T) {
+	svc := NewService(newMemStore(), nil, "local")
+	ctx := postgres.WithLivemode(context.Background(), true)
+	var secrets []string
+	for range 2 {
+		created, err := svc.CreateEndpoint(ctx, "t1", CreateEndpointInput{URL: "http://localhost:8080/webhooks"})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		rotated, err := svc.RotateSecret(ctx, "t1", created.Endpoint.ID)
+		if err != nil {
+			t.Fatalf("rotate: %v", err)
+		}
+		secrets = append(secrets, created.Secret, rotated.Secret)
+	}
+	seen := map[string]bool{}
+	for _, secret := range secrets {
+		if seen[secret] || strings.Trim(strings.TrimPrefix(secret, "whsec_"), "0") == "" {
+			t.Errorf("secrets %q: a repeat or all zeros", secrets)
+		}
+		seen[secret] = true
+	}
+}
+
 func TestCreateEndpoint(t *testing.T) {
 	svc := NewService(newMemStore(), nil, "local")
 	ctx := postgres.WithLivemode(context.Background(), true)

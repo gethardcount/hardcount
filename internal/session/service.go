@@ -32,10 +32,7 @@ type IssueInput struct {
 // only time it is shown. It does not commit. tx must be a bypass transaction:
 // a session row is written before any tenant context exists.
 func (s *Service) IssueTx(ctx context.Context, tx *sql.Tx, in IssueInput) (rawID string, sess Session, err error) {
-	rawID, err = newRawID()
-	if err != nil {
-		return "", Session{}, err
-	}
+	rawID = newRawID()
 	now := time.Now().UTC()
 	sess = Session{
 		IDHash:    HashID(rawID),

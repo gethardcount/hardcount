@@ -82,10 +82,7 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 	engine.SetLiveBalanceReaders(creditSvc, f.subStore)
 	f.engine = engine
 
-	token, err := customer.NewCostDashboardToken()
-	if err != nil {
-		t.Fatalf("mint dashboard token: %v", err)
-	}
+	token := customer.NewCostDashboardToken()
 	if err := customerStore.SetCostDashboardToken(ctx, f.tenantID, f.customerID, token); err != nil {
 		t.Fatalf("set dashboard token: %v", err)
 	}

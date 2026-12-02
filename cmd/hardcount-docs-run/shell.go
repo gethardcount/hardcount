@@ -66,9 +66,7 @@ func startShell(dir string) (*shell, error) {
 		return nil, err
 	}
 	var rnd [8]byte
-	if _, err := rand.Read(rnd[:]); err != nil {
-		return nil, err
-	}
+	rand.Read(rnd[:])
 	s := &shell{
 		tmp:      tmp,
 		sentinel: "docs-run-done-" + hex.EncodeToString(rnd[:]),

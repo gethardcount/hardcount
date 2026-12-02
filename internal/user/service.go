@@ -367,10 +367,7 @@ func (s *Service) IssueResetToken(ctx context.Context, email string) (plaintext,
 		return "", "", "", nil
 	}
 
-	rawToken, hash, err := generateResetToken()
-	if err != nil {
-		return "", "", "", err
-	}
+	rawToken, hash := generateResetToken()
 	expiresAt := s.clock.Now(ctx).Add(PasswordResetTokenTTL)
 	if _, err := s.store.CreateResetToken(ctx, u.ID, hash, expiresAt); err != nil {
 		return "", "", "", err
@@ -444,13 +441,11 @@ func (s *Service) ConfirmReset(ctx context.Context, plaintext, newPassword strin
 // random bytes hex-encoded (64 chars); hash is SHA-256 of the
 // plaintext, hex-encoded. Plaintext goes in the email link; hash
 // goes in the DB.
-func generateResetToken() (string, string, error) {
+func generateResetToken() (string, string) {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", fmt.Errorf("crypto/rand: %w", err)
-	}
+	rand.Read(buf)
 	plaintext := hex.EncodeToString(buf)
-	return plaintext, hashResetToken(plaintext), nil
+	return plaintext, hashResetToken(plaintext)
 }
 
 func hashResetToken(plaintext string) string {

@@ -6,6 +6,7 @@ package respond
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
@@ -58,9 +59,7 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, code, field,
 // per-event errors. extra must not hold the key "error".
 func ErrorWith(w http.ResponseWriter, r *http.Request, status int, code, message string, extra map[string]any) {
 	body := make(map[string]any, len(extra)+1)
-	for k, v := range extra {
-		body[k] = v
-	}
+	maps.Copy(body, extra)
 	body["error"] = errorDetail(r, status, code, "", message)
 	JSON(w, r, status, body)
 }

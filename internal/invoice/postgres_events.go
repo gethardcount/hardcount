@@ -101,15 +101,11 @@ func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv d
 	if inv.PublicToken != "" {
 		return inv, nil
 	}
-	token, err := GeneratePublicToken()
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	encToken, tokenHash := s.encodeToken(token)
+	encToken, tokenHash := s.encodeToken(GeneratePublicToken())
 	// The hash is the token's presence: an invoice whose token could not be
 	// encrypted has a hash and no readable token, and keeps the token it has.
 	var out domain.Invoice
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		UPDATE invoices SET public_token_encrypted = $1, public_token_hash = $2
 		WHERE id = $3 AND public_token_hash IS NULL
 		RETURNING `+invCols,

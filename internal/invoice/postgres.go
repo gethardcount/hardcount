@@ -2412,9 +2412,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	// the customer pays it.
 	publicToken := inv.PublicToken
 	if publicToken == "" && (inv.Status == domain.InvoiceFinalized || inv.UnpaidTopup()) {
-		if t, tokenErr := GeneratePublicToken(); tokenErr == nil {
-			publicToken = t
-		}
+		publicToken = GeneratePublicToken()
 	}
 	// Store the token as an encrypted blob (reversible, for re-send URLs) + a
 	// SHA-256 blind index (for lookup). Never store the raw token.
