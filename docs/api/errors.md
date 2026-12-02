@@ -333,7 +333,10 @@ A request body may hold only the fields its operation lists in the
 - A usage batch names each such event in `errors` instead.
 - An operation with no request body, such as
   `POST /v1/subscriptions/{id}/cancel`, takes no body, `{}` or `null`.
-- A body that is not one JSON value is refused with `400`.
+- A body that is not one JSON value, or holds text that is not valid UTF-8,
+  is refused with `400`.
+- A field sent twice in one object is refused with `400` and `param` naming
+  it. In a usage batch this refuses the whole batch.
 - The Stripe and Postmark webhooks and the LiteLLM callback are the
   exceptions: they take their sender's body as it comes.
 

@@ -49,3 +49,19 @@ func TestUsageBatch_UnknownKeyNamesItsIndex(t *testing.T) {
 		t.Errorf("%d events stored, want 0 (all-or-nothing)", len(store.events))
 	}
 }
+
+// A key sent twice in one event refuses the whole batch with 400, naming the
+// key: the body is read whole before any event is.
+func TestUsageBatch_KeySentTwiceRefusesTheBody(t *testing.T) {
+	store := newMemStore()
+	h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})
+	twice := strings.Replace(quantityBody(`1`, "evt_d1"), `{`, `{"quantity":2,`, 1)
+	rr := usageReq(t, h.batchIngest, "["+quantityBody(`1`, "evt_d0")+","+twice+"]")
+	var resp struct {
+		Error struct{ Code, Param string } `json:"error"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+	if rr.Code != http.StatusBadRequest || resp.Error.Param != "quantity" || len(store.events) != 0 {
+		t.Errorf("status %d %s, %d stored; want 400 naming quantity, none stored", rr.Code, rr.Body.String(), len(store.events))
+	}
+}

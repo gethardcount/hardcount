@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 type strictItem struct {
@@ -41,6 +44,9 @@ func TestDecodeStrict_TheRule(t *testing.T) {
 		{name: "empty body", body: ``, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "two values", body: `{"code":"a"} {"code":"b"}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "trailing brace", body: `{"code":"a"}}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
+		{name: "an unknown key, then the body ends", body: `{"cod":`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
+		{name: "an unknown key, then trailing data", body: `{"cod":"a"} x`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
+		{name: "an unknown key, then a second value", body: `{"cod":"a"} {}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 		{name: "key in another case", body: `{"Code":"a"}`, wantStatus: http.StatusUnprocessableEntity, wantParam: "Code", wantMsg: `unknown field "Code"`},
 		{name: "nested key in another case", body: `{"code":"a","items":[{"PLAN_ID":"p"}]}`, wantStatus: http.StatusUnprocessableEntity, wantParam: "PLAN_ID", wantMsg: `unknown field "PLAN_ID"`},
 		{name: "trailing whitespace", body: "{\"code\":\"a\"}\n  ", wantOK: true, wantCode: "a"},
@@ -52,7 +58,7 @@ func TestDecodeStrict_TheRule(t *testing.T) {
 		{name: "optional: malformed", body: `{`, opts: []DecodeOption{EmptyBodyOK}, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 
 		{name: "read-only key", body: `{"id":"x","code":"a"}`, opts: []DecodeOption{ReadOnly("id")}, wantStatus: http.StatusUnprocessableEntity, wantParam: "id", wantMsg: "id is set by the server and cannot be sent"},
-		{name: "read-only key in another case", body: `{"ID":"x"}`, opts: []DecodeOption{ReadOnly("id")}, wantStatus: http.StatusUnprocessableEntity, wantParam: "ID", wantMsg: "ID is set by the server and cannot be sent"},
+		{name: "read-only key in another case", body: `{"ID":"x"}`, opts: []DecodeOption{ReadOnly("id")}, wantStatus: http.StatusUnprocessableEntity, wantParam: "ID", wantMsg: `unknown field "ID"`},
 		{name: "read-only key absent", body: `{"code":"a"}`, opts: []DecodeOption{ReadOnly("id")}, wantOK: true, wantCode: "a"},
 		{name: "read-only and a non-object body", body: `[1]`, opts: []DecodeOption{ReadOnly("id")}, wantStatus: http.StatusBadRequest, wantMsg: "invalid JSON body"},
 	}
@@ -96,11 +102,11 @@ type edgeBody struct {
 }
 
 // TestDecodeStrict_EdgesOfJSON pins the answer an API caller gets where a
-// JSON decoder makes its own choices: duplicate keys, invalid UTF-8, which
-// of two faults it reports, keys that differ from a field's name only by
-// case folding or an underscore, keys a JSON Pointer must escape, and
-// numbers that do not fit. A refusal is its status, error code and param. An
-// accepted body is the value it decodes to.
+// JSON decoder makes its own choices: duplicate keys, invalid UTF-8, null,
+// which of two faults it reports (the first in the body), keys that differ
+// from a field's name only by case folding or an underscore, keys a JSON
+// Pointer must escape, and numbers that do not fit. A refusal is its status,
+// error code and param. An accepted body is the value it decodes to.
 func TestDecodeStrict_EdgesOfJSON(t *testing.T) {
 	const bad, unknown = "invalid_request", "validation_error"
 	cases := []struct {
@@ -111,17 +117,18 @@ func TestDecodeStrict_EdgesOfJSON(t *testing.T) {
 		wantParam  string
 		want       edgeBody
 	}{
-		{name: "duplicate key: the last value wins", body: `{"code":"a","code":"b"}`, want: edgeBody{Code: "b"}},
-		{name: "duplicate nested key: the last value wins", body: `{"items":[{"plan_id":"p","plan_id":"q"}]}`, want: edgeBody{Code: "keep", Items: []strictItem{{PlanID: "q"}}}},
-		{name: "duplicate key inside an any value", body: `{"any":{"x":1,"x":2}}`, want: edgeBody{Code: "keep", Any: map[string]any{"x": 2.0}}},
-		{name: "invalid UTF-8 in a value becomes U+FFFD", body: "{\"code\":\"a\xffb\"}", want: edgeBody{Code: "a�b"}},
-		{name: "a lone surrogate escape becomes U+FFFD", body: `{"code":"\ud800"}`, want: edgeBody{Code: "�"}},
-		{name: "invalid UTF-8 in a key", body: "{\"co\xffde\":\"a\"}", wantStatus: http.StatusUnprocessableEntity, wantCode: unknown, wantParam: "co�de"},
-		{name: "null leaves the field as it was", body: `{"code":null}`, want: edgeBody{Code: "keep"}},
+		{name: "duplicate key", body: `{"code":"a","code":"b"}`, wantStatus: http.StatusBadRequest, wantCode: bad, wantParam: "code"},
+		{name: "duplicate nested key", body: `{"items":[{"plan_id":"p","plan_id":"q"}]}`, wantStatus: http.StatusBadRequest, wantCode: bad, wantParam: "plan_id"},
+		{name: "duplicate key inside an any value", body: `{"any":{"x":1,"x":2}}`, wantStatus: http.StatusBadRequest, wantCode: bad, wantParam: "x"},
+		{name: "invalid UTF-8 in a value", body: "{\"code\":\"a\xffb\"}", wantStatus: http.StatusBadRequest, wantCode: bad},
+		{name: "a lone surrogate escape", body: `{"code":"\ud800"}`, wantStatus: http.StatusBadRequest, wantCode: bad},
+		{name: "invalid UTF-8 in a key", body: "{\"co\xffde\":\"a\"}", wantStatus: http.StatusBadRequest, wantCode: bad},
+		{name: "null sets the field to its zero value", body: `{"code":null}`, want: edgeBody{}},
 
 		{name: "a wrong type before an unknown key", body: `{"code":7,"bogus":1}`, wantStatus: http.StatusBadRequest, wantCode: bad},
 		{name: "an unknown key before a wrong type", body: `{"bogus":1,"code":7}`, wantStatus: http.StatusUnprocessableEntity, wantCode: unknown, wantParam: "bogus"},
 		{name: "a wrong type in a nested object", body: `{"items":[{"plan_id":7}]}`, wantStatus: http.StatusBadRequest, wantCode: bad},
+		{name: "a key in another case before a wrong type", body: `{"Code":"a","days":"x"}`, wantStatus: http.StatusUnprocessableEntity, wantCode: unknown, wantParam: "Code"},
 
 		{name: "a key that folds to a field name", body: `{"itemſ":[]}`, wantStatus: http.StatusUnprocessableEntity, wantCode: unknown, wantParam: "itemſ"},
 		{name: "a key without its underscore", body: `{"items":[{"planid":"p"}]}`, wantStatus: http.StatusUnprocessableEntity, wantCode: unknown, wantParam: "planid"},
@@ -218,6 +225,33 @@ func TestDecodeBody_KeysMatchExactly(t *testing.T) {
 				t.Fatalf("err = %v, want a BodyError naming %q", err, tc.wantField)
 			}
 		})
+	}
+}
+
+type ownDecoding struct {
+	exactEmbedded
+	Quantity decimal.Decimal `json:"quantity"`
+	At       time.Time       `json:"at"`
+	Raw      json.RawMessage `json:"raw"`
+}
+
+// Types that decode themselves (decimal.Decimal, time.Time, raw JSON) and the
+// fields of an unexported embedded struct, as the price shapes are, decode as
+// they did under encoding/json. Raw JSON keeps the bytes it was sent, and a
+// null in it reads "null", which tells it from a key not sent.
+func TestDecodeBody_TypesThatDecodeThemselves(t *testing.T) {
+	for _, c := range []struct{ body, quantity, raw string }{
+		{`{"region":"eu","quantity":"1.25","at":"2030-01-02T03:04:05.5+05:30","raw":{"a": 1.50}}`, "1.25", `{"a": 1.50}`},
+		{`{"region":"eu","quantity":1.25,"at":"2030-01-02T03:04:05.5+05:30","raw":null}`, "1.25", "null"},
+	} {
+		var v ownDecoding
+		if err := DecodeBody(httptest.NewRequest("POST", "/", strings.NewReader(c.body)), &v); err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		at := time.Date(2030, 1, 2, 3, 4, 5, 5e8, time.FixedZone("", 5*3600+1800))
+		if v.Region != "eu" || v.Quantity.String() != c.quantity || !v.At.Equal(at) || string(v.Raw) != c.raw {
+			t.Errorf("%s: decoded %+v", c.body, v)
+		}
 	}
 }
 

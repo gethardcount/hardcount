@@ -3,10 +3,11 @@ package dunning
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -121,16 +122,18 @@ type policyBody struct {
 // one is refused, naming it.
 var policyReadOnly = respond.ReadOnly("tenant_id", "created_at", "updated_at")
 
+// retryDays is where retry_days sits in a policy body.
+const retryDays = jsontext.Pointer("/retry_days")
+
 // decodePolicyBody decodes a policy payload strictly (respond.DecodeBody)
 // and refuses the replaced keys by name. It writes the refusal and returns
 // false; the handler returns on false.
 func decodePolicyBody(w http.ResponseWriter, r *http.Request) (domain.DunningPolicy, bool) {
 	var body policyBody
 	if err := respond.DecodeBody(r, &body, policyReadOnly); err != nil {
-		var typeErr *json.UnmarshalTypeError
-		// Field is the key's path in the body: retry_days, or retry_days.1
-		// for an entry.
-		if errors.As(err, &typeErr) && strings.HasPrefix(typeErr.Field, "retry_days") {
+		// The error's JSON Pointer is the value's place in the body:
+		// /retry_days, or /retry_days/1 for an entry.
+		if se, ok := errors.AsType[*jsonv2.SemanticError](err); ok && retryDays.Contains(se.JSONPointer) {
 			respond.ValidationField(w, r, "retry_days", "retry_days is a list of whole days, for example [3, 4, 7]")
 			return domain.DunningPolicy{}, false
 		}

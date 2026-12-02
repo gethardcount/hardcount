@@ -30,6 +30,11 @@ original text.
 - **A LiteLLM plugin refuses a customer whose prepaid credit has run out.** Copy one file next to your proxy's config; it asks `GET /v1/gate` before each call ([how](docs/integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 - **`GET /v1/webhook-endpoints/events` answers `delivery_status` and `customer_id`** beside each event.
 
+### Changed
+
+- **Breaking for API callers: a request body that sends a field twice, or text that is not valid UTF-8, is refused.** A field sent twice in one object answers `400` with `param` naming it, and a usage batch with one is refused whole. Invalid UTF-8 answers `400` `invalid JSON body`. Both were accepted, with the last value and with U+FFFD for the bad bytes.
+- **On the dashboard's settings save, `null` clears a field as `""` does,** and a field with a default takes it. It kept the stored value.
+
 ### Removed
 
 - **Breaking for API callers: the live stream of webhook events.** `GET /v1/webhook_events/stream` answers `404`: read `GET /v1/webhook-endpoints/events`, newest first. The dashboard's Events page is a paged list that refreshes every 10 seconds. If your own proxy has a rule for the stream's path, remove it.

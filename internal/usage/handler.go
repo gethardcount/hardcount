@@ -509,6 +509,11 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("request body exceeds %d bytes — send smaller batches", maxErr.Limit))
 			return
 		}
+		// A key sent twice in any event refuses the whole body, named.
+		if be, ok := errors.AsType[*respond.BodyError](err); ok && be.Duplicate {
+			respond.WriteBodyError(w, r, err)
+			return
+		}
 		respond.BadRequest(w, r, "expected JSON array of events")
 		return
 	}

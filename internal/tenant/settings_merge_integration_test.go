@@ -97,6 +97,17 @@ func TestSettingsUpsert_MergePatch(t *testing.T) {
 		t.Errorf("invoice_prefix after explicit \"\": got %q, want the HC default", got.InvoicePrefix)
 	}
 
+	// null clears a field as "" does: a field with a default takes it.
+	rr, req = settingsRequest(t, tenantID, `{"timezone":null,"company_name":null}`)
+	h.upsert(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("null status: %d body=%s", rr.Code, rr.Body.String())
+	}
+	got, _ = store.Get(ctx, tenantID)
+	if got.Timezone != "UTC" || got.CompanyName != "" || got.DefaultCurrency != "EUR" {
+		t.Errorf("after null: timezone %q, company_name %q, currency %q; want UTC, empty, EUR kept", got.Timezone, got.CompanyName, got.DefaultCurrency)
+	}
+
 	// A low-balance threshold changed from one amount to another gets an audit
 	// row. The threshold is a pointer, and decoding a number into a non-nil
 	// pointer writes into the int64 it points at. A "before" that shares that
