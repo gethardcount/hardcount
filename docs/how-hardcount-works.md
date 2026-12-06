@@ -55,8 +55,7 @@ usage and never refuses it
    each meter it charges: a rate per unit, tiers, or
    packages. A price can take only the events with certain labels, so one
    Tokens meter can have a rate for each model and token type. A
-   subscription puts a customer on a plan and sets their billing period,
-   such as each month.
+   subscription puts a customer on a plan, billed each calendar month.
 
    **You see:** the plan under **Pricing**, the subscription under
    **Subscriptions**, and the bill so far under "Upcoming invoices" on the
