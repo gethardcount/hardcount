@@ -3,17 +3,12 @@ package billing_test
 import (
 	"context"
 	"encoding/json"
-	"reflect"
 	"testing"
 	"time"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -109,77 +104,4 @@ func TestCycleClose_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T
 	f.engine.RunCycleForTenant(clock.WithEffectiveNow(ctx, f.cycleEnd.Add(time.Hour)), f.tenantID, 50)
 
 	f.checkOneFinalizedEvent(t, domain.BillingReasonSubscriptionCycle)
-}
-
-// checkSubscriptionData checks that data carries the subscription as GET
-// /v1/subscriptions/{id} returns it now: the change committed with its event,
-// and nothing wrote the subscription after it.
-func (f *meteredFixture) checkSubscriptionData(t *testing.T, eventType string, data map[string]any) {
-	t.Helper()
-	if err := domain.CheckWebhookData(eventType, data); err != nil {
-		t.Fatal(err)
-	}
-	sub, err := f.subStore.Get(postgres.WithLivemode(context.Background(), false), f.tenantID, f.subID)
-	if err != nil {
-		t.Fatalf("get subscription: %v", err)
-	}
-	enc, err := json.Marshal(domain.SubscriptionWebhookData(sub, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want map[string]any
-	if err := json.Unmarshal(enc, &want); err != nil {
-		t.Fatal(err)
-	}
-	if got := data[domain.WebhookResourceSubscription]; !reflect.DeepEqual(got, want[domain.WebhookResourceSubscription]) {
-		t.Errorf("%s data.subscription differs from the subscription the change committed:\n got %v\nwant %v",
-			eventType, got, want[domain.WebhookResourceSubscription])
-	}
-}
-
-// TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueued:
-// a subscription has a plan change scheduled for the period end. The billing
-// run applies it at the close, and the run's context ends right after the
-// change commits. subscription.pending_change.applied is saved, once, naming
-// the plan the subscription left and no item.
-func TestCycleClose_ContextEndsAfterPlanChangeApplies_PendingChangeAppliedIsQueued(t *testing.T) {
-	f := newMeteredFixture(t, "Outbox Pending Applied Ends")
-	f.wireEvents()
-	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
-	defer stop()
-	next, _, err := f.pricingSvc.CreatePlan(base, f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_metered_next", Name: "Next Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}}},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	if _, err := f.subSvc.SchedulePlanChange(base, f.tenantID, f.subID, subscription.PlanChangeInput{PlanID: next.ID}); err != nil {
-		t.Fatalf("schedule the plan change: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
-	f.subAdapter.afterApply = cancel
-	f.engine.RunCycleForTenant(clock.WithEffectiveNow(ctx, f.cycleEnd.Add(time.Hour)), f.tenantID, 50)
-
-	sub, err := f.subStore.Get(base, f.tenantID, f.subID)
-	if err != nil {
-		t.Fatalf("get subscription: %v", err)
-	}
-	if sub.PlanID != next.ID {
-		t.Fatalf("plan %s, want %s: the change applied at the close", sub.PlanID, next.ID)
-	}
-	got := queuedEvents(t, f.db, f.tenantID, domain.EventSubscriptionPendingChangeApplied)
-	if len(got) != 1 {
-		t.Fatalf("%d subscription.pending_change.applied rows, want 1: the change committed, so its event must be saved with it", len(got))
-	}
-	f.checkSubscriptionData(t, domain.EventSubscriptionPendingChangeApplied, got[0])
-	appliedAt, _ := got[0]["applied_at"].(string)
-	at, err := time.Parse(time.RFC3339Nano, appliedAt)
-	_, hasItem := got[0]["item_id"]
-	if hasItem || got[0]["old_plan_id"] != f.planID || err != nil || !at.Equal(f.cycleEnd) {
-		t.Errorf("pending_change.applied extras = item_id %v old_plan_id %v applied_at %v, want none %s %s",
-			got[0]["item_id"], got[0]["old_plan_id"], got[0]["applied_at"], f.planID, f.cycleEnd)
-	}
 }

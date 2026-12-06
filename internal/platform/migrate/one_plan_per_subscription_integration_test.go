@@ -234,8 +234,10 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	writtenBefore := onePlanScalar[int](t, db, onePlanWritten)
+	// The Up stops before 00270, which refuses the scheduled changes this seed
+	// holds; 00260 is what is tested here.
 
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, scheduledPlanChangesVersion)); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
 	if got := onePlanScalar[string](t, db, onePlanSubs); got != wantOnePlanSubs {
@@ -295,7 +297,7 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 		t.Errorf("sub_late's close billed:\n%s\nwant:\n%s", got, wantLate)
 	}
 
-	if _, err := down(ctx, dsn, migrationFiles(), onePlanVersion-1); err != nil {
+	if _, err := down(ctx, dsn, filesBefore(t, scheduledPlanChangesVersion), onePlanVersion-1); err != nil {
 		t.Fatalf("Down to %d: %v", onePlanVersion-1, err)
 	}
 	const items = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, i.plan_id, coalesce(i.pending_plan_id, '-'),
@@ -321,7 +323,7 @@ multi-2 | f | pln_b | - | 1`
 		t.Error("after the Down, subscriptions.plan_id still exists")
 	}
 
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, scheduledPlanChangesVersion)); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
 	const plans = `SELECT string_agg(concat_ws(' | ', code, livemode, coalesce(plan_id, '-'), coalesce(pending_plan_id, '-')), E'\n' ORDER BY livemode DESC, code) FROM subscriptions`

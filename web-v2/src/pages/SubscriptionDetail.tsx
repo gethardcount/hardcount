@@ -5,12 +5,10 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
-import { CANCEL_IMMEDIATELY_SENTENCE, changePlanHelper, planChangeToast, scheduleCancelToast } from '@/lib/subscriptionCopy'
+import { CANCEL_IMMEDIATELY_SENTENCE, scheduleCancelToast } from '@/lib/subscriptionCopy'
 import { api, formatCents, formatDate, formatDateTime, type Plan, type Subscription } from '@/lib/api'
-import { cancelSubscriptionScheduledPlanChange } from '@/lib/gen/queries.gen'
 import { formatCivilDate, formatCivilPeriod } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
-import { Combobox, type ComboboxOption } from '@/components/Combobox'
 import { Callout } from '@/components/Callout'
 import { NoticeRow } from '@/components/NoticeRow'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
@@ -29,12 +27,7 @@ import { invoicePreviewNotes } from '@/lib/invoicePreviewNotes'
 
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Label } from '@/components/ui/label'
-import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
-} from '@/components/ui/dialog'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -62,7 +55,6 @@ export default function SubscriptionDetailPage() {
   // / GitHub all default to the safer choice on destructive flows so a misclick
   // doesn't escalate. Operator picks "immediately" deliberately.
   const [cancelMode, setCancelMode] = useState<'period_end' | 'immediately'>('period_end')
-  const [changePlanOpen, setChangePlanOpen] = useState(false)
   const [setupLinkOpen, setSetupLinkOpen] = useState(false)
 
   const { data: sub, isLoading, error: loadError, refetch } = useQuery({
@@ -198,12 +190,6 @@ export default function SubscriptionDetailPage() {
     mutationFn: () => api.clearScheduledSubscriptionCancel(id!),
     onSuccess: () => { invalidateAll(); toast.success('Cancellation undone', { description: 'The subscription will renew as usual.' }) },
     onError: (err) => { invalidateAll(); showApiError(err, 'Failed to clear scheduled cancellation') },
-  })
-
-  const cancelPendingMutation = useMutation({
-    mutationFn: () => cancelSubscriptionScheduledPlanChange(id!),
-    onSuccess: () => { invalidateAll(); toast.success('Pending plan change canceled') },
-    onError: (err) => { invalidateAll(); showApiError(err, 'Failed to cancel pending change') },
   })
 
   const acting =
@@ -494,13 +480,7 @@ export default function SubscriptionDetailPage() {
               This subscription has no plan
             </p>
           ) : (
-            <PlanRow
-              sub={sub}
-              plan={planById(sub.plan_id)}
-              pendingPlan={sub.pending_plan_id ? planById(sub.pending_plan_id) : undefined}
-              cancelPending={cancelPendingMutation}
-              onChangePlan={() => setChangePlanOpen(true)}
-            />
+            <PlanRow sub={sub} plan={planById(sub.plan_id)} />
           )}
         </CardContent>
       </Card>
@@ -546,7 +526,6 @@ export default function SubscriptionDetailPage() {
                         {sub.billing_time === 'calendar'
                           ? 'For monthly plans, the first period runs from the day billing starts to the next 1st of the month, then bills on the 1st thereafter.'
                           : 'The period anchors on the day of the month billing started and rolls forward by the plan interval.'}
-                        {' '}A plan change to another billing interval applies at the end of the period and keeps the day-of-month anchor.
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -859,24 +838,6 @@ export default function SubscriptionDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Change plan */}
-      {changePlanOpen && plansData && sub.plan_id && (
-        <ChangePlanDialog
-          subscriptionID={sub.id}
-          currentPlanID={sub.plan_id}
-          plans={plansData}
-          periodEndLabel={sub.current_billing_period_end ? formatDate(sub.current_billing_period_end) : undefined}
-          onClose={() => setChangePlanOpen(false)}
-          onFailed={invalidateAll}
-          onChanged={(res) => {
-            setChangePlanOpen(false)
-            invalidateAll()
-            const t = planChangeToast(res.pending_plan_effective_at ? formatDate(res.pending_plan_effective_at) : undefined)
-            toast.success(t.title, { description: t.description })
-          }}
-        />
-      )}
-
       {/* Add payment method — the shared dialog that emails or copies a
           setup link, opened from the no-card notice. */}
       {sub.customer_id && (
@@ -891,169 +852,19 @@ export default function SubscriptionDetailPage() {
   )
 }
 
-// planOptionLabel is the single source of truth for how a plan reads in a
-// picker. The code disambiguates same-named plans (two "Pro Monthly"s are
-// indistinguishable without it) and the billing timing is the one fact that
-// predicts whether a plan change is even allowed, so both earn a place in the row.
-function planOptionLabel(p: Plan): string {
-  const timing = p.base_bill_timing === 'in_advance' ? 'billed in advance' : 'billed in arrears'
-  return `${p.name} (${p.code}) — ${formatCents(p.base_amount_cents, p.currency)}/${p.billing_interval} · ${timing}`
-}
-
-// planComboboxOptions sorts by display name (code as tiebreak, so duplicate
-// names order stably) and carries the code as a search keyword.
-function planComboboxOptions(plans: Plan[]): ComboboxOption[] {
-  return [...plans]
-    .sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code))
-    .map(p => ({ value: p.id, label: planOptionLabel(p), keywords: [p.code, p.name] }))
-}
-
-// PlanRow shows the subscription's plan, its scheduled change with a button
-// that cancels the change, and Change plan while the subscription is active.
-// It is one row that wraps, so every button stays on screen on a phone.
-function PlanRow({ sub, plan, pendingPlan, cancelPending, onChangePlan }: {
-  sub: Subscription
-  plan: Plan | undefined
-  pendingPlan: Plan | undefined
-  cancelPending: { isPending: boolean; mutate: () => void }
-  onChangePlan: () => void
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-      {plan ? (
-        <div>
-          <Link to={`/plans/${plan.id}`} className="text-sm font-medium text-primary hover:underline">
-            {plan.name}
-          </Link>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
-          </p>
-        </div>
-      ) : (
-        <span className="text-sm text-foreground font-mono">{sub.plan_id?.slice(0, 8)}...</span>
-      )}
-      {sub.pending_plan_id && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">Scheduled change</span>
-          <Badge variant="outline">
-            → {pendingPlan?.name || sub.pending_plan_id.slice(0, 8) + '...'}
-          </Badge>
-          {sub.pending_plan_effective_at && (
-            <span className="text-xs text-muted-foreground">
-              {formatDate(sub.pending_plan_effective_at)}
-            </span>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs"
-            disabled={cancelPending.isPending}
-            onClick={() => cancelPending.mutate()}
-          >
-            Cancel change
-          </Button>
-        </div>
-      )}
-      {sub.status === 'active' && (
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onChangePlan}>
-          Change plan
-        </Button>
-      )}
+// PlanRow shows the subscription's plan.
+function PlanRow({ sub, plan }: { sub: Subscription; plan: Plan | undefined }) {
+  return plan ? (
+    <div>
+      <Link to={`/plans/${plan.id}`} className="text-sm font-medium text-primary hover:underline">
+        {plan.name}
+      </Link>
+      <p className="text-xs text-muted-foreground mt-0.5">
+        {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+      </p>
     </div>
-  )
-}
-
-// ChangePlanDialog schedules the subscription's plan change: the server
-// stamps pending_plan_id, and the change applies at the end of the current
-// period.
-function ChangePlanDialog({ subscriptionID, currentPlanID, plans, periodEndLabel, onClose, onChanged, onFailed }: {
-  subscriptionID: string
-  currentPlanID: string
-  plans: Plan[]
-  periodEndLabel: string | undefined
-  onClose: () => void
-  onChanged: (res: Subscription) => void
-  onFailed: () => void
-}) {
-  const [selectedPlan, setSelectedPlan] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  // One idempotency key per dialog open: a retry after a dropped response
-  // replays it, where it would otherwise 422 on the same-plan guard and leave
-  // the operator unsure what happened.
-  const [idemKey] = useState(() => crypto.randomUUID())
-
-  // Candidates: active plans other than the current one. Bill-timing must
-  // match the current plan — the backend 422s an advance↔arrears change
-  // (Zuora-shape rejection; the operator path is cancel + recreate) — so
-  // cross-timing options are noise. A change to another interval
-  // (monthly ↔ yearly) stays: it is supported.
-  const currentPlan = plans.find(p => p.id === currentPlanID)
-  const candidatePlans = plans.filter(p => p.status === 'active' && p.id !== currentPlanID)
-  const availablePlans = currentPlan
-    ? candidatePlans.filter(p => p.base_bill_timing === currentPlan.base_bill_timing)
-    : candidatePlans
-  const hiddenCount = candidatePlans.length - availablePlans.length
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!selectedPlan) return
-    setSubmitting(true)
-    try {
-      const res = await api.schedulePlanChange(subscriptionID, { plan_id: selectedPlan }, idemKey)
-      onChanged(res)
-    } catch (err) {
-      onFailed()
-      showApiError(err, 'Failed to change plan')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Change plan</DialogTitle>
-          <DialogDescription>{changePlanHelper(periodEndLabel)}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div>
-            <p className="text-sm text-muted-foreground">Current plan</p>
-            <p className="text-sm font-semibold text-foreground mt-0.5">
-              {currentPlan?.name || currentPlanID}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label>New plan</Label>
-            <Combobox
-              value={selectedPlan}
-              onChange={setSelectedPlan}
-              options={planComboboxOptions(availablePlans)}
-              placeholder="Select a plan..."
-              emptyMessage="No other plans available"
-              triggerClassName="w-full"
-            />
-            {hiddenCount > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {hiddenCount} plan{hiddenCount === 1 ? '' : 's'} billed at the {currentPlan?.base_bill_timing === 'in_advance' ? 'end' : 'start'} of
-                the period {hiddenCount === 1 ? 'is' : 'are'} not shown, because a plan change can't switch that. To switch,
-                cancel and create a new subscription.
-              </p>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={submitting || !selectedPlan}>
-              {submitting ? (
-                <><Loader2 size={14} className="animate-spin mr-2" />Scheduling...</>
-              ) : 'Schedule change'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+  ) : (
+    <span className="text-sm text-foreground font-mono">{sub.plan_id?.slice(0, 8)}...</span>
   )
 }
 

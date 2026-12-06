@@ -351,15 +351,6 @@ type SubscriptionReader interface {
 	// next_billing_at), then re-stamps the period. subscription.ErrPeriodMoved
 	// when the snapshot is stale — the caller wrote nothing.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
-	// ApplyDuePlanChange makes the subscription's scheduled plan change its
-	// plan when pending_plan_effective_at <= gate. The close calls it at the
-	// boundary, so the closed period bills on the old plan and the next one
-	// on the new. It returns the subscription read on its transaction after
-	// the change, and the plan it left (empty when no change was due), and
-	// queues subscription.pending_change.applied, with applied_at appliedAt,
-	// in the same transaction.
-	ApplyDuePlanChange(ctx context.Context, tenantID, subscriptionID string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error)
-
 	// FireScheduledCancellationTx cancels a subscription flagged
 	// cancel_at_period_end, on the period close's transaction (ADR-115). One
 	// UPDATE sets status canceled and canceled_at = at (the period close's
@@ -1962,83 +1953,6 @@ func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 	return fmt.Sprintf("%s (%s)", meter.Name, strings.Join(parts, " · "))
 }
 
-// applyDueScheduledPlanChange applies the plan change due at or before this
-// cycle's close, before the caller reads plans, so the new cycle bills on
-// the new plan. It returns sub with the plan fields read on
-// ApplyDuePlanChange's transaction, or sub unchanged when nothing was due.
-func (e *Engine) applyDueScheduledPlanChange(ctx context.Context, sub domain.Subscription, now time.Time) (domain.Subscription, error) {
-	// Gate is CurrentBillingPeriodEnd, not now. Stripe-Billing parity: a
-	// change scheduled for "next cycle" must not apply retroactively to a
-	// late-billed earlier cycle just because the engine ran late. A
-	// catch-up after downtime closes each missed period with the same
-	// `now`, so a `now` gate would apply a mid-year change to every
-	// earlier period too.
-	//
-	// Falls back to `now` when CurrentBillingPeriodEnd is unset (rare;
-	// shouldn't happen for a finalized cycle).
-	gate := now
-	if sub.CurrentBillingPeriodEnd != nil {
-		gate = *sub.CurrentBillingPeriodEnd
-	}
-	if !pendingPlanDue(sub, gate) {
-		return sub, nil
-	}
-
-	// ApplyDuePlanChange selects with the same rule in SQL
-	// (pending_plan_effective_at <= gate), so in-memory and DB views agree.
-	// The store queues subscription.pending_change.applied in the same
-	// transaction, stamped with this close's instant.
-	applied, err := e.subs.ApplyDuePlanChange(ctx, sub.TenantID, sub.ID, gate, now)
-	if errors.Is(err, errs.ErrNotFound) {
-		return sub, nil
-	}
-	if err != nil {
-		return sub, fmt.Errorf("apply the scheduled plan change: %w", err)
-	}
-	// Copy onto sub only the plan fields, as ApplyDuePlanChange read them
-	// under the row lock after its write, so a change canceled after sub was
-	// read is not billed. The period fields stay as sub was read: they are
-	// the PeriodSnapshot this period close's write must match.
-	sub.PlanID = applied.Subscription.PlanID
-	sub.PendingPlanID = applied.Subscription.PendingPlanID
-	sub.PendingPlanEffectiveAt = applied.Subscription.PendingPlanEffectiveAt
-	if applied.OldPlanID == "" {
-		return sub, nil
-	}
-	slog.InfoContext(ctx, "applied the scheduled plan change",
-		"subscription_id", sub.ID, "old_plan_id", applied.OldPlanID, "new_plan_id", sub.PlanID)
-
-	// The apply and its event committed; record it in the audit log.
-	if e.auditLogger != nil {
-		if err := e.auditLogger.Log(ctx, sub.TenantID, domain.AuditActionSubscriptionPendingChangeApplied, "subscription", sub.ID, sub.Code, map[string]any{
-			"old_plan_id": applied.OldPlanID,
-			"new_plan_id": sub.PlanID,
-		}); err != nil {
-			slog.ErrorContext(ctx, "audit row for an applied plan change not written",
-				"subscription_id", sub.ID, "error", err)
-		}
-	}
-	return sub, nil
-}
-
-// pendingPlanDue reports whether sub's scheduled plan change applies at the
-// close of the period ending at gate. ApplyDuePlanChange selects with the
-// same rule in SQL (pending_plan_effective_at <= gate).
-func pendingPlanDue(sub domain.Subscription, gate time.Time) bool {
-	return sub.PendingPlanID != "" && sub.PendingPlanEffectiveAt != nil && !sub.PendingPlanEffectiveAt.After(gate)
-}
-
-// withDuePlanChange is sub with the plan change due at gate applied in
-// memory: the plan the close at gate bills, without the write.
-func withDuePlanChange(sub domain.Subscription, gate time.Time) domain.Subscription {
-	if pendingPlanDue(sub, gate) {
-		sub.PlanID = sub.PendingPlanID
-		sub.PendingPlanID = ""
-		sub.PendingPlanEffectiveAt = nil
-	}
-	return sub
-}
-
 // invoiceCurrency resolves an invoice's currency in the ADR-100 order:
 // the customer's billing profile, else planCurrency, else the tenant default
 // (a dead branch since ADR-100), else "USD". A source that is NOT SET (no
@@ -2251,8 +2165,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Dated at the boundary:
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
-	//   - canceled_at of a scheduled cancel, applied_at of a scheduled plan
-	//     change;
+	//   - canceled_at of a scheduled cancel;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
 	//     after them (CollectInvoice is passed now).
 	// The tax request carries no date: the provider prices it when called.
@@ -2264,13 +2177,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, fmt.Errorf("bill a period of subscription %s: it has no next_billing_at", sub.ID)
 	}
 	now := *sub.NextBillingAt
-
-	// Apply the scheduled plan change due at this cycle boundary before
-	// reading plans (see applyDueScheduledPlanChange).
-	sub, err = e.applyDueScheduledPlanChange(ctx, sub, now)
-	if err != nil {
-		return false, err
-	}
 
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd

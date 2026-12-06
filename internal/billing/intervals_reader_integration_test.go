@@ -238,15 +238,14 @@ func intervalCorpus() []intervalScenario {
 			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, day(12), pB.ID)
 			return sub
 		}},
-		{name: "scheduled-plan-change-at-boundary", want: []string{
+		{name: "plan-change-at-the-period-end", want: []string{
 			"base_fee|ss-a - base fee|1|3100|2026-05-01T00:00:00Z|2026-06-01T00:00:00Z",
 		}, build: func(t *testing.T, f *parityFixture) domain.Subscription {
+			// The plan moved to at the period end bills nothing of it.
 			pA := f.plan(t, "ss-a", 3100)
 			pB := f.plan(t, "ss-b", 9300)
 			sub := f.activeSub(t, "sub-ss", parityPS, pA.ID)
-			if _, err := subscriptiontest.SchedulePlanChange(f.ctx, f.subs, f.tenantID, sub.ID, pB.ID, parityPE); err != nil {
-				t.Fatalf("schedule plan change: %v", err)
-			}
+			testutil.EarlierReleasePlanChange(t, f.ctx, f.db, f.tenantID, sub.ID, parityPE, pB.ID)
 			return sub
 		}},
 		{name: "plan-change-at-the-interval-start", want: []string{

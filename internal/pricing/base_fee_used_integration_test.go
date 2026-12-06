@@ -74,30 +74,6 @@ func wantFeeFixed(t *testing.T, what string, err error) {
 	}
 }
 
-// The base fee of a plan that is only some subscription's scheduled plan is
-// fixed. It can change again once the scheduled change is canceled.
-func TestUpdatePlan_BaseFee_FixedOnAScheduledPlan(t *testing.T) {
-	r := newBaseFeeRig(t, "Base Fee Scheduled")
-	current, next := r.plan("current"), r.plan("next")
-	sub, err := r.subs.Create(r.ctx, r.tenantID, r.newSub(current))
-	if err != nil {
-		t.Fatalf("subscribe: %v", err)
-	}
-	if err := r.subs.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
-		_, err := r.subs.SetPendingPlanTx(r.ctx, tx, r.tenantID, sub.ID, next, *sub.CurrentBillingPeriodEnd)
-		return err
-	}); err != nil {
-		t.Fatalf("schedule: %v", err)
-	}
-	wantFeeFixed(t, "a scheduled plan", r.editFee(next))
-	if _, err := r.subs.ClearPendingPlan(r.ctx, r.tenantID, sub.ID); err != nil {
-		t.Fatalf("cancel the change: %v", err)
-	}
-	if err := r.editFee(next); err != nil {
-		t.Errorf("a plan no subscription uses any more: %v", err)
-	}
-}
-
 // A base fee edit that runs beside the create of the plan's first
 // subscription waits for it, then is refused.
 func TestUpdatePlan_BaseFee_WaitsForACreate(t *testing.T) {

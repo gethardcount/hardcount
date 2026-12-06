@@ -9,9 +9,8 @@ import (
 // A price for a meter that is new to a plan is refused while a customer with a
 // subscription on the plan has another that would bill the same usage:
 //
-//   - one on a plan that has the meter, or scheduled to move to it;
-//   - one on the same plan, or scheduled to move to it, as an earlier release
-//     could leave.
+//   - one on a plan that has the meter;
+//   - one on the same plan, as an earlier release could leave.
 //
 // It is accepted when the customer's other subscription has neither.
 func TestE2E_PlanPrices_NewMeter_RefusedWhenAnotherSubscriptionBillsIt(t *testing.T) {
@@ -22,16 +21,13 @@ func TestE2E_PlanPrices_NewMeter_RefusedWhenAnotherSubscriptionBillsIt(t *testin
 		want    int
 	}{
 		{name: "the other's plan has the meter", onMeter: true, want: http.StatusConflict},
-		{name: "the other moves to a plan with the meter", change: `UPDATE subscriptions SET pending_plan_id = plan_id, pending_plan_effective_at = current_billing_period_end, plan_id = (SELECT id FROM plans WHERE code = 'empty') WHERE $1 <> '' AND id = $2`, onMeter: true, want: http.StatusConflict},
 		{name: "the other is on the same plan", change: `UPDATE subscriptions SET plan_id = $1 WHERE id = $2`, want: http.StatusConflict},
-		{name: "both move to the same plan", change: `UPDATE subscriptions SET pending_plan_id = $1, pending_plan_effective_at = current_billing_period_end, plan_id = (SELECT id FROM plans WHERE code = 'empty') WHERE customer_id = (SELECT customer_id FROM subscriptions WHERE id = $2)`, want: http.StatusConflict},
 		{name: "the other has neither", want: http.StatusCreated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newPPRig(t, "new meter overlap")
 			calls := r.meter("calls")
 			plan, _ := r.plan("pro")
-			r.plan("empty")
 			var prices []map[string]any
 			if tc.onMeter {
 				prices = append(prices, perUnit(calls, "5", nil))

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -524,14 +525,13 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 }
 
 // TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed: a plan
-// named only as a subscription's pending plan is used, so a price edit or
-// removal on it waits for the next period and leaves the old version in
-// force before it. Cancelling the scheduled change leaves the plan never-used
-// again, and its next write applies at once: every price goes to its latest
-// content from the beginning of time (ADR-130 §5). An add that ties with the
-// removed price then takes its events, and the edited price bills its latest
-// rate. The other ways a pending plan loses its last reference: another
-// schedule replaces it, or the subscription is cancelled.
+// that loses its last reference is never-used again, though it holds
+// versions written while it was used. Its next write applies at once: every
+// price goes to its latest content from the beginning of time (ADR-130 §5).
+// An add that ties with the price removed while the plan was used then takes
+// its events, and the price edited meanwhile bills its latest rate.
+// Such a plan is one an earlier release scheduled a change onto and the
+// change was canceled before the upgrade.
 //
 // Mutations in settleNeverUsedTx: do nothing, and the prices keep the
 // versions written while the plan was used; keep each price's oldest version
@@ -550,11 +550,24 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	removed, edited := ids[0], ids[1]
 
 	sub, _, _ := r.subscribe(time.Time{}, r.customer("pp-pending"), current)
-	r.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+sub+"/schedule-plan-change",
-		map[string]any{"plan_id": plan}, http.StatusOK)
+	// A zero-width billing interval of sub on the plan stands in for the
+	// scheduled change that referenced it, with raw SQL because no writer
+	// makes one now.
+	reference := func(query string, args ...any) {
+		t.Helper()
+		ctx := postgres.WithLivemode(context.Background(), false)
+		if err := r.db.WithTenantTx(ctx, r.tenantID, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	reference(`INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, ends_at, source)
+		VALUES ($1, $2, $3, now(), now(), 'test')`, r.tenantID, sub, plan)
 	r.editTo(plan, edited, "3", "next_period")
 	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
-	r.must(time.Time{}, http.MethodDelete, "/v1/subscriptions/"+sub+"/scheduled-plan-change", nil, http.StatusOK)
+	reference(`DELETE FROM billing_intervals WHERE plan_id = $1`, plan)
 
 	add := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "9", map[string]string{"token_type": "input"}), http.StatusCreated)
 	if flowStr(add, "effective") != "now" {

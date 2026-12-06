@@ -13,7 +13,7 @@ import (
 )
 
 // eventTypeValue is the shape of an outbound webhook event type, such as
-// "payment.currency_mismatch" or "subscription.pending_change.applied".
+// "payment.currency_mismatch" or "subscription.cancel_scheduled".
 var eventTypeValue = regexp.MustCompile(`^[a-z_]+(\.[a-z_]+)+$`)
 
 // declaredEventTypes reads every string constant named Event* in this
@@ -81,7 +81,7 @@ func sortedKeys[V any](m map[string]V) []string {
 // while missing from it, so no endpoint could subscribe to it by name.
 func TestWebhookCatalog_EveryDeclaredEventIsSubscribable(t *testing.T) {
 	declared := declaredEventTypes(t)
-	if len(declared) < 30 {
+	if len(declared) < 20 {
 		t.Fatalf("found only %d Event* constants; the parser is not reading the package", len(declared))
 	}
 	for _, v := range sortedKeys(declared) {

@@ -11,12 +11,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// The close of a period applies a scheduled plan change and then fails, so
-// the ended period is not billed yet and no subscription is on its plan. That
-// plan's base fee stays fixed, and the close that runs next bills the fee the
+// An earlier release's plan change moved the subscription off its plan at
+// the end of a period that is not billed yet, so no subscription is on that
+// plan. The plan's base fee stays fixed, and the close bills the fee the
 // period was sold at.
 func TestUpdatePlan_BaseFee_FixedWhileAnEndedPeriodIsUnbilled(t *testing.T) {
 	f := newMeteredFixture(t, "Base Fee Unbilled Period")
@@ -47,22 +47,11 @@ func TestUpdatePlan_BaseFee_FixedWhileAnEndedPeriodIsUnbilled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if _, err := f.subSvc.SchedulePlanChange(base, f.tenantID, f.subID, subscription.PlanChangeInput{PlanID: next.ID}); err != nil {
-		t.Fatalf("schedule the plan change: %v", err)
-	}
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
-	f.subAdapter.afterApply = cancel
-	closeAt := clock.WithEffectiveNow(ctx, f.cycleEnd.Add(time.Hour))
-	f.engine.RunCycleForTenant(closeAt, f.tenantID, 50)
-	if invs := f.listInvoices(t, base); len(invs) != 0 {
-		t.Fatalf("%d invoices after the failed close, want 0", len(invs))
-	}
+	testutil.EarlierReleasePlanChange(t, base, f.db, f.tenantID, f.subID, f.cycleEnd, next.ID)
 
 	fee := int64(5000)
 	_, editErr := f.pricingSvc.UpdatePlan(base, f.tenantID, f.planID, pricing.UpdatePlanInput{BaseAmountCents: &fee})
-	f.subAdapter.afterApply = nil
-	f.engine.RunCycleForTenant(clock.WithEffectiveNow(base, f.cycleEnd.Add(2*time.Hour)), f.tenantID, 50)
+	f.engine.RunCycleForTenant(clock.WithEffectiveNow(base, f.cycleEnd.Add(time.Hour)), f.tenantID, 50)
 	invs := f.listInvoices(t, base)
 	if !errors.Is(editErr, errs.ErrValidation) || errs.Field(editErr) != "base_amount_cents" {
 		t.Errorf("edit the base fee: %v, want it refused", editErr)

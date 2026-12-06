@@ -58,34 +58,8 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 	return nil
 }
 
-// EnqueueEventTx queues eventType for subscription subID on the caller's
-// tx, carrying the subscription as tx reads it and extra beside it. A plan
-// change calls it after its last write to the subscription, so the event
-// shows what GET returns after the commit. An error fails the change. The
-// tenantID argument is unused: the tx carries the tenant's RLS scope.
-func (s *PostgresStore) EnqueueEventTx(ctx context.Context, tx *sql.Tx, _ string, subID, eventType string, extra map[string]any) error {
-	if s.outbox == nil {
-		return nil
-	}
-	sub, err := readSubTx(ctx, tx, subID)
-	if err != nil {
-		return fmt.Errorf("read the subscription for %s: %w", eventType, err)
-	}
-	return s.enqueueLifecycle(ctx, tx, eventType, sub, extra)
-}
-
-// readSubTx reads subscription id on tx.
-func readSubTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `SELECT `+subCols+` FROM subscriptions WHERE id = $1`, id), &sub)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	return sub, err
-}
-
 // finishCancelTx is the last write of every cancel writer: it clears the
-// row's cancel schedule and pending plan change (retireLiveOnlyStateTx), then
+// row's cancel schedule (retireLiveOnlyStateTx), then
 // queues subscription.canceled with the row as the transaction leaves it, so
 // the event shows what the API shows after the commit.
 func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id string, extra map[string]any) (domain.Subscription, error) {
@@ -104,7 +78,7 @@ func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id strin
 // ---------------------------------------------------------------------------
 
 const subCols = `id, tenant_id, code, display_name, customer_id,
-	COALESCE(plan_id,''), COALESCE(pending_plan_id,''), pending_plan_effective_at,
+	COALESCE(plan_id,''),
 	status, billing_time,
 	started_at, canceled_at,
 	COALESCE(cancel_at_period_end, false),
@@ -171,8 +145,8 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 	// The customer-rules lock comes before the insert, so the
 	// customer's status and every check after it (the meter check below,
-	// the currency check in billFn) read what earlier creates, plan changes
-	// and customer updates committed.
+	// the currency check in billFn) read what earlier creates and customer
+	// updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return domain.Subscription{}, errs.NotFound("customer")
@@ -186,7 +160,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 	// Before the insert, so a customer already on the plan gets
 	// already_on_plan and not a taken code.
-	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, "", sub.PlanID); err != nil {
+	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, sub.PlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 
@@ -352,7 +326,7 @@ func (s *PostgresStore) ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, cu
 //
 // billFn gets the row as the cancel UPDATE left it. The row returned, and
 // the one subscription.canceled carries, is the row after finishCancelTx
-// cleared its cancel schedule and pending plan change.
+// cleared its cancel schedule.
 //
 // The first statement is an UPDATE that matches only an active row that
 // still holds `expected`: the status, period start and next_billing_at the
@@ -422,23 +396,21 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 
 // retireLiveOnlyStateTx clears, on a subscription its caller canceled in tx,
 // the state that only says what a live subscription does next: the cancel
-// schedule and the pending plan change. Each cancel writer runs it as the
+// schedule. Each cancel writer runs it as the
 // last write of its transaction and returns its row. Left on the row, they
-// would show a scheduled cancel (with Undo) or a coming plan change on a
-// canceled subscription, in the API and the dashboard. Clear here any column
+// would show a scheduled cancel (with Undo) on a canceled subscription, in
+// the API and the dashboard. Clear here any column
 // added later that only a live subscription uses.
 func retireLiveOnlyStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
 	var sub domain.Subscription
 	if err := scanSubRow(tx.QueryRowContext(ctx, `
 		UPDATE subscriptions
-		SET cancel_at_period_end = false,
-		    pending_plan_id = NULL,
-		    pending_plan_effective_at = NULL
+		SET cancel_at_period_end = false
 		WHERE id = $1 AND status = 'canceled'
 		RETURNING `+subCols,
 		id,
 	), &sub); err != nil {
-		return domain.Subscription{}, fmt.Errorf("clear the canceled subscription's cancel schedule and plan change: %w", err)
+		return domain.Subscription{}, fmt.Errorf("clear the canceled subscription's cancel schedule: %w", err)
 	}
 	return sub, nil
 }
@@ -554,7 +526,7 @@ func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID
 // (ADR-115). It differs from CancelAtomicWithBill in two ways: canceled_at is
 // `at`, the period boundary the close bills to, not the time its run started;
 // and it runs on the caller's transaction. Both end in finishCancelTx, which
-// clears cancel_at_period_end and the pending plan change.
+// clears cancel_at_period_end.
 //
 // The UPDATE matches only an active row whose period start and
 // next_billing_at still equal `expected`. So a period close planned from a
@@ -600,7 +572,7 @@ func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql
 		return domain.Subscription{}, err
 	}
 
-	// Clear the cancel schedule and pending plan change, and queue
+	// Clear the cancel schedule, and queue
 	// subscription.canceled with canceled_by "schedule". This may run before
 	// the final invoice insert: the period close built that invoice from its
 	// snapshot before this transaction began.
@@ -918,14 +890,13 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // The read comes after the lock, so it sees an archive or unarchive that
 // committed before the lock. ErrNotFound when RLS shows no such customer.
 //
-// Every subscription writer that a rule across the customer's subscriptions
-// checks (such as the meter-overlap check) takes this lock:
-//   - a create, after it reads the clock;
-//   - a plan change (LockForPlanChangeTx), right after it locks its
-//     subscription row.
-//
-// Each takes it before it locks its plan and before any invoice, credit note
-// or invoice number.
+// A create takes it, after it reads the clock, before it locks its plan and
+// before any invoice, credit note or invoice number; a customer update and a
+// billing-profile write take it too (postgres.LockCustomerRulesTx). The harm
+// it prevents: two such writers for one customer at once would each pass the
+// checks across the customer's subscriptions (a second subscription on the
+// plan, a meter another one bills, a second currency) and both commit, so
+// usage would be invoiced twice or in two currencies.
 func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) (domain.CustomerStatus, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, customerID); err != nil {
 		return "", err
@@ -942,21 +913,18 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 }
 
 // refuseSecondOnPlanTx refuses to put a customer on planID when another active
-// subscription of the customer, not exceptSubID, has planID as its plan or
-// pending plan. Two would bill the plan's base fee twice.
+// subscription of the customer has planID as its plan. Two
+// would bill the plan's base fee twice.
 //
-// A create and a schedule call it, holding the customer-rules lock
-// (lockCustomerRulesTx) until they commit, so each reads what the other
-// committed. ApplyDuePlanChange needs no check: it makes a pending plan the
-// plan, and the pending plan was counted when it was scheduled.
-func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSubID, planID string) error {
+// A create calls it holding the customer-rules lock (lockCustomerRulesTx)
+// until it commits, so it reads what another create committed.
+func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, planID string) error {
 	var code string
 	err := tx.QueryRowContext(ctx, `
 		SELECT code FROM subscriptions
-		WHERE customer_id = $1 AND status = 'active' AND id <> $2
-		  AND (plan_id = $3 OR pending_plan_id = $3)
+		WHERE customer_id = $1 AND status = 'active' AND plan_id = $2
 		ORDER BY code
-		LIMIT 1`, customerID, exceptSubID, planID).Scan(&code)
+		LIMIT 1`, customerID, planID).Scan(&code)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -964,47 +932,19 @@ func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSub
 		return fmt.Errorf("check for another subscription on the plan: %w", err)
 	}
 	return errs.AlreadyExists("plan_id", fmt.Sprintf(
-		"subscription %q of this customer already has this plan, now or from its next period; cancel that subscription, or its scheduled plan change, or choose another plan",
+		"subscription %q of this customer already has this plan; cancel that subscription, or choose another plan",
 		code)).WithCode("already_on_plan")
-}
-
-// refuseTimingChangeTx refuses a scheduled change from planID to a plan with
-// another billing timing. From in_advance to in_arrears, the close that
-// applied it would bill a period that is already invoiced, and fail on every
-// run if it had anything to bill.
-//
-// It runs after the write that names newPlanID: that write's foreign-key check
-// holds the plan FOR KEY SHARE, so a timing edit, which locks it FOR UPDATE,
-// committed first and is read here, or waits and finds the plan used. A write
-// that names the plan already pending takes no lock and needs none: the plan
-// was used before it.
-func refuseTimingChangeTx(ctx context.Context, tx *sql.Tx, planID, newPlanID string) error {
-	var current, next domain.BillTiming
-	if err := tx.QueryRowContext(ctx, `
-		SELECT own.base_bill_timing, next.base_bill_timing FROM plans own, plans next
-		WHERE own.id = $1 AND next.id = $2`, planID, newPlanID).Scan(&current, &next); err != nil {
-		return fmt.Errorf("check the plans' billing timing: %w", err)
-	}
-	if current == next {
-		return nil
-	}
-	which := "This subscription's plan bills its base fee at the start of each period, and the new plan doesn't."
-	if next == domain.BillInAdvance {
-		which = "The new plan bills its base fee at the start of each period, and this subscription's plan doesn't."
-	}
-	return errs.Invalid("plan_id", which+" A plan change can't switch that: cancel the subscription and create a new one on the new plan.")
 }
 
 // refuseMeterOverlapTx runs the double-billing guard
 // (Service.rejectMeterOverlap) again on the write's transaction, after the
 // write: planID, which the write just put on subscription subID as its
-// plan_id or pending_plan_id (a scheduled change), must price no meter that
-// another active subscription of the customer prices on either of those.
+// plan_id, must price no meter that another active subscription of the
+// customer prices.
 //
-// Against other subscription writers the check is complete: a create and a
-// plan change (LockForPlanChangeTx) both hold lockCustomerRulesTx from
-// before this check until commit, so each reads the other's committed
-// subscription.
+// Against other subscription writers the check is complete: a create holds
+// lockCustomerRulesTx from before this check until commit, so it reads
+// another create's committed subscription.
 //
 // Against price writes: the service checked the plan's meters before the
 // transaction, and a price for a new meter can commit in between. A price
@@ -1022,7 +962,7 @@ func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, subID, planID string)
 		FROM subscriptions own
 		JOIN plan_prices pp ON pp.plan_id = $2
 		JOIN subscriptions s2 ON s2.customer_id = own.customer_id AND s2.status = 'active' AND s2.id <> own.id
-		JOIN plan_prices pb ON pb.meter_id = pp.meter_id AND (pb.plan_id = s2.plan_id OR pb.plan_id = s2.pending_plan_id)
+		JOIN plan_prices pb ON pb.meter_id = pp.meter_id AND pb.plan_id = s2.plan_id
 		WHERE own.id = $1
 		ORDER BY pp.meter_id, s2.code
 		LIMIT 1`, subID, planID).Scan(&meterID, &code)
@@ -1043,187 +983,12 @@ func errMeterOverlap(code, meterID string) error {
 		code, meterID))
 }
 
-// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on tx and
-// returns it as that select read it, then takes the customer-rules lock
-// (lockCustomerRulesTx) for the row's customer, so the plan-change checks
-// after it see every committed change to the row and to the customer's other
-// subscriptions (Store.LockForPlanChangeTx). tenantID keys the customer-rules
-// lock; the tx carries the RLS scope.
-func (s *PostgresStore) LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID string, subscriptionID string) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `SELECT `+subCols+` FROM subscriptions WHERE id = $1 FOR NO KEY UPDATE`, subscriptionID), &sub)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if _, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// SetPendingPlanTx schedules pendingPlanID to take effect at effectiveAt, on
-// tx, then checks on it the rules a write since the caller's reads can break:
-// one subscription per plan, the bill timing and the meter overlap. The caller
-// holds the row lock from LockForPlanChangeTx, so the change rests on the
-// state the caller checked. The UPDATE takes the lock itself if the caller
-// did not.
-func (s *PostgresStore) SetPendingPlanTx(ctx context.Context, tx *sql.Tx, _ string, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pending_plan_id = $1,
-		    pending_plan_effective_at = $2,
-		    updated_at = $3
-		WHERE id = $4
-		RETURNING `+subCols,
-		pendingPlanID, effectiveAt, clock.Now(ctx), subscriptionID,
-	), &sub)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, subscriptionID, pendingPlanID); err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := refuseTimingChangeTx(ctx, tx, sub.PlanID, pendingPlanID); err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := refuseMeterOverlapTx(ctx, tx, subscriptionID, pendingPlanID); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ClearPendingPlan cancels the subscription's scheduled plan change and
-// queues subscription.pending_change.canceled in the same transaction. The
-// UPDATE writes only a row that still has a change scheduled, under the row
-// lock ApplyDuePlanChange also takes, so a clear that lost to another clear
-// or to the apply returns ErrNoPendingChange and writes and sends nothing.
-// ErrNotFound when the row is gone.
-func (s *PostgresStore) ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET pending_plan_id = NULL,
-		    pending_plan_effective_at = NULL,
-		    updated_at = $1
-		WHERE id = $2
-		  AND pending_plan_id IS NOT NULL
-		RETURNING `+subCols,
-		clock.Now(ctx), subscriptionID,
-	), &sub)
-	if errors.Is(err, sql.ErrNoRows) {
-		var exists bool
-		if e := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id = $1)`, subscriptionID).Scan(&exists); e != nil {
-			return domain.Subscription{}, e
-		}
-		if !exists {
-			return domain.Subscription{}, errs.ErrNotFound
-		}
-		return domain.Subscription{}, ErrNoPendingChange
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionPendingChangeCanceled, sub, nil); err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ApplyDuePlanChange makes the subscription's scheduled plan change its plan
-// when the change is due at gate (pending_plan_effective_at <= gate). The
-// billing engine calls it at the period boundary, before the close reads the
-// plan.
-//
-// Its first statement takes the row lock every writer of the plan and the
-// period takes, and applies the change only if it is still due under that
-// lock. The same transaction ends the open billing interval at gate, opens
-// one on the new plan, and queues subscription.pending_change.applied with
-// the subscription after the change, old_plan_id and applied_at. It returns
-// the subscription read on that transaction. When nothing is due it writes
-// and sends nothing, and OldPlanID is empty.
-func (s *PostgresStore) ApplyDuePlanChange(ctx context.Context, tenantID, subscriptionID string, gate, appliedAt time.Time) (AppliedPlanChange, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return AppliedPlanChange{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var oldPlan, newPlan string
-	err = tx.QueryRowContext(ctx, `
-		WITH due AS (
-			SELECT id, plan_id FROM subscriptions
-			WHERE id = $2
-			  AND pending_plan_id IS NOT NULL
-			  AND pending_plan_effective_at <= $1
-			FOR NO KEY UPDATE
-		)
-		UPDATE subscriptions s
-		SET plan_id = s.pending_plan_id,
-		    pending_plan_id = NULL,
-		    pending_plan_effective_at = NULL,
-		    updated_at = $1
-		FROM due
-		WHERE s.id = due.id
-		RETURNING due.plan_id, s.plan_id`,
-		gate, subscriptionID,
-	).Scan(&oldPlan, &newPlan)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return AppliedPlanChange{}, fmt.Errorf("apply the scheduled plan change: %w", err)
-	}
-	applied := err == nil
-	if applied {
-		// Move the billing interval to the new plan at gate, the period
-		// boundary the change was due at, also when one call closes several
-		// ended periods. gate is used as given, not rounded to the day again
-		// (ADR-101).
-		if err := intervalChangePlan(ctx, tx, subscriptionID, gate, newPlan); err != nil {
-			return AppliedPlanChange{}, err
-		}
-	}
-	after, err := readSubTx(ctx, tx, subscriptionID)
-	if err != nil {
-		return AppliedPlanChange{}, fmt.Errorf("read the subscription after the plan change: %w", err)
-	}
-	if !applied {
-		return AppliedPlanChange{Subscription: after}, nil
-	}
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionPendingChangeApplied, after, map[string]any{
-		"old_plan_id": oldPlan,
-		"applied_at":  appliedAt.UTC(),
-	}); err != nil {
-		return AppliedPlanChange{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return AppliedPlanChange{}, err
-	}
-	return AppliedPlanChange{Subscription: after, OldPlanID: oldPlan}, nil
-}
-
-// FindMeterConflicts: one query over the customer's active subscriptions
-// other than excludeSubID and the meters their plans have ever priced,
-// limited to meterIDs. pending_plan_id joins too: a scheduled change bills
-// its meters from the next period boundary, so an overlap with it only
-// delays the double bill.
+// FindMeterConflicts: one query over the customer's active subscriptions and
+// the meters their plans have ever priced, limited to meterIDs.
 //
 // A subscription that has planID is left out: the write refuses it as a second
 // subscription on the plan (refuseSecondOnPlanTx).
-func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error) {
+func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, planID string, meterIDs []string) ([]MeterConflict, error) {
 	if len(meterIDs) == 0 {
 		return nil, nil
 	}
@@ -1241,15 +1006,13 @@ func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, custom
 		SELECT DISTINCT m.meter_id, sub.id, sub.code
 		FROM subscriptions sub
 		JOIN plan_prices m
-		  ON m.plan_id = sub.plan_id OR m.plan_id = sub.pending_plan_id
+		  ON m.plan_id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'
-		  AND sub.id <> $2
-		  AND sub.plan_id <> $4
-		  AND sub.pending_plan_id IS DISTINCT FROM $4
-		  AND m.meter_id IN (SELECT jsonb_array_elements_text($3::jsonb))
+		  AND sub.plan_id <> $3
+		  AND m.meter_id IN (SELECT jsonb_array_elements_text($2::jsonb))
 		ORDER BY m.meter_id, sub.code`,
-		customerID, excludeSubID, string(candidates), planID)
+		customerID, string(candidates), planID)
 	if err != nil {
 		return nil, err
 	}
@@ -1336,7 +1099,7 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 	var lastError string
 	dest := []any{
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
-		&sub.PlanID, &sub.PendingPlanID, &sub.PendingPlanEffectiveAt,
+		&sub.PlanID,
 		&sub.Status, &sub.BillingTime, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CancelAtPeriodEnd,
 		&sub.CurrentBillingPeriodStart,
@@ -1510,8 +1273,7 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 }
 
 // CustomerSubPlanCurrencies returns the distinct (sub code, plan currency)
-// pairs across the customer's active subscriptions, a scheduled plan change
-// included (it bills from the next period boundary), excluding one sub id
+// pairs across the customer's active subscriptions, excluding one sub id
 // ("" excludes none). Backs the ADR-100 customer currency pin: one
 // customer's live billing stays in one currency.
 func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error) {
@@ -1530,7 +1292,7 @@ func (s *PostgresStore) CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql
 		SELECT DISTINCT sub.code, p.currency
 		FROM subscriptions sub
 		JOIN plans p
-		  ON p.id = sub.plan_id OR p.id = sub.pending_plan_id
+		  ON p.id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'
 		  AND sub.id <> $2

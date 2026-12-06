@@ -24,8 +24,7 @@ the screen, and that the main things an operator does work end to end.
   passwords in a row make the sign-in page say how long to wait. Each journey checks that the screen
   shows what the API returned. The arithmetic behind the numbers is tested in
   Go, not here.
-- `subscriptions.spec.ts` changes subscriptions on screen. A plan change at
-  renewal makes no invoice and shows as pending until it is canceled. A
+- `subscriptions.spec.ts` changes subscriptions on screen. A
   cancel at period end shows its date until Undo clears it, and a cancel now
   needs CANCEL typed, then reads "Ended" on the page and in the list. Each
   journey checks the page and the toast against the API.

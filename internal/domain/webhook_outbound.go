@@ -168,15 +168,12 @@ const (
 	// the transaction that records it. A later change to the refund (it
 	// fails, say) sends nothing more; a recorded note's refund status follows
 	// it as for any refund.
-	EventPaymentRefundedInStripe            = "payment.refunded_in_stripe"
-	EventSubscriptionCreated                = "subscription.created"
-	EventSubscriptionCanceled               = "subscription.canceled"
-	EventSubscriptionPendingChangeScheduled = "subscription.pending_change.scheduled"
-	EventSubscriptionPendingChangeApplied   = "subscription.pending_change.applied"
-	EventSubscriptionPendingChangeCanceled  = "subscription.pending_change.canceled"
-	EventSubscriptionCancelScheduled        = "subscription.cancel_scheduled"
-	EventSubscriptionCancelCleared          = "subscription.cancel_cleared"
-	EventCustomerEmailBounced               = "customer.email_bounced"
+	EventPaymentRefundedInStripe     = "payment.refunded_in_stripe"
+	EventSubscriptionCreated         = "subscription.created"
+	EventSubscriptionCanceled        = "subscription.canceled"
+	EventSubscriptionCancelScheduled = "subscription.cancel_scheduled"
+	EventSubscriptionCancelCleared   = "subscription.cancel_cleared"
+	EventCustomerEmailBounced        = "customer.email_bounced"
 	// EventCustomerEmailComplained fires when the email provider's
 	// SpamComplaint webhook reports that the recipient marked a message as
 	// spam (ADR-098). It is its own event on purpose, not folded into
@@ -236,38 +233,35 @@ const (
 // webhook_catalog_test.go and webhook_events_doc_test.go fail when they
 // differ.
 var KnownWebhookEventTypes = map[string]bool{
-	EventInvoiceFinalized:                   true,
-	EventInvoicePaid:                        true,
-	EventInvoiceVoided:                      true,
-	EventInvoiceMarkedUncollectible:         true,
-	EventInvoicePaymentRecorded:             true,
-	EventPaymentSucceeded:                   true,
-	EventPaymentFailed:                      true,
-	EventPaymentDuplicateCharge:             true,
-	EventPaymentAmountMismatch:              true,
-	EventPaymentCurrencyMismatch:            true,
-	EventPaymentReceivedOnVoidedInvoice:     true,
-	EventPaymentDisputeOpened:               true,
-	EventPaymentDisputeClosed:               true,
-	EventPaymentRefundedInStripe:            true,
-	EventPaymentMethodAttached:              true,
-	EventPaymentMethodUpdated:               true,
-	EventSubscriptionCreated:                true,
-	EventSubscriptionCanceled:               true,
-	EventSubscriptionPendingChangeScheduled: true,
-	EventSubscriptionPendingChangeApplied:   true,
-	EventSubscriptionPendingChangeCanceled:  true,
-	EventSubscriptionCancelScheduled:        true,
-	EventSubscriptionCancelCleared:          true,
-	EventCustomerEmailBounced:               true,
-	EventCustomerEmailComplained:            true,
-	EventDunningStarted:                     true,
-	EventDunningEscalated:                   true,
-	EventDunningResolved:                    true,
-	EventCreditBalanceLow:                   true,
-	EventCreditBalanceDepleted:              true,
-	EventCreditBalanceRecovered:             true,
-	EventCreditCommitRetired:                true,
+	EventInvoiceFinalized:               true,
+	EventInvoicePaid:                    true,
+	EventInvoiceVoided:                  true,
+	EventInvoiceMarkedUncollectible:     true,
+	EventInvoicePaymentRecorded:         true,
+	EventPaymentSucceeded:               true,
+	EventPaymentFailed:                  true,
+	EventPaymentDuplicateCharge:         true,
+	EventPaymentAmountMismatch:          true,
+	EventPaymentCurrencyMismatch:        true,
+	EventPaymentReceivedOnVoidedInvoice: true,
+	EventPaymentDisputeOpened:           true,
+	EventPaymentDisputeClosed:           true,
+	EventPaymentRefundedInStripe:        true,
+	EventPaymentMethodAttached:          true,
+	EventPaymentMethodUpdated:           true,
+	EventSubscriptionCreated:            true,
+	EventSubscriptionCanceled:           true,
+	EventSubscriptionCancelScheduled:    true,
+	EventSubscriptionCancelCleared:      true,
+	EventCustomerEmailBounced:           true,
+	EventCustomerEmailComplained:        true,
+	EventDunningStarted:                 true,
+	EventDunningEscalated:               true,
+	EventDunningResolved:                true,
+	EventCreditBalanceLow:               true,
+	EventCreditBalanceDepleted:          true,
+	EventCreditBalanceRecovered:         true,
+	EventCreditCommitRetired:            true,
 }
 
 // CreditBalanceReason says why a credit balance fell, on credit.balance_low

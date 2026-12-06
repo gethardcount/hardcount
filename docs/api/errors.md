@@ -106,7 +106,7 @@ decide.
 
 These routes answer `concurrent_change`:
 
-- Subscriptions: create, cancel, and schedule a plan change.
+- Subscriptions: create and cancel.
 - Customers: update, and write the billing profile.
 - Invoices: create, record payment, and collect when it settles the invoice
   without a card charge.
@@ -128,7 +128,7 @@ After `concurrent_change`, a step that the request saved on its own before
 Postgres stopped it stays done. The routes not listed here save nothing
 first:
 
-- **Cancel, and scheduling a plan change:** the invoice for a
+- **Cancel:** the invoice for a
   billing period that had already ended. It may already be charged. The
   request sent again does not bill that period twice.
 - **Collect:** the customer's credit that the request applied to the invoice
@@ -157,7 +157,7 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `already_on_plan` | Creating a subscription, or scheduling a plan change, when another active subscription of the customer is on the plan or scheduled to move to it. The message names its code. | Cancel that subscription first, or choose another plan |
+| `already_on_plan` | Creating a subscription when another active subscription of the customer is on the plan. The message names its code. | Cancel that subscription first, or choose another plan |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**

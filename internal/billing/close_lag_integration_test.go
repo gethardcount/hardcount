@@ -9,8 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -134,32 +132,5 @@ func TestCloseLag_WriteWhileBillingFails_Refused(t *testing.T) {
 	r.runWritesNothing(t, now.Add(time.Hour))
 	if s := r.sub(t); s.Status != domain.SubscriptionActive {
 		t.Errorf("status = %s, want active until the end of [P1, P2)", s.Status)
-	}
-}
-
-// TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx (D3 backstop): the plan
-// change finds, under the subscription row lock, a period that ended
-// unbilled (a boundary that passed after the handler's pre-close; here the
-// service is called with no pre-close at all). It must refuse with
-// unbilled_period and schedule nothing, not schedule for the end of a period
-// the billing run has not closed.
-func TestCloseLag_PlanChange_OnEndedPeriod_RefusedInTx(t *testing.T) {
-	r := newCancelRig(t, "close lag plan change backstop")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	next, _, err := r.f.pricingSvc.CreatePlan(r.base, r.f.tenantID, pricing.CreatePlanInput{
-		Code: "pln_next", Name: "Next", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 6000, BaseBillTiming: domain.BillInArrears, Prices: []pricing.PriceInput{{MeterID: r.f.meterID, PriceShape: perUnitShape("1")}},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	r.f.subSvc.SetPlanReader(r.f.pricingSvc)
-
-	_, err = r.f.subSvc.SchedulePlanChange(r.at(p1.Add(2*time.Hour)), r.f.tenantID, r.f.subID,
-		subscription.PlanChangeInput{PlanID: next.ID})
-	wantWriteRefusedUnbilled(t, err)
-	if sub := r.sub(t); !sub.CurrentBillingPeriodStart.Equal(p0) || sub.PlanID != r.f.planID || sub.PendingPlanID != "" {
-		t.Fatalf("after the refusal: period start=%v plan=%s pending=%q, want [P0, P1) on the first plan with nothing scheduled",
-			sub.CurrentBillingPeriodStart, sub.PlanID, sub.PendingPlanID)
 	}
 }

@@ -410,7 +410,6 @@ export * from './rotateApiKeyBody';
 export * from './rotateCustomerCostDashboardToken200';
 export * from './runBilling200';
 export * from './runBilling206';
-export * from './scheduleSubscriptionPlanChangeBody';
 export * from './sendCreditNote200';
 export * from './sendCreditNote200Status';
 export * from './sendCreditNoteBody';

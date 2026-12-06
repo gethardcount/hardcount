@@ -47,23 +47,10 @@ export interface Subscription {
   customer_id: string;
   /**
      * The plan the subscription bills now (`hc_pln_…`): its base fee
-     * and its usage prices. A scheduled plan change shows in
-     * `pending_plan_id` until it takes effect. Absent only on a
-     * canceled subscription that an earlier release left with no plan.
+     * and its usage prices. Absent only on a canceled subscription that
+     * an earlier release left with no plan.
      */
   plan_id?: string;
-  /**
-     * The plan the subscription moves to at
-     * `pending_plan_effective_at` (`hc_pln_…`). Absent when no change
-     * is scheduled.
-     */
-  pending_plan_id?: string;
-  /**
-     * When the scheduled plan change takes effect: the end of the
-     * period in which it was scheduled. Absent when no change is
-     * scheduled.
-     */
-  pending_plan_effective_at?: string;
   /**
      * Where the subscription is in its life.
      *

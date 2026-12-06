@@ -80,7 +80,9 @@ func TestDropAPIKeySalt_RevokesTheSaltedKeys(t *testing.T) {
 	// managed Postgres: row-level security, forced on the table, applies to
 	// it, so the UPDATE finds the keys only with the bypass it sets.
 	owner := ownerRole(t, ctx, db, dsn)
-	if err := up(ctx, owner, migrationFiles()); err != nil {
+	// Through 00269 only: the owner role holds api_keys, not the tables later
+	// migrations change.
+	if err := up(ctx, owner, filesBefore(t, apiKeySaltVersion+1)); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
 	check("after Up")

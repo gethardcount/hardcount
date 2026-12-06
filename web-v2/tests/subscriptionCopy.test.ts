@@ -5,8 +5,6 @@ import assert from 'node:assert/strict'
 import {
   billingCycleChoice,
   CANCEL_IMMEDIATELY_SENTENCE,
-  changePlanHelper,
-  planChangeToast,
   scheduleCancelToast,
 } from '../src/lib/subscriptionCopy.ts'
 import { cardLabel, removeMethodSentence } from '../src/lib/paymentMethodCopy.ts'
@@ -21,17 +19,6 @@ test('schedule cancel toast names the end of the current period', () => {
 
 // A plan change applies at the end of the current period; nothing moves
 // money now, whatever the plan's bill timing.
-test('change plan words name the end of the current period', () => {
-  assert.equal(
-    changePlanHelper('Nov 30, 2026'),
-    'The new plan starts at the end of the current period, Nov 30, 2026. Until then the subscription stays on its current plan, and nothing is charged or credited now.',
-  )
-  assert.match(changePlanHelper(undefined), /^The new plan starts at the end of the current period\. /)
-  for (const t of [changePlanHelper('Nov 30, 2026'), changePlanHelper(undefined)]) {
-    assert.doesNotMatch(t, /prorat|immediately|starts now|invoiced now/i, t)
-  }
-})
-
 test('cancel immediately names the final invoice', () => {
   assert.match(CANCEL_IMMEDIATELY_SENTENCE, /final invoice/)
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /Stops billing right now/)
@@ -41,14 +28,6 @@ test('cancel immediately says a fee billed in advance is kept, not credited', ()
   assert.match(CANCEL_IMMEDIATELY_SENTENCE, /Fees already billed stay billed/)
   assert.match(CANCEL_IMMEDIATELY_SENTENCE, /unpaid invoices stay owed/)
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /credited|refund/i)
-})
-
-test('plan change toast names when the change takes effect', () => {
-  assert.deepEqual(planChangeToast('Nov 1, 2026'), {
-    title: 'Plan change scheduled',
-    description: 'The new plan starts Nov 1, 2026.',
-  })
-  assert.equal(planChangeToast(undefined).description, 'The new plan starts at the next billing period.')
 })
 
 test('remove card: only card, default with others left, non-default', () => {

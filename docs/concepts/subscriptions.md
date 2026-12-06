@@ -1,8 +1,8 @@
 # Subscriptions
 
 A subscription puts a customer on a plan and bills it period after period. This page covers its statuses, what changes them, how
-billing periods are dated, and what happens when the plan changes or the
-subscription is canceled.
+billing periods are dated, how to move a customer to another plan, and what
+happens when the subscription is canceled.
 
 A subscription holds one plan, set when it is created (`plan_id`). The
 plan's base fee is charged once each period, and usage is billed by the
@@ -76,28 +76,11 @@ subscription that starts on January 31, on anniversary billing, bills:
 | 3 | March 31 | April 30 |
 | 4 | April 30 | May 31 |
 
-## Plan changes
+## Another plan
 
-To move a subscription to another plan, send
-`POST /v1/subscriptions/{id}/schedule-plan-change` with
-`{"plan_id": "hc_pln_…"}`. The change applies at the end of the current
-period:
-
-- Hardcount sends `subscription.pending_change.scheduled`, and the
-  subscription shows the new plan in `pending_plan_id` and when it applies
-  in `pending_plan_effective_at`.
-- When the period ends, Hardcount bills it on the current plan, then moves
-  the subscription and sends `subscription.pending_change.applied`. The
-  next period is billed on the new plan.
-- Cancel the change before then with
-  `DELETE /v1/subscriptions/{id}/scheduled-plan-change`.
-
-Nothing is charged or credited when you schedule the change, so no money
-moves in the middle of a period.
-
-To move a customer to another plan now, cancel the subscription now (see
-[Cancel](#cancel)), which bills the usage so far, and create a new
-subscription on the other plan.
+A subscription keeps its plan. To move a customer to another plan, cancel
+the subscription now (see [Cancel](#cancel)), which bills the usage so far,
+and create a new subscription on the other plan.
 
 ## Cancel
 

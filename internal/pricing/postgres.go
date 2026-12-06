@@ -365,14 +365,14 @@ func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, er
 }
 
 // planUsedSQL is the definition of a used plan (ADR-130 §5): a subscription
-// names it, as its plan or its pending plan, canceled subscriptions
-// included, or a billing interval names it (a plan a subscription was on
-// before a plan change). Every insert of such a row, and every change of
+// names it as its plan, canceled subscriptions included, or a billing
+// interval names it (a plan a subscription was on before an earlier
+// release's plan change). Every insert of such a row, and every change of
 // those columns, holds the plan FOR KEY SHARE through its foreign key, so
 // after lockPlanTx this statement sees every such row that committed first,
 // and a later one waits for the lock holder.
 const planUsedSQL = `
-	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1 OR pending_plan_id = $1)
+	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1)
 	    OR EXISTS (SELECT 1 FROM billing_intervals WHERE plan_id = $1)`
 
 func planUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error) {

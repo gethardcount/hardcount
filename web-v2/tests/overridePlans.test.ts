@@ -1,18 +1,18 @@
 // The override form lists the prices of the customer's own plans first
 // (design §4.13: pick a price of one of the customer's plans). Ended
-// subscriptions do not count; a scheduled plan change does.
+// subscriptions do not count.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { customerPlanIds, customerPlansFirst } from '../src/lib/overridePlans.ts'
 
-test('the plans of subscriptions that can still bill, with scheduled moves', () => {
+test('the plans of subscriptions that can still bill', () => {
   const ids = customerPlanIds([
     { status: 'active', plan_id: 'pln_a' },
-    { status: 'active', plan_id: 'pln_b', pending_plan_id: 'pln_c' },
+    { status: 'active', plan_id: 'pln_b' },
     { status: 'canceled', plan_id: 'pln_x' },
     { status: 'active' },
   ])
-  assert.deepEqual([...ids].sort(), ['pln_a', 'pln_b', 'pln_c'])
+  assert.deepEqual([...ids].sort(), ['pln_a', 'pln_b'])
 })
 
 test("the customer's plans come first, each group in its own order", () => {

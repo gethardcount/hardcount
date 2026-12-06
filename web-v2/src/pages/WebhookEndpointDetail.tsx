@@ -105,7 +105,7 @@ export default function WebhookEndpointDetailPage() {
   })
 
   const endpoint = endpointQuery.data
-  const pausedNotice = pausedEndpointNotice(endpoint?.active)
+  const pausedNotice = pausedEndpointNotice(endpoint?.active, endpoint?.events)
   const deliveries = data?.data ?? []
   const totalDeliveries = data?.total ?? 0
   const stats = statsData?.data.find(s => s.endpoint_id === id)
@@ -214,7 +214,9 @@ export default function WebhookEndpointDetailPage() {
               <span className="flex flex-wrap gap-1">
                 {isAllEvents(endpoint.events)
                   ? <Badge variant="outline">all events</Badge>
-                  : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
+                  : endpoint.events!.length === 0
+                    ? <Badge variant="outline">no events</Badge>
+                    : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
               </span>
             </div>
           )}

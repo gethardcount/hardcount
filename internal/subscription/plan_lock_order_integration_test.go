@@ -14,13 +14,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Every subscription writer references one plan: a create its plan, a
-// scheduled plan change the plan it schedules, and the period close's apply
-// the plan it moves onto. The write's foreign-key check takes that plan FOR
-// KEY SHARE, so a price write on the plan, which holds it FOR UPDATE,
-// commits before or after the subscription write, never during (ADR-130
-// §4). A writer that takes one plan lock cannot deadlock with plan writers,
-// whatever order they take plans in (D08 §4.21).
+// A subscription create references one plan, the subscription's. The
+// write's foreign-key check takes that plan FOR KEY SHARE, so a price write
+// on the plan, which holds it FOR UPDATE, commits before or after the
+// subscription write, never during (ADR-130 §4). A writer that takes one
+// plan lock cannot deadlock with plan writers, whatever order they take
+// plans in (D08 §4.21).
 
 // lockOrderPS and lockOrderPE bound every fixture subscription's period.
 var (
@@ -141,92 +140,57 @@ func waitBlockedByN(t *testing.T, ctx context.Context, admin *sql.DB, blockerLik
 	}
 }
 
-// TestPlanLock_WritersWaitForAPlanWriter: each subscription writer takes the
-// plan it references FOR KEY SHARE, so with the plan held FOR UPDATE, as a
-// price write holds it, the writer waits, and goes on once the plan is
-// released. It references no other plan: after the wait it finishes while
-// the subscription's current plan stays held FOR UPDATE by another
+// TestPlanLock_CreateWaitsForAPlanWriter: a create takes the plan it
+// references FOR KEY SHARE, so with the plan held FOR UPDATE, as a price
+// write holds it, the create waits, and goes on once the plan is released.
+// It references no other plan: after the wait it finishes while another
+// plan that prices the same meter stays held FOR UPDATE by another
 // transaction.
-func TestPlanLock_WritersWaitForAPlanWriter(t *testing.T) {
+func TestPlanLock_CreateWaitsForAPlanWriter(t *testing.T) {
 	r := newLockOrderRig(t)
-	schedule := func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error {
-		_, err := schedulePending(ctx, r.store, r.tenantID, sub.ID, plan.ID, lockOrderPE)
-		return err
+	_, lo, hi := r.meterPlans(t, "lockone")
+
+	hold, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
 	}
-	cases := []struct {
-		name string
-		// onLo makes a subscription on lo for the write to change. The
-		// create makes its own: a subscription on lo would bill the meter it
-		// shares with hi, and the create would be refused.
-		onLo bool
-		// prepare runs before the plan is held.
-		prepare func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error
-		write   func(ctx context.Context, sub domain.Subscription, plan domain.Plan) error
-	}{
-		{"create", false, nil, func(ctx context.Context, _ domain.Subscription, plan domain.Plan) error {
-			_, err := r.store.Create(clock.WithEffectiveNow(ctx, lockOrderPS), r.tenantID, domain.Subscription{
-				Code: "create-" + plan.Code, DisplayName: "create", CustomerID: r.custID,
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-				StartedAt:                 &lockOrderPS,
-				CurrentBillingPeriodStart: &lockOrderPS,
-				CurrentBillingPeriodEnd:   &lockOrderPE,
-				NextBillingAt:             &lockOrderPE,
-				PlanID:                    plan.ID,
-			})
-			return err
-		}},
-		{"scheduled plan change", true, nil, schedule},
-		{"scheduled plan change applied at the period end", true, schedule, func(ctx context.Context, sub domain.Subscription, _ domain.Plan) error {
-			_, err := r.store.ApplyDuePlanChange(ctx, r.tenantID, sub.ID, lockOrderPE, lockOrderPE)
-			return err
-		}},
+	defer postgres.Rollback(hold)
+	if _, err := hold.ExecContext(r.ctx, `SELECT id FROM plans WHERE id = $1 FOR UPDATE /* plan held */`, hi.ID); err != nil {
+		t.Fatalf("hold plan: %v", err)
 	}
-	for i, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			_, lo, hi := r.meterPlans(t, "lockone-"+string(rune('a'+i)))
-			// The write references hi; a subscription it changes is on lo.
-			var sub domain.Subscription
-			if c.onLo {
-				sub = r.sub(t, "one-"+string(rune('a'+i)), domain.SubscriptionActive, lo)
-			}
-			if c.prepare != nil {
-				if err := c.prepare(r.ctx, sub, hi); err != nil {
-					t.Fatalf("prepare: %v", err)
-				}
-			}
+	other, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(other)
+	if _, err := other.ExecContext(r.ctx, `SELECT id FROM plans WHERE id = $1 FOR UPDATE`, lo.ID); err != nil {
+		t.Fatalf("hold the other plan: %v", err)
+	}
 
-			hold, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			defer postgres.Rollback(hold)
-			if _, err := hold.ExecContext(r.ctx, `SELECT id FROM plans WHERE id = $1 FOR UPDATE /* plan held */`, hi.ID); err != nil {
-				t.Fatalf("hold plan: %v", err)
-			}
-			current, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			defer postgres.Rollback(current)
-			if _, err := current.ExecContext(r.ctx, `SELECT id FROM plans WHERE id = $1 FOR UPDATE`, lo.ID); err != nil {
-				t.Fatalf("hold the current plan: %v", err)
-			}
-
-			done := make(chan error, 1)
-			go func() { done <- c.write(r.ctx, sub, hi) }()
-			waitBlockedBy(t, r.ctx, r.admin, "/* plan held */")
-
-			if err := hold.Rollback(); err != nil {
-				t.Fatalf("release plan: %v", err)
-			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("writer: %v", err)
-				}
-			case <-time.After(20 * time.Second):
-				t.Fatal("the writer never finished: it waits for a plan other than the one it references")
-			}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, domain.Subscription{
+			Code: "create-" + hi.Code, DisplayName: "create", CustomerID: r.custID,
+			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			StartedAt:                 &lockOrderPS,
+			CurrentBillingPeriodStart: &lockOrderPS,
+			CurrentBillingPeriodEnd:   &lockOrderPE,
+			NextBillingAt:             &lockOrderPE,
+			PlanID:                    hi.ID,
 		})
+		done <- err
+	}()
+	waitBlockedBy(t, r.ctx, r.admin, "/* plan held */")
+
+	if err := hold.Rollback(); err != nil {
+		t.Fatalf("release plan: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the create never finished: it waits for a plan other than the one it references")
 	}
 }

@@ -55,13 +55,13 @@ func previewParityScenarios() []previewParityScenario {
 	day := func(n int) time.Time { return parityPS.AddDate(0, 0, n) }
 	var out []previewParityScenario
 	// Every cycle-close shape of the ADR-101 corpus (a subscription split off
-	// from a mid-period add, a split on one plan, a plan change, a scheduled
-	// plan change, a plan change at the interval's start) — the cancel shape
-	// bills through BillOnCancel, not a close.
+	// from a mid-period add, a split on one plan, a plan change, a plan
+	// change at the period end, a plan change at the interval's start) — the
+	// cancel shape bills through BillOnCancel, not a close.
 	totals := map[string]int64{
 		"full-period": 3100, "creation-day-clamp": 2900, "split-subscription-from-a-mid-period-add": 4200,
 		"split-on-one-plan": 3100, "plan-change-mid-period": 1200 + 5700,
-		"scheduled-plan-change-at-boundary": 3100, "plan-change-at-the-interval-start": 9300,
+		"plan-change-at-the-period-end": 3100, "plan-change-at-the-interval-start": 9300,
 	}
 	for _, sc := range intervalCorpus() {
 		if sc.cancelDay > 0 {

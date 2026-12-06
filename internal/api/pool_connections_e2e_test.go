@@ -31,11 +31,6 @@ func TestE2E_PoolConnections_AsManyRequestsAtOnceAsConnections(t *testing.T) {
 		// answer's status, and the customer whose rules lock it waits for.
 		prepare func(r *poolRig, i int) (method, path string, body any, want int, customerID string)
 	}{
-		{"schedule a plan change", func(r *poolRig, i int) (string, string, any, int, string) {
-			cust := r.customer(i)
-			sub := r.subscribe(cust, i)
-			return http.MethodPost, "/v1/subscriptions/" + sub + "/schedule-plan-change", map[string]any{"plan_id": r.planB}, 200, cust
-		}},
 		{"create a subscription", func(r *poolRig, i int) (string, string, any, int, string) {
 			cust := r.customer(i)
 			return http.MethodPost, "/v1/subscriptions", map[string]any{
@@ -232,13 +227,13 @@ func (g *queryGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Trac
 func (*queryGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type poolRig struct {
-	t            *testing.T
-	db           *postgres.DB
-	srv          *Server
-	auth         string
-	tenantID     string
-	planA, planB string
-	running      sync.WaitGroup // the requests still running
+	t        *testing.T
+	db       *postgres.DB
+	srv      *Server
+	auth     string
+	tenantID string
+	planA    string
+	running  sync.WaitGroup // the requests still running
 }
 
 func startPoolRig(t *testing.T, db *postgres.DB) *poolRig {
@@ -260,7 +255,7 @@ func newPoolRigOn(t *testing.T, db *postgres.DB) *poolRig {
 	r := startPoolRig(t, db)
 	r.tenantID = testutil.CreateTestTenant(t, db, "Pool Connections Co")
 	r.auth = "Bearer " + createAPIKeyWithMode(t, db, r.tenantID, false)
-	r.planA, r.planB = r.plan("pool-a"), r.plan("pool-b")
+	r.planA = r.plan("pool-a")
 	return r
 }
 
@@ -286,13 +281,6 @@ func (r *poolRig) customer(i int) string {
 	r.t.Helper()
 	return flowStr(r.call(http.MethodPost, "/v1/customers", map[string]any{
 		"external_id": fmt.Sprintf("pool-%d", i), "display_name": "Pool", "email": fmt.Sprintf("pool%d@example.test", i),
-	}, 201), "id")
-}
-
-func (r *poolRig) subscribe(customerID string, i int) string {
-	r.t.Helper()
-	return flowStr(r.call(http.MethodPost, "/v1/subscriptions", map[string]any{
-		"code": fmt.Sprintf("pool-sub-%d", i), "display_name": "Pool", "customer_id": customerID, "plan_id": r.planA, "billing_time": "calendar",
 	}, 201), "id")
 }
 

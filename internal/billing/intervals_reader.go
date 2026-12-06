@@ -14,8 +14,7 @@ import (
 // every usage window the engine bills comes from these rows: the reader clips
 // them to a window and merges touching rows on one plan. A base fee billed in
 // advance (the day-1 invoice and the close's upcoming-period line) is billed
-// on sub.PlanID; the close reads it after the plan change due at the period
-// end. A subscription with a plan and no row is a bug in the code that
+// on sub.PlanID. A subscription with a plan and no row is a bug in the code that
 // writes the rows, and its billing fails.
 
 // IntervalSnapshotter reads a subscription's billing_intervals rows for the

@@ -24,7 +24,7 @@ import (
 // 2026-11-10).
 //
 // These routes are the request-path takers of the customer-rules lock:
-// subscription create, plan change, customer update and billing profile. A
+// subscription create, customer update and billing profile. A
 // second session holds that lock. The cancel, a route that already converted
 // a deadlock, waits for the subscription row instead. Manual invoice create
 // (a bare header, and with lines) waits for the account's invoice-number row,
@@ -71,9 +71,6 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	}
 	manualInvoices := func(t *testing.T, r *lagRig) int {
 		return flowCount(t, r.db, `SELECT count(*) FROM invoices WHERE customer_id = $1 AND billing_reason = 'manual'`, r.custID)
-	}
-	pending := func(r *lagRig) string {
-		return r.sub().PendingPlanID
 	}
 	customer := func(r *lagRig) map[string]any {
 		return r.must(http.MethodGet, "/v1/customers/"+r.custID, midAt, nil, http.StatusOK)
@@ -126,22 +123,6 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			once: func(t *testing.T, r *lagRig) {
 				if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
 					t.Fatalf("%d subscriptions and %d invoices, want one of each", subs, invs)
-				}
-			},
-		},
-		{
-			name: "plan_change", rig: activeRig, hold: holdCustomerRules,
-			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/schedule-plan-change" },
-			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planB} },
-			at:   midAt, want: http.StatusOK,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if p := pending(r); p != "" {
-					t.Fatalf("plan %s scheduled, want none", p)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if p := pending(r); p != r.planB {
-					t.Fatalf("plan %q scheduled, want plan B", p)
 				}
 			},
 		},

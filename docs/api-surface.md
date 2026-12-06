@@ -181,8 +181,6 @@ A subscription puts a customer on a plan.
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |
 | `POST` | `/v1/subscriptions/{id}/schedule-cancel` | Cancel at the end of the current period. Takes no body. |
 | `DELETE` | `/v1/subscriptions/{id}/scheduled-cancel` | Remove a scheduled cancel |
-| `POST` | `/v1/subscriptions/{id}/schedule-plan-change` | Move the subscription to another plan at the end of the current period. Takes `plan_id` only. |
-| `DELETE` | `/v1/subscriptions/{id}/scheduled-plan-change` | Cancel the scheduled plan change |
 | `POST` | `/v1/subscriptions/{id}/cancel` | Cancel now |
 | `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |
@@ -329,7 +327,6 @@ An event counts toward the billing period its `timestamp` falls in.
 - These actions build the invoice of an ended period at once, with no grace
   period, whether they come through the API or the dashboard:
   - an immediate cancel;
-  - a plan change scheduled, or a scheduled plan change canceled;
   - a scheduled cancel, or its removal;
   - `retry-billing`.
 - Dunning's final cancel waits for the grace period. When retries run out

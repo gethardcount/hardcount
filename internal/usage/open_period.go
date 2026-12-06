@@ -64,9 +64,8 @@ import (
 // read shows the window frozen, it was frozen before this event existed, and
 // nothing counted it.
 //
-// The read is not a lock. A new subscription, or a period close that
-// applies a scheduled plan change, committed between the read and the write
-// can make a flag wrong: the stretch it opens can bill the event. The
+// The read is not a lock. A new subscription committed between the read and
+// the write can make a flag wrong: the stretch it opens can bill the event. The
 // LiteLLM door reads once per /spend request, so for it the gap is the
 // whole request.
 //

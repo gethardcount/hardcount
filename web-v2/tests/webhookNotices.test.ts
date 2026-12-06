@@ -24,6 +24,9 @@ test('paused endpoint gets the notice; an active one does not', () => {
   assert.equal(n.title, 'Endpoint paused')
   assert.match(n.body, /until you resume it/)
   assert.equal(pausedEndpointNotice(true), null)
+  // An endpoint that lists no events gets none after a resume either.
+  assert.match(pausedEndpointNotice(false, [])!.body, /lists no events/)
+  assert.doesNotMatch(pausedEndpointNotice(false, ['invoice.paid'])!.body, /lists no events/)
 })
 
 test('paused notice waits for the endpoint to load', () => {
@@ -45,9 +48,9 @@ test('replay: only the explicit no-match status warns; any other status reads as
   assert.equal(replayToast(undefined).level, 'success')
 })
 
-test('isAllEvents: empty, missing and the * wildcard all mean every event', () => {
+test('isAllEvents: a missing list and the * wildcard mean every event; an empty list none', () => {
   assert.equal(isAllEvents(undefined), true)
-  assert.equal(isAllEvents([]), true)
+  assert.equal(isAllEvents([]), false)
   assert.equal(isAllEvents(['*']), true)
   assert.equal(isAllEvents(['invoice.paid']), false)
 })

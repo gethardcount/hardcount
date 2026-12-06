@@ -13,15 +13,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// openPeriodsSubs answers two active subscriptions: sub_open on pln_a, with
-// a plan change to pln_b pending at the period end, which ingest does not
-// read (an event after the period end is not checked), and sub_c on pln_c.
+// openPeriodsSubs answers two active subscriptions: sub_open on pln_a and
+// sub_c on pln_c.
 type openPeriodsSubs struct{ start, end time.Time }
 
 func (s openPeriodsSubs) ListLiveByCustomer(context.Context, string, string) ([]domain.Subscription, error) {
 	started := s.start.Add(15 * time.Hour)
 	return []domain.Subscription{{
-		ID: "sub_open", Status: domain.SubscriptionActive, PlanID: "pln_a", PendingPlanID: "pln_b", PendingPlanEffectiveAt: &s.end,
+		ID: "sub_open", Status: domain.SubscriptionActive, PlanID: "pln_a",
 		CurrentBillingPeriodStart: &s.start, CurrentBillingPeriodEnd: &s.end, StartedAt: &started,
 	}, {
 		ID: "sub_c", Status: domain.SubscriptionActive, PlanID: "pln_c",
@@ -45,8 +44,7 @@ func (s openPeriodsSubs) ListCustomerMeterCoverageEnds(context.Context, string, 
 }
 
 // countingPricing counts the reads of plan prices. pln_a prices mtr_a from
-// the period start on and mtr_a2 from its end; pln_b prices mtr_b for model
-// x only; pln_c prices mtr_c.
+// the period start on and mtr_a2 from its end; pln_c prices mtr_c.
 type countingPricing struct {
 	end   time.Time
 	reads *int
@@ -63,8 +61,6 @@ func (p countingPricing) priceAt(planID string, at time.Time) pricing.PriceMatch
 		return pricing.PriceMatch{MeterID: "mtr_a", Match: map[string]string{}}
 	case planID == "pln_a":
 		return pricing.PriceMatch{MeterID: "mtr_a2", Match: map[string]string{}}
-	case planID == "pln_b":
-		return pricing.PriceMatch{MeterID: "mtr_b", Match: map[string]string{"model": "x"}}
 	default:
 		return pricing.PriceMatch{MeterID: "mtr_c", Match: map[string]string{}}
 	}
@@ -83,8 +79,8 @@ func (p countingPricing) PriceMatchesAt(_ context.Context, _ string, pins []pric
 // Ingest reads a customer's open periods on every event. The prices each
 // plan has at each pin are one read, however many subscriptions and pins the
 // customer has. Only the period's plans are read, at their pins: not
-// the plans from the period end on, or a pending change's plan. And the
-// floor is the first billing interval's start.
+// the plans from the period end on. And the floor is the first billing
+// interval's start.
 //
 // Mutation: read each (plan, pin) on its own, and the subscriptions below
 // cost two reads.

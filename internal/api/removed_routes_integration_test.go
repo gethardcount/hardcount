@@ -55,7 +55,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		"billing_time": "anniversary",
 	}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
-	// A second plan to schedule a change onto, and an item id: a
+	// A second plan to name in a plan change, and an item id: a
 	// subscription has no items, so no id names one.
 	otherPlanID := flowStr(call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan-2", "name": "Removed Plan 2", "currency": "USD",
@@ -228,19 +228,31 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			body:       map[string]any{"plan_id": planID},
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
-		// A subscription holds one plan: its plan change is scheduled and
-		// canceled on the subscription, and no item is removed.
+		// A subscription holds one plan, and its plan does not change at a
+		// period's end: nothing replaces an item's plan change, scheduling a
+		// plan change or canceling one. The kept call reads the
+		// subscription.
 		{
 			name:   "subscription item plan change",
 			method: "PATCH", path: "/v1/subscriptions/" + subID + "/items/" + itemID,
 			body:       map[string]any{"new_plan_id": otherPlanID},
-			keptMethod: "POST", kept: "/v1/subscriptions/" + subID + "/schedule-plan-change",
-			keptBody: map[string]any{"plan_id": otherPlanID},
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
 		{
 			name:   "subscription item pending change cancel",
 			method: "DELETE", path: "/v1/subscriptions/" + subID + "/items/" + itemID + "/pending-change",
-			keptMethod: "DELETE", kept: "/v1/subscriptions/" + subID + "/scheduled-plan-change",
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		{
+			name:   "subscription scheduled plan change",
+			method: "POST", path: "/v1/subscriptions/" + subID + "/schedule-plan-change",
+			body:       map[string]any{"plan_id": otherPlanID},
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		{
+			name:   "subscription scheduled plan change cancel",
+			method: "DELETE", path: "/v1/subscriptions/" + subID + "/scheduled-plan-change",
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
 		{
 			name:   "subscription remove item",
@@ -282,11 +294,11 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		})
 	}
 
-	// The kept plan-change calls scheduled a change and canceled it: the
-	// subscription is still on its plan, with nothing scheduled.
+	// The removed plan-change calls changed nothing: the subscription is
+	// still on its plan.
 	read := call("GET", "/v1/subscriptions/"+subID, nil).want(t, 200, "read subscription").body
-	if flowStr(read, "plan_id") != planID || flowStr(read, "pending_plan_id") != "" {
-		t.Errorf("subscription plan_id=%q pending_plan_id=%q, want %q and none", flowStr(read, "plan_id"), flowStr(read, "pending_plan_id"), planID)
+	if flowStr(read, "plan_id") != planID {
+		t.Errorf("subscription plan_id=%q, want %q", flowStr(read, "plan_id"), planID)
 	}
 
 	// A customer is no longer assigned a dunning policy: the field is one the

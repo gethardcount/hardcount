@@ -249,23 +249,21 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	}
 }
 
-// A period's close, and the plan change it makes, show on the next ask: the
-// usage is billed with the base fee, and the close's invoice draws the credit.
+// A period's close shows on the next ask: the usage is billed with the base
+// fee, and the close's invoice draws the credit.
 func TestGate_PeriodClose(t *testing.T) {
 	r := newLagRigGranted(t, "in_arrears", 20000)
 	expect := gateOnTwoServers(r)
 	at := lagP0.AddDate(0, 0, 10)
 	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
 	expect("in the period", at, 18000)
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", at, map[string]any{"plan_id": r.planB}, http.StatusOK)
-	expect("a scheduled plan change", at, 18000)
 
 	closed := lagB.Add(2 * time.Hour)
 	if n := r.run(closed); n != 1 {
 		t.Fatalf("%d invoices at the close, want 1", n)
 	}
-	if s := r.sub(); s.PlanID != r.planB || s.Status != domain.SubscriptionActive {
-		t.Fatalf("after the close: plan %s %s, want plan B active", s.PlanID, s.Status)
+	if s := r.sub(); s.PlanID != r.planA || s.Status != domain.SubscriptionActive {
+		t.Fatalf("after the close: plan %s %s, want plan A active", s.PlanID, s.Status)
 	}
 	expect("after the close", closed, 15000) // 20000 - 2000 of usage - 3000 base
 

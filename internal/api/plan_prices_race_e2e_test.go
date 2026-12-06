@@ -257,30 +257,6 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 	})
 }
 
-// TestE2E_PlanPrices_PlanChangeAgainstPriceWrites (C10): a plan change from
-// plan A to plan B, scheduled for the period's end, against a price write on
-// each plan, many times. The change takes plan B FOR KEY SHARE after its
-// subscription row; a price write takes one plan FOR UPDATE. No cycle: no
-// request fails with a deadlock (40P01 answers 500).
-func TestE2E_PlanPrices_PlanChangeAgainstPriceWrites(t *testing.T) {
-	r := newPPRig(t, "c10")
-	calls := r.meter("calls")
-	planA, aIDs := r.plan("plan_a", perUnit(calls, "1", nil))
-	planB, bIDs := r.plan("plan_b", perUnit(calls, "2", nil))
-	for i := 0; i < 20; i++ {
-		cust := r.customer("pp-c10-" + string(rune('a'+i)))
-		sub, _, _ := r.subscribe(time.Time{}, cust, planA)
-		change := r.async(http.MethodPost, "/v1/subscriptions/"+sub+"/schedule-plan-change", map[string]any{"plan_id": planB})
-		ea := r.async(http.MethodPatch, "/v1/plans/"+planA+"/prices/"+aIDs[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "1"})
-		eb := r.async(http.MethodPatch, "/v1/plans/"+planB+"/prices/"+bIDs[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "2"})
-		for what, ch := range map[string]<-chan ppResp{"plan change": change, "edit A": ea, "edit B": eb} {
-			if got := wait(t, what, ch); got.code != http.StatusOK {
-				t.Fatalf("run %d %s: %d %s (a 500 is the deadlock in the server log)", i, what, got.code, got.raw)
-			}
-		}
-	}
-}
-
 // TestE2E_PlanPrices_OverrideStampAfterItsLocks (round 2): an override write
 // stamps its window after its locks, with the database's wall clock, so a
 // write that waited for a price write across a period start does not change
