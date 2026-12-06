@@ -52,7 +52,7 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 				overrides := map[string]any{"currency": in.currency, "plan_code": in.code}
 				if markup != "" {
 					// As the handler reads a JSON number.
-					overrides[markupKey] = decimal.RequireFromString(markup)
+					overrides[markupKey] = jsonNumber(markup)
 				}
 				preview, err := f.svc.Preview(ctx, in.key, overrides)
 				if err != nil {

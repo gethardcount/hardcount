@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
@@ -93,8 +93,9 @@ type PreviewRequest struct {
 	Overrides map[string]jsontext.Value `json:"overrides"`
 }
 
-// readOverrides decodes the overrides for the service. A JSON number is read
-// as an exact decimal, not a float64, so a markup of 12.3 prices at 12.3.
+// readOverrides decodes the overrides for the service. A JSON number is
+// kept as the text it was written in, not read as a float64, so a markup of
+// 12.3 prices at 12.3; the service reads it (overrideDecimal).
 func readOverrides(raw map[string]jsontext.Value) (map[string]any, error) {
 	if raw == nil {
 		return nil, nil
@@ -102,16 +103,12 @@ func readOverrides(raw map[string]jsontext.Value) (map[string]any, error) {
 	out := make(map[string]any, len(raw))
 	for k, v := range raw {
 		if v.Kind() == '0' {
-			d, err := domain.ParseDecimalString(k, string(v))
-			if err != nil {
-				return nil, err
-			}
-			out[k] = d
+			out[k] = jsonNumber(v)
 			continue
 		}
 		var x any
 		if err := json.Unmarshal(v, &x); err != nil {
-			return nil, err
+			return nil, errs.Invalid("overrides", fmt.Sprintf("override %q cannot be read: %v", k, err))
 		}
 		out[k] = x
 	}

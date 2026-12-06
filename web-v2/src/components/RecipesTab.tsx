@@ -206,9 +206,13 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     onError: (err) => showApiError(err, 'Install failed'),
   })
 
+  // A changed setting makes the preview shown out of date, so it goes.
   const setOverride = (k: string, v: string | number) => {
     setOverrides(prev => ({ ...prev, [k]: v }))
+    setPreview(null)
   }
+  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? String(schema.default ?? '')
+  const invalid = !installed && recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema)))
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -239,7 +243,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
                 <OverrideField
                   key={schema.key}
                   schema={schema}
-                  value={overrides[schema.key] ?? String(schema.default ?? '')}
+                  value={valueOf(schema)}
                   onChange={(v) => setOverride(schema.key, v)}
                   disabled={installed}
                 />
@@ -283,14 +287,14 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
             <Button
               variant="outline"
               onClick={() => previewMutation.mutate()}
-              disabled={previewMutation.isPending}
+              disabled={previewMutation.isPending || invalid}
             >
               {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
               Preview
             </Button>
             <Button
               onClick={() => installMutation.mutate()}
-              disabled={installMutation.isPending || !!recipe.instantiated}
+              disabled={installMutation.isPending || !!recipe.instantiated || invalid}
             >
               {installMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Sparkles size={14} className="mr-1.5" />}
               {recipe.instantiated ? 'Already installed' : 'Install recipe'}
@@ -311,6 +315,12 @@ const OVERRIDE_LABELS: Record<string, { label: string; hint?: string }> = {
   markup_percent: { label: 'Markup (%)', hint: 'Added to every list price: 30 puts each price 30% above list' },
 }
 
+// A decimal goes as the text typed, so the server reads it exactly; it
+// checks the range and says what is wrong. Here only its shape is checked.
+function overrideValueOk(schema: RecipeOverride, value: string | number): boolean {
+  return schema.type !== 'decimal' || /^\d+(\.\d+)?$/.test(String(value).trim())
+}
+
 function overrideLabel(key: string): string {
   return OVERRIDE_LABELS[key]?.label ?? (key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' '))
 }
@@ -329,8 +339,8 @@ function OverrideField({
   const id = `override-${schema.key}`
   const label = overrideLabel(schema.key)
   const hint = OVERRIDE_LABELS[schema.key]?.hint
-  // A decimal goes as the text typed, so the server reads it exactly.
-  const decimalInvalid = schema.type === 'decimal' && !/^\d+(\.\d+)?$/.test(String(value).trim())
+  // The installed view shows the recorded value, which the server took.
+  const decimalInvalid = !disabled && !overrideValueOk(schema, value)
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
@@ -349,7 +359,7 @@ function OverrideField({
         pattern={schema.pattern}
         disabled={disabled}
       />
-      {decimalInvalid && <p className="text-xs text-destructive mt-1">Enter a number from 0 to 1000, such as 30 or 12.5.</p>}
+      {decimalInvalid && <p className="text-xs text-destructive mt-1">Enter a number, such as 30 or 12.5.</p>}
     </div>
   )
 }

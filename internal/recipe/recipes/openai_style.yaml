@@ -19,9 +19,9 @@ description: |
 
   Each price is OpenAI's public list rate plus your markup. A markup of
   30 makes each price 30% above list; 0, the default, keeps list prices.
-  Before installing, you can also set the currency and the plan's name.
-  A recipe installs once: installing it again returns the first install,
-  whatever markup you send.
+  Before installing, you can also set the currency, the plan's name and
+  its ID. A recipe installs once; after that, change prices on the plan's
+  page.
 
 overridable:
   - key: currency

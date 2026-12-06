@@ -26,7 +26,7 @@ export type InstantiateRecipeBody = {
      * markup that gives a price more than 12 decimal places is
      * refused with 422, naming the price.
      * Installing an installed recipe again returns the first
-     * install, whatever markup it carries.
+     * install, also when it carries another markup.
      */
   overrides?: InstantiateRecipeBodyOverrides;
 };

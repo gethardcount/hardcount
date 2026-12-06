@@ -87,7 +87,7 @@ curl -s -X POST "$HARDCOUNT/v1/recipes/openai_style/instantiate" \
 ```
 
 **You see:** the two recipes, then the recipe you applied and its new
-plan, whose prices are OpenAI's list prices plus 30%:
+plan:
 
 ```text
 [{"key":"anthropic_style","name":"Anthropic (Claude) token pricing"},{"key":"openai_style","name":"OpenAI (GPT) token pricing"}]
@@ -102,13 +102,15 @@ The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
   a number or a string holding one, such as `30` or `"12.5"`.
 - **Hardcount does not round a marked-up price.** A markup that would give
   a price more than 12 decimal places is refused with 422, naming the
-  price.
+  price. A markup with at most two decimal places, such as `12.5` or
+  `7.25`, fits every price of both recipes.
 - **The markup counts only when the recipe writes the prices.** After
   that they are ordinary prices: you change one as any other, and the
   install record keeps the markup, as `"30"`.
 - **Applying a recipe a second time returns the setup it made the first
   time,** so the overrides count only on the first apply, the markup
-  included.
+  included. A second apply with a markup or other value the first would
+  refuse is refused too.
 
 ## Price a model a recipe does not cover
 

@@ -3436,8 +3436,9 @@ components:
           additionalProperties: true
           description: |
             The overrides the install was sent, as sent (`{}` when none).
-            Defaults are not filled in. A number is kept as a string holding
-            it: `markup_percent` sent as `30` reads `"30"`.
+            Defaults are not filled in. A decimal value is kept as the string
+            of its number: `markup_percent` sent as `30` reads `"30"`, and
+            `12.50` or `" 12.50"` reads `"12.5"`.
         created_objects:
           $ref: "#/components/schemas/RecipeCreatedObjects"
         created_at:
@@ -3454,7 +3455,7 @@ components:
         id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
         recipe_key: anthropic_style
-        recipe_version: 12.0.0
+        recipe_version: 14.1.0
         overrides:
           plan_name: Claude API
         created_objects:
@@ -3512,7 +3513,7 @@ components:
             $ref: "#/components/schemas/RecipePlan"
       example:
         key: anthropic_style
-        version: 12.0.0
+        version: 14.1.0
         name: Anthropic (Claude) token pricing
         summary: |
           Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -3535,9 +3536,11 @@ components:
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Anthropic's public list rates — a starting point you'll
-          edit to your own margins after setup. Before installing, you can set the
-          currency and the plan's name.
+          Each price is Anthropic's public list rate plus your markup. A markup of
+          30 makes each price 30% above list; 0, the default, keeps list prices.
+          Before installing, you can also set the currency, the plan's name and
+          its ID. A recipe installs once; after that, change prices on the plan's
+          page.
         overridable:
           - key: currency
             type: string
@@ -3630,7 +3633,7 @@ components:
               $ref: "#/components/schemas/RecipeInstance"
       example:
         key: anthropic_style
-        version: 12.0.0
+        version: 14.1.0
         name: Anthropic (Claude) token pricing
         summary: |
           Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -3653,9 +3656,11 @@ components:
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Anthropic's public list rates — a starting point you'll
-          edit to your own margins after setup. Before installing, you can set the
-          currency and the plan's name.
+          Each price is Anthropic's public list rate plus your markup. A markup of
+          30 makes each price 30% above list; 0, the default, keeps list prices.
+          Before installing, you can also set the currency, the plan's name and
+          its ID. A recipe installs once; after that, change prices on the plan's
+          page.
         overridable:
           - key: currency
             type: string
@@ -3737,7 +3742,7 @@ components:
           id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
           recipe_key: anthropic_style
-          recipe_version: 12.0.0
+          recipe_version: 14.1.0
           overrides:
             plan_name: Claude API
           created_objects:
@@ -3765,7 +3770,7 @@ components:
               $ref: "#/components/schemas/RecipeCreates"
       example:
         key: anthropic_style
-        version: 12.0.0
+        version: 14.1.0
         name: Anthropic (Claude) token pricing
         summary: |
           Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -3788,9 +3793,11 @@ components:
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Prices start at Anthropic's public list rates — a starting point you'll
-          edit to your own margins after setup. Before installing, you can set the
-          currency and the plan's name.
+          Each price is Anthropic's public list rate plus your markup. A markup of
+          30 makes each price 30% above list; 0, the default, keeps list prices.
+          Before installing, you can also set the currency, the plan's name and
+          its ID. A recipe installs once; after that, change prices on the plan's
+          page.
         overridable:
           - key: currency
             type: string
@@ -3999,7 +4006,7 @@ components:
             type: string
       example:
         key: anthropic_style
-        version: 12.0.0
+        version: 14.1.0
         objects:
           meters:
             - event_name: tokens
@@ -22254,7 +22261,7 @@ paths:
               example:
                 data:
                   - key: anthropic_style
-                    version: 12.0.0
+                    version: 14.1.0
                     name: Anthropic (Claude) token pricing
                     summary: |
                       Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -22277,9 +22284,11 @@ paths:
                           cache writes)
                         • A monthly plan your customers subscribe to
 
-                      Prices start at Anthropic's public list rates — a starting point you'll
-                      edit to your own margins after setup. Before installing, you can set the
-                      currency and the plan's name.
+                      Each price is Anthropic's public list rate plus your markup. A markup of
+                      30 makes each price 30% above list; 0, the default, keeps list prices.
+                      Before installing, you can also set the currency, the plan's name and
+                      its ID. A recipe installs once; after that, change prices on the plan's
+                      page.
                     overridable:
                       - key: currency
                         type: string
@@ -22361,7 +22370,7 @@ paths:
                       id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                       tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                       recipe_key: anthropic_style
-                      recipe_version: 12.0.0
+                      recipe_version: 14.1.0
                       overrides:
                         plan_name: Claude API
                       created_objects:
@@ -22418,7 +22427,7 @@ paths:
                   - id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     recipe_key: anthropic_style
-                    recipe_version: 12.0.0
+                    recipe_version: 14.1.0
                     overrides:
                       plan_name: Claude API
                     created_objects:
@@ -22467,7 +22476,7 @@ paths:
                 $ref: "#/components/schemas/RecipeDetail"
               example:
                 key: anthropic_style
-                version: 12.0.0
+                version: 14.1.0
                 name: Anthropic (Claude) token pricing
                 summary: |
                   Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -22490,9 +22499,11 @@ paths:
                       cache writes)
                     • A monthly plan your customers subscribe to
 
-                  Prices start at Anthropic's public list rates — a starting point you'll
-                  edit to your own margins after setup. Before installing, you can set the
-                  currency and the plan's name.
+                  Each price is Anthropic's public list rate plus your markup. A markup of
+                  30 makes each price 30% above list; 0, the default, keeps list prices.
+                  Before installing, you can also set the currency, the plan's name and
+                  its ID. A recipe installs once; after that, change prices on the plan's
+                  page.
                 overridable:
                   - key: currency
                     type: string
@@ -22637,7 +22648,7 @@ paths:
                 $ref: "#/components/schemas/RecipePreviewResult"
               example:
                 key: anthropic_style
-                version: 12.0.0
+                version: 14.1.0
                 objects:
                   meters:
                     - event_name: tokens
@@ -22780,7 +22791,7 @@ paths:
                     markup that gives a price more than 12 decimal places is
                     refused with 422, naming the price.
                     Installing an installed recipe again returns the first
-                    install, whatever markup it carries.
+                    install, also when it carries another markup.
             example:
               overrides:
                 plan_name: Claude API
@@ -22797,7 +22808,7 @@ paths:
                 id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 recipe_key: anthropic_style
-                recipe_version: 12.0.0
+                recipe_version: 14.1.0
                 overrides:
                   plan_name: Claude API
                 created_objects:

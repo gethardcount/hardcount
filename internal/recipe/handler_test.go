@@ -14,7 +14,8 @@ import (
 
 // TestRecipePreview_ReadsAMarkupExactly sends markup_percent as a JSON number
 // and as a string: both give the same prices, at list × 1.125. A number with
-// more digits than a float64 holds is refused with the digits as sent.
+// more digits than a float64 holds is refused with the digits as sent; as a
+// float64 it would read 100000.
 func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
 	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil)).Routes()
 	post := func(body string) *httptest.ResponseRecorder {
@@ -46,8 +47,8 @@ func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
 		t.Error("no claude-opus-4.5 input price in the preview")
 	}
 
-	long := post(`{"overrides":{"markup_percent":12.345678901234567891}}`)
-	if long.Code != http.StatusUnprocessableEntity || !strings.Contains(long.Body.String(), "12.345678901234567891%") {
-		t.Errorf("long markup: %d %s, want 422 naming 12.345678901234567891%%", long.Code, long.Body)
+	long := post(`{"overrides":{"markup_percent":99999.999999999999}}`)
+	if long.Code != http.StatusUnprocessableEntity || !strings.Contains(long.Body.String(), "got 99999.999999999999") {
+		t.Errorf("long markup: %d %s, want 422 naming 99999.999999999999", long.Code, long.Body)
 	}
 }

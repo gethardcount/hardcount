@@ -116,7 +116,7 @@ func markUp(prices []domain.RecipePrice, markup decimal.Decimal) ([]domain.Recip
 		raise := func(field string, d decimal.Decimal) (decimal.Decimal, error) {
 			r, err := domain.CheckRate(field, d.Mul(factor))
 			if err != nil {
-				return decimal.Decimal{}, fmt.Errorf("a markup of %s%% makes the %s price for %s %s cents, which a price cannot hold: %w",
+				return decimal.Decimal{}, fmt.Errorf("a markup of %s%% makes the %s price for %s %s cents, which a price cannot hold (%w). A markup with fewer decimal places fits",
 					markup, p.Meter, labelText(p.DimensionMatch), d.Mul(factor), err)
 			}
 			return r, nil
@@ -191,7 +191,7 @@ func checkOverrideValue(ov domain.RecipeOverride, v any) (any, error) {
 	case "string":
 		s, ok := v.(string)
 		if !ok {
-			return nil, fmt.Errorf("override %q must be string, got %T", ov.Key, v)
+			return nil, fmt.Errorf("override %q must be a string, got %s", ov.Key, kindOf(v))
 		}
 		if ov.MaxLength > 0 && len(s) > ov.MaxLength {
 			return nil, fmt.Errorf("override %q exceeds max length %d", ov.Key, ov.MaxLength)
@@ -221,21 +221,56 @@ func checkOverrideValue(ov domain.RecipeOverride, v any) (any, error) {
 	return v, nil
 }
 
-// overrideDecimal reads a decimal choice: a decimal.Decimal (the handler
-// reads a JSON number as one, exactly) or a string holding a number. A float
-// is refused, because it may not hold the number the caller wrote.
+// jsonNumber is a JSON number as the caller wrote it. The handler keeps the
+// text, so overrideDecimal reads it exactly, as it reads a string.
+type jsonNumber string
+
+// decimalChoiceLimits bound a decimal choice as a price amount is bounded.
+// CheckDecimal decides them from the digits and the exponent, before any
+// arithmetic: a value such as 1e-50000000 would otherwise take seconds to
+// compare.
+var decimalChoiceLimits = domain.DecimalLimits{IntDigits: 18, Scale: 12}
+
+// overrideDecimal reads a decimal choice: a JSON number or a string holding
+// one, exactly. A Go float is refused, because it may not hold the number
+// the caller wrote.
 func overrideDecimal(key string, v any) (decimal.Decimal, error) {
+	var text string
 	switch x := v.(type) {
-	case decimal.Decimal:
-		return x, nil
+	case jsonNumber:
+		text = string(x)
 	case string:
-		d, err := domain.ParseDecimalString(key, x)
-		if err != nil {
-			return decimal.Decimal{}, fmt.Errorf("override %q must be a number, such as 30 or \"12.5\", got %q", key, x)
-		}
-		return d, nil
+		text = x
 	default:
-		return decimal.Decimal{}, fmt.Errorf("override %q must be a number, got %T", key, v)
+		return decimal.Decimal{}, fmt.Errorf("override %q must be a number, such as 30 or \"12.5\", got %s", key, kindOf(v))
+	}
+	d, err := domain.ParseDecimalString(key, text)
+	if err == nil {
+		d, err = domain.CheckDecimal(key, d, decimalChoiceLimits)
+	}
+	if err != nil {
+		return decimal.Decimal{}, fmt.Errorf("override %q: %w", key, err)
+	}
+	return d, nil
+}
+
+// kindOf names a decoded JSON value's kind for an error message.
+func kindOf(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case jsonNumber:
+		return "a number"
+	case bool:
+		return "true or false"
+	case []any:
+		return "an array"
+	case map[string]any:
+		return "an object"
+	default:
+		return fmt.Sprintf("%T", v)
 	}
 }
 

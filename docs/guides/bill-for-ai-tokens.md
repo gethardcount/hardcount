@@ -150,7 +150,7 @@ line, such as "Tokens (claude-sonnet-4.5 · input)". Its quantity is the
 period's total for that kind; the amount is rounded to whole cents once.
 
 Say the customer made 1,000 calls like the one in step 2 in June. With the
-recipe's Claude Sonnet 4.5 prices:
+recipe's Claude Sonnet 4.5 prices and no markup:
 
 | Line | Quantity | Price per million | Amount |
 |---|---|---|---|

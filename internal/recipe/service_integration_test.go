@@ -209,13 +209,14 @@ func TestService_Instantiate_RLSIsolation(t *testing.T) {
 // (ADR-085): a second apply on an already-installed recipe is a no-op that
 // returns the EXISTING instance — never a 409, never a duplicate plan, also
 // when it carries another markup. The badge is the idempotency gate; it
-// short-circuits before any write.
+// short-circuits before any write. The markup is kept as its number's
+// string: " 12.50" reads "12.5".
 func TestService_Instantiate_Idempotent(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "idempotent apply")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	first, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: "12.5"}, InstantiateOptions{})
+	first, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: " 12.50"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}

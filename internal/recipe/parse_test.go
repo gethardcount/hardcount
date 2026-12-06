@@ -29,6 +29,26 @@ func TestParseRecipe_RefusesRemovedMeterFields(t *testing.T) {
 	}
 }
 
+// TestParseRecipe_RefusesABadChoice: a file that declares the built-in
+// markup_percent, or a default its own rules refuse, fails the load, not
+// every render.
+func TestParseRecipe_RefusesABadChoice(t *testing.T) {
+	choice := func(lines string) string {
+		return strings.Replace(catalogRecipe, "name: Catalog check\n", "name: Catalog check\noverridable:\n"+lines, 1)
+	}
+	for name, yaml := range map[string]string{
+		"built in":           choice("  - key: markup_percent\n    type: decimal\n    default: '0'\n"),
+		"default not listed": choice("  - key: currency\n    type: string\n    default: JPY\n    enum: [USD, EUR]\n"),
+		"default not text":   choice("  - key: rate\n    type: decimal\n    default: 5\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseRecipe([]byte(yaml)); err == nil {
+				t.Fatalf("parseRecipe accepted it:\n%s", yaml)
+			}
+		})
+	}
+}
+
 // TestParseRecipe_RejectsUnknownKey: a misspelled key must fail the load,
 // not decode to the field's zero value.
 func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
