@@ -1,5 +1,5 @@
 key: anthropic_style
-version: 12.0.0
+version: 13.0.0
 name: Anthropic (Claude) token pricing
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -50,7 +50,6 @@ plans:
     name: '{{ .plan_name }}'
     currency: '{{ .currency }}'
     billing_interval: monthly
-    base_amount_cents: 0
     prices:
       # Claude Opus 4.5 — input $5.00 / output $25.00 per million (per-token).
       # Cache multiples as everywhere: read 0.1×, 5m write 1.25×, 1h write 2×.

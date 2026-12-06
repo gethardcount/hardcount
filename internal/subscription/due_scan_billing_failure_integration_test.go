@@ -19,10 +19,9 @@ import (
 // by raw SQL so a test can put the row in any shape, including shapes no
 // writer produces (a stale record).
 type bfRow struct {
-	id                string
-	status            string // default active
-	nextBilling       time.Time
-	cancelAtPeriodEnd bool
+	id          string
+	status      string // default active
+	nextBilling time.Time
 
 	// The saved record. failedFor nil = no record.
 	failedFor   *time.Time
@@ -94,15 +93,13 @@ func (s *bfSeed) sub(r bfRow) string {
 	s.exec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
-			cancel_at_period_end,
 			livemode,
 			billing_failed_for, billing_failure_count, billing_failed_at, billing_next_attempt_at, billing_last_error,
 			created_at, updated_at
 		) VALUES ($1, $2, $1, $1, (SELECT id FROM customers WHERE tenant_id = $2 LIMIT 1),
 		          (SELECT id FROM plans WHERE tenant_id = $2 LIMIT 1), $3, 'calendar',
-		          $4, $5, $5, $6, false, $7, $8, $9, $10, $11, $4, $4)`,
+		          $4, $5, $5, false, $6, $7, $8, $9, $10, $4, $4)`,
 		r.id, s.tenantID, r.status, r.nextBilling.Add(-30*24*time.Hour), r.nextBilling,
-		r.cancelAtPeriodEnd,
 		postgres.NullableTime(r.failedFor), r.count, failedAt, postgres.NullableTime(r.nextAttempt), lastErr)
 	return r.id
 }
@@ -260,8 +257,7 @@ func TestDueScans_RecordForAnotherDueInstantDoesNotGate(t *testing.T) {
 // TestDueScans_AdmitAtNextBillingAtOnly: the due instant is next_billing_at.
 // Each scan admits an active subscription once next_billing_at is at or
 // before dueBy (the run's instant less the invoice grace), and no earlier. A
-// subscription scheduled to cancel is due at the same instant, its period's
-// end, and a canceled one is never due.
+// canceled subscription is never due.
 //
 // Mutation seams: make either scan's comparison strict (<) and its first
 // step fails; admit a row before its next_billing_at and an earlier step
@@ -270,7 +266,7 @@ func TestDueScans_AdmitAtNextBillingAtOnly(t *testing.T) {
 	s := newBFSeed(t, "nba")
 	s.sub(bfRow{id: "sub_nba_due", nextBilling: s.now.Add(-time.Hour)})
 	s.sub(bfRow{id: "sub_nba_grace", nextBilling: s.now.Add(-30 * time.Minute)})
-	s.sub(bfRow{id: "sub_nba_flagged", nextBilling: s.now.Add(time.Hour), cancelAtPeriodEnd: true})
+	s.sub(bfRow{id: "sub_nba_later", nextBilling: s.now.Add(time.Hour)})
 	s.sub(bfRow{id: "sub_nba_canceled", status: "canceled", nextBilling: s.now.Add(-48 * time.Hour)})
 
 	scans := []struct {
@@ -293,7 +289,7 @@ func TestDueScans_AdmitAtNextBillingAtOnly(t *testing.T) {
 			}{
 				{"dueBy exactly the oldest next_billing_at", s.now.Add(-time.Hour), []string{"sub_nba_due"}},
 				{"dueBy now", s.now, []string{"sub_nba_due", "sub_nba_grace"}},
-				{"dueBy the flagged period's end", s.now.Add(time.Hour), []string{"sub_nba_due", "sub_nba_grace", "sub_nba_flagged"}},
+				{"dueBy the later period's end", s.now.Add(time.Hour), []string{"sub_nba_due", "sub_nba_grace", "sub_nba_later"}},
 			} {
 				got, err := c.scan(step.dueBy)
 				if err != nil {

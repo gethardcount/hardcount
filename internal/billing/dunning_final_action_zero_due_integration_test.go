@@ -25,6 +25,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/gethardcount/hardcount/internal/webhook"
+	"github.com/shopspring/decimal"
 )
 
 // A credit note that leaves a dunned invoice with nothing due marks it paid in
@@ -45,8 +46,8 @@ func TestExhaustOnEntry_AfterCreditNoteToZero_NoFinalAction(t *testing.T) {
 	runID := r.dueRun(domain.ResolutionActionFailed)
 
 	cn, err := r.cnSvc.Create(r.ctx, r.tenantID, creditnote.CreateInput{
-		InvoiceID: r.day1.ID, Reason: "waived",
-		Lines: []creditnote.CreditLineInput{{Description: "waive the invoice", Quantity: 1, UnitAmountCents: r.day1.AmountDueCents}},
+		InvoiceID: r.unpaid.ID, Reason: "waived",
+		Lines: []creditnote.CreditLineInput{{Description: "waive the invoice", Quantity: 1, UnitAmountCents: r.unpaid.AmountDueCents}},
 	})
 	if err != nil {
 		t.Fatalf("create credit note: %v", err)
@@ -77,7 +78,7 @@ type zeroDueFinalActionRig struct {
 	tenantID  string
 	cust      domain.Customer
 	sub       domain.Subscription
-	day1      domain.Invoice
+	unpaid    domain.Invoice
 	subStore  *subscription.PostgresStore
 	invStore  *invoice.PostgresStore
 	creditSvc *credit.Service
@@ -87,8 +88,8 @@ type zeroDueFinalActionRig struct {
 	policy    domain.DunningPolicy
 }
 
-// newZeroDueFinalActionRig is a 49.00 in-advance subscription whose period
-// began 15 days ago, its unpaid day-1 invoice, and dunning with a policy of
+// newZeroDueFinalActionRig is a subscription whose period began 15 days ago,
+// the unpaid 49.00 invoice of its last period, and dunning with a policy of
 // one retry, then cancel and write off. Events go to the real outboxes.
 func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig {
 	t.Helper()
@@ -115,21 +116,16 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	plan, _, err := pricing.NewService(pricingStore).CreatePlan(ctx, r.tenantID, pricing.CreatePlanInput{
-		Code: "pro-adv", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 4900, BaseBillTiming: domain.BillInAdvance,
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	plan, meter := meteredPlan(t, ctx, pricing.NewService(pricingStore), r.tenantID, "pro-usage")
 
 	// The period began 15 days ago and has not ended, so a final action's
 	// cancel would take effect now.
 	periodStart := time.Now().UTC().AddDate(0, 0, -15).Truncate(time.Second)
-	periodEnd := periodStart.AddDate(0, 1, 0)
+	lastStart := periodStart.AddDate(0, -1, 0)
 	clk := clock.NewFake(periodStart.Add(time.Minute))
+	usageStore := usage.NewPostgresStore(db)
 	e := billing.NewEngine(
-		&subStoreAdapter{r.subStore}, &usageStoreAdapter{usage.NewPostgresStore(db)},
+		&subStoreAdapter{r.subStore}, &usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{r.invStore},
 		r.creditSvc, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clk,
 	)
@@ -145,17 +141,23 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 		Code: "sub-zero-due", DisplayName: "Zero Due", CustomerID: r.cust.ID,
 		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
+		StartedAt: &lastStart, CurrentBillingPeriodStart: &lastStart, CurrentBillingPeriodEnd: &periodStart,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, periodStart, periodEnd, periodEnd, 0)
-	r.sub.CurrentBillingPeriodStart = &periodStart
-	r.sub.CurrentBillingPeriodEnd = &periodEnd
-	r.day1, err = e.BillOnCreate(ctx, r.sub)
-	if err != nil || r.day1.Status != domain.InvoiceFinalized || r.day1.PaymentStatus == domain.PaymentSucceeded || r.day1.AmountDueCents != 4900 {
-		t.Fatalf("day-1 invoice: %v status=%s payment=%s due=%d, want finalized and unpaid with 4900 due", err, r.day1.Status, r.day1.PaymentStatus, r.day1.AmountDueCents)
+	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart, 0)
+	if _, err := usage.NewService(usageStore).Ingest(ctx, r.tenantID, usage.IngestInput{
+		CustomerID: r.cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(lastPeriodCents), Timestamp: ptrTime(lastStart.AddDate(0, 0, 2)),
+	}); err != nil {
+		t.Fatalf("ingest usage: %v", err)
+	}
+	r.unpaid = closeLastPeriod(t, ctx, e, r.invStore, r.tenantID, r.sub.ID, periodStart.Add(time.Minute))
+	if r.unpaid.Status != domain.InvoiceFinalized || r.unpaid.PaymentStatus == domain.PaymentSucceeded || r.unpaid.AmountDueCents != lastPeriodCents {
+		t.Fatalf("last period's invoice: status=%s payment=%s due=%d, want finalized and unpaid with %d due", r.unpaid.Status, r.unpaid.PaymentStatus, r.unpaid.AmountDueCents, lastPeriodCents)
+	}
+	if r.sub, err = r.subStore.Get(ctx, r.tenantID, r.sub.ID); err != nil {
+		t.Fatalf("re-read subscription: %v", err)
 	}
 	clk.Set(time.Now())
 
@@ -183,18 +185,18 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 	return r
 }
 
-// dueRun is the day-1 invoice's dunning run with its one retry used and due
+// dueRun is the unpaid invoice's dunning run with its one retry used and due
 // now, so the next tick exhausts it. resolution is its last outcome
 // (action_failed for a final action being tried again), or "" for none.
 func (r *zeroDueFinalActionRig) dueRun(resolution domain.DunningResolution) string {
 	r.t.Helper()
-	runID := "run_" + r.day1.ID
+	runID := "run_" + r.unpaid.ID
 	now := time.Now().UTC()
 	r.exec(`
 		INSERT INTO invoice_dunning_runs (id, tenant_id, invoice_id, customer_id, state, reason, resolution,
 			attempt_count, last_attempt_at, next_action_at, paused, created_at, updated_at, livemode)
 		VALUES ($1, $2, $3, $4, 'active', 'payment_failed', NULLIF($5, ''), 1, $6, $7, false, $8, $8, false)`,
-		runID, r.tenantID, r.day1.ID, r.cust.ID, string(resolution), now.Add(-30*time.Minute), now.Add(-10*time.Minute), now.Add(-time.Hour))
+		runID, r.tenantID, r.unpaid.ID, r.cust.ID, string(resolution), now.Add(-30*time.Minute), now.Add(-10*time.Minute), now.Add(-time.Hour))
 	return runID
 }
 
@@ -216,7 +218,7 @@ func (r *zeroDueFinalActionRig) subscription() domain.Subscription {
 
 func (r *zeroDueFinalActionRig) invoice() domain.Invoice {
 	r.t.Helper()
-	inv, err := r.invStore.Get(r.ctx, r.tenantID, r.day1.ID)
+	inv, err := r.invStore.Get(r.ctx, r.tenantID, r.unpaid.ID)
 	if err != nil {
 		r.t.Fatalf("read invoice: %v", err)
 	}

@@ -25,8 +25,8 @@ import (
 // waits 10s before its deadlock check and the server's sessions 1s, so the
 // cancel's check runs first and Postgres aborts the cancel.
 //
-// Fixture (lagRig): plan A 3000c billed in arrears, period [Apr 1, May 1).
-// The cancel on Apr 11 bills 10 of April's 30 days: a 1000c final invoice.
+// Fixture (lagRig): plan A at 1c a call, period [Apr 1, May 1). The cancel on
+// Apr 11 bills the 1000 calls before it: a 1000c final invoice.
 //
 // It also proves the driver's 40P01 reaches the handler with its chain
 // intact: a layer that swallowed it and ran another statement would turn it
@@ -35,7 +35,8 @@ import (
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler →
 // the first answer is a 500, and the same key replays it.
 func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
-	r := newLagRig(t, "in_arrears")
+	r := newLagRig(t)
+	r.ingest(lagP0.AddDate(0, 0, 5), 1000)
 	cancelAt := lagP0.AddDate(0, 0, 10)
 	const key = "idem-e2e-cancel-deadlock"
 	path := "/v1/subscriptions/" + r.subID + "/cancel"
@@ -121,7 +122,7 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	}
 	if invs := finalInvoices(); len(invs) != 1 || invs[0].subtotal != 1000 {
 		r.logInvoices(invs)
-		t.Fatalf("after the resend: %d final invoices, want one of 1000c (10 of 30 days of 3000c)", len(invs))
+		t.Fatalf("after the resend: %d final invoices, want one of 1000c (the 1000 calls before the cancel)", len(invs))
 	}
 	if n := canceledEvents(); n != 1 {
 		t.Fatalf("%d subscription.canceled rows, want 1", n)

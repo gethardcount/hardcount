@@ -10,12 +10,10 @@ import (
 
 // The engine learns which plan a subscription was on, and when, only from
 // billing_intervals (ADR-101). Each row is a span of the subscription's time
-// on one plan, written with the plan. Every in-arrears base-fee line and
-// every usage window the engine bills comes from these rows: the reader clips
-// them to a window and merges touching rows on one plan. A base fee billed in
-// advance (the day-1 invoice and the close's upcoming-period line) is billed
-// on sub.PlanID. A subscription with a plan and no row is a bug in the code that
-// writes the rows, and its billing fails.
+// on one plan, written with the plan. Every usage window the engine bills
+// comes from these rows: the reader clips them to a window and merges
+// touching rows on one plan. A subscription with a plan and no row is a bug
+// in the code that writes the rows, and its billing fails.
 
 // IntervalSnapshotter reads a subscription's billing_intervals rows for the
 // engine. It is declared here, where it is used, and

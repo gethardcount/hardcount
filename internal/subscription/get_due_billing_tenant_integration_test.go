@@ -45,8 +45,8 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 		}
 		plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 			Code: "plan-" + suffix, Name: suffix, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-			BaseAmountCents: 5000, Status: domain.PlanActive,
+			BillingInterval: domain.BillingMonthly,
+			Status:          domain.PlanActive,
 		})
 		if err != nil {
 			t.Fatalf("%s plan: %v", suffix, err)
@@ -118,8 +118,8 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 	mk := func(code string, next time.Time) string {
 		plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 			Code: "plan-" + code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-			BaseAmountCents: 5000, Status: domain.PlanActive,
+			BillingInterval: domain.BillingMonthly,
+			Status:          domain.PlanActive,
 		})
 		if err != nil {
 			t.Fatalf("plan: %v", err)

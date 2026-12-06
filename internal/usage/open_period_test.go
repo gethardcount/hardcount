@@ -58,8 +58,6 @@ func TestClassify(t *testing.T) {
 	// Started Apr 15: its first period, Apr 15 to May 1, was invoiced.
 	midApril := may
 	midApril.Floor = opAt(opApr.AddDate(0, 0, 14))
-	ending := may
-	ending.Ends = opAt(opJun)
 	// Started at 11:00 on May 1: the first period starts at midnight.
 	firstDay := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
 	noFloor := may
@@ -101,7 +99,6 @@ func TestClassify(t *testing.T) {
 		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{swapped}, InOpen},
 		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, []OpenPeriod{swapped}, NotOnPlan},
 		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, []OpenPeriod{swapped}, NotOnPlan},
-		{"before a cancel scheduled at the period end", opMay.AddDate(0, 0, 9), "m", nil, []OpenPeriod{ending}, InOpen},
 		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{covered}, Outside},
 		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, []OpenPeriod{covered}, NotOnPlan},
 		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, []OpenPeriod{covered}, InOpen},
@@ -125,7 +122,6 @@ func TestClassify(t *testing.T) {
 		// carries no status, even when another subscription would flag it
 		// (yearly does not price x). This is the stated rule, not a gap.
 		{"grace: not checked, not priced by another subscription", opJun.Add(10 * time.Minute), "x", nil, []OpenPeriod{may, yearly}, Later},
-		{"grace: ends at the period end", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{ending}, Outside},
 		// Review round 3 on #1390: the first period starts at midnight of
 		// the first day, before the start instant, and the close bills from
 		// there.
@@ -149,8 +145,7 @@ func TestClassify(t *testing.T) {
 // current period's end is billed by its own period's plans at that period's
 // pins. While the period's close has not run, ingest knows neither (the
 // close can be behind by more than one period), so it answers no status,
-// whatever the plans price at the period end. A scheduled cancel still
-// makes it outside_subscription.
+// whatever the plans price at the period end.
 func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 	modelA := PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
 	labelled := onPlans(opMay, opJun, opAt(opApr), map[string]PriceSet{"pln": modelA}, []Stretch{{PlanID: "pln", From: opMay, To: opJun}})
@@ -214,7 +209,7 @@ func TestTakes(t *testing.T) {
 }
 
 // TestOpenPeriodOf builds the period from a subscription: floor, the
-// stretches with their plans' prices, and where its billed time ends.
+// stretches with their plans' prices.
 func TestOpenPeriodOf(t *testing.T) {
 	plans := map[string]PriceSet{"pA": everyEvent("m"), "pB": everyEvent("n"), "pOld": everyEvent("o")}
 	base := domain.Subscription{
@@ -224,7 +219,7 @@ func TestOpenPeriodOf(t *testing.T) {
 	stretches := []Stretch{{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}, {PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}
 	windows := map[string][]Window{"o": {{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}}, "m": {{PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}}
 	p, ok := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr))
-	if !ok || p.Floor == nil || !p.Floor.Equal(opApr) || p.Ends != nil {
+	if !ok || p.Floor == nil || !p.Floor.Equal(opApr) {
 		t.Fatalf("plain: %+v %v", p, ok)
 	}
 	if len(p.Stretches) != 2 || p.Stretches[0].PlanID != "pOld" || p.Plans["pOld"].ByMeter["o"] == nil || len(p.Windows["m"]) != 1 || p.Windows["m"][0].PlanID != "pA" {
@@ -241,12 +236,6 @@ func TestOpenPeriodOf(t *testing.T) {
 	}
 	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, nil); p.Floor != nil {
 		t.Errorf("no billing interval: floor %v, want nil", p.Floor)
-	}
-
-	atEnd := base
-	atEnd.CancelAtPeriodEnd = true
-	if p, _ := OpenPeriodOf(atEnd, stretches, windows, plans, opAt(opApr)); p.Ends == nil || !p.Ends.Equal(opJun) {
-		t.Errorf("cancel at period end: ends %v, want the period end", p.Ends)
 	}
 
 	canceled := base

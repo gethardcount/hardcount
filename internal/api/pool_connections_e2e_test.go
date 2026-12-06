@@ -273,7 +273,7 @@ func (r *poolRig) plan(code string) string {
 	r.t.Helper()
 	return flowStr(r.call(http.MethodPost, "/v1/plans", map[string]any{
 		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 1000, "base_bill_timing": "in_arrears", "prices": []map[string]any{},
+		"prices": []map[string]any{},
 	}, 201), "id")
 }
 

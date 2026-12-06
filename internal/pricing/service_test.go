@@ -34,16 +34,16 @@ func TestCreateMeter(t *testing.T) {
 func TestCreatePlan(t *testing.T) {
 	svc := NewService(newMemStore())
 	ctx := context.Background()
-	plan := func(code string, base int64, timing domain.BillTiming) CreatePlanInput {
-		return CreatePlanInput{Code: code, Name: code, Currency: "usd", BillingInterval: domain.BillingMonthly, BaseAmountCents: base, BaseBillTiming: timing}
+	plan := func(code string) CreatePlanInput {
+		return CreatePlanInput{Code: code, Name: code, Currency: "usd", BillingInterval: domain.BillingMonthly}
 	}
 
 	t.Run("valid", func(t *testing.T) {
-		p, prices, err := svc.CreatePlan(ctx, "tenant1", plan("pro", 9900, domain.BillInAdvance))
+		p, prices, err := svc.CreatePlan(ctx, "tenant1", plan("pro"))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if p.Code != "pro" || p.Status != domain.PlanActive || p.Currency != "USD" || p.BaseBillTiming != domain.BillInAdvance {
+		if p.Code != "pro" || p.Status != domain.PlanActive || p.Currency != "USD" {
 			t.Errorf("got %+v", p)
 		}
 		if len(prices) != 0 {
@@ -51,75 +51,30 @@ func TestCreatePlan(t *testing.T) {
 		}
 	})
 	t.Run("missing code", func(t *testing.T) {
-		if _, _, err := svc.CreatePlan(ctx, "tenant1", plan("", 0, "")); err == nil {
+		if _, _, err := svc.CreatePlan(ctx, "tenant1", plan("")); err == nil {
 			t.Fatal("expected error")
 		}
 	})
 	t.Run("invalid billing interval", func(t *testing.T) {
-		in := plan("weekly", 0, "")
+		in := plan("weekly")
 		in.BillingInterval = "weekly"
 		if _, _, err := svc.CreatePlan(ctx, "tenant1", in); err == nil {
 			t.Fatal("expected error")
 		}
 	})
 	t.Run("duplicate code", func(t *testing.T) {
-		_, _, _ = svc.CreatePlan(ctx, "tenant1", plan("dup", 0, ""))
-		if _, _, err := svc.CreatePlan(ctx, "tenant1", plan("dup", 0, "")); err == nil {
+		_, _, _ = svc.CreatePlan(ctx, "tenant1", plan("dup"))
+		if _, _, err := svc.CreatePlan(ctx, "tenant1", plan("dup")); err == nil {
 			t.Fatal("expected error for duplicate code")
 		}
 	})
 	t.Run("invalid status", func(t *testing.T) {
-		in := plan("arch", 0, "")
+		in := plan("arch")
 		in.Status = "archived"
 		if _, _, err := svc.CreatePlan(ctx, "tenant1", in); errs.Field(err) != "status" {
 			t.Fatalf("got %v, want a refusal on status", err)
 		}
 	})
-}
-
-// TestCreatePlan_BaseBillTiming is ADR-130 §14: the timing is required when
-// the base fee is above 0, in_arrears when the base is 0 and it is left out,
-// and in_advance with a base of 0 is refused.
-func TestCreatePlan_BaseBillTiming(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		name      string
-		base      int64
-		timing    domain.BillTiming
-		want      domain.BillTiming
-		wantField string
-	}{
-		{"base above 0 without a timing", 500, "", "", "base_bill_timing"},
-		{"base above 0 in_advance", 500, domain.BillInAdvance, domain.BillInAdvance, ""},
-		{"base above 0 in_arrears", 500, domain.BillInArrears, domain.BillInArrears, ""},
-		{"base 0 without a timing", 0, "", domain.BillInArrears, ""},
-		{"base 0 in_arrears", 0, domain.BillInArrears, domain.BillInArrears, ""},
-		{"base 0 in_advance", 0, domain.BillInAdvance, "", "base_bill_timing"},
-		{"an unknown timing", 500, "nightly", "", "base_bill_timing"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newMemStore()
-			p, _, err := NewService(store).CreatePlan(ctx, "t", CreatePlanInput{
-				Code: "p", Name: "p", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: tc.base, BaseBillTiming: tc.timing,
-			})
-			if tc.wantField != "" {
-				if errs.Field(err) != tc.wantField {
-					t.Fatalf("got %v, want a refusal on %s", err, tc.wantField)
-				}
-				if len(store.plans) != 0 {
-					t.Error("a refused plan was stored")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if p.BaseBillTiming != tc.want {
-				t.Errorf("base_bill_timing = %q, want %q", p.BaseBillTiming, tc.want)
-			}
-		})
-	}
 }
 
 // TestCreatePlan_PricesChecked: each price of POST /v1/plans is checked
@@ -244,107 +199,40 @@ func TestUpdatePlan(t *testing.T) {
 	svc := NewService(newMemStore())
 	created, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
 		Code: "basic", Name: "Basic", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 4900, BaseBillTiming: domain.BillInArrears,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := int64(5900)
-	updated, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus", BaseAmountCents: &base})
+	updated, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if updated.Name != "Basic Plus" || updated.BaseAmountCents != 5900 {
+	if updated.Name != "Basic Plus" {
 		t.Errorf("got %+v", updated)
-	}
-	// B9: a PATCH can set the base fee to 0.
-	zero := int64(0)
-	if updated, err = svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{BaseAmountCents: &zero}); err != nil || updated.BaseAmountCents != 0 {
-		t.Fatalf("base to 0: %+v, %v", updated, err)
 	}
 }
 
-// TestUpdatePlan_EditRules is ADR-130 §5 for the plan's own fields: the base
-// fee and base_bill_timing are fixed once the plan is used, in_advance at a
-// base of 0 is refused, and name, description, tax_code and status change at
-// once.
-func TestUpdatePlan_EditRules(t *testing.T) {
+// TestUpdatePlan_UsedPlan: name, description, tax_code and status change at
+// once, also on a plan a subscription is on.
+func TestUpdatePlan_UsedPlan(t *testing.T) {
 	ctx := context.Background()
-	setup := func(used bool, base int64, timing domain.BillTiming) (*Service, domain.Plan) {
-		store := newMemStore()
-		svc := NewService(store)
-		p, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
-			Code: "guard", Name: "Guard", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: base, BaseBillTiming: timing,
-		})
-		if err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		store.used[p.ID] = used
-		return svc, p
+	store := newMemStore()
+	svc := NewService(store)
+	p, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
+		Code: "guard", Name: "Guard", Currency: "USD", BillingInterval: domain.BillingMonthly,
+	})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
 	}
-	base := func(v int64) *int64 { return &v }
-
-	t.Run("never used: base fee and timing change", func(t *testing.T) {
-		svc, p := setup(false, 4900, domain.BillInArrears)
-		updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900), BaseBillTiming: domain.BillInAdvance})
-		if err != nil {
-			t.Fatalf("expected allowed: %v", err)
-		}
-		if updated.BaseAmountCents != 9900 || updated.BaseBillTiming != domain.BillInAdvance {
-			t.Errorf("got %+v", updated)
-		}
-	})
-	t.Run("used: the base fee is fixed", func(t *testing.T) {
-		svc, p := setup(true, 4900, domain.BillInArrears)
-		_, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(9900)})
-		want := "A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee."
-		if err == nil || err.Error() != want || errs.Field(err) != "base_amount_cents" {
-			t.Fatalf("got %v on %q, want %q on base_amount_cents", err, errs.Field(err), want)
-		}
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(4900)}); err != nil {
-			t.Errorf("the base fee it has: %v", err)
-		}
-	})
-	t.Run("used: base_bill_timing is fixed", func(t *testing.T) {
-		svc, p := setup(true, 4900, domain.BillInArrears)
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseBillTiming: domain.BillInAdvance}); errs.Field(err) != "base_bill_timing" {
-			t.Fatalf("got %v, want a refusal on base_bill_timing", err)
-		}
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseBillTiming: domain.BillInArrears}); err != nil {
-			t.Errorf("the timing it has: %v", err)
-		}
-	})
-	t.Run("in_advance at a base of 0 is refused", func(t *testing.T) {
-		svc, p := setup(false, 4900, domain.BillInAdvance)
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0)}); errs.Field(err) != "base_amount_cents" {
-			t.Fatalf("base to 0 on an in_advance plan: %v, want a refusal on base_amount_cents", err)
-		}
-		svc, p = setup(false, 0, "")
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseBillTiming: domain.BillInAdvance}); errs.Field(err) != "base_bill_timing" {
-			t.Fatalf("in_advance on a base-0 plan: %v, want a refusal on base_bill_timing", err)
-		}
-	})
-	t.Run("never used in_advance plan: a base of 0 advises in_arrears", func(t *testing.T) {
-		svc, p := setup(false, 4900, domain.BillInAdvance)
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0)}); err == nil || !strings.Contains(err.Error(), "set base_bill_timing to in_arrears") {
-			t.Fatalf("unused plan: got %v, want the advice to set base_bill_timing to in_arrears", err)
-		}
-		if _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{BaseAmountCents: base(0), BaseBillTiming: domain.BillInArrears}); err != nil {
-			t.Fatalf("unused plan: base 0 with in_arrears: %v", err)
-		}
-	})
-	t.Run("used: display fields change at once", func(t *testing.T) {
-		svc, p := setup(true, 4900, domain.BillInArrears)
-		desc, tax := "New description", "txcd_10000000"
-		updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, TaxCode: &tax, Status: "archived"})
-		if err != nil {
-			t.Fatalf("display-only mutation should be allowed: %v", err)
-		}
-		if updated.Name != "Renamed" || updated.Description != desc || updated.TaxCode != tax || updated.Status != domain.PlanArchived {
-			t.Errorf("got %+v", updated)
-		}
-	})
+	store.used[p.ID] = true
+	desc, tax := "New description", "txcd_10000000"
+	updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, TaxCode: &tax, Status: "archived"})
+	if err != nil {
+		t.Fatalf("display-only mutation should be allowed: %v", err)
+	}
+	if updated.Name != "Renamed" || updated.Description != desc || updated.TaxCode != tax || updated.Status != domain.PlanArchived {
+		t.Errorf("got %+v", updated)
+	}
 }
 
 // TestCreateOverride_Checked: an override names a customer and a price and

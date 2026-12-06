@@ -15,7 +15,7 @@ import (
 )
 
 // cancelFailLoudFixture builds the minimal canceled sub used by both
-// fail-loud tests: mid-period immediate cancel of an in_arrears plan.
+// fail-loud tests: mid-period immediate cancel.
 func cancelFailLoudFixture() (domain.Subscription, *mockPricing, *mockUsage, *mockInvoices) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -31,8 +31,8 @@ func cancelFailLoudFixture() (domain.Subscription, *mockPricing, *mockUsage, *mo
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 3000,
-				BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly,
+			},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",

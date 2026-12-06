@@ -16,6 +16,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/api/middleware"
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -60,6 +61,48 @@ func (s *deadlockOnceStore) CancelAtomicWithBill(ctx context.Context, tenantID, 
 	return s.PostgresStore.CancelAtomicWithBill(ctx, tenantID, id, expected, at, billFn)
 }
 
+// subRig is one customer's active subscription on a monthly plan, for June
+// 2026, served by the handler. The store, its
+// transactions and its locks are real Postgres.
+type subRig struct {
+	ctx      context.Context
+	db       *postgres.DB
+	tenantID string
+	store    *PostgresStore
+	h        *Handler
+	subID    string
+}
+
+func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
+	t.Helper()
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, name)
+	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
+		ExternalID: "cus_sub_rig", DisplayName: "Sub Rig",
+	})
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	plan := createPlanPricing(t, db, ctx, tenantID, domain.Plan{
+		Code: "basic", Name: "Basic", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Status: domain.PlanActive,
+	})
+	store := NewPostgresStore(db)
+	sub, err := store.Create(ctx, tenantID, domain.Subscription{
+		Code: "sub-rig", DisplayName: "sub-rig", CustomerID: cust.ID,
+		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		StartedAt:                 &proPeriodStart,
+		CurrentBillingPeriodStart: &proPeriodStart,
+		CurrentBillingPeriodEnd:   &proPeriodEnd,
+		NextBillingAt:             &proPeriodEnd,
+		PlanID:                    plan.ID,
+	})
+	if err != nil {
+		t.Fatalf("create subscription: %v", err)
+	}
+	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: NewHandler(NewService(store, nil)), subID: sub.ID}
+}
+
 // deadlockRig is a subRig whose store loses one deadlock, behind the
 // idempotency middleware and the handler's own routes.
 type deadlockRig struct {
@@ -95,10 +138,21 @@ func (r *deadlockRig) send(t *testing.T, method, path, key string, body any) *ht
 	return rr
 }
 
-// events counts the eventType outbox rows about the rig's subscription.
+// events counts the eventType outbox rows about the rig's subscription,
+// read under the tenant's row-level security.
 func (r *deadlockRig) events(t *testing.T, eventType string) int {
 	t.Helper()
-	return len((&eventRig{subRig: r.subRig}).events(t, eventType, r.subID))
+	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	var n int
+	if err := tx.QueryRowContext(r.ctx, `SELECT count(*) FROM webhook_outbox WHERE event_type = $1 AND payload->'subscription'->>'id' = $2`,
+		eventType, r.subID).Scan(&n); err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+	return n
 }
 
 // wantConcurrentChange checks the deadlock loser's answer: 409

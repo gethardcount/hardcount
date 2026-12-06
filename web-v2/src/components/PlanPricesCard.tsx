@@ -139,7 +139,7 @@ export function PlanPricesCard({ plan, meters }: { plan: PlanDetail; meters: Met
           <p className="text-sm text-muted-foreground text-center py-8 px-6">
             {meters.length === 0
               ? <>No prices. Create a meter on the <Link to="/pricing?tab=meters" className="text-primary hover:underline">Pricing page</Link> first, then price it here.</>
-              : 'No usage prices — this plan charges only its base fee. Add a price to bill a meter\'s usage.'}
+              : 'No usage prices, so this plan bills nothing. Add a price to bill a meter\'s usage.'}
           </p>
         )}
       </CardContent>

@@ -51,8 +51,8 @@ usage and never refuses it
    **You see:** **Pricing**, then the meter. Its page lists the plans that
    price it.
 
-3. **A plan's prices turn the count into money.** A plan has a base fee
-   and a price for each meter it charges: a rate per unit, tiers, or
+3. **A plan's prices turn the count into money.** A plan has a price for
+   each meter it charges: a rate per unit, tiers, or
    packages. A price can take only the events with certain labels, so one
    Tokens meter can have a rate for each model and token type. A
    subscription puts a customer on a plan and sets their billing period,
@@ -66,9 +66,8 @@ usage and never refuses it
    happens 1 to 2 hours after the period ends. Hardcount waits an hour so that
    usage arriving a little late is still billed, and its billing run is
    hourly (every 5 minutes when `APP_ENV` is `local` or not set). The
-   invoice has a
-   line for each price that has usage, and one for the base fee; tax is
-   added to the total. It is finalized at once: issued, and no longer a
+   invoice has a line for each price that has usage; tax is added to the
+   total. A period with no usage makes no invoice. It is finalized at once: issued, and no longer a
    draft. It stays a draft only while tax cannot be worked out yet.
    Hardcount tells your app with an `invoice.finalized`
    [webhook](webhooks.md).

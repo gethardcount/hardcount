@@ -10,7 +10,7 @@ import (
 
 // billing_status follows the windows the close bills a meter's usage over,
 // not only the period: another subscription's coverage end moves a window's
-// start, a scheduled cancel ends it, and an instant of a meter is billed by
+// start, and an instant of a meter is billed by
 // one plan only. Each test checks the answers against the invoices the close
 // builds.
 
@@ -23,12 +23,11 @@ import (
 // Mutation checks: build the windows without the coverage ends, or classify
 // by the stretches, not the windows → the 09:30 event carries no status.
 func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
-	arrears := r.newPlan("plan_arrears", "in_arrears", 2000)
+	r := newLagRigBare(t, 0)
 	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 100)
 	r.cancelNow(dayAt(10, 0))
-	r.newSub("sub-b", arrears, dayAt(11, 0))
+	r.newSub("sub-b", r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	out := r.postLabelled("calls", "late-0930", dayAt(9, 30), dayAt(12, 30), 13, nil)
@@ -51,7 +50,7 @@ func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
 //
 // Mutation check: drop the count from Release → the counter does not move.
 func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_held_metric", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
 	r.newSub("held", plan, lagP0)
@@ -75,7 +74,7 @@ func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 // the same kind of event is not_on_plan again. No invoice bills a seats
 // event.
 func TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	subA := r.subID
 	r.newMeter("seats")
 	subB := r.newSub("sub-b", r.planC, lagP0.AddDate(0, 0, 9))
@@ -102,7 +101,7 @@ func TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked(t *testing.T) {
 // first period at midnight of D (ADR-012), so it bills an event answered
 // outside_subscription at 09:00 that day.
 func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	out := r.postLabelled("calls", "d-0900", dayAt(9, 0), dayAt(9, 5), 9, nil)
 	wantStatus(t, "event before the subscription is created", out, "outside_subscription")
 
@@ -126,7 +125,7 @@ func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
 // Mutation check: answer an invoiced period by the current plan's meters →
 // the April event is not_on_plan.
 func TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 3), 5)
 	testutil.EarlierReleasePlanChange(t, uwCtx(lagB), r.db, r.tenantID, r.subID, lagB, r.planC)
 	r.run(lagB.Add(2 * time.Hour))

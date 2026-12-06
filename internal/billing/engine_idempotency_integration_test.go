@@ -18,14 +18,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// cycleRig is one tenant with a 4900c monthly in_arrears plan, a
-// subscription whose period starts at periodStart, and a real engine on a
+// cycleRig is one tenant with a monthly plan, a subscription whose period
+// starts at periodStart and that uses 100 calls at 1c each month, and a real engine on a
 // fake clock.
 type cycleRig struct {
 	db       *postgres.DB
@@ -47,13 +46,7 @@ func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRi
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "flat", Name: "Flat Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseAmountCents: 4900,
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	plan, meter := billedPlan(t, ctx, db, tenantID, "flat")
 	periodEnd := periodStart.AddDate(0, 1, 0)
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
@@ -66,6 +59,7 @@ func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRi
 		t.Fatalf("create subscription: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 	clk := clock.NewFake(now)
 	return &cycleRig{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, subID: sub.ID,
 		invoices: invoice.NewPostgresStore(db), clk: clk, engine: newRealEngine(db, clk)}

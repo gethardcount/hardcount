@@ -18,8 +18,9 @@ import (
 )
 
 // TestPlanCreateAndStatus_Validated covers the plan routes:
-//   - POST /v1/plans with `base_amount` (not base_amount_cents) made a $0 plan
-//     with a 201. The unknown key is now a 422 naming it.
+//   - POST /v1/plans with base_amount_cents, which plans no longer have, is a
+//     422 naming it. Ignored, it would make a plan without the fee the caller
+//     asked for.
 //   - D-S2: create ignored `status` and made the plan active, so
 //     {status:"archived"} looked accepted. A plan is created active; any other
 //     status is a 422.
@@ -63,9 +64,9 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 	refusals := []struct {
 		name, body, param string
 	}{
-		{"base_amount", body("p-base", `"base_amount":4900`), "base_amount"},
-		{"status archived", body("p-arch", `"base_amount_cents":4900,"status":"archived"`), "status"},
-		{"status draft", body("p-draft", `"base_amount_cents":4900,"status":"draft"`), "status"},
+		{"base_amount_cents", body("p-base", `"base_amount_cents":4900`), "base_amount_cents"},
+		{"status archived", body("p-arch", `"status":"archived"`), "status"},
+		{"status draft", body("p-draft", `"status":"draft"`), "status"},
 	}
 	for _, tc := range refusals {
 		rr := do(http.MethodPost, "/", tc.body)
@@ -80,7 +81,7 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 		t.Fatalf("refused creates wrote %d plans", n)
 	}
 
-	rr := do(http.MethodPost, "/", body("p-ok", `"base_amount_cents":4900,"base_bill_timing":"in_arrears","status":"active"`))
+	rr := do(http.MethodPost, "/", body("p-ok", `"status":"active"`))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("status active: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
@@ -88,8 +89,8 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &plan); err != nil {
 		t.Fatalf("decode plan: %v", err)
 	}
-	if plan.Status != domain.PlanActive || plan.BaseAmountCents != 4900 {
-		t.Fatalf("created plan status=%q base=%d, want active 4900", plan.Status, plan.BaseAmountCents)
+	if plan.Status != domain.PlanActive {
+		t.Fatalf("created plan status=%q, want active", plan.Status)
 	}
 
 	// draft is not a plan status: create makes every plan active and nothing

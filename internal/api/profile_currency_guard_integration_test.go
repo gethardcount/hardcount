@@ -30,7 +30,6 @@ func TestBillingProfileCurrency_ChecksEveryLiveSubscription(t *testing.T) {
 	plan := func(code, currency string) string {
 		return flowStr(e.call(t, "POST", "/v1/plans", map[string]any{
 			"code": code, "name": code, "currency": currency, "billing_interval": "monthly",
-			"base_amount_cents": 1000, "base_bill_timing": "in_arrears",
 		}).want(t, 201, "create plan "+code).body, "id")
 	}
 	usd, eur := plan("guard-usd", "USD"), plan("guard-eur", "EUR")

@@ -110,8 +110,6 @@ type planRequest struct {
 	Description     string                 `json:"description,omitempty"`
 	Currency        string                 `json:"currency"`
 	BillingInterval domain.BillingInterval `json:"billing_interval"`
-	BaseAmountCents int64                  `json:"base_amount_cents"`
-	BaseBillTiming  domain.BillTiming      `json:"base_bill_timing,omitempty"`
 	Prices          []priceRequest         `json:"prices"`
 	Status          string                 `json:"status,omitempty"`
 	TaxCode         string                 `json:"tax_code,omitempty"`
@@ -128,8 +126,7 @@ func (r planRequest) input() (CreatePlanInput, error) {
 	}
 	return CreatePlanInput{
 		Code: r.Code, Name: r.Name, Description: r.Description, Currency: r.Currency,
-		BillingInterval: r.BillingInterval, BaseAmountCents: r.BaseAmountCents,
-		BaseBillTiming: r.BaseBillTiming, Prices: prices, Status: r.Status, TaxCode: r.TaxCode,
+		BillingInterval: r.BillingInterval, Prices: prices, Status: r.Status, TaxCode: r.TaxCode,
 	}, nil
 }
 

@@ -91,7 +91,7 @@ recorded cost.
 
 ## What margin leaves out
 
-- **Base fees, credit and tax.** Margin covers usage only.
+- **Credit and tax.** Margin covers usage only.
 - **What was billed.** Revenue is worked out again at each subscription's
   current prices, over active subscriptions. After a price
   change, or for a canceled subscription, it differs from the invoices.

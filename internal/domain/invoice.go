@@ -30,18 +30,21 @@ const (
 // nullable, and older rows are NULL.
 //
 // SubscriptionCycle is the invoice the cycle scan emits at the end of a
-// natural period. SubscriptionCreate is the prorated first invoice when a
-// subscription starts mid-cycle. Manual is a standalone invoice an operator
+// natural period. SubscriptionCreate is the day-1 invoice earlier releases
+// issued; nothing issues one now. Manual is a standalone invoice an operator
 // creates. Topup is a draft that sells prepaid credit: its one line is a
 // commit line, and it is issued when it is paid.
 type InvoiceBillingReason string
 
 const (
-	BillingReasonSubscriptionCycle  InvoiceBillingReason = "subscription_cycle"
+	BillingReasonSubscriptionCycle InvoiceBillingReason = "subscription_cycle"
+	// BillingReasonSubscriptionCreate is the day-1 invoice earlier releases
+	// issued for a plan's base fee billed in advance. Nothing issues one now;
+	// the stored ones keep it.
 	BillingReasonSubscriptionCreate InvoiceBillingReason = "subscription_create"
 	// BillingReasonSubscriptionCancel is the final partial-period invoice
-	// emitted at a mid-period immediate cancel. It covers the in_arrears
-	// prorated base and the usage from current_period_start to canceled_at.
+	// emitted at a mid-period immediate cancel. It covers the usage from
+	// current_period_start to canceled_at.
 	// It is distinct from subscription_cycle, so reporting and the dashboard
 	// can label it as a true-up at cancel, not a normal cycle close.
 	BillingReasonSubscriptionCancel InvoiceBillingReason = "subscription_cancel"
@@ -482,8 +485,9 @@ const (
 	ItemChangeTypeRemove   ItemChangeType = "remove"
 )
 
-// InvoiceLineItemType is what a line bills: the base fee, usage, or an
-// add-on.
+// InvoiceLineItemType is what a line bills: usage, an add-on, or a base fee.
+// The engine writes no base-fee line now: earlier releases' invoices carry
+// them, and an operator may add one to a one-off invoice.
 type InvoiceLineItemType string
 
 const (

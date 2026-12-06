@@ -58,21 +58,6 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 	return nil
 }
 
-// finishCancelTx is the last write of every cancel writer: it clears the
-// row's cancel schedule (retireLiveOnlyStateTx), then
-// queues subscription.canceled with the row as the transaction leaves it, so
-// the event shows what the API shows after the commit.
-func (s *PostgresStore) finishCancelTx(ctx context.Context, tx *sql.Tx, id string, extra map[string]any) (domain.Subscription, error) {
-	sub, err := retireLiveOnlyStateTx(ctx, tx, id)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCanceled, sub, extra); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
 // ---------------------------------------------------------------------------
 // Column sets
 // ---------------------------------------------------------------------------
@@ -81,7 +66,6 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 	COALESCE(plan_id,''),
 	status, billing_time,
 	started_at, canceled_at,
-	COALESCE(cancel_at_period_end, false),
 	current_billing_period_start, current_billing_period_end, next_billing_at,
 	COALESCE(billing_anchor_day, 0),
 	billing_failed_for, billing_failure_count, billing_failed_at,
@@ -92,23 +76,16 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 // Subscription CRUD
 // ---------------------------------------------------------------------------
 
-// Create writes a subscription in one transaction: CreateWithBill with no
-// billFn. sub.PlanID is required.
+// Create writes a subscription in one transaction: CreateWithCheck with no
+// check. sub.PlanID is required.
 func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
-	return s.CreateWithBill(ctx, tenantID, sub, nil)
+	return s.CreateWithCheck(ctx, tenantID, sub, nil)
 }
 
-// CreateWithBill inserts the subscription and runs billFn in the same
-// transaction. billFn inserts the day-1 in_advance invoice; nil means a plain
-// create. A billing failure rolls the whole create back, so no active
-// subscription is left without its first invoice. No later run bills that
-// first period: the cycle scheduler bills the upcoming period and skips the
-// in_advance period that just elapsed, so a lost day-1 invoice is revenue
-// lost for good.
-//
-// The external steps (tax commit, auto-charge) run after the commit, in the
-// caller's FinalizeOnCreateInvoice (ADR-056).
-func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
+// CreateWithCheck inserts the subscription and runs check on the same
+// transaction, under the customer-rules lock; nil means a plain create. An
+// error from check rolls the whole create back.
+func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, sub domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	if sub.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
 	}
@@ -124,8 +101,8 @@ func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub
 		return domain.Subscription{}, err
 	}
 
-	if billFn != nil {
-		if err := billFn(tx, created); err != nil {
+	if check != nil {
+		if err := check(tx, created); err != nil {
 			return domain.Subscription{}, err
 		}
 	}
@@ -137,15 +114,15 @@ func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub
 }
 
 // createInTx inserts the subscription row and its billing interval, and
-// queues subscription.created, on tx without committing, so the day-1
-// invoice of CreateWithBill joins the same transaction.
+// queues subscription.created, on tx without committing, so the check of
+// CreateWithCheck runs on the same transaction.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
 
-	// The customer-rules lock comes before the insert, so the
-	// customer's status and every check after it (the meter check below,
-	// the currency check in billFn) read what earlier creates and customer
+	// The customer-rules lock comes before the insert, so the customer's
+	// status and every check after it (the meter check below, the currency
+	// check CreateWithCheck runs) read what earlier creates and customer
 	// updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -322,11 +299,10 @@ func (s *PostgresStore) ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, cu
 // canceled subscription would keep a partial period that is never invoiced:
 // nothing else bills it later. The external finalize (tax commit,
 // auto-charge) runs after the commit, in the caller's
-// FinalizeOnCreateInvoice (ADR-056).
+// FinalizeCancelInvoice (ADR-056).
 //
-// billFn gets the row as the cancel UPDATE left it. The row returned, and
-// the one subscription.canceled carries, is the row after finishCancelTx
-// cleared its cancel schedule.
+// billFn gets the row as the cancel UPDATE left it, which is also the row
+// returned and the one subscription.canceled carries.
 //
 // The first statement is an UPDATE that matches only an active row that
 // still holds `expected`: the status, period start and next_billing_at the
@@ -382,10 +358,11 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 			return domain.Subscription{}, err
 		}
 	}
-	// canceled_by comes from cancelActorLabel — the SAME rule the ADR-090
-	// audit row in this transaction uses, so the webhook and the audit
-	// evidence can never disagree about who canceled.
-	if canceled, err = s.finishCancelTx(ctx, tx, id, map[string]any{"canceled_by": cancelActorLabel(ctx)}); err != nil {
+	// Queue subscription.canceled with the row as the cancel left it.
+	// canceled_by comes from cancelActorLabel, the rule the ADR-090 audit
+	// row in this transaction uses, so the webhook and the audit row agree
+	// on who canceled.
+	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCanceled, canceled, map[string]any{"canceled_by": cancelActorLabel(ctx)}); err != nil {
 		return domain.Subscription{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -394,197 +371,12 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 	return canceled, nil
 }
 
-// retireLiveOnlyStateTx clears, on a subscription its caller canceled in tx,
-// the state that only says what a live subscription does next: the cancel
-// schedule. Each cancel writer runs it as the
-// last write of its transaction and returns its row. Left on the row, they
-// would show a scheduled cancel (with Undo) on a canceled subscription, in
-// the API and the dashboard. Clear here any column
-// added later that only a live subscription uses.
-func retireLiveOnlyStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.Subscription, error) {
-	var sub domain.Subscription
-	if err := scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET cancel_at_period_end = false
-		WHERE id = $1 AND status = 'canceled'
-		RETURNING `+subCols,
-		id,
-	), &sub); err != nil {
-		return domain.Subscription{}, fmt.Errorf("clear the canceled subscription's cancel schedule: %w", err)
-	}
-	return sub, nil
-}
-
-// ScheduleCancellation sets the cancel at the end of the current period,
-// which the period's close carries out (FireScheduledCancellationTx). It
-// queues subscription.cancel_scheduled in the same transaction and returns
-// the updated subscription, the shape the handler answers elsewhere.
-//
-// The UPDATE matches an active row only. Zero rows on a row that exists mean
-// it was canceled after the caller read it as active: InvalidState (409,
-// re-read).
-func (s *PostgresStore) ScheduleCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	now := clock.Now(ctx)
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET cancel_at_period_end = true, updated_at = $1
-		WHERE id = $2 AND status = 'active'
-		RETURNING `+subCols,
-		now, id,
-	), &sub)
-	if err == sql.ErrNoRows {
-		var currentStatus string
-		err2 := tx.QueryRowContext(ctx, `SELECT status FROM subscriptions WHERE id = $1`, id).Scan(&currentStatus)
-		if err2 == sql.ErrNoRows {
-			return domain.Subscription{}, errs.ErrNotFound
-		}
-		if err2 != nil {
-			return domain.Subscription{}, err2
-		}
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf(
-			"This subscription just changed from %s to %s. Refresh the page and try again.",
-			domain.SubscriptionActive, currentStatus))
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	// Queue subscription.cancel_scheduled with the updated row. It carries
-	// cancel_at_period_end and cancel_effective_at (when the cancel lands),
-	// which scanSubRow derives.
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCancelScheduled, sub, nil); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// ClearScheduledCancellation clears a scheduled cancel and queues
-// subscription.cancel_cleared in the same transaction. A row with no
-// schedule is not written and returns ErrNoScheduledCancel. So only a clear
-// that changed the row sends the event: of two concurrent clears, the second
-// sees the cleared row. errs.ErrNotFound when the subscription doesn't exist.
-//
-// Status is not checked: every cancel writer clears the schedule in its own
-// transaction (retireLiveOnlyStateTx), and migration 192 cleared the rows
-// earlier cancels left, so on a canceled subscription this changes nothing.
-func (s *PostgresStore) ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	now := clock.Now(ctx)
-	var sub domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET cancel_at_period_end = false, updated_at = $1
-		WHERE id = $2
-		  AND cancel_at_period_end
-		RETURNING `+subCols,
-		now, id,
-	), &sub)
-	if err == sql.ErrNoRows {
-		var exists bool
-		if e := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id = $1)`, id).Scan(&exists); e != nil {
-			return domain.Subscription{}, e
-		}
-		if !exists {
-			return domain.Subscription{}, errs.ErrNotFound
-		}
-		return domain.Subscription{}, ErrNoScheduledCancel
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCancelCleared, sub, nil); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return sub, nil
-}
-
-// FireScheduledCancellationTx cancels a subscription flagged
-// cancel_at_period_end, on the caller's transaction. The period close
-// (billing.Engine) runs it as the first statement of its transaction, so the
-// final invoice it inserts afterwards commits or rolls back with the cancel
-// (ADR-115). It differs from CancelAtomicWithBill in two ways: canceled_at is
-// `at`, the period boundary the close bills to, not the time its run started;
-// and it runs on the caller's transaction. Both end in finishCancelTx, which
-// clears cancel_at_period_end.
-//
-// The UPDATE matches only an active row whose period start and
-// next_billing_at still equal `expected`. So a period close planned from a
-// period another writer has since moved (another period close, a cancel)
-// writes nothing. When it matches no row:
-//   - the row is gone: ErrNotFound;
-//   - otherwise ErrPeriodMoved, for "already canceled" and "period moved"
-//     alike. In both cases the period close's snapshot is stale, so it rolls
-//     back and reads again. Its one retry then finds the subscription
-//     canceled, or plans against the new period.
-func (s *PostgresStore) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := scanSubRow(tx.QueryRowContext(ctx, `
-		UPDATE subscriptions
-		SET status = 'canceled',
-		    canceled_at = $1,
-		    cancel_at_period_end = false,
-		    updated_at = $1
-		WHERE id = $2 AND status = 'active'
-		  AND current_billing_period_start IS NOT DISTINCT FROM $3
-		  AND next_billing_at              IS NOT DISTINCT FROM $4
-		RETURNING `+subCols,
-		at, id, expected.Start, expected.Next,
-	), &sub)
-	if err == sql.ErrNoRows {
-		var exists bool
-		if e := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id = $1)`, id).Scan(&exists); e != nil {
-			return domain.Subscription{}, e
-		}
-		if !exists {
-			return domain.Subscription{}, errs.ErrNotFound
-		}
-		return domain.Subscription{}, ErrPeriodMoved
-	}
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-
-	// Close the open billing interval at `at`, the period close's instant,
-	// and no later than the end of the period the cancel fires against
-	// (ADR-101).
-	if err := intervalCloseForCancel(ctx, tx, sub, at); err != nil {
-		return domain.Subscription{}, err
-	}
-
-	// Clear the cancel schedule, and queue
-	// subscription.canceled with canceled_by "schedule". This may run before
-	// the final invoice insert: the period close built that invoice from its
-	// snapshot before this transaction began.
-	return s.finishCancelTx(ctx, tx, id, map[string]any{"canceled_by": "schedule"})
-}
-
 // WithTenantTx runs fn inside one tenant-scoped transaction: commit when fn
 // returns nil, rollback otherwise. The period close (billing.Engine) opens
-// its transaction here. It runs ClosePeriodTx or FireScheduledCancellationTx
-// as the first statement, then passes the same *sql.Tx to the invoice and
-// settings stores. This store opens it because it owns the subscription's
-// period columns, as CancelAtomicWithBill opens its own.
+// its transaction here. It runs ClosePeriodTx as the first statement, then
+// passes the same *sql.Tx to the invoice and settings stores. This store
+// opens it because it owns the subscription's period columns, as
+// CancelAtomicWithBill opens its own.
 func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {
 	return s.db.WithTenantTx(ctx, tenantID, fn)
 }
@@ -913,8 +705,8 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 }
 
 // refuseSecondOnPlanTx refuses to put a customer on planID when another active
-// subscription of the customer has planID as its plan. Two
-// would bill the plan's base fee twice.
+// subscription of the customer has planID as its plan. Two would bill the
+// plan's usage twice.
 //
 // A create calls it holding the customer-rules lock (lockCustomerRulesTx)
 // until it commits, so it reads what another create committed.
@@ -1101,7 +893,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
 		&sub.PlanID,
 		&sub.Status, &sub.BillingTime, &sub.StartedAt, &sub.CanceledAt,
-		&sub.CancelAtPeriodEnd,
 		&sub.CurrentBillingPeriodStart,
 		&sub.CurrentBillingPeriodEnd, &sub.NextBillingAt,
 		&sub.BillingAnchorDay,
@@ -1112,10 +903,6 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		return err
 	}
 	sub.BillingFailure = composeBillingFailure(*sub, failedFor, failureCount, failedAt, nextAttemptAt, lastError)
-	// Derive the read-only cancel_effective_at at the one place every read
-	// scans a row, so Get, List, the scans and the API agree on when the
-	// subscription cancels.
-	sub.DeriveCancelEffectiveAt()
 	return nil
 }
 

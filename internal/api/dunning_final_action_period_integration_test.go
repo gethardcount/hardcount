@@ -16,24 +16,41 @@ import (
 )
 
 // TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns: a dunning
-// run's final retry declines at S and takes the exhaustion lease, and the
-// process stops before the final actions. The subscription renews five
-// minutes later, inside the lease, and the run is re-driven at the lease. The
-// cancel is dated at the re-drive, after the renewal, so it cancels inside the
-// renewed period. A cancel changes no invoice that exists: the renewal's 4900c
-// fee billed in advance is kept, finalized and owed in full. Real router, real
-// Postgres; the billing and dunning ticks run on a fake clock.
+// run on the first period's invoice declines its final retry at S and takes
+// the exhaustion lease, and the process stops before the final actions. The
+// subscription renews five minutes later, inside the lease, and the run is
+// re-driven at the lease. The cancel is dated at the re-drive, after the
+// renewal, so it cancels inside the renewed period. A cancel changes no
+// invoice that exists: the renewal's 4900c invoice for the second period's
+// usage is kept, finalized and owed in full. Real router, real Postgres; the
+// billing and dunning ticks run on a fake clock.
 func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T) {
 	start := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	wall := clock.NewFake(start)
 	r := newDatesRigOn(t, "Dunning ReDrive After Renewal", wall)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	subID := r.subOnPlan("redrive", r.planID)
-	dayOneID := flowStr(r.dayOne(subID), "id")
+	r.use("redrive", 100)
 
 	subs := subscription.NewPostgresStore(r.db)
 	sub, err := subs.Get(ctx, r.tenantID, subID)
 	if err != nil || sub.CurrentBillingPeriodEnd == nil {
+		t.Fatalf("read subscription: %v (period end %v)", err, sub.CurrentBillingPeriodEnd)
+	}
+	// The first period closes: its invoice is the one in dunning.
+	secondStart := sub.CurrentBillingPeriodEnd.UTC()
+	tickAt(t, r.srv, wall, r.tenantID, secondStart.Add(time.Hour))
+	var dunnedID string
+	for _, inv := range r.invoices(subID) {
+		if inv["billing_reason"] == string(domain.BillingReasonSubscriptionCycle) {
+			dunnedID = flowStr(inv, "id")
+		}
+	}
+	if dunnedID == "" {
+		t.Fatalf("no cycle invoice after the first period: %s", mustJSON(r.invoices(subID)))
+	}
+	r.use("redrive", 4900)
+	if sub, err = subs.Get(ctx, r.tenantID, subID); err != nil || sub.CurrentBillingPeriodEnd == nil {
 		t.Fatalf("read subscription: %v (period end %v)", err, sub.CurrentBillingPeriodEnd)
 	}
 	renewal := sub.CurrentBillingPeriodEnd.UTC()
@@ -49,7 +66,7 @@ func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T
 	if err != nil {
 		t.Fatalf("upsert policy: %v", err)
 	}
-	insertInterruptedRun(t, r, dayOneID, sub.CustomerID, finalRetry, start)
+	insertInterruptedRun(t, r, dunnedID, sub.CustomerID, finalRetry, start)
 	admin := testutil.AdminPool(t)
 	wall.Set(renewal)
 	if _, errs := r.srv.BillingEngine.RunCycle(leadertest.Token(t, admin, clock.WithoutInstant(ctx), leader.RoleBilling), 50, nil); len(errs) != 0 {
@@ -72,7 +89,7 @@ func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T
 	}
 	var renewalID string
 	for _, inv := range r.invoices(subID) {
-		if inv["billing_reason"] == string(domain.BillingReasonSubscriptionCycle) {
+		if inv["billing_reason"] == string(domain.BillingReasonSubscriptionCycle) && at(t, inv, "billing_period_start").Equal(secondStart) {
 			renewalID = flowStr(inv, "id")
 		}
 	}
@@ -84,33 +101,30 @@ func TestDunningFinalAction_ReDrivenAfterARenewal_CancelsWhenItRuns(t *testing.T
 		t.Fatalf("read renewal invoice: %v", err)
 	}
 	if renewalInv.Status != domain.InvoiceFinalized || renewalInv.AmountDueCents != 4900 {
-		t.Errorf("renewal invoice is %s with %dc due, want finalized with 4900c due: the cancel keeps the fee billed in advance", renewalInv.Status, renewalInv.AmountDueCents)
+		t.Errorf("renewal invoice is %s with %dc due, want finalized with 4900c due: the cancel keeps it", renewalInv.Status, renewalInv.AmountDueCents)
 	}
 }
 
 // TestDunningFinalAction_TheFinalInvoiceIsIssuedAtTheCancel: a dunning run
 // whose escalation was interrupted is re-driven when its lease falls due,
 // and the cancel's final invoice is issued there, with the cancel: not at
-// the escalation. The plan bills in arrears, so the cancel bills the part of
-// the period used before it. Real router, real Postgres, the jobs run on a
-// fake clock.
+// the escalation. The final invoice bills the usage from the start of the
+// cancel's period to the cancel. Real router, real Postgres, the jobs run on
+// a fake clock.
 func TestDunningFinalAction_TheFinalInvoiceIsIssuedAtTheCancel(t *testing.T) {
 	start := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	wall := clock.NewFake(start)
 	r := newDatesRigOn(t, "Dunning Final Invoice At The Cancel", wall)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	planID := flowStr(r.call("POST", "/v1/plans", flowReq{body: map[string]any{
-		"code": "dates-arrears", "name": "Dates Arrears", "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 3000, "base_bill_timing": "in_arrears",
-	}}).want(t, 201, "create arrears plan").body, "id")
-	subID := r.subOnPlan("final-invoice", planID)
+	subID := r.subOnPlan("final-invoice", r.planID)
+	r.use("final-invoice", 100)
 
 	subs := subscription.NewPostgresStore(r.db)
 	sub, err := subs.Get(ctx, r.tenantID, subID)
 	if err != nil || sub.CurrentBillingPeriodEnd == nil {
 		t.Fatalf("read subscription: %v (period end %v)", err, sub.CurrentBillingPeriodEnd)
 	}
-	// The first period closes: its arrears invoice is the one in dunning.
+	// The first period closes: its invoice is the one in dunning.
 	renewal := sub.CurrentBillingPeriodEnd.UTC()
 	tickAt(t, r.srv, wall, r.tenantID, renewal.Add(time.Hour))
 	var cycleID string
@@ -122,6 +136,7 @@ func TestDunningFinalAction_TheFinalInvoiceIsIssuedAtTheCancel(t *testing.T) {
 	if cycleID == "" {
 		t.Fatalf("no cycle invoice after the first period: %s", mustJSON(r.invoices(subID)))
 	}
+	r.use("final-invoice", 50) // the next period's usage, for the cancel to bill
 	// The run's last retry declines five days into the next period, and its
 	// exhaustion stops there; the next tick is at its lease.
 	finalRetry := renewal.Add(5 * 24 * time.Hour)

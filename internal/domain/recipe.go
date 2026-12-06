@@ -80,12 +80,6 @@ type RecipePlan struct {
 	Name            string          `json:"name"`
 	Currency        string          `json:"currency"`
 	BillingInterval BillingInterval `json:"billing_interval"`
-	BaseAmountCents int64           `json:"base_amount_cents"`
-	// BaseBillTiming is the operator's packaging choice (in_advance or
-	// in_arrears). When it is empty, CreatePlanTx defaults to in_arrears.
-	// The generated plan takes it exactly as written, and the recipe never
-	// second-guesses it.
-	BaseBillTiming BillTiming `json:"base_bill_timing,omitempty"`
 	// Prices are the plan's usage prices. Each takes the plan's currency.
 	Prices []RecipePrice `json:"prices"`
 }

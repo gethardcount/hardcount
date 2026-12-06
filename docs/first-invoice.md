@@ -61,8 +61,8 @@ variable into the JSON for you.
 
 1. **Load ready-made prices for Claude tokens.** One call applies the
    `anthropic_style` recipe. It creates a meter named Tokens, which adds up
-   usage events named `tokens`, and a monthly plan named "AI API" with no
-   base fee. The plan has a price for each Claude model and each kind of
+   usage events named `tokens`, and a monthly plan named "AI API". The plan
+   has a price for each Claude model and each kind of
    token. The prices start at Anthropic's public list
    prices. If the recipe is already there (for example, from the demo),
    the call returns the same setup again.

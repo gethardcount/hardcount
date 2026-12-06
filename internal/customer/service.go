@@ -86,9 +86,8 @@ type SubscriptionCurrency struct {
 // holds it (Store.WithCustomerRulesLock). Subscription creates hold the same
 // lock, so the answer counts every one that committed first.
 type SubscriptionChecker interface {
-	// NonTerminalForCustomer returns the subscriptions that still bill:
-	// active ones, including one with a scheduled cancel (it bills until the
-	// boundary).
+	// NonTerminalForCustomer returns the subscriptions that still bill: the
+	// active ones.
 	NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]NonTerminalSubscription, error)
 	// PlanCurrencies returns the plan currencies of every active
 	// subscription of the customer, however many, a pending plan
@@ -326,8 +325,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 		if status != "" {
 			// Archive = 409-BLOCK while any subscription still bills, never
 			// auto-cancel (ADR-067). Auto-cancel would run the immediate-cancel
-			// billing path — final prorated invoice + auto-charge of the saved
-			// card — turning "archive to stop billing" into N surprise charges.
+			// billing path — a final invoice for the usage so far + auto-charge
+			// of the saved card — turning "archive to stop billing" into N
+			// surprise charges.
 			// Archive only hides the customer + blocks NEW subscriptions;
 			// existing unpaid invoices remain collectible and dunning continues
 			// (both are invoice-driven). The operator cancels subs first, then

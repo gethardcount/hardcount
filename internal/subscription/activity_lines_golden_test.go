@@ -239,7 +239,7 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 // the middle of a period. activate: a subscription starts when it is
 // created. The spend threshold rows: subscriptions have no spend thresholds.
 // The plan change rows: a subscription's plan no longer changes at a
-// period's end.
+// period's end. The scheduled cancel rows: a cancel takes effect at once.
 var retiredAuditActions = map[string]bool{
 	domain.AuditActionSubscriptionProrationFailed:      true,
 	domain.AuditActionActivate:                         true,
@@ -251,6 +251,8 @@ var retiredAuditActions = map[string]bool{
 	domain.AuditActionSubscriptionPendingChangeApplied: true,
 	domain.SubAuditPlanChangeScheduled:                 true,
 	domain.SubAuditPendingPlanChangeCanceled:           true,
+	domain.SubAuditCancelScheduled:                     true,
+	domain.SubAuditCancelCleared:                       true,
 }
 
 func TestSubscriptionAuditWriters_UseTheVocabulary(t *testing.T) {

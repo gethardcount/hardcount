@@ -147,17 +147,12 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 		},
 		cycleUpdated: make(map[string]bool),
 	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 1000},
-		},
-	}
 	invoices := &mockInvoices{}
 	// Clock 5 months ahead → 5 due periods (May, Jun, Jul, Aug, Sep
 	// are billed for periods ending May 1 .. Sep 1; advance happens
 	// per the engine's add-month logic).
 	clk := clock.NewFake(time.Date(2026, 9, 1, 0, 0, 1, 0, time.UTC))
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, clk))
+	engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, nil, &mockSettings{}, nil, nil, clk))
 
 	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -398,26 +393,6 @@ func (m *mockSubs) RecordBillingFailure(context.Context, string, string, subscri
 	return true, nil
 }
 
-// FireScheduledCancellationTx mirrors the store's terminal close: CAS on
-// status=active AND the period snapshot; a loser sees ErrPeriodMoved.
-func (m *mockSubs) FireScheduledCancellationTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
-	m.closePeriodCalls++
-	s, ok := m.subs[id]
-	if !ok {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if s.Status != domain.SubscriptionActive || !mockSnapshotMatches(s, expected) {
-		return domain.Subscription{}, subscription.ErrPeriodMoved
-	}
-	s.Status = domain.SubscriptionCanceled
-	atCopy := at
-	s.CanceledAt = &atCopy
-	s.NextBillingAt = nil
-	s.CancelAtPeriodEnd = false
-	m.subs[id] = s
-	return s, nil
-}
-
 // ListCustomerMeterCoverageEnds: the unit fixtures bill one subscription, so no
 // other subscription's coverage ends inside a window unless a test seeds it.
 func (m *mockSubs) ListCustomerMeterCoverageEnds(_ context.Context, _, _, _ string, _, _ time.Time) ([]domain.MeterCoverageEnd, error) {
@@ -577,6 +552,19 @@ func (m *mockPricing) GetOverrideAt(_ context.Context, _, customerID, priceID st
 func perUnit(id, meterID string, cents int64) domain.PlanPrice {
 	return domain.PlanPrice{ID: id, MeterID: meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(cents)}}
 }
+
+// callsPricing is a catalog of one plan, pln_1, that prices mtr_calls at 1c a
+// call. With callsUsage, every period has something to bill.
+func callsPricing() *mockPricing {
+	return &mockPricing{
+		plans:  map[string]domain.Plan{"pln_1": {ID: "pln_1", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly}},
+		meters: map[string]domain.Meter{"mtr_calls": {ID: "mtr_calls", Name: "Calls", Unit: "calls"}},
+		prices: map[string][]domain.PlanPrice{"pln_1": {perUnit("prc_calls", "mtr_calls", 1)}},
+	}
+}
+
+// callsUsage is n calls in every window.
+func callsUsage(n int64) *mockUsage { return &mockUsage{totals: map[string]int64{"mtr_calls": n}} }
 
 // priceOf is a catch-all price of meterID with shape.
 func priceOf(id, meterID string, shape domain.PriceShape) domain.PlanPrice {
@@ -955,30 +943,6 @@ func (m *mockInvoices) RecordTaxRetryAttempt(_ context.Context, tenantID, invoic
 	return nil
 }
 
-func (m *mockInvoices) FindBaseInvoiceForPeriod(_ context.Context, tenantID, subscriptionID string, periodStart time.Time) (domain.Invoice, error) {
-	// Mock: search the invoices slice for one whose subscription matches
-	// and that has a line item (in the flat m.lineItems slice) with
-	// billing_period_start = periodStart. Mirrors the postgres semantics
-	// for tests that explicitly seed in_advance invoices.
-	for _, inv := range m.invoices {
-		if inv.TenantID != tenantID || inv.SubscriptionID != subscriptionID {
-			continue
-		}
-		if inv.Status == domain.InvoiceVoided || inv.Status == domain.InvoiceUncollectible {
-			continue
-		}
-		for _, li := range m.lineItems {
-			if li.InvoiceID != inv.ID {
-				continue
-			}
-			if li.LineType == domain.LineTypeBaseFee && li.BillingPeriodStart != nil && li.BillingPeriodStart.Equal(periodStart) {
-				return inv, nil
-			}
-		}
-	}
-	return domain.Invoice{}, errs.ErrNotFound
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1013,7 +977,6 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 			"pln_1": {
 				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
 				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
 			},
 		},
 		meters: map[string]domain.Meter{
@@ -1072,103 +1035,6 @@ func TestBillOnePeriod_UniqueViolationFailsAndDoesNotAdvance(t *testing.T) {
 	}
 }
 
-// TestBillOnCreateTx_PricesNewPlanOverNewPeriod: BillOnCreateTx prices the
-// plan over the period of the subscription it is handed, not a stored row
-// (the create hands it the subscription its own transaction wrote, which
-// store.Get cannot see yet). Mock invoices ignore the nil tx → runs
-// in-process.
-func TestBillOnCreateTx_PricesNewPlanOverNewPeriod(t *testing.T) {
-	now := time.Date(2026, 6, 19, 0, 0, 0, 0, time.UTC)
-	newPE := now.AddDate(0, 1, 0)
-	pricing := &mockPricing{plans: map[string]domain.Plan{
-		"p_m_adv": {ID: "p_m_adv", Name: "Monthly Adv", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
-	}}
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{}}, &mockUsage{}, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(now)))
-
-	prospective := domain.Subscription{
-		ID: "sub_x", TenantID: "t1", CustomerID: "c1",
-		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeAnniversary,
-		StartedAt:                 &now,
-		CurrentBillingPeriodStart: &now,
-		CurrentBillingPeriodEnd:   &newPE,
-		PlanID:                    "p_m_adv",
-	}
-
-	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, prospective)
-	if err != nil {
-		t.Fatalf("BillOnCreateTx: %v", err)
-	}
-	if !ok {
-		t.Fatal("expected ok=true (in_advance base to bill)")
-	}
-	if inv.TotalAmountCents != 12000 {
-		t.Errorf("new-period invoice total: got %d want 12000 (full monthly base over a full month)", inv.TotalAmountCents)
-	}
-	if !inv.BillingPeriodStart.Equal(now) || !inv.BillingPeriodEnd.Equal(newPE) {
-		t.Errorf("invoice period: got (%v,%v) want (%v,%v)", inv.BillingPeriodStart, inv.BillingPeriodEnd, now, newPE)
-	}
-	if inv.BillingReason != domain.BillingReasonSubscriptionCreate {
-		t.Errorf("billing_reason: got %q want subscription_create", inv.BillingReason)
-	}
-	if len(invoices.lineItems) != 1 {
-		t.Fatalf("got %d line items, want the new plan's base-fee line", len(invoices.lineItems))
-	}
-	if li := invoices.lineItems[0]; li.Description != "Monthly Adv - base fee" || li.Quantity != 1 || li.UnitAmountCents != 12000 || li.AmountCents != 12000 {
-		t.Errorf("base fee line = %q, quantity %d, unit %d, amount %d; want \"Monthly Adv - base fee\", 1, 12000, 12000", li.Description, li.Quantity, li.UnitAmountCents, li.AmountCents)
-	}
-}
-
-// BillOnCreateTx issues the day-1 invoice at the subscription's started_at,
-// whatever the clock reads when it runs, and counts the net terms from it. A
-// subscription with no started_at is refused, and nothing is written.
-func TestBillOnCreateTx_IssuedAtStartedAt(t *testing.T) {
-	startedAt := time.Date(2026, 6, 19, 9, 30, 0, 0, time.UTC)
-	periodEnd := startedAt.AddDate(0, 1, 0)
-	newEngineAndSub := func() (*Engine, *mockInvoices, domain.Subscription) {
-		pricing := &mockPricing{plans: map[string]domain.Plan{
-			"p_m_adv": {ID: "p_m_adv", Name: "Monthly Adv", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
-		}}
-		invoices := &mockInvoices{}
-		// The clock reads a day later: the invoice must not take its instant.
-		engine := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{}}, &mockUsage{}, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(startedAt.Add(24*time.Hour))))
-		return engine, invoices, domain.Subscription{
-			ID: "sub_x", TenantID: "t1", CustomerID: "c1",
-			Status:                    domain.SubscriptionActive,
-			BillingTime:               domain.BillingTimeAnniversary,
-			StartedAt:                 &startedAt,
-			CurrentBillingPeriodStart: &startedAt,
-			CurrentBillingPeriodEnd:   &periodEnd,
-			PlanID:                    "p_m_adv",
-		}
-	}
-
-	t.Run("started_at set", func(t *testing.T) {
-		engine, _, sub := newEngineAndSub()
-		inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
-		if err != nil || !ok {
-			t.Fatalf("BillOnCreateTx: ok=%v err=%v", ok, err)
-		}
-		wantDue := startedAt.AddDate(0, 0, inv.NetPaymentTermDays)
-		if inv.IssuedAt == nil || !inv.IssuedAt.Equal(startedAt) || !inv.CreatedAt.Equal(startedAt) || inv.DueAt == nil || !inv.DueAt.Equal(wantDue) {
-			t.Errorf("issued_at=%v created_at=%v due_at=%v, want issued and created at started_at %v, due %v", inv.IssuedAt, inv.CreatedAt, inv.DueAt, startedAt, wantDue)
-		}
-	})
-
-	t.Run("no started_at", func(t *testing.T) {
-		engine, invoices, sub := newEngineAndSub()
-		sub.StartedAt = nil
-		_, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
-		if err == nil || ok {
-			t.Fatalf("BillOnCreateTx: ok=%v err=%v, want an error", ok, err)
-		}
-		if len(invoices.invoices) != 0 {
-			t.Errorf("%d invoices written, want none", len(invoices.invoices))
-		}
-	})
-}
-
 func TestRunCycle_GeneratesInvoice(t *testing.T) {
 	engine, subs, _, _, invoices := setupEngine()
 	ctx := postgres.WithLivemode(context.Background(), true)
@@ -1200,16 +1066,16 @@ func TestRunCycle_GeneratesInvoice(t *testing.T) {
 		t.Errorf("got currency %q, want USD", inv.Currency)
 	}
 
-	// Expected: base fee $49 + API graduated (1000*10 + 500*5 = 12500) + storage flat (250*2500 = 625000)
-	// Total: 4900 + 12500 + 625000 = 642400 cents
-	expectedTotal := int64(4900 + 12500 + 625000)
+	// Expected: API graduated (1000*10 + 500*5 = 12500) + storage flat (250*2500 = 625000)
+	// Total: 12500 + 625000 = 637500 cents
+	expectedTotal := int64(12500 + 625000)
 	if inv.TotalAmountCents != expectedTotal {
 		t.Errorf("got total %d cents, want %d", inv.TotalAmountCents, expectedTotal)
 	}
 
-	// Verify line items (base + 2 usage)
-	if len(invoices.lineItems) != 3 {
-		t.Fatalf("got %d line items, want 3", len(invoices.lineItems))
+	// Verify line items (2 usage)
+	if len(invoices.lineItems) != 2 {
+		t.Fatalf("got %d line items, want 2", len(invoices.lineItems))
 	}
 
 	// Verify billing cycle was advanced
@@ -1342,7 +1208,6 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 			"pln_1": {
 				ID: "pln_1", Name: "Mo", Currency: "USD",
 				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 3000,
 			},
 		},
 	}
@@ -1371,57 +1236,6 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 	}
 }
 
-// TestRunCycle_CalendarStub_InAdvanceBaseProrated locks in the proration
-// of the in_advance NEXT-period base fee when the calendar-snap stub is
-// shorter than a full plan cycle. Pre-fix (2026-05-21) the in_advance loop
-// at cycle close billed the FULL monthly base regardless of upcoming-period
-// length: a calendar+monthly sub on a drifted anchor (day 24) closes into a
-// stub like (Jun 24, Jul 1) = 7 days, and the engine billed the full $70
-// monthly base for it. Same proration shape that BillOnCreate and
-// emitBaseSegmentLine already had.
-func TestRunCycle_CalendarStub_InAdvanceBaseProrated(t *testing.T) {
-	periodStart := time.Date(2029, 5, 24, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2029, 6, 24, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_monthly",
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_monthly": {ID: "pln_monthly", Name: "Mo", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 7000, BaseBillTiming: domain.BillInAdvance},
-		},
-	}
-	invoices := &mockInvoices{}
-	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, fakeClk))
-
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	// New period: (Jun 24 2029, Jul 1 2029) — 7-day calendar-snap stub.
-	// In_advance base on the monthly plan ($70). Expected proration:
-	// 7000 × 7 / 30 = 1633 cents (round-half-to-even).
-	if len(invoices.invoices) != 1 {
-		t.Fatalf("expected 1 invoice generated, got %d", len(invoices.invoices))
-	}
-	got := invoices.invoices[0]
-	wantSubtotal := int64(7000 * 7 / 30)
-	if got.SubtotalCents != wantSubtotal {
-		t.Errorf("stub-period in_advance subtotal: got %d, want %d (7000 × 7 / 30, prorated for 7-day calendar stub of 30-day cycle)", got.SubtotalCents, wantSubtotal)
-	}
-}
-
 // TestRunCycle_AnniversaryMonthly_PreservesDayOfMonth is the negative
 // guard: anniversary billing must NOT snap to calendar boundary. The
 // configured anchor is the sub-start day-of-month; cycle close rolls
@@ -1446,7 +1260,7 @@ func TestRunCycle_AnniversaryMonthly_PreservesDayOfMonth(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Name: "Mo", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 3000},
+			"pln_1": {ID: "pln_1", Name: "Mo", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
 	}
 	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
@@ -1481,30 +1295,6 @@ func TestRunCycle_NoDueSubscriptions(t *testing.T) {
 	}
 }
 
-func TestRunCycle_ZeroUsage(t *testing.T) {
-	engine, _, usage, _, invoices := setupEngine()
-
-	// No usage at all
-	usage.totals = map[string]int64{}
-
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if count != 1 {
-		t.Fatalf("got %d, want 1 (base fee invoice)", count)
-	}
-
-	// Should still generate invoice with just the base fee
-	inv := invoices.invoices[0]
-	if inv.TotalAmountCents != 4900 {
-		t.Errorf("got total %d, want 4900 (base fee only)", inv.TotalAmountCents)
-	}
-	if len(invoices.lineItems) != 1 {
-		t.Errorf("got %d line items, want 1 (base fee only)", len(invoices.lineItems))
-	}
-}
-
 func TestRunCycle_LineItemDetails(t *testing.T) {
 	engine, _, _, _, invoices := setupEngine()
 
@@ -1513,15 +1303,6 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 	// Find usage line items
 	for _, item := range invoices.lineItems {
 		switch item.LineType {
-		case domain.LineTypeBaseFee:
-			if item.AmountCents != 4900 {
-				t.Errorf("base fee: got %d, want 4900", item.AmountCents)
-			}
-			// One fee per period: quantity 1, the unit amount is the amount.
-			if item.Description != "Pro Plan - base fee" || item.Quantity != 1 || item.UnitAmountCents != 4900 {
-				t.Errorf("base fee line = %q, quantity %d, unit %d; want \"Pro Plan - base fee\", 1, 4900", item.Description, item.Quantity, item.UnitAmountCents)
-			}
-
 		case domain.LineTypeUsage:
 			if item.MeterID == "mtr_api" {
 				if item.Quantity != 1500 {
@@ -1628,8 +1409,8 @@ func TestRunCycle_WithPriceOverride(t *testing.T) {
 	}
 
 	inv := invoices.invoices[0]
-	// Expected: base $49 + API flat (1500*5000=7500000) + storage flat (250*2500=625000)
-	expectedTotal := int64(4900 + 7500000 + 625000)
+	// Expected: API flat (1500*5000=7500000) + storage flat (250*2500=625000)
+	expectedTotal := int64(7500000 + 625000)
 	if inv.TotalAmountCents != expectedTotal {
 		t.Errorf("with override: got %d cents, want %d",
 			inv.TotalAmountCents, expectedTotal)
@@ -1668,7 +1449,6 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 			"pln_1": {
 				ID: "pln_1", Name: "Round Plan", Currency: "USD",
 				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 0,
 			},
 		},
 		meters: map[string]domain.Meter{
@@ -1746,15 +1526,19 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_ok":  {ID: "pln_ok", Name: "Flat", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 1000},
+			"pln_ok":  {ID: "pln_ok", Name: "Calls", Currency: "USD", BillingInterval: domain.BillingMonthly},
 			"pln_bad": {ID: "pln_bad", Name: "Broken", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
+		meters: map[string]domain.Meter{"mtr_calls": {ID: "mtr_calls", Name: "Calls", Unit: "calls"}},
 		// pln_bad prices mtr_missing, which isn't in meters — the meter read
 		// fails.
-		prices: map[string][]domain.PlanPrice{"pln_bad": {perUnit("prc_missing", "mtr_missing", 1)}},
+		prices: map[string][]domain.PlanPrice{
+			"pln_ok":  {perUnit("prc_calls", "mtr_calls", 1)},
+			"pln_bad": {perUnit("prc_missing", "mtr_missing", 1)},
+		},
 	}
 	invoices := &mockInvoices{}
-	usage := &mockUsage{totals: map[string]int64{"mtr_missing": 100}}
+	usage := &mockUsage{totals: map[string]int64{"mtr_calls": 100, "mtr_missing": 100}}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
 	count, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
@@ -1808,189 +1592,9 @@ func TestRunCycle_TaxProviderErrorDefersInvoice(t *testing.T) {
 	}
 }
 
-// TestRunCycle_CancelAtPeriodEnd_FiresAtBoundary locks in the schedule-cancel
-// behaviour: when a sub has cancel_at_period_end=true and the cycle scan
-// observes an instant at or after period end, the engine generates the final invoice
-// for the just-ended period AND transitions status to canceled — instead of
-// rolling next_billing_at to a future date that would never be reached.
-func TestRunCycle_CancelAtPeriodEnd_FiresAtBoundary(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_1",
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-				CancelAtPeriodEnd:         true,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {
-				ID: "pln_1", Name: "Pro", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
-			},
-		},
-	}
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-
-	if len(invoices.invoices) != 1 {
-		t.Fatalf("got %d invoices, want 1 (final invoice for just-ended period)", len(invoices.invoices))
-	}
-
-	updated := subs.subs["sub_1"]
-	if updated.Status != domain.SubscriptionCanceled {
-		t.Errorf("status: got %q, want canceled", updated.Status)
-	}
-	if updated.CanceledAt == nil {
-		t.Error("canceled_at must be set after scheduled cancel fires")
-	}
-	if updated.CancelAtPeriodEnd {
-		t.Error("cancel_at_period_end must be cleared after firing")
-	}
-	if updated.NextBillingAt != nil {
-		t.Error("next_billing_at must be nil on canceled sub")
-	}
-	// subscription.canceled (canceled_by=schedule) is queued in the cancel
-	// tx by the store's FireScheduledCancellationTx writer, proven by the
-	// real-Postgres lifecycle_outbox_integration_test.go.
-}
-
-// TestShouldFireScheduledCancel covers the predicate's edge cases directly.
-// Boundary equality matters: the period-end transition must fire when
-// the run's instant equals period_end, not just strictly past it, otherwise a sub
-// that gets billed at the exact boundary tick would skip its cancel.
-func TestShouldFireScheduledCancel(t *testing.T) {
-	t0 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	tests := []struct {
-		name      string
-		sub       domain.Subscription
-		periodEnd time.Time
-		now       time.Time
-		want      bool
-	}{
-		{
-			name:      "no schedule, never fires",
-			sub:       domain.Subscription{},
-			periodEnd: t0,
-			now:       t0,
-			want:      false,
-		},
-		{
-			name:      "at_period_end, before boundary",
-			sub:       domain.Subscription{CancelAtPeriodEnd: true},
-			periodEnd: t0,
-			now:       t0.Add(-time.Second),
-			want:      false,
-		},
-		{
-			name:      "at_period_end, exactly at boundary",
-			sub:       domain.Subscription{CancelAtPeriodEnd: true},
-			periodEnd: t0,
-			now:       t0,
-			want:      true,
-		},
-		{
-			name:      "at_period_end, past boundary",
-			sub:       domain.Subscription{CancelAtPeriodEnd: true},
-			periodEnd: t0,
-			now:       t0.Add(time.Hour),
-			want:      true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := shouldFireScheduledCancel(tt.sub, tt.periodEnd, tt.now); got != tt.want {
-				t.Errorf("got %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestRunCycle_InAdvance_ScheduledCancelAtPeriodEnd_NoOvercharge locks in
-// the PR-9 fix: when a scheduled cancel is set to fire at the upcoming
-// period boundary, the cycle-close invoice MUST NOT include an in_advance
-// base line for the upcoming (about-to-cancel) period. Pre-fix, the cycle
-// close emitted the next-period base ($100 example) and THEN
-// advanceCycleOrCancel fired the cancel — leaving the customer billed for
-// a period they wouldn't use.
-//
-// Post-fix expected at cycle close on an in_advance sub with
-// cancel_at_period_end=true:
-//   - No base line (in_advance + about-to-terminate → skip)
-//   - Usage line for the just-elapsed period (in-arrears for usage is
-//     always correct, captures final consumption)
-//   - Then the scheduled cancel fires
-func TestRunCycle_InAdvance_ScheduledCancelAtPeriodEnd_NoOvercharge(t *testing.T) {
-	periodStart := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_1",
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-				CancelAtPeriodEnd:         true,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {
-				ID: "pln_1", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 10000,
-				BaseBillTiming:  domain.BillInAdvance,
-			},
-		},
-	}
-	invoices := &mockInvoices{}
-	clk := clock.NewFake(periodEnd.Add(time.Nanosecond))
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, clk))
-
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-
-	// Sub must have been canceled by advanceCycleOrCancel.
-	if subs.subs["sub_1"].Status != domain.SubscriptionCanceled {
-		t.Errorf("status: got %q, want canceled", subs.subs["sub_1"].Status)
-	}
-
-	// Pre-PR-9: customer billed $10000 for the upcoming (will-not-be-
-	// used) period. PR-9: in_advance base line is skipped at cycle
-	// close because the cancel is about to fire. Post-empty-skip
-	// fix: when there's no base AND no usage to bill, the engine
-	// skips emitting the cycle-close invoice entirely (matches Stripe
-	// / Lago / Chargebee / Orb — $0 cycle invoices aren't emitted).
-	// The cancel still fires correctly via advanceCycleOrCancel.
-	if len(invoices.invoices) != 0 {
-		t.Errorf("expected zero cycle-close invoices (in_advance base skipped + no usage = nothing to bill), got %d", len(invoices.invoices))
-	}
-}
-
 // TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt locks in the
 // industry-standard "don't emit $0 cycle invoices" behavior. When
-// the base+usage assembly produces zero line items, the engine
+// the usage assembly produces zero line items, the engine
 // advances the cycle but does NOT persist an invoice — no number
 // burned, no draft cluttering the customer's invoice list. Stripe
 // / Lago / Chargebee / Orb all behave this way.
@@ -2013,7 +1617,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_free": {ID: "pln_free", Name: "Free", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 0, BaseBillTiming: domain.BillInArrears},
+			"pln_free": {ID: "pln_free", Name: "Free", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
 	}
 	invoices := &mockInvoices{}
@@ -2032,155 +1636,6 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 }
 
-// TestRunCycle_SegmentAware_SkipsInAdvanceSegment is a defense-in-
-// depth regression test. The bill_timing-change reject at the service
-// layer is the canonical guard against billOnePeriod ever seeing an
-// in_advance segment in its Pass 1 segment-aware loop. The segment-
-// skip in the loop itself (matching Pass 2 and BillFinalOnImmediate-
-// Cancel's already-correct behavior) catches the failure mode if the
-// reject is ever loosened. Without the skip, an in_advance segment
-// would emit a segment line at cycle close and double-bill the
-// operator for a portion they already paid in the OLD day-1 or
-// prior-cycle invoice.
-func TestRunCycle_SegmentAware_SkipsInAdvanceSegment(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	changeAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_b_arrears",
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeAnniversary,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &changeAt,
-				NextBillingAt:             &changeAt,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-		// The rows an earlier release's day-15 plan change left (it also
-		// ended the period there): the in_advance plan's lifetime sealed
-		// at the change instant, the in_arrears successor open from it.
-		intervals: []domain.PlanInterval{
-			{PlanID: "pln_a_advance", EndsAt: &changeAt},
-			{PlanID: "pln_b_arrears", StartsAt: changeAt},
-		},
-	}
-
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_a_advance": {ID: "pln_a_advance", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 9900, BaseBillTiming: domain.BillInAdvance},
-			"pln_b_arrears": {ID: "pln_b_arrears", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 9900, BaseBillTiming: domain.BillInArrears},
-		},
-	}
-
-	invoices := &mockInvoices{}
-	usage := &mockUsage{totals: map[string]int64{}}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	_, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-
-	// No invoice expected: the only segment in (Mar 1, Mar 15) was
-	// under in_advance plan A, which is now skipped. No usage either.
-	// Zero-subtotal guard skips invoice creation.
-	if len(invoices.invoices) != 0 {
-		t.Errorf("expected 0 invoices (in_advance segment skipped, no usage), got %d", len(invoices.invoices))
-		for _, inv := range invoices.invoices {
-			t.Logf("  invoice subtotal=%d", inv.SubtotalCents)
-		}
-	}
-	for _, li := range invoices.lineItems {
-		if li.LineType == domain.LineTypeBaseFee {
-			t.Errorf("no base-fee line should be emitted (in_advance segment must be skipped); got line for plan=%s amount=%d", li.Description, li.AmountCents)
-		}
-	}
-}
-
-// TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange locks in the
-// Lago / Chargebee / Orb shape: when a customer changes plan mid-cycle
-// on an in_arrears sub, the closing invoice emits one line per segment
-// at the segment's own plan rate × duration fraction.
-//
-// Setup: 31-day cycle (March). On day 15 an earlier release moved the
-// subscription from plan_a ($30/mo) to plan_b ($60/mo), both monthly
-// in_arrears. The closing
-// invoice should have two base lines: 14 days of plan_a (~$13.5) +
-// 17 days of plan_b (~$32.9) ≈ $46. Pre-fix (single-line billing):
-// $60 for the full month at the new rate. Pre-segment math: even
-// bigger overcharge with immediate proration + cycle close double-
-// counting.
-func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	changeAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID: "pln_b",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-		// The rows an earlier release's day-15 plan change left: pln_a
-		// sealed at the change instant, pln_b open.
-		intervals: []domain.PlanInterval{
-			{PlanID: "pln_a", EndsAt: &changeAt},
-			{PlanID: "pln_b", StartsAt: changeAt},
-		},
-	}
-
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 3000, BaseBillTiming: domain.BillInArrears},
-			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 6000, BaseBillTiming: domain.BillInArrears},
-		},
-	}
-
-	invoices := &mockInvoices{}
-	usage := &mockUsage{totals: map[string]int64{}}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if count != 1 {
-		t.Fatalf("invoices generated: got %d, want 1", count)
-	}
-
-	inv := invoices.invoices[0]
-	// March has 31 days. Segment 1: [Mar 1, Mar 15) = 14 days × pln_a:
-	// RoundHalfToEven(3000×14, 31) = 1355 (42000 = 31×1354 + 26; round up).
-	// Segment 2: [Mar 15, Apr 1) = 17 days × pln_b:
-	// RoundHalfToEven(6000×17, 31) = 3290 (102000 = 31×3290 + 10; round down).
-	// Total = 1355 + 3290 = 4645, exact.
-	if inv.SubtotalCents != 4645 {
-		t.Errorf("segment-aware total: got %d cents, want 4645 (14d @ pln_a $30 = 1355 + 17d @ pln_b $60 = 3290)", inv.SubtotalCents)
-	}
-
-	// Two base-fee lines expected: one per segment.
-	baseLineCount := 0
-	for _, li := range invoices.lineItems {
-		if li.InvoiceID != inv.ID {
-			continue
-		}
-		if li.LineType == domain.LineTypeBaseFee {
-			baseLineCount++
-		}
-	}
-	if baseLineCount != 2 {
-		t.Errorf("expected 2 base-fee line items (one per segment), got %d", baseLineCount)
-	}
-}
-
 // TestRunCycle_SegmentAware_UsageMetersDifferPerSegment verifies the
 // Orb-shape segment-aware usage billing: when a mid-period plan
 // change introduces a new meter set, each meter bills ONLY for the
@@ -2188,7 +1643,7 @@ func TestRunCycle_SegmentAware_InArrears_MidPeriodPlanChange(t *testing.T) {
 //
 // Setup: 31-day March cycle. On day 15 an earlier release moved the
 // subscription from plan_a (meter X only, $5/unit) to plan_b (meter Y only,
-// $10/unit), both in_arrears. Usage:
+// $10/unit). Usage:
 //   - Segment 1 [Mar 1, Mar 15): 100 units of meter X
 //   - Segment 2 [Mar 15, Apr 1): 50 units of meter Y
 //
@@ -2224,9 +1679,8 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			// Zero base fees so the test isolates the usage assertion.
-			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 0, BaseBillTiming: domain.BillInArrears},
-			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 0, BaseBillTiming: domain.BillInArrears},
+			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
@@ -2336,10 +1790,8 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseBillTiming: domain.BillInArrears},
-			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseBillTiming: domain.BillInArrears},
+			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
@@ -2360,57 +1812,6 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 	// Y: 50 x 10c = 500c. X has no stretch in March.
 	if got := invoices.invoices[0].SubtotalCents; got != 500 {
 		t.Errorf("subtotal = %d, want 500 (the outgoing plan's 50 units of Y)", got)
-	}
-}
-
-// TestRunCycle_SegmentAware_NoChanges_FullPeriodLine verifies the no-
-// regress path: a sub with NO mid-period changes still emits a single
-// full-period base line at the current plan/qty (segments collapse).
-func TestRunCycle_SegmentAware_NoChanges_FullPeriodLine(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID: "pln_a",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
-				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-		// No plan change seeded.
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 3000, BaseBillTiming: domain.BillInArrears},
-		},
-	}
-	invoices := &mockInvoices{}
-	usage := &mockUsage{totals: map[string]int64{}}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if count != 1 {
-		t.Fatalf("invoices generated: got %d, want 1", count)
-	}
-	inv := invoices.invoices[0]
-	if inv.SubtotalCents != 3000 {
-		t.Errorf("no-change full-period: got %d cents, want 3000 (full month @ $30)", inv.SubtotalCents)
-	}
-	baseLineCount := 0
-	for _, li := range invoices.lineItems {
-		if li.InvoiceID == inv.ID && li.LineType == domain.LineTypeBaseFee {
-			baseLineCount++
-		}
-	}
-	if baseLineCount != 1 {
-		t.Errorf("expected 1 base-fee line (no segments), got %d", baseLineCount)
 	}
 }
 
@@ -2442,11 +1843,8 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 				NextBillingAt:             &periodEnd,
 			},
 		}, cycleUpdated: map[string]bool{}}
-		pricing := &mockPricing{plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 1000},
-		}}
 		invoices := &mockInvoices{}
-		engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(periodEnd.Add(time.Nanosecond))))
+		engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(periodEnd.Add(time.Nanosecond))))
 		return engine, subs, invoices
 	}
 

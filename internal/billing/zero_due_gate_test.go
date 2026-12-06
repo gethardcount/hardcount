@@ -12,18 +12,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// setupZeroCycleEngine: a due sub on a free-rated plan ($0 base + $0/call
-// with usage) so cycle close emits a $0 invoice with zero-priced usage lines
-// (the engine's zero-amount line convention).
+// setupZeroCycleEngine returns an engine with a due subscription on a plan
+// that prices its usage at $0 a call, so the period close makes a $0 invoice
+// with zero-priced usage lines.
 func setupZeroCycleEngine(t *testing.T) (*Engine, *mockSubs, *mockInvoices) {
 	t.Helper()
 	engine, subs, invoices := setupMeteredEngine(1000)
 	engine.clock = clock.NewFake(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) // == next_billing_at
 	engine.SetDunningResolver(&recordingDunningResolver{})                    // $0 auto-paid settle resolves dunning (required post-#442)
 	mp := engine.pricing.(*mockPricing)
-	pln := mp.plans["pln_1"]
-	pln.BaseAmountCents = 0
-	mp.plans["pln_1"] = pln
 	mp.prices["pln_1"][0].UnitAmountCents = decimal.Zero
 	return engine, subs, invoices
 }

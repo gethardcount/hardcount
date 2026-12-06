@@ -12,7 +12,7 @@ import (
 
 // A stored invoice's tax is worked out in the terms it was priced in, not the
 // tenant's setting at the time of the computation: a switch of tax-inclusive
-// pricing applies to invoices priced after it. Plan A's base is 3000 at 20%:
+// pricing applies to invoices priced after it. The invoices bill 3000c at 20%:
 // with tax included that is subtotal 2500, tax 500, total 3000; before tax it
 // is 3000, 600, 3600.
 
@@ -35,15 +35,15 @@ func wantTerms(t *testing.T, r *lagRig, id string, inclusive bool) {
 func TestTaxRetry_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
 	for _, inclusive := range []bool{true, false} {
 		t.Run(fmt.Sprintf("priced with tax included=%v", inclusive), func(t *testing.T) {
-			r := newTaxFlagRig(t, "in_advance", inclusive)
+			r := newTaxFlagRig(t, inclusive)
 			resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
 			r.srv.BillingEngine.SetTaxProviderResolver(resolver)
 			r.createSub(lagP0)
-			id := r.onlyInvoice(domain.BillingReasonSubscriptionCreate)
+			id := r.closeFirstPeriod(3000)
 
 			r.setTaxInclusive(!inclusive)
 			resolver.refuse = false
-			r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0.Add(time.Hour), nil, http.StatusOK)
+			r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagB.Add(2*time.Hour), nil, http.StatusOK)
 			if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
 				t.Fatalf("tax_status still pending after the retry; the retry did not run")
 			}
@@ -57,7 +57,7 @@ func TestTaxRetry_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
 func TestManualInvoice_TaxedInTheTermsItWasCreatedIn(t *testing.T) {
 	for _, inclusive := range []bool{true, false} {
 		t.Run(fmt.Sprintf("created with tax included=%v", inclusive), func(t *testing.T) {
-			r := newTaxFlagRig(t, "in_advance", inclusive)
+			r := newTaxFlagRig(t, inclusive)
 			inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 				"customer_id": r.custID,
 				"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 3000}},

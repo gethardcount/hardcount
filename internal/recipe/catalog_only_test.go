@@ -22,8 +22,6 @@ plans:
     name: Basic
     currency: USD
     billing_interval: monthly
-    base_amount_cents: 1000
-    base_bill_timing: in_advance
     prices:
       - meter: tokens
         dimension_match: { model: m1, token_type: input }

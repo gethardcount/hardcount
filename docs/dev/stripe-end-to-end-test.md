@@ -224,53 +224,36 @@ failed payment.
 
 ---
 
-## Step 3 — Subscribe the customer to a flat plan
+## Step 3 — Bill the customer on a one-off invoice
 
-Bootstrap seeds no plans, so create one first. Use the dashboard's Pricing
-page, or instantiate a [recipe](../glossary.md): a pre-built pricing template
-shipped with Hardcount.
+A plan bills only usage, at the end of each period, so a new subscription
+has nothing to charge yet. A one-off invoice gives a charge at once. Steps 4
+and 7 assume its amount, 2900 cents.
 
-1. Create the plan at **2900 cents/month**, because the amounts in steps 4
-   and 7 assume it. Its base fee bills **in advance**
-   (`base_bill_timing: in_advance`), so step 4 gets an invoice the moment the
-   subscription starts. The default, in arrears, bills at the end of the
-   period.
+1. Create the invoice for the customer from 2a:
 
    ```bash
-   curl -s -X POST http://localhost:8080/v1/plans \
+   curl -s -X POST http://localhost:8080/v1/invoices \
      -b /tmp/hardcount-cookies.txt \
      -H 'Content-Type: application/json' \
-     -d '{"code":"flat-29","name":"Flat 29","currency":"USD","billing_interval":"monthly",
-          "base_amount_cents":2900,"base_bill_timing":"in_advance"}'
+     -d '{"customer_id":"<hc_cus_...>",
+          "line_items":[{"description":"Stripe E2E smoke","quantity":1,"unit_amount_cents":2900}]}'
    ```
 
-2. Subscribe the customer from 2a to it:
+   **You see:** an `hc_inv_...` with `status=draft`.
+
+2. Finalize it:
 
    ```bash
-   PLAN_ID=$(curl -s http://localhost:8080/v1/plans -b /tmp/hardcount-cookies.txt \
-     | jq -r '.data[0].id')
-
-   curl -s -X POST http://localhost:8080/v1/subscriptions \
-     -b /tmp/hardcount-cookies.txt \
-     -H 'Content-Type: application/json' \
-     -d "{
-       \"code\": \"stripe-e2e-smoke\",
-       \"display_name\": \"Stripe E2E Smoke\",
-       \"customer_id\": \"<hc_cus_...>\",
-       \"plan_id\": \"$PLAN_ID\",
-       \"billing_time\": \"anniversary\"
-     }"
+   curl -s -X POST http://localhost:8080/v1/invoices/<hc_inv_...>/finalize \
+     -b /tmp/hardcount-cookies.txt
    ```
 
-   **You see:** an `hc_sub_...` with `status=active`, and current period
-   bounds set to monthly (anchor: now).
+   **You see:** `status=finalized`. Finalize collects the invoice at once.
 
 ---
 
-## Step 4 — Check the immediate invoice and PaymentIntent
-
-The flat-fee charge for the first cycle fires the moment the subscription
-is created.
+## Step 4 — Check the charge and PaymentIntent
 
 ```bash
 curl -s "http://localhost:8080/v1/invoices?customer_id=<hc_cus_...>" \
@@ -310,10 +293,8 @@ Hardcount sends to your configured endpoints.
 
 ## Step 6 — Failed payment and dunning
 
-1. Repeat step 3, item 2, for the customer from step 2c (declined card). Use
-   a new subscription `code`, such as `stripe-e2e-decline`: a code is unique
-   per account and mode.
-   **You see:** the first invoice's PaymentIntent fails.
+1. Repeat step 3 for the customer from step 2c (declined card).
+   **You see:** the invoice's PaymentIntent fails.
 2. List the dunning runs for that invoice:
 
    ```bash

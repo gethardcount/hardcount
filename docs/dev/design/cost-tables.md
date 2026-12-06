@@ -157,7 +157,7 @@ ingest.
 - **Unknown customers are not kept.** LiteLLM usage for a customer that does not
   exist in Hardcount comes back in the response's `errors[]` with a 200. It is not
   stored for a later retry, so it never reaches the margin report.
-- **Usage margin only.** Revenue is rated usage. Base fees, credits and tax are
+- **Usage margin only.** Revenue is rated usage. Credits and tax are
   left out.
 
 ## Phase 2+ (trigger-gated)

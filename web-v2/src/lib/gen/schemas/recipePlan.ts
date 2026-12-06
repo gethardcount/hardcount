@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { RecipePlanBaseBillTiming } from './recipePlanBaseBillTiming';
 import type { RecipePlanBillingInterval } from './recipePlanBillingInterval';
 import type { RecipePrice } from './recipePrice';
 
@@ -32,14 +31,6 @@ export interface RecipePlan {
   currency: string;
   /** How often a subscription to the plan is billed. */
   billing_interval: RecipePlanBillingInterval;
-  /** The plan's recurring base fee, in the currency's minor unit (cents for USD). */
-  base_amount_cents: number;
-  /**
-     * When the base fee is billed; see Plan. Absent when the recipe
-     * leaves it out, which it may only with a base fee of 0. The plan is
-     * then `in_arrears`.
-     */
-  base_bill_timing?: RecipePlanBaseBillTiming;
   /** The plan's usage prices. Each takes the plan's currency. */
   prices: RecipePrice[];
 }

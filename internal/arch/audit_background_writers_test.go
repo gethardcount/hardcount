@@ -45,13 +45,9 @@ import (
 // fate, ADR-090. It was the highest-value row and the first domain migrated off
 // the post-commit Log; the textual finalize sites (cycle close, subscription
 // create, both cancel paths, both swap paths) are covered by the shared-fate
-// tests. This is the shrinking set doing its
-// job: one entry removed, proven, gone.
-var residualOwnTxAuditWriters = map[string]int{
-	// Engine-driven subscription lifecycle: the scheduled cancel the billing run
-	// fires.
-	"cancel": 1,
-}
+// tests. The set is empty: its last entry went with the scheduled cancel the
+// billing run fired.
+var residualOwnTxAuditWriters = map[string]int{}
 
 // Own-tx audit writes that are REQUEST-scoped (chi handlers living inside the
 // scanned packages). These are not background backlog — their routes are

@@ -19,7 +19,7 @@ import (
 // contract names is dated at that instant.
 
 // datesRig is the real router on a real database, one tenant and a monthly
-// in_advance plan.
+// plan pricing one meter at 1c a call.
 type datesRig struct {
 	t        *testing.T
 	db       *postgres.DB
@@ -28,6 +28,7 @@ type datesRig struct {
 	ts       *httptest.Server
 	call     func(method, path string, req flowReq) flowResp
 	planID   string
+	useSeq   int
 }
 
 func newDatesRig(t *testing.T, name string) *datesRig {
@@ -50,11 +51,25 @@ func newDatesRigOn(t *testing.T, name string, clk clock.Clock) *datesRig {
 		req.bearer = key
 		return flowDo(t, ts, method, path, req)
 	}
+	meterID := flowStr(r.call("POST", "/v1/meters", flowReq{body: map[string]any{
+		"event_name": "dates_calls", "name": "Calls", "unit": "calls",
+	}}).want(t, 201, "create meter").body, "id")
 	r.planID = flowStr(r.call("POST", "/v1/plans", flowReq{body: map[string]any{
 		"code": "dates-pro", "name": "Dates Pro", "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 4900, "base_bill_timing": "in_advance",
+		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
 	}}).want(t, 201, "create plan").body, "id")
 	return r
+}
+
+// use reports qty calls for the customer subOnPlan(key) made, at the server's
+// now.
+func (r *datesRig) use(key string, qty int64) {
+	r.t.Helper()
+	r.useSeq++
+	r.call("POST", "/v1/usage-events", flowReq{body: map[string]any{
+		"external_customer_id": "dates-" + key, "event_name": "dates_calls", "quantity": qty,
+		"idempotency_key": fmt.Sprintf("dates-use-%d", r.useSeq),
+	}}).want(r.t, 201, key+": report usage")
 }
 
 // invoices returns the subscription's invoices, oldest created first.
@@ -63,21 +78,6 @@ func (r *datesRig) invoices(subID string) []map[string]any {
 	invs := flowList(r.call("GET", "/v1/invoices?subscription_id="+subID+"&limit=100", flowReq{}).want(r.t, 200, "list invoices").body, "data")
 	sort.SliceStable(invs, func(i, j int) bool { return at(r.t, invs[i], "created_at").Before(at(r.t, invs[j], "created_at")) })
 	return invs
-}
-
-// dayOne returns the subscription's one day-1 (subscription_create) invoice.
-func (r *datesRig) dayOne(subID string) map[string]any {
-	r.t.Helper()
-	var found []map[string]any
-	for _, inv := range r.invoices(subID) {
-		if inv["billing_reason"] == "subscription_create" {
-			found = append(found, inv)
-		}
-	}
-	if len(found) != 1 {
-		r.t.Fatalf("subscription %s has %d day-1 invoices, want 1", subID, len(found))
-	}
-	return found[0]
 }
 
 // at parses m[key] as an RFC 3339 instant, failing when it is not one.
@@ -124,25 +124,20 @@ func (r *datesRig) finalizeRowMeta(invoiceID string) map[string]any {
 // TestActivityDates_BornFinalized is P-1: the finalize audit row of an
 // invoice Hardcount created already finalized says so (born_finalized: true), so
 // the "Invoice finalized" line can say why the invoice exists. Writers: the
-// day-1 invoice, the cycle close and the final invoice of an immediate
-// cancel. A draft finalized by the operator or by the tax retry never carries
-// the flag (internal/invoice).
+// cycle close and the final invoice of an immediate cancel. A draft finalized
+// by the operator or by the tax retry never carries the flag
+// (internal/invoice).
 func TestActivityDates_BornFinalized(t *testing.T) {
 	frozen := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	wall := clock.NewFake(frozen)
 	r := newDatesRigOn(t, "Activity Dates Born Finalized", wall)
-	plan := func(code string, cents int, timing string) string {
-		return flowStr(r.call("POST", "/v1/plans", flowReq{body: map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": cents, "base_bill_timing": timing,
-		}}).want(t, 201, "create plan "+code).body, "id")
-	}
-	arrears := plan("dates-arrears", 3000, "in_arrears")
 
-	// The day-1 invoice and the cycle close, and the final invoice of an
-	// immediate cancel ten days into an arrears period.
+	// The cycle close, and the final invoice of an immediate cancel ten days
+	// into the period.
 	cycleSub := r.subOnPlan("cycle", r.planID)
-	cancelSub := r.subOnPlan("cancel", arrears)
+	cancelSub := r.subOnPlan("cancel", r.planID)
+	r.use("cycle", 100)
+	r.use("cancel", 100)
 	wall.Set(frozen.AddDate(0, 0, 10))
 	r.call("POST", "/v1/subscriptions/"+cancelSub+"/cancel", flowReq{}).want(t, 200, "cancel now")
 	tickAt(t, r.srv, wall, r.tenantID, frozen.AddDate(0, 1, 2))
@@ -161,7 +156,7 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"subscription_create", "subscription_cycle", "subscription_cancel"} {
+	for _, want := range []string{"subscription_cycle", "subscription_cancel"} {
 		if seen[want] == 0 {
 			t.Errorf("no %s invoice among %v: the scenario did not reach that writer", want, seen)
 		}

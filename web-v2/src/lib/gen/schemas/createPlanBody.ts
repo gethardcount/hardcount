@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreatePlanBodyBaseBillTiming } from './createPlanBodyBaseBillTiming';
 import type { CreatePlanBodyBillingInterval } from './createPlanBodyBillingInterval';
 import type { CreatePlanBodyStatus } from './createPlanBodyStatus';
 import type { PriceInput } from './priceInput';
@@ -38,19 +37,6 @@ export type CreatePlanBody = {
   currency: string;
   /** How often a subscription to the plan is billed. Fixed after create. */
   billing_interval: CreatePlanBodyBillingInterval;
-  /**
-     * The recurring base fee per billing period, in the
-     * currency's minor unit (cents for USD). 0 or more; 0 when
-     * left out.
-     */
-  base_amount_cents?: number;
-  /**
-     * Required when `base_amount_cents` is above 0. With a base
-     * of 0 it may be left out, and the plan is in_arrears;
-     * `in_advance` with a base of 0 is refused. See
-     * `base_bill_timing` on Plan.
-     */
-  base_bill_timing?: CreatePlanBodyBaseBillTiming;
   /**
      * The plan's usage prices, created with it in one request.
      * Each takes the plan's currency.

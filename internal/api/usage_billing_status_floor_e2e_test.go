@@ -23,7 +23,7 @@ import (
 // Mutation check: take the floor from the start instant, not the first
 // billed instant → the late event is outside_subscription.
 func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	r.newSub("mid-day", r.planA, dayAt(11, 0))
 	out := r.postLabelled("calls", "early-0900", dayAt(9, 0), dayAt(12, 0), 5, nil)
 	wantStatus(t, "event before the start instant, in the open first period", out, "")
@@ -51,7 +51,7 @@ func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing
 // Mutation check: classify an event after the period end by the current
 // period's plans → the model b event is no_price, and then billed.
 func TestBillingStatus_LaterPeriodWhileTheCloseIsBehind(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_behind",
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}},

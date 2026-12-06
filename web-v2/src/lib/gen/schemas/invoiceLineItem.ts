@@ -16,7 +16,7 @@ import type { InvoiceLineItemMetadata } from './invoiceLineItemMetadata';
 import type { InvoiceLineType } from './invoiceLineType';
 
 /**
- * One line on an invoice: a base fee, a usage charge or another
+ * One line on an invoice: a usage charge, a base fee or another
  * charge. Amounts are whole numbers in the currency's minor unit
  * (cents for USD). `GET /v1/invoices/{id}` returns the lines, and
  * `POST /v1/invoices/{id}/line-items` returns the line it added.
@@ -34,9 +34,9 @@ export interface InvoiceLineItem {
   /** On a usage line, the meter's unit ("tokens", "seconds", …), as it was when the line was written, so prices can be shown per unit the way the pricing pages show them (token rates read "$3.00 / 1M tokens"). Absent on other lines, and on usage lines written before releases recorded it. */
   meter_unit?: string;
   /**
-     * The line's text as printed on the invoice. A base fee reads like
-     * "Pro - base fee"; a usage line names the meter and its
-     * unit, or the labels its price takes, like "Tokens (tokens)".
+     * The line's text as printed on the invoice. A usage line names
+     * the meter and its unit, or the labels its price takes, like
+     * "Tokens (tokens)".
      */
   description: string;
   /** The line's exact quantity as a decimal string, for example "3" or "1.5". Line amounts stay whole cents. */

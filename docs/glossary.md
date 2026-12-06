@@ -73,9 +73,8 @@ follows.
   subscription's first period is priced as the plan was when it started.
   [More](concepts/meters-and-prices.md#prices), and
   [the decision](adr/130-usage-prices-belong-to-the-plan.md)
-- **used plan**: A plan that a subscription is on, was on (canceled ones
-  included) or is scheduled to move to. Its base fee and billing timing are
-  fixed. A price change on a used plan applies from each subscriber's next
+- **used plan**: A plan that a subscription is on or was on (canceled ones
+  included). A price change on a used plan applies from each subscriber's next
   billing period. A subscriber who first joins the plan in a period after
   the change pays it from the join. On a plan that is not used, a price
   change applies at once.
@@ -118,7 +117,7 @@ follows.
   it. [More](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet),
   and [the decision](adr/122-hold-and-release-usage-for-unknown-customers.md)
 - **plan**: A price package you sell: a currency, a billing interval
-  (monthly or yearly), an optional fixed base fee, and its usage prices. Its meters
+  (monthly or yearly), and its usage prices. Its meters
   are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
@@ -157,24 +156,13 @@ follows.
   starts and ends snap to midnight in the billing timezone, and the start
   day counts in full. Day counts are rounded, so daylight saving time never
   adds or loses a day. [More](adr/012-day-grade-calendar-billing.md)
-- **bill timing (in advance / in arrears)**: A plan setting for when its
-  fixed base fee is invoiced. In advance: at the start of the period it
-  covers. In arrears: at the end. There is no default: a plan with a base
-  fee must say which, and a plan with no base fee bills in arrears. Usage is
-  always billed in arrears.
-  [More](concepts/meters-and-prices.md#the-base-fee-and-when-it-is-billed), and
-  [the decision](adr/031-per-plan-base-bill-timing.md)
 - **proration**: Charging only for the whole days a price was active in a
-  billing period. A short first period is prorated when billed, and a
-  cancel inside a period bills a fee billed in arrears for the days used.
-  A fee billed in advance is not prorated at a cancel: the cancel keeps it.
-  A subscription keeps its plan, so nothing else is prorated. A period in
-  which an earlier release moved the plan is
-  still billed part by part when it closes; one in which it added or removed
-  an item is billed as its [upgrade note](upgrades.md#migration-00260-a-subscription-holds-one-plan)
-  says.
-  [More](concepts/subscriptions.md#cancel), and
-  [the decision](adr/012-day-grade-calendar-billing.md)
+  billing period. A subscription keeps its plan, so nothing is prorated
+  now. A period in which an earlier release moved
+  the plan is still billed part by part when it closes; one in which it
+  added or removed an item is billed as its
+  [upgrade note](upgrades.md#migration-00260-a-subscription-holds-one-plan)
+  says. [The decision](adr/012-day-grade-calendar-billing.md)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where
   an invoice is in its life. Draft: not issued yet. You can add lines to
   a one-off draft that is not a top-up; a subscription's draft keeps the lines billing gave it.

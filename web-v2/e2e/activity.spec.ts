@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { api, apiListAll, uniq } from './fixtures/api'
-import { createCustomer, invoicesFor, retriesOn, type Customer, type Plan, type Subscription } from './fixtures/seed'
+import { billedCustomer, createCustomer, createPlan, retriesOn, type Customer, type Subscription } from './fixtures/seed'
 
 // Screenshots of the activity cards, for a person to compare before and after
 // a change to activity lines (ADR-128). They are not a pass/fail check: the
@@ -28,20 +28,6 @@ async function asPerson<T>(page: Page, method: string, apiPath: string, body?: u
   const text = await res.text()
   if (!res.ok()) throw new Error(`${method} /v1${apiPath} as the signed-in person returned ${res.status()}: ${text}`)
   return (text ? JSON.parse(text) : undefined) as T
-}
-
-// A monthly USD plan whose fee is billed at the start of each period, so a
-// subscription is invoiced as soon as it starts.
-function planBilledInAdvance(): Promise<Plan> {
-  const id = uniq()
-  return api<Plan>('POST', '/plans', {
-    code: `e2e-act-${id}`,
-    name: `E2E Activity ${id}`,
-    currency: 'USD',
-    billing_interval: 'monthly',
-    base_amount_cents: 4900,
-    base_bill_timing: 'in_advance',
-  })
 }
 
 function subscribe(customerId: string, planId: string): Promise<Subscription> {
@@ -132,16 +118,13 @@ async function shootDunningRun(page: Page, invoice: Invoice, name: string) {
   })
 }
 
-test('activity shots: an unpaid first invoice through emails, a credit note and an offline payment (invoice, Dunning run, Sent emails)', async ({ page }) => {
-  const plan = await planBilledInAdvance()
-  const customer = (await createCustomer()) as Person
+test('activity shots: an unpaid final invoice through emails, a credit note and an offline payment (invoice, Dunning run, Sent emails)', async ({ page }) => {
   await retriesOn()
-  await subscribe(customer.id, plan.id)
-  // The first period is invoiced at the start. With no card on file,
-  // payment recovery starts at once.
-  const [first] = await invoicesFor(customer.id)
-  expect(first, 'the subscription invoiced its first period').toBeTruthy()
-  const invoice = first as Invoice
+  // A cancel invoices the usage so far. With no card on file, payment
+  // recovery starts at once.
+  const billed = await billedCustomer()
+  const customer = billed.customer as Person
+  const invoice = billed.invoice
 
   await asPerson(page, 'POST', `/invoices/${invoice.id}/send`, { email: customer.email })
   const note = await api<{ id: string }>('POST', '/credit-notes', {
@@ -166,13 +149,12 @@ test('activity shots: an unpaid first invoice through emails, a credit note and 
   await shootCard(page, sent, 'sent-emails')
 })
 
-test('activity shots: a cancellation undone (subscription)', async ({ page }) => {
-  const plan = await planBilledInAdvance()
+test('activity shots: a cancellation (subscription)', async ({ page }) => {
+  const plan = await createPlan()
   const customer = (await createCustomer()) as Person
   const sub = await subscribe(customer.id, plan.id)
 
-  await asPerson(page, 'POST', `/subscriptions/${sub.id}/schedule-cancel`)
-  await asPerson(page, 'DELETE', `/subscriptions/${sub.id}/scheduled-cancel`)
+  await asPerson(page, 'POST', `/subscriptions/${sub.id}/cancel`)
 
   await page.goto(`/subscriptions/${sub.id}`)
   await shootCard(page, card(page, 'Activity'), 'subscription')

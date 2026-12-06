@@ -676,11 +676,11 @@ components:
     Plan:
       type: object
       description: |
-        A plan is what a subscription buys: a recurring base fee and the
-        usage prices of its meters, in one currency and billing interval.
+        A plan is what a subscription buys: the usage prices of its meters,
+        in one currency and billing interval.
         `GET /v1/plans` lists plans in this shape. Get, create and update
         answer a `PlanDetail`, which adds two fields.
-      required: [id, code, name, currency, billing_interval, status, base_amount_cents, base_bill_timing, prices, created_at, updated_at]
+      required: [id, code, name, currency, billing_interval, status, prices, created_at, updated_at]
       properties:
         id:
           type: string
@@ -714,23 +714,6 @@ components:
           description: |
             An archived plan takes no new subscriptions and no plan change
             onto it. Subscriptions already on it keep billing.
-        base_amount_cents:
-          type: integer
-          format: int64
-          description: |
-            The recurring base fee per billing period, in the currency's minor
-            unit (cents for USD). 0 for a usage-only plan.
-        base_bill_timing:
-          type: string
-          enum: [in_advance, in_arrears]
-          description: |
-            When the base fee is invoiced, relative to the period it
-            covers. `in_arrears`: the base fee and the usage are billed at
-            the period end. `in_advance`: the base fee is billed at the
-            period start; the first invoice comes when the subscription
-            starts, and each cycle invoice carries the next period's base
-            fee with the past period's usage. Usage is always billed at
-            the period end. A plan with no base fee is `in_arrears`.
         prices:
           type: array
           description: |
@@ -744,10 +727,8 @@ components:
         tax_code:
           type: string
           description: |
-            A Stripe product tax code, such as `txcd_10103001`, read only
-            by the Stripe Tax provider. Today only the base fee line of the
-            invoice billed when an in-advance subscription starts carries
-            it; cycle invoices and usage lines use the account's
+            A Stripe product tax code, such as `txcd_10103001`. No invoice
+            line reads it: every line uses the account's
             `default_product_tax_code`. Absent when not set.
         created_at:
           type: string
@@ -762,12 +743,10 @@ components:
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
         code: pro
         name: Pro
-        description: Base fee plus metered tokens.
+        description: Metered tokens.
         currency: USD
         billing_interval: monthly
         status: active
-        base_amount_cents: 4900
-        base_bill_timing: in_arrears
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -796,15 +775,12 @@ components:
             used:
               type: boolean
               description: |
-                Whether a subscription is on the plan, was on it (canceled
-                ones included), or is scheduled to move to it. A plan that
-                only scheduled plan changes name is no longer used once they
-                are canceled.
+                Whether a subscription is on the plan or was on it (canceled
+                ones included).
 
-                On a plan that is not used, a price change applies at once,
-                and `base_amount_cents` and `base_bill_timing` can change. On
-                a used plan they are fixed, and a price change applies from
-                each subscriber's next billing period. A subscriber who first
+                On a plan that is not used, a price change applies at once.
+                On a used plan, a price change applies from each
+                subscriber's next billing period. A subscriber who first
                 joins the plan in a period after the change gets it from the
                 moment they join.
       example:
@@ -812,12 +788,10 @@ components:
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
         code: pro
         name: Pro
-        description: Base fee plus metered tokens.
+        description: Metered tokens.
         currency: USD
         billing_interval: monthly
         status: active
-        base_amount_cents: 4900
-        base_bill_timing: in_arrears
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -1087,21 +1061,15 @@ components:
     Subscription:
       type: object
       description: |
-        A customer's subscription: the plan it bills, a plan change
-        scheduled for the end of the current period, its status and its
+        A customer's subscription: the plan it bills, its status and its
         current billing period. Every route under `/v1/subscriptions` that
         returns a subscription returns this object.
 
         A subscription bills in one currency, the currency of its plan. A
         customer who needs two plans has two subscriptions. A customer has
         at most one `active` subscription on a plan, and two may not bill
-        the same meter. Usage, and a base fee billed in arrears, are
-        invoiced when a period
-        ends. A base fee billed in advance is invoiced when its period
-        starts: the first one in the same transaction that creates the
-        subscription, each later one on the invoice that closes the period
-        before.
-      required: [id, code, display_name, customer_id, status, billing_time, cancel_at_period_end, created_at, updated_at]
+        the same meter. Usage is invoiced when a period ends.
+      required: [id, code, display_name, customer_id, status, billing_time, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1123,8 +1091,8 @@ components:
         plan_id:
           type: string
           description: |
-            The plan the subscription bills now (`hc_pln_…`): its base fee
-            and its usage prices. Absent only on a canceled subscription that
+            The plan the subscription bills now (`hc_pln_…`): its usage
+            prices. Absent only on a canceled subscription that
             an earlier release left with no plan.
         status:
           type: string
@@ -1133,9 +1101,8 @@ components:
             Where the subscription is in its life.
 
             - `active`: billing, from the start of the day it is created
-              (in the account's time zone). Usage and base fees billed in arrears are
-              invoiced when each period ends; a base fee billed in advance
-              when its period starts.
+              (in the account's time zone). Usage is invoiced when each
+              period ends.
             - `canceled`: ended at `canceled_at`. It bills nothing more,
               and no route makes it `active` again. A subscription
               canceled before it started has no `started_at` and no
@@ -1164,18 +1131,6 @@ components:
           type: string
           format: date-time
           description: When the subscription was canceled. Absent until then.
-        cancel_at_period_end:
-          type: boolean
-          description: |
-            True when the subscription cancels at the end of the current
-            period. False after the subscription is canceled.
-        cancel_effective_at:
-          type: string
-          format: date-time
-          description: |
-            When a scheduled cancel takes effect: with
-            `cancel_at_period_end`, `current_billing_period_end`. Absent
-            when no cancel is scheduled.
         current_billing_period_start:
           type: string
           format: date-time
@@ -1232,7 +1187,6 @@ components:
         status: active
         billing_time: calendar
         started_at: "2026-10-01T09:12:44Z"
-        cancel_at_period_end: false
         current_billing_period_start: "2026-10-01T00:00:00Z"
         current_billing_period_end: "2026-11-01T00:00:00Z"
         current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -1245,10 +1199,9 @@ components:
       required: [attempts, max_attempts, last_error, failed_at, parked]
       description: |
         Present on a subscription while the billing run is failing on the
-        work that subscription has due now: the close of its current period,
-        which also cancels it when a cancel is scheduled. Absent otherwise: a
-        subscription that bills cleanly, or whose due work changed, carries
-        no `billing_failure`.
+        work that subscription has due now: the close of its current period.
+        Absent otherwise: a subscription that bills cleanly, or whose due
+        work changed, carries no `billing_failure`.
 
         After each failed attempt the billing run waits before the next one:
         15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours three times.
@@ -1405,7 +1358,7 @@ components:
           time, but its plan has no price for this meter.
         - `outside_subscription`: no active subscription of the customer
           bills the event's time. For example, it has none, or the time is
-          before one starts, or after one ends or its scheduled cancel.
+          before one starts, or after one ends.
         - `no_price`: the plan that bills the event's time prices this
           meter, but no price of that plan takes the event's `dimensions`.
           A price takes an event whose dimensions include all of the
@@ -1417,8 +1370,8 @@ components:
         promise that the event will be billed. Hardcount checks only the
         customer's current billing periods: time after a period end whose
         invoice is not built yet is not checked. A later change can change
-        the outcome either way: a subscription created or changed, a
-        scheduled cancel undone, or a price added. The invoice is the final
+        the outcome either way: a subscription created or canceled, or a
+        price added. The invoice is the final
         answer.
 
         Two cases can make a present status wrong: a price change whose
@@ -2003,9 +1956,9 @@ components:
         Set when the invoice is created and never changed.
         - `subscription_cycle`: the invoice for a subscription period that
           ended (a renewal).
-        - `subscription_create`: the first invoice when a subscription
-          starts, for the fees its plans bill in advance.
-          A subscription billed only in arrears has none.
+        - `subscription_create`: an invoice an earlier release made when a
+          subscription started, for a base fee billed in advance. No new
+          invoice has it.
         - `subscription_cancel`: the final invoice when a subscription is
           canceled at once in the middle of a period.
         - `subscription_update`: an invoice an earlier release made when a
@@ -2024,8 +1977,9 @@ components:
       type: string
       enum: [base_fee, usage, add_on]
       description: |
-        What an invoice line charges for. `base_fee`: a plan's flat fee for
-        the period. `usage`: metered usage, priced by a plan price.
+        What an invoice line charges for. `base_fee`: a flat fee for the
+        period, on an invoice an earlier release made, or a line you add.
+        `usage`: metered usage, priced by a plan price.
         `add_on`: any other charge, such as a line you add to a draft (the
         default for those).
 
@@ -2033,8 +1987,8 @@ components:
       type: object
       description: |
         A bill for one customer, in one currency. The billing engine creates
-        one at the end of each subscription period (and for a subscription's
-        start when a fee is billed in advance, or a cancel); you can also
+        one at the end of each subscription period, and one at a cancel; you
+        can also
         create one-off invoices with
         `POST /v1/invoices`. The engine creates its invoices already
         `finalized`, or as a `draft` while their tax is pending. An invoice
@@ -2538,7 +2492,7 @@ components:
     InvoiceLineItem:
       type: object
       description: |
-        One line on an invoice: a base fee, a usage charge or another
+        One line on an invoice: a usage charge, a base fee or another
         charge. Amounts are whole numbers in the currency's minor unit
         (cents for USD). `GET /v1/invoices/{id}` returns the lines, and
         `POST /v1/invoices/{id}/line-items` returns the line it added.
@@ -2581,9 +2535,9 @@ components:
         description:
           type: string
           description: |
-            The line's text as printed on the invoice. A base fee reads like
-            "Pro - base fee"; a usage line names the meter and its
-            unit, or the labels its price takes, like "Tokens (tokens)".
+            The line's text as printed on the invoice. A usage line names
+            the meter and its unit, or the labels its price takes, like
+            "Tokens (tokens)".
         quantity:
           type: string
           description: >
@@ -2769,7 +2723,7 @@ components:
       description: |
         One customer's usage revenue against what that usage cost you at
         your AI providers, for a window: `GET /v1/customers/{id}/margin`.
-        It looks only at usage: base fees, credits and tax are not in it.
+        It looks only at usage: credits and tax are not in it.
         Revenue is shown per model only where the price that billed the
         usage names the model in its `dimension_match`; other revenue is
         reported as unattributed, never split by a guess.
@@ -3044,15 +2998,19 @@ components:
           - id: hc_ili_dbj84baq3gpgqfoq5c51
             invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-            line_type: base_fee
-            description: Pro - base fee
-            quantity: "1"
-            unit_amount_decimal: "4900"
+            line_type: usage
+            meter_id: hc_mtr_dajr122q3gpgqfoq5c11
+            meter_unit: requests
+            description: Requests (requests)
+            quantity: "49000"
+            unit_amount_decimal: "0.1"
             amount_cents: 4900
             tax_rate: 0
             tax_amount_cents: 0
             total_amount_cents: 4900
             currency: USD
+            pricing_mode: per_unit
+            price_id: hc_prc_dajr672q3gpgqfoq5c21
             billing_period_start: "2026-10-01T00:00:00Z"
             billing_period_end: "2026-11-01T00:00:00Z"
             created_at: "2026-11-01T00:05:00Z"
@@ -3342,7 +3300,7 @@ components:
       description: |
         A plan a recipe creates, with its usage prices. An install always
         creates a new plan.
-      required: [code, name, currency, billing_interval, base_amount_cents, prices]
+      required: [code, name, currency, billing_interval, prices]
       properties:
         code:
           type: string
@@ -3360,17 +3318,6 @@ components:
           type: string
           enum: [monthly, yearly]
           description: How often a subscription to the plan is billed.
-        base_amount_cents:
-          type: integer
-          format: int64
-          description: The plan's recurring base fee, in the currency's minor unit (cents for USD).
-        base_bill_timing:
-          type: string
-          enum: [in_advance, in_arrears]
-          description: |
-            When the base fee is billed; see Plan. Absent when the recipe
-            leaves it out, which it may only with a base fee of 0. The plan is
-            then `in_arrears`.
         prices:
           type: array
           description: The plan's usage prices. Each takes the plan's currency.
@@ -3381,7 +3328,6 @@ components:
         name: AI API
         currency: USD
         billing_interval: monthly
-        base_amount_cents: 0
         prices:
           - meter: tokens
             dimension_match:
@@ -3639,7 +3585,6 @@ components:
             name: AI API
             currency: USD
             billing_interval: monthly
-            base_amount_cents: 0
             prices:
               - meter: tokens
                 dimension_match:
@@ -3756,7 +3701,6 @@ components:
             name: AI API
             currency: USD
             billing_interval: monthly
-            base_amount_cents: 0
             prices:
               - meter: tokens
                 dimension_match:
@@ -3890,7 +3834,6 @@ components:
             name: AI API
             currency: USD
             billing_interval: monthly
-            base_amount_cents: 0
             prices:
               - meter: tokens
                 dimension_match:
@@ -3973,7 +3916,6 @@ components:
             name: Claude API
             currency: USD
             billing_interval: monthly
-            base_amount_cents: 0
             prices:
               - meter: tokens
                 dimension_match:
@@ -4085,7 +4027,6 @@ components:
               name: Claude API
               currency: USD
               billing_interval: monthly
-              base_amount_cents: 0
               prices:
                 - meter: tokens
                   dimension_match:
@@ -4670,7 +4611,6 @@ components:
             status: active
             billing_time: calendar
             started_at: "2026-10-01T00:00:00Z"
-            cancel_at_period_end: false
             current_billing_period_start: "2026-11-01T00:00:00Z"
             current_billing_period_end: "2026-12-01T00:00:00Z"
             next_billing_at: "2026-12-01T00:00:00Z"
@@ -6912,9 +6852,8 @@ components:
             What happens to the subscription when retries run out. `cancel`
             cancels the subscription and sends
             `subscription.canceled` with `canceled_by: dunning`. It does
-            nothing if the subscription is already canceled. If a scheduled
-            cancel was already due, that cancel happens instead, and its
-            event says `canceled_by: schedule`. `none` leaves it alone. An
+            nothing if the subscription is already canceled. `none` leaves
+            it alone. An
             invoice with no subscription is not affected.
         final_invoice_action:
           type: string
@@ -7356,7 +7295,7 @@ components:
           type: integer
           description: |
             Released rows outside every subscription's time (before it
-            started, after it ended or after its scheduled cancel, or in
+            started, after it ended, or in
             another, ended subscription's time), and rows in a period whose
             invoice is already built. Bill them with a one-off invoice if
             they should be charged.
@@ -8725,9 +8664,10 @@ components:
           due_at: "2026-12-01T00:05:00Z"
           billing_timezone: UTC
         line_items:
-          - description: Pro - base fee
-            quantity: "1"
-            unit_amount_decimal: "4900"
+          - description: Requests (requests)
+            quantity: "49000"
+            unit_amount_decimal: "0.1"
+            meter_unit: requests
             amount_cents: 4900
             total_amount_cents: 4900
             currency: USD
@@ -9138,14 +9078,12 @@ components:
           format: date-time
           description: |
             Start of the period the invoice would bill (included): the
-            previewed window, or, when a plan on the subscription bills its
-            fee in advance, the period after it, as on the real invoice.
+            previewed window.
         billing_period_end:
           type: string
           format: date-time
           description: |
-            End of the period the invoice would bill (not included). Shifts
-            with `billing_period_start` when a fee is billed in advance.
+            End of the period the invoice would bill (not included).
         lines:
           type: array
           description: The lines the invoice would have. An empty list when nothing would be billed.
@@ -9172,12 +9110,16 @@ components:
         billing_period_start: "2026-10-01T00:00:00Z"
         billing_period_end: "2026-11-01T00:00:00Z"
         lines:
-          - line_type: base_fee
-            description: Pro - base fee
+          - line_type: usage
+            description: Requests (requests)
+            meter_id: hc_mtr_dajr122q3gpgqfoq5c11
+            meter_unit: requests
+            price_id: hc_prc_dajr672q3gpgqfoq5c21
             currency: USD
-            quantity: "1"
-            unit_amount_cents: 4900
+            quantity: "49000"
+            unit_amount_cents: 0
             amount_cents: 4900
+            pricing_mode: per_unit
           - line_type: usage
             description: Tokens (tokens)
             meter_id: hc_mtr_dajr122q3gpgqfoq5c10
@@ -9201,25 +9143,25 @@ components:
       properties:
         line_type:
           type: string
-          enum: [base_fee, usage]
-          description: "`base_fee`: a plan's flat fee. `usage`: metered usage priced by a plan price."
+          enum: [usage]
+          description: "`usage`: metered usage priced by a plan price."
         description:
           type: string
           description: The text the invoice line would carry.
         meter_id:
           type: string
-          description: On a usage line, the meter that measured the usage. Absent on base fee lines.
+          description: The meter that measured the usage.
         meter_unit:
           type: string
-          description: On a usage line, the meter's unit, such as `tokens`. Absent on base fee lines.
+          description: The meter's unit, such as `tokens`.
         price_id:
           type: string
-          description: On a usage line, the plan price that priced it.
+          description: The plan price that priced it.
         dimension_match:
           type: object
           additionalProperties:
             type: string
-          description: On a usage line, the labels its price takes. Absent for a price that takes every event.
+          description: The labels its price takes. Absent for a price that takes every event.
         currency:
           type: string
           description: The line's currency, the plan's.
@@ -9230,8 +9172,7 @@ components:
           type: integer
           format: int64
           description: |
-            Unit price in whole cents of the currency's minor unit. On a base
-            fee line, which bills one fee, it equals `amount_cents`; on a usage line it is
+            Unit price in whole cents of the currency's minor unit:
             `amount_cents` ÷ `quantity` rounded to a whole cent, so a sub-cent
             rate shows 0.
         amount_cents:
@@ -9241,7 +9182,7 @@ components:
         pricing_mode:
           type: string
           enum: [per_unit, graduated, package]
-          description: On a usage line, the shape of its price. Absent on base fee lines.
+          description: The shape of the line's price.
       example:
         line_type: usage
         description: Tokens (tokens)
@@ -10351,7 +10292,6 @@ paths:
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T00:00:00Z"
-                    cancel_at_period_end: false
                     current_billing_period_start: "2026-11-01T00:00:00Z"
                     current_billing_period_end: "2026-12-01T00:00:00Z"
                     next_billing_at: "2026-12-01T00:00:00Z"
@@ -11149,7 +11089,7 @@ paths:
                       The metered cost of the current billing period so far,
                       in minor units. It adds up every entry of `totals`,
                       whatever its currency, so use `totals` when there is
-                      more than one. Recurring base fees are not included.
+                      more than one.
                   credits:
                     type: array
                     description: |
@@ -11163,8 +11103,8 @@ paths:
                       and `estimated_remaining_cents` is the balance minus
                       that, never below zero. These three are the same figures
                       `GET /v1/credits/balance/{customer_id}/live` returns.
-                      It is an estimate: tax, base fees billed at period end
-                      and unpaid invoices are not subtracted.
+                      It is an estimate: tax and unpaid invoices are not
+                      subtracted.
                     items:
                       type: object
                       required: [currency, balance_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents]
@@ -11295,9 +11235,10 @@ paths:
                   due_at: "2026-12-01T00:05:00Z"
                   billing_timezone: UTC
                 line_items:
-                  - description: Pro - base fee
-                    quantity: "1"
-                    unit_amount_decimal: "4900"
+                  - description: Requests (requests)
+                    quantity: "49000"
+                    unit_amount_decimal: "0.1"
+                    meter_unit: requests
                     amount_cents: 4900
                     total_amount_cents: 4900
                     currency: USD
@@ -13942,8 +13883,7 @@ paths:
       description: |
         Creates an active plan and its usage prices in one request: if any
         price is refused, nothing is created. Every price takes the plan's
-        currency. `base_bill_timing` is required when the base fee is above 0.
-        The create is written to the audit log.
+        currency. The create is written to the audit log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -13978,21 +13918,6 @@ paths:
                   type: string
                   enum: [monthly, yearly]
                   description: How often a subscription to the plan is billed. Fixed after create.
-                base_amount_cents:
-                  type: integer
-                  format: int64
-                  description: |
-                    The recurring base fee per billing period, in the
-                    currency's minor unit (cents for USD). 0 or more; 0 when
-                    left out.
-                base_bill_timing:
-                  type: string
-                  enum: [in_advance, in_arrears]
-                  description: |
-                    Required when `base_amount_cents` is above 0. With a base
-                    of 0 it may be left out, and the plan is in_arrears;
-                    `in_advance` with a base of 0 is refused. See
-                    `base_bill_timing` on Plan.
                 prices:
                   type: array
                   description: |
@@ -14013,11 +13938,9 @@ paths:
             example:
               code: pro
               name: Pro
-              description: Base fee plus metered tokens.
+              description: Metered tokens.
               currency: USD
               billing_interval: monthly
-              base_amount_cents: 4900
-              base_bill_timing: in_arrears
               prices:
                 - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                   mode: per_unit
@@ -14034,12 +13957,10 @@ paths:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 code: pro
                 name: Pro
-                description: Base fee plus metered tokens.
+                description: Metered tokens.
                 currency: USD
                 billing_interval: monthly
                 status: active
-                base_amount_cents: 4900
-                base_bill_timing: in_arrears
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -14087,11 +14008,10 @@ paths:
         "422":
           description: |
             A field failed validation (a price names an unknown meter, a rate
-            is outside its limits, `base_bill_timing` is missing with a base
-            fee above 0 or is `in_advance` with a base of 0), `status` is set
-            to anything but `active` (a plan is created active; archive it
-            with PATCH), or the body has an unknown field. A failed check on
-            a price's field names it with `prices[i].` first, such as
+            is outside its limits), `status` is set to anything but `active`
+            (a plan is created active; archive it with PATCH), or the body
+            has an unknown field, such as `meter_ids`. A failed check on a
+            price's field names it with `prices[i].` first, such as
             `prices[0].unit_amount_cents` (i counts from 0). An unknown field
             is named by its bare key at any depth: `price` inside a price
             gives `param: price`, not `prices[0].price`.
@@ -14103,9 +14023,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: "is required when base_amount_cents is above 0: in_advance bills the base fee at the start of each period, in_arrears at the end"
+                  message: unknown field "meter_ids"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: base_bill_timing
+                  param: meter_ids
         "429":
           $ref: "#/components/responses/RateLimited"
     get:
@@ -14137,12 +14057,10 @@ paths:
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                     code: pro
                     name: Pro
-                    description: Base fee plus metered tokens.
+                    description: Metered tokens.
                     currency: USD
                     billing_interval: monthly
                     status: active
-                    base_amount_cents: 4900
-                    base_bill_timing: in_arrears
                     prices:
                       - id: hc_prc_dajr672q3gpgqfoq5c20
                         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -14191,12 +14109,10 @@ paths:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 code: pro
                 name: Pro
-                description: Base fee plus metered tokens.
+                description: Metered tokens.
                 currency: USD
                 billing_interval: monthly
                 status: active
-                base_amount_cents: 4900
-                base_bill_timing: in_arrears
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -14241,10 +14157,8 @@ paths:
         `billing_interval` cannot be changed: sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
-        `base_amount_cents` and `base_bill_timing` cannot change while the
-        plan is used (`used` on Get plan): create a new plan instead. A plan
-        with no base fee must be `in_arrears`. `name`, `description`,
-        `tax_code` and `status` change at once. The change is written to the audit log.
+        `name`, `description`, `tax_code` and `status` change at once. The
+        change is written to the audit log.
       operationId: updatePlan
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -14271,16 +14185,6 @@ paths:
                   description: |
                     Whitespace is trimmed. Omit to keep the current
                     description; an empty string clears it.
-                base_amount_cents:
-                  type: integer
-                  format: int64
-                  description: 0 or more. Omit to keep the current base fee.
-                base_bill_timing:
-                  type: string
-                  enum: [in_advance, in_arrears]
-                  description: |
-                    When the base fee is billed. Omit to keep the current
-                    timing. Refused while the plan is used.
                 status:
                   type: string
                   enum: [active, archived]
@@ -14307,12 +14211,10 @@ paths:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 code: pro
                 name: Pro
-                description: Base fee plus metered tokens.
+                description: Metered tokens.
                 currency: USD
                 billing_interval: monthly
                 status: active
-                base_amount_cents: 4900
-                base_bill_timing: in_arrears
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -14364,12 +14266,9 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            `validation_error`: `base_amount_cents` or `base_bill_timing`
-            changed on a used plan (`param` names the field),
-            `base_bill_timing` is `in_advance` with a base of 0, a negative
-            base fee, a `status` other than `active` or `archived`, an invalid
-            `tax_code`, or an unknown field such as `meter_ids` (a plan's
-            meters are its prices' meters).
+            `validation_error`: a `status` other than `active` or
+            `archived`, an invalid `tax_code`, or an unknown field, such as
+            `meter_ids` (a plan's meters are its prices' meters).
           content:
             application/json:
               schema:
@@ -14378,9 +14277,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.
+                  message: unknown field "meter_ids"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: base_amount_cents
+                  param: meter_ids
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -14817,14 +14716,12 @@ paths:
         The plan's currency must match the customer's billing profile and
         the customer's other `active` subscriptions; canceled ones do not
         count. The customer may have no other `active` subscription on the
-        plan or scheduled to move to it, and the plan may not bill a meter
+        plan, and the plan may not bill a meter
         that another `active` subscription of the customer bills. The
         customer and the plan must not be archived.
 
-        A subscription whose plan bills a non-zero base fee in advance is
-        saved together with its first invoice, in one database transaction:
-        both are saved, or neither is. The invoice is then collected like
-        any other invoice.
+        A subscription bills nothing when it is created: its first invoice
+        comes when its first period ends.
 
         Sends the `subscription.created` webhook event.
       parameters:
@@ -14881,7 +14778,6 @@ paths:
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -14911,8 +14807,7 @@ paths:
             Code `already_exists` (`param: code`): another subscription in
             this account and mode has this `code`. Code `already_on_plan`
             (`param: plan_id`): the customer has another `active` subscription
-            on the plan, or scheduled to move to it; the message names its
-            code. Code `invalid_state`: the
+            on the plan; the message names its code. Code `invalid_state`: the
             customer or the plan is archived; the plan bills a meter that
             another `active` subscription of the customer already bills; or
             the plan's currency differs from the customer's billing profile
@@ -15045,7 +14940,6 @@ paths:
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T09:12:44Z"
-                    cancel_at_period_end: false
                     current_billing_period_start: "2026-10-01T00:00:00Z"
                     current_billing_period_end: "2026-11-01T00:00:00Z"
                     current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15162,7 +15056,6 @@ paths:
                   status: active
                   billing_time: calendar
                   started_at: "2026-10-01T09:12:44Z"
-                  cancel_at_period_end: false
                   current_billing_period_start: "2026-11-01T00:00:00Z"
                   current_billing_period_end: "2026-12-01T00:00:00Z"
                   current_billing_period_display: "Nov 1, 2026 – Nov 30, 2026"
@@ -15254,7 +15147,6 @@ paths:
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15290,21 +15182,14 @@ paths:
         subscription. Takes no body.
 
         In the transaction that cancels it, Hardcount writes the final
-        invoice for the part of the current period that has been used:
-        usage, and base fees billed in arrears, prorated to the cancel.
-        After the transaction commits, the final invoice is collected. A
-        base fee billed in advance is kept, paid or not, and no invoice
-        that already exists changes: an unpaid one stays owed, and its
-        payment retries go on. To give money back, issue a credit note.
+        invoice for the usage in the part of the current period that has
+        been used. After the transaction commits, the final invoice is
+        collected. No invoice that already exists changes: an unpaid one
+        stays owed, and its payment retries go on. To give money back,
+        issue a credit note.
 
         If a billing period has already ended, it is billed first, as the
-        billing run would bill it. With plans that bill a base fee in
-        advance, that bills the fee for the period the cancel lands in,
-        and the fee is kept: to end a subscription without it, cancel
-        before the period ends, or schedule the cancel at the period's end.
-        If a cancel was already scheduled at the end of that period, it
-        takes effect then, and the canceled subscription is returned. The
-        canceled subscription keeps its last `current_billing_period_*` and
+        billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and
         `next_billing_at`; nothing is billed at that time.
 
         Sends the `subscription.canceled` webhook event.
@@ -15334,7 +15219,6 @@ paths:
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
                 canceled_at: "2026-10-20T16:45:00Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15380,206 +15264,6 @@ paths:
                   type: invalid_request_error
                   code: invalid_state
                   message: cannot cancel canceled subscription (already terminated)
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "at_period_end"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: at_period_end
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/schedule-cancel:
-    post:
-      tags: [Subscriptions]
-      summary: Schedule a cancel
-      operationId: scheduleSubscriptionCancel
-      description: |
-        Schedules the subscription to cancel at the end of the current
-        period. Takes no body. If a billing period has ended and is not
-        invoiced yet, it is billed first, so "the current period" is the one
-        running. That period's invoice is the subscription's last: an
-        in-advance base fee for the next period is not billed.
-
-        Calling it on a subscription already scheduled leaves the schedule
-        as it is. The response's `cancel_effective_at` says when the cancel
-        takes effect. Sends the `subscription.cancel_scheduled` webhook
-        event.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with the schedule set.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: true
-                cancel_effective_at: "2026-11-01T00:00:00Z"
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-20T16:45:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the subscription is `canceled`, or it was
-            canceled while the request ran (read
-            it again and retry). Code `unbilled_period`: a billing period
-            ended and could not be invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: A canceled subscription can't be scheduled to cancel.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "cancel_at"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: cancel_at
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/scheduled-cancel:
-    delete:
-      tags: [Subscriptions]
-      summary: Clear a scheduled cancel
-      operationId: clearSubscriptionScheduledCancel
-      description: |
-        Removes a scheduled cancel and sends the
-        `subscription.cancel_cleared` webhook event. Calling it on a
-        subscription with no schedule returns the subscription unchanged
-        and sends no event.
-
-        If the period the cancel was scheduled for has already ended, the
-        cancel has taken effect and the request answers 409.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with no scheduled cancel.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-22T08:10:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the scheduled cancel already took effect
-            when the billing period ended. Code `unbilled_period`: a billing
-            period ended and could not be invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: the scheduled cancel already took effect when the billing period ended; the subscription is canceled
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -17093,9 +16777,8 @@ paths:
         included.
 
         Without `period`, the preview mirrors the invoice the subscription's
-        current period will close with: base fees prorate for a short first
-        period, and each meter's usage counts only while a plan carrying it
-        was on the subscription. With an explicit `period`, it is a flat
+        current period will close with: each meter's usage counts only while
+        a plan carrying it was on the subscription. With an explicit `period`, it is a flat
         estimate over that window, at today's prices.
 
         Without `subscription_id`, Hardcount uses the customer's active
@@ -17152,12 +16835,16 @@ paths:
                 billing_period_start: "2026-10-01T00:00:00Z"
                 billing_period_end: "2026-11-01T00:00:00Z"
                 lines:
-                  - line_type: base_fee
-                    description: Pro - base fee
+                  - line_type: usage
+                    description: Requests (requests)
+                    meter_id: hc_mtr_dajr122q3gpgqfoq5c11
+                    meter_unit: requests
+                    price_id: hc_prc_dajr672q3gpgqfoq5c21
                     currency: USD
-                    quantity: "1"
-                    unit_amount_cents: 4900
+                    quantity: "49000"
+                    unit_amount_cents: 0
                     amount_cents: 4900
+                    pricing_mode: per_unit
                   - line_type: usage
                     description: Tokens (tokens)
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
@@ -17299,15 +16986,19 @@ paths:
                   - id: hc_ili_dbj84baq3gpgqfoq5c51
                     invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    line_type: base_fee
-                    description: Pro - base fee
-                    quantity: "1"
-                    unit_amount_decimal: "4900"
+                    line_type: usage
+                    meter_id: hc_mtr_dajr122q3gpgqfoq5c11
+                    meter_unit: requests
+                    description: Requests (requests)
+                    quantity: "49000"
+                    unit_amount_decimal: "0.1"
                     amount_cents: 4900
                     tax_rate: 0
                     tax_amount_cents: 0
                     total_amount_cents: 4900
                     currency: USD
+                    pricing_mode: per_unit
+                    price_id: hc_prc_dajr672q3gpgqfoq5c21
                     billing_period_start: "2026-10-01T00:00:00Z"
                     billing_period_end: "2026-11-01T00:00:00Z"
                     created_at: "2026-11-01T00:05:00Z"
@@ -22124,7 +21815,7 @@ paths:
       description: |
         The customer's rated usage revenue against the provider cost stamped
         on its usage events, for a window. It is a usage unit-economics view:
-        base fees, credits and taxes are not included. Per-model margin shows
+        credits and taxes are not included. Per-model margin shows
         only where the price that billed the usage names the model; other
         revenue is reported as unattributed, never split by a guess. Provider
         costs never appear on the public cost dashboard.
@@ -22435,8 +22126,8 @@ paths:
         `GET /v1/gate`, which holds its answers. A top-up shows on the next
         read.
 
-        Not included, so the figure can read high: tax, base fees billed at
-        period end, and amounts due on unpaid invoices. A usage-only key
+        Not included, so the figure can read high: tax and amounts due on
+        unpaid invoices. A usage-only key
         (`hc_ingest_…`) or a secret key can call it.
       parameters:
         - name: customer_id
@@ -22654,7 +22345,6 @@ paths:
                         name: AI API
                         currency: USD
                         billing_interval: monthly
-                        base_amount_cents: 0
                         prices:
                           - meter: tokens
                             dimension_match:
@@ -22866,7 +22556,6 @@ paths:
                     name: AI API
                     currency: USD
                     billing_interval: monthly
-                    base_amount_cents: 0
                     prices:
                       - meter: tokens
                         dimension_match:
@@ -22989,7 +22678,6 @@ paths:
                       name: Claude API
                       currency: USD
                       billing_interval: monthly
-                      base_amount_cents: 0
                       prices:
                         - meter: tokens
                           dimension_match:

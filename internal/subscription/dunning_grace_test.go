@@ -53,9 +53,8 @@ type graceFixture struct {
 }
 
 // newGraceFixture is an active subscription whose period ends at periodEnd,
-// served at now with a 1h invoice grace. Its plan bills its base fee in
-// arrears, so a cancel in the gap after the period's end closes the period
-// and cancels now.
+// served at now with a 1h invoice grace. A cancel in the gap after the
+// period's end closes the period and cancels now.
 func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	t.Helper()
 	store := newMemStore()
@@ -69,7 +68,7 @@ func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	svc := NewService(store, clk)
 	svc.SetDueBiller(biller)
 	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-		"plan_a": {ID: "plan_a", BaseAmountCents: 1000, BaseBillTiming: domain.BillInArrears},
+		"plan_a": {ID: "plan_a"},
 	}})
 	svc.SetInvoiceGrace(testGrace)
 	return &graceFixture{store: store, svc: svc, biller: biller, subID: subID}
@@ -108,29 +107,15 @@ func TestDunningCancel_InsideTheGrace_WaitsAndBillsNothing(t *testing.T) {
 	}
 }
 
-// Mutation check: pass the grace from the operator's paths → they wait too.
-// The schedule goes through CloseEndedPeriodFirst, the pre-step of every
-// write other than a cancel; the cancel closes through its own attempt.
-func TestOperatorWrites_InsideTheGrace_CloseNow(t *testing.T) {
-	now := graceB.Add(5 * time.Minute)
-	t.Run("schedule cancel", func(t *testing.T) {
-		f := newGraceFixture(t, graceB, now)
-		if _, err := f.svc.ScheduleCancel(context.Background(), "t1", f.subID); err != nil {
-			t.Fatalf("ScheduleCancel: %v", err)
-		}
-		if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || !f.sub().CurrentBillingPeriodStart.Equal(graceB) || !f.sub().CancelAtPeriodEnd {
-			t.Fatalf("graces=%v period start=%v cancel_at_period_end=%v, want one close with no grace, May running, scheduled", f.biller.graces, f.sub().CurrentBillingPeriodStart, f.sub().CancelAtPeriodEnd)
-		}
-	})
-	t.Run("cancel", func(t *testing.T) {
-		f := newGraceFixture(t, graceB, now)
-		if _, err := f.svc.Cancel(context.Background(), "t1", f.subID); err != nil {
-			t.Fatalf("Cancel: %v", err)
-		}
-		if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || f.sub().Status != domain.SubscriptionCanceled {
-			t.Fatalf("graces=%v status=%s, want one close with no grace and canceled", f.biller.graces, f.sub().Status)
-		}
-	})
+// Mutation check: pass the grace from the operator's cancel → it waits too.
+func TestOperatorCancel_InsideTheGrace_ClosesNow(t *testing.T) {
+	f := newGraceFixture(t, graceB, graceB.Add(5*time.Minute))
+	if _, err := f.svc.Cancel(context.Background(), "t1", f.subID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if len(f.biller.graces) != 1 || f.biller.graces[0] != 0 || f.sub().Status != domain.SubscriptionCanceled {
+		t.Fatalf("graces=%v status=%s, want one close with no grace and canceled", f.biller.graces, f.sub().Status)
+	}
 }
 
 // The cases where dunning's cancel does not wait.

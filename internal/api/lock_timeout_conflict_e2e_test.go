@@ -40,14 +40,6 @@ import (
 func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 	midAt := lagP0.AddDate(0, 0, 10)
 
-	// activeRig is a subscription on plan_a from lagP0, its first invoice
-	// paid.
-	activeRig := func(t *testing.T) *lagRig {
-		r := newLagRig(t, "in_advance")
-		r.must(http.MethodPost, "/v1/invoices/"+r.firstInvoiceID()+"/record-payment", lagP0.Add(time.Hour),
-			map[string]any{"note": "fixture"}, http.StatusOK)
-		return r
-	}
 	holdCustomerRules := func(t *testing.T, tx *sql.Tx, r *lagRig) {
 		if _, err := tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			"customer_rules:"+r.tenantID+":"+r.custID); err != nil {
@@ -90,7 +82,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		unchanged, once func(t *testing.T, r *lagRig)
 	}{
 		{
-			name: "cancel", rig: activeRig, hold: holdSubscription,
+			name: "cancel", rig: newLagRig, hold: holdSubscription,
 			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/cancel" },
 			at: midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
@@ -105,7 +97,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "subscription_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, "in_advance", 0) },
+			name: "subscription_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
 			hold:   holdCustomerRules,
 			method: http.MethodPost, path: func(*lagRig) string { return "/v1/subscriptions" },
 			body: func(r *lagRig) any {
@@ -121,13 +113,13 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 				}
 			},
 			once: func(t *testing.T, r *lagRig) {
-				if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
-					t.Fatalf("%d subscriptions and %d invoices, want one of each", subs, invs)
+				if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
+					t.Fatalf("%d subscriptions and %d invoices, want one subscription and no invoice", subs, invs)
 				}
 			},
 		},
 		{
-			name: "customer_update", rig: activeRig, hold: holdCustomerRules,
+			name: "customer_update", rig: newLagRig, hold: holdCustomerRules,
 			method: http.MethodPatch, path: func(r *lagRig) string { return "/v1/customers/" + r.custID },
 			body: func(*lagRig) any { return map[string]any{"display_name": "Renamed Customer"} },
 			at:   midAt, want: http.StatusOK,
@@ -143,7 +135,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "invoice_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, "in_advance", 0) },
+			name: "invoice_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
 			hold:   holdNumberRow,
 			method: http.MethodPost, path: func(*lagRig) string { return "/v1/invoices" },
 			body: func(r *lagRig) any { return map[string]any{"customer_id": r.custID, "currency": "USD"} },
@@ -160,7 +152,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "invoice_create_with_lines", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, "in_advance", 0) },
+			name: "invoice_create_with_lines", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
 			hold:   holdNumberRow,
 			method: http.MethodPost, path: func(*lagRig) string { return "/v1/invoices" },
 			body: func(r *lagRig) any {
@@ -186,7 +178,7 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "billing_profile", rig: activeRig, hold: holdCustomerRules,
+			name: "billing_profile", rig: newLagRig, hold: holdCustomerRules,
 			method: http.MethodPut, path: func(r *lagRig) string { return "/v1/customers/" + r.custID + "/billing-profile" },
 			body: func(*lagRig) any {
 				return map[string]any{

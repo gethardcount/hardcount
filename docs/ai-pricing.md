@@ -17,7 +17,7 @@ this page is the reference behind it.
 
 ## Ready-made recipes
 
-A recipe creates, in one call, a monthly plan with no base fee and its
+A recipe creates, in one call, a monthly plan and its
 prices: one for each model and kind of token. The prices bill the meter in the
 table below. If you have a meter with that event name, the recipe uses it.
 If not, the recipe creates it. It creates nothing else: set payment retries under **Payment retries → Policy** and webhook
@@ -224,11 +224,6 @@ A subscription bills its plan's usage on the plan's billing period. So on
 a yearly plan, usage is billed once a year, on the invoice at the end of the
 year.
 
-To bill usage every month beside a yearly fee, give the customer two
-subscriptions: one on a yearly plan with the fee and no prices, and one on a
-monthly plan with the usage prices. The two plans share no meter, so
-Hardcount allows both.
-
 ## Price a Claude model Hardcount does not know
 
 A Claude name from LiteLLM that Hardcount does not know keeps, in `model`,
@@ -419,7 +414,7 @@ it, never the customer.
    Usage revenue $6.00, cost $2.10 (`cost_cents` is in cents, as a decimal
    string), and a 65% margin (`margin_bps` is in hundredths of a percent).
 
-The margin covers usage only: base fees, credits and taxes are left out.
+The margin covers usage only: credits and taxes are left out.
 
 - **Revenue with no model.** Revenue Hardcount cannot match to a model is
   shown apart, in `unattributed_revenue_cents`.

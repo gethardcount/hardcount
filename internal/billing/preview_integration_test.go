@@ -107,7 +107,6 @@ func (f *previewFixture) seedSubscription(
 		Name:            planCode,
 		Currency:        "USD",
 		BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 0,
 		Prices:          prices,
 	})
 	if err != nil {
@@ -224,7 +223,7 @@ func TestCreatePreview_SingleMeterFlatParity(t *testing.T) {
 		t.Errorf("billing_period_end: got %v want %v", res.BillingPeriodEnd, cycleEnd)
 	}
 	if len(res.Lines) != 1 {
-		t.Fatalf("lines: got %d want 1 (single-meter no-base-fee plan)", len(res.Lines))
+		t.Fatalf("lines: got %d want 1 (single-meter plan)", len(res.Lines))
 	}
 	if res.Lines[0].LineType != "usage" {
 		t.Errorf("line_type: got %q want usage", res.Lines[0].LineType)

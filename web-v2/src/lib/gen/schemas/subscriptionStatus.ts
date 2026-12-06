@@ -16,9 +16,8 @@
  * Where the subscription is in its life.
  *
  * - `active`: billing, from the start of the day it is created
- *   (in the account's time zone). Usage and base fees billed in arrears are
- *   invoiced when each period ends; a base fee billed in advance
- *   when its period starts.
+ *   (in the account's time zone). Usage is invoiced when each
+ *   period ends.
  * - `canceled`: ended at `canceled_at`. It bills nothing more,
  *   and no route makes it `active` again. A subscription
  *   canceled before it started has no `started_at` and no

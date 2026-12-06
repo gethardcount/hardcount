@@ -20,7 +20,7 @@ type memStore struct {
 	plans     map[string]domain.Plan
 	prices    map[string]domain.PlanPrice // by price id
 	overrides map[string]domain.CustomerPriceOverride
-	// used is what PlanUsed and UpdatePlan's guard answer per plan id.
+	// used is what PlanUsed answers per plan id.
 	used map[string]bool
 	// writes records every price change WritePrice was handed.
 	writes []PriceChange
@@ -182,12 +182,12 @@ func (m *memStore) ListPlansPage(_ context.Context, tenantID string, limit, offs
 	return window(all, limit, offset), len(all), nil
 }
 
-func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan, used bool) (domain.Plan, error)) (domain.Plan, error) {
+func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error) {
 	p, ok := m.plans[id]
 	if !ok || p.TenantID != tenantID {
 		return domain.Plan{}, errs.ErrNotFound
 	}
-	next, err := guard(p, m.used[id])
+	next, err := guard(p)
 	if err != nil {
 		return domain.Plan{}, err
 	}
@@ -352,7 +352,7 @@ func (m *memStore) ListOverrides(_ context.Context, tenantID, customerID, priceI
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {
 	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M"})
-	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseBillTiming: domain.BillInArrears})
+	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive})
 	price := m.insertPrice(tenantID, plan.ID, PriceChange{Op: PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{Mode: domain.PricingPerUnit}})
 	return plan, price
 }

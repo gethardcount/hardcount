@@ -13,7 +13,7 @@ import (
 )
 
 // eventTypeValue is the shape of an outbound webhook event type, such as
-// "payment.currency_mismatch" or "subscription.cancel_scheduled".
+// "payment.currency_mismatch" or "subscription.canceled".
 var eventTypeValue = regexp.MustCompile(`^[a-z_]+(\.[a-z_]+)+$`)
 
 // declaredEventTypes reads every string constant named Event* in this

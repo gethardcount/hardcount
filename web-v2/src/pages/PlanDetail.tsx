@@ -7,10 +7,9 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { ApiError, api, formatCents, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
+import { api, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
 import { applyApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
-import { Callout } from '@/components/Callout'
 import { genericStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 
@@ -28,11 +27,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 
-import { Loader2, Lock, Pencil } from 'lucide-react'
-import { NoticeRow } from '@/components/NoticeRow'
-import { PLAN_LOCKED_TITLE, PLAN_LOCKED_SENTENCE } from '@/lib/pricingCopy'
-import { editPlanBaseFee } from '@/lib/planBaseFee'
-import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
+import { Loader2, Pencil } from 'lucide-react'
 import { PlanPricesCard } from '@/components/PlanPricesCard'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
@@ -45,10 +40,6 @@ import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 // <SelectItem>s and the Base UI `items` prop that lets <SelectValue>
 // render the selected option's label (Base UI shows the raw value
 // otherwise).
-const BILL_TIMING_OPTIONS = [
-  { value: 'in_arrears', label: 'At end of period' },
-  { value: 'in_advance', label: 'At start of period' },
-]
 const PLAN_STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
   { value: 'archived', label: 'Archived' },
@@ -160,36 +151,12 @@ export default function PlanDetailPage() {
         </div>
       </div>
 
-      {/* Why the base fee is fixed: one line, not a box. */}
-      {plan.used && (
-        <NoticeRow
-          icon={Lock}
-          title={PLAN_LOCKED_TITLE}
-          className="mb-4"
-          action={
-            <Link to="/pricing?create=plan" className="text-sm font-medium text-primary hover:underline">
-              Create plan
-            </Link>
-          }
-        >
-          {PLAN_LOCKED_SENTENCE}
-        </NoticeRow>
-      )}
-
       {/* Key metrics. The plan's settings once each: the Properties card
           below them repeated interval, currency, status, code and ID, and
-          pushed the prices down (L-08). When the base fee is billed is part
-          of the price, so it sits under it. */}
+          pushed the prices down (L-08). */}
       <Card>
         <CardContent className="p-0">
           <div className="grid grid-cols-2 divide-border md:flex md:divide-x">
-            <div className="min-w-0 px-6 py-4 md:flex-1">
-              <p className="text-sm text-muted-foreground">Base price</p>
-              <p className="text-lg font-semibold text-foreground mt-1">{formatCents(plan.base_amount_cents, plan.currency)}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {plan.base_bill_timing === 'in_advance' ? 'Billed at the start of each period' : 'Billed at the end of each period'}
-              </p>
-            </div>
             <div className="min-w-0 px-6 py-4 md:flex-1">
               <p className="text-sm text-muted-foreground">Interval</p>
               <p className="text-lg font-semibold text-foreground mt-1">{plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}</p>
@@ -289,7 +256,6 @@ export default function PlanDetailPage() {
         <EditPlanDialog
           plan={plan}
           onClose={() => setShowEdit(false)}
-          onLocked={() => queryClient.invalidateQueries({ queryKey: ['plan', id] })}
           onSaved={() => {
             setShowEdit(false)
             queryClient.invalidateQueries({ queryKey: ['plan', id] })
@@ -302,15 +268,10 @@ export default function PlanDetailPage() {
   )
 }
 
-function EditPlanDialog({ plan, onClose, onSaved, onLocked }: {
+function EditPlanDialog({ plan, onClose, onSaved }: {
   plan: PlanDetail; onClose: () => void; onSaved: () => void
-  // A save was refused because the plan is used, which the page did not show.
-  onLocked: () => void
 }) {
-  const locked = plan.used
-  const [basePrice, setBasePrice] = useState((plan.base_amount_cents / 100).toFixed(2))
   const [status, setStatus] = useState(plan.status)
-  const [billTiming, setBillTiming] = useState<'in_arrears' | 'in_advance'>(plan.base_bill_timing ?? 'in_arrears')
 
   const form = useForm<EditPlanData>({
     resolver: zodResolver(editPlanSchema),
@@ -319,38 +280,14 @@ function EditPlanDialog({ plan, onClose, onSaved, onLocked }: {
   const { register, handleSubmit, watch, formState: { errors, isSubmitting } } = form
 
   const name = watch('name')
-  // null while the box does not hold an amount: refused under the box, never
-  // rounded or read as 0.
-  // A locked plan shows its own fee, also when a refused save found the lock.
-  const baseInput = locked ? (plan.base_amount_cents / 100).toFixed(2) : basePrice
-  const baseCents = dollarsToWholeCents(baseInput)
-  const baseInputError = baseCents === null ? amountInputError(baseInput, '49.00', true) : null
-  const fee = editPlanBaseFee({
-    baseCents: baseCents ?? plan.base_amount_cents,
-    chosenTiming: billTiming,
-    storedTiming: plan.base_bill_timing ?? 'in_arrears',
-    used: plan.used,
-    interval: plan.billing_interval,
-  })
-  const timing = fee.timing
-  const hasChanges = name !== plan.name ||
-    baseCents !== plan.base_amount_cents ||
-    status !== plan.status ||
-    timing !== (plan.base_bill_timing ?? 'in_arrears')
+  const hasChanges = name !== plan.name || status !== plan.status
 
   const onSubmit = handleSubmit(async (data) => {
-    if (baseCents === null) return
     try {
-      await api.updatePlan(plan.id, {
-        name: data.name,
-        status,
-        ...(baseCents !== plan.base_amount_cents ? { base_amount_cents: baseCents } : {}),
-        ...(timing !== plan.base_bill_timing ? { base_bill_timing: timing } : {}),
-      })
+      await api.updatePlan(plan.id, { name: data.name, status })
       onSaved()
     } catch (err) {
       applyApiError(form, err, ['name'], { toastTitle: 'Failed to update plan' })
-      if (err instanceof ApiError && err.status === 422 && (err.field === 'base_amount_cents' || err.field === 'base_bill_timing')) onLocked()
     }
   })
 
@@ -378,43 +315,6 @@ function EditPlanDialog({ plan, onClose, onSaved, onLocked }: {
             {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
-          {locked && (
-            <Callout icon={Lock} title={PLAN_LOCKED_TITLE}>
-              {PLAN_LOCKED_SENTENCE}
-            </Callout>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="basePrice">Base Price ({plan.currency.toUpperCase()})</Label>
-            <Input
-              id="basePrice"
-              type="text"
-              inputMode="decimal"
-              value={baseInput}
-              onChange={e => setBasePrice(e.target.value)}
-              placeholder="49.00"
-              disabled={locked}
-              aria-invalid={baseInputError ? true : undefined}
-            />
-            <p className="text-xs text-muted-foreground">{fee.baseHint}</p>
-            {baseInputError && <p className="text-xs text-destructive">{baseInputError}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label>Base fee billed</Label>
-            <Select items={BILL_TIMING_OPTIONS} value={timing} disabled={fee.timingDisabled} onValueChange={(v) => setBillTiming((v ?? 'in_arrears') as 'in_arrears' | 'in_advance')}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BILL_TIMING_OPTIONS.map(o => (
-                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">{fee.timingHint}</p>
-          </div>
-
           <div className="space-y-2">
             <Label>Status</Label>
             <Select items={PLAN_STATUS_OPTIONS} value={status} onValueChange={(v) => setStatus(v ?? '')}>
@@ -432,7 +332,7 @@ function EditPlanDialog({ plan, onClose, onSaved, onLocked }: {
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={isSubmitting || !hasChanges || baseInputError !== null}>
+            <Button type="submit" disabled={isSubmitting || !hasChanges}>
               {isSubmitting ? (
                 <><Loader2 size={14} className="animate-spin mr-2" />Saving...</>
               ) : hasChanges ? 'Save' : 'No changes'}

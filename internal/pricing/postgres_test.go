@@ -69,7 +69,6 @@ func TestPostgresStore_Plans(t *testing.T) {
 	plan, err := store.CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro Plan", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 4900, BaseBillTiming: domain.BillInAdvance,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -78,25 +77,21 @@ func TestPostgresStore_Plans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if got.Code != "pro" || got.BaseAmountCents != 4900 || got.BaseBillTiming != domain.BillInAdvance {
+	if got.Code != "pro" || got.Name != "Pro Plan" {
 		t.Errorf("got %+v", got)
 	}
 
-	updated, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan, used bool) (domain.Plan, error) {
-		if used {
-			t.Error("a new plan reads as used")
-		}
+	updated, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan) (domain.Plan, error) {
 		locked.Name = "Pro Plus"
-		locked.BaseAmountCents = 5900
 		return locked, nil
 	})
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Name != "Pro Plus" || updated.BaseAmountCents != 5900 {
+	if updated.Name != "Pro Plus" {
 		t.Errorf("updated: got %+v", updated)
 	}
-	if _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan, _ bool) (domain.Plan, error) { return p, nil }); err != errs.ErrNotFound {
+	if _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan) (domain.Plan, error) { return p, nil }); err != errs.ErrNotFound {
 		t.Errorf("unknown plan: got %v, want ErrNotFound", err)
 	}
 }

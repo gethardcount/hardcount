@@ -39,7 +39,7 @@ func TestRecordChargeAttempt_UpsertContract(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "attempts-plan", Name: "Attempts", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseAmountCents: 3100,
+		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

@@ -47,9 +47,8 @@ func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, sour
 }
 
 // intervalCloseForCancel closes the subscription's open interval at the
-// earlier of canceledAt and the current period end: a cancel now closes at
-// the cancel instant, and a scheduled cancel, fired by a close that may run
-// late, no later than the period the final invoice covers. An interval that
+// earlier of canceledAt and the current period end: at the cancel instant,
+// but no later than the period the final invoice covers. An interval that
 // opened after that instant gets zero width (GREATEST(starts_at, …)), not a
 // negative range.
 func intervalCloseForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, canceledAt time.Time) error {

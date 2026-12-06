@@ -445,7 +445,7 @@
       "detail": [
         [
           {
-            "text": "At the end of the current period ("
+            "text": "At the end of its period ("
           },
           {
             "time": "2027-03-03T04:30:00Z"
@@ -460,7 +460,7 @@
     },
     "text": [
       "Cancellation scheduled",
-      "meta: At the end of the current period (Mar 3, 2027 04:30 UTC)",
+      "meta: At the end of its period (Mar 3, 2027 04:30 UTC)",
       "tone: neutral"
     ]
   },
@@ -473,7 +473,7 @@
       "detail": [
         [
           {
-            "text": "At the end of the current period"
+            "text": "At the end of its period"
           }
         ]
       ],
@@ -482,7 +482,7 @@
     },
     "text": [
       "Cancellation scheduled",
-      "meta: At the end of the current period",
+      "meta: At the end of its period",
       "tone: neutral"
     ]
   },

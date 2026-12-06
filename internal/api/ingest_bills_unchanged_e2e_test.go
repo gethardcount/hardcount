@@ -25,7 +25,7 @@ import (
 // header), a single event sent twice with its key, and an event with
 // dimensions.
 func TestIngest_ValidEventsBillTheSame(t *testing.T) {
-	r := newLagRig(t, "in_arrears")
+	r := newLagRig(t)
 	ev := func(key string, qty any, ts time.Time) map[string]any {
 		return map[string]any{
 			"external_customer_id": r.custExt, "event_name": "calls", "quantity": qty,
@@ -83,14 +83,15 @@ func TestIngest_ValidEventsBillTheSame(t *testing.T) {
 		t.Errorf("%d events stored with their dimensions, want 1", withDimensions)
 	}
 
-	// Captured on main before B5 (c0f24b68).
+	// Captured on main before B5 (c0f24b68). The subtotal was 3122c then,
+	// with the plan's 3000c fee; it is the usage line alone now.
 	const (
 		wantEvents   = 10
 		wantStored   = "122.123456789012"
 		wantQty      = 122
 		wantQtyDec   = "122.123456789012"
 		wantAmount   = 122
-		wantSubtotal = 3122
+		wantSubtotal = 122
 	)
 	if events != wantEvents || stored.String() != wantStored {
 		t.Errorf("stored %d events summing %s, want %d summing %s", events, stored, wantEvents, wantStored)

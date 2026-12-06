@@ -17,11 +17,6 @@ type SubPlanCurrency struct {
 	Currency string
 }
 
-// ErrNoScheduledCancel is returned by ClearScheduledCancellation when the row
-// exists but has no cancel scheduled: the clear changed nothing, so
-// subscription.cancel_cleared must not be sent.
-var ErrNoScheduledCancel = errors.New("subscription: no cancel is scheduled")
-
 // PeriodSnapshot is the period state a writer derived its inputs from — the
 // status, period start and next_billing_at it read before building an
 // invoice or computing a new period. Every period-closing write proves it in
@@ -85,20 +80,17 @@ type Store interface {
 	// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
 	// transaction.
 	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error)
-	// CreateWithBill inserts the subscription and runs billFn in the same
-	// transaction. billFn inserts the day-1 in_advance invoice; it may be
-	// nil. A billing failure rolls the create back. No later run bills that
-	// first period's base fee: the cycle scheduler skips the in_advance
-	// period that just elapsed, so a lost day-1 invoice is revenue lost for
-	// good.
+	// CreateWithCheck inserts the subscription and runs check in the same
+	// transaction; check may be nil. An error from check rolls the create
+	// back.
 	//
 	// The transaction takes the customer-rules lock
 	// (postgres.LockCustomerRulesTx) before the insert, and refuses an
 	// archived customer (InvalidState), one RLS does not show (NotFound), or
 	// one with another active subscription on the plan (already_on_plan).
-	// billFn runs under that lock, so Service.Create runs its currency check
-	// there too.
-	CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
+	// check runs under that lock, so Service.Create runs its currency check
+	// there.
+	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
@@ -130,10 +122,6 @@ type Store interface {
 	// It then ends the subscription's open billing_intervals row (the one
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before
 	// billFn runs.
-	//
-	// Every cancel writer (this and the period close's
-	// FireScheduledCancellationTx) stores and returns the canceled row
-	// with no cancel schedule (retireLiveOnlyStateTx).
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListPlanIntervals reads the subscription's full billing-interval
@@ -142,15 +130,6 @@ type Store interface {
 	// transaction, and requires the same rows (ADR-139).
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
 	ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error)
-
-	// ScheduleCancellation sets cancel_at_period_end on an active row: the
-	// close of the current period cancels it. A row that is no longer active
-	// returns InvalidState (409).
-	ScheduleCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
-
-	// ClearScheduledCancellation clears cancel_at_period_end. A row without
-	// it returns ErrNoScheduledCancel and is not written.
-	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
 	// FindMeterConflicts returns, for each meter in meterIDs, the active
 	// subscriptions of the customer whose plan_id bills that meter. It backs the

@@ -80,7 +80,7 @@ test('a gateway key is an active usage-only key; the secret keys an account star
   assert.equal(isGatewayKey({ key_type: 'ingest', status: 'expired' }), false)
 })
 
-test('prices are set once a plan has a usage price; a base fee alone is not one', () => {
+test('prices are set once a plan has a usage price', () => {
   assert.equal(hasPricedPlan([]), false)
   assert.equal(hasPricedPlan([{ prices: [] }, { prices: null }, {}]), false)
   assert.equal(hasPricedPlan([{ prices: [] }, { prices: [{ id: 'hc_prc_1' }] }]), true)

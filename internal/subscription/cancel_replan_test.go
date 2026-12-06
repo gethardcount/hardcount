@@ -11,8 +11,8 @@ import (
 )
 
 // seedActiveSub creates an active subscription through Create, for the cancel
-// tests, and zeroes the create's counters so the cancel's are clean.
-func seedActiveSub(t *testing.T, svc *Service, fb *fakeBiller) string {
+// tests.
+func seedActiveSub(t *testing.T, svc *Service) string {
 	t.Helper()
 	created, err := svc.Create(context.Background(), "t1", CreateInput{
 		Code: "sub-cancel-wire", DisplayName: "Wire", CustomerID: "cus_1",
@@ -21,7 +21,6 @@ func seedActiveSub(t *testing.T, svc *Service, fb *fakeBiller) string {
 	if err != nil {
 		t.Fatalf("seed create: %v", err)
 	}
-	fb.createTxCalls = 0
 	return created.ID
 }
 
@@ -37,7 +36,7 @@ func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	fb.writeMoved = 1
 
 	canceled, err := svc.Cancel(context.Background(), "t1", id)
@@ -60,7 +59,7 @@ func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	svc := NewService(store, nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	fb.writeMoved = 2
 
 	if _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrPeriodMoved) {
@@ -87,7 +86,7 @@ func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 	svc := NewService(newMemStore(), server)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	fb.writeMoved = 1
 	server.reads = 0
 
@@ -113,7 +112,7 @@ func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	svc := NewService(store, nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	sub, err := store.Get(context.Background(), "t1", id)
 	if err != nil || sub.CurrentBillingPeriodStart == nil {
 		t.Fatalf("read the seeded subscription: %v", err)
@@ -137,7 +136,7 @@ func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	if _, err := svc.Cancel(context.Background(), "t1", id); err != nil {
 		t.Fatalf("first Cancel: %v", err)
 	}

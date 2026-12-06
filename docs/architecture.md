@@ -8,7 +8,7 @@ CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to wor
 
 1. **`usage`** stores each event from `POST /v1/usage-events` and answers `201`.
 2. **The billing scheduler** closes a billing period on its first run after the period's end plus `INVOICE_GRACE_PERIOD` (1 hour by default).
-3. **`billing`** gets the period's usage totals from `usage` and the prices from `pricing`, adds the plan's flat fees, and builds the invoice through `invoice`.
+3. **`billing`** gets the period's usage totals from `usage` and the prices from `pricing`, and builds the invoice through `invoice`.
 4. **`invoice`** finalizes it with tax from the tenant's [tax provider](#tax-providers). If tax cannot be worked out yet, the invoice stays a draft until a retry succeeds ([details](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
 5. **`payment`** charges what credit did not cover, with a Stripe PaymentIntent on the saved card.
 6. **`dunning`** retries a failed charge on the tenant's dunning policy, and takes the policy's final action if every retry fails.

@@ -54,7 +54,7 @@ func (r *onePlanRig) plan(code string, meters ...string) string {
 	r.t.Helper()
 	return createPlanPricing(r.t, r.db, r.ctx, r.tenantID, domain.Plan{
 		Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseBillTiming: domain.BillInArrears, BaseAmountCents: 1000, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	}, meters...).ID
 }
 
@@ -122,7 +122,7 @@ func TestOneSubscriptionPerPlan_TwoAtOnce(t *testing.T) {
 	answered := make(chan struct{})
 	now := time.Now().UTC()
 	end := now.AddDate(0, 1, 0)
-	_, err := r.store.CreateWithBill(r.ctx, r.tenantID, domain.Subscription{
+	_, err := r.store.CreateWithCheck(r.ctx, r.tenantID, domain.Subscription{
 		Code: "sub-early", DisplayName: "early", CustomerID: r.custID, PlanID: plan,
 		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary, StartedAt: &now,
 		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: &end, NextBillingAt: &end, BillingAnchorDay: now.Day(),

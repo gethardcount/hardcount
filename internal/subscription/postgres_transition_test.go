@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/errs"
-
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -122,7 +120,6 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: planCode, Name: "Transition Plan", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 0,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -143,182 +140,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 	return sub.ID
 }
 
-// TestScheduleAndFireCancellation_Roundtrip exercises the full schedule →
-// clear → re-schedule → fire pipeline against postgres. The contract tested:
-// (1) ScheduleCancellation persists CancelAtPeriodEnd, derives
-// CancelEffectiveAt from the period end, and a SELECT round-trips the same
-// values, (2) ClearScheduledCancellation wipes them, (3)
-// FireScheduledCancellationTx flips status to canceled,
-// stamps canceled_at to the supplied `at`, nulls out
-// next_billing_at, and clears the schedule fields, (4) firing on an
-// already-canceled sub returns ErrPeriodMoved — the engine's retry then
-// re-reads and finds the sub terminated, and (5) a schedule validated on
-// the active row and written after the cancel is refused by the status
-// compare-and-set, and writes nothing.
-func TestScheduleAndFireCancellation_Roundtrip(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Sub Schedule Cancel")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_sched", "plan_sched", "sub-sched")
-
-	// 1. Schedule.
-	scheduled, err := store.ScheduleCancellation(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("schedule: %v", err)
-	}
-	if !scheduled.CancelAtPeriodEnd {
-		t.Error("CancelAtPeriodEnd should round-trip true")
-	}
-	if scheduled.CancelEffectiveAt == nil || scheduled.CurrentBillingPeriodEnd == nil || !scheduled.CancelEffectiveAt.Equal(*scheduled.CurrentBillingPeriodEnd) {
-		t.Errorf("CancelEffectiveAt: got %v, want the period end %v", scheduled.CancelEffectiveAt, scheduled.CurrentBillingPeriodEnd)
-	}
-
-	// SELECT path: another Get hits the read columns directly.
-	read, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("get after schedule: %v", err)
-	}
-	if !read.CancelAtPeriodEnd || read.CancelEffectiveAt == nil {
-		t.Errorf("schedule fields not visible to Get: %+v", read)
-	}
-
-	// 2. Clear wipes the schedule.
-	cleared, err := store.ClearScheduledCancellation(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("clear: %v", err)
-	}
-	if cleared.CancelAtPeriodEnd || cleared.CancelEffectiveAt != nil {
-		t.Errorf("clear left schedule fields set: %+v", cleared)
-	}
-
-	// 3. Re-schedule and fire.
-	if _, err := store.ScheduleCancellation(ctx, tenantID, subID); err != nil {
-		t.Fatalf("re-schedule: %v", err)
-	}
-	fireAt := time.Now().UTC().Truncate(time.Microsecond)
-	fired, err := fireScheduledCancellation(ctx, store, tenantID, subID, fireAt)
-	if err != nil {
-		t.Fatalf("fire: %v", err)
-	}
-	if fired.Status != domain.SubscriptionCanceled {
-		t.Errorf("status: got %q, want canceled", fired.Status)
-	}
-	if fired.CanceledAt == nil || !fired.CanceledAt.Equal(fireAt) {
-		t.Errorf("canceled_at: got %v, want %v (the supplied at)", fired.CanceledAt, fireAt)
-	}
-	if fired.NextBillingAt != nil {
-		t.Error("next_billing_at must be nil on canceled sub")
-	}
-	if fired.CancelAtPeriodEnd || fired.CancelEffectiveAt != nil {
-		t.Errorf("schedule fields not cleared on fire: %+v", fired)
-	}
-
-	// 4. Firing again must return ErrPeriodMoved — the closer's snapshot
-	// is stale (ADR-115); the engine's bounded retry re-reads and finds the
-	// sub terminated.
-	_, err = fireScheduledCancellation(ctx, store, tenantID, subID, fireAt)
-	if !errors.Is(err, subscription.ErrPeriodMoved) {
-		t.Fatalf("firing on an already-canceled sub: got %v, want ErrPeriodMoved", err)
-	}
-
-	// 5. A schedule the caller validated while the row was active lands
-	// after the cancel: the status no longer matches, so it is refused and
-	// the canceled row keeps no schedule.
-	if _, err := store.ScheduleCancellation(ctx, tenantID, subID); !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("schedule on a row canceled since it was read: got %v, want ErrInvalidState", err)
-	}
-	after, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("get after the refused schedule: %v", err)
-	}
-	if after.Status != domain.SubscriptionCanceled || after.CancelAtPeriodEnd {
-		t.Errorf("after the refused schedule: status %s cancel_at_period_end %v, want canceled with no schedule", after.Status, after.CancelAtPeriodEnd)
-	}
-}
-
-// fireScheduledCancellation drives the ADR-115 terminal closer the way the
-// engine does: a fresh snapshot, then FireScheduledCancellationTx as the
-// first statement of one tenant tx.
-func fireScheduledCancellation(ctx context.Context, store *subscription.PostgresStore, tenantID, subID string, at time.Time) (domain.Subscription, error) {
-	fresh, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	var fired domain.Subscription
-	err = store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var ferr error
-		fired, ferr = store.FireScheduledCancellationTx(ctx, tx, tenantID, subID, subscription.SnapshotOf(fresh), at)
-		return ferr
-	})
-	return fired, err
-}
-
 // --- HA-readiness hazard 5 root fix (2026-08-30, ADR-114 PR-B) ---
-
-// TestClearScheduledCancellation_CASOneWinner: of 20 clears racing on one
-// scheduled cancel, exactly one changes the row and so may announce
-// subscription.cancel_cleared; every other gets ErrNoScheduledCancel. A clear
-// with no schedule does not write the row. Mutation-verify: drop
-// `AND cancel_at_period_end` → 20 winners.
-func TestClearScheduledCancellation_CASOneWinner(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	store := subscription.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "Cancel Clear Race")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_clear_race", "plan_clear_race", "sub-clear-race")
-
-	if _, err := store.ScheduleCancellation(ctx, tenantID, subID); err != nil {
-		t.Fatalf("schedule cancel: %v", err)
-	}
-
-	const goroutines = 20
-	var (
-		wg          sync.WaitGroup
-		successes   atomic.Int64
-		noScheduled atomic.Int64
-	)
-	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := store.ClearScheduledCancellation(ctx, tenantID, subID)
-			switch {
-			case err == nil:
-				successes.Add(1)
-			case errors.Is(err, subscription.ErrNoScheduledCancel):
-				noScheduled.Add(1)
-			default:
-				t.Errorf("unexpected error: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	if successes.Load() != 1 || noScheduled.Load() != goroutines-1 {
-		t.Fatalf("successes=%d noScheduled=%d, want exactly 1 winner and %d ErrNoScheduledCancel", successes.Load(), noScheduled.Load(), goroutines-1)
-	}
-	before, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if before.CancelAtPeriodEnd {
-		t.Fatalf("schedule left after the clear: cancel_at_period_end=%v", before.CancelAtPeriodEnd)
-	}
-	if _, err := store.ClearScheduledCancellation(ctx, tenantID, subID); !errors.Is(err, subscription.ErrNoScheduledCancel) {
-		t.Fatalf("clear with none scheduled: got %v, want ErrNoScheduledCancel", err)
-	}
-	after, err := store.Get(ctx, tenantID, subID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if !after.UpdatedAt.Equal(before.UpdatedAt) {
-		t.Errorf("a clear with none scheduled wrote the row: updated_at %v → %v", before.UpdatedAt, after.UpdatedAt)
-	}
-	if _, err := store.ClearScheduledCancellation(ctx, tenantID, "sub_does_not_exist"); !errors.Is(err, errs.ErrNotFound) {
-		t.Fatalf("missing row: got %v, want ErrNotFound", err)
-	}
-}
 
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period

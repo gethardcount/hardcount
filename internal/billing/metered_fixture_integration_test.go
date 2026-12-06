@@ -52,7 +52,7 @@ type meteredFixture struct {
 }
 
 // newMeteredFixture sets up a tenant with a single-meter plan priced by
-// one catch-all price (1 cent / call, no base fee) and an active sub mid-cycle.
+// one catch-all price (1 cent / call) and an active sub mid-cycle.
 func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	t.Helper()
 	db := testutil.SetupTestDB(t)

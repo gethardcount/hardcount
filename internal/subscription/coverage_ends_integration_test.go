@@ -16,9 +16,8 @@ import (
 // ListCustomerMeterCoverageEnds is the fact the usage window's floor is built
 // from (ADR-012 amendment 2026-10-22): where the customer's OTHER
 // subscriptions stopped covering each meter inside a window. Every row below
-// is written by a real writer (create, cancel, the close's fire of a
-// scheduled cancel), or is a row an earlier release's plan change in the
-// middle of a period left; the query has to tell the endings that count from
+// is written by a real writer (create, cancel), or is a row an earlier
+// release's plan change in the middle of a period left; the query has to tell the endings that count from
 // those that do not.
 func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -30,7 +29,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 		t.Helper()
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 			Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseBillTiming: domain.BillInArrears, Status: domain.PlanActive,
+			Status: domain.PlanActive,
 		}, meters...).ID
 	}
 	planM := plan("cov-m", "mtr_m")
@@ -40,19 +39,6 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	store := NewPostgresStore(db)
 	day := func(n int) time.Time { return ivPS.Add(time.Duration(n) * 24 * time.Hour) }
 	at := func(n int) context.Context { return clock.WithEffectiveNow(ctx, day(n)) }
-	fire := func(subID string, n int) {
-		t.Helper()
-		fresh, err := store.Get(ctx, tenantID, subID)
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			_, err := store.FireScheduledCancellationTx(ctx, tx, tenantID, subID, SnapshotOf(fresh), day(n))
-			return err
-		}); err != nil {
-			t.Fatalf("fire the cancel of %s: %v", subID, err)
-		}
-	}
 	cancel := func(subID string, n int) {
 		t.Helper()
 		if _, err := cancelNow(at(n), store, tenantID, subID); err != nil {
@@ -64,11 +50,10 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	self := ivActiveSub(t, store, ctx, tenantID, cust, "cov-self", planM)
 	cancel(self.ID, 5)
 
-	// Counted: a scheduled cancel the close fires (day 3), an immediate
-	// cancel (day 7), an earlier release's plan change away from the meter
-	// (day 9).
+	// Counted: a cancel (days 3 and 7), an earlier release's plan change
+	// away from the meter (day 9).
 	fired := ivActiveSub(t, store, ctx, tenantID, cust, "cov-fired", planM)
-	fire(fired.ID, 3)
+	cancel(fired.ID, 3)
 	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", planM)
 	cancel(cxl.ID, 7)
 	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", planM)
@@ -103,7 +88,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	cancel(late.ID, 40)
 	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", planNone)
 	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, zw.ID, day(10), planM)
-	fire(zw.ID, 8)
+	cancel(zw.ID, 8)
 
 	read := func(from, to time.Time) []string {
 		t.Helper()

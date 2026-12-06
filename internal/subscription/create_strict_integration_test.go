@@ -2,7 +2,6 @@ package subscription
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,19 +19,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// createBillerSpy records whether the day-1 bill ran. Only BillOnCreateTx is
-// reached on create; it reports "no invoice" so the post-commit finalize
-// (the embedded nil interface) is never called.
-type createBillerSpy struct {
-	Biller
-	calls int
-}
-
-func (b *createBillerSpy) BillOnCreateTx(context.Context, *sql.Tx, domain.Subscription) (domain.Invoice, bool, error) {
-	b.calls++
-	return domain.Invoice{}, false, nil
-}
-
 type fixedZoneSettings struct{ tz string }
 
 func (f fixedZoneSettings) Get(context.Context, string) (domain.TenantSettings, error) {
@@ -40,8 +26,7 @@ func (f fixedZoneSettings) Get(context.Context, string) (domain.TenantSettings, 
 }
 
 // strictCreateFixture is POST /v1/subscriptions through the real router, the
-// idempotency middleware and Postgres, for an in_advance plan (a create bills
-// day 1).
+// idempotency middleware and Postgres.
 type strictCreateFixture struct {
 	t      *testing.T
 	db     *postgres.DB
@@ -49,7 +34,6 @@ type strictCreateFixture struct {
 	tenant string
 	custID string
 	planID string
-	biller *createBillerSpy
 	srv    http.Handler
 	now    time.Time
 }
@@ -67,9 +51,9 @@ func newStrictCreateFixture(t *testing.T, name string) *strictCreateFixture {
 	}
 	ps := pricing.NewPostgresStore(db)
 	plan, err := ps.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "strict-adv", Name: "Strict", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance,
-		BaseAmountCents: 5000, Status: domain.PlanActive,
+		Code: "strict", Name: "Strict", Currency: "USD",
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -79,13 +63,11 @@ func newStrictCreateFixture(t *testing.T, name string) *strictCreateFixture {
 	svc.SetPlanReader(ps)
 	svc.SetCustomerReader(custs)
 	svc.SetSettingsReader(fixedZoneSettings{tz: "America/New_York"})
-	biller := &createBillerSpy{}
-	svc.SetBiller(biller)
 	h := NewHandler(svc)
 
 	return &strictCreateFixture{
 		t: t, db: db, ctx: ctx, tenant: tenantID, custID: cust.ID, planID: plan.ID,
-		biller: biller, srv: middleware.Idempotency(db, nil)(h.Routes()),
+		srv: middleware.Idempotency(db, nil)(h.Routes()),
 		now: time.Date(2026, 3, 5, 15, 0, 0, 0, time.UTC),
 	}
 }
@@ -154,9 +136,6 @@ func TestCreateSubscription_UnknownFieldRefused(t *testing.T) {
 	if n := f.subCount(); n != 0 {
 		t.Fatalf("a refused create wrote %d subscription rows", n)
 	}
-	if f.biller.calls != 0 {
-		t.Fatalf("a refused create ran the day-1 bill %d times", f.biller.calls)
-	}
 
 	// The items array the create took before a subscription held one plan
 	// is an unknown key like any other.
@@ -181,9 +160,6 @@ func TestCreateSubscription_UnknownFieldRefused(t *testing.T) {
 	}
 	if s := decodeSub(t, rr); s.Status != domain.SubscriptionActive {
 		t.Fatalf("corrected retry: status %q, want active", s.Status)
-	}
-	if f.biller.calls != 1 {
-		t.Fatalf("the corrected create ran the day-1 bill %d times, want 1", f.biller.calls)
 	}
 }
 

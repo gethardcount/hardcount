@@ -2,11 +2,12 @@ package billing_test
 
 import (
 	"context"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/platform/leader"
+	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -43,7 +44,6 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
 
 	customerStore := customer.NewPostgresStore(db)
-	pricingStore := pricing.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)
 	invoiceStore := invoice.NewPostgresStore(db)
 
@@ -55,15 +55,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	// Base-only plan — no meters/usage needed; the cycle invoice is the base fee.
-	plan, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "flat", Name: "Flat Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 4900,
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	plan, meter := billedPlan(t, ctx, db, tenantID, "flat")
 
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -80,6 +72,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	}
 	// Make exactly one period due: next_billing_at = periodEnd.
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 
 	// Pin the clock just past period_end so only one period is due.
 	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
@@ -155,13 +148,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("customer: %v", err)
 	}
-	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "flat2", Name: "Flat2", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseAmountCents: 4900,
-	})
-	if err != nil {
-		t.Fatalf("plan: %v", err)
-	}
+	plan, meter := billedPlan(t, ctx, db, tenantID, "flat2")
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
@@ -174,6 +161,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 		t.Fatalf("sub: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 
 	subs := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{subStore}}
 	invs := &failableInvoiceAdapter{invoiceStoreAdapter: &invoiceStoreAdapter{invoiceStore}}
@@ -255,6 +243,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 			t.Fatalf("sub2: %v", err)
 		}
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub2.ID, periodStart, periodEnd, periodEnd, 0)
+		useEveryMonth(t, ctx, db, tenantID, cust2.ID, meter.ID, periodStart, 100)
 		movedBefore, existsBefore := subs.moved.Load(), invs.alreadyExists.Load()
 
 		subs.beforeTx = func() {
@@ -302,13 +291,7 @@ func TestRunCycleForTenant_BillsOnlyCallerLivemode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s customer: %v", suffix, err)
 		}
-		plan, err := pricing.NewPostgresStore(db).CreatePlan(modeCtx, tenantID, domain.Plan{
-			Code: "flat-" + suffix, Name: suffix, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseAmountCents: 4900,
-		})
-		if err != nil {
-			t.Fatalf("%s plan: %v", suffix, err)
-		}
+		plan, meter := billedPlan(t, modeCtx, db, tenantID, "flat-"+suffix)
 		sub, err := subStore.Create(modeCtx, tenantID, domain.Subscription{
 			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
 			PlanID: plan.ID,
@@ -319,6 +302,7 @@ func TestRunCycleForTenant_BillsOnlyCallerLivemode(t *testing.T) {
 			t.Fatalf("%s sub: %v", suffix, err)
 		}
 		subscriptiontest.SetBillingCycle(t, modeCtx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+		useEveryMonth(t, modeCtx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 	}
 	mkSub(false, "test")
 	mkSub(true, "live")

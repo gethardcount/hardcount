@@ -427,7 +427,6 @@ func TestRunCycle_TaxErrorAbortsBeforeInvoiceAndCycleAdvance(t *testing.T) {
 			"pln_1": {
 				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
 				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
 			},
 		},
 		meters: map[string]domain.Meter{

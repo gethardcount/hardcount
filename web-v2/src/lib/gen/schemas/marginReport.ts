@@ -16,7 +16,7 @@ import type { MarginReportByModelItem } from './marginReportByModelItem';
 /**
  * One customer's usage revenue against what that usage cost you at
  * your AI providers, for a window: `GET /v1/customers/{id}/margin`.
- * It looks only at usage: base fees, credits and tax are not in it.
+ * It looks only at usage: credits and tax are not in it.
  * Revenue is shown per model only where the price that billed the
  * usage names the model in its `dimension_match`; other revenue is
  * reported as unattributed, never split by a guess.

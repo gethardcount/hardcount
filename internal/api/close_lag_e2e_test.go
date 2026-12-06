@@ -17,22 +17,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A subscription's period ends at a boundary B, and the billing run closes it
-// on a later tick: up to an hour later today, longer after downtime or a
-// failed attempt. In that gap the subscription row still describes the ended,
-// unbilled period. A write the operator makes in the gap must act on the NEW
-// period, as if the billing run had gone first: it closes the ended period
-// first, the way an immediate cancel does (Service.Cancel), or it is refused
-// with 409 unbilled_period when that close cannot bill.
+// lagRig is a subscription on the real server, driven over HTTP with every
+// collaborator wired as in production. Tests use it for the gap after a
+// period's end B, before the billing run closes the period: up to an hour
+// today, longer after downtime or a failed attempt. In that gap the row still
+// describes the ended period.
 //
-// The rig drives the real server over HTTP with every collaborator wired as
-// in production. Each request is served at a chosen instant
+// Each request is served at a chosen instant
 // (clock.WithEffectiveNow on the request ctx, and the server's clock set to
 // the same instant), which is how a request at that instant is served. The
 // billing run is POST /v1/billing/run, the
 // scheduler's run on demand.
 //
-// Fixture: a 1c/call sum meter; plan A monthly, base 3000c; the subscription
+// Fixture: a 1c/call sum meter; plan A monthly, pricing it; the subscription
 // starts 2026-04-01 (UTC), so P0 = [Apr 1, May 1) and B = May 1.
 
 var (
@@ -48,35 +45,34 @@ type lagRig struct {
 	srv      *Server
 	auth     string
 	tenantID string
-	timing   string
 	meterID  string
 	planA    string
-	planB    string // monthly, base 6000c, same meter, same timing
-	planC    string // monthly, base 1000c, no meter, same timing
+	planB    string // monthly, same meter
+	planC    string // monthly, no meter: it bills nothing
 	custExt  string
 	custID   string
 	subID    string
 	eventSeq int
 }
 
-func newLagRig(t *testing.T, timing string) *lagRig {
+func newLagRig(t *testing.T) *lagRig {
 	t.Helper()
-	return newLagRigWith(t, timing)
+	return newLagRigWith(t)
 }
 
 // newLagRigWith is newLagRig on a server built with opts (for example an
 // invoice grace).
-func newLagRigWith(t *testing.T, timing string, opts ...ServerOption) *lagRig {
+func newLagRigWith(t *testing.T, opts ...ServerOption) *lagRig {
 	t.Helper()
-	return newLagRigGranted(t, timing, 0, opts...)
+	return newLagRigGranted(t, 0, opts...)
 }
 
 // newLagRigGranted is newLagRigWith with grantCents of customer credit
-// granted before the subscription is created, so its first invoice applies
-// them (ADR-088). 0 grants nothing.
-func newLagRigGranted(t *testing.T, timing string, grantCents int64, opts ...ServerOption) *lagRig {
+// granted before the subscription is created, so its invoices draw them
+// (ADR-088). 0 grants nothing.
+func newLagRigGranted(t *testing.T, grantCents int64, opts ...ServerOption) *lagRig {
 	t.Helper()
-	r := newLagRigBare(t, timing, grantCents, opts...)
+	r := newLagRigBare(t, grantCents, opts...)
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "lag-sub", "display_name": "Lag Sub", "customer_id": r.custID, "plan_id": r.planA,
 	}, http.StatusCreated)
@@ -99,12 +95,12 @@ func centPrices(meters []string) []map[string]any {
 
 // newLagRigBare is the rig's meter, plans and customer, with no subscription
 // yet: r.subID is empty until the test creates one.
-func newLagRigBare(t *testing.T, timing string, grantCents int64, opts ...ServerOption) *lagRig {
+func newLagRigBare(t *testing.T, grantCents int64, opts ...ServerOption) *lagRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	clk := clock.NewFake(lagP0)
-	r := &lagRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil, opts...), timing: timing, custExt: "lag_cust"}
-	tenantID := testutil.CreateTestTenant(t, db, "close lag "+timing)
+	r := &lagRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil, opts...), custExt: "lag_cust"}
+	tenantID := testutil.CreateTestTenant(t, db, "close lag")
 	r.tenantID = tenantID
 	r.auth = "Bearer " + createTestAPIKey(t, db, tenantID)
 
@@ -112,16 +108,16 @@ func newLagRigBare(t *testing.T, timing string, grantCents int64, opts ...Server
 		"event_name": "calls", "name": "Calls", "unit": "calls",
 	}, http.StatusCreated)
 	r.meterID = meter["id"].(string)
-	plan := func(code, interval string, base int64, meters []string) string {
+	plan := func(code string, meters []string) string {
 		p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": interval,
-			"base_amount_cents": base, "base_bill_timing": timing, "prices": centPrices(meters),
+			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+			"prices": centPrices(meters),
 		}, http.StatusCreated)
 		return p["id"].(string)
 	}
-	r.planA = plan("plan_a", "monthly", 3000, []string{r.meterID})
-	r.planB = plan("plan_b", "monthly", 6000, []string{r.meterID})
-	r.planC = plan("plan_c", "monthly", 1000, []string{})
+	r.planA = plan("plan_a", []string{r.meterID})
+	r.planB = plan("plan_b", []string{r.meterID})
+	r.planC = plan("plan_c", []string{})
 	cust := r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
 		"external_id": r.custExt, "display_name": "Lag Customer", "email": "lag@example.test",
 	}, http.StatusCreated)
@@ -277,9 +273,18 @@ func (r *lagRig) invoice(invID string) map[string]any {
 func (r *lagRig) logInvoices(invs []lagInvoice) {
 	r.t.Helper()
 	for _, i := range invs {
-		r.t.Logf("invoice reason=%s status=%s [%s, %s) subtotal=%dc base=%dc usage=%dc",
-			i.reason, i.status, i.start.Format("Jan 2 15:04"), i.end.Format("Jan 2 15:04"), i.subtotal, i.sum("base_fee"), i.sum("usage"))
+		r.t.Logf("invoice reason=%s status=%s [%s, %s) subtotal=%dc usage=%dc",
+			i.reason, i.status, i.start.Format("Jan 2 15:04"), i.end.Format("Jan 2 15:04"), i.subtotal, i.sum("usage"))
 	}
+}
+
+// closeFirstPeriod ingests units calls in P0, runs the billing an hour past B
+// and returns P0's cycle invoice: finalized, units cents, unpaid.
+func (r *lagRig) closeFirstPeriod(units int64) string {
+	r.t.Helper()
+	r.ingest(lagP0.AddDate(0, 0, 5), units)
+	r.run(lagB.Add(time.Hour))
+	return r.cycleInvoice(r.invoices(), lagP0).id
 }
 
 // cycleInvoice returns the one cycle invoice whose header starts at start.
@@ -333,63 +338,5 @@ func (r *lagRig) exec(query string, args ...any) {
 	}
 	if err := tx.Commit(); err != nil {
 		r.t.Fatalf("commit fixture: %v", err)
-	}
-}
-
-// --- D1: cancel schedule ------------------------------------------------------
-
-// TestCloseLag_ScheduleCancelAtPeriodEnd_InGap: the operator schedules
-// cancel-at-period-end two hours after B, before the billing run closed P0.
-// "Period end" means the end of the period that is running, May's. The
-// subscription must stay active through May, and May's prepaid base must be
-// billed when P0 closes.
-//
-// Mutation seam: drop the pre-close from Service.ScheduleCancel → the close
-// cancels the subscription retroactively at B and May is never billed.
-func TestCloseLag_ScheduleCancelAtPeriodEnd_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance")
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-	r.ingest(lagB.Add(time.Hour), 50)
-
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-cancel", lagB.Add(2*time.Hour), nil, http.StatusOK)
-	r.run(lagB.Add(3 * time.Hour))
-
-	s := r.sub()
-	invs := r.invoices()
-	r.logInvoices(invs)
-	t.Logf("after the run: status=%s canceled_at=%v period=[%v, %v) cancel_at_period_end=%v", s.Status, s.CanceledAt, s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, s.CancelAtPeriodEnd)
-	if s.Status != domain.SubscriptionActive || !s.CurrentBillingPeriodStart.Equal(lagB) || !s.CancelAtPeriodEnd {
-		t.Errorf("status=%s period start=%v cancel_at_period_end=%v, want active in [May 1, Jun 1) and canceling at Jun 1", s.Status, s.CurrentBillingPeriodStart, s.CancelAtPeriodEnd)
-	}
-	may := r.cycleInvoice(invs, lagB)
-	if may.sum("base_fee") != 3000 || may.sum("usage") != 100 {
-		t.Errorf("P0's close (header [May 1, Jun 1)): base=%dc usage=%dc, want May's prepaid 3000c base and April's 100c usage", may.sum("base_fee"), may.sum("usage"))
-	}
-}
-
-// TestCloseLag_ClearScheduledCancel_InGap: the subscription was scheduled to
-// cancel at the end of April. Two hours after B the operator clears the
-// schedule. The cancel took effect at B; a clear after B cannot undo it. The
-// subscription is canceled at B and May is not billed.
-func TestCloseLag_ClearScheduledCancel_InGap(t *testing.T) {
-	r := newLagRig(t, "in_advance")
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-cancel", lagP0.AddDate(0, 0, 9), nil, http.StatusOK)
-
-	code, raw := r.do(http.MethodDelete, "/v1/subscriptions/"+r.subID+"/scheduled-cancel", lagB.Add(2*time.Hour), nil)
-	// The answer must say the clear did not happen: a 200 would show the
-	// operator "Scheduled cancellation cleared" for a cancel already in force.
-	wantAPIError(t, code, raw, http.StatusConflict, "invalid_state", "already took effect")
-	r.run(lagB.Add(3 * time.Hour))
-
-	s := r.sub()
-	invs := r.invoices()
-	r.logInvoices(invs)
-	if s.Status != domain.SubscriptionCanceled || s.CanceledAt == nil || !s.CanceledAt.Equal(lagB) {
-		t.Errorf("status=%s canceled_at=%v, want canceled at B (%v): the schedule had already taken effect", s.Status, s.CanceledAt, lagB)
-	}
-	for _, i := range invs {
-		if i.sum("base_fee") > 0 && !i.start.Before(lagB) {
-			t.Errorf("May base billed (%dc on %s [%v, %v)) after a cancel that took effect at B", i.sum("base_fee"), i.reason, i.start, i.end)
-		}
 	}
 }

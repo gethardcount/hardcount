@@ -112,7 +112,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	cases := map[string]want{
 		"aud_created":    {title: "Subscription created", status: "neutral", actor: "api_key/billing-sync"},
 		"aud_thresholds": {title: "Spend thresholds set", status: "neutral", detail: "$500.00 usage total · 2 item thresholds", actor: "api_key/billing-sync"},
-		"aud_cancel_sched": {title: "Cancellation scheduled", status: "neutral", detail: "At the end of the current period",
+		"aud_cancel_sched": {title: "Cancellation scheduled", status: "neutral", detail: "At the end of its period",
 			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
 		"aud_paused":  {title: "Collection paused", status: "neutral", actor: "automatic/"},
 		"aud_resumed": {title: "Collection resumed", status: "neutral", actor: "automatic/"},
@@ -168,7 +168,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 
 	// The time parts travel inside the line, for the dashboard to format.
 	scheduled := byID["aud_cancel_sched"]["line"].(map[string]any)
-	if got := mustJSONString(t, scheduled["detail"]); got != `[[{"text":"At the end of the current period ("},{"time":"`+periodEnd.Format(time.RFC3339)+`"},{"text":")"}]]` {
+	if got := mustJSONString(t, scheduled["detail"]); got != `[[{"text":"At the end of its period ("},{"time":"`+periodEnd.Format(time.RFC3339)+`"},{"text":")"}]]` {
 		t.Errorf("cancellation scheduled at period end, detail parts: %s", got)
 	}
 	// A spend threshold crossing an earlier release logged names its invoice

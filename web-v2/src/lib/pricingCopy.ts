@@ -1,12 +1,6 @@
 // Words for the plan, meter and price pages that depend on state. Plain
 // functions so the unit tests can check each version.
 
-export const PLAN_LOCKED_TITLE = 'Base fee fixed'
-
-// Why the server refuses a base fee change on a used plan
-// (pricing.Service.UpdatePlan), said before the operator edits.
-export const PLAN_LOCKED_SENTENCE = 'A subscription is on this plan, was on it, or is scheduled to move to it. Create a new plan for a new fee.'
-
 // When a change to a plan's usage prices applies (ADR-130 §5), said before
 // the operator saves.
 export function planPricesNotice(used: boolean): string {

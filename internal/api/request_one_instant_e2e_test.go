@@ -52,10 +52,10 @@ func (c *runClock) count() (time.Time, int) {
 	return c.at, c.reads
 }
 
-// instantRig is a server on a runClock, in one mode, with an in-arrears
-// monthly plan whose subscriptions start on lagP0 and end their first period
-// on lagB (both from close_lag_e2e_test.go: April 1 and May 1, 2026). No
-// invoice grace: a period is due once it has ended.
+// instantRig is a server on a runClock, in one mode, with a monthly plan
+// that prices calls at 1c, whose subscriptions start on lagP0 and end their
+// first period on lagB (both from close_lag_e2e_test.go: April 1 and May 1,
+// 2026). No invoice grace: a period is due once it has ended.
 type instantRig struct {
 	t        *testing.T
 	db       *postgres.DB
@@ -74,15 +74,19 @@ func newInstantRig(t *testing.T, live bool) *instantRig {
 	r := &instantRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil, WithInvoiceGrace(0)), live: live}
 	r.tenantID = testutil.CreateTestTenant(t, db, "request one instant")
 	r.auth = "Bearer " + createAPIKeyWithMode(t, db, r.tenantID, live)
+	meter := r.must(http.MethodPost, "/v1/meters", lagP0, map[string]any{
+		"event_name": "instant_calls", "name": "Calls", "unit": "calls",
+	}, http.StatusCreated)
 	plan := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
 		"code": "one-instant", "name": "One instant", "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 3000, "base_bill_timing": "in_arrears", "prices": []map[string]any{},
+		"prices": []map[string]any{{"meter_id": meter["id"], "mode": "per_unit", "unit_amount_cents": "1"}},
 	}, http.StatusCreated)
 	r.planID = plan["id"].(string)
 	return r
 }
 
-// subscribe creates a customer and its subscription, starting on lagP0.
+// subscribe creates a customer and its subscription, starting on lagP0,
+// with 10 calls in its first period, so the period's close makes an invoice.
 func (r *instantRig) subscribe(name string) string {
 	r.t.Helper()
 	cust := r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
@@ -91,6 +95,11 @@ func (r *instantRig) subscribe(name string) string {
 	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
 		"code": "sub-" + name, "display_name": name, "customer_id": cust["id"],
 		"plan_id": r.planID,
+	}, http.StatusCreated)
+	used := lagP0.AddDate(0, 0, 1)
+	r.must(http.MethodPost, "/v1/usage-events", used, map[string]any{
+		"external_customer_id": "cus_" + name, "event_name": "instant_calls", "quantity": 10,
+		"timestamp": used.Format(time.RFC3339), "idempotency_key": "use-" + name,
 	}, http.StatusCreated)
 	return sub["id"].(string)
 }
@@ -186,7 +195,11 @@ func TestBillingRun_EachSubscriptionIsBilledOnItsOwnTime(t *testing.T) {
 				t.Errorf("%d server reads; closed periods updated %v and %v; want 4 reads (request, cutoff, one per row), each row at its own read (%v)",
 					reads, up[0], up[1], rows)
 			}
-			for i, inv := range r.cycleInvoices() {
+			invs := r.cycleInvoices()
+			if len(invs) != 2 {
+				t.Fatalf("%d cycle invoices, want one per subscription", len(invs))
+			}
+			for i, inv := range invs {
 				if !inv[0].Equal(lagB) || inv[1] == nil || !inv[1].UTC().Equal(lagB) {
 					t.Errorf("invoice %d created %v, issued %v; want both at the period's boundary %v", i, inv[0], inv[1], lagB)
 				}
@@ -195,17 +208,17 @@ func TestBillingRun_EachSubscriptionIsBilledOnItsOwnTime(t *testing.T) {
 	}
 }
 
-// A subscription write closes an ended period first, then plans from the new
-// one. A subscription's route runs on one instant, and the close and the
-// schedule both read it: one read of the server's clock, in both modes. The
-// ended period's invoice is dated at its boundary.
-func TestScheduleCancel_TheCloseAndTheScheduleShareOneInstant(t *testing.T) {
+// A cancel closes an ended period first, then cancels in the new one. A
+// subscription's route runs on one instant, and the close and the cancel both
+// read it: one read of the server's clock, in both modes. The ended period's
+// invoice is dated at its boundary.
+func TestCancel_TheCloseAndTheCancelShareOneInstant(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
-			subID := r.subscribe("sched")
+			subID := r.subscribe("cxl")
 			r.clk.stepFrom(lagB.Add(time.Hour))
-			r.must(http.MethodPost, "/v1/subscriptions/"+subID+"/schedule-cancel", time.Time{}, nil, http.StatusOK)
+			r.must(http.MethodPost, "/v1/subscriptions/"+subID+"/cancel", time.Time{}, nil, http.StatusOK)
 			_, reads := r.clk.count()
 			invs := r.cycleInvoices()
 			if reads != 1 || len(invs) != 1 || !invs[0][0].Equal(lagB) {

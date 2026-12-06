@@ -22,8 +22,6 @@ export function createPlan(currency = 'USD'): Promise<Plan> {
     name: `E2E Plan ${id}`,
     currency,
     billing_interval: 'monthly',
-    base_amount_cents: 4900,
-    base_bill_timing: 'in_arrears',
   })
 }
 
@@ -80,10 +78,8 @@ export async function subscribedCustomer() {
   return { plan, customer, subscription }
 }
 
-// A customer with one open invoice: 49 calls at $1.00 on a plan with no base
-// fee, then the subscription canceled, which issues its final invoice at once.
-// It bills usage because a same-day cancel bills an in-arrears base fee only
-// after noon (a period's days round to whole days).
+// A customer with one open invoice: 49 calls at $1.00, then the subscription
+// canceled, which issues its final invoice at once.
 export async function billedCustomer() {
   const id = uniq()
   const plan = await api<Plan>('POST', '/plans', {
@@ -91,8 +87,6 @@ export async function billedCustomer() {
     name: `E2E Usage Plan ${id}`,
     currency: 'USD',
     billing_interval: 'monthly',
-    base_amount_cents: 0,
-    base_bill_timing: 'in_arrears',
   })
   const meter = await createMeter()
   await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '100' })

@@ -20,7 +20,7 @@ import (
 // Mutation check: classify every event of the batch against the first
 // event's customer → results[1] answers outside_subscription.
 func TestBillingStatus_BatchClassifiesEachEventByItsCustomer(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	r.newSub("sub", r.planA, lagP0)
 	r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
 		"external_id": "no_sub_cust", "display_name": "No subscription", "email": "nosub@example.test",
@@ -67,7 +67,7 @@ func TestBillingStatus_BatchClassifiesEachEventByItsCustomer(t *testing.T) {
 // Mutation check: classify the written rows by the split mapping's index →
 // the :output answers no_price (the 5-minute cache write's row).
 func TestBillingStatus_LiteLLMPreSplitCallIsClassifiedByItsOwnRows(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_output", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"token_type": "output"}})
 	r.newSub("llm", plan, lagP0)

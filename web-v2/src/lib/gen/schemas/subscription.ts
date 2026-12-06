@@ -16,20 +16,14 @@ import type { SubscriptionBillingTime } from './subscriptionBillingTime';
 import type { SubscriptionStatus } from './subscriptionStatus';
 
 /**
- * A customer's subscription: the plan it bills, a plan change
- * scheduled for the end of the current period, its status and its
+ * A customer's subscription: the plan it bills, its status and its
  * current billing period. Every route under `/v1/subscriptions` that
  * returns a subscription returns this object.
  *
  * A subscription bills in one currency, the currency of its plan. A
  * customer who needs two plans has two subscriptions. A customer has
  * at most one `active` subscription on a plan, and two may not bill
- * the same meter. Usage, and a base fee billed in arrears, are
- * invoiced when a period
- * ends. A base fee billed in advance is invoiced when its period
- * starts: the first one in the same transaction that creates the
- * subscription, each later one on the invoice that closes the period
- * before.
+ * the same meter. Usage is invoiced when a period ends.
  */
 export interface Subscription {
   /** The subscription's ID (`hc_sub_…`). */
@@ -46,8 +40,8 @@ export interface Subscription {
   /** The customer the subscription bills (`hc_cus_…`). */
   customer_id: string;
   /**
-     * The plan the subscription bills now (`hc_pln_…`): its base fee
-     * and its usage prices. Absent only on a canceled subscription that
+     * The plan the subscription bills now (`hc_pln_…`): its usage
+     * prices. Absent only on a canceled subscription that
      * an earlier release left with no plan.
      */
   plan_id?: string;
@@ -55,9 +49,8 @@ export interface Subscription {
      * Where the subscription is in its life.
      *
      * - `active`: billing, from the start of the day it is created
-     *   (in the account's time zone). Usage and base fees billed in arrears are
-     *   invoiced when each period ends; a base fee billed in advance
-     *   when its period starts.
+     *   (in the account's time zone). Usage is invoiced when each
+     *   period ends.
      * - `canceled`: ended at `canceled_at`. It bills nothing more,
      *   and no route makes it `active` again. A subscription
      *   canceled before it started has no `started_at` and no
@@ -84,17 +77,6 @@ export interface Subscription {
   started_at?: string;
   /** When the subscription was canceled. Absent until then. */
   canceled_at?: string;
-  /**
-     * True when the subscription cancels at the end of the current
-     * period. False after the subscription is canceled.
-     */
-  cancel_at_period_end: boolean;
-  /**
-     * When a scheduled cancel takes effect: with
-     * `cancel_at_period_end`, `current_billing_period_end`. Absent
-     * when no cancel is scheduled.
-     */
-  cancel_effective_at?: string;
   /**
      * Start of the current billing period, the beginning of a day in
      * your account's billing time zone. On a canceled subscription it

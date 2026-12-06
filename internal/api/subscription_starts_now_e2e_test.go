@@ -25,13 +25,11 @@ import (
 // and no field of the create chooses another start.
 //
 // A create that names no start must produce the bytes of the golden files
-// under testdata/starts_now exactly: the subscription and its day-1
-// in_advance invoice.
+// under testdata/starts_now exactly: the subscription, and no invoice.
 //
 // The rig is the close-lag rig: the real server over HTTP, every collaborator
-// wired as in production, each request served at a chosen instant. Plans are
-// in_advance; the create is on plan_a (3000c base, a 1c/call meter). The
-// tenant zone is UTC.
+// wired as in production, each request served at a chosen instant. The create
+// is on plan_a (a 1c/call meter). The tenant zone is UTC.
 
 var startsNowAt = time.Date(2026, 4, 10, 14, 30, 0, 0, time.UTC)
 
@@ -216,20 +214,20 @@ func checkStartsNowGolden(t *testing.T, name string, got []byte) {
 
 // TestCreateSubscription_StartsNowByDefault: a create is active at once. Its
 // request opens one billing interval on the subscription's plan from the
-// first period's start and bills the day-1 in_advance invoice; the subscription and the invoice are
-// byte-equal to the golden files. Calendar billing makes a stub to May 1
-// (prorated base); anniversary billing makes a full month.
+// first period's start and bills nothing; the subscription is byte-equal to
+// the golden files. Calendar billing makes a stub to May 1; anniversary
+// billing makes a full month.
 func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
 	for _, billingTime := range []string{"calendar", "anniversary"} {
 		t.Run(billingTime, func(t *testing.T) {
-			r := newLagRigBare(t, "in_advance", 0)
+			r := newLagRigBare(t, 0)
 			out := r.must(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody("starts-now", billingTime, nil), http.StatusCreated)
 			if got := flowStr(out, "status"); got != string(domain.SubscriptionActive) {
 				t.Fatalf("status = %q, want active", got)
 			}
 			subID := flowStr(out, "id")
-			if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
-				t.Fatalf("after one create: %d subscriptions and %d invoices, want 1 and 1", subs, invs)
+			if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
+				t.Fatalf("after one create: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
 			}
 			periodStart := flowStr(out, "current_billing_period_start")
 			all := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID)
@@ -251,7 +249,7 @@ func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
 // "draft" would start and bill a subscription the caller asked to hold back;
 // ignoring trial_days would bill at once one the caller asked to start later.
 func TestCreateSubscription_RefusesAmbiguousStart(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	cases := []struct {
 		name, param string
 		extra       map[string]any
@@ -278,15 +276,14 @@ func TestCreateSubscription_RefusesAmbiguousStart(t *testing.T) {
 	}
 }
 
-// TestCreateSubscription_RetryCreatesOneAndBillsOnce: the create bills on
-// day 1, so a retried create must not make a second subscription or a second
-// invoice. With the same Idempotency-Key the retry (serial or concurrent) gets
-// the first answer; without a key the same code is refused with 409. Either
-// way the customer has one subscription and one invoice.
-func TestCreateSubscription_RetryCreatesOneAndBillsOnce(t *testing.T) {
+// TestCreateSubscription_RetryCreatesOne: a retried create must not make a
+// second subscription. With the same Idempotency-Key the retry (serial or
+// concurrent) gets the first answer; without a key the same code is refused
+// with 409. Either way the customer has one subscription.
+func TestCreateSubscription_RetryCreatesOne(t *testing.T) {
 
 	t.Run("serial, same key", func(t *testing.T) {
-		r := newLagRigBare(t, "in_advance", 0)
+		r := newLagRigBare(t, 0)
 		body := r.startsNowBody("retry-serial", "calendar", nil)
 		first := r.doKey(http.MethodPost, "/v1/subscriptions", "idem-starts-now-1", startsNowAt, body)
 		if first.Code != http.StatusCreated {
@@ -299,21 +296,21 @@ func TestCreateSubscription_RetryCreatesOneAndBillsOnce(t *testing.T) {
 		if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
 			t.Fatalf("replay differs from the first answer:\n%s\n%s", first.Body.String(), again.Body.String())
 		}
-		if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
-			t.Fatalf("after a keyed retry: %d subscriptions and %d invoices, want 1 and 1", subs, invs)
+		if subs, _ := r.customerCounts(); subs != 1 {
+			t.Fatalf("after a keyed retry: %d subscriptions, want 1", subs)
 		}
 		// No key, same code: refused, nothing more written.
 		nokey := r.doKey(http.MethodPost, "/v1/subscriptions", "", startsNowAt.Add(2*time.Second), body)
 		if nokey.Code != http.StatusConflict {
 			t.Fatalf("key-less retry: %d %s, want 409", nokey.Code, nokey.Body.String())
 		}
-		if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
-			t.Fatalf("after a key-less retry: %d subscriptions and %d invoices, want 1 and 1", subs, invs)
+		if subs, _ := r.customerCounts(); subs != 1 {
+			t.Fatalf("after a key-less retry: %d subscriptions, want 1", subs)
 		}
 	})
 
 	t.Run("concurrent, same key", func(t *testing.T) {
-		r := newLagRigBare(t, "in_advance", 0)
+		r := newLagRigBare(t, 0)
 		body := r.startsNowBody("retry-concurrent", "calendar", nil)
 		const n = 4
 		codes := make([]int, n)
@@ -342,8 +339,8 @@ func TestCreateSubscription_RetryCreatesOneAndBillsOnce(t *testing.T) {
 		if created == 0 {
 			t.Fatalf("concurrent create answers %v: no 201", codes)
 		}
-		if subs, invs := r.customerCounts(); subs != 1 || invs != 1 {
-			t.Fatalf("after %d concurrent creates with one key: %d subscriptions and %d invoices, want 1 and 1", n, subs, invs)
+		if subs, _ := r.customerCounts(); subs != 1 {
+			t.Fatalf("after %d concurrent creates with one key: %d subscriptions, want 1", n, subs)
 		}
 	})
 }

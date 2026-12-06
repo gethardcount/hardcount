@@ -9,7 +9,6 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
@@ -144,7 +143,7 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",
@@ -169,55 +168,6 @@ func TestBillFinalOnImmediateCancel_EverySettingsReadFailsClosed(t *testing.T) {
 	})
 }
 
-// onCreateFixture is a fresh in_advance sub whose create invoice bills the
-// full monthly base.
-func onCreateFixture(settings SettingsReader) (*Engine, domain.Subscription, *mockInvoices) {
-	now := time.Date(2026, 6, 19, 0, 0, 0, 0, time.UTC)
-	periodEnd := now.AddDate(0, 1, 0)
-	pricing := &mockPricing{plans: map[string]domain.Plan{
-		"p_m_adv": {ID: "p_m_adv", Name: "Monthly Adv", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseBillTiming: domain.BillInAdvance, BaseAmountCents: 12000},
-	}}
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{}}, &mockUsage{}, pricing, invoices, nil, settings, nil, nil, clock.NewFake(now)))
-	sub := domain.Subscription{
-		ID: "sub_x", TenantID: "t1", CustomerID: "c1",
-		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeAnniversary,
-		StartedAt:                 &now,
-		CurrentBillingPeriodStart: &now,
-		CurrentBillingPeriodEnd:   &periodEnd,
-		PlanID:                    "p_m_adv",
-	}
-	return engine, sub, invoices
-}
-
-func TestBillOnCreateTx_EverySettingsReadFailsClosed(t *testing.T) {
-	failEachSettingsRead(t, func(s *flakySettings, taxCalcs *recordingTaxCalcs) (int, error) {
-		engine, sub, invoices := onCreateFixture(s)
-		engine.SetTaxCalculationStore(taxCalcs)
-		_, _, err := engine.BillOnCreateTx(context.Background(), nil, sub)
-		return len(invoices.invoices), err
-	})
-}
-
-func TestBillOnCreateTx_HonorsDueOnReceipt(t *testing.T) {
-	ts := defaultTermsSettings()
-	ts.NetPaymentTerms = 0
-	engine, sub, _ := onCreateFixture(&flakySettings{ts: ts})
-
-	inv, ok, err := engine.BillOnCreateTx(context.Background(), nil, sub)
-	if err != nil || !ok {
-		t.Fatalf("BillOnCreateTx: ok=%v err=%v", ok, err)
-	}
-	if inv.NetPaymentTermDays != 0 {
-		t.Errorf("NetPaymentTermDays: got %d, want 0 (Due on receipt; was coerced to 30)", inv.NetPaymentTermDays)
-	}
-	if inv.DueAt == nil || inv.IssuedAt == nil || !inv.DueAt.Equal(*inv.IssuedAt) {
-		t.Errorf("DueAt = %v, want IssuedAt %v", inv.DueAt, inv.IssuedAt)
-	}
-}
-
 // A timezone the settings row names but this host cannot load fails the close
 // rather than billing the period in UTC.
 func TestRunCycle_UnloadableTimezoneFailsClosed(t *testing.T) {
@@ -240,9 +190,6 @@ func TestRunCycle_UnloadableTimezoneFailsClosed(t *testing.T) {
 func TestRunCycle_NoInvoiceAdvanceSettingsUnreadableFailsClosed(t *testing.T) {
 	setup := func(s *flakySettings) (*Engine, *mockSubs, *mockInvoices) {
 		engine, subs, usage, pricing, invoices := setupEngine()
-		pln := pricing.plans["pln_1"]
-		pln.BaseAmountCents = 0
-		pricing.plans["pln_1"] = pln
 		pricing.prices = nil
 		usage.totals = map[string]int64{}
 		engine.settings = s

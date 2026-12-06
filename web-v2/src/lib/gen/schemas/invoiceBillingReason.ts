@@ -17,9 +17,9 @@
  * Set when the invoice is created and never changed.
  * - `subscription_cycle`: the invoice for a subscription period that
  *   ended (a renewal).
- * - `subscription_create`: the first invoice when a subscription
- *   starts, for the fees its plans bill in advance.
- *   A subscription billed only in arrears has none.
+ * - `subscription_create`: an invoice an earlier release made when a
+ *   subscription started, for a base fee billed in advance. No new
+ *   invoice has it.
  * - `subscription_cancel`: the final invoice when a subscription is
  *   canceled at once in the middle of a period.
  * - `subscription_update`: an invoice an earlier release made when a

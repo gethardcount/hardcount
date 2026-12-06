@@ -228,31 +228,6 @@ func AnchorDayFor(periodStart time.Time, billingTime SubscriptionBillingTime, in
 	return periodStart.In(loc).Day()
 }
 
-// IsPeriodStartOnAnchor reports whether t falls on the subscription's billing
-// anchor day-of-month in loc, with month-end clamping (ADR-055: a day-31 anchor
-// is on-anchor at Feb 28). It is half of CyclePeriod.CycleDays' test for a
-// period on its anchor (the other half is the end); an off-anchor start comes
-// from a seam after the org timezone changes (ADR-077, resolved live each
-// roll), or from an earlier release's swap that rewrote the anchor.
-//
-// anchorDay <= 0 is calendar billing, which snaps to a fixed grid (the 1st) and
-// whose proration denominator never collapses; it is reported on-anchor so the
-// caller's calendar path is untouched.
-func IsPeriodStartOnAnchor(t time.Time, anchorDay int, loc *time.Location) bool {
-	if anchorDay <= 0 {
-		return true
-	}
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := t.In(loc)
-	clamped := anchorDay
-	if last := lastDayOfMonthIn(local.Year(), local.Month(), loc); clamped > last {
-		clamped = last
-	}
-	return local.Day() == clamped
-}
-
 // addIntervalIn advances `t` by one billing interval (+1 month, or +1 year for
 // yearly), performing the calendar add in `loc` so the result is anchored to
 // the tenant's timezone rather than `t`'s ambient Location or the host
@@ -278,8 +253,7 @@ func addIntervalIn(t time.Time, interval BillingInterval, loc *time.Location) ti
 // AddBillingInterval returns t advanced by exactly one billing interval —
 // the anniversary advance: +1 year for yearly, otherwise +1 month, on
 // anchorDay clamped to the target month's end (plain month arithmetic when
-// anchorDay is 0). A proration does not divide by it directly: it divides by
-// CyclePeriod.CycleDays, which uses it for one interval from a period's start.
+// anchorDay is 0).
 //
 // Deliberately calendar-agnostic. For the calendar-snapping cycle-CLOSE
 // advance (which re-anchors to the 1st of the next month in tenant TZ), use
@@ -321,22 +295,13 @@ type Subscription struct {
 	CustomerID  string `json:"customer_id"`
 	// PlanID is the plan the subscription bills now. It is empty only on a
 	// canceled subscription that an earlier release left with no plan.
-	PlanID      string                  `json:"plan_id,omitempty"`
-	Status      SubscriptionStatus      `json:"status"`
-	BillingTime SubscriptionBillingTime `json:"billing_time"`
-	StartedAt   *time.Time              `json:"started_at,omitempty"`
-	CanceledAt  *time.Time              `json:"canceled_at,omitempty"`
-	// CancelAtPeriodEnd is the scheduled cancel: the close of the current
-	// period cancels the subscription and skips the next period's in-advance
-	// base fee. Setting it false before that close undoes the schedule.
-	CancelAtPeriodEnd bool `json:"cancel_at_period_end"`
-	// CancelEffectiveAt is the derived, read-only answer to "when does this
-	// subscription cancel?": current_billing_period_end while
-	// CancelAtPeriodEnd is set, nil otherwise. Set by DeriveCancelEffectiveAt;
-	// never persisted.
-	CancelEffectiveAt         *time.Time `json:"cancel_effective_at,omitempty"`
-	CurrentBillingPeriodStart *time.Time `json:"current_billing_period_start,omitempty"`
-	CurrentBillingPeriodEnd   *time.Time `json:"current_billing_period_end,omitempty"`
+	PlanID                    string                  `json:"plan_id,omitempty"`
+	Status                    SubscriptionStatus      `json:"status"`
+	BillingTime               SubscriptionBillingTime `json:"billing_time"`
+	StartedAt                 *time.Time              `json:"started_at,omitempty"`
+	CanceledAt                *time.Time              `json:"canceled_at,omitempty"`
+	CurrentBillingPeriodStart *time.Time              `json:"current_billing_period_start,omitempty"`
+	CurrentBillingPeriodEnd   *time.Time              `json:"current_billing_period_end,omitempty"`
 	// CurrentBillingPeriodDisplay is the human period string with the INCLUSIVE
 	// last covered day ("Jun 1, 2028 – Jun 30, 2028"), rendered date-only in the
 	// org's billing timezone (ADR-077) — the exact analogue of
@@ -361,15 +326,4 @@ type Subscription struct {
 	BillingFailure *BillingFailure `json:"billing_failure,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
-}
-
-// DeriveCancelEffectiveAt computes CancelEffectiveAt from the schedule flag
-// and the current period. Called from the subscription store's row scan — the
-// one choke point every read path flows through.
-func (s *Subscription) DeriveCancelEffectiveAt() {
-	s.CancelEffectiveAt = nil
-	if s.CancelAtPeriodEnd && s.CurrentBillingPeriodEnd != nil {
-		t := *s.CurrentBillingPeriodEnd
-		s.CancelEffectiveAt = &t
-	}
 }

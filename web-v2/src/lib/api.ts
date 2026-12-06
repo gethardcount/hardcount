@@ -252,9 +252,9 @@ export const api = {
   // used is only on this endpoint, not the list.
   getPlan: (id: string) =>
     apiRequest<PlanDetail>('GET', `/plans/${id}`),
-  createPlan: (data: { code: string; name: string; currency: string; billing_interval: string; base_amount_cents: number; base_bill_timing?: BillTiming; prices?: PriceInput[] }) =>
+  createPlan: (data: { code: string; name: string; currency: string; billing_interval: string; prices?: PriceInput[] }) =>
     apiRequest<PlanDetail>('POST', '/plans', data),
-  updatePlan: (id: string, data: Partial<{ name: string; status: string; base_amount_cents: number; base_bill_timing: BillTiming }>) =>
+  updatePlan: (id: string, data: Partial<{ name: string; status: string }>) =>
     apiRequest<PlanDetail>('PATCH', `/plans/${id}`, data),
 
   // A plan's usage prices (ADR-130). On a plan no subscription has used, a
@@ -436,10 +436,6 @@ export const api = {
     apiRequest<Subscription>('POST', `/subscriptions/${id}/cancel`),
   retrySubscriptionBilling: (id: string) =>
     apiRequest<{ subscription: Subscription; invoices_generated: number; still_due?: boolean }>('POST', `/subscriptions/${id}/retry-billing`),
-  scheduleSubscriptionCancel: (id: string) =>
-    apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-cancel`),
-  clearScheduledSubscriptionCancel: (id: string) =>
-    apiRequest<Subscription>('DELETE', `/subscriptions/${id}/scheduled-cancel`),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
   // customer + subscription + period.
   // Pass {customer_id} and the server picks the primary active sub +
@@ -676,11 +672,6 @@ export interface Subscription {
   // labels can pass undefined to formatCivil* and fall back to the tenant TZ.
   current_billing_period_display?: string
   next_billing_at?: string
-  cancel_at_period_end?: boolean
-  // Derived, read-only: the backend's authoritative "when does it actually
-  // cancel" (with the flag, the period end). Consumers must not re-derive
-  // from the flag.
-  cancel_effective_at?: string
   canceled_at?: string
   created_at: string
 }
@@ -849,10 +840,8 @@ export interface LineItem {
   tax_reason?: string
   currency: string
   pricing_mode?: string
-  // ADR-031: explicit per-line period covered by the charge. Stamped
-  // on base-fee lines so an invoice mixing in_advance base (next
-  // period) with in_arrears usage (elapsed period) renders the
-  // correct range per row. When null on a non-base line, the line
+  // The period the line covers. A base-fee line an earlier release billed
+  // in advance covers the period after its invoice's. When null, the line
   // covers the invoice's billing_period_start/end.
   billing_period_start?: string | null
   billing_period_end?: string | null
@@ -1001,8 +990,6 @@ export interface Meter {
   created_at: string
 }
 
-export type BillTiming = 'in_advance' | 'in_arrears'
-
 export interface Plan {
   id: string
   code: string
@@ -1010,11 +997,6 @@ export interface Plan {
   currency: string
   billing_interval: string
   status: string
-  base_amount_cents: number
-  // ADR-031: when the recurring base bills. 'in_advance' bills it at each
-  // period's start, the first on create; a cancel keeps it. A plan with no
-  // base fee is 'in_arrears'. Usage lines are always arrears.
-  base_bill_timing: BillTiming
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.
   prices: PlanPrice[]
@@ -1024,9 +1006,8 @@ export interface Plan {
 
 // Get, create and update plan answer these too.
 export interface PlanDetail extends Plan {
-  // Whether the plan is used: its base fee and billing timing
-  // are then fixed, and a price change applies from each subscriber's next
-  // period instead of at once.
+  // Whether the plan is used: a price change then applies from each
+  // subscriber's next period instead of at once.
   used: boolean
 }
 

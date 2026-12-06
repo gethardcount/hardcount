@@ -11,19 +11,19 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // M-SUB-1 (2026-10-16): the subscription page's "Upcoming invoice" must be
-// the invoice the cycle close issues. Each scenario previews the sub
-// mid-period, then closes the period and compares the preview's lines with
-// the invoice's, line for line (type, description, quantity, amount).
+// the invoice the cycle close issues. Each scenario previews the sub after
+// its last call, then closes the period and compares the preview's lines
+// with the invoice's, line for line (type, description, quantity, amount).
 //
-// Before the fix the preview billed the FULL base fee for a calendar stub
-// (19/31 days → $120 shown, $73.55 billed), for an item added mid-period and
-// for each side of a plan change, and rated usage of a meter added
-// mid-period over the whole period.
+// Before the fix the preview rated each window over the whole period: a
+// calendar stub, an item added mid-period, each side of a plan change, and
+// a meter added mid-period.
 
 func previewFingerprint(lineType, desc string, qty decimal.Decimal, amount int64) string {
 	return fmt.Sprintf("%s|%s|%s|%d", lineType, desc, qty.String(), amount)
@@ -59,9 +59,9 @@ func previewParityScenarios() []previewParityScenario {
 	// change at the period end, a plan change at the interval's start) — the
 	// cancel shape bills through BillOnCancel, not a close.
 	totals := map[string]int64{
-		"full-period": 3100, "creation-day-clamp": 2900, "split-subscription-from-a-mid-period-add": 4200,
-		"split-on-one-plan": 3100, "plan-change-mid-period": 1200 + 5700,
-		"plan-change-at-the-period-end": 3100, "plan-change-at-the-interval-start": 9300,
+		"full-period": 31, "creation-day-clamp": 31, "split-subscription-from-a-mid-period-add": 42,
+		"split-on-one-plan": 31, "plan-change-mid-period": 12 + 57,
+		"plan-change-at-the-period-end": 31, "plan-change-at-the-interval-start": 93,
 	}
 	for _, sc := range intervalCorpus() {
 		if sc.cancelDay > 0 {
@@ -77,11 +77,11 @@ func previewParityScenarios() []previewParityScenario {
 	out = append(out,
 		previewParityScenario{
 			// Calendar billing, created on the 13th: the first period is a
-			// stub to the 1st, billed 19/31 of the monthly base.
+			// stub to the 1st, and bills its 19 days' calls.
 			name:      "calendar-stub-first-period",
-			wantTotal: 7355, // 12000 × 19/31
+			wantTotal: 19 * 5,
 			build: func(t *testing.T, f *parityFixture) domain.Subscription {
-				p := f.plan(t, "stub", 12000)
+				p := f.plan(t, "stub", 5)
 				start := day(12) // May 13
 				sub, err := f.subs.Create(clock.WithEffectiveNow(f.ctx, start), f.tenantID, domain.Subscription{
 					Code: "sub-stub", DisplayName: "sub-stub", CustomerID: f.custID,
@@ -102,20 +102,20 @@ func previewParityScenarios() []previewParityScenario {
 			// A subscription migration 00260 split off from a metered item
 			// an earlier release added on day 10: usage before the add
 			// belongs to no plan on this sub and is not billed; usage after
-			// is.
+			// is. The plan prices only its own meter, not the fixture's.
 			name:      "split-subscription-with-usage",
-			wantTotal: 4200 + 7*10,
+			wantTotal: 7 * 10,
 			build: func(t *testing.T, f *parityFixture) domain.Subscription {
-				meter, err := f.pricing.CreateMeter(f.ctx, f.tenantID, domain.Meter{
-					EventName: "pp_calls", Name: "Calls", Unit: "calls",
+				meter, err := f.pricing.CreateMeter(f.ctx, f.tenantID, pricing.CreateMeterInput{
+					EventName: "pp_calls", Name: "PP calls", Unit: "calls",
 				})
 				if err != nil {
 					t.Fatalf("create meter: %v", err)
 				}
 				pB, _ := createPlanWithPrices(t, f.db, f.ctx, f.tenantID, domain.Plan{
 					Code: "mu-b", Name: "mu-b", Currency: "USD",
-					BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-					BaseAmountCents: 6200, Status: domain.PlanActive,
+					BillingInterval: domain.BillingMonthly,
+					Status:          domain.PlanActive,
 				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(10)}})
 				sub := f.splitSub(t, "sub-mu", day(10), pB.ID)
 				us := usage.NewPostgresStore(f.db)
@@ -147,8 +147,9 @@ func TestPreview_MatchesCycleClose(t *testing.T) {
 				t.Fatalf("reload sub: %v", err)
 			}
 
-			// Preview mid-period, after every change has landed.
-			pv := f.createPreview(t, parityPS.AddDate(0, 0, 25), sub)
+			// Preview after every change has landed and the last call
+			// (12:00 on the period's last day) was made.
+			pv := f.createPreview(t, parityPE.Add(-time.Hour), sub)
 			var got []string
 			for _, l := range pv.Lines {
 				got = append(got, previewFingerprint(l.LineType, l.Description, l.Quantity, l.AmountCents))

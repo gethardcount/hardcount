@@ -5011,8 +5011,7 @@ export const getCreatePlanUrl = () => {
 /**
  * Creates an active plan and its usage prices in one request: if any
  * price is refused, nothing is created. Every price takes the plan's
- * currency. `base_bill_timing` is required when the base fee is above 0.
- * The create is written to the audit log.
+ * currency. The create is written to the audit log.
  * @summary Create a plan
  */
 export const createPlan = async (createPlanBody: CreatePlanBody, options?: RequestInit): Promise<PlanDetail> => {
@@ -5299,10 +5298,8 @@ export const getUpdatePlanUrl = (id: string,) => {
  * `billing_interval` cannot be changed: sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
- * `base_amount_cents` and `base_bill_timing` cannot change while the
- * plan is used (`used` on Get plan): create a new plan instead. A plan
- * with no base fee must be `in_arrears`. `name`, `description`,
- * `tax_code` and `status` change at once. The change is written to the audit log.
+ * `name`, `description`, `tax_code` and `status` change at once. The
+ * change is written to the audit log.
  * @summary Update a plan
  */
 export const updatePlan = async (id: string,
@@ -5747,14 +5744,12 @@ export const getCreateSubscriptionUrl = () => {
  * The plan's currency must match the customer's billing profile and
  * the customer's other `active` subscriptions; canceled ones do not
  * count. The customer may have no other `active` subscription on the
- * plan or scheduled to move to it, and the plan may not bill a meter
+ * plan, and the plan may not bill a meter
  * that another `active` subscription of the customer bills. The
  * customer and the plan must not be archived.
  *
- * A subscription whose plan bills a non-zero base fee in advance is
- * saved together with its first invoice, in one database transaction:
- * both are saved, or neither is. The invoice is then collected like
- * any other invoice.
+ * A subscription bills nothing when it is created: its first invoice
+ * comes when its first period ends.
  *
  * Sends the `subscription.created` webhook event.
  * @summary Create a subscription
@@ -6142,21 +6137,14 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * subscription. Takes no body.
  *
  * In the transaction that cancels it, Hardcount writes the final
- * invoice for the part of the current period that has been used:
- * usage, and base fees billed in arrears, prorated to the cancel.
- * After the transaction commits, the final invoice is collected. A
- * base fee billed in advance is kept, paid or not, and no invoice
- * that already exists changes: an unpaid one stays owed, and its
- * payment retries go on. To give money back, issue a credit note.
+ * invoice for the usage in the part of the current period that has
+ * been used. After the transaction commits, the final invoice is
+ * collected. No invoice that already exists changes: an unpaid one
+ * stays owed, and its payment retries go on. To give money back,
+ * issue a credit note.
  *
  * If a billing period has already ended, it is billed first, as the
- * billing run would bill it. With plans that bill a base fee in
- * advance, that bills the fee for the period the cancel lands in,
- * and the fee is kept: to end a subscription without it, cancel
- * before the period ends, or schedule the cancel at the period's end.
- * If a cancel was already scheduled at the end of that period, it
- * takes effect then, and the canceled subscription is returned. The
- * canceled subscription keeps its last `current_billing_period_*` and
+ * billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and
  * `next_billing_at`; nothing is billed at that time.
  *
  * Sends the `subscription.canceled` webhook event.
@@ -6220,165 +6208,6 @@ export const useCancelSubscription = <TError = InvalidBodyResponse | Unauthorize
         TContext
       > => {
       return useMutation(getCancelSubscriptionMutationOptions(options), queryClient);
-    }
-
-export const getScheduleSubscriptionCancelUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/schedule-cancel`
-}
-
-/**
- * Schedules the subscription to cancel at the end of the current
- * period. Takes no body. If a billing period has ended and is not
- * invoiced yet, it is billed first, so "the current period" is the one
- * running. That period's invoice is the subscription's last: an
- * in-advance base fee for the next period is not billed.
- *
- * Calling it on a subscription already scheduled leaves the schedule
- * as it is. The response's `cancel_effective_at` says when the cancel
- * takes effect. Sends the `subscription.cancel_scheduled` webhook
- * event.
- * @summary Schedule a cancel
- */
-export const scheduleSubscriptionCancel = async (id: string, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getScheduleSubscriptionCancelUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getScheduleSubscriptionCancelMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionCancel>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionCancel>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['scheduleSubscriptionCancel'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof scheduleSubscriptionCancel>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  scheduleSubscriptionCancel(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ScheduleSubscriptionCancelMutationResult = NonNullable<Awaited<ReturnType<typeof scheduleSubscriptionCancel>>>
-
-    export type ScheduleSubscriptionCancelMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Schedule a cancel
- */
-export const useScheduleSubscriptionCancel = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof scheduleSubscriptionCancel>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof scheduleSubscriptionCancel>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getScheduleSubscriptionCancelMutationOptions(options), queryClient);
-    }
-
-export const getClearSubscriptionScheduledCancelUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/scheduled-cancel`
-}
-
-/**
- * Removes a scheduled cancel and sends the
- * `subscription.cancel_cleared` webhook event. Calling it on a
- * subscription with no schedule returns the subscription unchanged
- * and sends no event.
- *
- * If the period the cancel was scheduled for has already ended, the
- * cancel has taken effect and the request answers 409.
- * @summary Clear a scheduled cancel
- */
-export const clearSubscriptionScheduledCancel = async (id: string, options?: RequestInit): Promise<Subscription> => {
-
-  return orvalClient<Subscription>(getClearSubscriptionScheduledCancelUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getClearSubscriptionScheduledCancelMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['clearSubscriptionScheduledCancel'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  clearSubscriptionScheduledCancel(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ClearSubscriptionScheduledCancelMutationResult = NonNullable<Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>>
-
-    export type ClearSubscriptionScheduledCancelMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Clear a scheduled cancel
- */
-export const useClearSubscriptionScheduledCancel = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof clearSubscriptionScheduledCancel>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getClearSubscriptionScheduledCancelMutationOptions(options), queryClient);
     }
 
 export const getGetSubscriptionTimelineUrl = (id: string,) => {
@@ -7483,9 +7312,8 @@ export const getCreateInvoicePreviewUrl = () => {
  * included.
  *
  * Without `period`, the preview mirrors the invoice the subscription's
- * current period will close with: base fees prorate for a short first
- * period, and each meter's usage counts only while a plan carrying it
- * was on the subscription. With an explicit `period`, it is a flat
+ * current period will close with: each meter's usage counts only while
+ * a plan carrying it was on the subscription. With an explicit `period`, it is a flat
  * estimate over that window, at today's prices.
  *
  * Without `subscription_id`, Hardcount uses the customer's active
@@ -11816,7 +11644,7 @@ export const getGetCustomerMarginUrl = (id: string,
 /**
  * The customer's rated usage revenue against the provider cost stamped
  * on its usage events, for a window. It is a usage unit-economics view:
- * base fees, credits and taxes are not included. Per-model margin shows
+ * credits and taxes are not included. Per-model margin shows
  * only where the price that billed the usage names the model; other
  * revenue is reported as unattributed, never split by a guess. Provider
  * costs never appear on the public cost dashboard.
@@ -12127,8 +11955,8 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax, base fees billed at
- * period end, and amounts due on unpaid invoices. A usage-only key
+ * Not included, so the figure can read high: tax and amounts due on
+ * unpaid invoices. A usage-only key
  * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */

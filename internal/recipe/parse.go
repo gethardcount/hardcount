@@ -57,8 +57,6 @@ type rawPlan struct {
 	Name            string     `yaml:"name"`
 	Currency        string     `yaml:"currency"`
 	BillingInterval string     `yaml:"billing_interval"`
-	BaseAmountCents int64      `yaml:"base_amount_cents"`
-	BaseBillTiming  string     `yaml:"base_bill_timing"`
 	Prices          []rawPrice `yaml:"prices"`
 
 	// Meters is decoded only to refuse it: a plan's meters are the meters
@@ -220,15 +218,8 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		default:
 			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q invalid billing_interval %q", raw.Key, p.Code, p.BillingInterval)
 		}
-		timing := domain.BillTiming(p.BaseBillTiming)
-		switch timing {
-		case "", domain.BillInArrears, domain.BillInAdvance:
-		default:
-			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q invalid base_bill_timing %q (want in_advance or in_arrears)", raw.Key, p.Code, p.BaseBillTiming)
-		}
 		plan := domain.RecipePlan{
 			Code: p.Code, Name: p.Name, Currency: p.Currency, BillingInterval: interval,
-			BaseAmountCents: p.BaseAmountCents, BaseBillTiming: timing,
 		}
 		for i, rp := range p.Prices {
 			price, err := parsePrice(fmt.Sprintf("recipe %q: plan %q: prices[%d]", raw.Key, p.Code, i), rp, meterKeys)

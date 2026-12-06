@@ -7,7 +7,7 @@ import type { RecipeListItem } from '@/lib/gen/schemas/recipeListItem'
 import type { RecipeDetail } from '@/lib/gen/schemas/recipeDetail'
 import type { RecipeOverride } from '@/lib/gen/schemas/recipeOverride'
 import type { RecipePreviewResult } from '@/lib/gen/schemas/recipePreviewResult'
-import { money, priceRate } from '@/lib/priceDisplay'
+import { priceRate } from '@/lib/priceDisplay'
 import { showApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
 
@@ -375,7 +375,7 @@ function ObjectsList({ preview }: { preview: RecipePreviewResult }) {
   if (plans.length) sections.push({
     label: 'Plan',
     items: plans.map(p =>
-      `${p.name} — ${p.billing_interval}, ${p.currency}` + (p.base_amount_cents > 0 ? `, ${money(String(p.base_amount_cents), 0, p.currency)} base` : ''),
+      `${p.name} — ${p.billing_interval}, ${p.currency}`,
     ),
   })
 

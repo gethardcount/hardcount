@@ -31,12 +31,12 @@ func TestCloser_ReadsEachMeterOnce(t *testing.T) {
 	for name, run := range map[string]func(e *Engine, sub domain.Subscription, plans map[string]domain.Plan) error{
 		"cancel": func(e *Engine, sub domain.Subscription, plans map[string]domain.Plan) error {
 			canceledAt := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
-			_, _, err := e.buildCancelLineItems(context.Background(), sub, plans, "USD", *sub.CurrentBillingPeriodStart, canceledAt, time.UTC, unpricedUsage{}, netNegativeUsage{})
+			_, _, err := e.buildCancelLineItems(context.Background(), sub, plans, "USD", *sub.CurrentBillingPeriodStart, canceledAt, unpricedUsage{}, netNegativeUsage{})
 			return err
 		},
 		"cycle close": func(e *Engine, sub domain.Subscription, plans map[string]domain.Plan) error {
 			ps, pe := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
-			_, _, err := e.buildLineItems(context.Background(), sub, pe, ps, pe, plans, "USD", time.UTC, unpricedUsage{}, netNegativeUsage{})
+			_, _, err := e.buildLineItems(context.Background(), sub, ps, pe, plans, "USD", unpricedUsage{}, netNegativeUsage{})
 			return err
 		},
 	} {

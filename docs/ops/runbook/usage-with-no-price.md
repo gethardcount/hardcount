@@ -61,10 +61,7 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
 
 - Without `from` and `to`, the customer usage call covers the current
   period. A WARN at a period's end is about the period that just ended, so
-  add `?from=<start>&to=<end>` of that period to see it. For a plan billed
-  in advance, the invoice carries the next period's dates: take the window
-  as in step 3 of
-  [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
+  add `?from=<start>&to=<end>` of that period to see it.
 - For a canceled subscription the call returns no meters; use the
   usage-events call with the same `from` and `to`. See
   [Invoice timing and late usage](invoice-timing-late-usage.md) for details.

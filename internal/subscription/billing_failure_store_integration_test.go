@@ -180,25 +180,10 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 			_, err := subscriptiontest.Cancel(s.ctx, s.store, s.tenantID, id)
 			return err
 		}, false},
-		{"FireScheduledCancellationTx", parked(bfRow{nextBilling: due}, due), func(id string) error {
-			sub := s.get(id)
-			return s.store.WithTenantTx(s.ctx, s.tenantID, func(tx *sql.Tx) error {
-				_, err := s.store.FireScheduledCancellationTx(s.ctx, tx, s.tenantID, id, subscription.SnapshotOf(sub), s.now)
-				return err
-			})
-		}, false},
 
 		// --- keep: the same work is still due ---
 		{"ClosePeriodTx re-stamping the same period", parked(bfRow{nextBilling: due}, due), func(id string) error {
 			return closeTo(id, due.Add(-30*day), due)
-		}, true},
-		{"ScheduleCancellation at period end on a failing close", parked(bfRow{nextBilling: due}, due), func(id string) error {
-			_, err := s.store.ScheduleCancellation(s.ctx, s.tenantID, id)
-			return err
-		}, true},
-		{"ClearScheduledCancellation on a failing close", parked(bfRow{nextBilling: due, cancelAtPeriodEnd: true}, due), func(id string) error {
-			_, err := s.store.ClearScheduledCancellation(s.ctx, s.tenantID, id)
-			return err
 		}, true},
 	}
 	for i, c := range cases {

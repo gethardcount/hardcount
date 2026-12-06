@@ -108,9 +108,9 @@ func (s *PreviewService) CreatePreview(ctx context.Context, tenantID string, req
 		return PreviewResult{}, err
 	}
 
-	// No explicit window: the caller asks what the next invoice will be,
-	// so mirror the cycle close (proration included). An explicit window is
-	// a flat estimate over that window.
+	// No explicit window: the caller asks what the next invoice will be, so
+	// mirror the cycle close. An explicit window is a flat estimate over that
+	// window.
 	if req.Period.From.IsZero() && req.Period.To.IsZero() {
 		return s.engine.previewCycle(ctx, sub)
 	}

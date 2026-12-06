@@ -27,10 +27,10 @@ import (
 // A tax-inclusive Stripe Tax account has a June cycle invoice that is still a
 // draft, taxed, as an earlier release left one while collection was paused
 // on its subscription (inclusiveRefreshRig.closeCycle builds it). Its plan
-// has a $120.00 base fee billed in advance, API calls at 1 cent each, and
-// included calls at no charge. June had 6000 calls and 50 included calls, so
-// the draft charges $180.00 in three lines: the July base fee ($100.00 net
-// + $20.00 VAT), the calls ($50.00 + $10.00) and the included calls ($0).
+// prices seat-days and API calls at 1 cent each, and included calls at no
+// charge. June had 12000 seat-days, 6000 calls and 50 included calls, so the
+// draft charges $180.00 in three lines: the seat-days ($100.00 net + $20.00
+// VAT), the calls ($50.00 + $10.00) and the included calls ($0).
 // The lines are stored at their net, and the calculation is not recorded in
 // Stripe's tax reports.
 //
@@ -44,7 +44,7 @@ import (
 // Mutation: tax the stored lines again (storedTaxBasis returning the lines
 // as stored) and the refresh asks Stripe to tax 10000 and 5000, and the
 // total falls to 15000. Drop the amount_cents write from UpdateTaxAtomic
-// and the refresh leaves the base fee at 10000 + 2400 tax ≠ 12000.
+// and the refresh leaves the seat-days at 10000 + 2400 tax ≠ 12000.
 func TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newInclusiveRefreshRig(t, db, "Inclusive Tax Refresh")
@@ -55,7 +55,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal(t *testing.T) {
 		t.Fatalf("the draft: status/tax_status/calc = %s/%s/%q, want draft/ok/a calculation", draft.Status, draft.TaxStatus, draft.TaxCalculationID)
 	}
 	r.assertInvoice(t, draft.ID, domain.InvoiceDraft, 15000, 3000, map[string]lineWant{
-		"base":     {10000, 2000, 12000},
+		"seats":    {10000, 2000, 12000},
 		"calls":    {5000, 1000, 6000},
 		"included": {0, 0, 0},
 	})
@@ -68,7 +68,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshKeepsTheTotal(t *testing.T) {
 		t.Fatalf("calculation requests = %+v, want the refresh to tax the 12000, 6000 and 0 the customer is charged, inclusive", got)
 	}
 	refreshed := r.assertInvoice(t, draft.ID, domain.InvoiceFinalized, 14400, 3600, map[string]lineWant{
-		"base":     {9600, 2400, 12000},
+		"seats":    {9600, 2400, 12000},
 		"calls":    {4800, 1200, 6000},
 		"included": {0, 0, 0},
 	})
@@ -95,7 +95,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshDropsAStoredDiscount(t *testing.
 	r := newInclusiveRefreshRig(t, db, "Inclusive Tax Stored Discount")
 	draft := r.closeCycle(t)
 	r.storeAsV092(t, draft.ID, 12000, 2500, 3000, map[string]lineWant{
-		"base":     {10000, 2000, 10000},
+		"seats":    {10000, 2000, 10000},
 		"calls":    {5000, 1000, 5000},
 		"included": {0, 0, 0},
 	})
@@ -103,7 +103,7 @@ func TestRetryTax_TaxInclusiveCycleDraft_RefreshDropsAStoredDiscount(t *testing.
 	r.fake.SetRate(2500)
 	r.refresh(t, draft.ID)
 	r.assertInvoice(t, draft.ID, domain.InvoiceFinalized, 12000, 3000, map[string]lineWant{
-		"base":     {8000, 2000, 10000},
+		"seats":    {8000, 2000, 10000},
 		"calls":    {4000, 1000, 5000},
 		"included": {0, 0, 0},
 	})
@@ -125,10 +125,7 @@ func (r *inclusiveRefreshRig) storeAsV092(t *testing.T, invoiceID string, subtot
 	}
 	defer postgres.Rollback(tx)
 	for _, li := range stored {
-		key := "base"
-		if li.LineType == domain.LineTypeUsage {
-			key = r.meters[li.MeterID]
-		}
+		key := r.meters[li.MeterID]
 		want, ok := lines[key]
 		if !ok {
 			t.Fatalf("no amounts given for the %s line", key)
@@ -159,7 +156,7 @@ type inclusiveRefreshRig struct {
 	db       *postgres.DB
 	tenantID string
 	subID    string
-	meters   map[string]string // meter id → line key ("calls", "included")
+	meters   map[string]string // meter id → line key ("seats", "calls", "included")
 	engine   *billing.Engine
 	svc      *invoice.Service
 	invoices *invoice.PostgresStore
@@ -213,10 +210,14 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	if err != nil {
 		t.Fatalf("create meter: %v", err)
 	}
+	seats, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "seat_days", Name: "Seat-days", Unit: "seat-days"})
+	if err != nil {
+		t.Fatalf("create meter: %v", err)
+	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pro-incl", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 12000, BaseBillTiming: domain.BillInAdvance,
 		Prices: []pricing.PriceInput{
+			{MeterID: seats.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
 			{MeterID: calls.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
 			{MeterID: included.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.Zero}},
 		},
@@ -240,7 +241,7 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 
 	usageStore := usage.NewPostgresStore(db)
 	usedAt := periodStart.AddDate(0, 0, 2)
-	for meterID, qty := range map[string]int64{calls.ID: 6000, included.ID: 50} {
+	for meterID, qty := range map[string]int64{seats.ID: 12000, calls.ID: 6000, included.ID: 50} {
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
 			CustomerID: cust.ID, MeterID: meterID, Quantity: decimal.NewFromInt(qty), Timestamp: &usedAt,
 		}); err != nil {
@@ -275,7 +276,7 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 
 	return &inclusiveRefreshRig{
 		ctx: ctx, db: db, tenantID: tenantID, subID: sub.ID,
-		meters: map[string]string{calls.ID: "calls", included.ID: "included"},
+		meters: map[string]string{seats.ID: "seats", calls.ID: "calls", included.ID: "included"},
 		engine: engine, svc: svc, invoices: invoiceStore, fake: fake, stripeTax: stripeTax,
 	}
 }
@@ -345,10 +346,7 @@ func (r *inclusiveRefreshRig) assertInvoice(t *testing.T, invoiceID string, want
 	}
 	got := map[string]lineWant{}
 	for _, li := range lines {
-		key := "base"
-		if li.LineType == domain.LineTypeUsage {
-			key = r.meters[li.MeterID]
-		}
+		key := r.meters[li.MeterID]
 		got[key] = lineWant{li.AmountCents, li.TaxAmountCents, li.TotalAmountCents}
 	}
 	if len(lines) != len(wantLines) {

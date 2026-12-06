@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -26,7 +25,7 @@ type StripeTaxFakeRequest = stripeTaxFakeRequest
 // the tests that check what that invoice bills. It prices with no transaction
 // open, then writes on one, the steps PlanCancelBill and its writer run.
 // After the commit it counts the usage the invoice left unpriced, then runs
-// FinalizeOnCreateInvoice. The invoice is empty when there is nothing to bill.
+// FinalizeCancelInvoice. The invoice is empty when there is nothing to bill.
 // Production code has no such method: a cancel bills through PlanCancelBill's
 // writer, on the transaction that cancels the subscription (ADR-056, ADR-139).
 func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription) (domain.Invoice, error) {
@@ -48,7 +47,7 @@ func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription)
 	}
 	unpriced.record(live)
 	if inv.ID != "" {
-		e.FinalizeOnCreateInvoice(ctx, sub, inv)
+		e.FinalizeCancelInvoice(ctx, sub, inv)
 	}
 	return inv, nil
 }
@@ -67,38 +66,6 @@ func (e *Engine) BillCancelOnTx(ctx context.Context, tx *sql.Tx, canceled domain
 		return domain.Invoice{}, nil, err
 	}
 	return write(ctx, tx, canceled)
-}
-
-// BillOnCreate bills a subscription's day-1 in_advance invoice on its own
-// transaction, for the tests that check what that invoice bills: it runs
-// BillOnCreateTx on e.subs.WithTenantTx, then, after the commit,
-// FinalizeOnCreateInvoice, the one step the deleted own-transaction
-// BillOnCreate ran after its insert. The invoice is issued at sub's
-// StartedAt, which must be set. Like it, a second call
-// for the same period finds the period's slot taken and returns the zero
-// invoice. The invoice is empty when there is nothing to bill. Production
-// code has no such method: create bills through BillOnCreateTx, on the
-// transaction that writes the subscription.
-func (e *Engine) BillOnCreate(ctx context.Context, sub domain.Subscription) (domain.Invoice, error) {
-	var (
-		inv domain.Invoice
-		ok  bool
-	)
-	if err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
-		var err error
-		inv, ok, err = e.BillOnCreateTx(ctx, tx, sub)
-		return err
-	}); err != nil {
-		if errs.Code(err) == errs.CodeInvoiceBillingPeriodTaken {
-			return domain.Invoice{}, nil
-		}
-		return domain.Invoice{}, err
-	}
-	if !ok {
-		return domain.Invoice{}, nil
-	}
-	e.FinalizeOnCreateInvoice(ctx, sub, inv)
-	return inv, nil
 }
 
 // finalizeAuditEmit adapts emitFinalizeAuditTx to the store's audited-create

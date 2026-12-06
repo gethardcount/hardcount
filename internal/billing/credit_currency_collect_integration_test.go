@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
+	"github.com/shopspring/decimal"
 )
 
 // ccyPaymentSetups reports a card on file for every customer.
@@ -37,9 +38,10 @@ func (c *ccyCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoi
 }
 
 // R2 (ADR-129): a customer billed in USD earns USD credit, then moves to EUR
-// (billing profile EUR, a EUR subscription). The EUR invoice is collected
-// through the auto-charge path (processAutoCharge): no USD credit is applied,
-// the card is charged the full EUR amount, and the USD balance stays.
+// (billing profile EUR, a EUR subscription). The EUR invoice of the period's
+// close is collected through the auto-charge path (processAutoCharge): no USD
+// credit is applied, the card is charged the full EUR amount, and the USD
+// balance stays.
 func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -67,9 +69,14 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("billing profile: %v", err)
 	}
-	plan, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
+	pricingSvc := pricing.NewService(pricingStore)
+	meter, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "calls", Name: "Calls", Unit: "calls"})
+	if err != nil {
+		t.Fatalf("create meter: %v", err)
+	}
+	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pro-eur", Name: "Pro EUR", Currency: "EUR", BillingInterval: domain.BillingMonthly,
-		Status: domain.PlanActive, BaseAmountCents: 4900, BaseBillTiming: domain.BillInAdvance,
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -84,14 +91,19 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 		t.Fatalf("create sub: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
-	sub.CurrentBillingPeriodStart, sub.CurrentBillingPeriodEnd = &periodStart, &periodEnd
+	usageStore := usage.NewPostgresStore(db)
+	if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
+		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(4900), Timestamp: ptrTime(periodStart.AddDate(0, 0, 2)),
+	}); err != nil {
+		t.Fatalf("ingest usage: %v", err)
+	}
 
 	charger := &ccyCharger{}
 	e := billing.NewEngine(
-		&subStoreAdapter{subStore}, &usageStoreAdapter{usage.NewPostgresStore(db)},
+		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invoiceStore},
 		creditSvc, tenant.NewSettingsStore(db), ccyPaymentSetups{}, charger,
-		clock.NewFake(periodStart.Add(time.Hour)),
+		clock.NewFake(periodEnd.Add(time.Hour)),
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
@@ -101,14 +113,14 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	e.SetDunningResolver(&testDunningResolver{})
 
-	inv, err := e.BillOnCreate(ctx, sub)
-	if err != nil {
-		t.Fatalf("BillOnCreate: %v", err)
+	if n, err := e.BillDueNow(clock.WithEffectiveNow(ctx, periodEnd.Add(time.Hour)), tenantID, sub.ID); err != nil || n != 1 {
+		t.Fatalf("close the period: %d invoices, %v; want 1", n, err)
 	}
-	got, err := invoiceStore.Get(ctx, tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("re-read invoice: %v", err)
+	invs, _, err := invoiceStore.List(ctx, invoice.ListFilter{TenantID: tenantID})
+	if err != nil || len(invs) != 1 {
+		t.Fatalf("list invoices: %d, %v; want 1", len(invs), err)
 	}
+	got := invs[0]
 	if got.Currency != "EUR" {
 		t.Fatalf("invoice currency %q, want EUR", got.Currency)
 	}

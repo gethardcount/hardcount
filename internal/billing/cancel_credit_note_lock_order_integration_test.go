@@ -91,11 +91,12 @@ func operatorCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, i
 	return note.ID, err
 }
 
-// A cancel that bills a final invoice, against a credit note on the period's
-// paid day-1 invoice at the same moment: the operator's, or one recording a
-// refund made in Stripe. The cancel bills 3000c of usage (it numbers an
-// invoice); the note takes day-1's credit-note lock and numbers a note. Both
-// commit, and the cancel leaves day-1 with only that note.
+// A cancel that bills a final invoice, against a credit note on the last
+// period's paid invoice at the same moment: the operator's, or one recording
+// a refund made in Stripe. The cancel bills 3000c of usage (it numbers an
+// invoice); the note takes the paid invoice's credit-note lock and numbers a
+// note. Both commit, and the cancel leaves the paid invoice with only that
+// note.
 func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
@@ -103,9 +104,9 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 	cancels := []struct {
 		name string
 		// prepare does what comes before the cancel and returns the cancel.
-		prepare func(*prepaidCancelRig, *testing.T) func() error
+		prepare func(*usageCancelRig, *testing.T) func() error
 	}{
-		{"immediate cancel", func(r *prepaidCancelRig, _ *testing.T) func() error {
+		{"immediate cancel", func(r *usageCancelRig, _ *testing.T) func() error {
 			return func() error { _, err := r.cancel(); return err }
 		}},
 	}
@@ -113,17 +114,17 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 		name string
 		// prepare wires what the writer needs and returns it. The writer
 		// returns the id of the credit note it made.
-		prepare func(*prepaidCancelRig) func() (string, error)
+		prepare func(*usageCancelRig) func() (string, error)
 	}{
-		{"operator credit note", func(r *prepaidCancelRig) func() (string, error) {
-			return func() (string, error) { return operatorCreditNote(r.ctx, r.cn, r.tenantID, r.day1ID) }
+		{"operator credit note", func(r *usageCancelRig) func() (string, error) {
+			return func() (string, error) { return operatorCreditNote(r.ctx, r.cn, r.tenantID, r.lastPaidID) }
 		}},
-		{"Stripe refund recorded", func(r *prepaidCancelRig) func() (string, error) {
+		{"Stripe refund recorded", func(r *usageCancelRig) func() (string, error) {
 			r.cn.SetStripeRefundRecording(creditnote.NewPostgresStore(r.db), r.invStore, discardOutbox{})
 			return func() (string, error) {
 				res, err := r.cn.RecordStripeRefund(r.ctx, r.tenantID, domain.StripeRefundSnapshot{
 					StripeEventID: "evt_lock_order", EventAt: r.cancelAt, StripeRefundID: "re_lock_order",
-					StripePaymentIntentID: "pi_day1", AmountCents: lockOrderNoteCents, Currency: "usd",
+					StripePaymentIntentID: "pi_last_paid", AmountCents: lockOrderNoteCents, Currency: "usd",
 					Status: domain.StripeRefundSucceeded, CreatedAt: r.cancelAt,
 				})
 				return res.CreditNoteID, err
@@ -135,7 +136,7 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 		for _, w := range writers {
 			t.Run(c.name+"/"+w.name, func(t *testing.T) {
 				const usageCents = 3000
-				r := newPrepaidCancelRig(t, db, "P1-08 "+c.name+" "+w.name, prepaidRigOpts{usageUnits: usageCents})
+				r := newUsageCancelRig(t, db, "P1-08 "+c.name+" "+w.name, cancelRigOpts{usageUnits: usageCents})
 				cancel, write := c.prepare(r, t), w.prepare(r)
 
 				gate := holdNumberRow(t, r.ctx, r.db, r.tenantID)
@@ -168,11 +169,11 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 						final.TotalAmountCents, final.CreditsAppliedCents, usageCents)
 				}
 				var totals []int64
-				for _, n := range creditNotesOn(t, r.ctx, db, r.tenantID, r.day1ID) {
+				for _, n := range creditNotesOn(t, r.ctx, db, r.tenantID, r.lastPaidID) {
 					totals = append(totals, n.TotalCents)
 				}
 				if !slices.Equal(totals, []int64{lockOrderNoteCents}) {
-					t.Errorf("credit notes on day-1 = %v, want only the %s's %dc note", totals, w.name, lockOrderNoteCents)
+					t.Errorf("credit notes on the paid invoice = %v, want only the %s's %dc note", totals, w.name, lockOrderNoteCents)
 				}
 			})
 		}
@@ -213,7 +214,7 @@ func (p probedProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Re
 func TestCancel_TaxCallHoldsNoNumberRow(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
-	r := newPrepaidCancelRig(t, db, "P1-08 tax call holds no lock", prepaidRigOpts{usageUnits: 3000})
+	r := newUsageCancelRig(t, db, "P1-08 tax call holds no lock", cancelRigOpts{usageUnits: 3000})
 
 	var (
 		mu    sync.Mutex

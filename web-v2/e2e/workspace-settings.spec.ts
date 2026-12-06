@@ -40,8 +40,8 @@ function otherSettings(real: Settings) {
   return {
     zone: real.timezone === 'Asia/Kolkata' ? 'America/Denver' : 'Asia/Kolkata',
     currency: real.default_currency === 'EUR'
-      ? { code: 'GBP', option: /British Pound \(GBP\)/, symbol: '£' }
-      : { code: 'EUR', option: /Euro \(EUR\)/, symbol: '€' },
+      ? { code: 'GBP', option: /British Pound \(GBP\)/ }
+      : { code: 'EUR', option: /Euro \(EUR\)/ },
   }
 }
 
@@ -99,11 +99,11 @@ async function expectUsageWindowIn(page: Page, zone: string) {
 }
 
 // Create plan names the currency the plan is created in.
-async function expectCreatePlanIn(page: Page, symbol: string) {
+async function expectCreatePlanIn(page: Page, code: string) {
   await openFromSidebar(page, 'Pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
   const dialog = page.getByRole('dialog', { name: 'Create plan' })
-  await expect(dialog.getByText(`Base Price (${symbol})`, { exact: true })).toBeVisible()
+  await expect(dialog).toContainText(`Its prices are in ${code}, the account's currency.`)
   await expect(dialog.getByRole('button', { name: 'Create plan' })).toBeEnabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 }
@@ -139,8 +139,7 @@ test('the Pricing page waits for the account settings, then Create plan uses the
   const id = uniq()
   await dialog.getByText('Plan Name', { exact: true }).locator('..').getByRole('textbox').fill(`E2E EUR plan ${id}`)
   await dialog.getByLabel('Code', { exact: true }).fill(`e2e-eur-${id}`)
-  await dialog.getByText(/^Base Price/).locator('..').getByRole('textbox').fill('10.00')
-  await expect(dialog.getByText('Base Price (€)', { exact: true })).toBeVisible()
+  await expect(dialog).toContainText("Its prices are in EUR, the account's currency.")
   const creating = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/plans')
   await dialog.getByRole('button', { name: 'Create plan' }).click()
   const res = await creating
@@ -214,7 +213,7 @@ test('a Settings save reaches the other pages without a reload', async ({ page }
   await page.goto('/settings')
   await saveZoneAndCurrency(page, zone, currency)
   await expectUsageWindowIn(page, zone)
-  await expectCreatePlanIn(page, currency.symbol)
+  await expectCreatePlanIn(page, currency.code)
   endOfTest()
 })
 
@@ -237,7 +236,7 @@ test('a Settings save reaches the other mode too', async ({ page }) => {
   await page.goto('/pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
   const dialog = page.getByRole('dialog', { name: 'Create plan' })
-  await expect(dialog.getByText(/^Base Price \(.+\)$/)).toBeVisible()
+  await expect(dialog).toContainText(/Its prices are in [A-Z]{3}, the account's currency\./)
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   // Saved in live mode, then back to test mode within the cache's 30 s.
@@ -246,7 +245,7 @@ test('a Settings save reaches the other mode too', async ({ page }) => {
   await saveZoneAndCurrency(page, zone, currency)
   await switchTo('Test')
 
-  await expectCreatePlanIn(page, currency.symbol)
+  await expectCreatePlanIn(page, currency.code)
   await expectUsageWindowIn(page, zone)
   endOfTest()
 })

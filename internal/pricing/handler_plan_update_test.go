@@ -11,9 +11,8 @@ import (
 // TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept: PATCH /v1/plans/{id}
 // leaves description and tax_code alone when the body omits them. The
 // dashboard's edit dialog never sends either field, so a write-on-omit
-// cleared a tax code set through the API and the base fee fell back to the
-// tenant default tax code. Sending
-// the key still writes it, and an empty string still clears it.
+// cleared a tax code set through the API. Sending the key still writes it,
+// and an empty string still clears it.
 func TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept(t *testing.T) {
 	const (
 		desc    = "For growing teams"
@@ -25,7 +24,7 @@ func TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept(t *testing.T) {
 		svc := NewService(newMemStore())
 		p, _, err := svc.CreatePlan(context.Background(), "tnt_test", CreatePlanInput{
 			Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: 2900, BaseBillTiming: domain.BillInArrears, Description: desc, TaxCode: taxCode,
+			Description: desc, TaxCode: taxCode,
 		})
 		if err != nil {
 			t.Fatalf("seed plan: %v", err)
@@ -41,7 +40,6 @@ func TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept(t *testing.T) {
 	}{
 		{"rename only", `{"name":"Pro 2"}`, desc, taxCode},
 		{"archive only", `{"status":"archived"}`, desc, taxCode},
-		{"base fee only", `{"base_amount_cents":3900}`, desc, taxCode},
 		{"empty body", `{}`, desc, taxCode},
 		{"explicit null keeps", `{"description":null,"tax_code":null}`, desc, taxCode},
 		{"set both", `{"description":"New text","tax_code":"txcd_10000000"}`, "New text", "txcd_10000000"},

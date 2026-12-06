@@ -1143,10 +1143,9 @@ A customer's payment method was set up or replaced through Stripe Checkout.
 `data.subscription` is the subscription with its plan, as
 `GET /v1/subscriptions/{id}` returns it, without
 `current_billing_period_display` (a date range the API writes out when you
-read it). A cancel's time is the subscription's `canceled_at`. A scheduled
-cancel's time is its `cancel_effective_at`, the end of the current period.
-These fields are left out when they are not set. The example subscription
-has no cancel, so its examples do not show them.
+read it). A cancel's time is the subscription's `canceled_at`, which is left
+out while it is not set. The example subscription has no cancel, so its
+examples do not show it.
 
 ### `subscription.created`
 
@@ -1163,7 +1162,6 @@ A subscription was created.
   "data": {
     "subscription": {
       "billing_time": "calendar",
-      "cancel_at_period_end": false,
       "code": "acme-pro",
       "created_at": "2026-09-01T12:00:00Z",
       "current_billing_period_end": "2026-11-01T12:00:00Z",
@@ -1189,9 +1187,9 @@ A subscription was created.
 ### `subscription.canceled`
 
 A subscription was canceled. `canceled_by` says who canceled it:
-`operator` (a dashboard user or an API key), `customer`, `schedule` (a
-cancel set for later), `dunning` (Hardcount's automatic payment retries ran
-out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
+`operator` (a dashboard user or an API key), `customer`, `dunning`
+(Hardcount's automatic payment retries ran out) or `system` (Hardcount
+itself). A cancel by dunning says `dunning`.
 
 **Also in `data`:** `canceled_by`.
 
@@ -1202,10 +1200,9 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
 {
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
-    "canceled_by": "schedule",
+    "canceled_by": "operator",
     "subscription": {
       "billing_time": "calendar",
-      "cancel_at_period_end": false,
       "code": "acme-pro",
       "created_at": "2026-09-01T12:00:00Z",
       "current_billing_period_end": "2026-11-01T12:00:00Z",
@@ -1222,86 +1219,6 @@ out) or `system` (Hardcount itself). A cancel by dunning says `dunning`.
     }
   },
   "event_type": "subscription.canceled",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `subscription.cancel_scheduled`
-
-A cancel at period end was scheduled. A cancel now that takes effect at
-the end of a period that has already ended sends it too, just before
-`subscription.canceled`.
-
-**Also in `data`:** nothing.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "subscription": {
-      "billing_time": "calendar",
-      "cancel_at_period_end": false,
-      "code": "acme-pro",
-      "created_at": "2026-09-01T12:00:00Z",
-      "current_billing_period_end": "2026-11-01T12:00:00Z",
-      "current_billing_period_start": "2026-10-01T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "display_name": "Acme Pro",
-      "id": "hc_sub_golden",
-      "next_billing_at": "2026-11-01T12:00:00Z",
-      "plan_id": "hc_pln_pro",
-      "started_at": "2026-09-01T12:00:00Z",
-      "status": "active",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    }
-  },
-  "event_type": "subscription.cancel_scheduled",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `subscription.cancel_cleared`
-
-A scheduled cancel was removed. Clearing when no cancel is scheduled sends
-nothing. A cancel now that scheduled itself for an ended period it then
-could not bill also sends it, and is refused with `unbilled_period`.
-
-**Also in `data`:** nothing.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "subscription": {
-      "billing_time": "calendar",
-      "cancel_at_period_end": false,
-      "code": "acme-pro",
-      "created_at": "2026-09-01T12:00:00Z",
-      "current_billing_period_end": "2026-11-01T12:00:00Z",
-      "current_billing_period_start": "2026-10-01T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "display_name": "Acme Pro",
-      "id": "hc_sub_golden",
-      "next_billing_at": "2026-11-01T12:00:00Z",
-      "plan_id": "hc_pln_pro",
-      "started_at": "2026-09-01T12:00:00Z",
-      "status": "active",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    }
-  },
-  "event_type": "subscription.cancel_cleared",
   "id": "hc_whevt_golden"
 }
 ```

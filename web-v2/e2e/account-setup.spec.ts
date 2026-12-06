@@ -33,8 +33,6 @@ interface Meter {
 interface PlanDetail extends Plan {
   currency: string
   billing_interval: string
-  base_amount_cents: number
-  base_bill_timing: string
   prices: PlanPrice[]
   used: boolean
 }
@@ -64,7 +62,7 @@ interface RecipePreview {
   objects: {
     meters: { name: string; unit: string }[]
     plans: {
-      code: string; name: string; currency: string; billing_interval: string; base_amount_cents: number
+      code: string; name: string; currency: string; billing_interval: string
       prices: { meter: string; dimension_match: Record<string, string> }[]
     }[]
   }
@@ -155,16 +153,13 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   await expect(page).toHaveURL(new RegExp(`/meters/${meter.id}$`))
   await expect(card(page, 'Plans that price this meter (0)')).toContainText("No plan prices this meter, so its usage isn't billed.")
 
-  // A plan with a $29.00 base fee. With a base fee the form asks when it is
-  // billed; saving opens the plan's page.
+  // A plan in the account's currency; saving opens the plan's page.
   await page.goto('/pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
   const planDialog = await openedDialog(page, 'Create plan')
+  await expect(planDialog.getByText(/Its prices are in USD, the account's currency\./)).toBeVisible()
   await field(planDialog, 'Plan Name').getByRole('textbox').fill(planName)
   await planDialog.getByLabel('Code', { exact: true }).fill(planCode)
-  await expect(planDialog.getByText('Base fee billed', { exact: true })).toBeHidden()
-  await field(planDialog, /^Base Price/).getByRole('textbox').fill('29.00')
-  await expect(planDialog.getByText('Base fee billed', { exact: true })).toBeVisible()
   const creatingPlan = apiCall(page, 'POST', /\/plans$/)
   await planDialog.getByRole('button', { name: 'Create plan' }).click()
   const planRes = await creatingPlan
@@ -172,8 +167,8 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   const created = (await planRes.json()) as PlanDetail
   await expect(toasts(page).getByText('Plan created', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/plans/${created.id}$`))
-  expect([created.name, created.code, created.currency, created.billing_interval, created.base_amount_cents, created.base_bill_timing, created.prices, created.used])
-    .toEqual([planName, planCode, 'USD', 'monthly', 2900, 'in_arrears', [], false])
+  expect([created.name, created.code, created.currency, created.billing_interval, created.prices, created.used])
+    .toEqual([planName, planCode, 'USD', 'monthly', [], false])
 
   // A price of $0.002 a call. No one has subscribed, so it applies at once,
   // and the card says so before the save.
@@ -191,7 +186,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   // The plans list counts the price; the meter's page lists the plan.
   await page.goto('/pricing')
   const planRow = page.getByRole('row').filter({ hasText: planCode })
-  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Monthly', 'Active', usd(2900), '1'])
+  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Monthly', 'Active', '1'])
   await page.goto(`/meters/${meter.id}`)
   const pricedBy = card(page, 'Plans that price this meter (1)')
   await expect(pricedBy).toContainText(planName)
@@ -222,70 +217,10 @@ function usageRate(preview: Preview): number[] {
 // The price form writes each price shape in the API's words: a graduated
 // price's last tier is open (up_to null), and a package price can be a
 // fraction of a cent. Labels make each price take its own events.
-// The server fixes the base fee and the billing timing of a used plan, also
-// after its subscriptions are canceled. The notice opens the Create plan dialog.
-test('a used plan keeps its base fee and timing, and the Edit plan dialog says so before saving', async ({ page }) => {
-  const id = uniq()
-  const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-used-${id}`, name: `E2E Used ${id}`, currency: 'USD', billing_interval: 'monthly',
-    base_amount_cents: 500, base_bill_timing: 'in_advance',
-  })
-  const customer = await createCustomer()
-  const subscription = await createSubscription(customer.id, plan.id)
-  await api('POST', `/subscriptions/${subscription.id}/cancel`)
-  expect((await api<PlanDetail>('GET', `/plans/${plan.id}`)).used).toBe(true)
-
-  await page.goto(`/plans/${plan.id}`)
-  // The canceled subscription is not counted or listed.
-  await expect(page.getByText('Active subscriptions (0)', { exact: true })).toBeVisible()
-  await expect(page.getByText('No subscription is on this plan now.')).toBeVisible()
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Edit plan' })
-  const sentence = 'A subscription is on this plan, was on it, or is scheduled to move to it. Create a new plan for a new fee.'
-  await expect(dialog.getByText(sentence, { exact: true })).toBeVisible()
-  await expect(field(dialog, /^Base Price/).getByRole('textbox')).toBeDisabled()
-  await expect(field(dialog, 'Base fee billed').getByRole('combobox')).toBeDisabled()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-
-  const res = await page.request.fetch(`/v1/plans/${plan.id}`, { method: 'PATCH', data: { base_amount_cents: 900 } })
-  expect(res.status()).toBe(422)
-  const { error } = await res.json()
-  expect([error.code, error.param, error.message]).toEqual(['validation_error', 'base_amount_cents',
-    'A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.'])
-
-  await page.getByRole('status').filter({ hasText: 'Base fee fixed' }).getByRole('link', { name: 'Create plan' }).click()
-  const create = page.getByRole('dialog', { name: 'Create plan' })
-  await expect(create).toBeVisible()
-  await create.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page).toHaveURL(/\/pricing$/)
-})
-
-// Another session's subscription can use the plan while the dialog is open.
-test('a base fee save the server refuses shows the lock and the stored fee', async ({ page }) => {
-  const id = uniq()
-  const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-stale-${id}`, name: `E2E Stale ${id}`, currency: 'USD', billing_interval: 'monthly',
-    base_amount_cents: 500, base_bill_timing: 'in_arrears',
-  })
-  await page.goto(`/plans/${plan.id}`)
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Edit plan' })
-  const fee = field(dialog, /^Base Price/).getByRole('textbox')
-  await fee.fill('9.00')
-  const customer = await createCustomer()
-  await createSubscription(customer.id, plan.id)
-
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('so its base fee is fixed')).toBeVisible()
-  await expect(dialog.getByText('Base fee fixed', { exact: true })).toBeVisible()
-  await expect(fee).toBeDisabled()
-  await expect(fee).toHaveValue('5.00')
-})
-
 test('the price form saves a graduated price with an open last tier, and a package price below a cent', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_shapes_${id}`, name: `E2E Shapes ${id}`, unit: 'unit' })
-  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0 })
+  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD', billing_interval: 'monthly' })
   await page.goto(`/plans/${plan.id}`)
 
   const tiered = await addPriceOnPage(page, meter.name, [['tier', 'a']], async dialog => {
@@ -324,13 +259,12 @@ test('the price form saves a graduated price with an open last tier, and a packa
 })
 
 // The forms used to change what was typed and save it with a success toast:
-// a package of 0 units saved as 1, a negative base fee went to the server,
-// and a number box read "9,50" its own way. Two labels with one name saved as
+// a package of 0 units saved as 1, and a number box read "9,50" its own way. Two labels with one name saved as
 // one. Each is now refused under its box, and nothing is sent.
 test('the price and plan forms refuse an amount they cannot read, under its box, and send nothing', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_strict_${id}`, name: `E2E Strict ${id}`, unit: 'unit' })
-  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-strict-${id}`, name: `E2E Strict plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 1000, base_bill_timing: 'in_arrears' })
+  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-strict-${id}`, name: `E2E Strict plan ${id}`, currency: 'USD', billing_interval: 'monthly' })
   const writes: string[] = []
   page.on('request', r => {
     if (['POST', 'PATCH'].includes(r.method()) && /\/v1\/plans(\/|$)/.test(new URL(r.url()).pathname)) writes.push(`${r.method()} ${new URL(r.url()).pathname}`)
@@ -369,29 +303,19 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
 
-  // A negative base fee is refused under the box, and Save waits for a fix.
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  const edit = page.getByRole('dialog', { name: 'Edit plan' })
-  await field(edit, /^Base Price/).getByRole('textbox').fill('-5')
-  await expect(edit.getByText("Enter 0 or more. An amount can't be negative.", { exact: true })).toBeVisible()
-  await expect(edit.getByRole('button', { name: 'Save' })).toBeDisabled()
-  await edit.getByRole('button', { name: 'Cancel' }).click()
-
-  // A new plan with no name and "9,50" as its fee: both refused on their boxes.
+  // A new plan with no name is refused on its box.
   await page.goto('/pricing')
   await page.getByRole('button', { name: 'Add Plan' }).click()
   const create = await openedDialog(page, 'Create plan')
   await create.getByLabel('Code', { exact: true }).fill(`e2e-strict-new-${id}`)
-  await field(create, /^Base Price/).getByRole('textbox').fill('9,50')
   await create.getByRole('button', { name: 'Create plan' }).click()
   await expect(create.getByText('Enter a plan name.', { exact: true })).toBeVisible()
-  await expect(create.getByText('Use a point for decimals, not a comma: for example 49.00.', { exact: true })).toBeVisible()
   await create.getByRole('button', { name: 'Cancel' }).click()
 
   // Nothing reached the server, and the plan is as it was.
   expect(writes).toEqual([])
   const stored = await api<PlanDetail>('GET', `/plans/${plan.id}`)
-  expect([stored.base_amount_cents, stored.prices]).toEqual([1000, []])
+  expect(stored.prices).toEqual([])
 })
 
 test('a price override for one customer: the form saves the negotiated rate, the period in progress keeps the list rate, and ending it empties the card', async ({ page }) => {
@@ -400,12 +324,12 @@ test('a price override for one customer: the form saves the negotiated rate, the
     event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call',
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0,
+    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD', billing_interval: 'monthly',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '2' }],
   })
   // A plan the customer is not on: its price is listed after the customer's.
   await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-other-${id}`, name: `E2E Deal other plan ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0,
+    code: `e2e-deal-other-${id}`, name: `E2E Deal other plan ${id}`, currency: 'USD', billing_interval: 'monthly',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '5' }],
   })
   const customer = await createCustomer()
@@ -510,7 +434,7 @@ test('install a recipe: the preview lists what it will create, the install creat
     await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
     await expect(section('Plan')).toHaveText(objects.plans.map(p =>
-      `· ${p.name} — ${p.billing_interval}, ${p.currency}${p.base_amount_cents > 0 ? `, ${usd(p.base_amount_cents)} base` : ''}`))
+      `· ${p.name} — ${p.billing_interval}, ${p.currency}`))
     // A recipe creates only the catalog: no retry policy, no webhook
     // endpoint (ADR-130 §15).
     expect(Object.keys(objects).sort()).toEqual(['meters', 'plans'])

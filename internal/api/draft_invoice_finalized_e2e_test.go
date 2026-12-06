@@ -18,16 +18,21 @@ import (
 // finalize itself. An engine draft is finalized by the tax retry that
 // resolves its tax.
 //
-// The subscription's first invoice (born finalized) is the control: the same
+// The first period's cycle invoice (born finalized) is the control: the same
 // queries find its event and its row, so a zero for the draft is the missing
 // effect, not a wrong query.
 func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
-	r := newLagRig(t, "in_advance")
-	first := r.checkFirstInvoice()
-	r.must(http.MethodPost, "/v1/invoices/"+first+"/record-payment", lagP0.Add(time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
+	r := newLagRig(t)
+	r.ingest(lagP0.AddDate(0, 0, 5), 100)
+	r.run(lagB.Add(time.Hour))
+	first := r.cycleInvoice(r.invoices(), lagP0).id
+	r.wantFinalizedOnce(first, domain.BillingReasonSubscriptionCycle)
+	r.must(http.MethodPost, "/v1/invoices/"+first+"/record-payment", lagB.Add(2*time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
+
+	r.ingest(lagB.AddDate(0, 0, 5), 100)
 	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
 	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
-	r.run(lagB.Add(time.Hour))
+	r.run(lagP2.Add(time.Hour))
 	draft := r.cycleInvoice(r.invoices(), lagB)
 	if draft.status != string(domain.InvoiceDraft) {
 		t.Fatalf("cycle invoice status = %s, want draft (tax pending)", draft.status)
@@ -40,7 +45,7 @@ func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 	}
 
 	resolver.refuse = false
-	r.must(http.MethodPost, "/v1/invoices/"+draft.id+"/retry-tax", lagB.Add(2*time.Hour), nil, http.StatusOK)
+	r.must(http.MethodPost, "/v1/invoices/"+draft.id+"/retry-tax", lagP2.Add(2*time.Hour), nil, http.StatusOK)
 	if got := flowStr(r.invoice(draft.id), "status"); got != string(domain.InvoiceFinalized) {
 		t.Fatalf("cycle invoice status = %s after its tax resolved, want finalized", got)
 	}
@@ -50,28 +55,6 @@ func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 	if n := r.finalizeRows(draft.id); n != 1 {
 		t.Errorf("after finalize: %d finalize audit rows, want 1", n)
 	}
-}
-
-// checkFirstInvoice checks the control: the subscription's first invoice,
-// born finalized by the engine, has its one event and one row. It returns the
-// invoice's ID.
-func (r *lagRig) checkFirstInvoice() string {
-	r.t.Helper()
-	var id string
-	for _, i := range r.invoices() {
-		if i.reason == string(domain.BillingReasonSubscriptionCreate) {
-			if id != "" {
-				r.t.Fatalf("two subscription_create invoices")
-			}
-			id = i.id
-		}
-	}
-	if id == "" {
-		r.logInvoices(r.invoices())
-		r.t.Fatalf("no subscription_create invoice")
-	}
-	r.wantFinalizedOnce(id, domain.BillingReasonSubscriptionCreate)
-	return id
 }
 
 func (r *lagRig) finalizedEvents(invoiceID string) int {

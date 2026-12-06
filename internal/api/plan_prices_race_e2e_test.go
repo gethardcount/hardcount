@@ -13,17 +13,17 @@ import (
 
 // Races of the plan price writes (ADR-130 §4-§8, design §4.17 C3, C4, C10,
 // C11 and the override races of round 2). Each test stops one side at a
-// lock the other side needs, with a row lock a test transaction holds, and
+// lock the other side needs, with a lock a test transaction holds, and
 // checks the outcome of both orders where there are two. The statement text
 // a side waits in is matched in pg_stat_activity (testutil.WaitForLockWaiter).
 
 // The statements the sides wait in.
 const (
-	planLockSQL      = "FROM plans WHERE id = $1 FOR UPDATE"
-	numberRowLockSQL = "tenant_settings"
+	planLockSQL     = "FROM plans WHERE id = $1 FOR UPDATE"
+	intervalOpenSQL = "INSERT INTO billing_intervals"
 )
 
-// held is a row lock a test transaction holds until release.
+// held is a lock a test transaction holds until release.
 type held struct {
 	tx   *sql.Tx
 	once sync.Once
@@ -216,21 +216,21 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		r := newPPRig(t, "c3 sub first")
 		admin := testutil.AdminPool(t)
 		calls := r.meter("calls")
-		// An in_advance base fee: the subscription numbers its first invoice
-		// after it locks the plan, so it waits at the number row holding it.
+		// The billing intervals held in SHARE mode: the create waits at its
+		// interval insert, after its subscription insert took the plan FOR
+		// KEY SHARE, so it waits holding the plan.
 		out := r.must(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
 			"code": "pro", "name": "pro", "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": 100, "base_bill_timing": "in_advance", "prices": []map[string]any{perUnit(calls, "1", nil)},
+			"prices": []map[string]any{perUnit(calls, "1", nil)},
 		}, http.StatusCreated)
 		plan, priceID := flowStr(out, "id"), flowStr(flowList(out, "prices")[0], "id")
 		cust := r.customer("pp-c3s")
-		r.exec(`INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING`, r.tenantID)
-		h := hold(t, admin, `SELECT 1 FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE`, r.tenantID)
+		h := hold(t, admin, `LOCK TABLE billing_intervals IN SHARE MODE`)
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3s", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
 			"plan_id": plan,
 		})
-		testutil.WaitForLockWaiter(t, context.Background(), admin, numberRowLockSQL)
+		testutil.WaitForLockWaiter(t, context.Background(), admin, intervalOpenSQL)
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, planLockSQL)
 		h.release()

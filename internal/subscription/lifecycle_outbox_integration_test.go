@@ -40,8 +40,8 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "lifecycle-monthly", Name: "Lifecycle", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-		BaseAmountCents: 900, Status: domain.PlanActive,
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -127,23 +127,7 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 		t.Fatalf("canceled(operator): got n=%d payload=%v", n, p)
 	}
 
-	// (3) canceled (schedule) — FireScheduledCancellation on an active sub.
-	subB := newSub("lc-sched")
-	freshB, err := store.Get(ctx, tenantID, subB.ID)
-	if err != nil {
-		t.Fatalf("get subB: %v", err)
-	}
-	if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		_, err := store.FireScheduledCancellationTx(ctx, tx, tenantID, subB.ID, subscription.SnapshotOf(freshB), time.Now().UTC())
-		return err
-	}); err != nil {
-		t.Fatalf("fire scheduled cancel: %v", err)
-	}
-	if n, p := events(domain.EventSubscriptionCanceled); n != 2 || p["canceled_by"] != "schedule" {
-		t.Fatalf("canceled(schedule): got n=%d payload=%v", n, p)
-	}
-
-	// (4) Atomicity: a failing billFn inside CancelAtomicWithBill rolls the
+	// (3) Atomicity: a failing billFn inside CancelAtomicWithBill rolls the
 	// cancel AND its event back together.
 	subF := newSub("lc-rollback")
 	sentinel := errors.New("bill failed")
@@ -152,8 +136,8 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 	}); !errors.Is(err, sentinel) {
 		t.Fatalf("cancel-with-bill: got %v, want sentinel", err)
 	}
-	if n, _ := events(domain.EventSubscriptionCanceled); n != 2 {
-		t.Fatalf("rolled-back cancel leaked an event: canceled count = %d, want 2", n)
+	if n, _ := events(domain.EventSubscriptionCanceled); n != 1 {
+		t.Fatalf("rolled-back cancel leaked an event: canceled count = %d, want 1", n)
 	}
 	got, err := store.Get(ctx, tenantID, subF.ID)
 	if err != nil || got.Status != domain.SubscriptionActive {

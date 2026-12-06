@@ -19,10 +19,10 @@ import (
 // checks against what the first committed.
 //
 // Two seams make the races deterministic:
-//   - The number-row hold: a test transaction locks the tenant's number row
-//     (tenant_settings). A create that bills a day-1 invoice then waits at
-//     its invoice number, inside its transaction, past its checks, holding
-//     the customer-rules lock.
+//   - The plan-row hold: a test transaction locks the plan row FOR UPDATE. A
+//     create on that plan then waits at its insert, whose foreign-key check
+//     takes the plan FOR KEY SHARE: inside its transaction, past the
+//     customer-rules lock and the customer's status check.
 //   - The row hold: a test transaction updates the customer row. A customer
 //     update then waits at its final UPDATE, holding the customer-rules lock.
 //
@@ -70,23 +70,18 @@ func apiErr(raw []byte) (code, message string) {
 	return env.Error.Code, env.Error.Message
 }
 
-// holdTenantNumberRow locks the tenant's number row FOR UPDATE on the admin
-// pool and returns the open transaction; the test rolls it back to release
-// the writers queued behind it, in the order they arrived. It creates the row
-// first when no invoice has been numbered yet. The row is the same for both
-// modes.
-func holdTenantNumberRow(t *testing.T, ctx context.Context, admin *sql.DB, tenantID string) *sql.Tx {
+// holdPlanRow locks the plan row FOR UPDATE on the admin pool and returns the
+// open transaction; the test rolls it back to release the creates queued
+// behind it, in the order they arrived.
+func holdPlanRow(t *testing.T, ctx context.Context, admin *sql.DB, planID string) *sql.Tx {
 	t.Helper()
-	if _, err := admin.ExecContext(ctx, `INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING`, tenantID); err != nil {
-		t.Fatalf("create the number row: %v", err)
-	}
 	gate, err := admin.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin gate: %v", err)
 	}
 	t.Cleanup(func() { _ = gate.Rollback() }) // released by the test already, or on a failure
-	if _, err := gate.ExecContext(ctx, `SELECT 1 FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE`, tenantID); err != nil {
-		t.Fatalf("gate: lock the number row: %v", err)
+	if _, err := gate.ExecContext(ctx, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, planID); err != nil {
+		t.Fatalf("gate: lock the plan row: %v", err)
 	}
 	return gate
 }
@@ -139,18 +134,18 @@ func (r *lagRig) customerField(customerID, field string) any {
 // TestE2E_CustomerLock_TwoCreatesOneMeter: two creates for one customer, on
 // two plans that bill one meter, at the same moment. Both pass the service's
 // meter check, which reads only committed subscriptions. The first holds the
-// customer-rules lock while it waits at its invoice number. The second waits
+// customer-rules lock while it waits at its insert. The second waits
 // for that lock, then its meter check on the transaction reads the first
 // subscription and refuses. Without the lock both commit, and every period
 // bills the meter's usage on both invoices.
 //
 // Mutation-verify: drop the lock from createInTx → both answer 201.
 func TestE2E_CustomerLock_TwoCreatesOneMeter(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
 
-	gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
+	gate := holdPlanRow(t, ctx, admin, r.planA)
 	first := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("first", r.planA))
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, first.done)
 	second := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("second", r.planB))
@@ -179,20 +174,20 @@ func TestE2E_CustomerLock_TwoCreatesOneMeter(t *testing.T) {
 // decides.
 //
 // Mutation-verify: move Service.Create's currency check back before
-// CreateWithBill → both answer 201.
+// CreateWithCheck → both answer 201.
 func TestE2E_CustomerLock_TwoCreatesTwoCurrencies(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
 	plan := func(code, currency string) string {
 		return r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
 			"code": code, "name": code, "currency": currency, "billing_interval": "monthly",
-			"base_amount_cents": 2000, "base_bill_timing": "in_advance", "prices": []map[string]any{},
+			"prices": []map[string]any{},
 		}, http.StatusCreated)["id"].(string)
 	}
 	usd, eur := plan("team_usd", "USD"), plan("team_eur", "EUR")
 
-	gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
+	gate := holdPlanRow(t, ctx, admin, usd)
 	first := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-usd", usd))
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, first.done)
 	second := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-eur", eur))
@@ -223,11 +218,11 @@ func TestE2E_CustomerLock_TwoCreatesTwoCurrencies(t *testing.T) {
 // WithCustomerRulesLock, or drop the lock from WithCustomerRulesLock → the
 // profile save answers 200.
 func TestE2E_CustomerLock_ProfileCurrencyRacesCreate(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
 
-	gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
+	gate := holdPlanRow(t, ctx, admin, r.planA)
 	create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-usd", r.planA))
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
 	profile := r.start(http.MethodPut, "/v1/customers/"+r.custID+"/billing-profile", lagP0, map[string]any{"currency": "EUR"})
@@ -254,18 +249,18 @@ func TestE2E_CustomerLock_ProfileCurrencyRacesCreate(t *testing.T) {
 // takes the customer-rules lock first, the other sees it: the customer never
 // ends archived with a billing subscription.
 func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
-	// The create holds the lock at its invoice number; the archive waits,
+	// The create holds the lock at its insert; the archive waits,
 	// then counts the new subscription.
 	//
 	// Mutation-verify: drop the lock from createInTx, or from
 	// WithCustomerRulesLock, or run Service.Update's archive check before
 	// WithCustomerRulesLock → the archive answers 200.
 	t.Run("create_first", func(t *testing.T) {
-		r := newLagRigBare(t, "in_advance", 0)
+		r := newLagRigBare(t, 0)
 		ctx := t.Context()
 		admin := testutil.AdminPool(t)
 
-		gate := holdTenantNumberRow(t, ctx, admin, r.tenantID)
+		gate := holdPlanRow(t, ctx, admin, r.planA)
 		create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("pro-team", r.planA))
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
 		archive := r.start(http.MethodPatch, "/v1/customers/"+r.custID, lagP0, map[string]any{"status": "archived"})
@@ -292,7 +287,7 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 	// Mutation-verify: keep the lock in createInTx but drop its archived
 	// refusal → the create answers 201.
 	t.Run("archive_first", func(t *testing.T) {
-		r := newLagRigBare(t, "in_advance", 0)
+		r := newLagRigBare(t, 0)
 		ctx := t.Context()
 		admin := testutil.AdminPool(t)
 
@@ -327,7 +322,7 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 // Mutation-verify: drop the lock from WithCustomerRulesLock, or build the
 // update from a store.Get read before the lock → the first field is lost.
 func TestE2E_CustomerUpdate_ConcurrentEditsKeepBothFields(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
 

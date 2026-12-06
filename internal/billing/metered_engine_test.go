@@ -10,8 +10,8 @@ import (
 
 // setupMeteredEngine builds a minimal engine wired with mocks that mirror the
 // natural-cycle setupEngine but with a single-meter, single-price plan: one
-// subscription, sub_1, in its April 2026 period, with usageQty calls at $1
-// and a $49 in_arrears base fee. Returns the engine, the mockSubs (for
+// subscription, sub_1, in its April 2026 period, with usageQty calls at $1.
+// Returns the engine, the mockSubs (for
 // cycle-advance assertion), and the mock invoice store.
 func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -44,7 +44,6 @@ func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 			"pln_1": {
 				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
 				BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: 4900,
 			},
 		},
 		meters: map[string]domain.Meter{

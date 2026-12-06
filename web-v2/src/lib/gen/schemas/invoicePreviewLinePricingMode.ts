@@ -13,7 +13,7 @@
  */
 
 /**
- * On a usage line, the shape of its price. Absent on base fee lines.
+ * The shape of the line's price.
  */
 export type InvoicePreviewLinePricingMode = typeof InvoicePreviewLinePricingMode[keyof typeof InvoicePreviewLinePricingMode];
 

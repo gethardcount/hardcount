@@ -39,10 +39,10 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			// Pure-usage plan: no base fee, one multi-dim tokens meter.
+			// One multi-dim tokens meter.
 			"pln_tok": {ID: "pln_tok", Name: "Tokens", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 0,
-				BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly,
+			},
 		},
 		meters: map[string]domain.Meter{
 			// Multi-dim shape: NO meter-linked default rule. Pre-fix the
@@ -132,8 +132,8 @@ func TestBillFinalOnImmediateCancel_SingleRuleMeterStillBilled(t *testing.T) {
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 0,
-				BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly,
+			},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",
@@ -189,8 +189,8 @@ func TestBillFinalOnImmediateCancel_HonorsDueOnReceipt(t *testing.T) {
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 0,
-				BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly,
+			},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",

@@ -188,10 +188,6 @@ type CreatePlanInput struct {
 	Description     string                 `json:"description,omitempty"`
 	Currency        string                 `json:"currency"`
 	BillingInterval domain.BillingInterval `json:"billing_interval"`
-	BaseAmountCents int64                  `json:"base_amount_cents"`
-	// BaseBillTiming is required when BaseAmountCents is above 0. With a
-	// base of 0 it may be left out and is stored in_arrears (ADR-130 §14).
-	BaseBillTiming domain.BillTiming `json:"base_bill_timing,omitempty"`
 	// Prices are the plan's usage prices, created with it.
 	Prices []PriceInput `json:"prices"`
 	// Status is optional and may only be "active": create always makes an
@@ -220,8 +216,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID string, input CreateP
 func (s *Service) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
 	input := CreatePlanInput{
 		Code: plan.Code, Name: plan.Name, Description: plan.Description, Currency: plan.Currency,
-		BillingInterval: plan.BillingInterval, BaseAmountCents: plan.BaseAmountCents,
-		BaseBillTiming: plan.BaseBillTiming, Status: string(plan.Status), TaxCode: plan.TaxCode,
+		BillingInterval: plan.BillingInterval, Status: string(plan.Status), TaxCode: plan.TaxCode,
 	}
 	for _, p := range prices {
 		input.Prices = append(input.Prices, PriceInput{MeterID: p.MeterID, DimensionMatch: p.DimensionMatch, PriceShape: p.PriceShape})
@@ -271,17 +266,10 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 	if input.BillingInterval != domain.BillingMonthly && input.BillingInterval != domain.BillingYearly {
 		return domain.Plan{}, errs.Invalid("billing_interval", "must be monthly or yearly")
 	}
-	if input.BaseAmountCents < 0 {
-		return domain.Plan{}, errs.Invalid("base_amount_cents", "base fee must be 0 or more")
-	}
 	// Create always makes the plan active. A caller sending another status
 	// used to get a 201 that ignored it.
 	if input.Status != "" && domain.PlanStatus(input.Status) != domain.PlanActive {
 		return domain.Plan{}, errs.Invalid("status", "a plan is created active; archive it with PATCH")
-	}
-	timing, err := baseBillTiming(input.BaseAmountCents, input.BaseBillTiming)
-	if err != nil {
-		return domain.Plan{}, err
 	}
 	taxCode := strings.TrimSpace(input.TaxCode)
 	if err := domain.ValidateStripeTaxCode("tax_code", taxCode); err != nil {
@@ -294,40 +282,16 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 		Currency:        currency,
 		BillingInterval: input.BillingInterval,
 		Status:          domain.PlanActive,
-		BaseAmountCents: input.BaseAmountCents,
-		BaseBillTiming:  timing,
 		TaxCode:         taxCode,
 	}, nil
-}
-
-// baseBillTiming applies ADR-130 §14 to a plan's base fee and billing
-// timing. The timing is required when the base fee is above 0: peers default
-// it both ways, so the plan states it. With a base of 0 it may be left out
-// and is in_arrears. A base of 0 billed in_advance is refused: an in_advance
-// plan moves the cycle invoice's header to the next period even at base 0,
-// so a usage-only plan must be in_arrears.
-func baseBillTiming(base int64, timing domain.BillTiming) (domain.BillTiming, error) {
-	if timing != "" && !timing.IsValid() {
-		return "", errs.Invalid("base_bill_timing", "must be in_advance or in_arrears")
-	}
-	switch {
-	case base > 0 && timing == "":
-		return "", errs.Invalid("base_bill_timing", "is required when base_amount_cents is above 0: in_advance bills the base fee at the start of each period, in_arrears at the end")
-	case base == 0 && timing == domain.BillInAdvance:
-		return "", errs.Invalid("base_bill_timing", "must be in_arrears when base_amount_cents is 0: a plan with no base fee bills its usage at the end of each period")
-	case timing == "":
-		return domain.BillInArrears, nil
-	}
-	return timing, nil
 }
 
 func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error) {
 	return s.store.GetPlan(ctx, tenantID, id)
 }
 
-// PlanUsed reports whether the plan is used (ADR-130 §5): its base fee and
-// billing timing are then fixed, and a price write applies from each
-// subscriber's next period.
+// PlanUsed reports whether the plan is used (ADR-130 §5): a price write then
+// applies from each subscriber's next period.
 func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
 	return s.store.PlanUsed(ctx, tenantID, planID)
 }
@@ -349,31 +313,20 @@ func (s *Service) ListPlansPage(ctx context.Context, tenantID string, limit, off
 }
 
 // UpdatePlanInput is the PATCH /v1/plans/{id} body. A field left out keeps
-// its stored value. Description, TaxCode and BaseAmountCents are pointers
-// because an empty string or 0 is a real value for them, so "left out" has
-// to be told apart from "set to empty". code, currency and billing_interval
+// its stored value. Description and TaxCode are pointers because an empty
+// string is a real value for them, so "left out" has to be told apart from
+// "set to empty". code, currency and billing_interval
 // cannot change, so they are not here.
 type UpdatePlanInput struct {
-	Name            string            `json:"name,omitempty"`
-	Description     *string           `json:"description,omitempty"`
-	BaseAmountCents *int64            `json:"base_amount_cents,omitempty"`
-	BaseBillTiming  domain.BillTiming `json:"base_bill_timing,omitempty"`
-	Status          string            `json:"status,omitempty"`
-	TaxCode         *string           `json:"tax_code,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Status      string  `json:"status,omitempty"`
+	TaxCode     *string `json:"tax_code,omitempty"`
 }
 
-// UpdatePlan patches a plan (ADR-130 §5):
-//   - name, description, tax_code and status change at once;
-//   - the base fee and base_bill_timing are fixed while the plan is used
-//     (section 5): an ended period on it may not be billed yet;
-//   - in_advance with a base of 0 is refused (ADR-130 §14).
+// UpdatePlan patches a plan: name, description, tax_code and status change
+// at once.
 func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
-	if input.BaseBillTiming != "" && !input.BaseBillTiming.IsValid() {
-		return domain.Plan{}, errs.Invalid("base_bill_timing", "must be in_advance or in_arrears")
-	}
-	if input.BaseAmountCents != nil && *input.BaseAmountCents < 0 {
-		return domain.Plan{}, errs.Invalid("base_amount_cents", "base fee must be 0 or more")
-	}
 	if input.Status != "" {
 		// Checked here, not left to plans_status_check: the constraint's
 		// error is a 500, which the idempotency middleware caches.
@@ -391,31 +344,12 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 	}
 
-	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan, used bool) (domain.Plan, error) {
+	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
 		if name := strings.TrimSpace(input.Name); name != "" {
 			p.Name = name
 		}
 		if input.Description != nil {
 			p.Description = strings.TrimSpace(*input.Description)
-		}
-		if input.BaseAmountCents != nil && *input.BaseAmountCents != p.BaseAmountCents {
-			if used {
-				return domain.Plan{}, errs.Invalid("base_amount_cents", "A subscription is on this plan, was on it, or is scheduled to move to it, so its base fee is fixed. Create a new plan for a new fee.")
-			}
-			p.BaseAmountCents = *input.BaseAmountCents
-		}
-		if input.BaseBillTiming != "" && input.BaseBillTiming != p.BaseBillTiming {
-			if used {
-				return domain.Plan{}, errs.Invalid("base_bill_timing", "A subscription is on this plan, was on it, or is scheduled to move to it, so its billing timing is fixed. Create a new plan for the other timing.")
-			}
-			p.BaseBillTiming = input.BaseBillTiming
-		}
-		if p.BaseAmountCents == 0 && p.BaseBillTiming == domain.BillInAdvance {
-			field := "base_bill_timing"
-			if input.BaseAmountCents != nil {
-				field = "base_amount_cents"
-			}
-			return domain.Plan{}, errs.Invalid(field, "A plan with no base fee must bill in_arrears: set base_bill_timing to in_arrears, or keep a base fee above 0.")
 		}
 		if input.Status != "" {
 			p.Status = domain.PlanStatus(input.Status)

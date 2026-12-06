@@ -89,9 +89,9 @@ for a customer with one subscription. With more, step 3 compares only the
 rows of `PLAN`, this subscription's plan.
 
 1. **List the customer's invoices,** and keep the ones that are not voided:
-   - the period's own invoice: the one built when the period ended. For a
-     plan whose base fee is billed in advance (at the start of each
-     period), it carries the next period's dates;
+   - the period's own invoice: the one built when the period ended. On a
+     plan billed in advance before the upgrade from v0.12.0, it carries the
+     next period's dates;
    - any one-off invoice (`billing_reason` `manual`) that step 4 made for
      this period: its memo starts `Late usage for` and the period's invoice
      number. Keep also one you know billed this usage. Never keep one made
@@ -134,8 +134,9 @@ rows of `PLAN`, this subscription's plan.
    earliest `billing_period_start` of the step 2 lines, and `TO` the
    latest `billing_period_end` (`from` inclusive, `to` exclusive).
    - If the invoices have no usage line: use the dates of the period's own
-     invoice. For a plan billed in advance, use those of the invoice built
-     one period earlier instead: they are this period's.
+     invoice. For a period billed in advance before the upgrade from
+     v0.12.0, use those of the invoice built one period earlier instead:
+     they are this period's.
 
    The usage call prices the window at the plan's prices and the
    customer's overrides as they are now, not as they were then. So first
@@ -282,10 +283,6 @@ billed:
   final cancel waits until that grace ends. The invoice page shows that
   time as "Final step", and the Payment retries page as "Final step in …".
   No charge is retried then: the cancel runs.
-- **A cancel scheduled for the period's end.** It takes effect when
-  Hardcount builds that period's invoice, up to one grace period after the
-  period ends. Until then the subscription is `active`. `subscription.canceled` is sent then, with `canceled_at` at the
-  period's end.
 - **The subscription's period.** During the grace the subscription still
   shows the ended period. The current credit balance does not count the
   new period's usage until the invoice is built.

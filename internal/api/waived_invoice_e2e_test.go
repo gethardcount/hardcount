@@ -88,16 +88,3 @@ func TestE2E_Revenue_CountsWhatPaidTheInvoice(t *testing.T) {
 		t.Errorf("revenue chart sums to %d, want %d", chart, want)
 	}
 }
-
-// firstInvoiceID is the subscription's subscription_create invoice.
-func (r *lagRig) firstInvoiceID() string {
-	r.t.Helper()
-	for _, i := range r.invoices() {
-		if i.reason == string(domain.BillingReasonSubscriptionCreate) {
-			return i.id
-		}
-	}
-	r.logInvoices(r.invoices())
-	r.t.Fatalf("no subscription_create invoice")
-	return ""
-}

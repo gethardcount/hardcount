@@ -95,8 +95,6 @@ Each item waits until someone using Hardcount needs it:
 - Data deletion, compliance documents (SOC 2, audit-log retention), and
   roles that limit what a team member can do. Every team member has full
   access today.
-- A base fee edit on a used plan that applies from each subscriber's next
-  period.
 - Bulk actions, moving many subscriptions to a new plan at once, and a tool
   to move from Stripe Billing.
 - A Helm chart and a Terraform module. Docker Compose is the supported

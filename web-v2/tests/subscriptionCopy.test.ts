@@ -5,28 +5,17 @@ import assert from 'node:assert/strict'
 import {
   billingCycleChoice,
   CANCEL_IMMEDIATELY_SENTENCE,
-  scheduleCancelToast,
 } from '../src/lib/subscriptionCopy.ts'
 import { cardLabel, removeMethodSentence } from '../src/lib/paymentMethodCopy.ts'
 
-test('schedule cancel toast names the end of the current period', () => {
-  assert.deepEqual(scheduleCancelToast('Nov 1, 2026'), {
-    title: 'Cancellation scheduled',
-    description: 'Cancels at the end of the current period, Nov 1, 2026.',
-  })
-  assert.equal(scheduleCancelToast(undefined).description, 'Cancels at the end of the current period.')
-})
-
-// A plan change applies at the end of the current period; nothing moves
-// money now, whatever the plan's bill timing.
 test('cancel immediately names the final invoice', () => {
   assert.match(CANCEL_IMMEDIATELY_SENTENCE, /final invoice/)
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /Stops billing right now/)
 })
 
-test('cancel immediately says a fee billed in advance is kept, not credited', () => {
-  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /Fees already billed stay billed/)
-  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /unpaid invoices stay owed/)
+test('cancel immediately says invoices already made stay owed, not credited', () => {
+  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /Invoices already made stay as they are/)
+  assert.match(CANCEL_IMMEDIATELY_SENTENCE, /unpaid ones stay owed/)
   assert.doesNotMatch(CANCEL_IMMEDIATELY_SENTENCE, /credited|refund/i)
 })
 

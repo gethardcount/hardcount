@@ -10,22 +10,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 )
 
-// TestMutationRoutes_UnknownFieldRefused: the subscription mutation routes
-// dropped an unknown key silently, so a typo changed money. Each route now
-// refuses the key with a 422 naming it, before the service runs (the handler
-// has no subscription to act on).
-func TestMutationRoutes_UnknownFieldRefused(t *testing.T) {
-	h := NewHandler(NewService(newMemStore(), nil))
-	srv := h.Routes()
-
-	cases := []struct {
-		method, path, body, param string
-	}{
-		{http.MethodPost, "/sub_1/schedule-cancel", `{"cancel_at_period_end":true}`, "cancel_at_period_end"},
-	}
-	runUnknownFieldCases(t, srv, cases)
-}
-
 // TestCreate_ItemsRefused: a subscription holds one plan, named by plan_id.
 // A create body with items, the shape earlier releases took, is refused
 // with a 422 naming items, as any unknown field is, whatever it holds, and

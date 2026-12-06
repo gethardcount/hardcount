@@ -449,7 +449,7 @@ def test_a_real_hardcount(tmp_path):
     key = api("POST", "/v1/api-keys", {"name": "plugin test", "key_type": "ingest"})["raw_key"]
     api("POST", "/v1/meters", {"event_name": "tokens", "name": "Tokens", "unit": "tokens"}, may_exist=True)
     meter = next(m["id"] for m in api("GET", "/v1/meters?limit=100")["data"] if m["event_name"] == "tokens")
-    plan = api("POST", "/v1/plans", {"code": "gate-" + run, "name": "Gate", "currency": "USD", "billing_interval": "monthly", "base_amount_cents": 0,
+    plan = api("POST", "/v1/plans", {"code": "gate-" + run, "name": "Gate", "currency": "USD", "billing_interval": "monthly",
                                      "prices": [{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "1"}]})["id"]
     customer = "gate-" + run
     ident = api("POST", "/v1/customers", {"external_id": customer, "display_name": customer})["id"]
