@@ -79,6 +79,45 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00270: scheduled plan changes are removed
+
+**The `subscription.pending_change.scheduled`, `.applied` and `.canceled`
+events are gone:** the upgrade takes them off each webhook endpoint's list, and
+an endpoint that listed only those is turned off, not deleted (its URL and
+secret stay).
+
+**Before you upgrade, run the query below,** on v0.12.0 and as the database
+owner. It lists the subscriptions with a plan change scheduled.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, CASE WHEN livemode THEN 'live' ELSE 'test' END AS mode,
+       id AS subscription_id, code, plan_id, pending_plan_id, pending_plan_effective_at
+FROM subscriptions
+WHERE pending_plan_id IS NOT NULL
+ORDER BY tenant_id, mode, code;
+```
+
+- **No row:** there is nothing to do.
+- **A row:** the migration stops, and names the account, the mode, the
+  subscription, the plan it moves to and when. Dropped, the change would never
+  apply, and the customer would go on being billed on the old plan. Do one of
+  these first, on v0.12.0:
+  - **Keep the current plan:** cancel the change, with
+    `DELETE /v1/subscriptions/{id}/scheduled-plan-change` or **Cancel change**
+    on the subscription's page.
+  - **Move now:** cancel the subscription now, which bills its usage so far,
+    and create a new subscription on the new plan.
+  - **Move at the period's end:** upgrade after the period has ended and its
+    invoice is made: the change has then applied.
+
+The release with migration `00270_drop_scheduled_plan_changes` removes
+scheduled plan changes: a subscription keeps its plan. To move a customer to
+another plan, cancel the subscription and create one on the new plan.
+
+**If the migration stopped,** nothing of it was changed. Start v0.12.0 again
+on the database, do the steps, then upgrade again.
+
 ### Migration 00266: a meter sums its events
 
 **Before you upgrade, run the query below,** on v0.12.0 and as the database

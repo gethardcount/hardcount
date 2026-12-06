@@ -530,8 +530,8 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 // price goes to its latest content from the beginning of time (ADR-130 §5).
 // An add that ties with the price removed while the plan was used then takes
 // its events, and the price edited meanwhile bills its latest rate.
-// Migration 00270 leaves such plans: it dropped the scheduled plan changes
-// that were their only reference.
+// Such a plan is one an earlier release scheduled a change onto and the
+// change was canceled before the upgrade.
 //
 // Mutations in settleNeverUsedTx: do nothing, and the prices keep the
 // versions written while the plan was used; keep each price's oldest version
@@ -551,7 +551,8 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 
 	sub, _, _ := r.subscribe(time.Time{}, r.customer("pp-pending"), current)
 	// A zero-width billing interval of sub on the plan stands in for the
-	// reference 00270 dropped, with raw SQL because no writer makes one now.
+	// scheduled change that referenced it, with raw SQL because no writer
+	// makes one now.
 	reference := func(query string, args ...any) {
 		t.Helper()
 		ctx := postgres.WithLivemode(context.Background(), false)

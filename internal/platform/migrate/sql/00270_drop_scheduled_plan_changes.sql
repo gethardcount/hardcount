@@ -5,6 +5,27 @@
 -- every account's rows.
 SET LOCAL app.bypass_rls = 'on';
 
+-- It stops, and changes nothing, while a subscription has a plan change
+-- scheduled: dropped, the change would never apply, and the customer would go
+-- on being billed on the old plan.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    found text;
+BEGIN
+    SELECT string_agg(format(E'\n  account %s, %s mode: subscription %s (%s), moving to plan %s at %s',
+                             tenant_id, CASE WHEN livemode THEN 'live' ELSE 'test' END, code, id,
+                             pending_plan_id, to_char(pending_plan_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI "UTC"')), ''
+                      ORDER BY tenant_id, livemode DESC, code, id)
+      INTO found FROM subscriptions WHERE pending_plan_id IS NOT NULL;
+    IF found IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 00270 removes scheduled plan changes, and these subscriptions have one:%', found
+            USING HINT = 'Nothing was changed. What to do, and the query that lists them: docs/upgrades.md#migration-00270-scheduled-plan-changes-are-removed';
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+
 -- The three events a scheduled change sent are no longer sent: each
 -- endpoint's list loses them, so a later edit of the endpoint is not refused
 -- for naming one. An endpoint that listed only those is switched off, not
