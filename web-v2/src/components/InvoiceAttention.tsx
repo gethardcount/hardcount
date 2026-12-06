@@ -38,7 +38,6 @@ export function InvoiceAttention({
   acting,
   retrying,
   charging,
-  sending,
   now,
   extraActions,
   className = 'mb-6',
@@ -59,7 +58,6 @@ export function InvoiceAttention({
   acting?: boolean
   retrying?: boolean
   charging?: boolean
-  sending?: boolean
   // The invoice's now, from useNowResolver()(invoice), for "since X ago".
   // While it is not known (undefined), "since" is not drawn.
   now: EffectiveNow | undefined
@@ -117,7 +115,6 @@ export function InvoiceAttention({
               onRecordPayment={onRecordPayment}
               retrying={retrying}
               charging={charging}
-              sending={sending}
             />
           ))}
           {extraActions}
@@ -153,7 +150,7 @@ export function InvoiceAttention({
     >
       {/* The sentence is SERVER-OWNED: a second hardcoded copy here would
           drift from it and repeat the promise twice in one notice. Further
-          lines (such as the setup-link email; up to two in all)
+          lines (such as the invoice email; up to two in all)
           come after newlines and are shown, never folded into Details: they
           carry money or the next step. */}
       {messageLines(att.message).map((line, i) => (
@@ -199,7 +196,6 @@ function ActionButton({
   onRecordPayment,
   retrying,
   charging,
-  sending,
 }: {
   action: AttentionAction
   label?: string
@@ -213,7 +209,6 @@ function ActionButton({
   onRecordPayment?: () => void
   retrying?: boolean
   charging?: boolean
-  sending?: boolean
 }) {
   const variant = primary ? 'default' : 'outline'
   const display = label ?? defaultLabel(action)
@@ -303,9 +298,9 @@ function ActionButton({
           variant={variant}
           size="sm"
           onClick={onSendReminder}
-          disabled={!onSendReminder || sending}
+          disabled={!onSendReminder}
         >
-          {sending ? 'Sending…' : display}
+          {display}
         </Button>
       )
     case 'copy_payment_link':
@@ -415,11 +410,7 @@ function defaultLabel(action: AttentionAction): string {
     // send_reminder = server-side email to the customer with a
     // payment link. Verb is "Email" not "Share" — operators
     // mistakenly expected a clipboard action with the older "Share
-    // invoice link" copy. The per-reason routing is CLIENT-side:
-    // InvoiceDetail's onSendReminder branches on attention.reason
-    // (no_payment_method → resend-setup-link endpoint, else → the
-    // invoice email dialog); each backend endpoint sends one fixed
-    // template.
+    // invoice link" copy. It opens the invoice email dialog.
     send_reminder: 'Email payment link',
     add_payment_method: 'Add payment method',
     update_payment_method: 'Update payment method',

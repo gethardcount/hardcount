@@ -66,7 +66,6 @@ the API has one.
 | `code` | When | What to do |
 |---|---|---|
 | `unauthorized` | No key or session, or a wrong, revoked or expired one. Also a wrong sign-in, and a bad public cost-dashboard link. | Fix the key. The messages: [When a key is refused](authentication.md#when-a-key-is-refused). |
-| `invalid_token` | A payment-update link that is unknown, expired or already used, or whose invoice was removed | Ask for a new link |
 
 ### 403 Forbidden
 
@@ -80,8 +79,6 @@ the API has one.
 |---|---|---|
 | `not_found` | The resource, or one the body names, does not exist in this account and mode. A bad hosted invoice link gets it too. | Check the ID and the key's mode |
 | `route_not_found` | No route has this path | Check the URL |
-| `invoice_not_found` | The invoice behind a payment-update link was removed while the request ran | Ask for a new link |
-| `customer_not_found` | The customer behind a payment-update link no longer exists | Ask for a new link |
 
 ### 405 Method Not Allowed
 
@@ -191,7 +188,7 @@ first:
 | `email_not_configured` | An action that sends email, on a server with no email set up (`SMTP_HOST`). Nothing was sent. | The person who runs your server sets up email: [Email setup](../ops/email-setup.md) |
 | `stripe_not_connected` | An action that needs Stripe, in a mode with no Stripe keys | Connect Stripe under **Settings** |
 | `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `CUSTOMER_PORTAL_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `CUSTOMER_PORTAL_URL`: [Settings](../settings.md) |
-| `online_payment_unavailable` | The hosted invoice or payment-update page cannot take a card: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`, `PAYMENT_UPDATE_RETURN_URL`) | The customer pays another way. A payment-update link is not used up, so it works once the seller fixes the setup |
+| `online_payment_unavailable` | The hosted invoice page cannot take a card: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way |
 
 **Rare: a record that must be unique already exists**
 
@@ -338,13 +335,13 @@ A request body may hold only the fields its operation lists in the
   object is refused with `400`, before any other fault in it. A field sent
   twice is named in `param`. In a usage batch this refuses the whole batch.
 - A body that is `null` is refused with `400`, unless the body is optional.
-- The Stripe and Postmark webhooks and the LiteLLM callback are the
-  exceptions: they take their sender's body as it comes.
+- The Stripe webhook and the LiteLLM callback are the exceptions: they take
+  their sender's body as it comes.
 
 Bodies are limited to 1 MB, LiteLLM callback bodies to 32 MB, and Stripe
 webhook bodies to 64 KB. A larger body gets `413`: `batch_too_large` from
 the usage batch and the LiteLLM callback, `payload_too_large` from the
-other routes. The Postmark webhook is the exception below.
+other routes.
 
 ## Query parameters
 
@@ -359,8 +356,8 @@ A query string may hold only the parameters its operation lists in the
   operation takes.
 - A query string that does not parse (a bad `%` escape, or `;` between
   parameters) is refused whole, with no `param`.
-- The Stripe and Postmark webhooks and the cost dashboard's public link
-  take any query string.
+- The Stripe webhook and the cost dashboard's public link take any query
+  string.
 
 ## Answers in another shape
 
@@ -375,8 +372,6 @@ A query string may hold only the parameters its operation lists in the
   cut. Treat a file as complete only if your client got the whole response
   without an error.
 - **`GET /health/ready`** answers `503` with `{"status", "checks"}`.
-- **The Postmark webhook** accepts a body that is too large or not JSON
-  with `200` and `{"status": "skipped", "reason": "<reason>"}`.
 - **Plain text, not JSON**, comes from two places:
   - The HTTP server itself, before Hardcount sees the request. A request it
     cannot parse gets `400`; headers over about 12 KB get `431`; an unknown

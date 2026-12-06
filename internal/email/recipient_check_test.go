@@ -10,8 +10,7 @@ import (
 // check (2026-10-18) is not rewritten, so the sender checks every To and Cc
 // address again. One that is not a single bare address fails the send
 // before any SMTP traffic, as a permanent error: the outbox marks the row
-// failed at once instead of retrying it for three days, and no bounce is
-// recorded against the customer.
+// failed at once instead of retrying it for three days.
 //
 // The first case is the stored form of a quoted CC accepted before: net/mail
 // returned it unquoted, and the RCPT command then named x@evil.example.
@@ -30,8 +29,6 @@ func TestSend_RefusesNonBareRecipient(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newScriptedSMTP(t)
 			s := newCCTestSender(t, srv)
-			bounces := &recordingBounce{}
-			s.SetBounceReporter(bounces)
 
 			err := s.sendRich(context.Background(), richMessage{
 				TenantID: "t1", To: c.to, Cc: c.cc,
@@ -42,9 +39,6 @@ func TestSend_RefusesNonBareRecipient(t *testing.T) {
 			}
 			if rcpts := srv.recordedRcpts(); len(rcpts) != 0 {
 				t.Errorf("RCPT sent for %v, want no SMTP traffic", rcpts)
-			}
-			if got := bounces.addresses(); len(got) != 0 {
-				t.Errorf("bounce recorded for %v; a refused address is not a bounce", got)
 			}
 		})
 	}

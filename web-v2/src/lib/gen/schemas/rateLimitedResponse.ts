@@ -25,8 +25,7 @@ import type { Error } from './error';
  * sessions of one account share one limit per mode. The routes under
  * `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
  * accept, setup) count per client address, by default 100 a minute
- * (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice,
- * payment-update and cost-dashboard pages allow 60 a minute per client
- * address.
+ * (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice and
+ * cost-dashboard pages allow 60 a minute per client address.
  */
 export type RateLimitedResponse = Error;

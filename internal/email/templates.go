@@ -550,103 +550,30 @@ func renderPaymentFailedHTML(customerName, invoiceNumber, reason, hostedURL stri
 	return subject, b.String(), ctaURL, ctaLabel
 }
 
-// renderPaymentUpdateRequestHTML is the invoice-context thin wrapper
-// retained for back-compat with the SendPaymentSetupRequest call
-// site. Delegates to the unified renderPaymentSetupLinkHTML so the
-// template stays single-source.
-func renderPaymentUpdateRequestHTML(customerName, invoiceNumber, amountDue, updateURL string, writtenOff bool) (subject, contentHTML, ctaURL, ctaLabel string) {
-	return renderPaymentSetupLinkHTML(paymentSetupLinkContext{
-		CustomerName:   customerName,
-		SetupURL:       updateURL,
-		InvoiceNumber:  invoiceNumber,
-		AmountDueLabel: amountDue,
-		WrittenOff:     writtenOff,
-	})
-}
-
-// paymentSetupLinkContext is the unified shape for both
-// operator-initiated and engine-fired "add a payment method" emails.
-// Invoice fields are optional: when InvoiceNumber is empty the
-// template renders the generic operator-initiated copy; when set
-// it embeds invoice context ("for invoice X — $Y") so the customer
-// reads exactly why they need to add a card.
+// paymentSetupLinkContext is the operator-initiated "add a payment
+// method" email's content.
 type paymentSetupLinkContext struct {
-	CustomerName   string
-	OperatorNote   string // optional free-form operator note
-	SetupURL       string
-	InvoiceNumber  string // optional — engine-fired no-PM-at-finalize path
-	AmountDueLabel string // formatted ($X.XX); empty when InvoiceNumber empty
-	// WrittenOff marks the invoice as already written off as bad debt. It
-	// changes ONE thing and it is the honesty of the whole email: NOTHING
-	// collects a written-off invoice (ADR-113 — every charge claim pins
-	// `finalized`), so the ordinary "we'll collect it automatically" promise
-	// would be a commitment the engine cannot keep. Adding a card is still
-	// genuinely useful — it serves the fresh recovery invoice and future
-	// billing — but the customer is asked to contact the seller to settle
-	// this one. Not "we'll be in touch": nothing sends that follow-up.
-	WrittenOff bool
+	CustomerName string
+	OperatorNote string // optional free-form operator note
+	SetupURL     string
 }
 
-// renderPaymentSetupLinkHTML is the single template used by every
-// "add a payment method" email send (operator-initiated +
-// engine-fired no-PM-at-finalize). Replaces the previous two-
-// template split (renderPaymentUpdateRequestHTML +
-// renderPaymentSetupLinkHTML) so subject + body stay consistent
-// across send paths. Industry parity: Stripe "Send Payment Method",
-// Chargebee "Request Payment Method" — both use one template
-// internally with optional invoice context.
+// renderPaymentSetupLinkHTML renders the "add a payment method" email.
 func renderPaymentSetupLinkHTML(ctx paymentSetupLinkContext) (subject, contentHTML, ctaURL, ctaLabel string) {
-	hasInvoice := ctx.InvoiceNumber != ""
-	// Invoice context means the NO-PAYMENT-METHOD path (finalize-time or
-	// operator resend) — never a decline. Real declines are emailed by the
-	// dunning templates and link to the hosted invoice, not here. The
-	// previous copy ("We couldn't process payment… update your card")
-	// asserted a decline to customers who were never charged and had no
-	// card to update — born-false for 100% of this template's audience
-	// (2026-07-22 payment-surfacing audit, P1-2).
-	if hasInvoice {
-		subject = "Set up payment for invoice " + ctx.InvoiceNumber
-	} else {
-		subject = "Add a payment method"
-	}
+	subject = "Add a payment method"
 	var b strings.Builder
-	heading := "Add a payment method"
-	if hasInvoice {
-		heading = "Set up your payment method"
-	}
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">` + escape(heading) + `</h1>`)
+	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">Add a payment method</h1>`)
 	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(ctx.CustomerName) + `,</p>`)
-	switch {
-	case ctx.OperatorNote != "":
+	if ctx.OperatorNote != "" {
 		// Operator's custom note renders verbatim — they may have
 		// added billing context ("your card on file expired") that
 		// the template shouldn't try to autocompose.
 		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(ctx.OperatorNote) + `</p>`)
-	case hasInvoice:
-		lead, ask := setupLinkInvoiceCopy(ctx.InvoiceNumber, ctx.AmountDueLabel, ctx.WrittenOff)
-		b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">` + escape(lead) + `</p>`)
-		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(ask) + `</p>`)
-	default:
+	} else {
 		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">Please add a payment method on file so we can process your billing. Use the secure link below — your card details go directly to our payment processor and never touch our servers.</p>`)
 	}
 	b.WriteString(`<p style="margin:0 0 16px;color:#6b7280;font-size:13px;">The link expires in 24 hours and can only be used once.</p>`)
-	ctaURL = ctx.SetupURL
-	ctaLabel = "Add payment method"
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// setupLinkInvoiceCopy is the setup-link email's invoice copy, shared by its
-// HTML and plain-text parts. The text part used to promise "we'll collect it
-// automatically" on a written-off invoice, which nothing collects, while the
-// HTML part had been fixed.
-func setupLinkInvoiceCopy(invoiceNumber, amountDue string, writtenOff bool) (lead, ask string) {
-	const secure = " Your card details go directly to our payment processor and never touch our servers."
-	if writtenOff {
-		return "Invoice " + invoiceNumber + " (" + amountDue + ") is unpaid.",
-			"Add a payment method with the secure link below for future billing. It won't pay this invoice automatically, so please contact us to settle it." + secure
-	}
-	return "Invoice " + invoiceNumber + " (" + amountDue + ") is ready.",
-		"Add a payment method with the secure link below and we'll collect it automatically." + secure
+	return subject, b.String(), ctx.SetupURL, "Add payment method"
 }
 
 // itoa is a local shim to avoid pulling strconv just for escape() input.

@@ -1,6 +1,6 @@
 # Set up email
 
-Hardcount sends email through your email provider's SMTP server. SMTP is the standard way programs hand email to a provider. This page connects a provider, checks that email arrives, and sets up bounce handling.
+Hardcount sends email through your email provider's SMTP server. SMTP is the standard way programs hand email to a provider. This page connects a provider, checks that email arrives, and says what happens when an address bounces.
 
 Hardcount sends:
 
@@ -30,8 +30,6 @@ Hardcount sends about 20 to 30 emails a minute, and you cannot change that. Emai
 
    ```bash
    HOSTED_INVOICE_BASE_URL=https://billing.example.com
-   PAYMENT_UPDATE_URL=https://billing.example.com/update-payment
-   PAYMENT_UPDATE_RETURN_URL=https://billing.example.com/payment-method-added
    DASHBOARD_BASE_URL=https://billing.example.com
    CUSTOMER_PORTAL_URL=https://billing.example.com
    ```
@@ -70,9 +68,7 @@ Hardcount starts without any of these. It logs one warning at start-up for each 
 |---|---|---|
 | `SMTP_HOST` | Your provider's SMTP server | No email is sent. Queued emails are retried for about 52 hours, then marked failed. Actions that send email right away (send an invoice or a credit note, send a setup link, invite a teammate) refuse with 409 `email_not_configured`. |
 | `HOSTED_INVOICE_BASE_URL` | The "View & pay invoice" and "View receipt" buttons. Hardcount adds `/invoice/<token>`. Stripe also sends a customer who paid on that page back there. | Invoice, receipt, dunning and payment-failed emails have no link in their button, and the hosted invoice page shows no **Pay** button. |
-| `PAYMENT_UPDATE_URL` | The link in the email that asks a customer to add a payment method. Hardcount adds `?token=…`. | That email is not sent, and neither is it without `PAYMENT_UPDATE_RETURN_URL`. Hardcount sends it when an invoice has no payment method on file, and when you click Resend setup link. Payment-failed and dunning emails link to the invoice page instead, so they do not need it. |
 | `DASHBOARD_BASE_URL` | Password-reset and team-invite links | Password-reset emails are not sent, and team invites are refused. Hardcount never builds these links from the address in a request. |
-| `PAYMENT_UPDATE_RETURN_URL` | Not an email link: where Stripe sends a customer after they add a card from the `PAYMENT_UPDATE_URL` email. A full address. Hardcount adds `?status=success` or `?status=cancel`. | The "add a payment method" email is not sent, because its page could not add the card. A link sent earlier answers that adding a card isn't available, and works again once this is set. |
 | `CUSTOMER_PORTAL_URL` | Not an email link: where Stripe sends a customer after they save a card from a card-setup page you started: the setup-link email you send (`send-setup-email`), or a `setup-session` link. Hardcount adds `/payment-method-added`. | Those setup links are refused with 409 `return_address_not_set`. A `setup-session` call that sends its own `return_url` still works. |
 
 ## Settings for each provider
@@ -103,7 +99,7 @@ SMTP_FROM=billing@yourdomain.com
 SMTP_TLS=starttls
 ```
 
-The user name and the password are both the same Server API Token. Postmark is for transactional email only, so send billing email through it, not marketing. `SMTP_FROM` must be a verified Sender Signature or on a verified domain: Postmark accepts email from an unverified address and then drops it, so Hardcount shows it as sent while nothing arrives. Postmark can also report bounces back to Hardcount; see [Bounces and spam complaints](#bounces-and-spam-complaints). [Postmark SMTP docs](https://postmarkapp.com/developer/user-guide/send-email-with-smtp)
+The user name and the password are both the same Server API Token. Postmark is for transactional email only, so send billing email through it, not marketing. `SMTP_FROM` must be a verified Sender Signature or on a verified domain: Postmark accepts email from an unverified address and then drops it, so Hardcount shows it as sent while nothing arrives. [Postmark SMTP docs](https://postmarkapp.com/developer/user-guide/send-email-with-smtp)
 
 ### AWS SES, port 587
 
@@ -193,8 +189,6 @@ Mailpit is a local email catcher with a web inbox. It comes with the source code
    SMTP_TLS=none
    HOSTED_INVOICE_BASE_URL=http://localhost:5173
    CUSTOMER_PORTAL_URL=http://localhost:5173
-   PAYMENT_UPDATE_URL=http://localhost:5173/update-payment
-   PAYMENT_UPDATE_RETURN_URL=http://localhost:5173/payment-method-added
    DASHBOARD_BASE_URL=http://localhost:5173
    ```
 
@@ -239,7 +233,7 @@ Send one invoice email and follow it.
 
 3. Open the customer's page in the dashboard and find **Sent emails**.
 
-   **You see:** the email with status `dispatched`, which means your provider accepted it. With the Postmark webhook below, it then changes to `delivered`.
+   **You see:** the email with status `dispatched`, which means your provider accepted it.
 
 If the email stays `pending`, Hardcount is retrying it. The server log shows the provider's error; fix the cause it names. Hardcount retries for about 52 hours, then marks the email failed.
 
@@ -247,58 +241,16 @@ If the email is `failed` at once with `email: recipient is not a single valid em
 
 ## Bounces and spam complaints
 
-A bounce is an email that could not be delivered. Hardcount stops emailing an address that bounced or that marked Hardcount's email as spam.
+A bounce is an email that could not be delivered. Hardcount does not keep track of bounces or spam complaints: it emails a customer's address whatever happened to earlier emails. Most providers keep a suppression list (a do-not-send list) of addresses that bounced or marked email as spam, and stop sending to them. Check in your provider's dashboard that it is on.
 
-Both ways below need `HARDCOUNT_EMAIL_BIDX_KEY` (64 hex characters, `openssl rand -hex 32`). Hardcount uses it to find the customer by email address, because stored emails are encrypted. Without it, Hardcount cannot mark a customer as bounced, and it logs a warning at start-up. Set it before you add customers. Hardcount indexes a customer's email address only when the customer is created or edited. A customer added before the key is set is not found until their record is edited. Keep the key once set: a different key cannot find customers indexed with the old one.
+When the SMTP server rejects the recipient address while Hardcount is still connected, Hardcount gives the email up at once and marks it `failed`. A rejection is the server's answer to the recipient address: a 550, 551, 552 or 553 reply, or any 5xx reply whose status starts with 5.1 or 5.2. Fix the customer's address and send again.
 
-### When the SMTP server rejects the address
-
-Hardcount marks the customer's `email_status` as `bounced`, and sends no more email to that address. A rejection is the server's answer to the recipient address: a 550, 551, 552 or 553 reply, or any 5xx reply whose status starts with 5.1 or 5.2. This catches failures that happen while Hardcount is still connected.
-
-These do not mark a customer bounced, and Hardcount retries them:
+Hardcount retries these instead, for about 52 hours:
 
 - an authentication error (535),
 - a policy rejection (a 5.7.x status such as `550 5.7.1 relaying denied`),
 - a 4xx reply,
 - a network error such as a timeout,
 - a refusal of the sender or of the message, whatever its code, such as SendGrid's `550 The from address does not match a verified Sender Identity`.
-
-### When Postmark reports a bounce later
-
-Some bounces arrive later: the provider accepts the email, and the recipient's mailbox rejects it afterwards. Hardcount hears about these only from **Postmark**, through a webhook (a message Postmark sends to Hardcount) at `POST /v1/webhooks/postmark`.
-
-1. Pick a user name and a password for the webhook, and set them on the Hardcount server:
-
-   ```bash
-   POSTMARK_WEBHOOK_USER=hardcount-postmark
-   POSTMARK_WEBHOOK_PASS=$(openssl rand -hex 24)
-   ```
-
-   On the Compose stack, put them in `.env`.
-2. Restart Hardcount.
-
-   **You see:** no `POSTMARK_WEBHOOK_USER/POSTMARK_WEBHOOK_PASS not set` warning at start-up.
-3. In Postmark, open your server, then **Webhooks**, and add this URL, with **Delivery**, **Bounce** and **Spam Complaint** checked:
-
-   ```text
-   https://<user>:<pass>@your-api-host/v1/webhooks/postmark
-   ```
-
-   Postmark does not sign its webhooks, so the user name and password in the URL prove that a call comes from your Postmark account.
-4. Send a test invoice email.
-
-   **You see:** on the customer page, under **Sent emails**, the email's status changes from `dispatched` to `delivered` once Postmark reports it.
-
-What Hardcount does with each report:
-
-- **Delivery**: marks the email `delivered`.
-- **Bounce**: a permanent bounce (Postmark calls it a hard bounce, or has deactivated the address) marks the email `bounced` and the customer `bounced`, so Hardcount sends no more email to that address. A temporary bounce changes nothing; Postmark retries it.
-- **Spam Complaint**: shows the email as `marked as spam`, marks the customer `complained`, and stops email to that address.
-
-Hardcount also sends the `customer.email_bounced` or `customer.email_complained` [webhook event](../webhooks.md) when it marks a customer.
-
-If the two settings are unset, the route answers 401 to every call, and emails stay in the state Hardcount last knew.
-
-**Other providers (SES, SendGrid, Mailgun, Resend):** Hardcount cannot receive their bounce reports. Turn on suppression (a do-not-send list) in the provider's dashboard, so it stops sending to addresses that bounce.
 
 **Next:** [Connect Stripe](../production-one-vm.md#6-connect-stripe).

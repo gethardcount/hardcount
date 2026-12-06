@@ -67,10 +67,10 @@ func TestScheduler_StepPanic_RestOfTheTickRuns(t *testing.T) {
 	sub := env.dueSub(t, "sub-healthy", env.planOK, env.periodEnd)
 
 	payments := &tickStep{panicLive: true}
-	credits, tokens := &tickStep{}, &tickStep{}
+	credits, cleanup := &tickStep{}, &tickStep{}
 	s := billing.NewScheduler(env.engine, time.Hour, 50, nil, nil, env.clock, credits)
 	s.SetPaymentReconciler(payments)
-	s.SetTokenCleaner(tokens)
+	s.SetIdempotencyCleaner(cleanup)
 
 	recovered := func() (r any) {
 		defer func() { r = recover() }()
@@ -90,7 +90,7 @@ func TestScheduler_StepPanic_RestOfTheTickRuns(t *testing.T) {
 			t.Errorf("%s ran in %v, want %v", name, got, both)
 		}
 	}
-	if got := tokens.seen(); len(got) != 1 {
-		t.Errorf("token cleanup ran %d times, want once", len(got))
+	if got := cleanup.seen(); len(got) != 1 {
+		t.Errorf("idempotency cleanup ran %d times, want once", len(got))
 	}
 }

@@ -53,12 +53,6 @@ export interface Plan {
   prices: PlanPrice[];
   /** Your description of the plan. Absent when empty. */
   description?: string;
-  /**
-     * A Stripe product tax code, such as `txcd_10103001`. No invoice
-     * line reads it: every line uses the account's
-     * `default_product_tax_code`. Absent when not set.
-     */
-  tax_code?: string;
   /** When the plan was created. */
   created_at: string;
   /** When the plan was last changed. */

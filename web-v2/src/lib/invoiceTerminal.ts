@@ -19,13 +19,9 @@
  *      invoice (found live on TC Walk Co VLX-000152, 2026-08-05).
  *
  * Three misses of one rule is the point at which a shared predicate is cheaper
- * than the next miss. Both public pages now read this, and it is pinned by
- * tests/invoiceTerminal.test.ts.
- *
- * NOTE the copy is deliberately NOT shared. The hosted invoice page drops its
- * Pay button and says "contact support"; the payment-update page keeps its
- * "add a payment method" button, because saving a card still serves the NEXT
- * invoice even when this one is closed. Same predicate, different voice.
+ * than the next miss. The hosted invoice page and the operator pages read
+ * this, and it is pinned by tests/invoiceTerminal.test.ts. (The payment-update
+ * page is gone.)
  */
 
 import { formatCents } from './money.ts'

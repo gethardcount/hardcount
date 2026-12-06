@@ -11,20 +11,17 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CustomerEmailStatus } from './customerEmailStatus';
 import type { CustomerStatus } from './customerStatus';
 
 /**
  * A customer you bill: the person or company that subscriptions,
  * invoices, credits and payment methods belong to. Create, list, get
- * and update customers under `/v1/customers`. The
- * `customer.email_bounced` and `customer.email_complained` webhook
- * events carry this object too.
+ * and update customers under `/v1/customers`.
  *
  * Not every route fills every optional field. Get and update return
  * the whole record. The list and create answers leave out
- * `email_status`, the bounce fields and `stripe_customer_id`, and the
- * list also leaves out `additional_emails`.
+ * `stripe_customer_id`, and the list also leaves out
+ * `additional_emails`.
  */
 export interface Customer {
   /** The customer's ID, `hc_cus_` and 20 characters. */
@@ -75,30 +72,11 @@ export interface Customer {
   /** The account the customer belongs to. */
   tenant_id?: string;
   /**
-     * Whether `email` receives mail, learned from bounce and spam
-     * reports. `unknown` until a report arrives. `bounced` or
-     * `complained` after one, and Hardcount then stops emailing the
-     * address. Changing `email` sets it back to `unknown`. Hardcount
-     * does not set `ok` today.
-     */
-  email_status?: CustomerEmailStatus;
-  /**
-     * When the last bounce or spam report was recorded. Absent until
-     * one is, and again after `email` changes.
-     */
-  email_last_bounced_at?: string;
-  /**
-     * The reason the email provider gave with the last bounce or spam
-     * report. Absent until one is recorded, when the report gave no
-     * reason, and again after `email` changes.
-     */
-  email_bounce_reason?: string;
-  /**
      * The Stripe customer linked to this customer. Absent until
      * Hardcount first creates it: when you create a payment-method
      * link (setup session or setup email), or when the customer opens
-     * Stripe Checkout from a payment-update link or the hosted invoice
-     * page. Set once, never replaced.
+     * Stripe Checkout from the hosted invoice page. Set once, never
+     * replaced.
      */
   stripe_customer_id?: string;
   /**

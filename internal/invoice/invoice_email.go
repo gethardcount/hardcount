@@ -16,11 +16,12 @@ import (
 // text never reaches the operator).
 var errInvoicePDF = errors.New("render invoice PDF")
 
-// TriggerAutoCollectNoStripe labels the invoice email the auto-charge
-// collector sends when Stripe is not connected for the invoice's mode (ADR-060
-// amendment 2026-10-30). It is recorded on that send's audit row; the
-// operator's "Email invoice" row carries no trigger.
-const TriggerAutoCollectNoStripe = "auto_collect_no_stripe"
+// TriggerAutoCollectNoCard labels the invoice email the auto-charge collector
+// sends when no card can pay the invoice. It is recorded on that send's audit
+// row; the operator's "Email invoice" row carries no trigger. Rows written
+// before migration 00274 say auto_collect_no_stripe, from when the email went
+// only to accounts without Stripe.
+const TriggerAutoCollectNoCard = "auto_collect_no_card"
 
 // invoiceEmailRefusal is why the invoice email cannot be sent for inv, or nil.
 // Both senders refuse the same way: the operator's "Email invoice" answers
@@ -153,9 +154,8 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 }
 
 // Emailer sends the invoice email on the auto-charge collector's behalf
-// (billing.InvoiceEmailer): when Stripe is not connected for an owed
-// invoice's mode, the customer is emailed the invoice itself, once, instead
-// of a card-setup link (ADR-060 amendment 2026-10-30). It is the operator's
+// (billing.InvoiceEmailer): when no card can pay an owed invoice, the
+// customer is emailed the invoice itself, once. It is the operator's
 // "Email invoice" with no override: To is the customer's email address and CC
 // their stored list. It reads the handler's collaborators at send time, so it
 // sends exactly what the operator's action sends.
@@ -185,7 +185,7 @@ func (m *Emailer) EmailInvoice(ctx context.Context, tenantID, invoiceID string) 
 	if to == "" {
 		return domain.NotifySkippedNoEmail, nil
 	}
-	if err := h.emailInvoice(ctx, tenantID, inv, items, to, nil, TriggerAutoCollectNoStripe); err != nil {
+	if err := h.emailInvoice(ctx, tenantID, inv, items, to, nil, TriggerAutoCollectNoCard); err != nil {
 		return "", err
 	}
 	return domain.NotifySent, nil

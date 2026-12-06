@@ -343,12 +343,6 @@ export const api = {
   sendCreditNoteEmail: (creditNoteId: string, email: string, additionalEmails?: string[]) =>
     apiRequest<{ status: string }>('POST', `/credit-notes/${creditNoteId}/send`,
       additionalEmails === undefined ? { email } : { email, additional_emails: additionalEmails }),
-  // Resends the payment-METHOD setup link email (Stripe Checkout in setup
-  // mode) for a finalized, unpaid invoice with no card on file — the
-  // no_payment_method attention card's "Resend setup link" nudge. Distinct
-  // from sendInvoiceEmail, which emails the hosted-invoice "pay" link.
-  resendSetupLink: (invoiceId: string) =>
-    apiRequest<{ status: string }>('POST', `/invoices/${invoiceId}/resend-setup-link`, {}),
   getPaymentTimeline: (invoiceId: string) =>
     apiRequest<{ events: TimelineEvent[]; degraded: string[]; truncated: boolean }>('GET', `/invoices/${invoiceId}/payment-timeline`),
   getSubscriptionTimeline: (subscriptionId: string) =>
@@ -611,10 +605,6 @@ export interface SentEmail {
   email_type: string
   recipient: string
   status: 'pending' | 'dispatched' | 'failed' | 'skipped' | string
-  // Provider-confirmed outcome layered over status (ADR-098):
-  // 'dispatched' means the relay accepted the handoff; delivery_state is
-  // what the provider then reported via webhook.
-  delivery_state: 'unknown' | 'delivered' | 'bounced' | 'complained' | string
   invoice_number?: string
   last_error?: string
   created_at: string
@@ -633,11 +623,6 @@ export interface Customer {
   // Whether GET /v1/gate refuses the customer once their credit is used up.
   stop_when_credit_runs_out: boolean
   created_at: string
-  // Deliverability signal populated by the email bounce-capture hook
-  // (T0-20). Absent on cold tenants; defaults to 'unknown' server-side.
-  email_status?: 'unknown' | 'ok' | 'bounced' | 'complained'
-  email_last_bounced_at?: string
-  email_bounce_reason?: string
 }
 
 // Present while the subscription's billing is failing. The billing run
@@ -692,7 +677,7 @@ export interface InvoiceAttention {
   severity: AttentionSeverity
   reason: AttentionReason
   // One sentence per line, up to two lines split on "\n": the cause, then
-  // a fact that must show up front, such as the setup-link email.
+  // a fact that must show up front, such as the invoice email.
   message: string
   actions?: AttentionActionItem[]
   // Open dotted code (e.g. "tax.customer_data_invalid"). Stable but
@@ -793,8 +778,7 @@ export interface Invoice {
   voided_at?: string
   paid_at?: string
   // invoice_emailed_at: Hardcount emailed the customer this invoice itself,
-  // because Stripe isn't connected in its mode and the customer has no card
-  // (ADR-060 amendment 2026-10-30). Set by the finalize, so the finalize
+  // because no card could pay it. Set by the finalize, so the finalize
   // response carries it. The operator's Email invoice does not set it.
   invoice_emailed_at?: string
   // public_token is populated at finalize. Drafts and pre-addendum
@@ -998,7 +982,6 @@ export interface Plan {
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.
   prices: PlanPrice[]
-  tax_code?: string
   created_at: string
 }
 

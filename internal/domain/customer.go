@@ -31,19 +31,6 @@ const (
 	CustomerStatusArchived CustomerStatus = "archived"
 )
 
-// CustomerEmailStatus is the value of customers.email_status.
-// 'unknown' is the default: no delivery outcome has been seen. 'bounced' is
-// set by Sender on an SMTP 5xx, or later by provider webhooks (SES/SendGrid)
-// that plug into the same customer.MarkEmailBounced code path. The column's
-// CHECK also allows 'ok', which nothing writes.
-type CustomerEmailStatus string
-
-const (
-	EmailStatusUnknown    CustomerEmailStatus = "unknown"
-	EmailStatusBounced    CustomerEmailStatus = "bounced"
-	EmailStatusComplained CustomerEmailStatus = "complained"
-)
-
 // Customer is one of a tenant's customers: the account Hardcount bills.
 type Customer struct {
 	ID          string `json:"id"`
@@ -63,12 +50,6 @@ type Customer struct {
 	// customer once their credit is used up. An operator turns it off for a
 	// customer billed by invoice, who holds no credit and would be refused.
 	StopWhenCreditRunsOut bool `json:"stop_when_credit_runs_out"`
-	// EmailStatus is the deliverability signal that bounce-capture hooks set.
-	// Most rows stay 'unknown' until a send outcome is seen. A partner that
-	// never sends stays at the default forever.
-	EmailStatus        CustomerEmailStatus `json:"email_status,omitempty"`
-	EmailLastBouncedAt *time.Time          `json:"email_last_bounced_at,omitempty"`
-	EmailBounceReason  string              `json:"email_bounce_reason,omitempty"`
 	// A field here for the cost-dashboard token, with a json tag, would
 	// disclose that credential on every authenticated customer GET and List.
 

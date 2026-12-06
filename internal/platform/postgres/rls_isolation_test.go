@@ -11,13 +11,8 @@ import (
 )
 
 // TestRLSIsolation_ClosedBypassTables asserts that the tenant_isolation policy
-// added in migration 0006 actually blocks cross-tenant reads on the three
-// tables that were previously unprotected: tenant_settings, idempotency_keys,
-// payment_update_tokens.
-//
-// Row-level checks cover tenant_settings and idempotency_keys (no heavy
-// FK chain). payment_update_tokens shares the identical policy definition and
-// is covered by the metadata assertion plus its own integration path.
+// added in migration 0006 actually blocks cross-tenant reads on the tables
+// that were previously unprotected: tenant_settings and idempotency_keys.
 func TestRLSIsolation_ClosedBypassTables(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), true), 10*time.Second)
@@ -28,7 +23,6 @@ func TestRLSIsolation_ClosedBypassTables(t *testing.T) {
 
 	assertRLSEnabled(t, db, ctx, "tenant_settings")
 	assertRLSEnabled(t, db, ctx, "idempotency_keys")
-	assertRLSEnabled(t, db, ctx, "payment_update_tokens")
 
 	seedSettingsAndIdempotency(t, db, ctx, tenantA, "key-A")
 	seedSettingsAndIdempotency(t, db, ctx, tenantB, "key-B")

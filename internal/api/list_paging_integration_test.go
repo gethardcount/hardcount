@@ -82,7 +82,6 @@ var notListRoutes = map[string]string{
 	"/v1/auth/password-reset/check":          "one object: whether a reset link works",
 	"/v1/public/invoices/{token}":            "the hosted invoice page's data",
 	"/v1/public/invoices/{token}/pdf":        "a PDF",
-	"/v1/public/payment-updates/{token}":     "the payment-update page's data",
 	"/v1/public/cost-dashboard/{token}":      "the public cost dashboard's data",
 }
 

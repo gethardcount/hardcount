@@ -158,14 +158,8 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-billing@example.com}
-      # Optional — Basic-auth pair for the Postmark bounce webhook
-      # (POST /v1/webhooks/postmark). Unset: Hardcount rejects every post.
-      POSTMARK_WEBHOOK_USER: ${POSTMARK_WEBHOOK_USER:-}
-      POSTMARK_WEBHOOK_PASS: ${POSTMARK_WEBHOOK_PASS:-}
       # Optional — public URLs the engine renders into invoice emails / portal redirects
       HOSTED_INVOICE_BASE_URL: ${HOSTED_INVOICE_BASE_URL:-}
-      PAYMENT_UPDATE_URL: ${PAYMENT_UPDATE_URL:-}
-      PAYMENT_UPDATE_RETURN_URL: ${PAYMENT_UPDATE_RETURN_URL:-}
       CUSTOMER_PORTAL_URL: ${CUSTOMER_PORTAL_URL:-}
       # Optional — public API origin for shareable cost-dashboard links
       HARDCOUNT_API_BASE_URL: ${HARDCOUNT_API_BASE_URL:-}
@@ -177,8 +171,6 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       # /metrics bearer token (unset in production = /metrics answers 401)
       METRICS_TOKEN: ${METRICS_TOKEN:-}
-      # Optional — blind-index key for encrypted email search (64 hex chars)
-      HARDCOUNT_EMAIL_BIDX_KEY: ${HARDCOUNT_EMAIL_BIDX_KEY:-}
       # Optional — OpenTelemetry export
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-hardcount}

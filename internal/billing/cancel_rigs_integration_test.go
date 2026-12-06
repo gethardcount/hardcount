@@ -123,7 +123,7 @@ type usageCancelRig struct {
 	engine     *billing.Engine
 	subSvc     *subscription.Service
 	charger    *invoiceCharger
-	noPM       *testNoPMNotifier
+	emailer    *testInvoiceEmailer
 	cancelAt   time.Time
 }
 
@@ -173,7 +173,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 		payments = testPaymentSetupsReady{}
 	}
 	charger := &invoiceCharger{}
-	noPM := &testNoPMNotifier{}
+	emailer := &testInvoiceEmailer{}
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invStore},
@@ -181,10 +181,9 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetNoPaymentMethodNotifier(noPM)
 	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.SetInvoiceEmailer(emailer)
 	e.SetDunningResolver(&testDunningResolver{})
 
 	lastStart, periodStart := rigLastPeriodStart, rigPeriodStart
@@ -221,7 +220,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	return &usageCancelRig{
 		ctx: ctx, db: db, tenantID: tenantID, customerID: cust.ID, subID: sub.ID, lastPaidID: last.ID,
 		invStore: invStore, invSvc: invSvc, credit: creditSvc, cn: cnSvc,
-		engine: e, subSvc: subSvc, charger: charger, noPM: noPM, cancelAt: rigCancelAt,
+		engine: e, subSvc: subSvc, charger: charger, emailer: emailer, cancelAt: rigCancelAt,
 	}
 }
 
@@ -261,19 +260,19 @@ func (r *usageCancelRig) finalInvoice(t *testing.T) domain.Invoice {
 	return found[0]
 }
 
-func (r *usageCancelRig) noPMNotified(invoiceID string) []int64 {
-	var out []int64
-	for _, inv := range r.noPM.got {
-		if inv.ID == invoiceID {
-			out = append(out, inv.AmountDueCents)
+func (r *usageCancelRig) emailed(invoiceID string) int {
+	n := 0
+	for _, id := range r.emailer.got {
+		if id == invoiceID {
+			n++
 		}
 	}
-	return out
+	return n
 }
 
 // A mid-period cancel bills the usage so far on a final invoice and collects
-// it in full: with a card, one charge of 3000c; with none, one no-card email
-// for 3000c.
+// it in full: with a card, one charge of 3000c; with none, the invoice email
+// once.
 //
 // Mutation seam: in subscription.Service.cancelOnce, drop the
 // collectFinalInvoice call → no charge and no email.
@@ -290,7 +289,7 @@ func TestCancel_FinalInvoiceBillsTheUsageAndIsCollected(t *testing.T) {
 				t.Fatalf("final invoice total=%dc credits_applied=%dc amount_due=%dc, want %dc of usage owed in full",
 					final.TotalAmountCents, final.CreditsAppliedCents, final.AmountDueCents, usageCents)
 			}
-			charges, notified := r.charger.charges(final.ID), r.noPMNotified(final.ID)
+			charges, emailed := r.charger.charges(final.ID), r.emailed(final.ID)
 			if card {
 				if len(charges) != 1 || charges[0] != usageCents {
 					t.Errorf("card on file: final invoice charges = %v, want one charge of %dc", charges, usageCents)
@@ -299,8 +298,8 @@ func TestCancel_FinalInvoiceBillsTheUsageAndIsCollected(t *testing.T) {
 				if len(charges) != 0 {
 					t.Errorf("no card: final invoice charges = %v, want none", charges)
 				}
-				if len(notified) != 1 || notified[0] != usageCents {
-					t.Errorf("no card: no-card email for the final invoice = %v, want one, for %dc", notified, usageCents)
+				if emailed != 1 {
+					t.Errorf("no card: final invoice emailed %d times, want once", emailed)
 				}
 			}
 		})
@@ -403,7 +402,6 @@ func newDunningRig(t *testing.T, name string, policy domain.DunningPolicy) *dunn
 	r.engine = e
 	e.SetIntervalReader(r.subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

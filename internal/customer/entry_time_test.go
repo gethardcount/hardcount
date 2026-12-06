@@ -18,10 +18,10 @@ type instantStore struct {
 	at []time.Time
 }
 
-func (s *instantStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer, emailChanged bool) (domain.Customer, error) {
+func (s *instantStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer) (domain.Customer, error) {
 	at, _ := clock.EffectiveNow(ctx)
 	s.at = append(s.at, at)
-	return s.memoryStore.UpdateTx(ctx, tx, c, emailChanged)
+	return s.memoryStore.UpdateTx(ctx, tx, c)
 }
 
 func (s *instantStore) UpsertBillingProfileTx(ctx context.Context, tx *sql.Tx, tenantID string, bp domain.CustomerBillingProfile) (domain.CustomerBillingProfile, error) {

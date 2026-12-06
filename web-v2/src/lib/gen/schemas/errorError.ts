@@ -52,9 +52,9 @@ export type ErrorError = {
      * lists, spelled and cased as listed. Any other field, or one
      * the server sets (such as `id`), is refused with 422 and
      * `param` naming it. An operation with no request body lists
-     * no fields: send no body, `{}` or `null`. The Stripe and
-     * Postmark webhooks and the LiteLLM callback take their
-     * sender's body as it comes.
+     * no fields: send no body, `{}` or `null`. The Stripe
+     * webhook and the LiteLLM callback take their sender's body
+     * as it comes.
      */
   param?: string;
 };

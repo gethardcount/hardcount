@@ -13,9 +13,8 @@ const PublicTokenPrefix = "hc_pinv_"
 
 // GeneratePublicToken creates a 256-bit random token for the hosted invoice
 // page. The token is the URL — non-guessable by design and shareable via
-// email or any public channel. Prefix mirrors the hc_pt_ style used by
-// payment-update tokens; livemode is NOT encoded in the token because the
-// server resolves it from the underlying invoice row.
+// email or any public channel. Livemode is NOT encoded in the token because
+// the server resolves it from the underlying invoice row.
 func GeneratePublicToken() string {
 	buf := make([]byte, 32)
 	rand.Read(buf)

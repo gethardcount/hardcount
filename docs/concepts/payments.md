@@ -41,12 +41,9 @@ any other tax ID there. A change to the display name does not reach Stripe.
    When the retries run out, your dunning policy decides what happens.
 
 With no card saved, step 3 cannot run. Dunning starts at once. Once email
-is set up, the customer gets an email at once: a link to add a card when
-Stripe is connected and `PAYMENT_UPDATE_URL` and `PAYMENT_UPDATE_RETURN_URL`
-are set, or the invoice itself when Stripe is not connected. With Stripe
-connected and either address unset, no email goes out at once. Each dunning
-retry then sends a reminder. Once they add a card, the next billing run
-charges it.
+is set up, the customer is emailed the invoice at once. Each dunning retry
+then sends a reminder. Once they add a card, the next billing run charges
+it.
 
 An amount below Stripe's minimum charge, such as $0.50 in USD, is not
 charged and starts no retries. The invoice stays open

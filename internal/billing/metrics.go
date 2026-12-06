@@ -130,8 +130,8 @@ func recordAutoChargeRetry(result string) {
 }
 
 // recordScheduledCleanup records rows purged by a scheduled cleanup task.
-// Label values match the target table (e.g. "idempotency_keys",
-// "payment_tokens") so operators can alert per-table on sudden surges.
+// Label values match the target table (e.g. "idempotency_keys") so
+// operators can alert per-table on sudden surges.
 func recordScheduledCleanup(table string, rows int) {
 	if rows <= 0 {
 		return

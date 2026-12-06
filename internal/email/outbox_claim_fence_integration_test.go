@@ -250,7 +250,7 @@ func TestEmailOutbox_StaleDLQMarkDoesNotFailTheNewClaim(t *testing.T) {
 	var finishB func()
 	if _, err := f.store.ProcessBatch(f.ctx, 5, func(context.Context, email.OutboxRow) error {
 		_, finishB = f.claimAgain(t, id, nil)
-		return fmt.Errorf("check recipient: %w", email.ErrRecipientSuppressed)
+		return fmt.Errorf("check recipient: %w", email.ErrInvalidRecipient)
 	}); err != nil {
 		t.Fatalf("claim A: process batch: %v", err)
 	}

@@ -20,11 +20,9 @@ func (s *Server) handleWhoami(w http.ResponseWriter, req *http.Request) {
 	}
 	c := auth.CallerOf(ctx)
 	out := map[string]any{
-		"tenant_id": c.TenantID,
-		"livemode":  live,
-		// can_email_setup_links lets the invoice page offer "Email a payment-method link".
-		"can_email_setup_links": s.setupLinksEmailable,
-		"can_send_invites":      s.membersSvc.CanInvite(),
+		"tenant_id":        c.TenantID,
+		"livemode":         live,
+		"can_send_invites": s.membersSvc.CanInvite(),
 		// smtp_configured lets any page show one global "email is
 		// off" notice instead of repeating it on every record.
 		"smtp_configured": s.EmailSender.IsConfigured(),

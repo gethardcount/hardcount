@@ -109,14 +109,9 @@ func (m *memoryStore) WithCustomerRulesLock(_ context.Context, tenantID, id stri
 	return fn(nil, c)
 }
 
-func (m *memoryStore) UpdateTx(_ context.Context, _ *sql.Tx, c domain.Customer, emailChanged bool) (domain.Customer, error) {
+func (m *memoryStore) UpdateTx(_ context.Context, _ *sql.Tx, c domain.Customer) (domain.Customer, error) {
 	if _, ok := m.customers[c.ID]; !ok {
 		return domain.Customer{}, errs.ErrNotFound
-	}
-	if emailChanged {
-		c.EmailStatus = domain.EmailStatusUnknown
-		c.EmailLastBouncedAt = nil
-		c.EmailBounceReason = ""
 	}
 	m.customers[c.ID] = c
 	return c, nil
@@ -142,37 +137,6 @@ func (m *memoryStore) SetStripeCustomerID(_ context.Context, tenantID, customerI
 		return errs.ErrNotFound
 	}
 	c.StripeCustomerID = stripeCustomerID
-	m.customers[customerID] = c
-	return nil
-}
-
-func (m *memoryStore) MarkEmailBounced(_ context.Context, tenantID, customerID, reason string) error {
-	c, ok := m.customers[customerID]
-	if !ok || c.TenantID != tenantID {
-		return errs.ErrNotFound
-	}
-	if c.EmailStatus == domain.EmailStatusComplained {
-		// Mirror the store's monotonic guard: a bounce never
-		// downgrades a complaint (benign no-op).
-		return nil
-	}
-	now := time.Now().UTC()
-	c.EmailStatus = domain.EmailStatusBounced
-	c.EmailLastBouncedAt = &now
-	c.EmailBounceReason = reason
-	m.customers[customerID] = c
-	return nil
-}
-
-func (m *memoryStore) MarkEmailComplained(_ context.Context, tenantID, customerID, reason string) error {
-	c, ok := m.customers[customerID]
-	if !ok || c.TenantID != tenantID {
-		return errs.ErrNotFound
-	}
-	now := time.Now().UTC()
-	c.EmailStatus = domain.EmailStatusComplained
-	c.EmailLastBouncedAt = &now
-	c.EmailBounceReason = reason
 	m.customers[customerID] = c
 	return nil
 }

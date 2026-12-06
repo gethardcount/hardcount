@@ -83,23 +83,6 @@ func goldenSubscription() Subscription {
 	}
 }
 
-func goldenCustomer() Customer {
-	return Customer{
-		ID:                 "hc_cus_golden",
-		TenantID:           "hc_ten_golden",
-		ExternalID:         "acme-1",
-		DisplayName:        "Acme Inc",
-		Email:              "billing@acme.example",
-		Status:             CustomerStatusActive,
-		EmailStatus:        EmailStatusBounced,
-		EmailLastBouncedAt: at(0),
-		EmailBounceReason:  "mailbox does not exist",
-		StripeCustomerID:   "cus_golden",
-		CreatedAt:          goldenAt.Add(-60 * 24 * time.Hour),
-		UpdatedAt:          goldenAt,
-	}
-}
-
 func goldenPaymentMethod() PaymentMethodView {
 	return PaymentMethodView{
 		ID: "hc_pm_golden", CustomerID: "hc_cus_golden", Type: "card", Chargeable: true,
@@ -183,8 +166,6 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		return SubscriptionWebhookData(goldenSubscription(), nil)
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "operator"})
-	case EventCustomerEmailBounced, EventCustomerEmailComplained:
-		return CustomerWebhookData(goldenCustomer(), map[string]any{"reason": "mailbox does not exist"})
 	case EventDunningStarted, EventDunningResolved:
 		return DunningRunWebhookData(goldenDunningRun(), nil)
 	case EventDunningEscalated:
@@ -307,7 +288,8 @@ func TestWebhookEventCustomerID(t *testing.T) {
 	}{
 		{EventInvoicePaid, InvoiceWebhookData(goldenInvoice(), nil), "hc_cus_golden"},
 		{EventSubscriptionCreated, SubscriptionWebhookData(goldenSubscription(), nil), "hc_cus_golden"},
-		{EventCustomerEmailBounced, CustomerWebhookData(goldenCustomer(), nil), "hc_cus_golden"},
+		// A customer.* event stored before migration 00275 names the customer by id.
+		{"customer.email_bounced", map[string]any{"customer": map[string]any{"id": "hc_cus_golden"}, "reason": "x"}, "hc_cus_golden"},
 		{EventPaymentMethodAttached, PaymentMethodWebhookData(goldenPaymentMethod(), nil), "hc_cus_golden"},
 		{EventDunningStarted, DunningRunWebhookData(goldenDunningRun(), nil), "hc_cus_golden"},
 		{EventCreditBalanceLow, CreditBalanceWebhookData(goldenCreditBalance(), nil), "hc_cus_golden"},

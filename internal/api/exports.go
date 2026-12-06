@@ -28,9 +28,9 @@ import (
 // scoped by RLS through the standard Bearer-key auth chain.
 //
 // Each endpoint runs its own query (StreamForExport on its store), not the
-// store's List method. List's SELECT does not carry two columns the CSVs
-// promise, customers.email_status and usage_events.origin. So an export built
-// on List would leave them blank. An export's columns are its own contract.
+// store's List method. List's SELECT does not carry a column the CSVs
+// promise, usage_events.origin. So an export built on List would leave it
+// blank. An export's columns are its own contract.
 //
 // Streaming: one snapshot transaction per export, and one query. Rows go to
 // the csv.Writer as they are scanned, with a flush every exportPageSize rows.
@@ -349,7 +349,7 @@ func (h *exportsHandler) exportCustomers(w http.ResponseWriter, r *http.Request)
 
 	if err := cw.Write([]string{
 		"id", "external_id", "display_name", "email", "status",
-		"email_status", "created_at", "updated_at",
+		"created_at", "updated_at",
 	}); err != nil {
 		return
 	}
@@ -359,7 +359,6 @@ func (h *exportsHandler) exportCustomers(w http.ResponseWriter, r *http.Request)
 		if err := cw.Write([]string{
 			c.ID, csvSafe(c.ExternalID), csvSafe(c.DisplayName), csvSafe(c.Email),
 			string(c.Status),
-			string(c.EmailStatus),
 			c.CreatedAt.UTC().Format(time.RFC3339),
 			c.UpdatedAt.UTC().Format(time.RFC3339),
 		}); err != nil {

@@ -19,13 +19,6 @@ export type GetWhoami200 = {
   /** The mode the credential works in, true for live. */
   livemode: boolean;
   /**
-     * Whether this server can email a customer a link to add
-     * a payment method. False when email sending (SMTP),
-     * PAYMENT_UPDATE_URL or PAYMENT_UPDATE_RETURN_URL is not
-     * set up; resending a setup link then fails.
-     */
-  can_email_setup_links: boolean;
-  /**
      * Whether this server can invite a teammate. False when
      * email sending (SMTP) or DASHBOARD_BASE_URL is not set
      * up; inviting then fails with 409.

@@ -189,7 +189,7 @@ and run every time:
   each event's `idempotency_key`.
 - Sign-in, password reset and invites (`/v1/auth…`) and `/v1/bootstrap`.
 - The public pages (`/v1/public/…`).
-- The routes Stripe and Postmark call (`/v1/webhooks…`).
+- The route Stripe calls (`/v1/webhooks…`).
 - The requests whose answer carries a secret shown only once. Hardcount
   does not keep that answer, so a retry runs the request again. If you lose
   the answer:

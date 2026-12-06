@@ -9,11 +9,10 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Protection | Key or method | Used for |
 |---|---|---|
 | **Encrypted** | AES-256-GCM with `HARDCOUNT_ENCRYPTION_KEY` | Customer names, emails, phone numbers and tax IDs, signing secrets, Stripe keys, hosted invoice links |
-| **Blind index** | HMAC-SHA256 with `HARDCOUNT_EMAIL_BIDX_KEY` | Finding a customer by email (for bounce reports) without reading the encrypted address |
 | **Hashed** | bcrypt, or SHA-256 | Passwords, API keys, session IDs, link tokens |
 | **Plain** | None | Everything else, including the copies listed under [Known gaps](#known-gaps) |
 
-`HARDCOUNT_ENCRYPTION_KEY` is required in production. Elsewhere, without it, the "encrypted" fields are stored in plain text and start-up logs a warning. Both keys: [Settings, Security and keys](../settings.md#security-and-keys). Hardcount has no built-in rotation for either key.
+`HARDCOUNT_ENCRYPTION_KEY` is required in production. Elsewhere, without it, the "encrypted" fields are stored in plain text and start-up logs a warning. The key: [Settings, Security and keys](../settings.md#security-and-keys). Hardcount has no built-in rotation for it.
 
 ## Personal and sensitive data
 
@@ -22,7 +21,7 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Data | Where | At rest | Also appears in |
 |---|---|---|---|
 | Customer display name | `customers.display_name` | Encrypted | Customer CSV export, audit log (plain), Stripe, emails, outbound webhooks |
-| Customer email and CC addresses | `customers.email`, `customers.additional_emails` | Encrypted, plus the blind index `customers.email_bidx` | Customer CSV export, email queue (plain), server log, Stripe, emails, outbound webhooks |
+| Customer email and CC addresses | `customers.email`, `customers.additional_emails` | Encrypted | Customer CSV export, email queue (plain), server log, Stripe, emails, outbound webhooks |
 | Legal name, phone | `customer_billing_profiles.legal_name`, `.phone` | Encrypted | Stripe; the legal name in the audit log (plain) |
 | Postal address | `customer_billing_profiles.address_line1` to `.country` | Plain | Stripe, Stripe Tax, tax records, issued invoices, invoice PDFs |
 | Tax ID | `customer_billing_profiles.tax_id` | Encrypted | `invoices.tax_id` and tax records (plain), Stripe, invoice PDFs |
@@ -57,7 +56,7 @@ The database holds no SMTP password, database password or encryption key. Those 
 | Destination | When | What is sent |
 |---|---|---|
 | **Stripe: customers**, with the account's own keys | Off until the account connects Stripe in Settings → Payments | Email, name (the legal name if set), phone, address, tax-exempt status, tax ID, and Hardcount's account and customer IDs |
-| **Stripe: payments** | The same | Amount, currency, "Invoice" and its number, and Hardcount's invoice number and invoice, account and customer IDs. A hosted Checkout page gets this as one line, "Invoice" and its number, for the amount due. A refund sends the amount and the credit note ID. A card setup page sends Hardcount's account and customer IDs, and the invoice ID when it comes from a payment-update link. No invoice lines and no PDF. |
+| **Stripe: payments** | The same | Amount, currency, "Invoice" and its number, and Hardcount's invoice number and invoice, account and customer IDs. A hosted Checkout page gets this as one line, "Invoice" and its number, for the amount due. A refund sends the amount and the credit note ID. A card setup page sends Hardcount's account and customer IDs. No invoice lines and no PDF. |
 | **Stripe Tax** | Off. On when the account picks Stripe Tax as its tax provider (the default is manual rates) | The customer's address, tax ID and its type, the currency, each line's amount, quantity and tax code, and Hardcount's invoice ID (or credit note reference) on the recorded transaction |
 | **Your email server** | Off until `SMTP_HOST` is set | Recipient and CC addresses, the customer's name, invoice number and amount, links, and the invoice PDF, which shows the buyer's name, address and tax ID. Invites and password resets go to dashboard users' addresses; an invite names the inviter's email. |
 | **Webhook endpoints** | Off until an account adds an endpoint | Each event, signed, with the resource as the API returns it. A customer event carries the customer's name and email. Only `https://` addresses, except `localhost` outside production. Private, reserved, link-local and cloud metadata addresses are refused, and loopback addresses in production, when the endpoint is saved and on every connection. |
@@ -86,7 +85,6 @@ Logs are JSON on standard output. Where they go, and how long they stay, is up t
 | Usage events, outbound webhook events and deliveries, Stripe events, tax records | Kept. No cleanup job. |
 | Email queue | Links and the PDF are removed once an email is sent or skipped. An email that fails for good keeps them, so it can be sent again. The row, with recipient and customer name, stays. |
 | Idempotency answers | Kept 24 hours, then deleted by a background job. |
-| Payment-update tokens | Deleted 7 days after they expire. |
 | Sign-in throttle counters | Deleted after 24 hours without an attempt; a browser that signed in is remembered for 180 days. |
 | Sessions and other link tokens | Expire (a session after 7 days). The rows stay. |
 | Stripe keys | Deleted when the account disconnects Stripe. |

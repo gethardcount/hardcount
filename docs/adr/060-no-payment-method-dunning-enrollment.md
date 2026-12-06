@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30 and 2026-11-01).
+Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30, 2026-11-01 and 2026-12-07).
 
 ## Summary
 
-An unpaid invoice whose customer has no usable card enters dunning (the retry-and-escalate process), like a declined charge. Without this, the subscription stayed active and kept billing with no path to a final decision. The retries count as failed attempts, so the run ends in the policy's final actions, and adding a card mid-run lets the collector charge the invoice. Amended 2026-10-08: the auto-charge collector starts the run itself when money is still owed and no card exists ([ADR-116](116-collection-intent-at-finalize-one-collector.md)), and the separate enrollment sweeps were deleted. Amended 2026-10-30: without Stripe for the invoice's mode no card can be added, so the customer is emailed the invoice itself once, not a card-setup link. The run's retries then charge nothing and remind the customer to pay the invoice, and the run still ends in the policy's final actions. Amended 2026-11-01: without Stripe, the invoice email and the final notice ask the customer to pay as arranged, with a **View invoice** button, because the hosted page they link can't take a payment. Status: active, amended; tenants with dunning disabled are skipped.
+An unpaid invoice whose customer has no usable card enters dunning (the retry-and-escalate process), like a declined charge. Without this, the subscription stayed active and kept billing with no path to a final decision. The retries count as failed attempts, so the run ends in the policy's final actions, and adding a card mid-run lets the collector charge the invoice. Amended 2026-10-08: the auto-charge collector starts the run itself when money is still owed and no card exists ([ADR-116](116-collection-intent-at-finalize-one-collector.md)), and the separate enrollment sweeps were deleted. Amended 2026-10-30: without Stripe for the invoice's mode no card can be added, so the customer is emailed the invoice itself once, not a card-setup link. The run's retries then charge nothing and remind the customer to pay the invoice, and the run still ends in the policy's final actions. Amended 2026-11-01: without Stripe, the invoice email and the final notice ask the customer to pay as arranged, with a **View invoice** button, because the hosted page they link can't take a payment. Amended 2026-12-07: with Stripe connected too, the customer is emailed the invoice, because the card-update link is removed. Status: active, amended; tenants with dunning disabled are skipped.
 
 ## Context
 
@@ -233,3 +233,23 @@ above instead.
 **Not settled here.** An invoice Stripe refused as below its minimum charge
 has no Pay button on the hosted page either. Its invoice email, sent by the
 operator's **Email invoice**, still offers **View & pay invoice**.
+
+## Amendment (2026-12-07): the invoice email with Stripe connected too
+
+**Problem.** With Stripe connected, the no-card arm emailed a card-update
+link: a token, a public page, a Stripe setup session and a resend route, kept
+apart from the setup link an operator sends from the customer's page. It was a
+second way to do one thing, and it needed two more server addresses
+(`PAYMENT_UPDATE_URL`, `PAYMENT_UPDATE_RETURN_URL`).
+
+**Decision.** The card-update link is removed (migration 00274). Every
+no-card invoice takes the 2026-10-30 path's first contact: the collector
+emails the invoice once, stamped in `invoice_emailed_at`, and the run starts.
+With Stripe connected the invoice email keeps its **View & pay invoice**
+button, so the customer can pay on the hosted page, which saves their card. A
+link to add a card without paying is the operator's, from the customer's
+page.
+
+**Old data.** `no_pm_notified_at` and the token table are dropped. A queued
+card-update email is marked failed, without its link. Sent ones keep their
+activity lines. A link already in a customer's inbox answers 404.

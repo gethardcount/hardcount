@@ -928,7 +928,7 @@ export default function SettingsPage() {
                         <p className="text-xs text-destructive mt-1">{formErrors.default_product_tax_code.message}</p>
                       ) : (
                         <p className="text-xs text-muted-foreground mt-1">
-                          Fallback Stripe tax code used when a plan doesn't specify one.{' '}
+                          Stripe tax code of every invoice line.{' '}
                           <code className="font-mono">txcd_10103001</code> = SaaS business use.{' '}
                           <a href="https://docs.stripe.com/tax/tax-codes" target="_blank" rel="noreferrer"
                              className="underline underline-offset-2 hover:text-foreground inline-flex items-center gap-0.5">

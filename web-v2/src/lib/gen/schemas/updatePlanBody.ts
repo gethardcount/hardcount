@@ -30,10 +30,4 @@ export type UpdatePlanBody = {
      * the plan. `active` brings it back.
      */
   status?: UpdatePlanBodyStatus;
-  /**
-     * A Stripe product tax code, `txcd_` and 8 digits. Omit to
-     * keep the current code; an empty string clears it. See
-     * `tax_code` on Plan for which invoice lines carry it.
-     */
-  tax_code?: string;
 };

@@ -21,12 +21,9 @@ type attentionContext struct {
 
 	// CustomerHasEmail is true ONLY when the customer confirmably has an
 	// email address on file. Consumed only by the no_payment_method
-	// classifier: the engine's finalize-time setup-link email
-	// (NotifyNoPaymentMethod) skips when there's no address (a typed,
-	// reported skip since 2026-07-10 — but per-invoice send state still
-	// isn't observable here), so
-	// the banner must not claim "we emailed a link" — and must not offer a
-	// resend that cannot send — in that case. Zero-value (false) is the
+	// classifier: the collector's invoice email skips when there's no
+	// address (per-invoice send state isn't observable here), so the
+	// banner must not claim the invoice was emailed in that case. Zero-value (false) is the
 	// conservative default and also covers "couldn't determine" (read
 	// error / no reader): the false-branch copy states engine behavior,
 	// not this customer's email state, so it stays honest either way. The
@@ -49,8 +46,7 @@ type attentionContext struct {
 	// + "Retry now" so the operator gets agency without waiting.
 	//
 	// The no-payment-method notices read it too (ADR-060 amendment
-	// 2026-10-30): without Stripe no card can be added online, so they say
-	// the invoice is emailed instead of a setup link. The unpaid top-up
+	// 2026-10-30): without Stripe no card can be added online. The unpaid top-up
 	// notice reads it as well: without Stripe its payment page can't take a
 	// card, so it offers no payment link. Unlike the other fields, its zero
 	// value (false) is not the old behaviour: it selects the no-Stripe copy. The invoice service reads it for every page; a
@@ -65,15 +61,6 @@ type attentionContext struct {
 	// reads don't pay a dunning lookup per row). Zero-value (false) keeps
 	// the pre-escalation banner — safe for callers without the signal.
 	DunningEscalated bool
-
-	// SetupLinkEmailOff is true when this server cannot email a setup link:
-	// SMTP is not set up, or PAYMENT_UPDATE_URL (the page the link opens) is
-	// unset, in which case the sender refuses. Read only by the
-	// no-payment-method and recovery-ended notices: with it set, no setup
-	// link can have been emailed and Resend would fail, so the notice says so
-	// and offers the customer page instead. Zero value (false) means sending
-	// works — what every production boot wires explicitly.
-	SetupLinkEmailOff bool
 
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
 	// hosted invoice page offers no Pay button (Stripe would have no page to
@@ -90,12 +77,10 @@ type attentionContext struct {
 	SetupLinkCopyOff bool
 
 	// InvoiceEmailOff is true when this server cannot send email at all (SMTP
-	// is not set up). Read by the no-payment-method notices while Stripe is
-	// not connected (StripeConnected false): the collector then emails the
-	// customer the invoice instead of a setup link (ADR-060 amendment
-	// 2026-10-30), and refuses without SMTP. Read by the unpaid top-up notice
-	// too, which then offers no Email payment link. Zero value (false) means
-	// sending works.
+	// is not set up). Read by the no-payment-method notices: the collector
+	// emails the customer the invoice no card can pay, and refuses without
+	// SMTP. Read by the unpaid top-up notice too, which then offers no Email
+	// payment link. Zero value (false) means sending works.
 	InvoiceEmailOff bool
 
 	// Now is wall-clock now, used only to age the in-flight payment banner
@@ -862,160 +847,64 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose
 // customer has no PaymentSetup ready. The invoice IS queued
 // (auto_charge_pending) and dunning ages it out — but automation cannot
-// conjure the card, so the operator/customer is the mover.
+// conjure the card, so the operator/customer is the mover. The collector
+// emails the customer the invoice once.
 //
-// Message line 1 says what happens to THIS invoice when a card arrives: the
-// automatic charge collects it. Line 2 says what happened to the setup link,
-// which depends on two signals: whether the customer has an email and
-// whether this server can send email at all.
-//
-// Once dunning has escalated, the notice becomes "Payment recovery ended";
-// line 2 appears only when no setup link can be emailed, to say why Resend
-// is missing.
+// Message line 1 says what happens to THIS invoice: with Stripe, the
+// automatic charge collects it once a card arrives; without Stripe, no card
+// can be added online. Line 2 says what happened to the invoice email,
+// from whether the customer has an email address and whether this server
+// can send email.
 //
 // Severity = warning (operator action required, not financially
 // broken). Promoting to critical would make a perfectly normal "send-
 // invoice" collection mode look alarming.
-func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	since := inv.UpdatedAt
-	if !atc.StripeConnected {
-		return classifyNoPaymentMethodNoStripe(inv, atc, since)
-	}
-	// Resend can only send to an address, from a server that can send.
-	canEmail := atc.CustomerHasEmail && !atc.SetupLinkEmailOff
-
-	// What adding a card does. The charge-on-attach promise is the server's
-	// own (post-ADR-013 the scheduler picks the invoice up the moment a
-	// PaymentSetup flips to ready, Chargebee's "Collect Invoice on Card
-	// Update"), and it lives HERE, server-owned, so the client can't drift a
-	// duplicate copy of it (it used to hardcode one).
-	const charge = "This invoice is charged automatically once the customer adds a card."
-
-	// What happened to the setup link. Card details are always a customer
-	// action (PCI: entered by the cardholder on Stripe's hosted page); the
-	// operator's levers are resending the emailed link and the customer
-	// page, whose "Add payment method" dialog copies the link to share
-	// directly or lets them add an email address.
-	//
-	// "is emailed … once" states the engine's send-once behavior
-	// (no_pm_notified_at) rather than asserting this invoice's send, which
-	// the outbox may still fail; the Details point at where delivery shows.
-	//
-	// With SetupLinkCopyOff the customer page can't make a link to copy
-	// (no CUSTOMER_PORTAL_URL), so the notice doesn't offer that.
-	const copyFix = " To copy a setup link from the customer page, set CUSTOMER_PORTAL_URL to your dashboard's address."
-	var emailLine, emailDetail string
-	switch {
-	case !atc.CustomerHasEmail && atc.SetupLinkCopyOff:
-		emailLine = "Setup links are emailed only to customers with an email address, and this server can't make one to copy."
-		emailDetail = "Adding an email address on the customer page lets Hardcount send the link." + copyFix
-	case !atc.CustomerHasEmail:
-		// False also when the customer read failed, so the sentence states
-		// Hardcount's rule rather than this customer's state: honest either way,
-		// and the customer page shows the real address.
-		emailLine = "Setup links are emailed only to customers with an email address, so copy one from the customer page and send it."
-		emailDetail = "Adding an email address on the customer page lets Hardcount send the link."
-	case atc.SetupLinkEmailOff && atc.SetupLinkCopyOff:
-		emailLine = "This server can't email setup links or make one to copy, so none was sent."
-		emailDetail = "To let Hardcount email setup links, set up email sending (SMTP) and the payment-update page addresses (PAYMENT_UPDATE_URL and PAYMENT_UPDATE_RETURN_URL)." + copyFix
-	case atc.SetupLinkEmailOff:
-		emailLine = "This server can't email setup links, so none was sent; copy one from the customer page instead."
-		emailDetail = "To let Hardcount email setup links, set up email sending (SMTP) and the payment-update page addresses (PAYMENT_UPDATE_URL and PAYMENT_UPDATE_RETURN_URL)."
-	case atc.SetupLinkCopyOff:
-		emailLine = "A setup link is emailed to the customer once; use Resend setup link to send it again."
-		emailDetail = "The invoice's activity shows whether the email was sent." + copyFix
-	default:
-		emailLine = "A setup link is emailed to the customer once; use Resend setup link to send it again."
-		emailDetail = "The invoice's activity shows whether the email was sent. The customer page can also copy the link to share directly."
-	}
-
-	actions := []domain.AttentionActionItem{
-		{Code: domain.AttentionActionAddPaymentMethod, Label: "Open customer page"},
-	}
-	if canEmail {
-		actions = append([]domain.AttentionActionItem{
-			{Code: domain.AttentionActionSendReminder, Label: "Resend setup link"},
-		}, actions...)
-	}
-
-	// Dunning has escalated: automatic recovery ended without collecting and
-	// the policy's final step ran. The pre-escalation framing is no longer
-	// the whole story (2026-07-22 audit, P1-4).
-	if atc.DunningEscalated {
-		msg := "Retries stopped; this invoice is charged automatically once the customer adds a card."
-
-		// When no setup link can be emailed, the Resend button is missing and
-		// the reason must show up front, not only in Details. When one can,
-		// the Resend button is there and the email line stays in Details.
-		const ended = "Automatic payment recovery ended without collecting, and the recovery policy's final step ran. " +
-			"Check the subscription to see what that step did."
-		detail := joinDetail(ended, emailLine+" "+emailDetail)
-		if !canEmail {
-			msg += "\n" + emailLine
-			detail = joinDetail(ended, emailDetail)
-		}
-		return &domain.Attention{
-			Severity: domain.AttentionSeverityWarning,
-			Reason:   domain.AttentionReasonDunningExhausted,
-			Code:     "payment.dunning_exhausted",
-			Message:  msg,
-			Detail:   detail,
-			DocURL:   docURL("dunning-exhausted"),
-			Actions:  actions,
-			Since:    &since,
-			DueBy:    inv.DueAt,
-		}
-	}
-
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityWarning,
-		Reason:   domain.AttentionReasonNoPaymentMethod,
-		Code:     "payment.no_payment_method",
-		Message:  charge + "\n" + emailLine,
-		Detail:   emailDetail,
-		DocURL:   docURL("no-payment-method"),
-		Actions:  actions,
-		Since:    &since,
-		DueBy:    inv.DueAt,
-	}
-}
-
-// classifyNoPaymentMethodNoStripe is the no-payment-method notice while
-// Stripe is not connected for the invoice's mode (ADR-060 amendment
-// 2026-10-30). No card can be added online, so the collector emails the
-// customer the invoice once instead of a setup link, and payment recovery
-// reminds them to pay it. There is no setup link to resend; the customer
-// page stays the operator's lever. Line 2 says what happened to the invoice
-// email, from the same two facts as the setup-link copy: whether the customer
-// has an email address, and whether this server can send email.
 //
 // StripeConnected is false also when its read failed (logged); the notice
 // then says Stripe isn't connected, which is display only: the collector
 // itself reads the connection again and refuses to act on an error.
-func classifyNoPaymentMethodNoStripe(inv domain.Invoice, atc attentionContext, since time.Time) *domain.Attention {
-	const noStripe = "Stripe isn't connected in this mode, so no card can be added online."
+func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.Attention {
+	since := inv.UpdatedAt
 	var emailLine string
 	switch {
 	case !atc.CustomerHasEmail:
+		// False also when the customer read failed, so the sentence states
+		// Hardcount's rule rather than this customer's state.
 		emailLine = "The invoice is emailed only to customers with an email address; add one on the customer page."
 	case atc.InvoiceEmailOff:
 		emailLine = "This server can't send email, so the invoice was not emailed to the customer."
 	default:
 		emailLine = "The invoice is emailed to the customer once."
 	}
-	const detail = "Payment recovery reminds the customer to pay the invoice. To collect by card, connect Stripe under Settings. " +
-		"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."
 	actions := []domain.AttentionActionItem{{Code: domain.AttentionActionAddPaymentMethod, Label: "Open customer page"}}
 
+	var lead, retriesStopped, detail string
+	if atc.StripeConnected {
+		// The charge-on-attach promise is the server's own: the sweep
+		// charges the invoice once a PaymentSetup is ready.
+		lead = "This invoice is charged automatically once the customer adds a card."
+		retriesStopped = "Retries stopped; this invoice is charged automatically once the customer adds a card."
+		// Card details are always a customer action, on Stripe's page; the
+		// customer page emails or copies the link to it.
+		detail = "The invoice's activity shows whether the email was sent. The customer page sends the customer a link to add a card."
+		if atc.SetupLinkCopyOff {
+			detail = "The invoice's activity shows whether the email was sent. To send the customer a link to add a card from the customer page, set CUSTOMER_PORTAL_URL to your dashboard's address."
+		}
+	} else {
+		lead = "Stripe isn't connected in this mode, so no card can be added online."
+		retriesStopped = "Retries stopped; " + lead
+		detail = "Payment recovery reminds the customer to pay the invoice. To collect by card, connect Stripe under Settings. " +
+			"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."
+	}
+
 	if atc.DunningEscalated {
-		msg := "Retries stopped; " + noStripe
 		const ended = "Automatic payment recovery ended without collecting, and the recovery policy's final step ran. " +
 			"Check the subscription to see what that step did."
 		return &domain.Attention{
 			Severity: domain.AttentionSeverityWarning,
 			Reason:   domain.AttentionReasonDunningExhausted,
 			Code:     "payment.dunning_exhausted",
-			Message:  msg + "\n" + emailLine,
+			Message:  retriesStopped + "\n" + emailLine,
 			Detail:   joinDetail(ended, detail),
 			DocURL:   docURL("dunning-exhausted"),
 			Actions:  actions,
@@ -1027,7 +916,7 @@ func classifyNoPaymentMethodNoStripe(inv domain.Invoice, atc attentionContext, s
 		Severity: domain.AttentionSeverityWarning,
 		Reason:   domain.AttentionReasonNoPaymentMethod,
 		Code:     "payment.no_payment_method",
-		Message:  noStripe + "\n" + emailLine,
+		Message:  lead + "\n" + emailLine,
 		Detail:   detail,
 		DocURL:   docURL("no-payment-method"),
 		Actions:  actions,

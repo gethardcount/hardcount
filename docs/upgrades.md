@@ -99,6 +99,92 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00275: bounce tracking is removed
+
+Hardcount no longer records that a customer's address bounced or marked an
+email as spam, and **emails those addresses again**. Turn on your email
+provider's suppression list (a do-not-send list) so it stops sending to them
+([Email setup](ops/email-setup.md#bounces-and-spam-complaints)). An address
+the SMTP server rejects while Hardcount is connected still ends that email
+failed at once.
+
+**Before you upgrade, list the customers marked,** on v0.12.0 and as the
+database owner, if you want to fix or remove their addresses first:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, id, external_id, email_status,
+       email_last_bounced_at, email_bounce_reason
+FROM customers
+WHERE email_status IN ('bounced', 'complained')
+ORDER BY tenant_id, livemode, external_id;
+```
+
+**The upgrade also:**
+
+- removes `customer.email_bounced`, `customer.email_complained` and
+  `customer.*` from each webhook endpoint's events, and switches off an
+  endpoint left with none. To list the endpoints it changes, run on v0.12.0:
+
+  ```sql
+  SET app.bypass_rls = 'on';
+  SELECT tenant_id, livemode, id, url, events
+  FROM webhook_endpoints
+  WHERE events ?| ARRAY['customer.email_bounced', 'customer.email_complained', 'customer.*']
+  ORDER BY tenant_id, livemode, id;
+  ```
+
+- drops `customers.email_status`, `email_last_bounced_at`,
+  `email_bounce_reason` and `email_bidx`, and `email_outbox.delivery_state`.
+  The customer API and its CSV export no longer return the email status, and
+  a sent email no longer says delivered, bounced or marked as spam: it says
+  sent.
+
+**After the upgrade:**
+
+1. In Postmark, delete the webhook that points at `/v1/webhooks/postmark`:
+   that route is gone and answers `404`.
+2. Remove `POSTMARK_WEBHOOK_USER`, `POSTMARK_WEBHOOK_PASS` and
+   `HARDCOUNT_EMAIL_BIDX_KEY` from your `.env`: nothing reads them.
+
+### Migration 00274: the card-update link is removed
+
+Hardcount no longer emails a customer with no card a link to add one. It
+emails them the invoice, once, as it already did without Stripe. With Stripe
+connected and `HOSTED_INVOICE_BASE_URL` set, the email's **View & pay
+invoice** button opens the hosted invoice page, where paying saves their
+card. Without `HOSTED_INVOICE_BASE_URL` the email has no payment link. To
+send a link that only adds a card, use **Add payment method** on the
+customer's page.
+
+**Links already sent stop working.** A link lasted 24 hours, so only those
+sent in the last day are affected; the customer lands on the dashboard's
+sign-in page. To list them, run this query on v0.12.0 as the database owner,
+then send each customer a link from their page after the upgrade:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, customer_id, invoice_id, expires_at
+FROM payment_update_tokens
+WHERE used_at IS NULL AND expires_at > now()
+ORDER BY tenant_id, livemode, expires_at;
+```
+
+**The upgrade also:**
+
+- marks a card-update email still queued as failed, without its link. Sent
+  ones keep their activity lines;
+- records an invoice whose card-update email went out as emailed, so its
+  customer is not emailed the invoice too;
+- drops the tokens and `invoices.no_pm_notified_at`.
+
+**After the upgrade,** remove `PAYMENT_UPDATE_URL` and
+`PAYMENT_UPDATE_RETURN_URL` from your `.env`: nothing reads them. Keep
+`CUSTOMER_PORTAL_URL`, which the customer page's links need. If
+`HOSTED_INVOICE_BASE_URL` is not set, set it to your hosted invoice page's
+address ([Email setup](ops/email-setup.md#what-breaks-when-a-setting-is-missing)),
+so the invoice email can be paid online.
+
 ### Migration 00272: yearly plans and anniversary billing are removed
 
 **Before you upgrade, run this query,** on v0.12.0 and as the database owner.

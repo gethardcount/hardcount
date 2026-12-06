@@ -92,18 +92,8 @@ type SubscriptionLabeler interface {
 	SubscriptionLabel(ctx context.Context, tenantID, subscriptionID string) (string, error)
 }
 
-// NoPaymentMethodNotifier emails the customer a payment-update link when a
-// finalized invoice can't be auto-charged because no payment method is on
-// file. Structurally identical to the billing engine's notifier of the same
-// name (wired to the same adapter in wire.go) — declared locally so the
-// invoice package doesn't import the billing engine (zero cross-domain
-// imports). Optional; nil means no-PM finalize just queues for retry.
-type NoPaymentMethodNotifier interface {
-	NotifyNoPaymentMethod(ctx context.Context, tenantID string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error)
-}
-
 // Collector collects one finalized invoice now: credits, then the saved card,
-// or the setup-link email when there is none. Satisfied by the billing
+// or the invoice email when there is none. Satisfied by the billing
 // engine's CollectInvoice, which is the same collector the auto-charge sweep
 // runs. Declared here so the invoice package doesn't import billing. at nil
 // means the instant bound on ctx.
@@ -175,19 +165,15 @@ type EmailEventRow struct {
 	ID        string
 	EmailType string
 	Status    string // pending / dispatched / failed / skipped
-	// DeliveryState is the provider-confirmed outcome layered over
-	// Status (ADR-098): unknown / delivered / bounced / complained.
-	DeliveryState string
-	To            string // resolved from payload
+	To        string // resolved from payload
 	// AttemptNumber pairs a dunning_warning email with the retry
 	// attempt it warns about (payload attempt_number = run.AttemptCount
 	// at send time). 0 for non-dunning types and legacy rows.
 	AttemptNumber int
 	// Trigger names why the row was enqueued (payload trigger), for
-	// types where two visually-identical rows can share one invoice —
-	// today the setup-link email: finalize_no_pm /
-	// auto_charge_retry_no_pm / operator_resend. Empty for legacy rows
-	// and types that carry no trigger.
+	// types where two visually-identical rows can share one invoice: a
+	// card-update email sent before migration 00274 (finalize_no_pm /
+	// auto_charge_retry_no_pm / operator_resend). Empty for other rows.
 	Trigger string
 	// EffectiveAt is the row's date: the instant the email's action decided
 	// (ADR-104).
@@ -248,7 +234,6 @@ type Handler struct {
 	emailSender     EmailSender
 	refundIssuer    RefundIssuer
 	auditLogger     auditWriter
-	noPMNotifier    NoPaymentMethodNotifier
 	auditStamps     AuditStampFetcher
 	subscriptions   SubscriptionLabeler
 	collector       Collector
@@ -300,8 +285,8 @@ func (h *Handler) SetEmailSender(sender EmailSender) {
 }
 
 // SetEmailConfigured records whether this server can send email
-// (email.Sender.IsConfigured at boot). Without it, send and resend-setup-link
-// answer 409 email_not_configured.
+// (email.Sender.IsConfigured at boot). Without it, send answers 409
+// email_not_configured.
 func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = configured }
 
 // SetAuditStamps wires the timeline's audit enrichment (ADR-104, ADR-128).
@@ -310,12 +295,6 @@ func (h *Handler) SetAuditStamps(f AuditStampFetcher) { h.auditStamps = f }
 // SetSubscriptionLabeler wires the subscription name the timeline links to
 // (ADR-128). Optional: when nil, rows carry no subscription link.
 func (h *Handler) SetSubscriptionLabeler(l SubscriptionLabeler) { h.subscriptions = l }
-
-// SetNoPaymentMethodNotifier wires the dispatcher behind the operator's
-// "resend payment setup link" action. Optional; nil disables the resend.
-func (h *Handler) SetNoPaymentMethodNotifier(n NoPaymentMethodNotifier) {
-	h.noPMNotifier = n
-}
 
 // SetCollector wires the collector that finalize calls right after the
 // commit. Optional; nil leaves a finalized invoice to the auto-charge sweep.
@@ -348,7 +327,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/void", h.void)
 	r.Post("/{id}/line-items", h.addLineItem)
 	r.Post("/{id}/send", h.sendEmail)
-	r.Post("/{id}/resend-setup-link", h.resendSetupLink)
 	r.Post("/{id}/collect", h.collectPayment)
 	r.Post("/{id}/refund", h.refund)
 	r.Post("/{id}/retry-tax", h.retryTax)
@@ -596,22 +574,17 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	// wrote the finalize audit row (finalizeHook). The tax retry finalizes a
 	// draft through the same hook, inside its tax write's transaction.
 
-	// No automatic "here's your invoice" email on finalize while Stripe is
-	// connected. Hardcount auto-charges the saved card (Stripe
-	// charge_automatically model), so the customer's touchpoint is the
-	// payment receipt on success (fired from the Stripe webhook) or the "set
-	// up payment method" email below when there's no card on file — matching
-	// cycle invoices and Stripe's auto-charge behavior, where finalizing an
-	// auto-charged invoice does NOT email the invoice. Without Stripe for the
-	// invoice's mode the collector below emails the invoice itself instead,
-	// once (ADR-060 amendment 2026-10-30), as for a send-invoice tenant.
-	// Operators can still send it explicitly via POST /{id}/send.
+	// Finalize emails nothing itself. A customer with a card is charged and
+	// gets the payment receipt (from the Stripe webhook), as in Stripe's
+	// charge_automatically model; one with no card is emailed the invoice,
+	// once, by the collector below. Operators can still send it explicitly
+	// via POST /{id}/send.
 
 	// Collect now through the billing engine's one collector (credits, then
-	// the card, or the setup-link email). The finalize write already queued
+	// the card, or the invoice email). The finalize write already queued
 	// the invoice, so if this is unwired or the process dies mid-call the
 	// auto-charge sweep collects it on its next tick. It runs on the
-	// request's instant, so the setup-link email it may enqueue carries the
+	// request's instant, so the invoice email it may enqueue carries the
 	// invoice's billing anchor (ADR-104).
 	if h.collector != nil {
 		h.collector.CollectInvoice(r.Context(), tenantID, inv.ID, nil)
@@ -645,109 +618,6 @@ func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, inv)
-}
-
-// noPMTriggerOperatorResend is the setup email's trigger when an operator
-// resends it, as billing's noPMTrigger values name the others.
-const noPMTriggerOperatorResend = "operator_resend"
-
-// resendSetupLink re-emails the customer the payment-METHOD setup link for a
-// finalized, unpaid invoice with no card on file — the "Resend setup link"
-// nudge on the no_payment_method attention card. It re-sends the SAME email the
-// engine auto-sent at finalize (NotifyNoPaymentMethod → Stripe Checkout in
-// SETUP mode → engine auto-charges once a card is attached), which matches that
-// state's auto-charge-on-attach model. This is deliberately distinct from
-// POST /{id}/send, which emails the hosted-invoice "pay this invoice" link
-// (Checkout in PAYMENT mode) — a different collection path for states where the
-// operator wants the customer to pay directly.
-func (h *Handler) resendSetupLink(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	inv, err := h.svc.Get(r.Context(), tenantID, id)
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "invoice")
-		return
-	}
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-	// Finalized-unpaid, or WRITTEN OFF and unpaid. Draft/voided/paid invoices
-	// have no setup link to resend.
-	//
-	// `uncollectible` is admitted because attaching a card is account-scoped
-	// payment-method capture, not payment of this invoice — the same
-	// distinction ADR-110 drew when it removed the customer's Pay button but
-	// deliberately KEPT the "add a payment method" button beside it. Without
-	// it, bad-debt recovery had no on-ramp: the operator's charge answers 422
-	// "customer has no payment method set up", terminal invoices expose no
-	// `attention` so the banner offering this action never renders, and this
-	// endpoint 409'd on status — a closed loop around the exact scenario
-	// recovery exists for, a customer returning with a NEW card (walked
-	// 2026-08-05, FLOW D6).
-	//
-	// The copy MUST differ: see notifyRecoveryScoped below.
-	collectible := (inv.Status == domain.InvoiceFinalized || inv.Status == domain.InvoiceUncollectible) &&
-		inv.PaymentStatus != domain.PaymentSucceeded
-	if !collectible {
-		respond.ConflictCoded(w, r, "", "invoice_not_collectible",
-			"setup link can only be resent for an unpaid invoice that is finalized or written off")
-		return
-	}
-	// The setup-link email tells the CUSTOMER "add a payment method and we'll
-	// collect it automatically". No charge path collects an invoice whose
-	// payment is in flight, so sending it would be a promise the engine cannot
-	// keep yet.
-	if b := domain.PaymentBlocksAction(inv, domain.ActionResendSetupLink); b.Blocked {
-		respond.ConflictCoded(w, r, "", b.Code, b.Message)
-		return
-	}
-	if h.noPMNotifier == nil {
-		slog.ErrorContext(r.Context(), "resend setup link: no-PM notifier not wired", "invoice_id", inv.ID)
-		respond.InternalError(w, r)
-		return
-	}
-	// Refuse before the notifier mints a single-use payment-update token
-	// for an email that cannot be delivered.
-	if !h.emailConfigured {
-		respond.FromError(w, r, errs.EmailNotConfigured(), "invoice")
-		return
-	}
-	// The TRUE cause: an operator clicked Resend. The row used to say
-	// "finalize_no_pm" — a finalize that never ran.
-	outcome, err := h.noPMNotifier.NotifyNoPaymentMethod(r.Context(), tenantID, inv, noPMTriggerOperatorResend)
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-	if outcome == domain.NotifySkippedNoEmail {
-		// Pre-fix this fell through to 200 {"status":"sent"} — a success
-		// toast for a send that never happened (the notifier's no-email
-		// skip was a silent nil). The typed outcome makes the endpoint
-		// honest: nothing was sent, tell the operator what works instead.
-		msg := "customer has no email on file — add one on the customer record, or copy the setup link from the customer page and share it directly"
-		if h.svc.setupLinkCopyOff {
-			// The customer page can't make a link to copy without
-			// CUSTOMER_PORTAL_URL, so don't offer it.
-			msg = "customer has no email on file — add one on the customer record, then resend"
-		}
-		respond.ConflictCoded(w, r, "", "no_email_on_file", msg)
-		return
-	}
-
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionSend, "invoice", inv.ID, inv.InvoiceNumber, map[string]any{
-			"action":         "resend_setup_link",
-			"invoice_number": inv.InvoiceNumber,
-			"customer_id":    inv.CustomerID,
-		})
-	}
-
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "sent"})
 }
 
 // markUncollectible is the operator's bad-debt write-off. The write and its

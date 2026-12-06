@@ -12,7 +12,6 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { ActivityLine } from './activityLine';
-import type { SentEmailDeliveryState } from './sentEmailDeliveryState';
 import type { SentEmailEmailType } from './sentEmailEmailType';
 import type { SentEmailStatus } from './sentEmailStatus';
 
@@ -26,8 +25,9 @@ export interface SentEmail {
   id: string;
   /**
      * Which email it is: the invoice, a payment receipt, a failed
-     * payment notice, a request to add a payment method, a payment
-     * reminder (`dunning_warning`), a final notice
+     * payment notice, a request to add a payment method
+     * (`payment_setup_request`, no longer sent; older emails keep it),
+     * a payment reminder (`dunning_warning`), a final notice
      * (`dunning_escalation`), or a credit note.
      */
   email_type: SentEmailEmailType;
@@ -49,11 +49,6 @@ export interface SentEmail {
      * invoice.
      */
   status: SentEmailStatus;
-  /**
-     * What the email provider reported back about delivery.
-     * `unknown` until it reports.
-     */
-  delivery_state: SentEmailDeliveryState;
   /** The number of the invoice the email is about. */
   invoice_number?: string;
   /**
@@ -69,7 +64,7 @@ export interface SentEmail {
   /**
      * The email in the words of the activity line standard, the same
      * as on the invoice's payment timeline: its name and what
-     * happened to it ("Receipt email delivered"), why it was not
+     * happened to it ("Receipt email sent"), why it was not
      * sent, the invoice it was about, and who it went to. Dated at
      * the instant the action that sent it took effect. Present for
      * every email type this list returns.

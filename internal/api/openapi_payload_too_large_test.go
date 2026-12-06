@@ -15,7 +15,6 @@ var payloadTooLargeNotListed = map[string]string{
 	"POST /v1/usage-events/batch":            "answers its own 413 batch_too_large: send smaller batches",
 	"POST /v1/integrations/litellm/spend":    "answers its own 413 batch_too_large over its own 32 MB cap",
 	"POST /v1/webhooks/stripe/{endpoint_id}": "has its own 64 KB limit and its own 413",
-	"POST /v1/webhooks/postmark":             "answers a body over its own limit with 200 skipped, so Postmark does not resend it",
 }
 
 // Every operation with a JSON request body lists the shared PayloadTooLarge

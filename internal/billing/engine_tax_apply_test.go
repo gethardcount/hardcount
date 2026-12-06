@@ -253,10 +253,8 @@ func TestApplyTaxToLineItems_ProviderResultMapped(t *testing.T) {
 }
 
 func TestApplyTaxToLineItems_ProviderErrorDefersInvoice(t *testing.T) {
-	// Provider errors surface under OnFailureBlock — the engine must defer
-	// the invoice (tax_status=pending) rather than silently charge the
-	// wrong tax. Zero-tax-fallback is the legacy fallback_manual policy
-	// and belongs to a different provider code path.
+	// A provider error defers the invoice (tax_status=pending) rather
+	// than charge a wrong tax.
 	provider := &stubProvider{err: errors.New("stripe down")}
 	e := &Engine{
 		settings:     &taxSettings{provider: "stripe_tax"},

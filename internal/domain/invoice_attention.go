@@ -112,7 +112,7 @@ const (
 	// attach), and dunning enrollment ages it out. What automation
 	// CANNOT do is conjure the card: a card-less retry counts an
 	// attempt and reminds, it never collects — so the operator (or the
-	// customer, via the emailed setup link) is still the mover that
+	// customer, through a setup link from the customer page) is still the mover that
 	// unblocks it. Surfaces distinct from awaiting_payment because the
 	// action is concrete: "Add payment method", not "Wait and see".
 	// Mirrors Stripe's `customer.invoice.requires_payment_method` flow.

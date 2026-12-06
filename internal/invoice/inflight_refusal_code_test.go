@@ -38,7 +38,6 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 		{"collect", "{}", func(h *Handler) http.HandlerFunc { return h.collectPayment }},
 		// send validates its payload before reaching the gate, so it needs one.
 		{"send", `{"email":"a@b.test"}`, func(h *Handler) http.HandlerFunc { return h.sendEmail }},
-		{"resend-setup-link", "{}", func(h *Handler) http.HandlerFunc { return h.resendSetupLink }},
 	}
 
 	for _, tc := range cases {
@@ -82,7 +81,7 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 			if err := json.Unmarshal(rr.Body.Bytes(), &envelope); err != nil {
 				t.Fatalf("decode body %q: %v", rr.Body.String(), err)
 			}
-			// collect, send and resend-setup-link used to answer type
+			// collect and send used to answer type
 			// "invalid_state", a type no other endpoint uses; void answered
 			// invalid_request_error.
 			if envelope.Error.Type != "invalid_request_error" {

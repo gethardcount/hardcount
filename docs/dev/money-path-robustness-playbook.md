@@ -45,7 +45,7 @@ A charge key built from `updated_at` moved on an unrelated write and started a s
 
 A cancel committed, and a crash lost its final bill.
 
-3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx`, as a period close writes its invoice on the transaction that moves the period ([ADR-115](../adr/115-one-closer-for-the-billing-period.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `no_pm_notified_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
+3. **Is each effect saved in the same transaction as its change?** A database write uses the caller's `*sql.Tx`, as a period close writes its invoice on the transaction that moves the period ([ADR-115](../adr/115-one-closer-for-the-billing-period.md)). A webhook event or a money email is queued on it with `OutboxStore.Enqueue` ([ADR-040](../adr/040-outbox-always-on.md)). An effect that cannot join leaves a marker for a later pass, such as `invoice_emailed_at`. Check: `internal/arch/webhook_emit_catalog_test.go`, `internal/arch/email_outbox_standalone_test.go`. Review: follow each `Enqueue`'s transaction back to its `BeginTx`. No test catches a transaction opened only to call `Enqueue`.
 
 ### C. Wrong source of truth
 

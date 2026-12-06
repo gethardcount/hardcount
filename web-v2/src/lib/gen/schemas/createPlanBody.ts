@@ -41,10 +41,4 @@ export type CreatePlanBody = {
   prices?: PriceInput[];
   /** Optional. A plan is created active; archive it with PATCH. */
   status?: CreatePlanBodyStatus;
-  /**
-     * A Stripe product tax code, `txcd_` and 8 digits, such as
-     * `txcd_10103001`. Empty or omitted leaves it unset. See
-     * `tax_code` on Plan for which invoice lines carry it.
-     */
-  tax_code?: string;
 };

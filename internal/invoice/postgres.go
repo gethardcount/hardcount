@@ -238,7 +238,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	COALESCE(public_token_encrypted,''), COALESCE(billing_reason,''),
 	tax_reversed_at,
 	COALESCE(payment_anomaly_kind,''), COALESCE(payment_anomaly_payment_intent_id,''), COALESCE(payment_anomaly_captured_cents,0),
-	COALESCE(billing_timezone,''), no_pm_notified_at, charge_attempt_seq,
+	COALESCE(billing_timezone,''), charge_attempt_seq,
 	COALESCE(provider_payment_status,''), provider_synced_at,
 	bill_to_snapshot, supplier_snapshot, below_minimum_at, paid_out_of_band, invoice_emailed_at,
 	tax_inclusive`
@@ -1386,8 +1386,8 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	// none holds one on an unpaid top-up and then writes it: every writer of
 	// a table that references invoices (charge attempts, checkout sessions,
 	// credit notes, line items, Stripe refunds, disputes) locks or updates the
-	// invoice row first, which waits for the caller's lock, and dunning,
-	// payment-update tokens and tax calculations never reach a draft. Email
+	// invoice row first, which waits for the caller's lock, and dunning
+	// and tax calculations never reach a draft. Email
 	// and audit rows reference no invoice.
 	var customerID string
 	if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&customerID); err != nil {
@@ -3867,7 +3867,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		decryptScanner{enc: s.enc, dst: &inv.PublicToken}, (*string)(&inv.BillingReason),
 		&inv.TaxReversedAt,
 		&inv.PaymentAnomalyKind, &inv.PaymentAnomalyPaymentIntentID, &inv.PaymentAnomalyCapturedCents,
-		&inv.BillingTimezone, &inv.NoPMNotifiedAt, &inv.ChargeAttemptSeq,
+		&inv.BillingTimezone, &inv.ChargeAttemptSeq,
 		&inv.ProviderPaymentStatus, &inv.ProviderSyncedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &inv.BillToSnapshot, Open: s.openBillTo},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &inv.SupplierSnapshot},
@@ -3876,32 +3876,9 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 	}
 }
 
-// SetNoPMNotifiedAt stamps the send-once marker for the "payment method
-// needed" setup-link email (ADR-087 follow-up). Written by whichever sender
-// delivered the email — a finalize-time collect step or the auto-charge retry
-// sweep — and checked by the sweep so a no-PM invoice is emailed exactly once,
-// not once per tick and not twice across finalize + sweep.
-func (s *PostgresStore) SetNoPMNotifiedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-	res, err := tx.ExecContext(ctx, `
-		UPDATE invoices SET no_pm_notified_at = $1 WHERE id = $2
-	`, at, invoiceID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errs.ErrNotFound
-	}
-	return tx.Commit()
-}
-
 // SetInvoiceEmailedAt stamps the send-once marker for the invoice email the
-// auto-charge collector sends when Stripe is not connected for the invoice's
-// mode (ADR-060 amendment 2026-10-30). The collector stamps it after the email
+// auto-charge collector sends when no card can pay the invoice. The
+// collector stamps it after the email
 // is queued and checks it, under the invoice's charge hold, so the invoice is
 // emailed once, not once per visit.
 func (s *PostgresStore) SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error {

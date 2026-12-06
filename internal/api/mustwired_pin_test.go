@@ -63,7 +63,7 @@ func TestMustWired_CoversEveryAuditedComponent(t *testing.T) {
 	}
 
 	// A struct literal can hand over the logger too (hostedInvoiceStripe,
-	// noPMNotifier, emailSettingsH). The grep above cannot see it, so each
+	// emailSettingsH). The grep above cannot see it, so each
 	// literal's variable must be listed as well.
 	literals := structLiteralAuditWirings(text)
 	if len(literals) == 0 {
@@ -96,8 +96,8 @@ func structLiteralAuditWirings(text string) [][]int {
 }
 
 // enclosingVar walks BACKWARD from a struct-literal field to the variable the
-// literal is assigned to: `noPMNotifier := &noPaymentMethodNotifierAdapter{` →
-// "noPMNotifier". A literal passed as a constructor's last argument names the
+// literal is assigned to: `emailSettingsH := &emailSettingsHandler{` →
+// "emailSettingsH". A literal passed as a constructor's last argument names the
 // constructed variable: `creditNoteH := creditnote.NewHandler(creditNoteSvc, creditnote.HandlerDeps{`
 // → "creditNoteH". Nil when it cannot tell, which the caller treats as a failure —
 // a gate that silently gives up is the thing being gated against.

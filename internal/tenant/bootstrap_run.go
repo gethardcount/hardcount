@@ -165,9 +165,9 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO tenant_settings (
 			tenant_id, default_currency, timezone, invoice_prefix,
-			net_payment_terms, tax_provider, tax_on_failure
+			net_payment_terms, tax_provider
 		)
-		VALUES ($1, 'USD', 'UTC', 'HC', 30, 'manual', 'block')
+		VALUES ($1, 'USD', 'UTC', 'HC', 30, 'manual')
 		ON CONFLICT (tenant_id) DO NOTHING
 	`, tenantID); err != nil {
 		return BootstrapResult{}, fmt.Errorf("seed tenant settings: %w", err)

@@ -127,28 +127,25 @@ func TestMetaText(t *testing.T) {
 
 func TestEmailOutcomeWords(t *testing.T) {
 	for _, tc := range []struct {
-		status, delivery, failure, skip string
-		word                            string
-		tone                            Tone
-		reason                          string
+		status, failure, skip string
+		word                  string
+		tone                  Tone
+		reason                string
 	}{
-		{"pending", "unknown", "", "", "queued", ToneNeutral, ""},
-		{"dispatched", "unknown", "", "", "sent", ToneNeutral, ""},
-		{"dispatched", "delivered", "", "", "delivered", ToneNeutral, ""},
-		{"dispatched", "bounced", "", "", "bounced", ToneFailure, ""},
-		{"dispatched", "complained", "", "", "marked as spam", ToneFailure, ""},
-		{"failed", "unknown", SendFailureSMTPNotConfigured, "", "couldn't be sent", ToneFailure, ""},
+		{"pending", "", "", "queued", ToneNeutral, ""},
+		{"dispatched", "", "", "sent", ToneNeutral, ""},
+		{"failed", SendFailureSMTPNotConfigured, "", "couldn't be sent", ToneFailure, ""},
 		// The skip reason, when the row recorded it; a row skipped before
 		// that says only what it can know.
-		{"skipped", "unknown", "", "paid", "not sent", ToneNeutral, "The invoice was already paid"},
-		{"skipped", "unknown", "", "voided", "not sent", ToneNeutral, "The invoice was already voided"},
-		{"skipped", "unknown", "", "uncollectible", "not sent", ToneNeutral, "The invoice was already marked uncollectible"},
-		{"skipped", "unknown", "", "gone", "not sent", ToneNeutral, "The invoice no longer exists"},
-		{"skipped", "unknown", "", "", "not sent", ToneNeutral, "The invoice was already closed"},
+		{"skipped", "", "paid", "not sent", ToneNeutral, "The invoice was already paid"},
+		{"skipped", "", "voided", "not sent", ToneNeutral, "The invoice was already voided"},
+		{"skipped", "", "uncollectible", "not sent", ToneNeutral, "The invoice was already marked uncollectible"},
+		{"skipped", "", "gone", "not sent", ToneNeutral, "The invoice no longer exists"},
+		{"skipped", "", "", "not sent", ToneNeutral, "The invoice was already closed"},
 	} {
-		out := Outcome(Email{Status: tc.status, DeliveryState: tc.delivery, SendFailure: tc.failure, SkipReason: tc.skip})
+		out := Outcome(Email{Status: tc.status, SendFailure: tc.failure, SkipReason: tc.skip})
 		if out.Word != tc.word || out.Tone != tc.tone || out.Reason != tc.reason {
-			t.Errorf("%s/%s/%s: %q %s %q, want %q %s %q", tc.status, tc.delivery, tc.skip, out.Word, out.Tone, out.Reason, tc.word, tc.tone, tc.reason)
+			t.Errorf("%s/%s: %q %s %q, want %q %s %q", tc.status, tc.skip, out.Word, out.Tone, out.Reason, tc.word, tc.tone, tc.reason)
 		}
 	}
 	// "Failed payment notice failed" read as two events; the name is a noun

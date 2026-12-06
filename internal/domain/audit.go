@@ -106,13 +106,8 @@ type TenantSettings struct {
 	// 'none' charges no tax, 'manual' applies the flat TaxRate above, and
 	// 'stripe_tax' asks Stripe Tax.
 	TaxProvider string `json:"tax_provider"`
-	// TaxOnFailure is "block" (ADR-041 removed "fallback_manual"). It is
-	// kept for forward compatibility. When the provider fails, the invoice
-	// waits in tax_status=pending, and the TaxRetrier reconciler picks it up
-	// on the next tick.
-	TaxOnFailure string `json:"tax_on_failure,omitempty"`
-	// DefaultProductTaxCode is the Stripe product tax code for a plan that
-	// has none of its own. It defaults to txcd_10103001 (SaaS, business use)
+	// DefaultProductTaxCode is the Stripe product tax code of every line
+	// Stripe Tax calculates. It defaults to txcd_10103001 (SaaS, business use)
 	// on first save, and a tenant overrides it when its products differ.
 	// Only the stripe_tax provider reads it. The manual and none providers
 	// ignore it.

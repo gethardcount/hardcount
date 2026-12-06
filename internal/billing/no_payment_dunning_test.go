@@ -150,8 +150,8 @@ func TestCollector_PaymentMethodReadErrorIsReported(t *testing.T) {
 	engine := noPMEngine(t, inv)
 	starter := &recordingDunningStarter{}
 	engine.SetDunningStarter(starter)
-	notifier := &triggerNoPMNotifier{}
-	engine.SetNoPaymentMethodNotifier(notifier)
+	emailer := &fakeInvoiceEmailer{}
+	engine.SetInvoiceEmailer(emailer)
 	blip := errors.New("db blip")
 	engine.paymentSetups = &erroringPaymentSetups{err: blip}
 
@@ -163,8 +163,8 @@ func TestCollector_PaymentMethodReadErrorIsReported(t *testing.T) {
 	if len(inv.released) != 1 || inv.released[0] != "inv_1" || inv.holdSet("inv_1") {
 		t.Fatalf("released %v (hold still set: %v), want the hold on inv_1 released", inv.released, inv.holdSet("inv_1"))
 	}
-	if len(notifier.triggers) != 0 {
-		t.Fatalf("setup-link emails %v, want none", notifier.triggers)
+	if len(emailer.sent) != 0 {
+		t.Fatalf("invoice emails %v, want none", emailer.sent)
 	}
 	if len(starter.causes) != 0 {
 		t.Fatalf("dunning starts %v, want none", starter.causes)

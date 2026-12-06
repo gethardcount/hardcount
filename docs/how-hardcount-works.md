@@ -83,10 +83,8 @@ usage and never refuses it
    the customer has a saved card and your Stripe account is connected,
    Hardcount asks Stripe to charge that card for what is left. With no saved
    card, Hardcount starts dunning, its automatic payment retries (step 6).
-   Once email is set up, it also emails the customer: a link to add a card
-   when your Stripe account is connected, or else the invoice itself. Once
-   they add a card, the next
-   billing run charges it.
+   Once email is set up, it also emails the customer the invoice. Once they
+   add a card, the next billing run charges it.
 
    **You see:** the invoice reads **Paid**, with a "Credits applied" line
    if credit paid part of it. The payment shows in your Stripe dashboard.

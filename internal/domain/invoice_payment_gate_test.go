@@ -19,7 +19,7 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 
 	every := []InvoiceAction{
 		ActionVoid, ActionMarkUncollectible, ActionRecordOfflinePayment,
-		ActionIssueCreditNote, ActionCollectPayment, ActionResendSetupLink, ActionEmailInvoice,
+		ActionIssueCreditNote, ActionCollectPayment, ActionEmailInvoice,
 	}
 
 	t.Run("a settled payment blocks nothing", func(t *testing.T) {
@@ -190,20 +190,15 @@ func TestEmailActionsRefuseAnUnresolvedPayment(t *testing.T) {
 		{"unknown", Invoice{PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}},
 		{"resolving", Invoice{PaymentStatus: PaymentProcessing, StripePaymentIntentID: "pi_1"}},
 	} {
-		for _, action := range []InvoiceAction{ActionEmailInvoice, ActionResendSetupLink} {
-			got := PaymentBlocksAction(tc.inv, action)
-			if !got.Blocked {
-				t.Errorf("%s/%s: allowed — this email asks the customer to pay an invoice whose payment is unresolved", tc.name, action)
-			}
+		if got := PaymentBlocksAction(tc.inv, ActionEmailInvoice); !got.Blocked {
+			t.Errorf("%s: allowed — this email asks the customer to pay an invoice whose payment is unresolved", tc.name)
 		}
 	}
 
 	// Negative control: a normal unpaid invoice must still be emailable, or
 	// this guard would break ordinary collections.
-	for _, action := range []InvoiceAction{ActionEmailInvoice, ActionResendSetupLink} {
-		if PaymentBlocksAction(Invoice{PaymentStatus: PaymentPending}, action).Blocked {
-			t.Errorf("%s blocked on an ordinary unpaid invoice — that is the normal collections path", action)
-		}
+	if PaymentBlocksAction(Invoice{PaymentStatus: PaymentPending}, ActionEmailInvoice).Blocked {
+		t.Error("the invoice email is blocked on an ordinary unpaid invoice — that is the normal collections path")
 	}
 }
 

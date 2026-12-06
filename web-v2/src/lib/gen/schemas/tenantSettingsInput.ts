@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { TenantSettingsInputTaxOnFailure } from './tenantSettingsInputTaxOnFailure';
 import type { TenantSettingsInputTaxProvider } from './tenantSettingsInputTaxProvider';
 
 /**
@@ -78,11 +77,9 @@ export interface TenantSettingsInput {
   tax_name?: string;
   /** Whether prices already include tax. */
   tax_inclusive?: boolean;
-  /** What to do when the tax provider fails. `block`, the only value, holds the invoice until tax succeeds. */
-  tax_on_failure?: TenantSettingsInputTaxOnFailure;
   /**
-     * Stripe product tax code used when a plan has none, such as
-     * `txcd_10103001`. Empty is allowed. Surrounding whitespace is
+     * The Stripe product tax code Stripe Tax calculates every invoice
+     * line under, such as `txcd_10103001`. Empty is allowed. Surrounding whitespace is
      * trimmed before the check. A save with `tax_provider: stripe_tax`
      * and no code stores `txcd_10103001` (SaaS, business use).
      * @pattern ^(txcd_[0-9]{8})?$

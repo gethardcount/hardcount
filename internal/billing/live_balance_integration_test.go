@@ -74,7 +74,6 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 	)
 	engine.SetIntervalReader(f.subStore)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

@@ -4,7 +4,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.credit_note",
-      "title": "Credit note email delivered",
+      "title": "Credit note email sent",
       "detail": [
         [
           {
@@ -25,7 +25,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Credit note email delivered",
+      "Credit note email sent",
       "meta: HC-000123 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -35,7 +35,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.dunning_escalation",
-      "title": "Final notice delivered",
+      "title": "Final notice sent",
       "detail": [
         [
           {
@@ -59,7 +59,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Final notice delivered",
+      "Final notice sent",
       "meta: HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -69,7 +69,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.dunning_warning",
-      "title": "Payment reminder email delivered",
+      "title": "Payment reminder email sent",
       "detail": [
         [
           {
@@ -93,7 +93,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Payment reminder email delivered",
+      "Payment reminder email sent",
       "meta: HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -103,7 +103,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.invoice",
-      "title": "Invoice email delivered",
+      "title": "Invoice email sent",
       "detail": [
         [
           {
@@ -124,7 +124,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Invoice email delivered",
+      "Invoice email sent",
       "meta: HC-000123 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -134,7 +134,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_failed",
-      "title": "Failed payment notice delivered",
+      "title": "Failed payment notice sent",
       "detail": [
         [
           {
@@ -158,7 +158,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Failed payment notice delivered",
+      "Failed payment notice sent",
       "meta: HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -168,7 +168,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_receipt",
-      "title": "Receipt email delivered",
+      "title": "Receipt email sent",
       "detail": [
         [
           {
@@ -192,7 +192,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Receipt email delivered",
+      "Receipt email sent",
       "meta: HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -202,7 +202,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_setup_request",
-      "title": "Payment setup email delivered",
+      "title": "Payment setup email sent",
       "detail": [
         [
           {
@@ -223,7 +223,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Payment setup email delivered",
+      "Payment setup email sent",
       "meta: HC-000123 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -233,7 +233,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.topup_offer",
-      "title": "Top-up link delivered",
+      "title": "Top-up link sent",
       "detail": [
         [
           {
@@ -254,7 +254,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Top-up link delivered",
+      "Top-up link sent",
       "meta: Prepaid credit · To billing@acme.test",
       "tone: neutral"
     ]
@@ -493,7 +493,7 @@
       "id": "email:hc_emob_1",
       "kind": "email.invoice",
       "title": "Invoice email couldn't be sent",
-      "problem": "This address bounced or marked an earlier email as spam, so Hardcount no longer emails it.",
+      "problem": "This address had bounced or marked an earlier email as spam, so Hardcount did not send it.",
       "detail": [
         [
           {
@@ -515,7 +515,7 @@
     },
     "text": [
       "Invoice email couldn't be sent",
-      "problem: This address bounced or marked an earlier email as spam, so Hardcount no longer emails it.",
+      "problem: This address had bounced or marked an earlier email as spam, so Hardcount did not send it.",
       "meta: HC-000123 · To billing@acme.test",
       "tone: failure"
     ]
@@ -591,7 +591,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_setup_request",
-      "title": "Payment setup email delivered",
+      "title": "Payment setup email sent",
       "detail": [
         [
           {
@@ -620,7 +620,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Payment setup email delivered",
+      "Payment setup email sent",
       "meta: No payment method when the invoice was finalized · HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -630,7 +630,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_setup_request",
-      "title": "Payment setup email delivered",
+      "title": "Payment setup email sent",
       "detail": [
         [
           {
@@ -659,7 +659,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Payment setup email delivered",
+      "Payment setup email sent",
       "meta: A charge found no payment method · HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]
@@ -669,7 +669,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_setup_request",
-      "title": "Payment setup email delivered",
+      "title": "Payment setup email sent",
       "detail": [
         [
           {
@@ -695,7 +695,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Payment setup email delivered",
+      "Payment setup email sent",
       "meta: Resent · HC-000123 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -705,7 +705,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.credit_note",
-      "title": "Credit note email delivered",
+      "title": "Credit note email sent",
       "detail": [
         [
           {
@@ -735,7 +735,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Credit note email delivered",
+      "Credit note email sent",
       "meta: HC-000123 · CN-000012 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -745,7 +745,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.credit_note",
-      "title": "Credit note email delivered",
+      "title": "Credit note email sent",
       "detail": [
         [
           {
@@ -771,7 +771,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Credit note email delivered",
+      "Credit note email sent",
       "meta: HC-000123 · CN-000012 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -817,7 +817,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.invoice",
-      "title": "Invoice email delivered",
+      "title": "Invoice email sent",
       "detail": [
         [
           {
@@ -834,7 +834,7 @@
       "occurred_at": "2026-10-19T10:00:00Z"
     },
     "text": [
-      "Invoice email delivered",
+      "Invoice email sent",
       "meta: HC-000123 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -844,7 +844,7 @@
     "line": {
       "id": "email:hc_emob_1",
       "kind": "email.payment_receipt",
-      "title": "Receipt email delivered",
+      "title": "Receipt email sent",
       "detail": [
         [
           {
@@ -868,7 +868,7 @@
       "occurred_at": "2026-10-19T09:59:30Z"
     },
     "text": [
-      "Receipt email delivered",
+      "Receipt email sent",
       "meta: HC-000123 · To billing@acme.test · Automatic",
       "tone: neutral"
     ]

@@ -67,18 +67,16 @@ func finalizedUnpaidNoPM() domain.Invoice {
 
 // TestAttachAttention_NoPaymentMethod_EmailVariant pins the real service
 // wiring end to end: attachAttention reads the customer's email presence and
-// the classifier renders the honest no_payment_method banner variant — because
-// the engine's finalize-time setup-link email skips silently when there's no
-// address, so a hardcoded "we emailed a link" lied on exactly those invoices.
-// It also pins the lazy-fetch guard: the customer is looked up ONLY for the
-// finalized-unpaid-no-PM invoices that reach the branch, so list reads don't
-// pay a customer lookup per row.
+// the classifier says what happened to the invoice email — the collector's
+// send skips when there's no address, so a fixed "emailed" line would be
+// false on exactly those invoices. It also pins the lazy-fetch guard: the
+// customer is looked up ONLY for the finalized-unpaid-no-PM invoices that
+// reach the branch, so list reads don't pay a customer lookup per row.
 func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
-	// The setup-link notice is the Stripe-connected one (ADR-060 amendment
-	// 2026-10-30), so these services read Stripe as connected, in test mode.
+	// These services read Stripe as connected, in test mode.
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	t.Run("customer has email -> emailed-a-link variant, one lookup", func(t *testing.T) {
+	t.Run("customer has email -> emailed variant, one lookup", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := NewService(newMemStore(), nil, newMemNumberer())
 		svc.SetCustomerReader(spy)
@@ -88,27 +86,15 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		if inv.Attention == nil || inv.Attention.Reason != domain.AttentionReasonNoPaymentMethod {
 			t.Fatalf("expected no_payment_method attention, got %+v", inv.Attention)
 		}
-		if !strings.Contains(inv.Attention.Message, "\nA setup link is emailed to the customer once") {
+		if !strings.Contains(inv.Attention.Message, "\nThe invoice is emailed to the customer once.") {
 			t.Errorf("has-email variant must state the engine's send behavior, got %q", inv.Attention.Message)
-		}
-		if strings.Contains(inv.Attention.Message, "has been emailed") {
-			t.Errorf("banner must not assert a completed send it cannot observe, got %q", inv.Attention.Message)
-		}
-		var hasResend bool
-		for _, a := range inv.Attention.Actions {
-			if a.Code == domain.AttentionActionSendReminder {
-				hasResend = true
-			}
-		}
-		if !hasResend {
-			t.Errorf("has-email variant must offer a resend, got %+v", inv.Attention.Actions)
 		}
 		if spy.calls != 1 {
 			t.Errorf("expected exactly one customer lookup, got %d", spy.calls)
 		}
 	})
 
-	t.Run("customer has no email -> honest no-address variant, no resend", func(t *testing.T) {
+	t.Run("customer has no email -> no-address variant", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: ""}}
 		svc := NewService(newMemStore(), nil, newMemNumberer())
 		svc.SetCustomerReader(spy)
@@ -123,10 +109,9 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("customer read errors -> honest undetermined variant (conservative)", func(t *testing.T) {
 		// A transient customer-read error leaves CustomerHasEmail false. The
-		// banner must NOT flip to the has-email "we emailed a link" claim (the
-		// original lie) — it renders the same honest, behavior-stated variant
-		// that never asserts this customer's email state, so it's correct even
-		// though we couldn't determine it.
+		// banner must NOT claim the invoice was emailed — it renders the same
+		// behavior-stated variant that never asserts this customer's email
+		// state, so it's correct even though we couldn't determine it.
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}, err: errors.New("db blip")}
 		svc := NewService(newMemStore(), nil, newMemNumberer())
 		svc.SetCustomerReader(spy)
@@ -139,29 +124,24 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		assertNoEmailVariant(t, inv.Attention)
 	})
 
-	t.Run("email sending not set up -> no-send variant, no resend", func(t *testing.T) {
+	t.Run("email sending not set up -> no-send variant", func(t *testing.T) {
 		// The server flag, not the customer: an address on file is no use when
-		// nothing can be sent, and Resend would answer 409.
+		// nothing can be sent.
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := NewService(newMemStore(), nil, newMemNumberer())
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
-		svc.SetSetupLinkEmailConfigured(false)
+		svc.SetInvoiceEmailConfigured(false)
 
 		att := svc.attachAttention(ctx, finalizedUnpaidNoPM()).Attention
-		if att == nil || !strings.Contains(att.Message, "\nThis server can't email setup links, so none was sent") {
+		if att == nil || !strings.Contains(att.Message, "\nThis server can't send email, so the invoice was not emailed") {
 			t.Fatalf("email-off variant missing, got %+v", att)
 		}
-		for _, a := range att.Actions {
-			if a.Code == domain.AttentionActionSendReminder {
-				t.Errorf("email-off variant must not offer a resend that is refused, got %+v", att.Actions)
-			}
-		}
 
-		// Control: the same service with email configured says the link is sent.
-		svc.SetSetupLinkEmailConfigured(true)
+		// Control: the same service with email configured says the invoice is sent.
+		svc.SetInvoiceEmailConfigured(true)
 		att = svc.attachAttention(ctx, finalizedUnpaidNoPM()).Attention
-		if att == nil || !strings.Contains(att.Message, "\nA setup link is emailed to the customer once") {
+		if att == nil || !strings.Contains(att.Message, "\nThe invoice is emailed to the customer once.") {
 			t.Fatalf("configured control lost the sent variant, got %+v", att)
 		}
 	})
@@ -208,24 +188,15 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 	})
 }
 
-// assertNoEmailVariant checks the honest no-email/undetermined no_payment_method
-// banner: it never claims a link was emailed, states the conditional engine
-// behavior instead of this customer's email state, and drops the un-sendable
-// resend action.
+// assertNoEmailVariant checks the no-email/undetermined no_payment_method
+// banner: it states the conditional engine behavior instead of this
+// customer's email state.
 func assertNoEmailVariant(t *testing.T, att *domain.Attention) {
 	t.Helper()
 	if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
 		t.Fatalf("expected no_payment_method attention, got %+v", att)
 	}
-	if strings.Contains(att.Message, "has been emailed") {
-		t.Errorf("no-email variant must NOT claim a send happened, got %q", att.Message)
-	}
-	if !strings.Contains(att.Message, "\nSetup links are emailed only to customers with an email address") {
+	if !strings.Contains(att.Message, "\nThe invoice is emailed only to customers with an email address") {
 		t.Errorf("no-email variant must state the conditional engine behavior, got %q", att.Message)
-	}
-	for _, a := range att.Actions {
-		if a.Code == domain.AttentionActionSendReminder {
-			t.Errorf("no-email variant must NOT offer a resend that can't send, got %+v", att.Actions)
-		}
 	}
 }

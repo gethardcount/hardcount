@@ -100,7 +100,6 @@ func newCollectHarness(t *testing.T) collectHarness {
 			nil, tenant.NewSettingsStore(db), ps, ch, clk,
 		)
 		e.SetTaxProviderResolver(tax.NewResolver(nil))
-		e.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 		e.SetDunningStarter(testDunningStarter{})
 		e.SetStripeReadiness(testStripeConnected{})
 		e.SetInvoiceEmailer(&testInvoiceEmailer{})

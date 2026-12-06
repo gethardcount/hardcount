@@ -46,8 +46,7 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 	}})
 	// Stripe is connected, so the invoice and escalation emails offer to pay.
 	s.SetStripeReadiness(&stripeCheck{connected: true})
-	const outboxID = "hc_emob_00112233445566778899aabb"
-	ctx := WithCorrelation(postgres.WithLivemode(context.Background(), false), outboxID)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	cust := "Müller Großhandel und Logistik GmbH & Co. KG — Kreditorenbuchhaltung Abteilung Süd, Werk 3"
 	// One unbroken operator note: before go-mail this became a single
@@ -96,12 +95,6 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 		{"setup-link-long-note", func() error {
 			return s.SendPaymentSetupLink(ctx, "t1", "ap@acme.test", cust, note, "https://pay.example.com/setup/abc")
 		}, []string{cust, strings.TrimSpace(note)}},
-		{"setup-request", func() error {
-			return s.SendPaymentSetupRequest(ctx, "t1", "ap@acme.test", cust, "INV-000123", 123456, "eur", "https://pay.example.com/u/abc", false, "")
-		}, []string{cust, "https://pay.example.com/u/abc"}},
-		{"setup-request-written-off", func() error {
-			return s.SendPaymentSetupRequest(ctx, "t1", "ap@acme.test", cust, "INV-000123", 123456, "eur", "https://pay.example.com/u/abc", true, "")
-		}, []string{cust, "please contact us to settle it"}},
 		{"credit-note", func() error {
 			return s.SendCreditNote(ctx, "t1", "ap@acme.test", nil, cust, "CN-0001", "INV-000123", 5000, 0, false, "eur", pdf)
 		}, []string{cust, "CN-0001"}},
@@ -125,13 +118,13 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 				t.Fatalf("send: %v", err)
 			}
 			raw := srv.lastData()
-			checkWireFormat(t, raw, "hardcount.test", outboxID, tc.wantText)
+			checkWireFormat(t, raw, "hardcount.test", tc.wantText)
 		})
 	}
 }
 
 // checkWireFormat asserts the standards above on one received message.
-func checkWireFormat(t *testing.T, raw, fromDomain, outboxID string, wantText []string) {
+func checkWireFormat(t *testing.T, raw, fromDomain string, wantText []string) {
 	t.Helper()
 
 	eightBit := 0
@@ -175,9 +168,6 @@ func checkWireFormat(t *testing.T, raw, fromDomain, outboxID string, wantText []
 	msgID := msg.Header.Get("Message-ID")
 	if !strings.HasPrefix(msgID, "<") || !strings.HasSuffix(msgID, "@"+fromDomain+">") || len(msgID) < len(fromDomain)+12 {
 		t.Errorf("Message-ID %q: want <unique@%s> (RFC 5322 §3.6.4, on the SMTP_FROM domain)", msgID, fromDomain)
-	}
-	if got := msg.Header.Get(correlationHeaderName); got != outboxID {
-		t.Errorf("%s = %q, want %q (ADR-098 correlation lost)", correlationHeaderName, got, outboxID)
 	}
 	if ua := msg.Header.Get("User-Agent") + msg.Header.Get("X-Mailer"); ua != "" {
 		t.Errorf("unexpected mailer banner %q", ua)

@@ -43,7 +43,6 @@ type EmailDeliverer interface {
 	SendDunningEscalation(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, publicToken string) error
 	SendPaymentFailed(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
 	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, creditTakenBackCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
-	SendPaymentSetupRequest(ctx context.Context, tenantID, to, customerName, invoiceNumber string, amountDueCents int64, currency, updateURL string, writtenOff bool, trigger string) error
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 	SendMemberInvite(ctx context.Context, tenantID, to, inviterEmail, tenantName, acceptURL string, hasAccount bool) error
@@ -145,27 +144,6 @@ func escalationAnnounces(emailType, terminalState string) bool {
 	return emailType == TypeDunningEscalation && terminalState == "uncollectible"
 }
 
-// setupLinkServesRecovery reports the second case a terminal invoice must not
-// mute: a payment-method setup link on a WRITTEN-OFF invoice.
-//
-// The blanket gate reads `uncollectible` as "settled, so stop asking" — true
-// for a payment demand, false for this one. Attaching a card is account-scoped
-// capture, not payment of the invoice (ADR-110 drew exactly this line when it
-// removed the customer's Pay button and kept the add-a-card button beside it),
-// and it is the ON-RAMP to bad-debt recovery: the operator cannot charge a
-// card serves recovery on normal rails (a fresh recovery invoice, ADR-113)
-// and future billing — this email is how one gets
-// there.
-//
-// Found by walking FLOW D6 2026-08-05, AFTER the endpoint was widened to admit
-// uncollectible: the request answered 200, wrote its row, and the dispatcher
-// then dropped it as obsolete — a silent no-op behind a success response,
-// which is worse than the 409 it replaced. paid/voided still mute it: there
-// no recovery is possible and the ask really is dead.
-func setupLinkServesRecovery(emailType, terminalState string) bool {
-	return emailType == TypePaymentSetupRequest && terminalState == "uncollectible"
-}
-
 // actionRequiredTypes are the email types whose ENTIRE purpose collapses
 // once the invoice settles: "update your payment method", "payment
 // failed", "we'll retry on <date>", "action taken — balance due". The
@@ -173,10 +151,9 @@ func setupLinkServesRecovery(emailType, terminalState string) bool {
 // deliverable regardless — a paid invoice's document is still the
 // customer's record.
 var actionRequiredTypes = map[string]bool{
-	TypePaymentSetupRequest: true,
-	TypePaymentFailed:       true,
-	TypeDunningWarning:      true,
-	TypeDunningEscalation:   true,
+	TypePaymentFailed:     true,
+	TypeDunningWarning:    true,
+	TypeDunningEscalation: true,
 	// A top-up's offer asks the customer to buy credit: once the top-up is
 	// paid or withdrawn, the link sells nothing.
 	TypeTopupOffer: true,
@@ -219,7 +196,7 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 			slog.Warn("email staleness check failed — sending anyway (fail-open)",
 				"outbox_id", row.ID, "email_type", row.EmailType,
 				"invoice", invoice, "error", cerr)
-		} else if state != "" && !escalationAnnounces(row.EmailType, state) && !setupLinkServesRecovery(row.EmailType, state) {
+		} else if state != "" && !escalationAnnounces(row.EmailType, state) {
 			return &ObsoleteError{InvoiceNumber: invoice, State: state}
 		}
 	}
@@ -230,11 +207,6 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 	// sends would default to live regardless of which mode the
 	// email was enqueued under.
 	ctx = postgres.WithLivemode(ctx, row.Livemode)
-	// Stamp the row id for provider-metadata correlation: the MIME
-	// builders emit it as an X-PM-Metadata-* header so the provider's
-	// Delivery/Bounce/SpamComplaint webhooks can name the exact outbox
-	// row they concern (ADR-098).
-	ctx = WithCorrelation(ctx, row.ID)
 
 	switch row.EmailType {
 	case TypeInvoice:
@@ -257,9 +229,6 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		// failure_reason, unfiltered (outboxMessage.Reason).
 		return d.sender.SendPaymentFailed(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.Reason, msg.PublicToken, msg.declineAsk())
-	case TypePaymentSetupRequest:
-		return d.sender.SendPaymentSetupRequest(ctx, row.TenantID, msg.To, msg.CustomerName, msg.InvoiceNumber,
-			msg.AmountCents, msg.Currency, msg.UpdateURL, msg.InvoiceWrittenOff, msg.Trigger)
 	case TypePaymentSetupLink:
 		return d.sender.SendPaymentSetupLink(ctx, row.TenantID, msg.To, msg.CustomerName,
 			msg.OperatorNote, msg.SetupURL)

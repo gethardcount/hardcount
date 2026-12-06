@@ -63,7 +63,6 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		creditSvc, settings, testPaymentSetupsReady{}, charger, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

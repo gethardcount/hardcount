@@ -16,24 +16,15 @@ type Server struct {
 	// EncryptionKey is HARDCOUNT_ENCRYPTION_KEY: it encrypts customer PII and
 	// keys the login throttle.
 	EncryptionKey string
-	// EmailBlindIndexKey is HARDCOUNT_EMAIL_BIDX_KEY.
-	EmailBlindIndexKey string
 
 	// Hardcount's own public addresses (publicAddressSettings).
-	DashboardBaseURL       string // DASHBOARD_BASE_URL
-	CustomerPortalURL      string // CUSTOMER_PORTAL_URL
-	HostedInvoiceBaseURL   string // HOSTED_INVOICE_BASE_URL
-	PaymentUpdateURL       string // PAYMENT_UPDATE_URL
-	PaymentUpdateReturnURL string // PAYMENT_UPDATE_RETURN_URL
-	APIBaseURL             string // HARDCOUNT_API_BASE_URL
+	DashboardBaseURL     string // DASHBOARD_BASE_URL
+	CustomerPortalURL    string // CUSTOMER_PORTAL_URL
+	HostedInvoiceBaseURL string // HOSTED_INVOICE_BASE_URL
+	APIBaseURL           string // HARDCOUNT_API_BASE_URL
 
 	// CookieDomain is HARDCOUNT_COOKIE_DOMAIN, the sign-in cookie's Domain.
 	CookieDomain string
-
-	// PostmarkWebhookUser and PostmarkWebhookPass are the basic-auth pair
-	// Postmark's webhook sends (POSTMARK_WEBHOOK_USER, POSTMARK_WEBHOOK_PASS).
-	PostmarkWebhookUser string
-	PostmarkWebhookPass string
 
 	// TrustProxy is TRUST_PROXY, trimmed: the proxies whose forwarded client
 	// addresses the router honours. It is required in production. Behind a
@@ -56,20 +47,15 @@ const corsDefaultOrigins = "http://localhost:3000,http://localhost:5173,http://l
 func ServerFromEnv() Server {
 	trimmed := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	return Server{
-		EncryptionKey:          trimmed("HARDCOUNT_ENCRYPTION_KEY"),
-		EmailBlindIndexKey:     trimmed("HARDCOUNT_EMAIL_BIDX_KEY"),
-		DashboardBaseURL:       trimmed("DASHBOARD_BASE_URL"),
-		CustomerPortalURL:      trimmed("CUSTOMER_PORTAL_URL"),
-		HostedInvoiceBaseURL:   trimmed("HOSTED_INVOICE_BASE_URL"),
-		PaymentUpdateURL:       trimmed("PAYMENT_UPDATE_URL"),
-		PaymentUpdateReturnURL: trimmed("PAYMENT_UPDATE_RETURN_URL"),
-		APIBaseURL:             trimmed("HARDCOUNT_API_BASE_URL"),
-		CookieDomain:           trimmed("HARDCOUNT_COOKIE_DOMAIN"),
-		PostmarkWebhookUser:    trimmed("POSTMARK_WEBHOOK_USER"),
-		PostmarkWebhookPass:    trimmed("POSTMARK_WEBHOOK_PASS"),
-		TrustProxy:             trimmed("TRUST_PROXY"),
-		CORSAllowedOrigins:     os.Getenv("CORS_ALLOWED_ORIGINS"),
-		MetricsToken:           trimmed("METRICS_TOKEN"),
+		EncryptionKey:        trimmed("HARDCOUNT_ENCRYPTION_KEY"),
+		DashboardBaseURL:     trimmed("DASHBOARD_BASE_URL"),
+		CustomerPortalURL:    trimmed("CUSTOMER_PORTAL_URL"),
+		HostedInvoiceBaseURL: trimmed("HOSTED_INVOICE_BASE_URL"),
+		APIBaseURL:           trimmed("HARDCOUNT_API_BASE_URL"),
+		CookieDomain:         trimmed("HARDCOUNT_COOKIE_DOMAIN"),
+		TrustProxy:           trimmed("TRUST_PROXY"),
+		CORSAllowedOrigins:   os.Getenv("CORS_ALLOWED_ORIGINS"),
+		MetricsToken:         trimmed("METRICS_TOKEN"),
 	}
 }
 
@@ -140,11 +126,9 @@ func (s Server) checkPublicAddresses() error {
 // publicAddresses pairs each public-address setting with its value.
 func (s Server) publicAddresses() map[string]string {
 	return map[string]string{
-		"DASHBOARD_BASE_URL":        s.DashboardBaseURL,
-		"CUSTOMER_PORTAL_URL":       s.CustomerPortalURL,
-		"HOSTED_INVOICE_BASE_URL":   s.HostedInvoiceBaseURL,
-		"PAYMENT_UPDATE_URL":        s.PaymentUpdateURL,
-		"PAYMENT_UPDATE_RETURN_URL": s.PaymentUpdateReturnURL,
-		"HARDCOUNT_API_BASE_URL":    s.APIBaseURL,
+		"DASHBOARD_BASE_URL":      s.DashboardBaseURL,
+		"CUSTOMER_PORTAL_URL":     s.CustomerPortalURL,
+		"HOSTED_INVOICE_BASE_URL": s.HostedInvoiceBaseURL,
+		"HARDCOUNT_API_BASE_URL":  s.APIBaseURL,
 	}
 }

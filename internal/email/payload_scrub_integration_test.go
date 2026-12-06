@@ -16,8 +16,7 @@ import (
 // TestProcessBatch_TerminalMarksScrubPayload locks the at-rest rule for
 // email_outbox.payload: a row that will never be sent again (dispatched,
 // skipped) drops its link tokens, URLs and PDF bytes in the mark itself,
-// and keeps the keys the timeline, the Sent-emails panel and the Postmark
-// webhook read. A row that can still be sent (retrying, or failed and
+// and keeps the keys the timeline and the Sent-emails panel read. A row that can still be sent (retrying, or failed and
 // awaiting a manual re-send) keeps its whole payload.
 func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -38,20 +37,18 @@ func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 			"credit_note_number": "CN-000007",
 			"amount_cents":       12345,
 			"currency":           "USD",
-			"trigger":            "operator_resend",
 			"attempt_number":     2,
 			"max_attempts":       4,
 			"setup_url":          "https://checkout.example/c/cs_test_secret",
-			"update_url":         "https://app.example/update-payment?token=raw-update-token",
 			"password_reset_url": "https://app.example/reset?token=raw-reset-token",
 			"invite_url":         "https://app.example/invite?token=raw-invite-token",
 			"public_token":       "hc_pinv_rawpublictoken",
 			"pdf":                "JVBERi0xLjQK",
 		}
 	}
-	scrubbed := []string{"setup_url", "update_url", "password_reset_url", "invite_url", "public_token", "pdf"}
+	scrubbed := []string{"setup_url", "password_reset_url", "invite_url", "public_token", "pdf"}
 	kept := []string{"to", "cc", "customer_name", "invoice_number", "credit_note_number",
-		"amount_cents", "currency", "trigger", "attempt_number", "max_attempts"}
+		"amount_cents", "currency", "attempt_number", "max_attempts"}
 
 	enqueue := func(emailType string) string {
 		t.Helper()
@@ -62,7 +59,7 @@ func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 		return id
 	}
 	dispatchedID := enqueue(email.TypeInvoice)
-	skippedID := enqueue(email.TypePaymentSetupRequest)
+	skippedID := enqueue(email.TypePaymentFailed)
 	failedID := enqueue(email.TypePasswordReset)
 	retryingID := enqueue(email.TypeMemberInvite)
 

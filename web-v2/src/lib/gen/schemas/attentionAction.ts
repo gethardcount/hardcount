@@ -25,10 +25,8 @@
  *   correct it there. Offered on `payment_anomaly`.
  * - `review_registration`: check your tax registrations with the tax
  *   provider.
- * - `send_reminder`: email the customer. On `no_payment_method` and
- *   `dunning_exhausted` that is the setup link
- *   (`POST /v1/invoices/{id}/resend-setup-link`); otherwise it is the
- *   invoice with its payment link (`POST /v1/invoices/{id}/send`).
+ * - `send_reminder`: email the customer the invoice with its payment
+ *   link (`POST /v1/invoices/{id}/send`).
  * - `add_payment_method`: add a card for the customer.
  * - `update_payment_method`: send the customer a link to replace a
  *   card that was declined.

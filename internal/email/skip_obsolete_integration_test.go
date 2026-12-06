@@ -22,7 +22,7 @@ func TestProcessBatch_ObsoleteRowMarksSkipped(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Skip Obsolete")
 	store := email.NewOutboxStore(db)
 
-	id, err := store.EnqueueStandalone(ctx, tenantID, email.TypePaymentSetupRequest,
+	id, err := store.EnqueueStandalone(ctx, tenantID, email.TypePaymentFailed,
 		map[string]any{"to": "a@b.test", "invoice_number": "NIM-1"})
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)

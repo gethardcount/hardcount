@@ -1,29 +1,23 @@
 package api
 
 import (
-	"context"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // TestE2E_ReturnAddressesUnset walks every flow that sends a customer to
-// Stripe and back, over the real router, on a server with none of the three
-// return addresses set: HOSTED_INVOICE_BASE_URL, CUSTOMER_PORTAL_URL and
-// PAYMENT_UPDATE_RETURN_URL. Each used to fall back to http://localhost:5173
-// in every environment, so in production a customer paid or saved a card and
-// landed on "site can't be reached". Now each flow refuses before any Stripe
-// call, and nothing claims a link was sent.
+// Stripe and back, over the real router, on a server with neither return
+// address set: HOSTED_INVOICE_BASE_URL and CUSTOMER_PORTAL_URL. Each used to
+// fall back to http://localhost:5173 in every environment, so in production a
+// customer paid or saved a card and landed on "site can't be reached". Now
+// each flow refuses before any Stripe call.
 func TestE2E_ReturnAddressesUnset(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "smtp.return-address.invalid")
-	t.Setenv("PAYMENT_UPDATE_URL", "https://billing.return-address.test/update-payment")
-	t.Setenv("PAYMENT_UPDATE_RETURN_URL", "")
 	t.Setenv("CUSTOMER_PORTAL_URL", "")
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
@@ -46,22 +40,6 @@ func TestE2E_ReturnAddressesUnset(t *testing.T) {
 		"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": 8800}},
 	}}).want(t, 201, "create invoice").body, "id")
 	inv := flowDo(t, ts, "POST", "/v1/invoices/"+invoiceID+"/finalize", flowReq{bearer: key}).want(t, 200, "finalize").body
-
-	// No "add a payment method" email: its page could not add the card. The
-	// invoice is not stamped as notified, so the email goes out once the
-	// setting is fixed, and whoami says setup links can't be emailed.
-	if got := flowStr(inv, "no_pm_notified_at"); got != "" {
-		t.Errorf("no_pm_notified_at = %q, want unset: no setup link can work", got)
-	}
-	for _, e := range flowList(flowDo(t, ts, "GET", "/v1/customers/"+customerID+"/sent-emails", flowReq{bearer: key}).want(t, 200, "sent emails").body, "data") {
-		if flowStr(e, "email_type") == "payment_setup_request" {
-			t.Errorf("a setup-link email was sent: %v", e)
-		}
-	}
-	who := flowDo(t, ts, "GET", "/v1/whoami", flowReq{bearer: key}).want(t, 200, "whoami").body
-	if v, ok := who["can_email_setup_links"].(bool); !ok || v {
-		t.Errorf("whoami can_email_setup_links = %v, want false", who["can_email_setup_links"])
-	}
 
 	// The hosted invoice page offers no Pay button and says why; a direct
 	// POST gets the same answer.
@@ -86,18 +64,6 @@ func TestE2E_ReturnAddressesUnset(t *testing.T) {
 	if res := flowDo(t, ts, "POST", "/v1/customers/"+customerID+"/payment-methods/send-setup-email", flowReq{bearer: key, body: map[string]any{}}).want(t, 409, "send setup email"); res.errCode() != "return_address_not_set" {
 		t.Errorf("send-setup-email code %q, want return_address_not_set", res.errCode())
 	}
-
-	// An add-a-card link minted before the setting was removed: the page
-	// still opens, the button is refused, and the link is not used up.
-	linkCtx := postgres.WithLivemode(context.Background(), false)
-	token, err := payment.NewTokenService(db).Create(linkCtx, tenantID, customerID, invoiceID)
-	if err != nil {
-		t.Fatalf("mint payment-update token: %v", err)
-	}
-	if res := flowDo(t, ts, "POST", "/v1/public/payment-updates/"+token+"/checkout", flowReq{}).want(t, 409, "add-a-card checkout"); res.errCode() != "online_payment_unavailable" {
-		t.Errorf("add-a-card checkout code %q, want online_payment_unavailable", res.errCode())
-	}
-	flowDo(t, ts, "GET", "/v1/public/payment-updates/"+token, flowReq{}).want(t, 200, "open the link after the refused checkout")
 
 	// None of it reached Stripe.
 	for _, call := range []string{"POST /v1/customers", "POST /v1/checkout/sessions"} {

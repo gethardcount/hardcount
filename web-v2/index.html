@@ -17,7 +17,7 @@
       // stay light: they are documents a customer opens, not the dashboard.
       try {
         var p = location.pathname;
-        var customerFacing = /^\/(invoice\/|update-payment|payment-method-added|portal)/.test(p);
+        var customerFacing = /^\/(invoice\/|payment-method-added|portal)/.test(p);
         var t = customerFacing ? 'light' : localStorage.getItem('hardcount-theme');
         if (t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
           document.documentElement.classList.add('dark');

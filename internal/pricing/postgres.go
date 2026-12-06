@@ -169,12 +169,12 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id str
 // ---------------------------------------------------------------------------
 
 const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency,
-	status, created_at, updated_at, tax_code`
+	status, created_at, updated_at`
 
 func scanPlan(row rowScanner) (domain.Plan, error) {
 	var p domain.Plan
 	err := row.Scan(&p.ID, &p.TenantID, &p.Code, &p.Name, &p.Description, &p.Currency,
-		&p.Status, &p.CreatedAt, &p.UpdatedAt, &p.TaxCode)
+		&p.Status, &p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return domain.Plan{}, errs.ErrNotFound
 	}
@@ -221,11 +221,11 @@ func (s *PostgresStore) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID s
 	now := time.Now().UTC()
 	created, err := scanPlan(tx.QueryRowContext(ctx, `
 		INSERT INTO plans (id, tenant_id, code, name, description, currency,
-			status, created_at, updated_at, tax_code)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)
+			status, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
 		RETURNING `+planColumns,
 		id, tenantID, p.Code, p.Name, postgres.NullableString(p.Description),
-		p.Currency, p.Status, now, p.TaxCode))
+		p.Currency, p.Status, now))
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
 			return domain.Plan{}, errs.AlreadyExists("code", fmt.Sprintf("plan code %q already exists", p.Code))
@@ -322,11 +322,11 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 	}
 	out, err := scanPlan(tx.QueryRowContext(ctx, `
 		UPDATE plans SET name = $1, description = $2, status = $3,
-			updated_at = $4, tax_code = $5
-		WHERE id = $6
+			updated_at = $4
+		WHERE id = $5
 		RETURNING `+planColumns,
 		p.Name, postgres.NullableString(p.Description), p.Status,
-		time.Now().UTC(), p.TaxCode, p.ID))
+		time.Now().UTC(), p.ID))
 	if err != nil {
 		return domain.Plan{}, err
 	}

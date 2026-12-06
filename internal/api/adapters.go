@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +28,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -953,7 +951,6 @@ func (a *invoiceEmailEventsAdapter) ListByInvoice(ctx context.Context, tenantID,
 			ID:               r.ID,
 			EmailType:        r.EmailType,
 			Status:           r.Status,
-			DeliveryState:    r.DeliveryState,
 			To:               to,
 			AttemptNumber:    int(attempt),
 			Trigger:          trigger,
@@ -972,6 +969,12 @@ func (a *invoiceEmailEventsAdapter) ListByInvoice(ctx context.Context, tenantID,
 // own message. So matching a sentinel's text is an exact key into this
 // package's own errors. Any other error has no plain-words name, and stays in
 // the server's records.
+//
+// suppressedBefore00275 is the text of the error that refused a bounced or
+// complained address until migration 00275 removed bounce tracking; rows
+// failed with it before the upgrade keep their line.
+const suppressedBefore00275 = "email: recipient suppressed (bounced or complained)"
+
 func emailSendFailure(status, lastError string) string {
 	if status != "failed" || lastError == "" {
 		return ""
@@ -979,21 +982,12 @@ func emailSendFailure(status, lastError string) string {
 	switch {
 	case strings.Contains(lastError, email.ErrSMTPNotConfigured.Error()):
 		return activity.SendFailureSMTPNotConfigured
-	case strings.Contains(lastError, email.ErrRecipientSuppressed.Error()):
+	case strings.Contains(lastError, suppressedBefore00275):
 		return activity.SendFailureRecipientSuppressed
 	case strings.Contains(lastError, email.ErrInvalidRecipient.Error()):
 		return activity.SendFailureInvalidRecipient
 	}
 	return ""
-}
-
-// paymentSetupEmailSender is the narrow part of email/ that
-// noPaymentMethodNotifierAdapter needs. It is defined here, by its consumer,
-// so the email package does not leak an interface name into the dependency
-// graph of api and payment. Both *email.Sender and *email.OutboxSender
-// satisfy it.
-type paymentSetupEmailSender interface {
-	SendPaymentSetupRequest(ctx context.Context, tenantID, to, customerName, invoiceNumber string, amountDueCents int64, currency, updateURL string, writtenOff bool, trigger string) error
 }
 
 // customerSentEmailsAdapter implements customer.SentEmailsLister over
@@ -1022,7 +1016,6 @@ func (a *customerSentEmailsAdapter) ListByCustomer(ctx context.Context, tenantID
 			EmailType:        r.EmailType,
 			Recipient:        to,
 			Status:           r.Status,
-			DeliveryState:    r.DeliveryState,
 			LastError:        r.LastError,
 			CreatedAt:        r.CreatedAt,
 			DispatchedAt:     r.DispatchedAt,
@@ -1037,101 +1030,6 @@ func (a *customerSentEmailsAdapter) ListByCustomer(ctx context.Context, tenantID
 		})
 	}
 	return out, nil
-}
-
-// canEmailSetupLinks reports whether a setup-link email can be sent at all.
-// It needs SMTP, the payment-update page for the link to open
-// (PAYMENT_UPDATE_URL), and the page Stripe sends the customer back to
-// (PAYMENT_UPDATE_RETURN_URL). Without the last one, the page refuses to add
-// the card, so the email would carry a link that can never work.
-// NotifyNoPaymentMethod refuses without either address. The invoice notices
-// read this to decide whether to say a link is emailed and whether to offer
-// Resend.
-func canEmailSetupLinks(smtpConfigured bool, paymentUpdateURL, paymentUpdateReturnURL string) bool {
-	return smtpConfigured && paymentUpdateURL != "" && paymentUpdateReturnURL != ""
-}
-
-// noPaymentMethodNotifierAdapter implements billing.NoPaymentMethodNotifier
-// with email.SendPaymentSetupRequest. The engine uses it at finalize to send
-// a "set up your payment method" email when the customer has no payment
-// method ready. The post-decline path (Stripe.handlePaymentFailed) is
-// different: it sends the customer to the hosted invoice URL. This email
-// instead creates a single-use token for the /update-payment route of the
-// single-page app (SPA). See ADR-013 and ADR-023.
-//
-// The link goes to the SPA with a token, not straight to Stripe Checkout.
-// The SPA checks the customer-scoped token, shows "for invoice X, $Y", and
-// only then creates a Checkout session. That suits a link the customer may
-// click days after it is sent: the operator can invalidate tokens at any
-// time, and the customer sees the invoice before reaching Stripe.
-type noPaymentMethodNotifierAdapter struct {
-	email            paymentSetupEmailSender
-	customerEmail    *customerEmailFetcherAdapter
-	paymentUpdateURL string
-	// paymentUpdateReturnURL is PAYMENT_UPDATE_RETURN_URL. The page the link
-	// opens refuses without it, so the email is not sent either.
-	paymentUpdateReturnURL string
-	tokenSvc               *payment.TokenService
-	auditLogger            *audit.Logger // optional — engine fires this background task; audit row records the send for operator forensics.
-}
-
-// NotifyNoPaymentMethod emails the customer a setup link for inv. The caller
-// supplies trigger, because only the caller knows why the link is being
-// sent. With a fixed trigger, an operator's "Resend setup link" would write a
-// permanent row saying the finalize path sent the mail, when it never ran. A
-// row that names the wrong cause is false evidence (ADR-090).
-func (a *noPaymentMethodNotifierAdapter) NotifyNoPaymentMethod(ctx context.Context, tenantID string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error) {
-	if a.paymentUpdateURL == "" {
-		return "", errors.New("PAYMENT_UPDATE_URL not configured")
-	}
-	if a.paymentUpdateReturnURL == "" {
-		return "", errors.New("PAYMENT_UPDATE_RETURN_URL not configured")
-	}
-	if a.tokenSvc == nil {
-		// The SPA requires ?token= and rejects a URL without it ("Link
-		// expired or invalid · No payment update token provided").
-		// Refusing to send is always better than emailing the customer a
-		// link that can never work.
-		return "", errors.New("payment update TokenService not wired")
-	}
-	// Drop the CC list on purpose. payment_setup_request carries a
-	// single-use URL, with a token, for entering payment details. So it is
-	// never CC'd (ADR-082 coverage matrix).
-	to, name, _, err := a.customerEmail.GetCustomerEmail(ctx, tenantID, inv.CustomerID)
-	if err != nil || to == "" {
-		// A missing email is a delivery gap, not a billing failure. It is
-		// still reported, not hidden. The typed skip lets the engine log
-		// what really happened, and lets the resend endpoint answer with a
-		// typed 409 instead of a false "sent".
-		return domain.NotifySkippedNoEmail, nil
-	}
-	rawToken, err := a.tokenSvc.Create(ctx, tenantID, inv.CustomerID, inv.ID)
-	if err != nil {
-		return "", fmt.Errorf("create payment update token: %w", err)
-	}
-	updateURL, err := weblink.Build(a.paymentUpdateURL, url.Values{"token": {rawToken}})
-	if err != nil {
-		return "", fmt.Errorf("build payment update link: %w", err)
-	}
-	if err := a.email.SendPaymentSetupRequest(ctx, tenantID, to, name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, updateURL, inv.Status == domain.InvoiceUncollectible, trigger); err != nil {
-		return "", err
-	}
-	// Audit the send the engine made, so the operator can answer "did we
-	// email the customer at finalize?" from the AuditLog page, without
-	// searching the outbox tables. The row matches the setup_link_sent row
-	// that paymentmethods.Handler writes for an operator's send.
-	if a.auditLogger != nil {
-		// The append-only row holds no recipient address (GDPR erasure).
-		// The email outbox holds the delivery record, and the row links
-		// the customer.
-		_ = a.auditLogger.Log(ctx, tenantID, "update", "customer", inv.CustomerID, name, map[string]any{
-			"action":         "setup_link_sent",
-			"invoice_id":     inv.ID,
-			"invoice_number": inv.InvoiceNumber,
-			"trigger":        trigger,
-		})
-	}
-	return domain.NotifySent, nil
 }
 
 // pmCustomerLookupAdapter implements paymentmethods.CustomerLookup over
@@ -1149,146 +1047,6 @@ func (a *pmCustomerLookupAdapter) GetForSetupLink(ctx context.Context, tenantID,
 		return "", "", err
 	}
 	return c.Email, c.DisplayName, nil
-}
-
-// bounceReporterAdapter connects email.Sender to customer.Service. When SMTP
-// rejects a send with a permanent failure (5xx), the Sender calls
-// ReportBounce with (tenantID, email, reason). This adapter finds the
-// customers with that email through the blind index: a keyed hash of the
-// address, so an encrypted email can still be found by exact match. It then
-// sets email_status on every matching customer in that tenant. Several
-// customers can share an email, which is rare, and then all are marked.
-//
-// It lives in internal/api so email does not import customer, which keeps
-// the layers coupled one way only.
-type bounceReporterAdapter struct {
-	store *customer.PostgresStore
-	svc   *customer.Service
-}
-
-func (a *bounceReporterAdapter) ReportBounce(ctx context.Context, tenantID, email, reason string) {
-	if a == nil || a.store == nil || a.svc == nil || email == "" {
-		return
-	}
-	blind := a.store.EmailBlindIndex(email)
-	if blind == "" {
-		return
-	}
-	ids, err := a.store.CustomerIDsByEmail(ctx, tenantID, blind)
-	if err != nil {
-		// Logged for the reason below: nothing sends an SMTP bounce again.
-		slog.ErrorContext(ctx, "email bounce not recorded: the customers with the address could not be read",
-			"tenant_id", tenantID, "event_type", domain.EventCustomerEmailBounced, "error", err)
-		return
-	}
-	for _, id := range ids {
-		err := a.svc.MarkEmailBounced(ctx, tenantID, id, reason)
-		// ErrNotFound is a customer deleted after the lookup: there is
-		// nothing left to mark.
-		if err != nil && !errors.Is(err, errs.ErrNotFound) {
-			// Log every other failure at ERROR, because this line is the
-			// only record of the bounce. The bounced status and its
-			// customer.email_bounced event commit together, so a failure
-			// loses both, and nothing sends an SMTP bounce again. Without
-			// the status, IsSuppressed keeps mailing the dead address.
-			slog.ErrorContext(ctx, "email bounce not recorded: the customer's bounced status and its webhook event are both lost",
-				"tenant_id", tenantID, "customer_id", id,
-				"event_type", domain.EventCustomerEmailBounced, "error", err)
-		}
-	}
-}
-
-// SuppressBounced and SuppressComplained (below) satisfy
-// email.RecipientSuppressor for the Postmark webhook (ADR-098). They find
-// customers through the blind index, as ReportBounce does, but they return
-// their errors. A transient database failure then makes the webhook answer
-// 5xx, and Postmark's redelivery runs the idempotent writes again. Zero
-// matches is harmless, and is only logged (ADR-082): the address may be a CC
-// alias that was never a customer. A store-level ErrNotFound is harmless
-// too, when the customer was deleted between the lookup and the write.
-func (a *bounceReporterAdapter) SuppressBounced(ctx context.Context, tenantID, email, reason string) error {
-	return a.suppress(ctx, tenantID, email, reason, false)
-}
-
-func (a *bounceReporterAdapter) SuppressComplained(ctx context.Context, tenantID, email, reason string) error {
-	return a.suppress(ctx, tenantID, email, reason, true)
-}
-
-func (a *bounceReporterAdapter) suppress(ctx context.Context, tenantID, email, reason string, complaint bool) error {
-	if a == nil || a.store == nil || a.svc == nil || email == "" {
-		return nil
-	}
-	blind := a.store.EmailBlindIndex(email)
-	if blind == "" {
-		return nil
-	}
-	ids, err := a.store.CustomerIDsByEmail(ctx, tenantID, blind)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		var markErr error
-		if complaint {
-			markErr = a.svc.MarkEmailComplained(ctx, tenantID, id, reason)
-		} else {
-			markErr = a.svc.MarkEmailBounced(ctx, tenantID, id, reason)
-		}
-		if markErr != nil && !errors.Is(markErr, errs.ErrNotFound) {
-			return markErr
-		}
-	}
-	return nil
-}
-
-// suppressionCheckerAdapter is the inverse of bounceReporterAdapter. Given
-// (tenant, email), it answers "should this recipient be suppressed, because
-// they already bounced or complained?". Both email.Sender and
-// email.OutboxSender ask it before every send. So a bounced address does not
-// get retry after retry that ends in the dead-letter queue (DLQ).
-//
-// An active customer that bounced or complained suppresses its address for the
-// whole account in that mode, also when another customer shares it:
-// suppressing one valid send is better than mailing a dead address again and
-// again.
-type suppressionCheckerAdapter struct {
-	store *customer.PostgresStore
-}
-
-func (a *suppressionCheckerAdapter) IsSuppressed(ctx context.Context, tenantID, emailAddr string) (bool, string, error) {
-	blind := a.blind(tenantID, emailAddr)
-	if blind == "" {
-		return false, "", nil
-	}
-	status, reason, err := a.store.SuppressedEmail(ctx, tenantID, blind)
-	return suppressedReason(status, reason, err)
-}
-
-func (a *suppressionCheckerAdapter) IsSuppressedTx(ctx context.Context, tx *sql.Tx, tenantID, emailAddr string) (bool, string, error) {
-	blind := a.blind(tenantID, emailAddr)
-	if blind == "" {
-		return false, "", nil
-	}
-	status, reason, err := a.store.SuppressedEmailTx(ctx, tx, tenantID, blind)
-	return suppressedReason(status, reason, err)
-}
-
-// blind is the address's blind index, or "" when there is nothing to look up.
-func (a *suppressionCheckerAdapter) blind(tenantID, emailAddr string) string {
-	if a == nil || a.store == nil || emailAddr == "" || tenantID == "" {
-		return ""
-	}
-	return a.store.EmailBlindIndex(emailAddr)
-}
-
-func suppressedReason(status domain.CustomerEmailStatus, reason string, err error) (bool, string, error) {
-	switch {
-	case err != nil || status == "":
-		return false, "", err
-	case status == domain.EmailStatusBounced:
-		return true, "bounced: " + reason, nil
-	default:
-		return true, "complained", nil
-	}
 }
 
 // stripeCustomerEnsurer finds or creates the Stripe customer for a Hardcount

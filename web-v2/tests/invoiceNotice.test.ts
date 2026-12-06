@@ -9,7 +9,6 @@ import {
   messageLines,
   pickInvoiceNotice,
   stripePaymentUrl,
-  writtenOffCardLine,
   writtenOffSubscriptionLine,
 } from '../src/lib/invoiceNotice.ts'
 
@@ -72,24 +71,9 @@ test('Open in Stripe goes to the payment, under /test/ in test mode', () => {
   assert.equal(stripePaymentUrl('pi_123', false), 'https://dashboard.stripe.com/test/payments/pi_123')
 })
 
-test('written off, no card: the email button needs an address AND a server that can send setup links', () => {
-  assert.deepEqual(writtenOffCardLine('ap@acme.test', true), { action: 'email_link', note: null })
-  // SMTP or PAYMENT_UPDATE_URL missing: the resend would fail, so no button.
-  const off = writtenOffCardLine('ap@acme.test', false)
-  assert.equal(off.action, 'open_customer')
-  assert.match(off.note ?? '', /can't email setup links/)
-  // Unknown (whoami still loading or failed) is not "yes".
-  assert.equal(writtenOffCardLine('ap@acme.test', undefined).action, 'open_customer')
-  // No address: the address is the first thing to fix, whatever the server can do.
-  const noEmail = writtenOffCardLine('', true)
-  assert.equal(noEmail.action, 'open_customer')
-  assert.match(noEmail.note ?? '', /no email address/)
-  assert.equal(writtenOffCardLine(null, false).note, noEmail.note)
-})
-
 // #1109: Finalize asks first, and says what it will do for this customer.
 test('the finalize confirmation says what finalizing does', () => {
-  const card = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+  const card = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canSendEmail: true, taxAtFinalize: false })
   assert.match(card[0], /can't edit it afterwards/)
   assert.match(card[0], /void/)
   assert.equal(card.length, 2)
@@ -97,34 +81,33 @@ test('the finalize confirmation says what finalizing does', () => {
   assert.match(card[1], /charges their card on file/)
   assert.doesNotMatch(card[1], /emails/)
 
-  const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+  const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canSendEmail: true, taxAtFinalize: false })
   assert.match(noCard[1], /no card on file/)
-  assert.match(noCard[1], /emails them a link/)
+  assert.match(noCard[1], /emails them the invoice/)
   assert.doesNotMatch(noCard[1], /charges/)
 
-  const nowhere = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: false, canEmailSetupLinks: true, taxAtFinalize: false })
+  const nowhere = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: false, canSendEmail: true, taxAtFinalize: false })
   assert.match(nowhere[1], /nothing is charged/)
   assert.doesNotMatch(nowhere[1], /emails/)
 
-  const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
-  assert.match(unknown[1], /charges their card on file, or emails them a link/)
+  const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canSendEmail: true, taxAtFinalize: false })
+  assert.match(unknown[1], /charges their card on file, or emails them the invoice/)
 
   // A manual invoice gets its tax at finalize.
-  const manual = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: true })
+  const manual = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canSendEmail: true, taxAtFinalize: true })
   assert.equal(manual.length, 3)
   assert.match(manual[1], /Tax is worked out now/)
 })
 
-// A server without SMTP or PAYMENT_UPDATE_URL sends no setup-link email, so
-// the confirmation must not promise one (whoami.can_email_setup_links).
+// A server without SMTP sends no invoice email, so the confirmation must not
+// promise one (whoami.smtp_configured).
 test('the finalize confirmation does not promise an email the server cannot send', () => {
-  for (const canEmailSetupLinks of [false, undefined]) {
-    const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
+  for (const canSendEmail of [false, undefined]) {
+    const noCard = finalizeConfirmLines({ stripeConnected: true, hasCard: false, hasEmail: true, canSendEmail, taxAtFinalize: false })
     assert.doesNotMatch(noCard[1], /emails/)
-    assert.match(noCard[1], /can't email setup links/)
-    assert.match(noCard[1], /customer page/)
+    assert.match(noCard[1], /can't send email/)
 
-    const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canEmailSetupLinks, taxAtFinalize: false })
+    const unknown = finalizeConfirmLines({ stripeConnected: true, hasCard: undefined, hasEmail: true, canSendEmail, taxAtFinalize: false })
     assert.doesNotMatch(unknown[1], /emails/)
     assert.match(unknown[1], /charges their card on file if they have one/)
   }
@@ -132,18 +115,18 @@ test('the finalize confirmation does not promise an email the server cannot send
 
 // With Stripe not connected in this mode, no card can be charged and the
 // customer can't add one online (the setup-link request answers 409
-// stripe_not_connected, and the update-payment page says adding a card isn't
-// available). The confirmation promises neither, whatever else is true.
+// stripe_not_connected). The confirmation promises neither, whatever else is
+// true.
 test('the finalize confirmation promises no charge and no link while Stripe is not connected', () => {
   for (const hasCard of [true, false, undefined]) {
-    for (const canEmailSetupLinks of [true, false, undefined]) {
+    for (const canSendEmail of [true, false, undefined]) {
       for (const hasEmail of [true, false]) {
-        const lines = finalizeConfirmLines({ stripeConnected: false, hasCard, hasEmail, canEmailSetupLinks, taxAtFinalize: false })
+        const lines = finalizeConfirmLines({ stripeConnected: false, hasCard, hasEmail, canSendEmail, taxAtFinalize: false })
         assert.equal(lines.length, 2)
         assert.match(lines[1], /credit balance first/)
         assert.match(lines[1], /Stripe isn't connected in this mode, so no card can be charged or added online/)
         assert.match(lines[1], /Connect Stripe under Settings/)
-        assert.doesNotMatch(lines[1], /charges their card|emails|copy a setup link/)
+        assert.doesNotMatch(lines[1], /charges their card|emails/)
       }
     }
   }
@@ -153,9 +136,9 @@ test('the finalize confirmation promises no charge and no link while Stripe is n
 // the confirmation says what happens only if Stripe is connected.
 test('the finalize confirmation hedges a charge while the Stripe connection is unknown', () => {
   for (const hasCard of [true, false, undefined]) {
-    const lines = finalizeConfirmLines({ stripeConnected: undefined, hasCard, hasEmail: true, canEmailSetupLinks: true, taxAtFinalize: false })
+    const lines = finalizeConfirmLines({ stripeConnected: undefined, hasCard, hasEmail: true, canSendEmail: true, taxAtFinalize: false })
     assert.match(lines[1], /if Stripe is connected/)
-    assert.doesNotMatch(lines[1], /emails|copy a setup link/)
+    assert.doesNotMatch(lines[1], /emails/)
   }
 })
 

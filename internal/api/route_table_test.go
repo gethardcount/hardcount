@@ -179,7 +179,6 @@ func TestRouteTable_AnyQueryStaysSmall(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"GET /v1/public/cost-dashboard/{token}",
-		"POST /v1/webhooks/postmark",
 		"POST /v1/webhooks/stripe/{endpoint_id}",
 	}
 	if !slices.Equal(got, want) {
@@ -276,7 +275,7 @@ func TestRouteTable_ExemptionsStaySmall(t *testing.T) {
 		reasonSystemEndpoint:     4, // /metrics: POST, PUT, PATCH, DELETE
 		reasonMachineIngest:      3, // usage events, their batch, the LiteLLM callback
 		reasonNonMutatingPreview: 2, // invoice create_preview, recipe preview
-		reasonWebhookOwned:       2, // Stripe, Postmark
+		reasonWebhookOwned:       1, // Stripe
 	}
 	for reason, n := range want {
 		if got := len(byReason[reason]); got != n {

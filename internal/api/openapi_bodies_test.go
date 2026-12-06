@@ -120,7 +120,6 @@ const providerBody = "The provider defines this body, not Hardcount. The handler
 // skips, each with the reason.
 var bodiesNotChecked = map[string]string{
 	"POST /v1/webhooks/stripe/{endpoint_id}": providerBody,
-	"POST /v1/webhooks/postmark":             providerBody,
 	"POST /v1/integrations/litellm/spend":    providerBody,
 }
 

@@ -406,12 +406,10 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		events := fetchWire(t, wireCase{
 			inv: finalized,
 			emails: []EmailEventRow{
-				{ID: "m1", EmailType: "invoice", Status: "dispatched", DeliveryState: "delivered", To: "billing@acme.test", EffectiveAt: at},
-				{ID: "m2", EmailType: "payment_receipt", Status: "dispatched", DeliveryState: "bounced", To: "billing@acme.test", EffectiveAt: at.Add(time.Minute)},
+				{ID: "m1", EmailType: "invoice", Status: "dispatched", To: "billing@acme.test", EffectiveAt: at},
 				{ID: "m3", EmailType: "payment_failed", Status: "pending", To: "billing@acme.test", EffectiveAt: at.Add(2 * time.Minute)},
 				{ID: "m4", EmailType: "payment_setup_request", Status: "skipped", Trigger: "finalize_no_pm", To: "billing@acme.test", EffectiveAt: at.Add(3 * time.Minute)},
 				{ID: "m5", EmailType: "payment_setup_request", Status: "dispatched", Trigger: "auto_charge_retry_no_pm", To: "billing@acme.test", EffectiveAt: at.Add(4 * time.Minute)},
-				{ID: "m6", EmailType: "credit_note", Status: "dispatched", DeliveryState: "complained", To: "billing@acme.test", EffectiveAt: at.Add(5 * time.Minute)},
 				{ID: "m7", EmailType: "invoice", Status: "failed", To: "billing@acme.test", EffectiveAt: at.Add(6 * time.Minute)},
 			},
 		})
@@ -421,13 +419,11 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 				byID[strings.TrimPrefix(id, "email:")] = toWireRow(e)
 			}
 		}
-		wantRow(t, byID["m1"], "Invoice email delivered", "neutral", "", "To billing@acme.test")
-		wantRow(t, byID["m2"], "Receipt email bounced", "failure", "The customer's mail server rejected it.", "To billing@acme.test · Automatic")
+		wantRow(t, byID["m1"], "Invoice email sent", "neutral", "", "To billing@acme.test")
 		wantRow(t, byID["m3"], "Failed payment notice queued", "neutral", "", "To billing@acme.test · Automatic")
 		wantRow(t, byID["m4"], "Payment setup email not sent", "neutral", "",
 			"The invoice was already closed · No payment method when the invoice was finalized · To billing@acme.test · Automatic")
 		wantRow(t, byID["m5"], "Payment setup email sent", "neutral", "", "A charge found no payment method · To billing@acme.test · Automatic")
-		wantRow(t, byID["m6"], "Credit note email marked as spam", "failure", "", "To billing@acme.test")
 		// The raw send error stays in the server's records, not on screen.
 		wantRow(t, byID["m7"], "Invoice email couldn't be sent", "failure", "The customer did not get this email.", "To billing@acme.test")
 	})

@@ -82,7 +82,7 @@ func TestSentEmailLinesGolden(t *testing.T) {
 	created := time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
 	dispatched := created.Add(2 * time.Minute)
 	base := SentEmailOutboxRow{
-		ID: "hc_emob_1", Recipient: "billing@acme.test", Status: "dispatched", DeliveryState: "delivered",
+		ID: "hc_emob_1", Recipient: "billing@acme.test", Status: "dispatched",
 		CreatedAt: created, DispatchedAt: &dispatched, EffectiveAt: created, InvoiceNumber: "HC-000123", InvoiceID: "hc_inv_1",
 	}
 
@@ -108,7 +108,7 @@ func TestSentEmailLinesGolden(t *testing.T) {
 	// state was recorded.
 	for _, sr := range append(skipReasons, "") {
 		r := base
-		r.EmailType, r.Status, r.DeliveryState, r.DispatchedAt, r.SkipReason = "dunning_warning", "skipped", "unknown", nil, sr
+		r.EmailType, r.Status, r.DispatchedAt, r.SkipReason = "dunning_warning", "skipped", nil, sr
 		name := sr
 		if name == "" {
 			name = "(not recorded)"
@@ -118,7 +118,7 @@ func TestSentEmailLinesGolden(t *testing.T) {
 	// Why one could not be sent.
 	for _, f := range []string{activity.SendFailureSMTPNotConfigured, activity.SendFailureRecipientSuppressed, activity.SendFailureInvalidRecipient, ""} {
 		r := base
-		r.EmailType, r.Status, r.DeliveryState, r.DispatchedAt, r.SendFailure = "invoice", "failed", "unknown", nil, f
+		r.EmailType, r.Status, r.DispatchedAt, r.SendFailure = "invoice", "failed", nil, f
 		name := f
 		if name == "" {
 			name = "(no plain-words name)"
@@ -139,8 +139,8 @@ func TestSentEmailLinesGolden(t *testing.T) {
 	add("credit note email/note gone", cn)
 	// A top-up's link not sent: the top-up was withdrawn first.
 	offer := base
-	offer.EmailType, offer.InvoiceNumber, offer.Status, offer.DeliveryState, offer.DispatchedAt, offer.SkipReason =
-		"topup_offer", "", "skipped", "unknown", nil, "voided"
+	offer.EmailType, offer.InvoiceNumber, offer.Status, offer.DispatchedAt, offer.SkipReason =
+		"topup_offer", "", "skipped", nil, "voided"
 	add("top-up link not sent, top-up withdrawn", offer)
 	// An invoice whose id is unknown is named, not linked.
 	noID := base

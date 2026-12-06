@@ -398,15 +398,8 @@ type Invoice struct {
 	PaidOutOfBand     bool   `json:"paid_out_of_band"`
 	LastPaymentError  string `json:"last_payment_error,omitempty"`
 	AutoChargePending bool   `json:"auto_charge_pending,omitempty"`
-	// NoPMNotifiedAt is the send-once marker for the "payment method needed"
-	// setup-link email. Whichever sender delivered the email stamps it: the
-	// collect at finalize, or the auto-charge retry sweep. The sweep checks
-	// it, so an invoice with no payment method is emailed exactly once, not
-	// on every tick (ADR-087).
-	NoPMNotifiedAt *time.Time `json:"no_pm_notified_at,omitempty"`
 	// InvoiceEmailedAt is the send-once marker for the invoice email that the
-	// auto-charge collector sends when Stripe is not connected for the
-	// invoice's mode (ADR-060 amendment 2026-10-30). It is stamped after the
+	// auto-charge collector sends when no card can pay the invoice. It is stamped after the
 	// email is queued and checked so the next visit sends nothing more. An
 	// operator's "Email invoice" does not stamp it. The finalize response
 	// carries it, so "Save & send" can skip its own send when the collector

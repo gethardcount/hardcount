@@ -31,7 +31,7 @@ Hardcount is pre-1.0. Only the latest release gets security fixes.
 - The migration runner and schema in `internal/platform/migrate/`
 - The web-v2 dashboard (`web-v2/`)
 - Docker Compose deployment config under `deploy/compose/`
-- Outbound webhook signing, inbound Stripe webhook verification, API key handling, session/cookie auth, RLS (row-level security) policy enforcement, AES-GCM encryption-at-rest, HMAC blind index for email (a keyed hash that allows equality lookup without storing the plaintext address)
+- Outbound webhook signing, inbound Stripe webhook verification, API key handling, session/cookie auth, RLS (row-level security) policy enforcement, AES-GCM encryption-at-rest
 
 ## Out of scope
 
@@ -49,7 +49,7 @@ Hardcount has had no external security audit or penetration test yet.
 In place:
 
 - **Account isolation:** row-level security on most API requests; the exceptions are listed in [Architecture](docs/architecture.md#design-rules). Hardcount refuses to start if its request-time database user can bypass it.
-- **Secrets at rest:** AES-256-GCM encryption for Stripe keys, webhook signing secrets and customer personal data, required in production; an HMAC blind index (a keyed hash) to find a customer by email without storing the address in plain text.
+- **Secrets at rest:** AES-256-GCM encryption for Stripe keys, webhook signing secrets and customer personal data, required in production.
 - **Credentials:** passwords as bcrypt (cost 12); sessions and one-time tokens stored only as SHA-256 hashes, and API keys as SHA-256 hashes, found by that hash.
 - **Sign-in** ([who can sign in](docs/production-one-vm.md#who-can-sign-in-to-the-dashboard)):
   - about 30,000 common leaked passwords are refused when a password is set;
@@ -64,7 +64,7 @@ In place:
 Known gaps:
 
 - **No two-factor sign-in.** It is built when a team running Hardcount asks for it, or when a customer's security review requires it ([ADR-095](docs/adr/095-login-security-roadmap-and-mfa.md)). Until then, a team can put the dashboard's sign-in behind its own SSO or VPN.
-- **No built-in rotation** of `HARDCOUNT_ENCRYPTION_KEY` or `HARDCOUNT_EMAIL_BIDX_KEY`.
+- **No built-in rotation** of `HARDCOUNT_ENCRYPTION_KEY`.
 - **No external penetration test** on record.
 - **No SOC 2 control mapping** until a customer requires one ([Later](docs/roadmap.md#later) in the roadmap).
 

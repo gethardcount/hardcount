@@ -31,7 +31,7 @@ This page is for whoever evaluates or runs Hardcount. It says what Hardcount pro
 - **Network exposure.** Decide who can reach the dashboard and the API. You can put sign-in behind your own SSO or VPN ([Who can sign in](../production-one-vm.md#who-can-sign-in-to-the-dashboard)).
 - **The database.** Limit who can connect, encrypt its disk, and give requests the limited database user ([Postgres](../ops/postgres-requirements.md)).
 - **Backups.** Back up the database and keep them as safe as the database ([Backups](../ops/backup-considerations.md)).
-- **Keys.** Keep `HARDCOUNT_ENCRYPTION_KEY` and `HARDCOUNT_EMAIL_BIDX_KEY` in a secrets manager, apart from the backups. Hardcount cannot rotate them.
+- **Keys.** Keep `HARDCOUNT_ENCRYPTION_KEY` in a secrets manager, apart from the backups. Hardcount cannot rotate it.
 - **Traffic floods.** Hardcount limits requests per key and per address, with Redis. A flood is for your load balancer or firewall.
 - **Logs.** They hold IP addresses and email recipients ([Logs](data.md#logs)). Set their retention and access.
 - **Upgrades.** Only the latest release gets security fixes ([Supported versions](../../SECURITY.md#supported-versions)).
@@ -44,5 +44,5 @@ This page is for whoever evaluates or runs Hardcount. It says what Hardcount pro
 - No two-factor sign-in.
 - Team roles are recorded but not enforced: every dashboard member can do everything.
 - No API key scopes beyond the two key types, secret and usage-only ([Key types](../api/authentication.md#key-types)).
-- No built-in rotation of the encryption key or the blind-index key.
+- No built-in rotation of the encryption key.
 - Attacks on your own infrastructure, Stripe, or your email provider ([Out of scope](../../SECURITY.md#out-of-scope)).

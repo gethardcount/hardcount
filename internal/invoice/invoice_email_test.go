@@ -47,8 +47,8 @@ func TestEmailer_SendsTheOperatorsEmailToTheCustomer(t *testing.T) {
 		t.Errorf("sent to %q cc %v (called %v), want ap@acme.test cc [finance@acme.test]", sender.to, sender.cc, sender.called)
 	}
 	row, ok := aud.firstOf(domain.AuditActionSend)
-	if !ok || row.label != "INV-AUTO-1" || row.meta["trigger"] != TriggerAutoCollectNoStripe || row.meta["customer_id"] != "cus_auto" {
-		t.Errorf("audit rows %+v, want one send row for INV-AUTO-1 with trigger %q", aud.calls, TriggerAutoCollectNoStripe)
+	if !ok || row.label != "INV-AUTO-1" || row.meta["trigger"] != TriggerAutoCollectNoCard || row.meta["customer_id"] != "cus_auto" {
+		t.Errorf("audit rows %+v, want one send row for INV-AUTO-1 with trigger %q", aud.calls, TriggerAutoCollectNoCard)
 	}
 }
 

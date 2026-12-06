@@ -309,7 +309,7 @@ func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure s
 // email is the row as the shared email vocabulary reads it.
 func (evt EmailEventRow) email() activity.Email {
 	return activity.Email{
-		Type: evt.EmailType, Status: evt.Status, DeliveryState: evt.DeliveryState,
+		Type: evt.EmailType, Status: evt.Status,
 		SendFailure: evt.SendFailure, SkipReason: evt.SkipReason, Trigger: evt.Trigger, To: evt.To,
 	}
 }

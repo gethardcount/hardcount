@@ -90,10 +90,10 @@ func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 	}
 	assertKeyUnchanged("tax_commit stamping tax_transaction_id")
 
-	if err := store.SetNoPMNotifiedAt(ctx, tenantID, inv.ID, time.Now().UTC()); err != nil {
-		t.Fatalf("set no-PM notified: %v", err)
+	if err := store.SetInvoiceEmailedAt(ctx, tenantID, inv.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("set invoice emailed: %v", err)
 	}
-	assertKeyUnchanged("the sweep stamping its no-PM email marker")
+	assertKeyUnchanged("the sweep stamping its invoice email marker")
 }
 
 // TestChargeKey_MovesOnEveryRecordedOutcome is requirement R2, the opposite

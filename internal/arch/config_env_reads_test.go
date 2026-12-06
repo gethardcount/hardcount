@@ -34,19 +34,14 @@ var configOwnedSettings = map[string]bool{
 	"DB_QUERY_TIMEOUT_MS":                  true,
 	// The API server's settings (config.Server). HOSTED_INVOICE_BASE_URL is
 	// not here yet: internal/email/sender.go still reads it itself.
-	"HARDCOUNT_ENCRYPTION_KEY":  true,
-	"HARDCOUNT_EMAIL_BIDX_KEY":  true,
-	"DASHBOARD_BASE_URL":        true,
-	"CUSTOMER_PORTAL_URL":       true,
-	"PAYMENT_UPDATE_URL":        true,
-	"PAYMENT_UPDATE_RETURN_URL": true,
-	"HARDCOUNT_API_BASE_URL":    true,
-	"HARDCOUNT_COOKIE_DOMAIN":   true,
-	"POSTMARK_WEBHOOK_USER":     true,
-	"POSTMARK_WEBHOOK_PASS":     true,
-	"TRUST_PROXY":               true,
-	"CORS_ALLOWED_ORIGINS":      true,
-	"METRICS_TOKEN":             true,
+	"HARDCOUNT_ENCRYPTION_KEY": true,
+	"DASHBOARD_BASE_URL":       true,
+	"CUSTOMER_PORTAL_URL":      true,
+	"HARDCOUNT_API_BASE_URL":   true,
+	"HARDCOUNT_COOKIE_DOMAIN":  true,
+	"TRUST_PROXY":              true,
+	"CORS_ALLOWED_ORIGINS":     true,
+	"METRICS_TOKEN":            true,
 }
 
 // TestConfigOwnedSettings_ReadOnlyInConfig fails on any non-test call outside

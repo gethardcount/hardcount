@@ -111,7 +111,6 @@ type planRequest struct {
 	Currency    string         `json:"currency"`
 	Prices      []priceRequest `json:"prices"`
 	Status      string         `json:"status,omitempty"`
-	TaxCode     string         `json:"tax_code,omitempty"`
 }
 
 func (r planRequest) input() (CreatePlanInput, error) {
@@ -125,7 +124,7 @@ func (r planRequest) input() (CreatePlanInput, error) {
 	}
 	return CreatePlanInput{
 		Code: r.Code, Name: r.Name, Description: r.Description, Currency: r.Currency,
-		Prices: prices, Status: r.Status, TaxCode: r.TaxCode,
+		Prices: prices, Status: r.Status,
 	}, nil
 }
 

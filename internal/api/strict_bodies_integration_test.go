@@ -88,8 +88,8 @@ func probePath(pattern string) string {
 // answers something else, and fails here.
 //
 // The only routes not probed are the ones whose body Hardcount does not define
-// (bodiesNotChecked: the Stripe and Postmark webhooks and the LiteLLM
-// callback; their sender adds fields when it likes) and routes the spec
+// (bodiesNotChecked: the Stripe webhook and the LiteLLM callback; their
+// sender adds fields when it likes) and routes the spec
 // gives no body. A handler that reads a body the spec does not declare
 // fails TestStrictBodies_BodylessRoutesRefuseABody instead.
 func TestStrictBodies_EveryJSONRouteRefusesAnUnknownKey(t *testing.T) {

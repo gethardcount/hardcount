@@ -142,26 +142,6 @@ func (s *Service) SetTaxFlusher(flusher TaxFlusher) {
 	s.taxFlusher = flusher
 }
 
-// MarkEmailBounced records a permanent-delivery-failure signal for the
-// given customer (resolved from email by the caller via the blind-index
-// lookup). The store queues customer.email_bounced in the write's
-// transaction, so partners can wire their own dead-address handling and a
-// crash after the commit cannot drop the event. A missing customer returns
-// errs.ErrNotFound.
-func (s *Service) MarkEmailBounced(ctx context.Context, tenantID, customerID, reason string) error {
-	return s.store.MarkEmailBounced(ctx, tenantID, customerID, reason)
-}
-
-// MarkEmailComplained records a spam complaint against the customer's
-// email (resolved from the webhook's address by the caller via the
-// blind-index lookup). The store queues customer.email_complained in the
-// write's transaction — per-cause, never folded into email_bounced: a
-// complaint is a person saying "stop", which partners handle differently
-// from a dead mailbox (and provider-side it is effectively irreversible).
-func (s *Service) MarkEmailComplained(ctx context.Context, tenantID, customerID, reason string) error {
-	return s.store.MarkEmailComplained(ctx, tenantID, customerID, reason)
-}
-
 type CreateInput struct {
 	ExternalID  string `json:"external_id"`
 	DisplayName string `json:"display_name"`
@@ -292,8 +272,7 @@ type UpdateInput struct {
 // (Store.WithCustomerRulesLock). Two updates at once run one after the
 // other, and the second applies its fields to the row the first saved, so
 // neither writes back a field it did not send. An archive and a subscription
-// create are ordered the same way. An email change clears the bounce state
-// in the same write. The Stripe sync runs after the commit.
+// create are ordered the same way. The Stripe sync runs after the commit.
 func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateInput) (domain.Customer, error) {
 	// Checks that read only the input run before the lock.
 	name := strings.TrimSpace(input.DisplayName)
@@ -372,12 +351,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 				}
 			}
 		}
-		// A bounce or complaint belonged to the old address, so an email
-		// change clears it in the same write. Left in place, it would make
-		// the suppression gate drop every send to the new address.
 		emailChanged = next.Email != locked.Email
 		var err error
-		updated, err = s.store.UpdateTx(ctx, tx, next, emailChanged)
+		updated, err = s.store.UpdateTx(ctx, tx, next)
 		return err
 	})
 	if err != nil {

@@ -33,15 +33,7 @@ All the routes are under `/v1/subscriptions`. Each change sends a
 
 A subscription bills whether or not the customer has saved a card. Its
 first invoice is collected like any other. Once email is set up, a customer
-with no card gets an email:
-
-- with a link to add a card, when Stripe is connected and
-  `PAYMENT_UPDATE_URL` and `PAYMENT_UPDATE_RETURN_URL` are set;
-- with the invoice itself, when Stripe is not connected.
-
-With Stripe connected and either address unset, the first email is
-the reminder of the first payment retry, which asks the customer to pay
-the invoice.
+with no card is emailed the invoice.
 
 ## Billing periods
 

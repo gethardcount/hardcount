@@ -54,8 +54,8 @@ const (
 // A taker takes it before plans, invoices, credit notes, the tenant's number
 // row, the credit ledger lock and the payment-method lock, and holds no
 // subscription row but its own (ADR-130 §8). It conflicts only with itself:
-// a bounce mark, usage ingest and a foreign-key check on the customer row do
-// not wait for it.
+// usage ingest and a foreign-key check on the customer row do not wait for
+// it.
 func LockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		"customer_rules:"+tenantID+":"+customerID); err != nil {

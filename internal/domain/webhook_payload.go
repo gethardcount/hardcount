@@ -35,6 +35,8 @@ const (
 // webhookFamilyResource maps an event family (the event type before its
 // first dot) to the resource every event of the family carries. payment.*
 // carries the invoice the payment was for: Hardcount has no payment object.
+// Nothing sends a customer.* event since migration 00275; the family stays so
+// the events list still names the customer of one stored before.
 var webhookFamilyResource = map[string]string{
 	"invoice":        WebhookResourceInvoice,
 	"payment":        WebhookResourceInvoice,
@@ -93,9 +95,6 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCreated:  {},
 	EventSubscriptionCanceled: {"canceled_by"},
 
-	EventCustomerEmailBounced:    {"reason"},
-	EventCustomerEmailComplained: {"reason"},
-
 	EventDunningStarted:   {},
 	EventDunningEscalated: {"final_subscription_action", "final_invoice_action", "applied"},
 	EventDunningResolved:  {},
@@ -127,12 +126,6 @@ func InvoiceWebhookData(inv Invoice, extra map[string]any) map[string]any {
 func SubscriptionWebhookData(sub Subscription, extra map[string]any) map[string]any {
 	sub.CurrentBillingPeriodDisplay = ""
 	return webhookData(WebhookResourceSubscription, sub, extra)
-}
-
-// CustomerWebhookData is the data of a customer.* event: the customer as
-// GET /v1/customers/{id} returns it, plus the event's extras.
-func CustomerWebhookData(c Customer, extra map[string]any) map[string]any {
-	return webhookData(WebhookResourceCustomer, c, extra)
 }
 
 // PaymentMethodWebhookData is the data of a payment_method.* event: the

@@ -224,12 +224,8 @@ type Plan struct {
 	Description string     `json:"description,omitempty"`
 	Currency    string     `json:"currency"`
 	Status      PlanStatus `json:"status"`
-	// TaxCode is a Stripe product tax code the plan stores and returns. No
-	// invoice line reads it: every line uses the tenant's
-	// default_product_tax_code.
-	TaxCode   string    `json:"tax_code,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // UsageClaim is one price's claim on a meter's events, for the usage

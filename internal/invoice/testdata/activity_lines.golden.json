@@ -3949,77 +3949,9 @@
     ]
   },
   {
-    "case": "email/invoice/dispatched/bounced",
+    "case": "email/invoice/dispatched",
     "line": {
-      "id": "email/invoice/dispatched/bounced",
-      "kind": "email.invoice",
-      "title": "Invoice email bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/invoice/dispatched/complained",
-    "line": {
-      "id": "email/invoice/dispatched/complained",
-      "kind": "email.invoice",
-      "title": "Invoice email marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email marked as spam",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/invoice/dispatched/delivered",
-    "line": {
-      "id": "email/invoice/dispatched/delivered",
-      "kind": "email.invoice",
-      "title": "Invoice email delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email delivered",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/dispatched/unknown",
-    "line": {
-      "id": "email/invoice/dispatched/unknown",
+      "id": "email/invoice/dispatched",
       "kind": "email.invoice",
       "title": "Invoice email sent",
       "detail": [
@@ -4039,9 +3971,9 @@
     ]
   },
   {
-    "case": "email/invoice/failed/bounced",
+    "case": "email/invoice/failed",
     "line": {
-      "id": "email/invoice/failed/bounced",
+      "id": "email/invoice/failed",
       "kind": "email.invoice",
       "title": "Invoice email couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -4063,81 +3995,9 @@
     ]
   },
   {
-    "case": "email/invoice/failed/complained",
+    "case": "email/invoice/pending",
     "line": {
-      "id": "email/invoice/failed/complained",
-      "kind": "email.invoice",
-      "title": "Invoice email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/invoice/failed/delivered",
-    "line": {
-      "id": "email/invoice/failed/delivered",
-      "kind": "email.invoice",
-      "title": "Invoice email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/invoice/failed/unknown",
-    "line": {
-      "id": "email/invoice/failed/unknown",
-      "kind": "email.invoice",
-      "title": "Invoice email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/invoice/pending/bounced",
-    "line": {
-      "id": "email/invoice/pending/bounced",
+      "id": "email/invoice/pending",
       "kind": "email.invoice",
       "title": "Invoice email queued",
       "detail": [
@@ -4157,75 +4017,9 @@
     ]
   },
   {
-    "case": "email/invoice/pending/complained",
+    "case": "email/invoice/skipped",
     "line": {
-      "id": "email/invoice/pending/complained",
-      "kind": "email.invoice",
-      "title": "Invoice email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/pending/delivered",
-    "line": {
-      "id": "email/invoice/pending/delivered",
-      "kind": "email.invoice",
-      "title": "Invoice email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/pending/unknown",
-    "line": {
-      "id": "email/invoice/pending/unknown",
-      "kind": "email.invoice",
-      "title": "Invoice email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/skipped/bounced",
-    "line": {
-      "id": "email/invoice/skipped/bounced",
+      "id": "email/invoice/skipped",
       "kind": "email.invoice",
       "title": "Invoice email not sent",
       "detail": [
@@ -4250,167 +4044,9 @@
     ]
   },
   {
-    "case": "email/invoice/skipped/complained",
+    "case": "email/payment_receipt/dispatched",
     "line": {
-      "id": "email/invoice/skipped/complained",
-      "kind": "email.invoice",
-      "title": "Invoice email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/skipped/delivered",
-    "line": {
-      "id": "email/invoice/skipped/delivered",
-      "kind": "email.invoice",
-      "title": "Invoice email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/invoice/skipped/unknown",
-    "line": {
-      "id": "email/invoice/skipped/unknown",
-      "kind": "email.invoice",
-      "title": "Invoice email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Invoice email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/dispatched/bounced",
-    "line": {
-      "id": "email/payment_receipt/dispatched/bounced",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/dispatched/complained",
-    "line": {
-      "id": "email/payment_receipt/dispatched/complained",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email marked as spam",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/dispatched/delivered",
-    "line": {
-      "id": "email/payment_receipt/dispatched/delivered",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email delivered",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/dispatched/unknown",
-    "line": {
-      "id": "email/payment_receipt/dispatched/unknown",
+      "id": "email/payment_receipt/dispatched",
       "kind": "email.payment_receipt",
       "title": "Receipt email sent",
       "detail": [
@@ -4433,9 +4069,9 @@
     ]
   },
   {
-    "case": "email/payment_receipt/failed/bounced",
+    "case": "email/payment_receipt/failed",
     "line": {
-      "id": "email/payment_receipt/failed/bounced",
+      "id": "email/payment_receipt/failed",
       "kind": "email.payment_receipt",
       "title": "Receipt email couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -4460,90 +4096,9 @@
     ]
   },
   {
-    "case": "email/payment_receipt/failed/complained",
+    "case": "email/payment_receipt/pending",
     "line": {
-      "id": "email/payment_receipt/failed/complained",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/failed/delivered",
-    "line": {
-      "id": "email/payment_receipt/failed/delivered",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/failed/unknown",
-    "line": {
-      "id": "email/payment_receipt/failed/unknown",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/pending/bounced",
-    "line": {
-      "id": "email/payment_receipt/pending/bounced",
+      "id": "email/payment_receipt/pending",
       "kind": "email.payment_receipt",
       "title": "Receipt email queued",
       "detail": [
@@ -4566,84 +4121,9 @@
     ]
   },
   {
-    "case": "email/payment_receipt/pending/complained",
+    "case": "email/payment_receipt/skipped",
     "line": {
-      "id": "email/payment_receipt/pending/complained",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/pending/delivered",
-    "line": {
-      "id": "email/payment_receipt/pending/delivered",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/pending/unknown",
-    "line": {
-      "id": "email/payment_receipt/pending/unknown",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/skipped/bounced",
-    "line": {
-      "id": "email/payment_receipt/skipped/bounced",
+      "id": "email/payment_receipt/skipped",
       "kind": "email.payment_receipt",
       "title": "Receipt email not sent",
       "detail": [
@@ -4671,176 +4151,9 @@
     ]
   },
   {
-    "case": "email/payment_receipt/skipped/complained",
+    "case": "email/payment_failed/dispatched",
     "line": {
-      "id": "email/payment_receipt/skipped/complained",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/skipped/delivered",
-    "line": {
-      "id": "email/payment_receipt/skipped/delivered",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_receipt/skipped/unknown",
-    "line": {
-      "id": "email/payment_receipt/skipped/unknown",
-      "kind": "email.payment_receipt",
-      "title": "Receipt email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Receipt email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/dispatched/bounced",
-    "line": {
-      "id": "email/payment_failed/dispatched/bounced",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_failed/dispatched/complained",
-    "line": {
-      "id": "email/payment_failed/dispatched/complained",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice marked as spam",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_failed/dispatched/delivered",
-    "line": {
-      "id": "email/payment_failed/dispatched/delivered",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice delivered",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/dispatched/unknown",
-    "line": {
-      "id": "email/payment_failed/dispatched/unknown",
+      "id": "email/payment_failed/dispatched",
       "kind": "email.payment_failed",
       "title": "Failed payment notice sent",
       "detail": [
@@ -4863,9 +4176,9 @@
     ]
   },
   {
-    "case": "email/payment_failed/failed/bounced",
+    "case": "email/payment_failed/failed",
     "line": {
-      "id": "email/payment_failed/failed/bounced",
+      "id": "email/payment_failed/failed",
       "kind": "email.payment_failed",
       "title": "Failed payment notice couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -4890,90 +4203,9 @@
     ]
   },
   {
-    "case": "email/payment_failed/failed/complained",
+    "case": "email/payment_failed/pending",
     "line": {
-      "id": "email/payment_failed/failed/complained",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_failed/failed/delivered",
-    "line": {
-      "id": "email/payment_failed/failed/delivered",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_failed/failed/unknown",
-    "line": {
-      "id": "email/payment_failed/failed/unknown",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_failed/pending/bounced",
-    "line": {
-      "id": "email/payment_failed/pending/bounced",
+      "id": "email/payment_failed/pending",
       "kind": "email.payment_failed",
       "title": "Failed payment notice queued",
       "detail": [
@@ -4996,84 +4228,9 @@
     ]
   },
   {
-    "case": "email/payment_failed/pending/complained",
+    "case": "email/payment_failed/skipped",
     "line": {
-      "id": "email/payment_failed/pending/complained",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/pending/delivered",
-    "line": {
-      "id": "email/payment_failed/pending/delivered",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/pending/unknown",
-    "line": {
-      "id": "email/payment_failed/pending/unknown",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/skipped/bounced",
-    "line": {
-      "id": "email/payment_failed/skipped/bounced",
+      "id": "email/payment_failed/skipped",
       "kind": "email.payment_failed",
       "title": "Failed payment notice not sent",
       "detail": [
@@ -5101,167 +4258,9 @@
     ]
   },
   {
-    "case": "email/payment_failed/skipped/complained",
+    "case": "email/payment_setup_request/dispatched",
     "line": {
-      "id": "email/payment_failed/skipped/complained",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/skipped/delivered",
-    "line": {
-      "id": "email/payment_failed/skipped/delivered",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_failed/skipped/unknown",
-    "line": {
-      "id": "email/payment_failed/skipped/unknown",
-      "kind": "email.payment_failed",
-      "title": "Failed payment notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Failed payment notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/dispatched/bounced",
-    "line": {
-      "id": "email/payment_setup_request/dispatched/bounced",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/dispatched/complained",
-    "line": {
-      "id": "email/payment_setup_request/dispatched/complained",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email marked as spam",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/dispatched/delivered",
-    "line": {
-      "id": "email/payment_setup_request/dispatched/delivered",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email delivered",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/dispatched/unknown",
-    "line": {
-      "id": "email/payment_setup_request/dispatched/unknown",
+      "id": "email/payment_setup_request/dispatched",
       "kind": "email.payment_setup_request",
       "title": "Payment setup email sent",
       "detail": [
@@ -5281,9 +4280,9 @@
     ]
   },
   {
-    "case": "email/payment_setup_request/failed/bounced",
+    "case": "email/payment_setup_request/failed",
     "line": {
-      "id": "email/payment_setup_request/failed/bounced",
+      "id": "email/payment_setup_request/failed",
       "kind": "email.payment_setup_request",
       "title": "Payment setup email couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -5305,81 +4304,9 @@
     ]
   },
   {
-    "case": "email/payment_setup_request/failed/complained",
+    "case": "email/payment_setup_request/pending",
     "line": {
-      "id": "email/payment_setup_request/failed/complained",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/failed/delivered",
-    "line": {
-      "id": "email/payment_setup_request/failed/delivered",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/failed/unknown",
-    "line": {
-      "id": "email/payment_setup_request/failed/unknown",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/pending/bounced",
-    "line": {
-      "id": "email/payment_setup_request/pending/bounced",
+      "id": "email/payment_setup_request/pending",
       "kind": "email.payment_setup_request",
       "title": "Payment setup email queued",
       "detail": [
@@ -5399,75 +4326,9 @@
     ]
   },
   {
-    "case": "email/payment_setup_request/pending/complained",
+    "case": "email/payment_setup_request/skipped",
     "line": {
-      "id": "email/payment_setup_request/pending/complained",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/pending/delivered",
-    "line": {
-      "id": "email/payment_setup_request/pending/delivered",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/pending/unknown",
-    "line": {
-      "id": "email/payment_setup_request/pending/unknown",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/skipped/bounced",
-    "line": {
-      "id": "email/payment_setup_request/skipped/bounced",
+      "id": "email/payment_setup_request/skipped",
       "kind": "email.payment_setup_request",
       "title": "Payment setup email not sent",
       "detail": [
@@ -5492,167 +4353,9 @@
     ]
   },
   {
-    "case": "email/payment_setup_request/skipped/complained",
+    "case": "email/dunning_warning/dispatched",
     "line": {
-      "id": "email/payment_setup_request/skipped/complained",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/skipped/delivered",
-    "line": {
-      "id": "email/payment_setup_request/skipped/delivered",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/payment_setup_request/skipped/unknown",
-    "line": {
-      "id": "email/payment_setup_request/skipped/unknown",
-      "kind": "email.payment_setup_request",
-      "title": "Payment setup email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment setup email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/dispatched/bounced",
-    "line": {
-      "id": "email/dunning_warning/dispatched/bounced",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/dispatched/complained",
-    "line": {
-      "id": "email/dunning_warning/dispatched/complained",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email marked as spam",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/dispatched/delivered",
-    "line": {
-      "id": "email/dunning_warning/dispatched/delivered",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email delivered",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/dispatched/unknown",
-    "line": {
-      "id": "email/dunning_warning/dispatched/unknown",
+      "id": "email/dunning_warning/dispatched",
       "kind": "email.dunning_warning",
       "title": "Payment reminder email sent",
       "detail": [
@@ -5675,9 +4378,9 @@
     ]
   },
   {
-    "case": "email/dunning_warning/failed/bounced",
+    "case": "email/dunning_warning/failed",
     "line": {
-      "id": "email/dunning_warning/failed/bounced",
+      "id": "email/dunning_warning/failed",
       "kind": "email.dunning_warning",
       "title": "Payment reminder email couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -5702,90 +4405,9 @@
     ]
   },
   {
-    "case": "email/dunning_warning/failed/complained",
+    "case": "email/dunning_warning/pending",
     "line": {
-      "id": "email/dunning_warning/failed/complained",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/failed/delivered",
-    "line": {
-      "id": "email/dunning_warning/failed/delivered",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/failed/unknown",
-    "line": {
-      "id": "email/dunning_warning/failed/unknown",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/pending/bounced",
-    "line": {
-      "id": "email/dunning_warning/pending/bounced",
+      "id": "email/dunning_warning/pending",
       "kind": "email.dunning_warning",
       "title": "Payment reminder email queued",
       "detail": [
@@ -5808,84 +4430,9 @@
     ]
   },
   {
-    "case": "email/dunning_warning/pending/complained",
+    "case": "email/dunning_warning/skipped",
     "line": {
-      "id": "email/dunning_warning/pending/complained",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/pending/delivered",
-    "line": {
-      "id": "email/dunning_warning/pending/delivered",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/pending/unknown",
-    "line": {
-      "id": "email/dunning_warning/pending/unknown",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/skipped/bounced",
-    "line": {
-      "id": "email/dunning_warning/skipped/bounced",
+      "id": "email/dunning_warning/skipped",
       "kind": "email.dunning_warning",
       "title": "Payment reminder email not sent",
       "detail": [
@@ -5913,176 +4460,9 @@
     ]
   },
   {
-    "case": "email/dunning_warning/skipped/complained",
+    "case": "email/dunning_escalation/dispatched",
     "line": {
-      "id": "email/dunning_warning/skipped/complained",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/skipped/delivered",
-    "line": {
-      "id": "email/dunning_warning/skipped/delivered",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_warning/skipped/unknown",
-    "line": {
-      "id": "email/dunning_warning/skipped/unknown",
-      "kind": "email.dunning_warning",
-      "title": "Payment reminder email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Payment reminder email not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/dispatched/bounced",
-    "line": {
-      "id": "email/dunning_escalation/dispatched/bounced",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/dispatched/complained",
-    "line": {
-      "id": "email/dunning_escalation/dispatched/complained",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice marked as spam",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/dispatched/delivered",
-    "line": {
-      "id": "email/dunning_escalation/dispatched/delivered",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice delivered",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/dispatched/unknown",
-    "line": {
-      "id": "email/dunning_escalation/dispatched/unknown",
+      "id": "email/dunning_escalation/dispatched",
       "kind": "email.dunning_escalation",
       "title": "Final notice sent",
       "detail": [
@@ -6105,9 +4485,9 @@
     ]
   },
   {
-    "case": "email/dunning_escalation/failed/bounced",
+    "case": "email/dunning_escalation/failed",
     "line": {
-      "id": "email/dunning_escalation/failed/bounced",
+      "id": "email/dunning_escalation/failed",
       "kind": "email.dunning_escalation",
       "title": "Final notice couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -6132,90 +4512,9 @@
     ]
   },
   {
-    "case": "email/dunning_escalation/failed/complained",
+    "case": "email/dunning_escalation/pending",
     "line": {
-      "id": "email/dunning_escalation/failed/complained",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/failed/delivered",
-    "line": {
-      "id": "email/dunning_escalation/failed/delivered",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/failed/unknown",
-    "line": {
-      "id": "email/dunning_escalation/failed/unknown",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test · Automatic",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/pending/bounced",
-    "line": {
-      "id": "email/dunning_escalation/pending/bounced",
+      "id": "email/dunning_escalation/pending",
       "kind": "email.dunning_escalation",
       "title": "Final notice queued",
       "detail": [
@@ -6238,84 +4537,9 @@
     ]
   },
   {
-    "case": "email/dunning_escalation/pending/complained",
+    "case": "email/dunning_escalation/skipped",
     "line": {
-      "id": "email/dunning_escalation/pending/complained",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/pending/delivered",
-    "line": {
-      "id": "email/dunning_escalation/pending/delivered",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/pending/unknown",
-    "line": {
-      "id": "email/dunning_escalation/pending/unknown",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice queued",
-      "meta: To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/skipped/bounced",
-    "line": {
-      "id": "email/dunning_escalation/skipped/bounced",
+      "id": "email/dunning_escalation/skipped",
       "kind": "email.dunning_escalation",
       "title": "Final notice not sent",
       "detail": [
@@ -6343,167 +4567,9 @@
     ]
   },
   {
-    "case": "email/dunning_escalation/skipped/complained",
+    "case": "email/credit_note/dispatched",
     "line": {
-      "id": "email/dunning_escalation/skipped/complained",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/skipped/delivered",
-    "line": {
-      "id": "email/dunning_escalation/skipped/delivered",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/dunning_escalation/skipped/unknown",
-    "line": {
-      "id": "email/dunning_escalation/skipped/unknown",
-      "kind": "email.dunning_escalation",
-      "title": "Final notice not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "actor": {
-        "kind": "automatic"
-      },
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Final notice not sent",
-      "meta: The invoice was already closed · To billing@acme.test · Automatic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/dispatched/bounced",
-    "line": {
-      "id": "email/credit_note/dispatched/bounced",
-      "kind": "email.credit_note",
-      "title": "Credit note email bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/credit_note/dispatched/complained",
-    "line": {
-      "id": "email/credit_note/dispatched/complained",
-      "kind": "email.credit_note",
-      "title": "Credit note email marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email marked as spam",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/credit_note/dispatched/delivered",
-    "line": {
-      "id": "email/credit_note/dispatched/delivered",
-      "kind": "email.credit_note",
-      "title": "Credit note email delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email delivered",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/dispatched/unknown",
-    "line": {
-      "id": "email/credit_note/dispatched/unknown",
+      "id": "email/credit_note/dispatched",
       "kind": "email.credit_note",
       "title": "Credit note email sent",
       "detail": [
@@ -6523,9 +4589,9 @@
     ]
   },
   {
-    "case": "email/credit_note/failed/bounced",
+    "case": "email/credit_note/failed",
     "line": {
-      "id": "email/credit_note/failed/bounced",
+      "id": "email/credit_note/failed",
       "kind": "email.credit_note",
       "title": "Credit note email couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -6547,81 +4613,9 @@
     ]
   },
   {
-    "case": "email/credit_note/failed/complained",
+    "case": "email/credit_note/pending",
     "line": {
-      "id": "email/credit_note/failed/complained",
-      "kind": "email.credit_note",
-      "title": "Credit note email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/credit_note/failed/delivered",
-    "line": {
-      "id": "email/credit_note/failed/delivered",
-      "kind": "email.credit_note",
-      "title": "Credit note email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/credit_note/failed/unknown",
-    "line": {
-      "id": "email/credit_note/failed/unknown",
-      "kind": "email.credit_note",
-      "title": "Credit note email couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/credit_note/pending/bounced",
-    "line": {
-      "id": "email/credit_note/pending/bounced",
+      "id": "email/credit_note/pending",
       "kind": "email.credit_note",
       "title": "Credit note email queued",
       "detail": [
@@ -6641,75 +4635,9 @@
     ]
   },
   {
-    "case": "email/credit_note/pending/complained",
+    "case": "email/credit_note/skipped",
     "line": {
-      "id": "email/credit_note/pending/complained",
-      "kind": "email.credit_note",
-      "title": "Credit note email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/pending/delivered",
-    "line": {
-      "id": "email/credit_note/pending/delivered",
-      "kind": "email.credit_note",
-      "title": "Credit note email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/pending/unknown",
-    "line": {
-      "id": "email/credit_note/pending/unknown",
-      "kind": "email.credit_note",
-      "title": "Credit note email queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/skipped/bounced",
-    "line": {
-      "id": "email/credit_note/skipped/bounced",
+      "id": "email/credit_note/skipped",
       "kind": "email.credit_note",
       "title": "Credit note email not sent",
       "detail": [
@@ -6734,158 +4662,9 @@
     ]
   },
   {
-    "case": "email/credit_note/skipped/complained",
+    "case": "email/topup_offer/dispatched",
     "line": {
-      "id": "email/credit_note/skipped/complained",
-      "kind": "email.credit_note",
-      "title": "Credit note email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/skipped/delivered",
-    "line": {
-      "id": "email/credit_note/skipped/delivered",
-      "kind": "email.credit_note",
-      "title": "Credit note email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/credit_note/skipped/unknown",
-    "line": {
-      "id": "email/credit_note/skipped/unknown",
-      "kind": "email.credit_note",
-      "title": "Credit note email not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Credit note email not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/dispatched/bounced",
-    "line": {
-      "id": "email/topup_offer/dispatched/bounced",
-      "kind": "email.topup_offer",
-      "title": "Top-up link bounced",
-      "problem": "The customer's mail server rejected it.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link bounced",
-      "problem: The customer's mail server rejected it.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/topup_offer/dispatched/complained",
-    "line": {
-      "id": "email/topup_offer/dispatched/complained",
-      "kind": "email.topup_offer",
-      "title": "Top-up link marked as spam",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link marked as spam",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/topup_offer/dispatched/delivered",
-    "line": {
-      "id": "email/topup_offer/dispatched/delivered",
-      "kind": "email.topup_offer",
-      "title": "Top-up link delivered",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link delivered",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/dispatched/unknown",
-    "line": {
-      "id": "email/topup_offer/dispatched/unknown",
+      "id": "email/topup_offer/dispatched",
       "kind": "email.topup_offer",
       "title": "Top-up link sent",
       "detail": [
@@ -6905,9 +4684,9 @@
     ]
   },
   {
-    "case": "email/topup_offer/failed/bounced",
+    "case": "email/topup_offer/failed",
     "line": {
-      "id": "email/topup_offer/failed/bounced",
+      "id": "email/topup_offer/failed",
       "kind": "email.topup_offer",
       "title": "Top-up link couldn't be sent",
       "problem": "The customer did not get this email.",
@@ -6929,81 +4708,9 @@
     ]
   },
   {
-    "case": "email/topup_offer/failed/complained",
+    "case": "email/topup_offer/pending",
     "line": {
-      "id": "email/topup_offer/failed/complained",
-      "kind": "email.topup_offer",
-      "title": "Top-up link couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/topup_offer/failed/delivered",
-    "line": {
-      "id": "email/topup_offer/failed/delivered",
-      "kind": "email.topup_offer",
-      "title": "Top-up link couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/topup_offer/failed/unknown",
-    "line": {
-      "id": "email/topup_offer/failed/unknown",
-      "kind": "email.topup_offer",
-      "title": "Top-up link couldn't be sent",
-      "problem": "The customer did not get this email.",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "failure",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link couldn't be sent",
-      "problem: The customer did not get this email.",
-      "meta: To billing@acme.test",
-      "tone: failure"
-    ]
-  },
-  {
-    "case": "email/topup_offer/pending/bounced",
-    "line": {
-      "id": "email/topup_offer/pending/bounced",
+      "id": "email/topup_offer/pending",
       "kind": "email.topup_offer",
       "title": "Top-up link queued",
       "detail": [
@@ -7023,156 +4730,9 @@
     ]
   },
   {
-    "case": "email/topup_offer/pending/complained",
+    "case": "email/topup_offer/skipped",
     "line": {
-      "id": "email/topup_offer/pending/complained",
-      "kind": "email.topup_offer",
-      "title": "Top-up link queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/pending/delivered",
-    "line": {
-      "id": "email/topup_offer/pending/delivered",
-      "kind": "email.topup_offer",
-      "title": "Top-up link queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/pending/unknown",
-    "line": {
-      "id": "email/topup_offer/pending/unknown",
-      "kind": "email.topup_offer",
-      "title": "Top-up link queued",
-      "detail": [
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link queued",
-      "meta: To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/skipped/bounced",
-    "line": {
-      "id": "email/topup_offer/skipped/bounced",
-      "kind": "email.topup_offer",
-      "title": "Top-up link not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/skipped/complained",
-    "line": {
-      "id": "email/topup_offer/skipped/complained",
-      "kind": "email.topup_offer",
-      "title": "Top-up link not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/skipped/delivered",
-    "line": {
-      "id": "email/topup_offer/skipped/delivered",
-      "kind": "email.topup_offer",
-      "title": "Top-up link not sent",
-      "detail": [
-        [
-          {
-            "text": "The invoice was already closed"
-          }
-        ],
-        [
-          {
-            "text": "To billing@acme.test"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Top-up link not sent",
-      "meta: The invoice was already closed · To billing@acme.test",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "email/topup_offer/skipped/unknown",
-    "line": {
-      "id": "email/topup_offer/skipped/unknown",
+      "id": "email/topup_offer/skipped",
       "kind": "email.topup_offer",
       "title": "Top-up link not sent",
       "detail": [
@@ -7313,7 +4873,7 @@
       "id": "email/send failure/recipient_suppressed",
       "kind": "email.invoice",
       "title": "Invoice email couldn't be sent",
-      "problem": "This address bounced or marked an earlier email as spam, so Hardcount no longer emails it.",
+      "problem": "This address had bounced or marked an earlier email as spam, so Hardcount did not send it.",
       "detail": [
         [
           {
@@ -7326,7 +4886,7 @@
     },
     "text": [
       "Invoice email couldn't be sent",
-      "problem: This address bounced or marked an earlier email as spam, so Hardcount no longer emails it.",
+      "problem: This address had bounced or marked an earlier email as spam, so Hardcount did not send it.",
       "meta: To billing@acme.test",
       "tone: failure"
     ]
@@ -7360,7 +4920,7 @@
     "line": {
       "id": "email/credit note email names its note",
       "kind": "email.credit_note",
-      "title": "Credit note email delivered",
+      "title": "Credit note email sent",
       "detail": [
         [
           {
@@ -7381,7 +4941,7 @@
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Credit note email delivered",
+      "Credit note email sent",
       "meta: CN-000012 · To billing@acme.test",
       "tone: neutral"
     ]
@@ -7737,7 +5297,7 @@
       "detail": [
         [
           {
-            "text": "Payment reminder email delivered"
+            "text": "Payment reminder email sent"
           }
         ]
       ],
@@ -7750,7 +5310,7 @@
     "text": [
       "Payment retry 2 failed",
       "problem: Your card has insufficient funds.",
-      "meta: Payment reminder email delivered · Automatic",
+      "meta: Payment reminder email sent · Automatic",
       "tone: failure"
     ]
   },
@@ -7764,7 +5324,7 @@
       "detail": [
         [
           {
-            "text": "Payment reminder email delivered"
+            "text": "Payment reminder email sent"
           }
         ]
       ],
@@ -7777,7 +5337,7 @@
     "text": [
       "Payment retry 2 not attempted",
       "problem: No payment method on file",
-      "meta: Payment reminder email delivered · Automatic",
+      "meta: Payment reminder email sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7791,7 +5351,7 @@
       "detail": [
         [
           {
-            "text": "Payment reminder email delivered"
+            "text": "Payment reminder email sent"
           }
         ]
       ],
@@ -7804,7 +5364,7 @@
     "text": [
       "Payment retry 2 not attempted",
       "problem: No payment method on file",
-      "meta: Payment reminder email delivered · Automatic",
+      "meta: Payment reminder email sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7818,7 +5378,7 @@
       "detail": [
         [
           {
-            "text": "Payment reminder email delivered"
+            "text": "Payment reminder email sent"
           }
         ]
       ],
@@ -7831,7 +5391,7 @@
     "text": [
       "Payment retry 2 not attempted",
       "problem: The bank refused this card for good. The customer needs to add a different card.",
-      "meta: Payment reminder email delivered · Automatic",
+      "meta: Payment reminder email sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7845,7 +5405,7 @@
       "detail": [
         [
           {
-            "text": "Payment reminder email delivered"
+            "text": "Payment reminder email sent"
           }
         ]
       ],
@@ -7858,7 +5418,7 @@
     "text": [
       "Payment retry 2 not attempted",
       "problem: The bank asked the customer to confirm this payment. They can pay and confirm it on the hosted invoice page.",
-      "meta: Payment reminder email delivered · Automatic",
+      "meta: Payment reminder email sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7931,7 +5491,7 @@
       "detail": [
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -7944,7 +5504,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Nothing else changes; the invoice stays open.",
-      "meta: Final notice bounced · Automatic",
+      "meta: Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7958,7 +5518,7 @@
       "detail": [
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -7971,7 +5531,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Nothing else changes; the invoice stays open.",
-      "meta: Final notice bounced · Automatic",
+      "meta: Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -7994,7 +5554,7 @@
         ],
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8007,7 +5567,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Subscription canceled",
-      "meta: Starter · Final notice bounced · Automatic",
+      "meta: Starter · Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -8030,7 +5590,7 @@
         ],
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8043,7 +5603,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Subscription canceled",
-      "meta: Starter · Final notice bounced · Automatic",
+      "meta: Starter · Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -8056,7 +5616,7 @@
       "detail": [
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8068,7 +5628,7 @@
     },
     "text": [
       "Payment retries ran out",
-      "meta: Final notice bounced · Automatic",
+      "meta: Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -8082,7 +5642,7 @@
       "detail": [
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8095,7 +5655,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Invoice marked uncollectible",
-      "meta: Final notice bounced · Automatic",
+      "meta: Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -8118,7 +5678,7 @@
         ],
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8131,7 +5691,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Subscription canceled",
-      "meta: Starter · Final notice bounced · Automatic",
+      "meta: Starter · Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },
@@ -8154,7 +5714,7 @@
         ],
         [
           {
-            "text": "Final notice bounced"
+            "text": "Final notice couldn't be sent"
           }
         ]
       ],
@@ -8167,7 +5727,7 @@
     "text": [
       "Payment retries ran out",
       "problem: Subscription canceled · Invoice marked uncollectible",
-      "meta: Starter · Final notice bounced · Automatic",
+      "meta: Starter · Final notice couldn't be sent · Automatic",
       "tone: warning"
     ]
   },

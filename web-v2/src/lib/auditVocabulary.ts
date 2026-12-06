@@ -61,9 +61,10 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'invoice' && metaAction === 'portal_pay_attempted') return `Customer paid ${label || 'invoice'} via portal`
       if (entry.resource_type === 'customer' && metaAction === 'profile_updated') return `Updated profile${label ? ` for ${label}` : ''}`
       if (entry.resource_type === 'customer' && metaAction === 'billing_profile_upserted') return `Updated billing profile${label ? ` for ${label}` : ''}`
-      // The operator-driven and engine-fired "send a payment-setup link" rows
-      // both land in the update/customer bucket (paymentmethods.Handler and the
-      // finalize-with-no-PM adapter). Neither carries the recipient address —
+      // The operator-driven "send a payment-setup link" row lands in the
+      // update/customer bucket (paymentmethods.Handler). The engine-fired one
+      // (trigger finalize_no_pm) is written only by earlier releases and kept
+      // so those rows still read. Neither carries the recipient address —
       // customer PII must not enter the append-only log (TestAudit_NoCustomerPIIInMetadata);
       // the email outbox is the delivery record.
       if (entry.resource_type === 'customer' && metaAction === 'setup_link_sent') {

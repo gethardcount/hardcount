@@ -205,8 +205,8 @@ func TestUpdatePlan(t *testing.T) {
 	}
 }
 
-// TestUpdatePlan_UsedPlan: name, description, tax_code and status change at
-// once, also on a plan a subscription is on.
+// TestUpdatePlan_UsedPlan: name, description and status change at once,
+// also on a plan a subscription is on.
 func TestUpdatePlan_UsedPlan(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
@@ -218,12 +218,12 @@ func TestUpdatePlan_UsedPlan(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	store.used[p.ID] = true
-	desc, tax := "New description", "txcd_10000000"
-	updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, TaxCode: &tax, Status: "archived"})
+	desc := "New description"
+	updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, Status: "archived"})
 	if err != nil {
 		t.Fatalf("display-only mutation should be allowed: %v", err)
 	}
-	if updated.Name != "Renamed" || updated.Description != desc || updated.TaxCode != tax || updated.Status != domain.PlanArchived {
+	if updated.Name != "Renamed" || updated.Description != desc || updated.Status != domain.PlanArchived {
 		t.Errorf("got %+v", updated)
 	}
 }

@@ -51,56 +51,53 @@ type Server struct {
 	router chi.Router
 
 	// What the routes read; wire sets them.
-	db                  *postgres.DB
-	clk                 clock.Clock
-	invoiceStore        *invoice.PostgresStore
-	subStore            *subscription.PostgresStore
-	usageStore          *usage.PostgresStore
-	customerStore       *customer.PostgresStore
-	tenantStripeH       *tenantstripe.Handler
-	pricingSvc          *pricing.Service
-	customerH           *customer.Handler
-	pricingH            *pricing.Handler
-	subH                *subscription.Handler
-	usageSvc            *usage.Service
-	usageH              *usage.Handler
-	customerUsageH      *usage.CustomerUsageHandler
-	providerCostH       *usage.ProviderCostHandler
-	creditH             *credit.Handler
-	creditNoteH         *creditnote.Handler
-	webhookOutH         *webhook.Handler
-	auditLogger         *audit.Logger
-	auditH              *audit.Handler
-	authSvc             *auth.Service
-	authH               *auth.Handler
-	settingsH           *tenant.SettingsHandler
-	dunningH            *dunning.Handler
-	recipeH             *recipe.Handler
-	webhookH            *payment.Handler
-	invoiceH            *invoice.Handler
-	publicPaymentH      *payment.PublicPaymentHandler
-	hostedInvoiceH      *hostedinvoice.Handler
-	postmarkH           *email.PostmarkHandler
-	setupLinksEmailable bool
-	billingH            *billing.Handler
-	createPreviewH      *billing.CreatePreviewHandler
-	analyticsH          *analytics.Handler
-	paymentMethodsH     *paymentmethods.Handler
-	sessionSvc          *session.Service
-	userSvc             *user.Service
-	dashboardAuthH      *user.Handler
-	membersSvc          *dashmembers.Service
-	membersH            *dashmembers.Handler
-	emailSettingsH      *emailSettingsHandler
-	rateLimiter         *mw.RateLimiter
-	bootstrapLimiter    *mw.RateLimiter
-	authLimiter         *mw.RateLimiter
-	ingestLimiter       *mw.RateLimiter
-	gateLimiter         *mw.RateLimiter
-	gateH               *gate.Handler
-	publicPageLimiter   *mw.RateLimiter
-	opts                serverOptions
-	settings            config.Server
+	db                *postgres.DB
+	clk               clock.Clock
+	invoiceStore      *invoice.PostgresStore
+	subStore          *subscription.PostgresStore
+	usageStore        *usage.PostgresStore
+	customerStore     *customer.PostgresStore
+	tenantStripeH     *tenantstripe.Handler
+	pricingSvc        *pricing.Service
+	customerH         *customer.Handler
+	pricingH          *pricing.Handler
+	subH              *subscription.Handler
+	usageSvc          *usage.Service
+	usageH            *usage.Handler
+	customerUsageH    *usage.CustomerUsageHandler
+	providerCostH     *usage.ProviderCostHandler
+	creditH           *credit.Handler
+	creditNoteH       *creditnote.Handler
+	webhookOutH       *webhook.Handler
+	auditLogger       *audit.Logger
+	auditH            *audit.Handler
+	authSvc           *auth.Service
+	authH             *auth.Handler
+	settingsH         *tenant.SettingsHandler
+	dunningH          *dunning.Handler
+	recipeH           *recipe.Handler
+	webhookH          *payment.Handler
+	invoiceH          *invoice.Handler
+	hostedInvoiceH    *hostedinvoice.Handler
+	billingH          *billing.Handler
+	createPreviewH    *billing.CreatePreviewHandler
+	analyticsH        *analytics.Handler
+	paymentMethodsH   *paymentmethods.Handler
+	sessionSvc        *session.Service
+	userSvc           *user.Service
+	dashboardAuthH    *user.Handler
+	membersSvc        *dashmembers.Service
+	membersH          *dashmembers.Handler
+	emailSettingsH    *emailSettingsHandler
+	rateLimiter       *mw.RateLimiter
+	bootstrapLimiter  *mw.RateLimiter
+	authLimiter       *mw.RateLimiter
+	ingestLimiter     *mw.RateLimiter
+	gateLimiter       *mw.RateLimiter
+	gateH             *gate.Handler
+	publicPageLimiter *mw.RateLimiter
+	opts              serverOptions
+	settings          config.Server
 
 	BillingEngine    *billing.Engine
 	DunningSvc       *dunning.Service
@@ -116,7 +113,6 @@ type Server struct {
 	InvoiceSvc          *invoice.Service
 	CreditNoteSvc       *creditnote.Service
 	SubscriptionSvc     *subscription.Service
-	TokenSvc            *payment.TokenService
 	PaymentReconciler   *payment.Reconciler
 	LoginThrottle       *user.LoginThrottle
 	// RestoreCatchUp applies Stripe's events to a restored database through
@@ -207,17 +203,15 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// Inbound webhooks take no API key: their handlers check Stripe's
-	// signature and Postmark's Basic Auth. The static Postmark route wins
-	// over the mount's wildcard.
+	// signature.
 	r.Group(func(r chi.Router) {
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
 		r.Mount("/v1/webhooks", s.webhookH.Routes())
-		r.Post("/v1/webhooks/postmark", s.postmarkH.HandleWebhook)
 	})
 
-	// The public pages (a card update, the hosted invoice, the cost dashboard)
+	// The public pages (the hosted invoice, the cost dashboard)
 	// take no auth: the token in the path is the credential. They share one
 	// tight per-address bucket, so guessing a token is not free.
 	r.Group(func(r chi.Router) {
@@ -225,7 +219,6 @@ func (s *Server) routes() chi.Router {
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
-		r.Mount("/v1/public/payment-updates", s.publicPaymentH.Routes())
 		r.Mount("/v1/public/invoices", s.hostedInvoiceH.Routes())
 		r.Mount("/v1/public/cost-dashboard", s.customerH.PublicCostDashboardRoutes())
 	})

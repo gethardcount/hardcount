@@ -46,13 +46,6 @@ func (c *simCollector) CollectInvoice(ctx context.Context, _, _ string, _ *time.
 	c.saw = instantOn(ctx)
 }
 
-type simNotifier struct{ saw time.Time }
-
-func (n *simNotifier) NotifyNoPaymentMethod(ctx context.Context, _ string, _ domain.Invoice, _ string) (domain.NotifyOutcome, error) {
-	n.saw = instantOn(ctx)
-	return domain.NotifySent, nil
-}
-
 type simSender struct {
 	ccCapturingSender
 	saw time.Time
@@ -107,21 +100,6 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 		}
 		if col.calls != 1 || !col.saw.Equal(entryDecidedAt) {
 			t.Errorf("collect ran %d times on %+v; want once on %+v", col.calls, col.saw, entryDecidedAt)
-		}
-	})
-
-	t.Run("a resent setup link's email carries the request's time", func(t *testing.T) {
-		store := newMemStore()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed, AmountDueCents: 5000})
-		n := &simNotifier{}
-		h := &Handler{svc: NewService(store, clock.Real(), newMemNumberer()), noPMNotifier: n, emailConfigured: true}
-		rr := httptest.NewRecorder()
-		h.resendSetupLink(rr, requestAtDecidedTime(http.MethodPost, "/v1/invoices/"+inv.ID+"/resend-setup-link", inv.ID, nil))
-		if rr.Code/100 != 2 {
-			t.Fatalf("resend: %d %s", rr.Code, rr.Body.String())
-		}
-		if !n.saw.Equal(entryDecidedAt) {
-			t.Errorf("setup-link email on %+v; want %+v", n.saw, entryDecidedAt)
 		}
 	})
 

@@ -141,7 +141,6 @@ const UsageEventsPage = lazy(() => import('@/pages/UsageEvents'))
 const CreditsPage = lazy(() => import('@/pages/Credits'))
 const CreditNotesPage = lazy(() => import('@/pages/CreditNotes'))
 const AuditLogPage = lazy(() => import('@/pages/AuditLog'))
-const UpdatePaymentPage = lazy(() => import('@/pages/UpdatePayment'))
 const PaymentMethodAddedPage = lazy(() => import('@/pages/PaymentMethodAdded'))
 const HostedInvoicePage = lazy(() => import('@/pages/HostedInvoice'))
 const CustomerDetailPage = lazy(() => import('@/pages/CustomerDetail'))
@@ -205,7 +204,6 @@ const router = createBrowserRouter(createRoutesFromElements(
           visitors sign in first, then see this page. */}
       <Route path="*" element={<NotFoundPage />} />
     </Route>
-    <Route path="/update-payment" element={<UpdatePaymentPage />} />
     {/* Stripe Checkout setup-session return URL.
         Public, unauthenticated — customers arrive here via
         the email link → Stripe Checkout → here, with no

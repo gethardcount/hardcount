@@ -38,10 +38,8 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
 
    **You see:** a `Container … Started` line. Skip items 4 to 7. Create `/var/backups/hardcount` as in [section 7](../production-one-vm.md#7-back-up-every-night), and copy the dump into it. Set up HTTPS as in [section 3](../production-one-vm.md#3-add-https-with-caddy).
 
-   If you already started Compose with a new `.env`, keep its passwords, which match the database Compose made. Copy only `HARDCOUNT_ENCRYPTION_KEY` and `HARDCOUNT_EMAIL_BIDX_KEY` into it from the saved one, and do item 5.
-4. **On a new server, use the old install's keys.** Set `HARDCOUNT_ENCRYPTION_KEY` and `HARDCOUNT_EMAIL_BIDX_KEY` to the values the backup's install used, from your secrets store.
-   - No other encryption key can read the encrypted columns, such as customer details and each account's Stripe keys ([why](backup-considerations.md#1-keep-the-encryption-key)). With a wrong one, the catch-up and every request that reads them fail, and the logs show `decrypt`.
-   - The email index key lets Hardcount find a customer by email address. A new one finds none of the customers indexed with the old one, so Hardcount keeps emailing addresses that bounced, with no error.
+   If you already started Compose with a new `.env`, keep its passwords, which match the database Compose made. Copy only `HARDCOUNT_ENCRYPTION_KEY` into it from the saved one, and do item 5.
+4. **On a new server, use the old install's key.** Set `HARDCOUNT_ENCRYPTION_KEY` to the value the backup's install used, from your secrets store. No other key can read the encrypted columns, such as customer details and each account's Stripe keys ([why](backup-considerations.md#1-keep-the-encryption-key)). With a wrong one, the catch-up and every request that reads them fail, and the logs show `decrypt`.
 5. **Restore into an empty database.** The script cannot remove a table that the backup does not hold, and such a table can stop the restore or a later upgrade. To empty the database, delete it and create it again as its owner. On one VM:
 
    ```bash

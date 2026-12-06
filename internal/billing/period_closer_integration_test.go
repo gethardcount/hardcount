@@ -54,7 +54,6 @@ func newPeriodWriter(f *meteredFixture) *periodWriter {
 	)
 	engine.SetIntervalReader(f.subStore)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

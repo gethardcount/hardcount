@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -14,30 +13,19 @@ import (
 // Email type tags written into email_outbox.email_type. Kept stable because
 // they live in row data; adding new types is append-only.
 //
-// payment_setup_request: customer needs to set up a payment method on a
-//
-//	finalized invoice (no PM on file at finalize). Distinct from
-//	payment_failed which means a charge attempt actually went to Stripe
-//	and was declined.
-//
 // payment_failed: a Stripe charge attempt failed (decline, insufficient
 //
 //	funds, etc.). Used for both immediate post-decline notifications
 //	AND dunning retry escalations.
 const (
-	TypeInvoice             = "invoice"
-	TypePaymentReceipt      = "payment_receipt"
-	TypeDunningWarning      = "dunning_warning"
-	TypeDunningEscalation   = "dunning_escalation"
-	TypePaymentFailed       = "payment_failed"
-	TypePaymentSetupRequest = "payment_setup_request"
+	TypeInvoice           = "invoice"
+	TypePaymentReceipt    = "payment_receipt"
+	TypeDunningWarning    = "dunning_warning"
+	TypeDunningEscalation = "dunning_escalation"
+	TypePaymentFailed     = "payment_failed"
 	// TypePaymentSetupLink is the operator-initiated "add a payment
 	// method" email (operator clicks Send setup email on a customer
-	// page). Distinct from TypePaymentSetupRequest which fires from
-	// the engine at invoice finalize when no PM is on file — that
-	// one carries invoice context, this one doesn't. Both render via
-	// the same unified template (renderPaymentSetupLinkHTML); the
-	// type tag is purely for routing + observability.
+	// page).
 	TypePaymentSetupLink = "payment_setup_link"
 	TypePasswordReset    = "password_reset"
 	TypeMemberInvite     = "member_invite"
@@ -83,21 +71,11 @@ type outboxMessage struct {
 	// CreditCents and CreditValidDays are the credit a top-up sells, on its
 	// offer and its receipt (domain.TopupCredit). A receipt row without
 	// credit_cents is an ordinary invoice's receipt.
-	CreditCents     int64 `json:"credit_cents,omitempty"`
-	CreditValidDays *int  `json:"credit_valid_days,omitempty"`
-	// Trigger names WHY this row was enqueued, for rows whose cause an
-	// operator cannot infer from the row itself. Two setup-link emails on
-	// one invoice — the finalize-time one and an operator's Resend — were
-	// byte-identical on the timeline, so "why did this happen twice?" had
-	// no answer on the page. The cause is already recorded in the audit
-	// log; this carries it onto the row that displays it, the same way
-	// AttemptNumber carries the pairing key for dunning reminders.
-	// Vocabulary matches the notifier's trigger argument
-	// (finalize_no_pm / auto_charge_retry_no_pm / operator_resend).
-	Trigger       string `json:"trigger,omitempty"`
-	AttemptNumber int    `json:"attempt_number,omitempty"`
-	MaxAttempts   int    `json:"max_attempts,omitempty"`
-	NextRetryDate string `json:"next_retry_date,omitempty"`
+	CreditCents     int64  `json:"credit_cents,omitempty"`
+	CreditValidDays *int   `json:"credit_valid_days,omitempty"`
+	AttemptNumber   int    `json:"attempt_number,omitempty"`
+	MaxAttempts     int    `json:"max_attempts,omitempty"`
+	NextRetryDate   string `json:"next_retry_date,omitempty"`
 	// Reason is the payment_failed email's reason line: Stripe's message
 	// for a card error, or the different-card message
 	// (payment.customerFailureReason). The previous release's settle
@@ -136,7 +114,6 @@ type outboxMessage struct {
 	// dialog (empty → template falls back to generic copy).
 	SetupURL         string `json:"setup_url,omitempty"`
 	OperatorNote     string `json:"operator_note,omitempty"`
-	UpdateURL        string `json:"update_url,omitempty"`
 	PasswordResetURL string `json:"password_reset_url,omitempty"`
 	InviteURL        string `json:"invite_url,omitempty"`
 	InviterEmail     string `json:"inviter_email,omitempty"`
@@ -179,19 +156,18 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 // scrubbedPayloadKeys are the outboxMessage keys removed from a row's
 // payload once the row will not be sent again (status dispatched or
 // skipped). Each one is a credential or a document copy that only the
-// send itself needs: a link whose token grants access (setup, payment
-// update, password reset, invite), the hosted-invoice token, and the
+// send itself needs: a link whose token grants access (setup, password
+// reset, invite), the hosted-invoice token, and the
 // rendered PDF. Sent rows are kept as the delivery record, so without
 // this these values would stay readable in the database for as long as
-// the row exists. Every other key stays; the invoice timeline, the
-// Sent-emails panel and the Postmark webhook read to, invoice_number,
-// attempt_number and trigger from sent rows.
+// the row exists. Every other key stays; the invoice timeline and the
+// Sent-emails panel read to, invoice_number, attempt_number and trigger
+// from sent rows.
 //
 // A new outboxMessage field must be added here or to the kept list in
 // TestOutboxMessage_EveryPayloadKeyIsClassified.
 var scrubbedPayloadKeys = []string{
 	"setup_url",
-	"update_url",
 	"password_reset_url",
 	"invite_url",
 	"public_token",
@@ -213,51 +189,19 @@ var scrubbedPayloadSQL = `payload - '{` + strings.Join(scrubbedPayloadKeys, ",")
 // already know the tenant at every site — they just weren't passing it
 // through.
 type OutboxSender struct {
-	store       *OutboxStore
-	suppression RecipientSuppressionChecker
+	store *OutboxStore
 }
 
 func NewOutboxSender(store *OutboxStore) *OutboxSender {
 	return &OutboxSender{store: store}
 }
 
-// SetSuppressionChecker wires the recipient-suppression gate. Without
-// it, the OutboxSender skips the check and always enqueues. Mirrors
-// Sender.SetSuppressionChecker so both code paths gate identically.
-func (s *OutboxSender) SetSuppressionChecker(c RecipientSuppressionChecker) { s.suppression = c }
-
-// preparePayload runs the shared half of every enqueue — the argument
-// guards, the suppression gate and the tag-driven payload derivation —
-// so the post-commit path (enqueue, tx nil) and the in-tx path (enqueueTx)
-// cannot drift apart.
-func (s *OutboxSender) preparePayload(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
+// preparePayload runs the shared half of every enqueue — the tenant guard
+// and the tag-driven payload derivation — so the post-commit path
+// (enqueue) and the in-tx path (enqueueTx) cannot drift apart.
+func preparePayload(tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("email outbox sender: tenant_id required for %s", emailType)
-	}
-	// Write no row for a recipient that bounced or complained: the dispatcher
-	// would retry it to the end. A failed check is logged and the email goes
-	// ahead (Sender.checkSuppression does the same), except on a transaction:
-	// the failed statement aborted it, so the insert would fail too.
-	if s.suppression != nil && msg.To != "" {
-		var suppressed bool
-		var reason string
-		var err error
-		if tx != nil {
-			suppressed, reason, err = s.suppression.IsSuppressedTx(ctx, tx, tenantID, msg.To)
-		} else {
-			suppressed, reason, err = s.suppression.IsSuppressed(ctx, tenantID, msg.To)
-		}
-		switch {
-		case err != nil && tx != nil:
-			return nil, fmt.Errorf("email outbox: check %s recipient for a bounce: %w", emailType, err)
-		case err != nil:
-			slog.Warn("email outbox: suppression check failed; proceeding with enqueue",
-				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "error", err)
-		case suppressed:
-			slog.Info("email outbox: recipient suppressed — skipping enqueue",
-				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "reason", reason)
-			return nil, ErrRecipientSuppressed
-		}
 	}
 	// Marshal-then-unmarshal-to-map: drives the wire payload off the
 	// outboxMessage struct's `json:` tags so adding a new field to the
@@ -276,19 +220,17 @@ func (s *OutboxSender) preparePayload(ctx context.Context, tx *sql.Tx, tenantID,
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return nil, fmt.Errorf("unmarshal outbox payload: %w", err)
 	}
-	// ctx must carry livemode (set by caller's auth middleware or, for
-	// system-initiated emails fired from background workers, derived
-	// from the originating row). EnqueueStandalone opens TxTenant; the
-	// email_outbox BEFORE INSERT trigger reads app.livemode from the
-	// session and stamps it on the row, so emails enqueued in test mode
-	// land on test-mode rows and the dispatcher routes them correctly.
-	// Pre-fix this used context.Background() and every email_outbox row
-	// got stamped livemode=true regardless of the actual mode.
 	return payload, nil
 }
 
+// enqueue writes the row in its own transaction. ctx must carry livemode
+// (set by the caller's auth middleware or, for system-initiated emails
+// fired from background workers, derived from the originating row):
+// EnqueueStandalone opens TxTenant, and the email_outbox BEFORE INSERT
+// trigger stamps the session's mode on the row, so the dispatcher routes
+// a test-mode email as test mode.
 func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, nil, tenantID, emailType, msg)
+	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}
@@ -304,7 +246,7 @@ func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, 
 // not: an invitation without its email is a dead end, so its failure rolls
 // the invitation back.
 func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, tx, tenantID, emailType, msg)
+	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}
@@ -413,28 +355,8 @@ func (s *OutboxSender) SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tena
 	})
 }
 
-// SendPaymentSetupRequest enqueues a payment-setup-request email
-// (customer must set up a PM on a finalized invoice).
-func (s *OutboxSender) SendPaymentSetupRequest(ctx context.Context, tenantID, to, customerName, invoiceNumber string, amountDueCents int64, currency, updateURL string, writtenOff bool, trigger string) error {
-	if updateURL == "" {
-		return fmt.Errorf("update_url required: refusing to enqueue payment-setup-request email with no link")
-	}
-	return s.enqueue(ctx, tenantID, TypePaymentSetupRequest, outboxMessage{
-		To:                to,
-		CustomerName:      customerName,
-		InvoiceNumber:     invoiceNumber,
-		AmountCents:       amountDueCents,
-		Currency:          currency,
-		UpdateURL:         updateURL,
-		InvoiceWrittenOff: writtenOff,
-		Trigger:           trigger,
-	})
-}
-
 // SendPaymentSetupLink enqueues the operator-initiated "add a payment
-// method" email. Distinct from SendPaymentSetupRequest (invoice
-// context, engine-fired); this one is the operator's "Send setup
-// email" dashboard action. Routes through the unified template
+// method" email: the operator's "Send setup email" dashboard action. Routes through the unified template
 // (renderPaymentSetupLinkHTML) with operatorNote prefacing the body
 // when set. Industry standard — every other operator-action email
 // goes through the outbox for resilience; this brings the setup-link
