@@ -5293,12 +5293,12 @@ export const getUpdatePlanUrl = (id: string,) => {
 }
 
 /**
- * A field left out keeps its current value. To clear `description` or
- * `tax_code`, send an empty string. `code` and `currency` cannot be
- * changed: sending one is a 422 naming it.
+ * A field left out keeps its current value. To clear `description`,
+ * send an empty string. `code` and `currency` cannot be changed:
+ * sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
- * `name`, `description`, `tax_code` and `status` change at once. The
+ * `name`, `description` and `status` change at once. The
  * change is written to the audit log.
  * @summary Update a plan
  */
@@ -14986,8 +14986,8 @@ export const getUpdateTenantSettingsUrl = () => {
  * one since.
  *
  * Empty `default_currency`, `timezone`, `invoice_prefix`,
- * `credit_note_prefix`, `tax_provider` and `tax_on_failure` fall back
- * to their defaults.
+ * `credit_note_prefix` and `tax_provider` fall back to their
+ * defaults.
  * `default_currency`, `company_country`, `invoice_prefix` and
  * `credit_note_prefix` are stored in upper case, and `brand_color` in
  * lower case. Choosing `stripe_tax` with no

@@ -431,7 +431,6 @@ export * from './switchSessionModeBody';
 export * from './tenant';
 export * from './tenantSettings';
 export * from './tenantSettingsInput';
-export * from './tenantSettingsInputTaxOnFailure';
 export * from './tenantSettingsInputTaxProvider';
 export * from './tenantStatus';
 export * from './topupRefundPreview';

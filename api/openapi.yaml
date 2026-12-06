@@ -720,12 +720,6 @@ components:
         description:
           type: string
           description: Your description of the plan. Absent when empty.
-        tax_code:
-          type: string
-          description: |
-            A Stripe product tax code, such as `txcd_10103001`. No invoice
-            line reads it: every line uses the account's
-            `default_product_tax_code`. Absent when not set.
         created_at:
           type: string
           format: date-time
@@ -7589,16 +7583,12 @@ components:
         tax_inclusive:
           type: boolean
           description: Whether prices already include tax.
-        tax_on_failure:
-          type: string
-          enum: [block]
-          description: What to do when the tax provider fails. `block`, the only value, holds the invoice until tax succeeds.
         default_product_tax_code:
           type: string
           pattern: "^(txcd_[0-9]{8})?$"
           description: |
-            Stripe product tax code used when a plan has none, such as
-            `txcd_10103001`. Empty is allowed. Surrounding whitespace is
+            The Stripe product tax code Stripe Tax calculates every invoice
+            line under, such as `txcd_10103001`. Empty is allowed. Surrounding whitespace is
             trimmed before the check. A save with `tax_provider: stripe_tax`
             and no code stores `txcd_10103001` (SaaS, business use).
         company_name:
@@ -7679,7 +7669,6 @@ components:
         tax_rate: 8.625
         tax_name: Sales tax
         tax_inclusive: false
-        tax_on_failure: block
         company_name: Northwind AI, Inc.
         company_address_line1: 500 Market Street
         company_address_line2: Suite 400
@@ -7736,7 +7725,6 @@ components:
         tax_rate: 8.625
         tax_name: Sales tax
         tax_inclusive: false
-        tax_on_failure: block
         company_name: Northwind AI, Inc.
         company_address_line1: 500 Market Street
         company_address_line2: Suite 400
@@ -13912,12 +13900,6 @@ paths:
                   type: string
                   enum: [active]
                   description: Optional. A plan is created active; archive it with PATCH.
-                tax_code:
-                  type: string
-                  description: |
-                    A Stripe product tax code, `txcd_` and 8 digits, such as
-                    `txcd_10103001`. Empty or omitted leaves it unset. See
-                    `tax_code` on Plan for which invoice lines carry it.
             example:
               code: pro
               name: Pro
@@ -14131,12 +14113,12 @@ paths:
       tags: [Pricing]
       summary: Update a plan
       description: |
-        A field left out keeps its current value. To clear `description` or
-        `tax_code`, send an empty string. `code` and `currency` cannot be
-        changed: sending one is a 422 naming it.
+        A field left out keeps its current value. To clear `description`,
+        send an empty string. `code` and `currency` cannot be changed:
+        sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
-        `name`, `description`, `tax_code` and `status` change at once. The
+        `name`, `description` and `status` change at once. The
         change is written to the audit log.
       operationId: updatePlan
       parameters:
@@ -14170,14 +14152,8 @@ paths:
                   description: |
                     `archived` stops new subscriptions and plan changes onto
                     the plan. `active` brings it back.
-                tax_code:
-                  type: string
-                  description: |
-                    A Stripe product tax code, `txcd_` and 8 digits. Omit to
-                    keep the current code; an empty string clears it. See
-                    `tax_code` on Plan for which invoice lines carry it.
             example:
-              tax_code: txcd_10103001
+              description: Metered tokens.
       responses:
         "200":
           description: The updated plan, with its prices.
@@ -14208,7 +14184,6 @@ paths:
                     updated_at: "2026-09-15T09:05:00Z"
                 created_at: "2026-09-15T09:05:00Z"
                 updated_at: "2026-10-20T08:45:00Z"
-                tax_code: txcd_10103001
                 used: true
         "400":
           description: |
@@ -14245,8 +14220,8 @@ paths:
         "422":
           description: |
             `validation_error`: a `status` other than `active` or
-            `archived`, an invalid `tax_code`, or an unknown field, such as
-            `meter_ids` (a plan's meters are its prices' meters).
+            `archived`, or an unknown field, such as `meter_ids` (a plan's
+            meters are its prices' meters).
           content:
             application/json:
               schema:
@@ -24627,7 +24602,6 @@ paths:
                 tax_rate: 8.625
                 tax_name: Sales tax
                 tax_inclusive: false
-                tax_on_failure: block
                 company_name: Northwind AI, Inc.
                 company_address_line1: 500 Market Street
                 company_address_line2: Suite 400
@@ -24682,8 +24656,8 @@ paths:
         one since.
 
         Empty `default_currency`, `timezone`, `invoice_prefix`,
-        `credit_note_prefix`, `tax_provider` and `tax_on_failure` fall back
-        to their defaults.
+        `credit_note_prefix` and `tax_provider` fall back to their
+        defaults.
         `default_currency`, `company_country`, `invoice_prefix` and
         `credit_note_prefix` are stored in upper case, and `brand_color` in
         lower case. Choosing `stripe_tax` with no
@@ -24727,7 +24701,6 @@ paths:
                 tax_rate: 8.625
                 tax_name: Sales tax
                 tax_inclusive: false
-                tax_on_failure: block
                 company_name: Northwind AI, Inc.
                 company_address_line1: 500 Market Street
                 company_address_line2: Suite 400

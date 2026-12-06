@@ -192,8 +192,7 @@ type CreatePlanInput struct {
 	// Status is optional and may only be "active": create always makes an
 	// active plan. It stays a field so a caller sending "active" is not
 	// refused as an unknown field.
-	Status  string `json:"status,omitempty"`
-	TaxCode string `json:"tax_code,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 // CreatePlan creates the plan and its prices in one transaction (ADR-130
@@ -215,7 +214,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID string, input CreateP
 func (s *Service) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
 	input := CreatePlanInput{
 		Code: plan.Code, Name: plan.Name, Description: plan.Description, Currency: plan.Currency,
-		Status: string(plan.Status), TaxCode: plan.TaxCode,
+		Status: string(plan.Status),
 	}
 	for _, p := range prices {
 		input.Prices = append(input.Prices, PriceInput{MeterID: p.MeterID, DimensionMatch: p.DimensionMatch, PriceShape: p.PriceShape})
@@ -267,17 +266,12 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 	if input.Status != "" && domain.PlanStatus(input.Status) != domain.PlanActive {
 		return domain.Plan{}, errs.Invalid("status", "a plan is created active; archive it with PATCH")
 	}
-	taxCode := strings.TrimSpace(input.TaxCode)
-	if err := domain.ValidateStripeTaxCode("tax_code", taxCode); err != nil {
-		return domain.Plan{}, err
-	}
 	return domain.Plan{
 		Code:        code,
 		Name:        name,
 		Description: strings.TrimSpace(input.Description),
 		Currency:    currency,
 		Status:      domain.PlanActive,
-		TaxCode:     taxCode,
 	}, nil
 }
 
@@ -308,19 +302,16 @@ func (s *Service) ListPlansPage(ctx context.Context, tenantID string, limit, off
 }
 
 // UpdatePlanInput is the PATCH /v1/plans/{id} body. A field left out keeps
-// its stored value. Description and TaxCode are pointers because an empty
-// string is a real value for them, so "left out" has to be told apart from
-// "set to empty". code and currency cannot change, so they are not
-// here.
+// its stored value. Description is a pointer because an empty string is a
+// real value for it, so "left out" has to be told apart from "set to
+// empty". code and currency cannot change, so they are not here.
 type UpdatePlanInput struct {
 	Name        string  `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Status      string  `json:"status,omitempty"`
-	TaxCode     *string `json:"tax_code,omitempty"`
 }
 
-// UpdatePlan patches a plan: name, description, tax_code and status change
-// at once.
+// UpdatePlan patches a plan: name, description and status change at once.
 func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
 	if input.Status != "" {
 		// Checked here, not left to plans_status_check: the constraint's
@@ -331,14 +322,6 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 			return domain.Plan{}, errs.Invalid("status", "must be active or archived")
 		}
 	}
-	var taxCode string
-	if input.TaxCode != nil {
-		taxCode = strings.TrimSpace(*input.TaxCode)
-		if err := domain.ValidateStripeTaxCode("tax_code", taxCode); err != nil {
-			return domain.Plan{}, err
-		}
-	}
-
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
 		if name := strings.TrimSpace(input.Name); name != "" {
 			p.Name = name
@@ -348,9 +331,6 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 		if input.Status != "" {
 			p.Status = domain.PlanStatus(input.Status)
-		}
-		if input.TaxCode != nil {
-			p.TaxCode = taxCode
 		}
 		return p, nil
 	})

@@ -59,8 +59,7 @@ func TestSettingsStore_GetSynthesizesDefaultsOnMiss(t *testing.T) {
 		got.Timezone != want.Timezone ||
 		got.InvoicePrefix != want.InvoicePrefix ||
 		got.NetPaymentTerms != want.NetPaymentTerms ||
-		got.TaxProvider != want.TaxProvider ||
-		got.TaxOnFailure != want.TaxOnFailure {
+		got.TaxProvider != want.TaxProvider {
 		t.Errorf("synthesized defaults mismatch:\n  got  %+v\n  want %+v", got, want)
 	}
 }

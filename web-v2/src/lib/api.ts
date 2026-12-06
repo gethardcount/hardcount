@@ -998,7 +998,6 @@ export interface Plan {
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.
   prices: PlanPrice[]
-  tax_code?: string
   created_at: string
 }
 

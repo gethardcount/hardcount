@@ -151,20 +151,7 @@ type Request struct {
 	// DefaultTaxCode is the tenant's fallback product tax code used when a
 	// line's TaxCode is empty (e.g. "txcd_10103001" for SaaS business).
 	DefaultTaxCode string
-
-	// OnFailure selects the provider's behaviour when a transient error
-	// prevents a real calculation (Stripe API outage, missing credentials,
-	// missing customer country). Post-ADR-041 only "block" is valid — the
-	// provider returns the error unchanged so the engine can defer the
-	// invoice to tax_status=pending for TaxRetrier to pick up. The legacy
-	// "fallback_manual" value is removed; existing tenants are migrated
-	// to "block" by the 0103 migration. The field is retained on Request
-	// for forward-compat (e.g. future defer_with_delay shapes).
-	OnFailure string
 }
-
-// OnFailureBlock is the only valid OnFailure value post-ADR-041.
-const OnFailureBlock = "block"
 
 // RequestLine is one line item passed to the provider for taxation.
 type RequestLine struct {

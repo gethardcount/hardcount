@@ -1245,11 +1245,6 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			"customer_country", profile.Country, "registration_country", ts.CompanyCountry)
 	}
 
-	onFailure := ts.TaxOnFailure
-	if onFailure == "" {
-		onFailure = tax.OnFailureBlock
-	}
-
 	// Fold each negative line into a positive line before the provider call:
 	// Stripe Tax answers a negative line with a 400, and the manual provider
 	// clamps it to zero, which corrupts the per-line split. The tax retry
@@ -1296,7 +1291,6 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		CustomerExemptReason: profile.TaxExemptReason,
 		TaxInclusive:         inclusive,
 		DefaultTaxCode:       ts.DefaultProductTaxCode,
-		OnFailure:            onFailure,
 		LineItems:            reqLines,
 	}
 
@@ -1304,8 +1298,8 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	if err != nil {
 		// Defer the invoice's tax when the provider fails: zero the tax on
 		// every line but the commit lines (stamped untaxed) and mark the tax
-		// pending. Under tax.OnFailureBlock, the only on-failure policy, the
-		// provider returns an error rather than a guessed tax, so no invoice
+		// pending. The provider returns an error rather than a guessed
+		// tax, so no invoice
 		// is charged a wrong tax. A pending invoice stays a draft and cannot
 		// be finalized while its tax is pending. The tax retry calculates
 		// again: it finalizes an engine-made draft in the same transaction;

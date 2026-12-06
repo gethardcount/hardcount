@@ -85,7 +85,6 @@ func DefaultSettings(tenantID string) domain.TenantSettings {
 		CreditNotePrefix: "CN",
 		NetPaymentTerms:  30,
 		TaxProvider:      "manual",
-		TaxOnFailure:     "block",
 	}
 }
 
@@ -93,7 +92,7 @@ func DefaultSettings(tenantID string) domain.TenantSettings {
 // order scanSettings reads it.
 const settingsColumns = `tenant_id, default_currency, timezone, invoice_prefix, credit_note_prefix,
 	net_payment_terms, tax_provider, tax_rate, COALESCE(tax_name,''), tax_inclusive,
-	COALESCE(default_product_tax_code,''), tax_on_failure,
+	COALESCE(default_product_tax_code,''),
 	COALESCE(company_name,''),
 	COALESCE(company_address_line1,''), COALESCE(company_address_line2,''),
 	COALESCE(company_city,''), COALESCE(company_state,''),
@@ -107,7 +106,7 @@ func scanSettings(row *sql.Row) (domain.TenantSettings, error) {
 	var ts domain.TenantSettings
 	err := row.Scan(&ts.TenantID, &ts.DefaultCurrency, &ts.Timezone, &ts.InvoicePrefix, &ts.CreditNotePrefix,
 		&ts.NetPaymentTerms, &ts.TaxProvider, &ts.TaxRate, &ts.TaxName, &ts.TaxInclusive,
-		&ts.DefaultProductTaxCode, &ts.TaxOnFailure,
+		&ts.DefaultProductTaxCode,
 		&ts.CompanyName,
 		&ts.CompanyAddressLine1, &ts.CompanyAddressLine2,
 		&ts.CompanyCity, &ts.CompanyState,
@@ -183,20 +182,20 @@ func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func
 		UPDATE tenant_settings SET
 			default_currency = $2, timezone = $3, invoice_prefix = $4, credit_note_prefix = $5,
 			net_payment_terms = $6, tax_provider = $7, tax_rate = $8, tax_name = $9,
-			tax_inclusive = $10, default_product_tax_code = $11, tax_on_failure = $12,
-			company_name = $13,
-			company_address_line1 = $14, company_address_line2 = $15,
-			company_city = $16, company_state = $17,
-			company_postal_code = $18, company_country = $19,
-			company_email = $20, company_phone = $21,
-			logo_url = $22, brand_color = $23,
-			tax_id = $24, support_url = $25, invoice_footer = $26,
-			credit_balance_low_threshold_cents = $27, topup_credit_valid_days = $28, updated_at = $29
+			tax_inclusive = $10, default_product_tax_code = $11,
+			company_name = $12,
+			company_address_line1 = $13, company_address_line2 = $14,
+			company_city = $15, company_state = $16,
+			company_postal_code = $17, company_country = $18,
+			company_email = $19, company_phone = $20,
+			logo_url = $21, brand_color = $22,
+			tax_id = $23, support_url = $24, invoice_footer = $25,
+			credit_balance_low_threshold_cents = $26, topup_credit_valid_days = $27, updated_at = $28
 		WHERE tenant_id = $1
 		RETURNING `+settingsColumns,
 		tenantID, ts.DefaultCurrency, ts.Timezone, ts.InvoicePrefix, ts.CreditNotePrefix,
 		ts.NetPaymentTerms, ts.TaxProvider, ts.TaxRate, ts.TaxName,
-		ts.TaxInclusive, ts.DefaultProductTaxCode, ts.TaxOnFailure,
+		ts.TaxInclusive, ts.DefaultProductTaxCode,
 		postgres.NullableString(ts.CompanyName),
 		postgres.NullableString(ts.CompanyAddressLine1), postgres.NullableString(ts.CompanyAddressLine2),
 		postgres.NullableString(ts.CompanyCity), postgres.NullableString(ts.CompanyState),
@@ -713,15 +712,6 @@ func validateSettings(ts *domain.TenantSettings) error {
 	case "none", "manual", "stripe_tax":
 	default:
 		return errs.Invalid("tax_provider", "must be 'none', 'manual', or 'stripe_tax'")
-	}
-	if ts.TaxOnFailure == "" {
-		ts.TaxOnFailure = "block"
-	}
-	// 'block' is the only value (ADR-041 removed 'fallback_manual'); the
-	// tenant_settings_tax_on_failure_check CHECK refuses anything else, so
-	// accepting more here turned a 422 into a database error.
-	if ts.TaxOnFailure != "block" {
-		return errs.Invalid("tax_on_failure", "must be 'block'")
 	}
 	if ts.TaxRate < 0 || ts.TaxRate > 100 {
 		return errs.Invalid("tax_rate", "must be from 0 to 100 (for 18.5% enter 18.5)")

@@ -156,13 +156,14 @@ func TestSettingsUpsert_ValidationRejects(t *testing.T) {
 	h := NewSettingsHandler(store)
 
 	for name, body := range map[string]string{
-		"invalid timezone":      `{"timezone":"Mars/Olympus_Mons"}`,
-		"Local timezone":        `{"timezone":"Local"}`,
-		"invalid currency":      `{"default_currency":"DOGE"}`,
-		"prefix with slash":     `{"invoice_prefix":"INV/26"}`,
-		"prefix with space":     `{"invoice_prefix":"IN V"}`,
-		"negative net terms":    `{"net_payment_terms":-1}`,
-		"net terms over a year": `{"net_payment_terms":366}`,
+		"invalid timezone":       `{"timezone":"Mars/Olympus_Mons"}`,
+		"Local timezone":         `{"timezone":"Local"}`,
+		"invalid currency":       `{"default_currency":"DOGE"}`,
+		"prefix with slash":      `{"invoice_prefix":"INV/26"}`,
+		"prefix with space":      `{"invoice_prefix":"IN V"}`,
+		"negative net terms":     `{"net_payment_terms":-1}`,
+		"net terms over a year":  `{"net_payment_terms":366}`,
+		"removed tax_on_failure": `{"tax_on_failure":"block"}`,
 	} {
 		rr, req := settingsRequest(t, tenantID, body)
 		h.upsert(rr, req)

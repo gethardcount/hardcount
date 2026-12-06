@@ -1,6 +1,6 @@
 # ADR-041: Remove `tax_on_failure=fallback_manual` (block-only)
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-07: the column is dropped)
 **Date:** 2026-05-30
 **Supersedes:** the `tax_on_failure=fallback_manual` setting introduced
 by migration 0039 (`internal/platform/migrate/sql/0039_tax_block_retry.up.sql`).
@@ -134,3 +134,8 @@ Until then, block-only is the contract.
   operator-visible signal.
 - ADR-039: coupons removed. Same shape — feature kept on parity
   reasoning without a named DP use case.
+
+## Amendment 2026-12-07: the column is dropped
+
+Migration 00273 drops `tax_on_failure` and its CHECK, and the settings API
+refuses the field. A failed calculation still holds the invoice, as above.
