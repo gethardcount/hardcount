@@ -1,15 +1,15 @@
-# ADR-141: An API key is a shape the database states, stored as a salted hash and changed in one transaction
+# ADR-141: An API key is a shape the database states, stored as its hash and changed in one transaction
 
 **Date:** 2026-11-14
-**Status:** Accepted
+**Status:** Accepted; amended 2026-12-06: the hash has no salt, and a key is found by it ([amendment](#amendment-2026-12-06-no-salt))
 
 ## Summary
 
 A key is a type prefix (`hc_secret_live_`, `hc_secret_test_`,
 `hc_ingest_live_` or `hc_ingest_test_`) and 64 lowercase hex characters. The
-table stores its lookup prefix (the type prefix and 12 hex characters,
-unique) and a SHA-256 hash of the key with a fresh 16-byte salt, never the
-key. The database refuses a row of any other shape, and the server refuses a
+table stores its display prefix (the type prefix and 12 hex characters,
+unique) and the key's SHA-256 hash, unique, by which the key is found; never
+the key. The database refuses a row of any other shape, and the server refuses a
 string of any other shape before it looks anything up. One rule decides a
 key's status (revoked, else expired at its `expires_at`, else active), and
 only an active key authenticates or rotates. Creating, revoking and rotating
@@ -107,3 +107,22 @@ change, because the change and its row share a fate.
 - [Authentication and keys](../api/authentication.md),
   [API keys](../api-keys.md),
   [the runbook's 00230 and 00231 sections](../ops/runbook/migration-failed-midway.md).
+
+## Amendment 2026-12-06: no salt
+
+- **Storage.** The stored hash is `hex(SHA-256(key))`, with no salt, and
+  `ValidateKey` finds the key by it: the shape check, then one lookup by
+  `key_hash` (unique, `api_keys_key_hash_key`, migration 00268).
+  `key_prefix` stays as the display value the key list shows. `key_salt`
+  and `api_keys_salt_shape_check` are dropped (00269).
+- **Why.** A key is 32 random bytes: a salt protects nothing a guess could
+  reach, and two keys never share a hash. One lookup by the hash replaces a
+  lookup by prefix, a hex decode and a compare.
+- **The alternative this takes.** "Unsalted new keys" above was declined to
+  keep what the docs promised. It is now the decision.
+- **What it costs.** Every key made since v0.9.3 was stored with a salt and
+  stops authenticating at the upgrade, which marks it revoked (no audit
+  row: the migration is not a caller); its owner makes it again
+  ([upgrades](../upgrades.md#your-api-keys-stop-working)). Keys the setup
+  command made in v0.9.3 or earlier were stored as `SHA-256(key)` and keep
+  working.

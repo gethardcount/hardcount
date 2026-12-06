@@ -14865,7 +14865,7 @@ export const getCreateApiKeyUrl = () => {
 
 /**
  * Creates a key in the caller's mode. The full key (`raw_key`) appears
- * in this answer only; Hardcount keeps a salted hash. An `ingest` key
+ * in this answer only; Hardcount keeps its SHA-256 hash. An `ingest` key
  * can only send usage events and read a customer's live credit
  * balance: give it to LiteLLM or another gateway.
  * Writes an audit row.

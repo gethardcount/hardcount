@@ -54,6 +54,9 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
    The script also saves these in `deploy/compose/quickstart-credentials.json`.
    Keep that file private: it also holds a live key. The live key does
    nothing until you connect Stripe; after that, it can charge real cards.
+   After an upgrade from v0.12.0 or earlier, the keys in that file stop
+   working: make new ones in the dashboard under **API keys**
+   ([why](upgrades.md#your-api-keys-stop-working)).
 
 2. Open `http://localhost:8080` in your browser and sign in with that email
    and password. If Hardcount runs on another machine, such as a cloud

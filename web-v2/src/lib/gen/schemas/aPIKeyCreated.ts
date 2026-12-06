@@ -21,7 +21,7 @@ export interface APIKeyCreated {
   /**
      * The full key: its prefix (`hc_secret_test_`, `hc_ingest_live_`
      * and so on) and 64 hex characters. Shown only once; store it now.
-     * Hardcount keeps only a salted hash.
+     * Hardcount keeps only its SHA-256 hash.
      */
   raw_key: string;
 }

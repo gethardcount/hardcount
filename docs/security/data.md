@@ -34,7 +34,7 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Dashboard users' emails | `users.email`, `member_invitations.email` | Plain | Audit log display (joined when read, not stored there), email queue (plain), server log |
 | Passwords | `users.password_hash` | bcrypt, cost 12 | Nowhere |
 | Sign-in cookie | `dashboard_sessions.id_hash` | SHA-256 | The browser holds the raw value in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` in staging and production |
-| API keys | `api_keys.key_hash`, `.key_salt`, `.key_prefix` | Salted SHA-256 ([ADR-141](../adr/141-api-key-storage-and-rotation.md)) | Shown once, when created |
+| API keys | `api_keys.key_hash`, `.key_prefix` | SHA-256 ([ADR-141](../adr/141-api-key-storage-and-rotation.md)) | Shown once, when created |
 | Link tokens: password reset, invite, payment update | `token_hash` in each table | SHA-256 | The email queue holds the link until the email is sent or skipped, and keeps it if the email fails for good |
 | Hosted invoice link | `invoices.public_token_encrypted`, `.public_token_hash` | Encrypted, plus SHA-256 for lookup | Emails; the email queue, as for link tokens |
 | Cost dashboard link | `customers.cost_dashboard_token_hash` | SHA-256 | Shown once, when made |

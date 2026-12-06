@@ -298,6 +298,34 @@ grep 'migration' "$OUT/head-server.log" | head -20 || true
 DATABASE_URL="$ADMIN_URL" "$WORK/head/hardcount" migrate status | tee "$OUT/status-after-upgrade.txt"
 grep -q 'up to date, nothing to apply' "$OUT/status-after-upgrade.txt" || fail "HEAD started, but the database is not up to date"
 
+say "new keys: a key made since v0.9.3 stops working at this upgrade"
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/v1/invoices?limit=1" -H "Authorization: Bearer $TEST_KEY")
+[ "$code" = 401 ] || fail "$PREV_TAG's test key answers HTTP $code after the upgrade, want 401: it was stored with a salt"
+OLD_TEST_PREFIX=${TEST_KEY:0:27}
+# The owner signs in and makes the keys again, as docs/upgrades.md tells an
+# operator to. The previous tag's hardcount-bootstrap printed the owner's
+# email and generated password.
+OWNER_EMAIL=$(awk '/^ *Email:/ {print $2; exit}' "$WORK/bootstrap.out")
+OWNER_PASSWORD=$(awk '/^ *Password:/ {print $2; exit}' "$WORK/bootstrap.out")
+[ -n "$OWNER_EMAIL" ] && [ -n "$OWNER_PASSWORD" ] || fail "$PREV_TAG's hardcount-bootstrap printed no owner email and password"
+JAR="$WORK/session.cookies"
+curl -sSf -c "$JAR" -X POST "$BASE/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg e "$OWNER_EMAIL" --arg p "$OWNER_PASSWORD" '{email: $e, password: $p}')" > /dev/null \
+  || fail "the owner could not sign in after the upgrade"
+# new_key LIVEMODE: a secret key made with the owner's session in that mode.
+new_key() {
+  curl -sSf -b "$JAR" -c "$JAR" -X POST "$BASE/v1/auth/mode" -H 'Content-Type: application/json' \
+    -d "{\"livemode\": $1}" > /dev/null || fail "the session could not switch to livemode $1"
+  curl -sSf -b "$JAR" -X POST "$BASE/v1/api-keys" -H 'Content-Type: application/json' \
+    -d '{"name": "After the upgrade", "key_type": "secret"}' | jq -r .raw_key
+}
+TEST_KEY=$(new_key false)
+LIVE_KEY=$(new_key true)
+[[ $TEST_KEY == hc_secret_test_* && $LIVE_KEY == hc_secret_live_* ]] || fail "the new keys are not a test and a live secret key"
+# The migration marked the old key revoked, so the key list says so.
+old_status=$(api "$TEST_KEY" "/v1/api-keys?limit=100" | jq -r --arg p "$OLD_TEST_PREFIX" '.data[] | select(.key_prefix == $p) | .status')
+[ "$old_status" = revoked ] || fail "$PREV_TAG's test key is \"$old_status\" in the key list after the upgrade, want revoked"
+
 say "snapshot after the upgrade"
 snapshot after
 compare after false

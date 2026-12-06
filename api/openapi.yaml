@@ -7478,7 +7478,7 @@ components:
         key_prefix:
           type: string
           description: |
-            The key's lookup prefix: its type prefix (type and mode) and the
+            The key's display prefix: its type prefix (type and mode) and the
             first 12 hex characters of its secret. Enough to tell keys apart;
             never the full key.
           example: hc_secret_test_4f9c2a7e1b3d
@@ -7551,7 +7551,7 @@ components:
           description: |
             The full key: its prefix (`hc_secret_test_`, `hc_ingest_live_`
             and so on) and 64 hex characters. Shown only once; store it now.
-            Hardcount keeps only a salted hash.
+            Hardcount keeps only its SHA-256 hash.
           example: hc_secret_test_4f9c2a7e1b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8
       example:
         key:
@@ -24868,7 +24868,7 @@ paths:
       operationId: createApiKey
       description: |
         Creates a key in the caller's mode. The full key (`raw_key`) appears
-        in this answer only; Hardcount keeps a salted hash. An `ingest` key
+        in this answer only; Hardcount keeps its SHA-256 hash. An `ingest` key
         can only send usage events and read a customer's live credit
         balance: give it to LiteLLM or another gateway.
         Writes an audit row.

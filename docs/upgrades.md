@@ -54,6 +54,31 @@ data volume. Start from [Install a pinned release](production-one-vm.md#1-instal
 These sections apply to an install on v0.12.0 that upgrades to a later
 release.
 
+### Your API keys stop working
+
+**Every API key made since v0.9.3 stops working when you upgrade.** A
+request with one answers `401`. Hardcount now stores a key as SHA-256 of
+the key and finds it by that hash. Those keys were stored with a salt, so
+they are not found. The upgrade marks them revoked: they stay in the key
+list as revoked, and no audit entry is written for it. Keys the setup
+command made in v0.9.3 or earlier were stored without a salt and keep
+working ([why](adr/141-api-key-storage-and-rotation.md#amendment-2026-12-06-no-salt)).
+
+**After the upgrade:**
+
+1. Sign in to the dashboard, open **API keys**, and create each key you
+   need again, in the same mode and of the same type (secret or usage only).
+2. Put each new key where the old one was:
+   - the LiteLLM callback's or plugin's usage key, `HARDCOUNT_INGEST_KEY`
+     ([LiteLLM](integrations/litellm.md));
+   - a gateway's key, for `GET /v1/gate`;
+   - your own code and scripts;
+   - on a quick start install, `deploy/compose/quickstart-credentials.json`.
+
+Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
+gets no answer from the gate: it serves or refuses as you set it to when
+Hardcount cannot answer.
+
 ### Migration 00266: a meter sums its events
 
 **Before you upgrade, run the query below,** on v0.12.0 and as the database

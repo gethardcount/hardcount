@@ -35,8 +35,8 @@ follows.
   (`hc_ingest_`, `ingest` in the API) can only send usage events, ask whether
   to serve a customer and read a customer's live credit balance, for LiteLLM
   or another gateway. [More](api-keys.md)
-- **API key prefixes (type prefix, lookup prefix)**: A key's type prefix,
-  such as `hc_secret_live_`, says its type and mode. Its lookup prefix, the
+- **API key prefixes (type prefix, display prefix)**: A key's type prefix,
+  such as `hc_secret_live_`, says its type and mode. Its display prefix, the
   type prefix and the first 12 hex characters of its secret, is what the key
   list shows and the API returns as `key_prefix`; it tells keys apart
   without the whole key. [More](api/authentication.md#key-format)

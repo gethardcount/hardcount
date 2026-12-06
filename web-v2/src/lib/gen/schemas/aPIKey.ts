@@ -23,7 +23,7 @@ export interface APIKey {
   /** The key's id (`hc_key_…`). Use it to revoke or rotate the key. */
   id: string;
   /**
-     * The key's lookup prefix: its type prefix (type and mode) and the
+     * The key's display prefix: its type prefix (type and mode) and the
      * first 12 hex characters of its secret. Enough to tell keys apart;
      * never the full key.
      */

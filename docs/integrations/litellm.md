@@ -107,7 +107,9 @@ First create a usage-only key for the proxy. It can send usage, read a
 customer's live credit balance and ask whether to serve one, and nothing
 else, so the key in the proxy's
 config cannot refund, void, or read your customers or invoices ([key types](../api/authentication.md#key-types)). In the dashboard, open **API
-keys**, click **Create API key** and pick **Usage only**. Or:
+keys**, click **Create API key** and pick **Usage only**. After an upgrade
+from v0.12.0 or earlier, make this key again and put it in the proxy's
+config: a key made before it stops working ([why](../upgrades.md#your-api-keys-stop-working)). Or:
 
 ```bash
 curl -s -X POST "$HARDCOUNT/v1/api-keys" \

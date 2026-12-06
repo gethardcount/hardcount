@@ -6,9 +6,7 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -173,10 +171,10 @@ func checkCreateInput(input CreateKeyInput, now time.Time) (CreateKeyInput, erro
 
 // mintAndInsert mints k for tenantID in mode livemode and inserts it on tx.
 func (s *Service) mintAndInsert(ctx context.Context, tx *sql.Tx, tenantID string, k CreateKeyInput, livemode bool) (CreateKeyResult, error) {
-	rawKey, lookup, hash := mintKey(k.KeyType, livemode)
+	rawKey, display, hash := mintKey(k.KeyType, livemode)
 	key, err := s.store.insert(ctx, tx, domain.APIKey{
 		ID:        postgres.NewID("hc_key"),
-		KeyPrefix: lookup,
+		KeyPrefix: display,
 		KeyType:   string(k.KeyType),
 		Name:      k.Name,
 		TenantID:  tenantID,
@@ -195,17 +193,17 @@ func (s *Service) mintAndInsert(ctx context.Context, tx *sql.Tx, tenantID string
 var ErrInvalidKey = errors.New("invalid api key")
 
 // ValidateKey returns the active key rawKey is. It returns ErrInvalidKey when
-// rawKey does not have a key's shape (lookupPrefix), matches no stored key,
+// rawKey does not have a key's shape (displayPrefix), matches no stored key,
 // or names a key that is not active (statusAt). It writes the key's
 // last_used_at as lastUsedDebounce allows; a failed write is logged and does
 // not refuse the key.
 func (s *Service) ValidateKey(ctx context.Context, rawKey string) (domain.APIKey, error) {
-	lookup, ok := lookupPrefix(rawKey)
-	if !ok {
+	if _, ok := displayPrefix(rawKey); !ok {
 		return domain.APIKey{}, fmt.Errorf("invalid key format: %w", ErrInvalidKey)
 	}
-
-	key, stored, err := s.store.getByPrefix(ctx, lookup)
+	// One lookup by the key's hash. Its timing tells a caller nothing: they
+	// would need a key whose SHA-256 begins as a stored one does.
+	key, err := s.store.getByHash(ctx, hashKey(rawKey))
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return domain.APIKey{}, ErrInvalidKey
@@ -213,17 +211,7 @@ func (s *Service) ValidateKey(ctx context.Context, rawKey string) (domain.APIKey
 		return domain.APIKey{}, fmt.Errorf("api key lookup: %w", err)
 	}
 
-	salt, err := hex.DecodeString(stored.salt)
-	if err != nil {
-		// api_keys_salt_shape_check refuses such a row, so this is a fault in
-		// the store, not a verdict on the key.
-		return domain.APIKey{}, fmt.Errorf("stored key %s has a salt that is not hex: %w", key.ID, err)
-	}
-	if subtle.ConstantTimeCompare([]byte(hashKey(salt, rawKey)), []byte(stored.hash)) != 1 {
-		return domain.APIKey{}, ErrInvalidKey
-	}
-
-	// getByPrefix set Status as it read the row: scanKey, in postgres.go,
+	// getByHash set Status as it read the row: scanKey, in postgres.go,
 	// applies statusAt at the server's clock.
 	if key.Status != domain.APIKeyStatusActive {
 		return domain.APIKey{}, fmt.Errorf("api key %s: %w", key.Status, ErrInvalidKey)

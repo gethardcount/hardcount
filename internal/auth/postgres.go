@@ -50,12 +50,12 @@ func notFound(k domain.APIKey, err error) (domain.APIKey, error) {
 // insert stores key on tx and returns the stored row. The table's trigger
 // sets livemode from the transaction's app.livemode, and
 // api_keys_prefix_shape_check refuses a prefix whose mode differs.
-func (s store) insert(ctx context.Context, tx *sql.Tx, key domain.APIKey, h storedHash) (domain.APIKey, error) {
+func (s store) insert(ctx context.Context, tx *sql.Tx, key domain.APIKey, hash string) (domain.APIKey, error) {
 	return scanKey(tx.QueryRowContext(ctx, `
-		INSERT INTO api_keys (id, key_prefix, key_hash, key_salt, key_type, name, tenant_id, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO api_keys (id, key_prefix, key_hash, key_type, name, tenant_id, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING `+keyCols,
-		key.ID, key.KeyPrefix, h.hash, h.salt, key.KeyType, key.Name, key.TenantID, time.Now().UTC(),
+		key.ID, key.KeyPrefix, hash, key.KeyType, key.Name, key.TenantID, time.Now().UTC(),
 		postgres.NullableTime(key.ExpiresAt),
 	))
 }
@@ -86,28 +86,17 @@ func (s store) scheduleExpiry(ctx context.Context, tx *sql.Tx, id string, expire
 		RETURNING `+keyCols, expiresAt, id)))
 }
 
-// getByPrefix returns the key with the given lookup prefix, with its status
-// and its stored salt and hash, or errs.ErrNotFound. The prefix is unique
-// (api_keys_key_prefix_key).
-func (s store) getByPrefix(ctx context.Context, prefix string) (domain.APIKey, storedHash, error) {
+// getByHash returns the key whose stored hash is hash, with its status, or
+// errs.ErrNotFound. The hash is unique (api_keys_key_hash_key).
+func (s store) getByHash(ctx context.Context, hash string) (domain.APIKey, error) {
 	// The lookup bypasses RLS, because the key must be found before its
 	// tenant is known.
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
-		return domain.APIKey{}, storedHash{}, err
+		return domain.APIKey{}, err
 	}
 	defer postgres.Rollback(tx)
-
-	var h storedHash
-	key, err := notFound(scanKey(tx.QueryRowContext(ctx, `
-		SELECT `+keyCols+`, key_hash, key_salt
-		FROM api_keys
-		WHERE key_prefix = $1
-	`, prefix), &h.hash, &h.salt))
-	if err != nil {
-		return domain.APIKey{}, storedHash{}, err
-	}
-	return key, h, nil
+	return notFound(scanKey(tx.QueryRowContext(ctx, `SELECT `+keyCols+` FROM api_keys WHERE key_hash = $1`, hash)))
 }
 
 // list returns one page of the tenant's keys in the mode ctx carries, and how
@@ -142,7 +131,7 @@ func (s store) list(ctx context.Context, filter ListFilter) ([]domain.APIKey, in
 }
 
 // touchLastUsed sets the key's last_used_at to usedAt. It bypasses RLS, as
-// getByPrefix does, so it needs no tenant and no mode on ctx: ValidateKey can
+// getByHash does, so it needs no tenant and no mode on ctx: ValidateKey can
 // run before the request has either.
 func (s store) touchLastUsed(ctx context.Context, id string, usedAt time.Time) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
