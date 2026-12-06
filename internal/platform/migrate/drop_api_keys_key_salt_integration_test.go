@@ -89,11 +89,11 @@ func TestDropAPIKeySalt_RevokesTheSaltedKeys(t *testing.T) {
 	if columnExists(t, db, "api_keys", "key_salt") {
 		t.Error("key_salt is still there")
 	}
-	if _, err := down(ctx, dsn, migrationFiles(), apiKeySaltVersion-1); err != nil {
+	if _, err := down(ctx, dsn, filesBefore(t, feesAndCancelsVersion), apiKeySaltVersion-1); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
 	check("after Down")
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion)); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
 	check("after Up again")

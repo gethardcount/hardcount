@@ -99,6 +99,111 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00271: base fees and scheduled cancels are removed
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database owner.
+It lists each active subscription on a plan with a base fee or billed in
+advance, and each one with a cancel scheduled for its period's end.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
+       s.id AS subscription_id, s.code, p.code AS plan, p.base_amount_cents, p.currency,
+       p.base_bill_timing, s.cancel_at_period_end, s.current_billing_period_end
+FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+WHERE s.status = 'active'
+  AND (p.base_amount_cents <> 0 OR p.base_bill_timing = 'in_advance' OR s.cancel_at_period_end)
+ORDER BY s.tenant_id, mode, s.code;
+```
+
+On v0.11.0, a subscription's plans are on its items, so run this instead:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
+       s.id AS subscription_id, s.code, p.code AS plan, p.base_amount_cents, p.currency,
+       p.base_bill_timing, s.cancel_at_period_end, s.current_billing_period_end
+FROM subscriptions s
+LEFT JOIN subscription_items i ON i.subscription_id = s.id AND i.deleted_at IS NULL
+LEFT JOIN plans p ON p.id = i.plan_id
+WHERE s.status = 'active'
+  AND (p.base_amount_cents <> 0 OR p.base_bill_timing = 'in_advance' OR s.cancel_at_period_end)
+ORDER BY s.tenant_id, mode, s.code;
+```
+
+- **No row:** there is nothing to do.
+- **A plan with a base fee, or billed in advance:** the migration stops and
+  names the subscription. After the upgrade, the fee would not be billed. A
+  plan billed in advance has also invoiced its period in progress already,
+  under that period's dates, so that period's close would fail on every
+  try. A used plan's fee cannot change, so do this first, on v0.12.0:
+  1. Create a plan with the same prices and no base fee.
+  2. Cancel the subscription now. That bills its usage so far, and a fee
+     billed in arrears for the days so far; a fee billed in advance is kept.
+     To bill a whole period's fee in arrears first, cancel right after that
+     period's invoice is made.
+  3. Create a subscription for the customer on the new plan.
+- **A cancel scheduled for the period's end:** the migration stops and
+  names the subscription. After the upgrade, the cancel would never take
+  effect, and the customer would go on being billed. Do one of these first,
+  on v0.12.0:
+  - **End it now:** cancel the subscription now, which bills its usage so
+    far.
+  - **Keep it:** undo the cancel, with
+    `DELETE /v1/subscriptions/{id}/scheduled-cancel` or **Undo** on the
+    subscription's page.
+  - **End it at the period's end:** upgrade once the period has ended and
+    the cancel has taken effect.
+
+**The `subscription.cancel_scheduled` and `subscription.cancel_cleared`
+events are gone:** the upgrade takes them off each webhook endpoint's list,
+and an endpoint that listed only those is turned off, not deleted (its URL
+and secret stay). Before you stop v0.12.0, let the events already queued go
+out: wait until this query, as the database owner, returns 0.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT count(*) FROM webhook_outbox WHERE event_type IN ('subscription.cancel_scheduled', 'subscription.cancel_cleared') AND status = 'pending';
+```
+
+**If the upgrade already stopped here,** the database is at migration 00270,
+and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269
+the keys' salt and 00270 the scheduled plan changes
+([why](#if-the-upgrade-stops-with-a-refusal)). To let it go on, run this as
+the database owner, then start this release again. It takes the fee off
+every plan and drops every scheduled cancel:
+
+- No base fee is billed again: not for the period in progress, and not for
+  an ended period not billed yet. A fee billed in advance for the period in
+  progress stays billed, and its invoice is not changed.
+- A subscription on a plan billed in advance has usually invoiced its
+  period in progress already, under that period's dates. If the period has
+  usage, its close fails on those dates on every try. Once the period has
+  ended, the subscription cannot be canceled either: a cancel bills the
+  ended period first. So cancel it after the upgrade, before its period
+  ends, which bills its usage so far, and create a subscription for the
+  customer on a plan with no fee. If its period has already ended, do not
+  run the statement: restore the backup, as the end of this section says.
+- A subscription that was to cancel at its period's end stays active and
+  goes on billing its usage. Cancel it after the upgrade when it should end:
+  the cancel takes effect at once and bills its usage so far.
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE plans SET base_amount_cents = 0, base_bill_timing = 'in_arrears' WHERE base_amount_cents <> 0 OR base_bill_timing = 'in_advance';
+UPDATE subscriptions SET cancel_at_period_end = false WHERE cancel_at_period_end;
+```
+
+To bill the fees, to end those subscriptions at their period's end, or
+when the period of a subscription billed in advance has already ended,
+restore the backup taken before the upgrade instead, do the steps above on
+v0.12.0, and upgrade again.
+
+The release with migration `00271_drop_base_fees_and_scheduled_cancels`
+removes a plan's base fee and the cancel scheduled for a period's end: a
+plan bills only its usage prices, at the end of each period, and a cancel
+takes effect at once.
+
 ### Migration 00270: scheduled plan changes are removed
 
 **The `subscription.pending_change.scheduled`, `.applied` and `.canceled`
@@ -109,6 +214,7 @@ let the events already queued go out: wait until this query, as the database
 owner, returns 0.
 
 ```sql
+SET app.bypass_rls = 'on';
 SELECT count(*) FROM webhook_outbox WHERE event_type LIKE 'subscription.pending_change.%' AND status = 'pending';
 ```
 

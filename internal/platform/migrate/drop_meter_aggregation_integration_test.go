@@ -121,7 +121,7 @@ func TestDropMeterAggregation_StopsWhileAPriceCanStillBill(t *testing.T) {
 		if got := noted(); !slices.Equal(got, want) {
 			t.Errorf("the note's query gives %q, want %q", got, want)
 		}
-		err := up(ctx, dsn, migrationFiles())
+		err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion))
 		if err == nil {
 			t.Fatalf("the upgrade ran, want it stopped by %v", plans)
 		}
@@ -163,19 +163,19 @@ func TestDropMeterAggregation_StopsWhileAPriceCanStillBill(t *testing.T) {
 	if n := onePlanScalar[int](t, db, `SELECT count(*) FROM (`+note+`) q`); n != 12 {
 		t.Errorf("the note's query lists %d rows, want 12: each price of a meter that does not sum, and the meter with none", n)
 	}
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion)); err != nil {
 		t.Fatalf("with no such price: %v", err)
 	}
 	if columnExists(t, db, "meters", "aggregation") {
 		t.Error("after the Up, meters.aggregation still exists")
 	}
-	if _, err := down(ctx, dsn, migrationFiles(), meterAggregationVersion-1); err != nil {
+	if _, err := down(ctx, dsn, filesBefore(t, feesAndCancelsVersion), meterAggregationVersion-1); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
 	if got := onePlanScalar[string](t, db, `SELECT string_agg(DISTINCT aggregation, ' ') FROM meters`); got != "sum" {
 		t.Errorf("aggregations after the Down: %s, want sum", got)
 	}
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion)); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
 }
