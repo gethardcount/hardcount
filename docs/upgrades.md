@@ -99,6 +99,79 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00272: yearly plans and anniversary billing are removed
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database owner.
+It lists each active subscription on a yearly plan.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
+       s.id AS subscription_id, s.code, p.code AS plan, s.current_billing_period_end
+FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+WHERE s.status = 'active' AND p.billing_interval = 'yearly'
+ORDER BY s.tenant_id, mode, s.code;
+```
+
+On v0.11.0, a subscription's plans are on its items, so run this instead:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
+       s.id AS subscription_id, s.code, p.code AS plan, s.current_billing_period_end
+FROM subscriptions s
+JOIN subscription_items i ON i.subscription_id = s.id AND i.deleted_at IS NULL
+JOIN plans p ON p.id = i.plan_id
+WHERE s.status = 'active' AND p.billing_interval = 'yearly'
+ORDER BY s.tenant_id, mode, s.code;
+```
+
+- **No row:** there is nothing to do.
+- **A row:** the migration stops and names the subscription. After the
+  upgrade, its year in progress would still be billed at its end, but each
+  period after it would be a calendar month: a monthly invoice where the
+  customer agreed to a yearly one, with prices sized for a year applied to
+  each month. Do one of these first, on v0.12.0:
+  - **Bill the year so far now:** cancel the subscription, which bills its
+    usage so far, and create a subscription for the customer on a monthly
+    plan.
+  - **Bill the year at its end, then monthly:** run the statement below.
+    Each subscription on a yearly plan keeps its year, and is billed for it
+    at its end. Each period after it is a calendar month, the first one
+    running from the year's end to the next 1st. A price applies to each
+    month then, so change the plan's prices first if they are sized for a
+    year: a change applies from each subscriber's next period.
+
+**Anniversary billing goes without a refusal.** A subscription billed on
+the day it started keeps its period in progress. Its close opens a short
+period to the next 1st, and each period after that is a calendar month. The
+short period bills only its usage: a plan has no base fee since migration
+00271. A yearly plan with no active subscription becomes a monthly plan:
+check its prices before a customer goes on it.
+
+**If the upgrade already stopped here,** the database is at migration 00271,
+and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269
+the keys' salt, 00270 the scheduled plan changes and 00271 the base fees
+([why](#if-the-upgrade-stops-with-a-refusal)). To let it go on, run this as
+the database owner, then start this release again. It makes every yearly
+plan monthly. A subscription on one keeps its year, and is billed for it at
+its end, as before. Each period after it is a calendar month, and the
+plan's prices apply to each month: change them before the year ends if they
+are sized for a year.
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE plans SET billing_interval = 'monthly' WHERE billing_interval = 'yearly';
+```
+
+To bill the year so far now instead, cancel the subscription after the
+upgrade, which bills its usage so far, and create a subscription for the
+customer on a monthly plan.
+
+The release with migration `00272_drop_yearly_and_anniversary_billing`
+removes yearly plans and anniversary billing: every period ends at 00:00 on
+the 1st of a month, in the account's billing time zone.
+
 ### Migration 00271: base fees and scheduled cancels are removed
 
 **Before you upgrade, run this query,** on v0.12.0 and as the database owner.

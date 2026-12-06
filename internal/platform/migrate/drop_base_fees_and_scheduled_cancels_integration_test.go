@@ -66,6 +66,8 @@ func TestDropBaseFeesAndScheduledCancels_StopsWhileOneBills(t *testing.T) {
 	if err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion)); err != nil {
 		t.Fatalf("Up to the file before: %v", err)
 	}
+	// It stops before 00272, which this seed's plans do not need.
+	upTo271 := filesBefore(t, feesAndCancelsVersion+1)
 	execBypass(t, db, feesAndCancelsSeed)
 	before := endpointStates(t, db)
 	query, statement := noteBlocks(t, "00271")
@@ -92,7 +94,7 @@ func TestDropBaseFeesAndScheduledCancels_StopsWhileOneBills(t *testing.T) {
 		t.Fatalf("the note's query lists %v, want %v", listed, want)
 	}
 
-	err := up(ctx, dsn, migrationFiles())
+	err := up(ctx, dsn, upTo271)
 	if err == nil {
 		t.Fatal("the upgrade ran with a fee and a scheduled cancel")
 	}
@@ -120,7 +122,7 @@ func TestDropBaseFeesAndScheduledCancels_StopsWhileOneBills(t *testing.T) {
 	}
 
 	execBypass(t, db, statement)
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, upTo271); err != nil {
 		t.Fatalf("Up with no fee and no scheduled cancel: %v", err)
 	}
 	for _, c := range [][2]string{{"plans", "base_amount_cents"}, {"plans", "base_bill_timing"}, {"subscriptions", "cancel_at_period_end"}} {
@@ -138,13 +140,13 @@ func TestDropBaseFeesAndScheduledCancels_StopsWhileOneBills(t *testing.T) {
 		}
 	}
 
-	if _, err := down(ctx, dsn, migrationFiles(), feesAndCancelsVersion-1); err != nil {
+	if _, err := down(ctx, dsn, upTo271, feesAndCancelsVersion-1); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
 	if !columnExists(t, db, "plans", "base_bill_timing") || !columnExists(t, db, "subscriptions", "cancel_at_period_end") {
 		t.Error("Down did not bring the columns back")
 	}
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, upTo271); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
 }
