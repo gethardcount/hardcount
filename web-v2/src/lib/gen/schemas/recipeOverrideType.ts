@@ -13,12 +13,12 @@
  */
 
 /**
- * The JSON type the value must have. `int` takes any JSON number.
+ * The kind of value. `decimal` takes a JSON number or a string holding one, such as `30` or `"12.5"`, and reads it exactly.
  */
 export type RecipeOverrideType = typeof RecipeOverrideType[keyof typeof RecipeOverrideType];
 
 
 export const RecipeOverrideType = {
   string: 'string',
-  int: 'int',
+  decimal: 'decimal',
 } as const;

@@ -205,53 +205,18 @@ func TestService_Instantiate_RLSIsolation(t *testing.T) {
 	}
 }
 
-// TestService_Instantiate_PreviewParity verifies Preview and Instantiate
-// render the same logical graph (same counts, same plan code). IDs naturally
-// differ — Preview has none.
-func TestService_Instantiate_PreviewParity(t *testing.T) {
-	f := newRecipeFixture(t)
-	tenantID := testutil.CreateTestTenant(t, f.db, "preview parity")
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	overrides := map[string]any{"currency": "EUR", "plan_code": "ai_eur", "plan_name": "AI EUR"}
-
-	previewed, err := f.svc.Preview(ctx, "anthropic_style", overrides)
-	if err != nil {
-		t.Fatalf("Preview: %v", err)
-	}
-	inst, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", overrides, InstantiateOptions{})
-	if err != nil {
-		t.Fatalf("Instantiate: %v", err)
-	}
-
-	if got, want := len(inst.CreatedObjects.PriceIDs), len(previewed.Objects.Plans[0].Prices); got != want || got == 0 {
-		t.Errorf("price count drift: instantiate=%d, preview=%d", got, want)
-	}
-	plans, _, err := f.pricingSvc.ListPlansPage(ctx, tenantID, 100, 0)
-	if err != nil {
-		t.Fatalf("ListPlansPage: %v", err)
-	}
-	if len(plans) != 1 {
-		t.Fatalf("plans: got %d, want 1", len(plans))
-	}
-	if plans[0].Code != "ai_eur" {
-		t.Errorf("plan code: got %q, want ai_eur", plans[0].Code)
-	}
-	if plans[0].Currency != "EUR" {
-		t.Errorf("plan currency: got %q, want EUR", plans[0].Currency)
-	}
-}
-
 // TestService_Instantiate_Idempotent proves apply is an idempotent EVENT
 // (ADR-085): a second apply on an already-installed recipe is a no-op that
-// returns the EXISTING instance — never a 409, never a duplicate plan. The
-// badge is the idempotency gate; it short-circuits before any write.
+// returns the EXISTING instance — never a 409, never a duplicate plan, also
+// when it carries another markup. The badge is the idempotency gate; it
+// short-circuits before any write. The markup is kept as its number's
+// string: " 12.50" reads "12.5".
 func TestService_Instantiate_Idempotent(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "idempotent apply")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	first, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	first, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: " 12.50"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
@@ -259,12 +224,12 @@ func TestService_Instantiate_Idempotent(t *testing.T) {
 	metersAfterFirst := countRows(t, f.db, tenantID, "meters")
 	pricesAfterFirst := countRows(t, f.db, tenantID, "plan_prices")
 
-	second, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	second, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: "50"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("re-apply must be a no-op, not an error: %v", err)
 	}
-	if second.ID != first.ID {
-		t.Errorf("re-apply returned a new instance id %q, want the existing %q (idempotent)", second.ID, first.ID)
+	if second.ID != first.ID || second.Overrides[markupKey] != "12.5" {
+		t.Errorf("re-apply returned instance %q with markup %v, want the existing %q with 12.5 (idempotent)", second.ID, second.Overrides[markupKey], first.ID)
 	}
 
 	// No duplicate objects — the badge gated the re-apply before any write.

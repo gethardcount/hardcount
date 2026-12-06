@@ -172,19 +172,31 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		if _, dup := overrideKeys[ov.Key]; dup {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: duplicate overridable key %q", raw.Key, ov.Key)
 		}
+		if ov.Key == markupKey {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: overridable %q is built into every recipe; remove it", raw.Key, ov.Key)
+		}
 		overrideKeys[ov.Key] = struct{}{}
 		switch ov.Type {
-		case "string", "int":
+		case "string", "decimal":
 		case "":
 			return domain.Recipe{}, fmt.Errorf("recipe %q: overridable %q missing type", raw.Key, ov.Key)
 		default:
 			return domain.Recipe{}, fmt.Errorf("recipe %q: overridable %q has unsupported type %q", raw.Key, ov.Key, ov.Type)
 		}
-		out.Overridable = append(out.Overridable, domain.RecipeOverride{
+		decl := domain.RecipeOverride{
 			Key: ov.Key, Type: ov.Type, Default: ov.Default,
 			Enum: ov.Enum, MaxLength: ov.MaxLength, Pattern: ov.Pattern,
-		})
+		}
+		// A default its own rules refuse would fail every render, the
+		// list of recipes included, so it fails the load.
+		if _, err := checkOverrideValue(decl, decl.Default); err != nil {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: default of %q: %w", raw.Key, ov.Key, err)
+		}
+		out.Overridable = append(out.Overridable, decl)
 	}
+	// Every recipe takes a markup, last in its form. It is built in, not
+	// written in each file, so a new recipe takes it too.
+	out.Overridable = append(out.Overridable, domain.RecipeOverride{Key: markupKey, Type: "decimal", Default: "0"})
 
 	meterKeys := make(map[string]struct{}, len(raw.Meters))
 	for _, m := range raw.Meters {

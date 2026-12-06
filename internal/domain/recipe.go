@@ -60,7 +60,7 @@ type Recipe struct {
 // the dashboard's preview dialog.
 type RecipeOverride struct {
 	Key       string   `json:"key"`
-	Type      string   `json:"type"` // "string" or "int"
+	Type      string   `json:"type"` // "string" or "decimal"
 	Default   any      `json:"default"`
 	Enum      []string `json:"enum,omitempty"`
 	MaxLength int      `json:"max_length,omitempty"`

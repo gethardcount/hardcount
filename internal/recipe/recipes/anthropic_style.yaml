@@ -1,5 +1,5 @@
 key: anthropic_style
-version: 14.0.0
+version: 14.1.0
 name: Anthropic (Claude) token pricing
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -22,9 +22,11 @@ description: |
       cache writes)
     • A monthly plan your customers subscribe to
 
-  Prices start at Anthropic's public list rates — a starting point you'll
-  edit to your own margins after setup. Before installing, you can set the
-  currency and the plan's name.
+  Each price is Anthropic's public list rate plus your markup. A markup of
+  30 makes each price 30% above list; 0, the default, keeps list prices.
+  Before installing, you can also set the currency, the plan's name and
+  its ID. A recipe installs once; after that, change prices on the plan's
+  page.
 
 overridable:
   - key: currency

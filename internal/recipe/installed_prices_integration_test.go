@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,76 +20,137 @@ import (
 )
 
 // TestService_Instantiate_WritesTheRecipesPrices installs every built-in
-// recipe in one account, each in its own currency, and checks each installed
-// plan against its YAML file: the currency, and every price's meter, match,
-// mode and amounts. The YAML is read here with its own decoder, not the
-// recipe parser, so a fault in the parser or in the install shows as a
-// wrong price.
+// recipe and checks each installed plan against its YAML file: the currency,
+// and every price's meter, match, mode and amounts, Haiku 5.5's two tiers
+// included. The YAML is read here with its own decoder, not the recipe
+// parser, so a fault in the parser, the markup or the install shows as a
+// wrong price. Each recipe is installed twice, each time in a new account:
+// with no markup, where each amount is stored as the same text the file
+// has, and with a markup of 12.5, where each is the file's amount × 1.125.
+// Both times the preview lists the prices the install wrote.
 func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 	f := newRecipeFixture(t)
-	tenantID := testutil.CreateTestTenant(t, f.db, "installed prices")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	installs := []struct{ key, currency, code string }{
 		{"anthropic_style", "GBP", "ai_gbp"},
 		{"openai_style", "EUR", "openai_eur"},
 	}
-	for _, in := range installs {
-		t.Run(in.key, func(t *testing.T) {
-			want := yamlPrices(t, in.key)
-			if len(want) == 0 {
-				t.Fatalf("%s.yaml: read no prices", in.key)
-			}
-
-			inst, err := f.svc.Instantiate(ctx, tenantID, in.key,
-				map[string]any{"currency": in.currency, "plan_code": in.code}, InstantiateOptions{})
-			if err != nil {
-				t.Fatalf("Instantiate: %v", err)
-			}
-			if len(inst.CreatedObjects.PlanIDs) != 1 {
-				t.Fatalf("plan ids: %v, want one", inst.CreatedObjects.PlanIDs)
-			}
-			plan, err := f.pricingSvc.GetPlan(ctx, tenantID, inst.CreatedObjects.PlanIDs[0])
-			if err != nil {
-				t.Fatalf("GetPlan: %v", err)
-			}
-			if plan.Code != in.code || plan.Currency != in.currency {
-				t.Errorf("plan: code %q currency %q, want %q %q", plan.Code, plan.Currency, in.code, in.currency)
-			}
-
-			meters, _, err := f.pricingSvc.ListMetersPage(ctx, tenantID, 100, 0)
-			if err != nil {
-				t.Fatalf("ListMetersPage: %v", err)
-			}
-			eventName := make(map[string]string, len(meters))
-			for _, m := range meters {
-				eventName[m.ID] = m.EventName
-			}
-
-			stored, err := f.pricingSvc.ListPlanPrices(ctx, tenantID, plan.ID)
-			if err != nil {
-				t.Fatalf("ListPlanPrices: %v", err)
-			}
-			got := make(map[string]domain.PlanPrice, len(stored))
-			for _, p := range stored {
-				got[priceKey(t, eventName[p.MeterID], p.DimensionMatch)] = p
-			}
-			if len(stored) != len(want) || len(got) != len(want) {
-				t.Errorf("prices: %d stored (%d distinct), want %d", len(stored), len(got), len(want))
-			}
-			for _, key := range slices.Sorted(maps.Keys(want)) {
-				w := want[key]
-				g, ok := got[key]
-				if !ok {
-					t.Errorf("%s: not installed", key)
-					continue
+	for _, markup := range []string{"", "12.5"} {
+		tenantID := testutil.CreateTestTenant(t, f.db, "installed prices "+markup)
+		factor := decimal.NewFromInt(1)
+		if markup != "" {
+			factor = factor.Add(decimal.RequireFromString(markup).Shift(-2))
+		}
+		for _, in := range installs {
+			t.Run(fmt.Sprintf("%s markup %q", in.key, markup), func(t *testing.T) {
+				want := yamlPrices(t, in.key)
+				if len(want) == 0 {
+					t.Fatalf("%s.yaml: read no prices", in.key)
 				}
-				if diff := shapeDiff(t, w, g.PriceShape); diff != "" {
-					t.Errorf("%s: %s", key, diff)
+
+				overrides := map[string]any{"currency": in.currency, "plan_code": in.code}
+				if markup != "" {
+					// As the handler reads a JSON number.
+					overrides[markupKey] = jsonNumber(markup)
 				}
-			}
-		})
+				preview, err := f.svc.Preview(ctx, in.key, overrides)
+				if err != nil {
+					t.Fatalf("Preview: %v", err)
+				}
+				inst, err := f.svc.Instantiate(ctx, tenantID, in.key, overrides, InstantiateOptions{})
+				if err != nil {
+					t.Fatalf("Instantiate: %v", err)
+				}
+				if markup != "" && inst.Overrides[markupKey] != markup {
+					t.Errorf("recorded markup %#v, want the string %q", inst.Overrides[markupKey], markup)
+				}
+				if len(inst.CreatedObjects.PlanIDs) != 1 {
+					t.Fatalf("plan ids: %v, want one", inst.CreatedObjects.PlanIDs)
+				}
+				plan, err := f.pricingSvc.GetPlan(ctx, tenantID, inst.CreatedObjects.PlanIDs[0])
+				if err != nil {
+					t.Fatalf("GetPlan: %v", err)
+				}
+				if plan.Code != in.code || plan.Currency != in.currency {
+					t.Errorf("plan: code %q currency %q, want %q %q", plan.Code, plan.Currency, in.code, in.currency)
+				}
+
+				meters, _, err := f.pricingSvc.ListMetersPage(ctx, tenantID, 100, 0)
+				if err != nil {
+					t.Fatalf("ListMetersPage: %v", err)
+				}
+				eventName := make(map[string]string, len(meters))
+				for _, m := range meters {
+					eventName[m.ID] = m.EventName
+				}
+
+				stored, err := f.pricingSvc.ListPlanPrices(ctx, tenantID, plan.ID)
+				if err != nil {
+					t.Fatalf("ListPlanPrices: %v", err)
+				}
+				got := make(map[string]domain.PlanPrice, len(stored))
+				for _, p := range stored {
+					got[priceKey(t, eventName[p.MeterID], p.DimensionMatch)] = p
+				}
+				if len(stored) != len(want) || len(got) != len(want) {
+					t.Errorf("prices: %d stored (%d distinct), want %d", len(stored), len(got), len(want))
+				}
+				previewed := make(map[string]domain.PriceShape, len(want))
+				for _, p := range preview.Objects.Plans[0].Prices {
+					previewed[priceKey(t, p.Meter, p.DimensionMatch)] = p.PriceShape
+				}
+				if len(previewed) != len(want) {
+					t.Errorf("preview: %d prices, want %d", len(previewed), len(want))
+				}
+				text := storedRateText(t, f.db, tenantID, stored)
+				tiers := 0
+				for _, key := range slices.Sorted(maps.Keys(want)) {
+					w := want[key]
+					g, ok := got[key]
+					if !ok {
+						t.Errorf("%s: not installed", key)
+						continue
+					}
+					if w.DimensionMatch["context_tier"] != "" {
+						tiers++
+					}
+					if diff := shapeDiff(t, w, factor, g.PriceShape); diff != "" {
+						t.Errorf("%s: %s", key, diff)
+					}
+					if diff := shapeDiff(t, w, factor, previewed[key]); diff != "" {
+						t.Errorf("%s: preview: %s", key, diff)
+					}
+					if markup == "" && w.Mode == "per_unit" && text[g.ID] != w.UnitAmountCents {
+						t.Errorf("%s: stored as %q, file says %q", key, text[g.ID], w.UnitAmountCents)
+					}
+				}
+				if in.key == "anthropic_style" && tiers != 10 {
+					t.Errorf("checked %d Haiku 5.5 prices, want both tiers' 5 each", tiers)
+				}
+			})
+		}
 	}
+}
+
+// storedRateText returns each per-unit price's rate as the database holds
+// it, by price id.
+func storedRateText(t *testing.T, db *postgres.DB, tenantID string, prices []domain.PlanPrice) map[string]string {
+	t.Helper()
+	tx, err := db.BeginTx(postgres.WithLivemode(context.Background(), false), postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	out := make(map[string]string, len(prices))
+	for _, p := range prices {
+		var s sql.NullString
+		if err := tx.QueryRow(`SELECT unit_amount_cents::text FROM plan_price_versions WHERE price_id = $1`, p.ID).Scan(&s); err != nil {
+			t.Fatalf("price %s: %v", p.ID, err)
+		}
+		out[p.ID] = s.String
+	}
+	return out
 }
 
 // yamlPrice is one price as the recipe file writes it.
@@ -147,8 +209,9 @@ func priceKey(t *testing.T, meter string, match map[string]string) string {
 	return meter + " " + string(b)
 }
 
-// shapeDiff says how the stored shape differs from the file's, or "".
-func shapeDiff(t *testing.T, w yamlPrice, g domain.PriceShape) string {
+// shapeDiff says how the stored shape differs from the file's with each
+// amount × factor, or "".
+func shapeDiff(t *testing.T, w yamlPrice, factor decimal.Decimal, g domain.PriceShape) string {
 	t.Helper()
 	dec := func(s string) decimal.Decimal {
 		if s == "" {
@@ -158,16 +221,16 @@ func shapeDiff(t *testing.T, w yamlPrice, g domain.PriceShape) string {
 		if err != nil {
 			t.Fatalf("amount %q: %v", s, err)
 		}
-		return d
+		return d.Mul(factor)
 	}
 	if string(g.Mode) != w.Mode {
 		return fmt.Sprintf("mode %q, file says %q", g.Mode, w.Mode)
 	}
 	if !g.UnitAmountCents.Equal(dec(w.UnitAmountCents)) {
-		return fmt.Sprintf("unit_amount_cents %s, file says %s", g.UnitAmountCents, w.UnitAmountCents)
+		return fmt.Sprintf("unit_amount_cents %s, want %s", g.UnitAmountCents, dec(w.UnitAmountCents))
 	}
 	if g.PackageSize != w.PackageSize || !g.PackageAmountCents.Equal(dec(w.PackageAmountCents)) {
-		return fmt.Sprintf("package %d for %s, file says %d for %s", g.PackageSize, g.PackageAmountCents, w.PackageSize, w.PackageAmountCents)
+		return fmt.Sprintf("package %d for %s, want %d for %s", g.PackageSize, g.PackageAmountCents, w.PackageSize, dec(w.PackageAmountCents))
 	}
 	if len(g.Tiers) != len(w.Tiers) {
 		return fmt.Sprintf("%d tiers, file says %d", len(g.Tiers), len(w.Tiers))

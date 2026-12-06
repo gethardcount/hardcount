@@ -19,6 +19,12 @@ export type PreviewRecipeBody = {
      * `{"currency": "EUR"}`. A key the recipe does not list, or
      * a value that breaks the key's rules, is refused with 422.
      * Keys you leave out take their defaults.
+     *
+     * Every recipe takes `markup_percent`, from 0 to 1000, 0 when
+     * left out. Each price is the list price × (1 +
+     * markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
+     * markup that gives a price more than 12 decimal places is
+     * refused with 422, naming the price.
      */
   overrides?: PreviewRecipeBodyOverrides;
 };

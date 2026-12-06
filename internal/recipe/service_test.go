@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -135,6 +136,41 @@ func TestService_Preview_RejectsBadOverride(t *testing.T) {
 	}
 	if !errors.Is(err, errs.ErrValidation) {
 		t.Errorf("expected validation error, got %T (%v)", err, err)
+	}
+}
+
+// A markup outside 0 to 1000, one that is not a number, one too long to
+// compare cheaply, and one whose result a price cannot hold are refused, the
+// last naming the price. 1000 is taken, and 999.99 on both recipes: two
+// decimal places fit every price they list.
+func TestService_Preview_RefusesAMarkup(t *testing.T) {
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	for _, c := range []struct {
+		markup any
+		want   string
+	}{
+		{"-1", "must be from 0 to 1000"},
+		{"1000.01", "must be from 0 to 1000"},
+		{"thirty", "numeric string"},
+		{30.0, "must be a number"}, // a float may not hold the number sent
+		{true, "got true or false"},
+		// Refused from the digits and exponent alone, before any arithmetic.
+		{"1e-50000000", "decimal places"},
+		{jsonNumber("1e100000000"), "too large"},
+		// 0.00003125 × 1.12345 has 13 decimal places.
+		{"12.345", "tokens price for model=claude-3-haiku, token_type=cache_write_5m"},
+	} {
+		_, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{markupKey: c.markup})
+		if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("markup %#v: %v, want a validation error with %q", c.markup, err, c.want)
+		}
+	}
+	for _, take := range []struct{ key, markup string }{
+		{"anthropic_style", "1000"}, {"anthropic_style", "999.99"}, {"openai_style", "999.99"},
+	} {
+		if _, err := svc.Preview(context.Background(), take.key, map[string]any{markupKey: take.markup}); err != nil {
+			t.Errorf("%s markup %s: %v", take.key, take.markup, err)
+		}
 	}
 }
 

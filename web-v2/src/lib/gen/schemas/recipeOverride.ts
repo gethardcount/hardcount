@@ -14,12 +14,12 @@
 import type { RecipeOverrideType } from './recipeOverrideType';
 
 /**
- * One value of a recipe you can set before you install it, such as the currency or the plan's name. The recipe's `overridable` list holds them; preview and install check `overrides` against them.
+ * One value of a recipe you can set before you install it, such as the currency or the plan's name. The recipe's `overridable` list holds them; preview and install check `overrides` against them. Every recipe lists `markup_percent` last.
  */
 export interface RecipeOverride {
   /** The name to use in `overrides`, such as `currency`. */
   key: string;
-  /** The JSON type the value must have. `int` takes any JSON number. */
+  /** The kind of value. `decimal` takes a JSON number or a string holding one, such as `30` or `"12.5"`, and reads it exactly. */
   type: RecipeOverrideType;
   /** Default value applied when the override is not supplied. */
   default: unknown;

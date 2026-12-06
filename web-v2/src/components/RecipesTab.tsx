@@ -206,9 +206,13 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     onError: (err) => showApiError(err, 'Install failed'),
   })
 
+  // A changed setting makes the preview shown out of date, so it goes.
   const setOverride = (k: string, v: string | number) => {
     setOverrides(prev => ({ ...prev, [k]: v }))
+    setPreview(null)
   }
+  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? String(schema.default ?? '')
+  const invalid = !installed && recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema)))
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -239,7 +243,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
                 <OverrideField
                   key={schema.key}
                   schema={schema}
-                  value={overrides[schema.key] ?? String(schema.default ?? '')}
+                  value={valueOf(schema)}
                   onChange={(v) => setOverride(schema.key, v)}
                   disabled={installed}
                 />
@@ -283,14 +287,14 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
             <Button
               variant="outline"
               onClick={() => previewMutation.mutate()}
-              disabled={previewMutation.isPending}
+              disabled={previewMutation.isPending || invalid}
             >
               {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
               Preview
             </Button>
             <Button
               onClick={() => installMutation.mutate()}
-              disabled={installMutation.isPending || !!recipe.instantiated}
+              disabled={installMutation.isPending || !!recipe.instantiated || invalid}
             >
               {installMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Sparkles size={14} className="mr-1.5" />}
               {recipe.instantiated ? 'Already installed' : 'Install recipe'}
@@ -308,6 +312,13 @@ const OVERRIDE_LABELS: Record<string, { label: string; hint?: string }> = {
   currency: { label: 'Currency' },
   plan_name: { label: 'Plan name', hint: 'Shown to your customers' },
   plan_code: { label: 'Plan ID', hint: 'Used in links & the API — lowercase letters, numbers, underscores' },
+  markup_percent: { label: 'Markup (%)', hint: 'Added to every list price: 30 puts each price 30% above list' },
+}
+
+// A decimal goes as the text typed, so the server reads it exactly; it
+// checks the range and says what is wrong. Here only its shape is checked.
+function overrideValueOk(schema: RecipeOverride, value: string | number): boolean {
+  return schema.type !== 'decimal' || /^\d+(\.\d+)?$/.test(String(value).trim())
 }
 
 function overrideLabel(key: string): string {
@@ -322,13 +333,14 @@ function OverrideField({
 }: {
   schema: RecipeOverride
   value: string | number
-  onChange: (v: string | number) => void
+  onChange: (v: string) => void
   disabled?: boolean
 }) {
   const id = `override-${schema.key}`
   const label = overrideLabel(schema.key)
   const hint = OVERRIDE_LABELS[schema.key]?.hint
-  const intInvalid = schema.type === 'int' && typeof value !== 'number'
+  // The installed view shows the recorded value, which the server took.
+  const decimalInvalid = !disabled && !overrideValueOk(schema, value)
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
@@ -337,22 +349,17 @@ function OverrideField({
       </div>
       <Input
         id={id}
-        type={schema.type === 'int' ? 'number' : 'text'}
+        type="text"
+        inputMode={schema.type === 'decimal' ? 'decimal' : undefined}
         value={String(value)}
-        onChange={(e) => {
-          const raw = e.target.value
-          // A whole number goes as a number. Anything else stays text, is
-          // refused below, and the server refuses it too: Number() read a
-          // blank box as 0 and kept "2.5".
-          onChange(schema.type === 'int' && /^-?\d+$/.test(raw.trim()) ? Number(raw) : raw)
-        }}
-        aria-invalid={intInvalid ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={decimalInvalid ? true : undefined}
         className="mt-1.5"
         maxLength={schema.max_length}
         pattern={schema.pattern}
         disabled={disabled}
       />
-      {intInvalid && <p className="text-xs text-destructive mt-1">Enter a whole number.</p>}
+      {decimalInvalid && <p className="text-xs text-destructive mt-1">Enter a number, such as 30 or 12.5.</p>}
     </div>
   )
 }

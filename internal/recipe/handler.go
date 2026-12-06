@@ -1,7 +1,10 @@
 package recipe
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -84,9 +87,32 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 
 // PreviewRequest is the POST /preview body. Overrides is open-ended JSON,
 // and the recipe's overridable schema limits its values. The service
-// validates it against the recipe before rendering.
+// validates it against the recipe before rendering. Each value is kept as
+// sent, for readOverrides.
 type PreviewRequest struct {
-	Overrides map[string]any `json:"overrides"`
+	Overrides map[string]jsontext.Value `json:"overrides"`
+}
+
+// readOverrides decodes the overrides for the service. A JSON number is
+// kept as the text it was written in, not read as a float64, so a markup of
+// 12.3 prices at 12.3; the service reads it (overrideDecimal).
+func readOverrides(raw map[string]jsontext.Value) (map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		if v.Kind() == '0' {
+			out[k] = jsonNumber(v)
+			continue
+		}
+		var x any
+		if err := json.Unmarshal(v, &x); err != nil {
+			return nil, errs.Invalid("overrides", fmt.Sprintf("override %q cannot be read: %v", k, err))
+		}
+		out[k] = x
+	}
+	return out, nil
 }
 
 func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +131,12 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
 		return
 	}
-	rec, err := h.svc.Preview(r.Context(), key, req.Overrides)
+	overrides, err := readOverrides(req.Overrides)
+	if err != nil {
+		respond.FromError(w, r, err, "recipe")
+		return
+	}
+	rec, err := h.svc.Preview(r.Context(), key, overrides)
 	if err != nil {
 		respond.FromError(w, r, err, "recipe")
 		return
@@ -117,7 +148,7 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 // (ADR-085). Posting an installed recipe again returns the existing
 // instance, so there is no force or overwrite option.
 type InstantiateRequest struct {
-	Overrides map[string]any `json:"overrides"`
+	Overrides map[string]jsontext.Value `json:"overrides"`
 }
 
 func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +159,12 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
 		return
 	}
-	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, req.Overrides, InstantiateOptions{
+	overrides, err := readOverrides(req.Overrides)
+	if err != nil {
+		respond.FromError(w, r, err, "recipe")
+		return
+	}
+	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, overrides, InstantiateOptions{
 		CreatedBy: installer,
 	})
 	if err != nil {

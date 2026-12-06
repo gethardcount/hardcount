@@ -378,7 +378,7 @@ func (s *Service) Instantiate(
 		TenantID:       tenantID,
 		RecipeKey:      recipeKey,
 		RecipeVersion:  rendered.Version,
-		Overrides:      copyOverrides(overrides),
+		Overrides:      copyOverrides(r, overrides),
 		CreatedObjects: objs,
 		CreatedBy:      opts.CreatedBy,
 	})
@@ -448,13 +448,23 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 
 // copyOverrides returns a defensive shallow copy of the caller's overrides
 // map, so the recipe_instances row cannot be changed through the caller's
-// reference after it is saved.
-func copyOverrides(in map[string]any) map[string]any {
+// reference after it is saved. A decimal choice is kept as the string of
+// its number, such as "12.5" for 12.50 or " 12.50", so it reads back
+// exactly and in one form: JSON read into a map gives a float64.
+func copyOverrides(r domain.Recipe, in map[string]any) map[string]any {
 	if in == nil {
 		return map[string]any{}
 	}
 	out := make(map[string]any, len(in))
 	maps.Copy(out, in)
+	for _, ov := range r.Overridable {
+		if v, sent := out[ov.Key]; sent && ov.Type == "decimal" {
+			// The render already read it, so it reads.
+			if d, err := overrideDecimal(ov.Key, v); err == nil {
+				out[ov.Key] = d.String()
+			}
+		}
+	}
 	return out
 }
 

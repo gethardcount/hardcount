@@ -14,6 +14,8 @@
 
 /**
  * The overrides the install was sent, as sent (`{}` when none).
- * Defaults are not filled in.
+ * Defaults are not filled in. A decimal value is kept as the string
+ * of its number: `markup_percent` sent as `30` reads `"30"`, and
+ * `12.50` or `" 12.50"` reads `"12.5"`.
  */
 export type RecipeInstanceOverrides = { [key: string]: unknown };
