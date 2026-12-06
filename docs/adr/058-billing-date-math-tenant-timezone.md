@@ -1,10 +1,15 @@
 # ADR-058: Billing calendar date-math is anchored in the tenant timezone
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-06: one advance is left, to the first of the next month, see the [amendment](#amendment-2026-12-06-one-advance-left))
 - Date: 2026-06-09
 - Relates: ADR-042 (integer day-ratio proration), ADR-030 (simulated time / clock-pinned), the period-creation + proration paths
 
 ## Summary
+
+**Since 2026-12-06** anniversary and yearly billing are removed, and one
+advance is left, to the first of the next month in the tenant timezone
+([amendment](#amendment-2026-12-06-one-advance-left)). The rest is kept as
+the record of what was decided.
 
 All month and year billing advances are computed in the tenant timezone. That covers period boundaries, renewal dates and the full-cycle day count used to prorate. Before this ADR, `AddDate` ran on UTC or host-local times, so tenants outside UTC got boundaries a day or more off and small over- or undercharges on mid-cycle changes. The ADR also fixed a separate bug in calendar billing: an anchor on the 29th to 31st skipped February. The fix snaps to the 1st of the month before advancing. The original fix sent every advance through one helper, `domain.addIntervalIn`. Day-based adds such as trial end and due dates do not need the timezone, so they skip it, and with no tenant timezone configured the math uses UTC. ADR-055 (2026-06-18) overturned this ADR's claim that `Jan 31 + 1 month = Mar 3` was acceptable. Anniversary monthly and yearly subscriptions now store a `billing_anchor_day` and clamp a 29th to 31st (or Feb 29) anchor to the month's last day, then return to the anchor day in longer months. They still compute in the tenant timezone, but through `advanceAnchored`, so `addIntervalIn` now handles only calendar billing and rows with no stored anchor day. Invoices and the subscription period-range displays show the inclusive last covered day, derived at read time from the stored `[start, end)` boundary. Event dates such as Renews and Cancels stay on the exclusive boundary.
 
@@ -71,3 +76,12 @@ This is the same question two ways — "store the inclusive day in the DB?" and 
 
 - **Don't persist the inclusive day.** The half-open `[start, end)` instant pair is the canonical fact: absolute, gap-free (`nextStart == thisEnd`), instant-precise, and the shape every range/usage query already assumes. The "inclusive last covered day" is a *projection* of it — tenant-TZ-dependent and only date-granular. Persisting it would (a) duplicate the instant as a denormalized cache that can silently disagree if any write path updates one and not the other (the failure class we refuse for money), (b) bake in a timezone at write time that goes stale the moment the tenant changes TZ (the instant stays correct; the stored day doesn't), and (c) push the subtle ADR-058 calendar math into *every* period-writing path. A Postgres generated column can't do it either (not `IMMUTABLE` — the tenant TZ lives in another table); a view would just reimplement the calendar math in a third language. So: store half-open, derive the day at read.
 - **Derive it where the renderer already has the instants.** The invoice carries a backend `billing_period_display` because its primary surface is a **server-rendered PDF** with no client to compute anything — and authoring it once server-side also covers the hosted/portal paths that bypass the read decorator. The subscription surfaces are all **client-rendered React** that already receive the raw half-open `current_billing_period_start/end` over the wire, so the inclusive day is a pure render-time function of data already present. A backend field there would mean a new computed API field threaded through every subscription read path (several of which bypass the decorated service — usage reads the raw store), i.e. a lot of plumbing to ship a string the client can compute in four lines. The cost of the client path is one duplicated implementation of the calendar step — bounded to one `dates.ts` module, mirroring the Go spec, and pinned by the Go `TestFormatInclusivePeriod`. (web-v2 has no test runner yet; the TS mirror was verified against the Go edge-case table via a throwaway parity script — a committed FE guard via vitest is a flagged follow-up.)
+
+## Amendment 2026-12-06: one advance left
+
+Anniversary billing and yearly plans are removed (migration 00272), and with
+them `advanceAnchored`, `addIntervalIn` and `AddBillingInterval`. One
+advance is left: `NextBillingPeriodEnd` takes the first of the period end's
+month in the tenant timezone and adds a month there. The rest of this ADR
+holds: the month is added in the zone, and the first is taken before the
+month is added, so January 31 does not skip February.

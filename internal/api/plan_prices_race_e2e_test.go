@@ -192,7 +192,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO plan_price_versions")
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
-			"code": "pp-c3w", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
+			"code": "pp-c3w", "display_name": "C3", "customer_id": cust,
 			"plan_id": plan,
 		})
 		// The create waits at its insert: the plan_id foreign key's check
@@ -220,14 +220,14 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		// interval insert, after its subscription insert took the plan FOR
 		// KEY SHARE, so it waits holding the plan.
 		out := r.must(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
-			"code": "pro", "name": "pro", "currency": "USD", "billing_interval": "monthly",
+			"code": "pro", "name": "pro", "currency": "USD",
 			"prices": []map[string]any{perUnit(calls, "1", nil)},
 		}, http.StatusCreated)
 		plan, priceID := flowStr(out, "id"), flowStr(flowList(out, "prices")[0], "id")
 		cust := r.customer("pp-c3s")
 		h := hold(t, admin, `LOCK TABLE billing_intervals IN SHARE MODE`)
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
-			"code": "pp-c3s", "display_name": "C3", "customer_id": cust, "billing_time": "anniversary",
+			"code": "pp-c3s", "display_name": "C3", "customer_id": cust,
 			"plan_id": plan,
 		})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, intervalOpenSQL)

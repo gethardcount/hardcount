@@ -35,8 +35,7 @@ func TestCurrencyPin(t *testing.T) {
 	newPlan := func(code, currency, meterID string) domain.Plan {
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 			Code: code, Name: code, Currency: currency,
-			BillingInterval: domain.BillingMonthly,
-			Status:          domain.PlanActive,
+			Status: domain.PlanActive,
 		}, meterID)
 	}
 	// Distinct meters so the meter-overlap guard stays out of the way.
@@ -52,7 +51,7 @@ func TestCurrencyPin(t *testing.T) {
 	create := func(code, planID string) (domain.Subscription, error) {
 		return svc.Create(ctx, tenantID, CreateInput{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			PlanID: planID, BillingTime: domain.BillingTimeAnniversary,
+			PlanID: planID,
 		})
 	}
 	wantRefusal := func(err error, needle, scenario string) {

@@ -34,7 +34,7 @@ func TestCustomerUsage_PlanChangedAwayThisPeriod_CountsInTotals(t *testing.T) {
 		t.Fatalf("create meter: %v", err)
 	}
 	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_tok", Name: "Tok Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pln_tok", Name: "Tok Plan", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: tok.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {

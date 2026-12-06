@@ -108,7 +108,7 @@ func (r *lagRig) newMeter(key string) string {
 func (r *lagRig) planWith(code string, meters ...string) string {
 	r.t.Helper()
 	p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+		"code": code, "name": code, "currency": "USD",
 		"prices": centPrices(meters),
 	}, http.StatusCreated)
 	return p["id"].(string)

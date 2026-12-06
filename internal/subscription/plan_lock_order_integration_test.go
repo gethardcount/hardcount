@@ -70,8 +70,7 @@ func (r *lockOrderRig) meterPlans(t *testing.T, key string) (meterID string, lo,
 	for _, code := range []string{key + "-one", key + "-two"} {
 		plans = append(plans, createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
 			Code: code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly,
-			Status:          domain.PlanActive,
+			Status: domain.PlanActive,
 		}, m.ID))
 	}
 	var first string
@@ -92,7 +91,7 @@ func (r *lockOrderRig) sub(t *testing.T, code string, status domain.Subscription
 	t.Helper()
 	in := domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: r.custID,
-		Status: status, BillingTime: domain.BillingTimeCalendar,
+		Status:                    status,
 		CurrentBillingPeriodStart: &lockOrderPS,
 		CurrentBillingPeriodEnd:   &lockOrderPE,
 		NextBillingAt:             &lockOrderPE,
@@ -171,7 +170,7 @@ func TestPlanLock_CreateWaitsForAPlanWriter(t *testing.T) {
 	go func() {
 		_, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, domain.Subscription{
 			Code: "create-" + hi.Code, DisplayName: "create", CustomerID: r.custID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			Status:                    domain.SubscriptionActive,
 			StartedAt:                 &lockOrderPS,
 			CurrentBillingPeriodStart: &lockOrderPS,
 			CurrentBillingPeriodEnd:   &lockOrderPE,

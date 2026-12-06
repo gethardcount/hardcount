@@ -90,11 +90,11 @@ func TestInvoiceCreate_RefusesAnotherCustomersSubscription(t *testing.T) {
 	e := newInvoiceGuardEnv(t, "Invoice Sub Ownership Co")
 	custA, custB := e.customer(t, "owner-a"), e.customer(t, "owner-b")
 	planID := flowStr(e.call(t, "POST", "/v1/plans", map[string]any{
-		"code": "guards-plan", "name": "Guards Plan", "currency": "USD", "billing_interval": "monthly",
+		"code": "guards-plan", "name": "Guards Plan", "currency": "USD",
 	}).want(t, 201, "create plan").body, "id")
 	subA := flowStr(e.call(t, "POST", "/v1/subscriptions", map[string]any{
 		"code": "guards-sub-a", "display_name": "Guards A", "customer_id": custA,
-		"plan_id": planID, "billing_time": "anniversary",
+		"plan_id": planID,
 	}).want(t, 201, "create subscription on A").body, "id")
 	addOn := []map[string]any{{"description": "Add-on", "line_type": "add_on", "quantity": 1, "unit_amount_cents": 4900}}
 

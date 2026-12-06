@@ -66,8 +66,7 @@ func ivPlan(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, code s
 	t.Helper()
 	p, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: code, Name: code, Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan %s: %v", code, err)
@@ -104,7 +103,7 @@ func ivActiveSub(t *testing.T, store *PostgresStore, ctx context.Context, tenant
 	// Pin the create to the period start, matching the fixture period.
 	sub, err := store.Create(clock.WithEffectiveNow(ctx, ivPS), tenantID, domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: custID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &ivPS,
 		CurrentBillingPeriodStart: &ivPS,
 		CurrentBillingPeriodEnd:   &ivPE,

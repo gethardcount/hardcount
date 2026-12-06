@@ -9,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -103,11 +102,10 @@ func (f *previewFixture) seedSubscription(
 	}
 
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
-		Code:            planCode,
-		Name:            planCode,
-		Currency:        "USD",
-		BillingInterval: domain.BillingMonthly,
-		Prices:          prices,
+		Code:     planCode,
+		Name:     planCode,
+		Currency: "USD",
+		Prices:   prices,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -123,10 +121,10 @@ func (f *previewFixture) seedSubscription(
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, 'active', 'anniversary', $7, $8, $8, $9, $9)
+		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $8, $9, $9)
 	`, subID, f.tenantID, "code-"+externalID, planCode+"-sub", cust.ID, plan.ID,
 		cycleStart, cycleEnd, now)
 	if err != nil {

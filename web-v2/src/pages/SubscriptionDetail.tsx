@@ -32,12 +32,11 @@ import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import { Loader2, HelpCircle, History } from 'lucide-react'
+import { Loader2, History } from 'lucide-react'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailRow } from '@/components/DetailRow'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
 import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 
 export default function SubscriptionDetailPage() {
@@ -390,7 +389,7 @@ export default function SubscriptionDetailPage() {
                     {plan.name}
                   </Link>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}, {plan.currency.toUpperCase()}
+                    Monthly, {plan.currency.toUpperCase()}
                   </p>
                 </>
               ) : (
@@ -462,29 +461,6 @@ export default function SubscriptionDetailPage() {
             <DetailRow label="Status" labelClassName="sm:w-40">
               <StatusBadge status={subscriptionStatus(sub)} />
             </DetailRow>
-            {sub.billing_time && (
-              <DetailRow
-                labelClassName="sm:w-40 inline-flex items-center gap-1.5"
-                label={<>
-                  Billing alignment
-                  <Tooltip>
-                    <TooltipTrigger render={<span className="inline-flex cursor-help" />}>
-                      <HelpCircle size={13} className="text-muted-foreground/70" />
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      <p className="text-xs">
-                        <strong>{sub.billing_time === 'anniversary' ? 'Anniversary' : 'Calendar'}</strong> is the alignment chosen when the subscription was created.{' '}
-                        {sub.billing_time === 'calendar'
-                          ? 'For monthly plans, the first period runs from the day billing starts to the next 1st of the month, then bills on the 1st thereafter.'
-                          : 'The period anchors on the day of the month billing started and rolls forward by the plan interval.'}
-                      </p>
-                    </TooltipContent>
-                  </Tooltip>
-                </>}
-              >
-                {sub.billing_time === 'anniversary' ? 'Anniversary' : 'Calendar'}
-              </DetailRow>
-            )}
             {labels.next && (
               <DetailRow label={labels.next.label} labelClassName="sm:w-40">
                 {labels.next.value}
@@ -753,7 +729,7 @@ function PlanRow({ sub, plan }: { sub: Subscription; plan: Plan | undefined }) {
         {plan.name}
       </Link>
       <p className="text-xs text-muted-foreground mt-0.5">
-        {plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}, {plan.currency.toUpperCase()}
+        Monthly, {plan.currency.toUpperCase()}
       </p>
     </div>
   ) : (

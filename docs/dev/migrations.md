@@ -254,7 +254,7 @@ while Hardcount keeps serving: installs upgrade with their data in place.
   table or column again, empty. The rows are not kept. Hardcount has no
   known production install yet, so a removal has no step that copies its
   data elsewhere, no release that still accepts the removed field and no
-  check that stops the upgrade, but for `00266` and `00270`, which stop while
+  check that stops the upgrade, but for `00266`, `00270`, `00271` and `00272`, which stop while
   a removed thing could still change what a customer is billed
   ([what an operator does then](../upgrades.md#if-the-upgrade-stops-with-a-refusal)). The `CHANGELOG.md` entry names what was
   removed. This changes with the first production install.

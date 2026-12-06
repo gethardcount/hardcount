@@ -46,15 +46,14 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "cancel-audit-monthly-" + suffix, Name: "Cancel Audit " + suffix, Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
 	sub, err := NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-cancel-audit-" + suffix, DisplayName: "Cancel Audit " + suffix, CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
 		PlanID: plan.ID,
 	})

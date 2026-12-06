@@ -396,8 +396,7 @@ func resolvePeriod(period CustomerUsagePeriod, subs []domain.Subscription) (time
 		// Explicit windows are capped at one CALENDAR year (from + 1y), so
 		// the LATERAL JOIN cost stays bounded — see
 		// docs/dev/design/customer-usage.md. Calendar, not 365×24h: a leap
-		// year (2028-01-01..2028-12-31) and a 366-day yearly billing cycle
-		// are both one year and must be accepted.
+		// year (2028-01-01..2028-12-31) is one year and must be accepted.
 		if period.To.After(period.From.AddDate(1, 0, 0)) {
 			return time.Time{}, time.Time{}, "", errs.Invalid("period", "window must be ≤ 1 year")
 		}

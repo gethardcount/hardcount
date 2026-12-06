@@ -399,7 +399,7 @@ func TestExportsAudit_FailClosed_NoBytesStreamWhenTheRowCannotBeWritten(t *testi
 	}{
 		"customers":     {h.exportCustomers, "/v1/exports/customers.csv", "external_id"},
 		"invoices":      {h.exportInvoices, "/v1/exports/invoices.csv", "invoice_number"},
-		"subscriptions": {h.exportSubscriptions, "/v1/exports/subscriptions.csv", "billing_time"},
+		"subscriptions": {h.exportSubscriptions, "/v1/exports/subscriptions.csv", "next_billing_at"},
 		"usage events":  {h.exportUsageEvents, "/v1/exports/usage-events.csv?from=2026-01-01&to=2026-02-01", "dimensions_json"},
 		"audit log":     {h.exportAuditLog, "/v1/exports/audit-log.csv", "resource_label"},
 	}

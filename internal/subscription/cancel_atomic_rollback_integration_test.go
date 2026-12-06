@@ -33,8 +33,7 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "cancel-rb-monthly-adv", Name: "Cancel RB", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -43,7 +42,7 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 	store := NewPostgresStore(db)
 	created, err := store.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-cancel-rb", DisplayName: "Cancel RB", CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
 		PlanID: plan.ID,
 	})

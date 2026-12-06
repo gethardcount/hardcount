@@ -677,10 +677,10 @@ components:
       type: object
       description: |
         A plan is what a subscription buys: the usage prices of its meters,
-        in one currency and billing interval.
+        in one currency.
         `GET /v1/plans` lists plans in this shape. Get, create and update
         answer a `PlanDetail`, which adds two fields.
-      required: [id, code, name, currency, billing_interval, status, prices, created_at, updated_at]
+      required: [id, code, name, currency, status, prices, created_at, updated_at]
       properties:
         id:
           type: string
@@ -704,10 +704,6 @@ components:
           description: |
             ISO 4217 code in upper case, such as `USD`. Fixed after create.
             The plan's prices take it.
-        billing_interval:
-          type: string
-          enum: [monthly, yearly]
-          description: How often a subscription to the plan is billed. Fixed after create.
         status:
           type: string
           enum: [active, archived]
@@ -745,7 +741,6 @@ components:
         name: Pro
         description: Metered tokens.
         currency: USD
-        billing_interval: monthly
         status: active
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -790,7 +785,6 @@ components:
         name: Pro
         description: Metered tokens.
         currency: USD
-        billing_interval: monthly
         status: active
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -1069,7 +1063,7 @@ components:
         customer who needs two plans has two subscriptions. A customer has
         at most one `active` subscription on a plan, and two may not bill
         the same meter. Usage is invoiced when a period ends.
-      required: [id, code, display_name, customer_id, status, billing_time, created_at, updated_at]
+      required: [id, code, display_name, customer_id, status, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1107,18 +1101,6 @@ components:
               and no route makes it `active` again. A subscription
               canceled before it started has no `started_at` and no
               billing period.
-        billing_time:
-          type: string
-          enum: [calendar, anniversary]
-          description: |
-            How monthly periods line up. The first period starts on the day
-            the subscription is created.
-            `calendar`: every period ends on the 1st of a month, in your
-            account's billing time zone, so the first period runs from that
-            day to the next 1st. `anniversary`: each period starts on the
-            same day of the month as the first one (the last day of a
-            shorter month). A plan billed yearly always bills a year from
-            that first day, whatever this says.
         started_at:
           type: string
           format: date-time
@@ -1143,7 +1125,12 @@ components:
           format: date-time
           description: |
             End of the current period (exclusive): the start of the next
-            one. On a canceled subscription it keeps its last value.
+            one, at 00:00 on the first of a month in your account's billing
+            time zone. A subscription's first period runs from the day it
+            is created to the next first, and every period after it is a
+            calendar month. A period an earlier release opened may end on
+            another day; the one after it runs to the next first. On a
+            canceled subscription it keeps its last value.
         current_billing_period_display:
           type: string
           description: |
@@ -1160,13 +1147,6 @@ components:
             invoice grace after that time has passed. A canceled
             subscription keeps its last value, and nothing is billed at
             that time.
-        billing_anchor_day:
-          type: integer
-          description: |
-            Day of the month the subscription bills on (1-31): the day its
-            first period started, or the day an earlier release switched it
-            to a plan with another billing interval. Absent for
-            calendar-monthly subscriptions.
         billing_failure:
           $ref: "#/components/schemas/BillingFailure"
         created_at:
@@ -1185,7 +1165,6 @@ components:
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         status: active
-        billing_time: calendar
         started_at: "2026-10-01T09:12:44Z"
         current_billing_period_start: "2026-10-01T00:00:00Z"
         current_billing_period_end: "2026-11-01T00:00:00Z"
@@ -3300,7 +3279,7 @@ components:
       description: |
         A plan a recipe creates, with its usage prices. An install always
         creates a new plan.
-      required: [code, name, currency, billing_interval, prices]
+      required: [code, name, currency, prices]
       properties:
         code:
           type: string
@@ -3314,10 +3293,6 @@ components:
         currency:
           type: string
           description: The plan's currency, such as `USD`.
-        billing_interval:
-          type: string
-          enum: [monthly, yearly]
-          description: How often a subscription to the plan is billed.
         prices:
           type: array
           description: The plan's usage prices. Each takes the plan's currency.
@@ -3327,7 +3302,6 @@ components:
         code: ai_api_pro
         name: AI API
         currency: USD
-        billing_interval: monthly
         prices:
           - meter: tokens
             dimension_match:
@@ -3584,7 +3558,6 @@ components:
           - code: ai_api_pro
             name: AI API
             currency: USD
-            billing_interval: monthly
             prices:
               - meter: tokens
                 dimension_match:
@@ -3700,7 +3673,6 @@ components:
           - code: ai_api_pro
             name: AI API
             currency: USD
-            billing_interval: monthly
             prices:
               - meter: tokens
                 dimension_match:
@@ -3833,7 +3805,6 @@ components:
           - code: ai_api_pro
             name: AI API
             currency: USD
-            billing_interval: monthly
             prices:
               - meter: tokens
                 dimension_match:
@@ -3915,7 +3886,6 @@ components:
           - code: ai_api_pro
             name: Claude API
             currency: USD
-            billing_interval: monthly
             prices:
               - meter: tokens
                 dimension_match:
@@ -4026,7 +3996,6 @@ components:
             - code: ai_api_pro
               name: Claude API
               currency: USD
-              billing_interval: monthly
               prices:
                 - meter: tokens
                   dimension_match:
@@ -4609,7 +4578,6 @@ components:
             customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
             plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
             status: active
-            billing_time: calendar
             started_at: "2026-10-01T00:00:00Z"
             current_billing_period_start: "2026-11-01T00:00:00Z"
             current_billing_period_end: "2026-12-01T00:00:00Z"
@@ -10290,7 +10258,6 @@ paths:
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     status: active
-                    billing_time: calendar
                     started_at: "2026-10-01T00:00:00Z"
                     current_billing_period_start: "2026-11-01T00:00:00Z"
                     current_billing_period_end: "2026-12-01T00:00:00Z"
@@ -13892,7 +13859,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [code, name, currency, billing_interval]
+              required: [code, name, currency]
               properties:
                 code:
                   type: string
@@ -13914,10 +13881,6 @@ paths:
                     ISO 4217 code, such as `USD`, stored in upper case.
                     Zero-decimal currencies such as JPY are refused. Fixed
                     after create.
-                billing_interval:
-                  type: string
-                  enum: [monthly, yearly]
-                  description: How often a subscription to the plan is billed. Fixed after create.
                 prices:
                   type: array
                   description: |
@@ -13940,7 +13903,6 @@ paths:
               name: Pro
               description: Metered tokens.
               currency: USD
-              billing_interval: monthly
               prices:
                 - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                   mode: per_unit
@@ -13959,7 +13921,6 @@ paths:
                 name: Pro
                 description: Metered tokens.
                 currency: USD
-                billing_interval: monthly
                 status: active
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -14059,7 +14020,6 @@ paths:
                     name: Pro
                     description: Metered tokens.
                     currency: USD
-                    billing_interval: monthly
                     status: active
                     prices:
                       - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -14111,7 +14071,6 @@ paths:
                 name: Pro
                 description: Metered tokens.
                 currency: USD
-                billing_interval: monthly
                 status: active
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -14153,8 +14112,8 @@ paths:
       summary: Update a plan
       description: |
         A field left out keeps its current value. To clear `description` or
-        `tax_code`, send an empty string. `code`, `currency` and
-        `billing_interval` cannot be changed: sending one is a 422 naming it.
+        `tax_code`, send an empty string. `code` and `currency` cannot be
+        changed: sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
         `name`, `description`, `tax_code` and `status` change at once. The
@@ -14213,7 +14172,6 @@ paths:
                 name: Pro
                 description: Metered tokens.
                 currency: USD
-                billing_interval: monthly
                 status: active
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
@@ -14750,17 +14708,11 @@ paths:
                 plan_id:
                   type: string
                   description: The plan to bill, a plan of this account and mode (`hc_pln_…`).
-                billing_time:
-                  type: string
-                  enum: [calendar, anniversary]
-                  default: calendar
-                  description: How monthly periods line up. See the subscription's `billing_time`.
             example:
               code: acme-pro
               display_name: Acme Pro
               customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
               plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-              billing_time: calendar
       responses:
         "201":
           description: Subscription created
@@ -14776,7 +14728,6 @@ paths:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
-                billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
@@ -14938,7 +14889,6 @@ paths:
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     status: active
-                    billing_time: calendar
                     started_at: "2026-10-01T09:12:44Z"
                     current_billing_period_start: "2026-10-01T00:00:00Z"
                     current_billing_period_end: "2026-11-01T00:00:00Z"
@@ -15054,7 +15004,6 @@ paths:
                   customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                   plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                   status: active
-                  billing_time: calendar
                   started_at: "2026-10-01T09:12:44Z"
                   current_billing_period_start: "2026-11-01T00:00:00Z"
                   current_billing_period_end: "2026-12-01T00:00:00Z"
@@ -15145,7 +15094,6 @@ paths:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: active
-                billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
@@ -15216,7 +15164,6 @@ paths:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 status: canceled
-                billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
                 canceled_at: "2026-10-20T16:45:00Z"
                 current_billing_period_start: "2026-10-01T00:00:00Z"
@@ -22344,7 +22291,6 @@ paths:
                       - code: ai_api_pro
                         name: AI API
                         currency: USD
-                        billing_interval: monthly
                         prices:
                           - meter: tokens
                             dimension_match:
@@ -22555,7 +22501,6 @@ paths:
                   - code: ai_api_pro
                     name: AI API
                     currency: USD
-                    billing_interval: monthly
                     prices:
                       - meter: tokens
                         dimension_match:
@@ -22677,7 +22622,6 @@ paths:
                     - code: ai_api_pro
                       name: Claude API
                       currency: USD
-                      billing_interval: monthly
                       prices:
                         - meter: tokens
                           dimension_match:
@@ -23046,7 +22990,7 @@ paths:
 
         Streams every subscription in the caller's mode, newest first,
         from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
-        billing_time, started_at, canceled_at, current_billing_period_start,
+        started_at, canceled_at, current_billing_period_start,
         current_billing_period_end, next_billing_at, plan_id (the
         subscription's plan), created_at.
 

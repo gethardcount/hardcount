@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { RecipePlanBillingInterval } from './recipePlanBillingInterval';
 import type { RecipePrice } from './recipePrice';
 
 /**
@@ -29,8 +28,6 @@ export interface RecipePlan {
   name: string;
   /** The plan's currency, such as `USD`. */
   currency: string;
-  /** How often a subscription to the plan is billed. */
-  billing_interval: RecipePlanBillingInterval;
   /** The plan's usage prices. Each takes the plan's currency. */
   prices: RecipePrice[];
 }

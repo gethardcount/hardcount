@@ -52,8 +52,7 @@ func newStrictCreateFixture(t *testing.T, name string) *strictCreateFixture {
 	ps := pricing.NewPostgresStore(db)
 	plan, err := ps.CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "strict", Name: "Strict", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

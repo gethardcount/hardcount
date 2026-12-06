@@ -84,7 +84,7 @@ func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 		body = append(body, price)
 	}
 	p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+		"code": code, "name": code, "currency": "USD",
 		"prices": body,
 	}, http.StatusCreated)
 	return p["id"].(string)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useForm, useWatch } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
@@ -10,13 +10,11 @@ import { createSubscription, getCustomer, listCustomerPaymentMethods } from '@/l
 import type { Subscription } from '@/lib/gen/schemas/subscription'
 import { applyApiError } from '@/lib/formErrors'
 import { hasUsableCard } from '@/lib/paymentReadiness'
-import { billingCycleChoice } from '@/lib/subscriptionCopy'
 import { afterAnswer, attemptHeld, type CreateAttempt, firstFreeCode, HELD_ATTEMPT_LINE, newSubscriptionNames } from '@/lib/subscriptionCode'
 import { toast } from 'sonner'
 
 import { CustomerCombobox } from '@/components/CustomerCombobox'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import {
   Dialog,
   DialogContent,
@@ -35,12 +33,11 @@ import {
 } from '@/components/ui/form'
 
 // One create-subscription form for every entry point, with the parent ID
-// pre-filled. It asks for the customer, the plan and the billing cycle;
-// the name and code are made at submit (lib/subscriptionCode).
+// pre-filled. It asks for the customer and the plan; the name and code are
+// made at submit (lib/subscriptionCode).
 const schema = z.object({
   customer_id: z.string().min(1, 'Customer is required'),
   plan_id: z.string().min(1, 'Plan is required'),
-  billing_time: z.enum(['calendar', 'anniversary']),
 })
 
 type FormData = z.infer<typeof schema>
@@ -49,7 +46,6 @@ function emptyDefaults(customerId: string): FormData {
   return {
     customer_id: customerId,
     plan_id: '',
-    billing_time: 'calendar',
   }
 }
 
@@ -112,7 +108,6 @@ export function CreateSubscriptionDialog({
             display_name: names.display_name,
             customer_id: data.customer_id,
             plan_id: data.plan_id,
-            billing_time: data.billing_time,
           },
         }
         setAttempt(send)
@@ -136,15 +131,11 @@ export function CreateSubscriptionDialog({
     },
     onError: (err) => {
       setAttempt(prev => afterAnswer(prev, err))
-      applyApiError(form, err, ['customer_id', 'plan_id', 'billing_time'])
+      applyApiError(form, err, ['customer_id', 'plan_id'])
     },
   })
 
   const held = attemptHeld(attempt, mutation.isPending)
-
-  // The billing cycle's words follow the plan's interval.
-  const planId = useWatch({ control: form.control, name: 'plan_id' })
-  const cycle = billingCycleChoice(plans.find(p => p.id === planId)?.billing_interval)
 
   const onSubmit = form.handleSubmit((data) => mutation.mutate(data))
 
@@ -210,36 +201,6 @@ export function CreateSubscriptionDialog({
                   </FormItem>
                 )}
               />
-
-              {/* Billing config */}
-              <Separator />
-              <div className="grid grid-cols-2 gap-4">
-                {cycle.kind === 'fixed' ? (
-                  <div className="space-y-2">
-                    <FormLabel>Billing cycle</FormLabel>
-                    <p className="text-sm text-muted-foreground">{cycle.sentence}</p>
-                  </div>
-                ) : (
-                  <FormField
-                    control={form.control}
-                    name="billing_time"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Billing cycle</FormLabel>
-                        <FormControl>
-                          <select
-                            value={field.value}
-                            onChange={field.onChange}
-                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                          >
-                            {cycle.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                          </select>
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                )}
-              </div>
 
             </fieldset>
             {held && <p role="status" className="text-sm text-muted-foreground">{HELD_ATTEMPT_LINE}</p>}

@@ -79,9 +79,8 @@ func (e *BodyError) Unwrap() error { return e.Err }
 //   - on a route that takes no body (NoBody), a body with any key: 422.
 //
 // encoding/json drops unknown keys without a word. Without these checks, a
-// misspelled `billing_time` would create a subscription billed on the
-// default with a 201, and a PATCH with a misspelled field would answer 200
-// and change nothing.
+// misspelled `description` would create a plan with none and a 201, and a
+// PATCH with a misspelled field would answer 200 and change nothing.
 //
 // Every request body Hardcount defines is decoded this way. The exceptions
 // are the Stripe and Postmark webhooks and the LiteLLM callback, whose

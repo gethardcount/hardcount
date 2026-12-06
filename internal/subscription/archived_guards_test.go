@@ -54,7 +54,7 @@ func TestCreate_RejectsArchivedPlan(t *testing.T) {
 	svc2 := NewService(newMemStore(), nil)
 	svc2.SetCustomerReader(&fakeCustomerReader{cust: domain.Customer{ID: "cus_1", Status: domain.CustomerStatusActive}})
 	svc2.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-		"pln_ok": {ID: "pln_ok", Currency: "USD", Status: domain.PlanActive, BillingInterval: domain.BillingMonthly},
+		"pln_ok": {ID: "pln_ok", Currency: "USD", Status: domain.PlanActive},
 	}})
 	if _, err := svc2.Create(context.Background(), "t1", CreateInput{
 		Code: "sub-ok", DisplayName: "S", CustomerID: "cus_1",

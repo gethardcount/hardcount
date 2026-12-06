@@ -105,14 +105,13 @@ func (r priceEditRequest) shape() (domain.PriceShape, error) {
 
 // planRequest is POST /v1/plans.
 type planRequest struct {
-	Code            string                 `json:"code"`
-	Name            string                 `json:"name"`
-	Description     string                 `json:"description,omitempty"`
-	Currency        string                 `json:"currency"`
-	BillingInterval domain.BillingInterval `json:"billing_interval"`
-	Prices          []priceRequest         `json:"prices"`
-	Status          string                 `json:"status,omitempty"`
-	TaxCode         string                 `json:"tax_code,omitempty"`
+	Code        string         `json:"code"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Currency    string         `json:"currency"`
+	Prices      []priceRequest `json:"prices"`
+	Status      string         `json:"status,omitempty"`
+	TaxCode     string         `json:"tax_code,omitempty"`
 }
 
 func (r planRequest) input() (CreatePlanInput, error) {
@@ -126,7 +125,7 @@ func (r planRequest) input() (CreatePlanInput, error) {
 	}
 	return CreatePlanInput{
 		Code: r.Code, Name: r.Name, Description: r.Description, Currency: r.Currency,
-		BillingInterval: r.BillingInterval, Prices: prices, Status: r.Status, TaxCode: r.TaxCode,
+		Prices: prices, Status: r.Status, TaxCode: r.TaxCode,
 	}, nil
 }
 

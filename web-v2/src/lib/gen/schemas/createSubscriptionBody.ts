@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreateSubscriptionBodyBillingTime } from './createSubscriptionBodyBillingTime';
 
 export type CreateSubscriptionBody = {
   /**
@@ -28,6 +27,4 @@ export type CreateSubscriptionBody = {
   customer_id: string;
   /** The plan to bill, a plan of this account and mode (`hc_pln_…`). */
   plan_id: string;
-  /** How monthly periods line up. See the subscription's `billing_time`. */
-  billing_time?: CreateSubscriptionBodyBillingTime;
 };

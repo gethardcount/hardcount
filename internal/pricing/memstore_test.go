@@ -352,7 +352,7 @@ func (m *memStore) ListOverrides(_ context.Context, tenantID, customerID, priceI
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {
 	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M"})
-	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive})
+	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", Status: domain.PlanActive})
 	price := m.insertPrice(tenantID, plan.ID, PriceChange{Op: PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{Mode: domain.PricingPerUnit}})
 	return plan, price
 }

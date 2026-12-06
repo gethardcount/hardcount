@@ -159,14 +159,13 @@ func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan 
 	t.Helper()
 	tmpl.DisplayName, tmpl.CustomerID = tmpl.Code, env.custID
 	tmpl.PlanID = plan.ID
-	tmpl.BillingTime = domain.BillingTimeCalendar
 	tmpl.StartedAt = &start
 	tmpl.CurrentBillingPeriodStart, tmpl.CurrentBillingPeriodEnd = &start, bivPE(start)
 	sub, err := env.subs.Create(env.ctx, env.tenantID, tmpl)
 	if err != nil {
 		t.Fatalf("subscription %s: %v", tmpl.Code, err)
 	}
-	subscriptiontest.SetBillingCycle(t, env.ctx, env.db, env.tenantID, sub.ID, start, end, next, 0)
+	subscriptiontest.SetBillingCycle(t, env.ctx, env.db, env.tenantID, sub.ID, start, end, next)
 	useEveryMonth(t, env.ctx, env.db, env.tenantID, env.custID, env.meterOf[plan.ID], start, envPeriodCents)
 	return sub
 }

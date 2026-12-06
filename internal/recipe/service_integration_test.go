@@ -297,7 +297,6 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	// Operator already has a foreign plan under the recipe's default plan_code.
 	pre, _, err := f.pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "ai_api_pro", Name: "Operator Pro", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
 	})
 	if err != nil {
 		t.Fatalf("pre-create plan: %v", err)
@@ -435,7 +434,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 	custom := pricing.PriceInput{MeterID: tokens.ID, DimensionMatch: map[string]string{"model": "gpt-4o", "token_type": "input"},
 		PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0004")}}
 	operator, _, err := f.pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "operator_usd", Name: "Operator USD", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "operator_usd", Name: "Operator USD", Currency: "USD",
 		Prices: []pricing.PriceInput{custom},
 	})
 	if err != nil {

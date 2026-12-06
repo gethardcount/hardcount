@@ -76,10 +76,9 @@ type RecipeMeter struct {
 
 // RecipePlan is a plan a recipe declares, with its usage prices.
 type RecipePlan struct {
-	Code            string          `json:"code"`
-	Name            string          `json:"name"`
-	Currency        string          `json:"currency"`
-	BillingInterval BillingInterval `json:"billing_interval"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	Currency string `json:"currency"`
 	// Prices are the plan's usage prices. Each takes the plan's currency.
 	Prices []RecipePrice `json:"prices"`
 }

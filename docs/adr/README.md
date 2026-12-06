@@ -95,10 +95,10 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [052](052-customer-tax-status-engine-determined-vs-override.md) | 2026-06-15 | Accepted | Tax | The tax engine decides tax status by default; manual reverse-charge or exempt overrides it |
 | [053](053-explicit-payment-method-at-charge.md) | 2026-06-17 | Accepted | Payments | Hardcount picks the card to charge and names it on the charge; Stripe never chooses |
 | [054](054-effective-unit-price-decimal-display.md) | 2026-06-17 | Accepted | Invoices | Show per-unit prices at full precision; one backend function picks the billed or effective rate |
-| [055](055-anniversary-month-end-anchor.md) | 2026-06-18 | Accepted | Billing | Anniversary billing keeps the original day of month, clamped to each month's last day |
+| [055](055-anniversary-month-end-anchor.md) | 2026-06-18 | Deprecated (2026-12-06) | Billing | Anniversary billing keeps the original day of month, clamped to each month's last day |
 | [056](056-atomic-cross-interval-plan-swap.md) | 2026-06-19 | Accepted (amended) | Subscriptions | An immediate plan swap across billing intervals restructured the cycle in one transaction; the swap is removed (2026-11-29), its first-invoice factoring stays |
 | [057](057-atomic-recoverable-downgrade-clawback.md) | 2026-06-20 | Deprecated (2026-11-29) | Credits | A downgrade's clawback credit note is created in the change transaction and issued with retry |
-| [058](058-billing-date-math-tenant-timezone.md) | 2026-06-09 | Accepted | Timezones | All month and year billing date math is anchored in the tenant timezone |
+| [058](058-billing-date-math-tenant-timezone.md) | 2026-06-09 | Accepted (amended) | Timezones | All month and year billing date math is anchored in the tenant timezone |
 | [059](059-guard-invoice-mutations-while-payment-in-flight.md) | 2026-06-22 | Accepted (amended) | Payments | In-flight payments block void, offline payment and write-off (parked excepted); a credit note's issue waits |
 | [060](060-no-payment-method-dunning-enrollment.md) | 2026-06-23 | Accepted (amended) | Dunning | Invoices with no payment method enter dunning, like declined charges |
 | [061](061-credit-note-issue-atomicity.md) | 2026-06-24 | Accepted (amended); ADR-132 decides what kind of credit comes back | Credits | Issuing a credit note commits internal effects in one transaction; external effects retry |
@@ -130,7 +130,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [088](088-credit-balance-applies-to-all-invoices.md) | 2026-07-11 | Accepted (amended) | Credits | The credit balance applies to every invoice when it is collected, and again on each later attempt; the card is charged the remainder |
 | [089](089-retire-audit-fail-closed-response-swap.md) | 2026-07-13 | Accepted | Audit | A failed audit write never changes the API response; it is logged and counted |
 | [090](090-audit-in-tx-emission.md) | 2026-07-13 | Accepted | Audit | Audit rows should commit in the business transaction; most writers still write after commit |
-| [091](091-org-timezone-change-seam-absorb.md) | 2026-07-14 | Accepted | Timezones | Changing the org timezone never bills a full fee for the short period it creates |
+| [091](091-org-timezone-change-seam-absorb.md) | 2026-07-14 | Accepted (amended) | Timezones | Changing the org timezone never bills a full fee for the short period it creates |
 | [092](092-split-billing-timezone-from-display.md) | 2026-07-14 | Proposed | Timezones | Split the billing timezone from the display timezone; deferred until a partner needs it |
 | [093](093-csrf-origin-verification.md) | 2026-07-16 | Accepted | Auth & security | State-changing cookie requests must come from the same site, checked by origin headers |
 | [094](094-login-brute-force-throttle.md) | 2026-07-17 | Accepted (amended) | Auth & security | No login lockout. Repeated wrong passwords wait 1 to 15 minutes, per address and email and per email. A browser that signed in before is not slowed by other people's guesses (shipped 2026-10-18) |

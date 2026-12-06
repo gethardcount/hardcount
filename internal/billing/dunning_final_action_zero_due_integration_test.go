@@ -139,14 +139,14 @@ func newZeroDueFinalActionRig(t *testing.T, name string) *zeroDueFinalActionRig 
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-zero-due", DisplayName: "Zero Due", CustomerID: r.cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &lastStart, CurrentBillingPeriodStart: &lastStart, CurrentBillingPeriodEnd: &periodStart,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart)
 	if _, err := usage.NewService(usageStore).Ingest(ctx, r.tenantID, usage.IngestInput{
 		CustomerID: r.cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(lastPeriodCents), Timestamp: ptrTime(lastStart.AddDate(0, 0, 2)),
 	}); err != nil {

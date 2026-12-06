@@ -1,5 +1,5 @@
 // The name and code the dashboard gives a new subscription, so "Put on a
-// plan" asks only for the plan and the billing cycle. The server still
+// plan" asks only for the plan. The server still
 // requires both, and a code is unique in the account and mode.
 import { firstTryUnanswered, outcomeUnknown } from './errorCopy.ts'
 import type { CreateSubscriptionBody } from './gen/schemas/createSubscriptionBody.ts'

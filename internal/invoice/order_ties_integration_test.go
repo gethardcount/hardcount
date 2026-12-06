@@ -31,7 +31,7 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "plan-ties", Name: "Ties", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "plan-ties", Name: "Ties", Currency: "USD",
 		Status: domain.PlanActive,
 	})
 	if err != nil {
@@ -41,7 +41,7 @@ func TestInvoiceOrders_ATieOnCreatedAtSortsByID(t *testing.T) {
 	pe := ps.AddDate(0, 1, 0)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-ties", DisplayName: "Ties", CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &ps, PlanID: plan.ID,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 	})

@@ -40,7 +40,7 @@ func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
 		name, from, to string
 	}{
 		{"top level", "name: Catalog check", "nmae: Catalog check"},
-		{"plan", "billing_interval: monthly", "billing_intreval: monthly"},
+		{"plan", "currency: USD", "curency: USD"},
 		{"price", "unit_amount_cents: '0.0003'", "unit_amount_cent: '0.0003'"},
 	}
 	for _, tc := range cases {

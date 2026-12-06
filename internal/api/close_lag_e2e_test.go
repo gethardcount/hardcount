@@ -110,7 +110,7 @@ func newLagRigBare(t *testing.T, grantCents int64, opts ...ServerOption) *lagRig
 	r.meterID = meter["id"].(string)
 	plan := func(code string, meters []string) string {
 		p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+			"code": code, "name": code, "currency": "USD",
 			"prices": centPrices(meters),
 		}, http.StatusCreated)
 		return p["id"].(string)

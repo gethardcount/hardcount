@@ -39,7 +39,7 @@ func TestListFailedWithoutDunningRun_CandidateSet(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "backfill-plan", Name: "Backfill", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -47,7 +47,7 @@ func TestListFailedWithoutDunningRun_CandidateSet(t *testing.T) {
 	ps := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-backfill", DisplayName: "Backfill Sub", CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &ps, PlanID: plan.ID,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: bivPE(ps),
 	})

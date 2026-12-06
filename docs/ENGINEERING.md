@@ -77,7 +77,7 @@ These run on every pull request and every push to main.
 | One auto-charge per invoice | Two claimers racing and both winning ([`auto_charge_claim_integration_test.go`](../internal/invoice/auto_charge_claim_integration_test.go)) |
 | Package boundaries | A new import between domain packages that is not listed ([`boundaries_test.go`](../internal/arch/boundaries_test.go)) |
 | Time from the clock | A bare `time.Now()` in a clock-aware package, unless the line says why ([`.golangci.yml`](../.golangci.yml)) |
-| hardcount-doctor | Anything but a clean sweep after each of three period closes on a day-31 anchor ([`month_end_anchor_e2e_test.go`](../internal/api/month_end_anchor_e2e_test.go)) |
+| hardcount-doctor | Anything but a clean sweep after each of three period closes from a mid-month end ([`mid_month_end_e2e_test.go`](../internal/api/mid_month_end_e2e_test.go)) |
 | Money math | Generated cases for [billing dates](../internal/domain/billing_dates_property_test.go), [pricing](../internal/domain/pricing_property_test.go), [tax apportionment](../internal/tax/apportionment_property_test.go) and the [credit waterfall](../internal/credit/waterfall_property_integration_test.go) |
 | Upgrades | Any invoice that differs after the previous release is upgraded to the new code |
 

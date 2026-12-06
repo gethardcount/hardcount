@@ -206,14 +206,6 @@ func MeterUnitDisplayScale(unit string) (shift int32, per string) {
 	}
 }
 
-// BillingInterval is how often a plan bills: monthly or yearly.
-type BillingInterval string
-
-const (
-	BillingMonthly BillingInterval = "monthly"
-	BillingYearly  BillingInterval = "yearly"
-)
-
 // PlanStatus says whether a plan is active or archived.
 type PlanStatus string
 
@@ -223,16 +215,15 @@ const (
 )
 
 // Plan is what a subscription is billed on: usage prices (PlanPrice) in one
-// currency, billed at the end of each billing interval.
+// currency, billed at the end of each period, a calendar month.
 type Plan struct {
-	ID              string          `json:"id"`
-	TenantID        string          `json:"tenant_id,omitempty"`
-	Code            string          `json:"code"`
-	Name            string          `json:"name"`
-	Description     string          `json:"description,omitempty"`
-	Currency        string          `json:"currency"`
-	BillingInterval BillingInterval `json:"billing_interval"`
-	Status          PlanStatus      `json:"status"`
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenant_id,omitempty"`
+	Code        string     `json:"code"`
+	Name        string     `json:"name"`
+	Description string     `json:"description,omitempty"`
+	Currency    string     `json:"currency"`
+	Status      PlanStatus `json:"status"`
 	// TaxCode is a Stripe product tax code the plan stores and returns. No
 	// invoice line reads it: every line uses the tenant's
 	// default_product_tax_code.

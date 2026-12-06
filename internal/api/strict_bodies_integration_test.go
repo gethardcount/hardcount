@@ -247,7 +247,7 @@ func TestStrictBodies_PatchRefusesFieldsItCannotChange(t *testing.T) {
 		"event_name": "strict_calls", "name": "Strict calls", "unit": "call",
 	}), "id")
 	plan := create("POST", "/v1/plans", map[string]any{
-		"code": "strict-plan", "name": "Strict Plan", "currency": "USD", "billing_interval": "monthly",
+		"code": "strict-plan", "name": "Strict Plan", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "10"}},
 	})
 	planID := flowStr(plan, "id")

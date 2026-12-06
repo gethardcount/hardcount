@@ -215,7 +215,7 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 		t.Fatalf("create meter: %v", err)
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "pro-incl", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pro-incl", Name: "Pro", Currency: "USD",
 		Prices: []pricing.PriceInput{
 			{MeterID: seats.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
 			{MeterID: calls.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
@@ -230,14 +230,14 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	periodEnd := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subs.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-incl-refresh", DisplayName: "Pro", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 
 	usageStore := usage.NewPostgresStore(db)
 	usedAt := periodStart.AddDate(0, 0, 2)

@@ -158,7 +158,7 @@ func newExhaustFixture(t *testing.T, db *postgres.DB, name string, acts finalAct
 		t.Fatalf("create customer: %v", err)
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pro", Name: "Pro", Currency: "USD",
 		Status: domain.PlanActive,
 	})
 	if err != nil {
@@ -171,14 +171,14 @@ func newExhaustFixture(t *testing.T, db *postgres.DB, name string, acts finalAct
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-inflight", DisplayName: "In Flight", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 
 	invoices := invoice.NewPostgresStore(db)
 	inv, err := invoices.CreateWithLineItems(ctx, tenantID, domain.Invoice{

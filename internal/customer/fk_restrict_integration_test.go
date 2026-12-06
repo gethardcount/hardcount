@@ -45,7 +45,7 @@ func TestFK_RestrictOnDelete(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "plan-fk-test", Name: "FK Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -53,8 +53,8 @@ func TestFK_RestrictOnDelete(t *testing.T) {
 	now := time.Now().UTC()
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-fk-test", DisplayName: "FK Sub",
-		CustomerID: cust.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		CustomerID:                cust.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
 		PlanID: plan.ID,

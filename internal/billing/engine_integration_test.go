@@ -200,7 +200,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	// call up to 1000 then $0.05; storage $25 per GB.
 	plan, _ := createPlanWithPrices(t, db, ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	},
 		priceOn{meterID: apiMeter.ID, shape: domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
 			{UpTo: new(int64(1000)), UnitAmountCents: decimal.NewFromInt(10)},
@@ -216,9 +216,9 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-e2e-001", DisplayName: "Pro Monthly",
-		CustomerID: cust.ID,
-		PlanID:     plan.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		CustomerID:                cust.ID,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
@@ -227,7 +227,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	}
 
 	// Set billing period
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, nextBilling, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, nextBilling)
 
 	// 7. Ingest usage events
 	for i := 0; i < 5; i++ {

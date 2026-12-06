@@ -168,13 +168,13 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id str
 // Plans
 // ---------------------------------------------------------------------------
 
-const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency, billing_interval,
+const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency,
 	status, created_at, updated_at, tax_code`
 
 func scanPlan(row rowScanner) (domain.Plan, error) {
 	var p domain.Plan
 	err := row.Scan(&p.ID, &p.TenantID, &p.Code, &p.Name, &p.Description, &p.Currency,
-		&p.BillingInterval, &p.Status, &p.CreatedAt, &p.UpdatedAt, &p.TaxCode)
+		&p.Status, &p.CreatedAt, &p.UpdatedAt, &p.TaxCode)
 	if err == sql.ErrNoRows {
 		return domain.Plan{}, errs.ErrNotFound
 	}
@@ -220,12 +220,12 @@ func (s *PostgresStore) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID s
 	id := postgres.NewID("hc_pln")
 	now := time.Now().UTC()
 	created, err := scanPlan(tx.QueryRowContext(ctx, `
-		INSERT INTO plans (id, tenant_id, code, name, description, currency, billing_interval,
+		INSERT INTO plans (id, tenant_id, code, name, description, currency,
 			status, created_at, updated_at, tax_code)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)
 		RETURNING `+planColumns,
 		id, tenantID, p.Code, p.Name, postgres.NullableString(p.Description),
-		p.Currency, p.BillingInterval, p.Status, now, p.TaxCode))
+		p.Currency, p.Status, now, p.TaxCode))
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
 			return domain.Plan{}, errs.AlreadyExists("code", fmt.Sprintf("plan code %q already exists", p.Code))

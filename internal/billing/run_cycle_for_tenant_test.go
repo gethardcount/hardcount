@@ -22,7 +22,6 @@ func dueSubFixture(id string) domain.Subscription {
 		ID: id, TenantID: "t1", CustomerID: "cus_" + id,
 		PlanID:                    "pln_1",
 		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 		NextBillingAt: &periodEnd,
 	}

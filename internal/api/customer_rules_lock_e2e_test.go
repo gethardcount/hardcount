@@ -181,7 +181,7 @@ func TestE2E_CustomerLock_TwoCreatesTwoCurrencies(t *testing.T) {
 	admin := testutil.AdminPool(t)
 	plan := func(code, currency string) string {
 		return r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-			"code": code, "name": code, "currency": currency, "billing_interval": "monthly",
+			"code": code, "name": code, "currency": currency,
 			"prices": []map[string]any{},
 		}, http.StatusCreated)["id"].(string)
 	}

@@ -509,7 +509,7 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 
 	if err := cw.Write([]string{
 		"id", "code", "display_name", "customer_id",
-		"status", "billing_time",
+		"status",
 		"started_at", "canceled_at",
 		"current_billing_period_start", "current_billing_period_end",
 		"next_billing_at",
@@ -523,7 +523,7 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 	err = h.subscriptions.StreamForExport(r.Context(), tenantID, from, to, func(sub domain.Subscription) error {
 		if err := cw.Write([]string{
 			sub.ID, csvSafe(sub.Code), csvSafe(sub.DisplayName), sub.CustomerID,
-			string(sub.Status), string(sub.BillingTime),
+			string(sub.Status),
 			timePtrCSV(sub.StartedAt), timePtrCSV(sub.CanceledAt),
 			timePtrCSV(sub.CurrentBillingPeriodStart),
 			timePtrCSV(sub.CurrentBillingPeriodEnd),

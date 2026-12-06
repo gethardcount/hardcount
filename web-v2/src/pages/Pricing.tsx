@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { genericStatus, humanizeStatus } from '@/lib/statusLabels'
+import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -13,7 +13,6 @@ import { showApiError } from '@/lib/formErrors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   Dialog,
@@ -23,13 +22,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Table,
@@ -45,25 +37,6 @@ import { Plus, Loader2, Package, Gauge } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 import { ProviderCostsTab } from '@/components/ProviderCostsTab'
 import { RecipesTab } from '@/components/RecipesTab'
-
-// Static option sets for the pricing selects. Each is the single source of
-// truth for BOTH the dropdown <SelectItem>s AND the Base UI `items` prop.
-// Base UI's <SelectValue> renders the raw value in the trigger unless `items`
-// maps value→label — the app-wide cause of "trigger shows the code, dropdown
-// shows the name".
-const INTERVAL_OPTIONS = [
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'yearly', label: 'Yearly' },
-]
-
-function badgeVariant(val: string): 'success' | 'info' | 'secondary' | 'outline' {
-  switch (val) {
-    case 'active': return 'success'
-    case 'monthly': return 'info'
-    case 'yearly': return 'info'
-    default: return 'secondary'
-  }
-}
 
 // The Pricing tabs, in ?tab= (Plans has none). Setting prices, recording what
 // providers charge and installing a recipe are one step of setting up, so
@@ -177,7 +150,7 @@ export default function PricingPage() {
                     <EmptyState
                       icon={Package}
                       title="No plans yet"
-                      description="Create a plan to define pricing and intervals for your product."
+                      description="Create a plan to define pricing for your product."
                       action={{
                         label: 'Add Plan',
                         icon: Plus,
@@ -190,7 +163,6 @@ export default function PricingPage() {
                         <TableRow>
                           <TableHead>Name</TableHead>
                           <TableHead>Code</TableHead>
-                          <TableHead>Interval</TableHead>
                           <TableHead>Status</TableHead>
                           <TableHead className="text-right">Prices</TableHead>
                         </TableRow>
@@ -212,7 +184,6 @@ export default function PricingPage() {
                               </Link>
                             </TableCell>
                             <TableCell className="font-mono text-muted-foreground">{p.code}</TableCell>
-                            <TableCell><Badge variant={badgeVariant(p.billing_interval)}>{humanizeStatus(p.billing_interval)}</Badge></TableCell>
                             <TableCell><StatusBadge status={genericStatus(p.status)} /></TableCell>
                             <TableCell className="text-right text-muted-foreground">{p.prices?.length || 0}</TableCell>
                           </TableRow>
@@ -392,7 +363,6 @@ function CreateMeterDialog({ onClose, onCreated }: { onClose: () => void; onCrea
 function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (planId: string) => void }) {
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
-  const [interval, setInterval] = useState('monthly')
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<{ name?: string; code?: string }>({})
 
@@ -417,7 +387,6 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
         name: name.trim(),
         code: code.trim(),
         currency: planCurrency,
-        billing_interval: interval,
       })
       onCreated(created.id)
     } catch (err) {
@@ -454,22 +423,6 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
               ? <p className="text-xs text-destructive mt-1">{errors.code}</p>
               : <p className="text-xs text-muted-foreground mt-1">Unique identifier used in API calls</p>}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label>Billing Interval</Label>
-              <Select items={INTERVAL_OPTIONS} value={interval} onValueChange={(v) => setInterval(v ?? '')}>
-                <SelectTrigger className="w-full mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {INTERVAL_OPTIONS.map(o => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
           {settings.isPending && (
             <p className="text-sm text-muted-foreground">Loading the account's currency…</p>
           )}

@@ -82,7 +82,7 @@ func meteredPlan(t *testing.T, ctx context.Context, svc *pricing.Service, tenant
 		t.Fatalf("create meter: %v", err)
 	}
 	plan, _, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: code, Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: code, Name: "Pro", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -190,15 +190,15 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	lastStart, periodStart := rigLastPeriodStart, rigPeriodStart
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-cancel", DisplayName: "Cancel", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &lastStart,
 		CurrentBillingPeriodStart: &lastStart, CurrentBillingPeriodEnd: &periodStart,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, lastStart, periodStart, periodStart, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, lastStart, periodStart, periodStart)
 	ingest := func(units int64, at time.Time) {
 		t.Helper()
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
@@ -411,14 +411,14 @@ func newDunningRig(t *testing.T, name string, policy domain.DunningPolicy) *dunn
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-dunning", DisplayName: "Dunning", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &lastStart, CurrentBillingPeriodStart: &lastStart, CurrentBillingPeriodEnd: &periodStart,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart)
 	if _, err := usage.NewService(usageStore).Ingest(ctx, r.tenantID, usage.IngestInput{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(lastPeriodCents), Timestamp: ptrTime(lastStart.AddDate(0, 0, 2)),
 	}); err != nil {

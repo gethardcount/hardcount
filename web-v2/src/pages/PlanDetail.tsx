@@ -152,15 +152,11 @@ export default function PlanDetailPage() {
       </div>
 
       {/* Key metrics. The plan's settings once each: the Properties card
-          below them repeated interval, currency, status, code and ID, and
+          below them repeated currency, status, code and ID, and
           pushed the prices down (L-08). */}
       <Card>
         <CardContent className="p-0">
           <div className="grid grid-cols-2 divide-border md:flex md:divide-x">
-            <div className="min-w-0 px-6 py-4 md:flex-1">
-              <p className="text-sm text-muted-foreground">Interval</p>
-              <p className="text-lg font-semibold text-foreground mt-1">{plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}</p>
-            </div>
             <div className="min-w-0 px-6 py-4 md:flex-1">
               <p className="text-sm text-muted-foreground">Currency</p>
               <p className="text-lg font-semibold text-foreground mt-1">{plan.currency.toUpperCase()}</p>
@@ -298,15 +294,9 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
           <DialogTitle>Edit plan</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
-          <div className="bg-muted rounded-lg px-4 py-3 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground">Code</p>
-              <p className="text-sm text-foreground font-mono mt-0.5">{plan.code}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-muted-foreground">Interval</p>
-              <p className="text-sm text-foreground mt-0.5">{plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}</p>
-            </div>
+          <div className="bg-muted rounded-lg px-4 py-3">
+            <p className="text-xs text-muted-foreground">Code</p>
+            <p className="text-sm text-foreground font-mono mt-0.5">{plan.code}</p>
           </div>
 
           <div className="space-y-2">

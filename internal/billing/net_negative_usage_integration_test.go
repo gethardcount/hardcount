@@ -75,7 +75,7 @@ func netNegativePlan(t *testing.T, ctx context.Context, f *meteredFixture, suffi
 	seats = seatsMeter(t, ctx, f, "seats_"+suffix)
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: "pln_neg_" + suffix, Name: "Neg " + suffix, Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tokens.ID), {MeterID: seats.ID, PriceShape: perUnitShape("5")}},
+		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tokens.ID), {MeterID: seats.ID, PriceShape: perUnitShape("5")}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

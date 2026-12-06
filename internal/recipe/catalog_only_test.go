@@ -21,7 +21,6 @@ plans:
   - code: basic
     name: Basic
     currency: USD
-    billing_interval: monthly
     prices:
       - meter: tokens
         dimension_match: { model: m1, token_type: input }

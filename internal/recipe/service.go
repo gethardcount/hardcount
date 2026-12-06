@@ -360,11 +360,10 @@ func (s *Service) Instantiate(
 		code := freePlanCode(p.Code, takenCodes)
 		takenCodes[code] = true
 		created, createdPrices, err := s.pricing.CreatePlanWithPricesTx(ctx, tx, tenantID, domain.Plan{
-			Code:            code,
-			Name:            p.Name,
-			Currency:        p.Currency,
-			BillingInterval: p.BillingInterval,
-			Status:          domain.PlanActive,
+			Code:     code,
+			Name:     p.Name,
+			Currency: p.Currency,
+			Status:   domain.PlanActive,
 		}, planPrices)
 		if err != nil {
 			return domain.RecipeInstance{}, fmt.Errorf("plan %q: %w", code, err)

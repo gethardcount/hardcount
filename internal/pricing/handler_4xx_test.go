@@ -66,9 +66,9 @@ func TestPricingHandler_Validation_Returns422(t *testing.T) {
 		name, body string
 		fn         func(http.ResponseWriter, *http.Request)
 	}{
-		{"plan missing code", `{"name":"P","currency":"USD","billing_interval":"monthly"}`, h.createPlan},
-		{"plan missing name", `{"code":"p1","currency":"USD","billing_interval":"monthly"}`, h.createPlan},
-		{"plan bad billing_interval", `{"code":"p1","name":"P","currency":"USD","billing_interval":"weekly"}`, h.createPlan},
+		{"plan missing code", `{"name":"P","currency":"USD"}`, h.createPlan},
+		{"plan missing name", `{"code":"p1","currency":"USD"}`, h.createPlan},
+		{"plan with billing_interval, no longer a field", `{"code":"p1","name":"P","currency":"USD","billing_interval":"monthly"}`, h.createPlan},
 		{"meter missing name", `{"event_name":"x"}`, h.createMeter},
 	}
 	for _, c := range cases {
@@ -116,7 +116,7 @@ func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
 	}{
 		{"meter with a default price", `{"event_name":"calls","name":"Calls","rating_rule_version_id":"hc_rrv_x"}`, "rating_rule_version_id", h.createMeter},
 		{"meter with key and no event_name", `{"key":"calls","name":"Calls"}`, `"key"`, h.createMeter},
-		{"plan with meter_ids", `{"code":"p","name":"p","currency":"USD","billing_interval":"monthly","meter_ids":["hc_mtr_1"]}`, "meter_ids", h.createPlan},
+		{"plan with meter_ids", `{"code":"p","name":"p","currency":"USD","meter_ids":["hc_mtr_1"]}`, "meter_ids", h.createPlan},
 		{"price with a priority", `{"meter_id":"hc_mtr_1","mode":"per_unit","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
 		{"override with a rule key", `{"customer_id":"hc_cus_1","rule_key":"r","mode":"per_unit","unit_amount_cents":"1"}`, "rule_key", h.createOverride},
 	} {

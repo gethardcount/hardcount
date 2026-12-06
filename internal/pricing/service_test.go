@@ -35,7 +35,7 @@ func TestCreatePlan(t *testing.T) {
 	svc := NewService(newMemStore())
 	ctx := context.Background()
 	plan := func(code string) CreatePlanInput {
-		return CreatePlanInput{Code: code, Name: code, Currency: "usd", BillingInterval: domain.BillingMonthly}
+		return CreatePlanInput{Code: code, Name: code, Currency: "usd"}
 	}
 
 	t.Run("valid", func(t *testing.T) {
@@ -52,13 +52,6 @@ func TestCreatePlan(t *testing.T) {
 	})
 	t.Run("missing code", func(t *testing.T) {
 		if _, _, err := svc.CreatePlan(ctx, "tenant1", plan("")); err == nil {
-			t.Fatal("expected error")
-		}
-	})
-	t.Run("invalid billing interval", func(t *testing.T) {
-		in := plan("weekly")
-		in.BillingInterval = "weekly"
-		if _, _, err := svc.CreatePlan(ctx, "tenant1", in); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -105,7 +98,7 @@ func TestCreatePlan_PricesChecked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
 			_, _, err := NewService(store).CreatePlan(ctx, "t", CreatePlanInput{
-				Code: "p", Name: "p", Currency: "USD", BillingInterval: domain.BillingMonthly,
+				Code: "p", Name: "p", Currency: "USD",
 				Prices: []PriceInput{{MeterID: "m", PriceShape: perUnit}, tc.price},
 			})
 			if got := errs.Field(err); got != tc.field {
@@ -122,7 +115,7 @@ func TestCreatePlan_PricesChecked(t *testing.T) {
 		sixteen[strings.Repeat(string(rune('a'+i)), 100)] = strings.Repeat("v", 100)
 	}
 	if _, prices, err := NewService(newMemStore()).CreatePlan(ctx, "t", CreatePlanInput{
-		Code: "p", Name: "p", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "p", Name: "p", Currency: "USD",
 		Prices: []PriceInput{{MeterID: "m", DimensionMatch: sixteen, PriceShape: perUnit}},
 	}); err != nil || len(prices) != 1 {
 		t.Fatalf("16 labels of 100 characters: %v", err)
@@ -198,7 +191,7 @@ func TestUpdatePlan(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(newMemStore())
 	created, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
-		Code: "basic", Name: "Basic", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "basic", Name: "Basic", Currency: "USD",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +212,7 @@ func TestUpdatePlan_UsedPlan(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store)
 	p, _, err := svc.CreatePlan(ctx, "tenant1", CreatePlanInput{
-		Code: "guard", Name: "Guard", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "guard", Name: "Guard", Currency: "USD",
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)

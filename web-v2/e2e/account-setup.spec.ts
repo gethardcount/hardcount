@@ -32,7 +32,6 @@ interface Meter {
 }
 interface PlanDetail extends Plan {
   currency: string
-  billing_interval: string
   prices: PlanPrice[]
   used: boolean
 }
@@ -62,7 +61,7 @@ interface RecipePreview {
   objects: {
     meters: { name: string; unit: string }[]
     plans: {
-      code: string; name: string; currency: string; billing_interval: string
+      code: string; name: string; currency: string
       prices: { meter: string; dimension_match: Record<string, string> }[]
     }[]
   }
@@ -167,8 +166,8 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   const created = (await planRes.json()) as PlanDetail
   await expect(toasts(page).getByText('Plan created', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/plans/${created.id}$`))
-  expect([created.name, created.code, created.currency, created.billing_interval, created.prices, created.used])
-    .toEqual([planName, planCode, 'USD', 'monthly', [], false])
+  expect([created.name, created.code, created.currency, created.prices, created.used])
+    .toEqual([planName, planCode, 'USD', [], false])
 
   // A price of $0.002 a call. No one has subscribed, so it applies at once,
   // and the card says so before the save.
@@ -186,7 +185,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   // The plans list counts the price; the meter's page lists the plan.
   await page.goto('/pricing')
   const planRow = page.getByRole('row').filter({ hasText: planCode })
-  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Monthly', 'Active', '1'])
+  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Active', '1'])
   await page.goto(`/meters/${meter.id}`)
   const pricedBy = card(page, 'Plans that price this meter (1)')
   await expect(pricedBy).toContainText(planName)
@@ -220,7 +219,7 @@ function usageRate(preview: Preview): number[] {
 test('the price form saves a graduated price with an open last tier, and a package price below a cent', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_shapes_${id}`, name: `E2E Shapes ${id}`, unit: 'unit' })
-  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD', billing_interval: 'monthly' })
+  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD' })
   await page.goto(`/plans/${plan.id}`)
 
   const tiered = await addPriceOnPage(page, meter.name, [['tier', 'a']], async dialog => {
@@ -264,7 +263,7 @@ test('the price form saves a graduated price with an open last tier, and a packa
 test('the price and plan forms refuse an amount they cannot read, under its box, and send nothing', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_strict_${id}`, name: `E2E Strict ${id}`, unit: 'unit' })
-  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-strict-${id}`, name: `E2E Strict plan ${id}`, currency: 'USD', billing_interval: 'monthly' })
+  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-strict-${id}`, name: `E2E Strict plan ${id}`, currency: 'USD' })
   const writes: string[] = []
   page.on('request', r => {
     if (['POST', 'PATCH'].includes(r.method()) && /\/v1\/plans(\/|$)/.test(new URL(r.url()).pathname)) writes.push(`${r.method()} ${new URL(r.url()).pathname}`)
@@ -324,12 +323,12 @@ test('a price override for one customer: the form saves the negotiated rate, the
     event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call',
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD', billing_interval: 'monthly',
+    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '2' }],
   })
   // A plan the customer is not on: its price is listed after the customer's.
   await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-other-${id}`, name: `E2E Deal other plan ${id}`, currency: 'USD', billing_interval: 'monthly',
+    code: `e2e-deal-other-${id}`, name: `E2E Deal other plan ${id}`, currency: 'USD',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '5' }],
   })
   const customer = await createCustomer()
@@ -434,7 +433,7 @@ test('install a recipe: the preview lists what it will create, the install creat
     await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
     await expect(section('Plan')).toHaveText(objects.plans.map(p =>
-      `· ${p.name} — ${p.billing_interval}, ${p.currency}`))
+      `· ${p.name} — ${p.currency}`))
     // A recipe creates only the catalog: no retry policy, no webhook
     // endpoint (ADR-130 §15).
     expect(Object.keys(objects).sort()).toEqual(['meters', 'plans'])

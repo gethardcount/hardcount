@@ -33,13 +33,11 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 	meterID := "mtr_overlap_in_tx"
 	planA := createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
 		Code: "overlap-a", Name: "overlap-a", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	}, meterID)
 	planP := createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
 		Code: "overlap-p", Name: "overlap-p", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	r.sub(t, "overlap-on-a", domain.SubscriptionActive, planA)
 
@@ -55,7 +53,7 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 
 	_, err := r.store.Create(at, r.tenantID, domain.Subscription{
 		Code: "overlap-on-p", DisplayName: "overlap-on-p", CustomerID: r.custID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &lockOrderPS,
 		CurrentBillingPeriodStart: &lockOrderPS, CurrentBillingPeriodEnd: &lockOrderPE, NextBillingAt: &lockOrderPE,
 		PlanID: planP.ID,

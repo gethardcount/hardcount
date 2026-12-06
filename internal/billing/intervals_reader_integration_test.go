@@ -89,7 +89,7 @@ func newParityFixture(t *testing.T, db *postgres.DB, label string) *parityFixtur
 func (f *parityFixture) plan(t *testing.T, code string, centsPerCall int64) domain.Plan {
 	t.Helper()
 	p, _, err := f.pricing.CreatePlan(f.ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: code, Name: code, Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(centsPerCall)}}},
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, planI
 	t.Helper()
 	sub, err := f.subs.Create(clock.WithEffectiveNow(f.ctx, at), f.tenantID, domain.Subscription{
 		Code: code, DisplayName: code, CustomerID: f.custID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &parityPS,
 		CurrentBillingPeriodStart: &parityPS,
 		CurrentBillingPeriodEnd:   &parityPE,

@@ -37,7 +37,7 @@ func TestCreate_ProfileReadErrorFails(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, nil)
 	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-		"pln_usd": {ID: "pln_usd", Code: "usd", Currency: "USD", BillingInterval: domain.BillingMonthly},
+		"pln_usd": {ID: "pln_usd", Code: "usd", Currency: "USD"},
 	}})
 	create := func(code string) error {
 		_, err := svc.Create(context.Background(), "t1", CreateInput{

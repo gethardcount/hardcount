@@ -76,10 +76,9 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 	var planID string
 	t.Run("create plan", func(t *testing.T) {
 		resp := doPost(t, ts, "/v1/plans", auth, map[string]any{
-			"code":             "starter",
-			"name":             "Starter Plan",
-			"currency":         "USD",
-			"billing_interval": "monthly",
+			"code":     "starter",
+			"name":     "Starter Plan",
+			"currency": "USD",
 			"prices": []map[string]any{{
 				"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1000",
 			}},

@@ -158,7 +158,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 			prices = append(prices, map[string]any{"meter_id": m, "mode": "per_unit", "unit_amount_cents": "10"})
 		}
 		return map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+			"code": code, "name": code, "currency": "USD",
 			"prices": prices,
 		}
 	}
@@ -172,7 +172,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	subscribe := func(code, customerID string) string {
 		return id(call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": flowStr(planA, "id"), "billing_time": "anniversary",
+			"plan_id": flowStr(planA, "id"),
 		}).want(t, 201, "subscription "+code))
 	}
 	cusA, cusB := customer("paging-a"), customer("paging-b")
@@ -475,7 +475,6 @@ func TestPlans_ListPagesPastFiveHundred(t *testing.T) {
 	for i := range n {
 		p := call("POST", "/v1/plans", map[string]any{
 			"code": fmt.Sprintf("plan-%03d", i), "name": fmt.Sprintf("Plan %03d", i), "currency": "USD",
-			"billing_interval": "monthly",
 		}).want(t, 201, "create plan")
 		if i == 0 {
 			first = flowStr(p.body, "id")

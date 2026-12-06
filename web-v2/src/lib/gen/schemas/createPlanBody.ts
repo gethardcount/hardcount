@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreatePlanBodyBillingInterval } from './createPlanBodyBillingInterval';
 import type { CreatePlanBodyStatus } from './createPlanBodyStatus';
 import type { PriceInput } from './priceInput';
 
@@ -35,8 +34,6 @@ export type CreatePlanBody = {
      * after create.
      */
   currency: string;
-  /** How often a subscription to the plan is billed. Fixed after create. */
-  billing_interval: CreatePlanBodyBillingInterval;
   /**
      * The plan's usage prices, created with it in one request.
      * Each takes the plan's currency.

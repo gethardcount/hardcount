@@ -61,10 +61,10 @@ func seedSub(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, custo
 	bypassExec(t, db, ctx, `INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ($1, $2, $1, $1, false)`,
 		planID, tenantID)
 	bypassExec(t, db, ctx, `INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			livemode)
-		VALUES ($1, $2, $1, $1, $3, $4, $5, 'calendar', $6, $7, $7, false)`,
+		VALUES ($1, $2, $1, $1, $3, $4, $5, $6, $7, $7, false)`,
 		id, tenantID, customerID, planID, status, next.AddDate(0, -1, 0), next)
 	return id
 }

@@ -73,7 +73,6 @@ func goldenSubscription() Subscription {
 		CustomerID:                  "hc_cus_golden",
 		PlanID:                      "hc_pln_pro",
 		Status:                      SubscriptionActive,
-		BillingTime:                 BillingTimeCalendar,
 		StartedAt:                   at(-30 * 24 * time.Hour),
 		CurrentBillingPeriodStart:   at(0),
 		CurrentBillingPeriodEnd:     at(31 * 24 * time.Hour),
