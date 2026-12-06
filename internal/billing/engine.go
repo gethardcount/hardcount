@@ -3390,7 +3390,7 @@ func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, 
 }
 
 // tenantLocation reads the tenant's billing timezone (the one org-level
-// timezone, ADR-077). Every month and year calendar step is computed in it
+// timezone, ADR-077). Every calendar step is computed in it
 // (period boundaries, ADR-058), so billing dates
 // never depend on the host's time.Local or a time value's own Location.
 //

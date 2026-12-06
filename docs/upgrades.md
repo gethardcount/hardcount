@@ -137,17 +137,27 @@ ORDER BY s.tenant_id, mode, s.code;
     plan.
   - **Bill the year at its end, then monthly:** run the statement below.
     Each subscription on a yearly plan keeps its year, and is billed for it
-    at its end. Each period after it is a calendar month, the first one
-    running from the year's end to the next 1st. A price applies to each
-    month then, so change the plan's prices first if they are sized for a
-    year: a change applies from each subscriber's next period.
+    at its end. The period after it runs from the year's end to the next
+    1st, and each one after that is a calendar month. A price applies to
+    each month then, so change the plan's prices first if they are sized
+    for a year: a change applies from each subscriber's next period.
+
+  If [00271](#migration-00271-base-fees-and-scheduled-cancels-are-removed)
+  also lists the subscription, do its steps first, and make the plan you
+  move the customer to monthly.
+
+  On v0.11.0, a yearly plan on a subscription's second item becomes a
+  subscription of its own when you upgrade (migration 00260). The refusal
+  names it by its new code, the old code with `-2` added, and a new ID.
 
 **Anniversary billing goes without a refusal.** A subscription billed on
 the day it started keeps its period in progress. Its close opens a short
 period to the next 1st, and each period after that is a calendar month. The
-short period bills only its usage: a plan has no base fee since migration
-00271. A yearly plan with no active subscription becomes a monthly plan:
-check its prices before a customer goes on it.
+short period has no fee, since migration 00271, but it is a period of its
+own, with its own invoice: graduated tiers start again from the first unit
+in it, and a package price charges a whole package for a part. A yearly
+plan with no active subscription becomes a monthly plan: check its prices
+before a customer goes on it.
 
 **If the upgrade already stopped here,** the database is at migration 00271,
 and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269
@@ -155,9 +165,9 @@ the keys' salt, 00270 the scheduled plan changes and 00271 the base fees
 ([why](#if-the-upgrade-stops-with-a-refusal)). To let it go on, run this as
 the database owner, then start this release again. It makes every yearly
 plan monthly. A subscription on one keeps its year, and is billed for it at
-its end, as before. Each period after it is a calendar month, and the
-plan's prices apply to each month: change them before the year ends if they
-are sized for a year.
+its end, as before. The period after it runs to the next 1st, each one
+after that is a calendar month, and the plan's prices apply to each: change
+them before the year ends if they are sized for a year.
 
 ```sql
 SET app.bypass_rls = 'on';

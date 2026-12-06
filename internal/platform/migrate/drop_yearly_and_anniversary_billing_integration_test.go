@@ -83,15 +83,18 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 	if n := strings.Count(err.Error(), "\n  account "); n != 1 {
 		t.Errorf("the error names %d subscriptions, want 1: %v", n, err)
 	}
-	if !columnExists(t, db, "plans", "billing_interval") || !columnExists(t, db, "subscriptions", "billing_time") {
-		t.Error("the stopped upgrade dropped a column")
+	removed := [][2]string{{"plans", "billing_interval"}, {"subscriptions", "billing_time"}, {"subscriptions", "billing_anchor_day"}}
+	for _, c := range removed {
+		if !columnExists(t, db, c[0], c[1]) {
+			t.Errorf("the stopped upgrade dropped %s.%s", c[0], c[1])
+		}
 	}
 
 	execBypass(t, db, statement)
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up with no yearly plan: %v", err)
 	}
-	for _, c := range [][2]string{{"plans", "billing_interval"}, {"subscriptions", "billing_time"}, {"subscriptions", "billing_anchor_day"}} {
+	for _, c := range removed {
 		if columnExists(t, db, c[0], c[1]) {
 			t.Errorf("%s.%s is still there", c[0], c[1])
 		}
@@ -100,8 +103,10 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 	if _, err := down(ctx, dsn, migrationFiles(), yearlyVersion-1); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	if !columnExists(t, db, "plans", "billing_interval") || !columnExists(t, db, "subscriptions", "billing_anchor_day") {
-		t.Error("Down did not bring the columns back")
+	for _, c := range removed {
+		if !columnExists(t, db, c[0], c[1]) {
+			t.Errorf("Down did not bring %s.%s back", c[0], c[1])
+		}
 	}
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up again: %v", err)

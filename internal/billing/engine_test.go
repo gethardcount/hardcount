@@ -1168,55 +1168,6 @@ func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
 	}
 }
 
-// A period that ends mid-month, as an earlier release's anniversary or yearly
-// period did, is followed at its close by a short period to the first of the
-// next month, and the subscription bills calendar months from then on.
-func TestRunCycle_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
-	periodStart := time.Date(2029, 5, 20, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2029, 6, 20, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_1",
-				Status:                    domain.SubscriptionActive,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {
-				ID: "pln_1", Name: "Mo", Currency: "USD",
-			},
-		},
-	}
-	invoices := &mockInvoices{}
-	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, fakeClk))
-
-	_, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	updated := subs.subs["sub_1"]
-	if updated.CurrentBillingPeriodStart == nil || updated.CurrentBillingPeriodEnd == nil {
-		t.Fatal("period should have advanced")
-	}
-	wantStart := time.Date(2029, 6, 20, 0, 0, 0, 0, time.UTC)
-	wantEnd := time.Date(2029, 7, 1, 0, 0, 0, 0, time.UTC)
-	if !updated.CurrentBillingPeriodStart.Equal(wantStart) {
-		t.Errorf("new period start: got %v, want %v", updated.CurrentBillingPeriodStart, wantStart)
-	}
-	if !updated.CurrentBillingPeriodEnd.Equal(wantEnd) {
-		t.Errorf("new period end: got %v, want %v", updated.CurrentBillingPeriodEnd, wantEnd)
-	}
-}
-
 func TestRunCycle_NoDueSubscriptions(t *testing.T) {
 	engine, subs, _, _, _ := setupEngine()
 

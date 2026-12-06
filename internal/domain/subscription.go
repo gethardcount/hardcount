@@ -112,10 +112,9 @@ func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 // periodEnd: 00:00 on the first of the next month in loc, the billing
 // timezone (ADR-077). It counts from the first of periodEnd's month, so a
 // period that ends mid-month is followed by a short one to the first, and
-// every period after that is a calendar month. A subscription's first period
-// ends on the first, and so does every period this release opens. One that
-// ends mid-month is a period an earlier release opened on the day the
-// subscription started, or a year from it.
+// every period after that is a calendar month. A period ends mid-month when
+// an earlier release opened it on an anniversary or yearly plan, or when the
+// tenant's timezone changed since it opened (ADR-091).
 //
 // The month is added in loc, not to the UTC instant, so the boundary stays
 // at midnight there across DST changes and month lengths (ADR-058). Taking

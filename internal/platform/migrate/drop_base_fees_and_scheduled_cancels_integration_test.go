@@ -66,7 +66,7 @@ func TestDropBaseFeesAndScheduledCancels_StopsWhileOneBills(t *testing.T) {
 	if err := up(ctx, dsn, filesBefore(t, feesAndCancelsVersion)); err != nil {
 		t.Fatalf("Up to the file before: %v", err)
 	}
-	// It stops before 00272, which this seed's plans do not need.
+	// It stops before 00272, so a refusal added later cannot fail this test.
 	upTo271 := filesBefore(t, feesAndCancelsVersion+1)
 	execBypass(t, db, feesAndCancelsSeed)
 	before := endpointStates(t, db)

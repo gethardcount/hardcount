@@ -16,8 +16,9 @@ func mustLoc(t *testing.T, name string) *time.Location {
 
 // The next period's end depends only on the billing timezone, not on the
 // input's Location: the same instant built in UTC and scanned on an IST host
-// ends its period on the same day (ADR-058). Before the fix, a month added
-// to the instant's own Location gave a 30 or 31 day period for one instant.
+// ends its period on the same day (ADR-058). Reading the month in the
+// instant's own Location gives May for the UTC value and June for the IST
+// one, so their ends would be a month apart.
 func TestNextBillingPeriodEnd_ProvenanceIndependent(t *testing.T) {
 	ist := mustLoc(t, "Asia/Kolkata")
 	// 2026-05-31 18:30 UTC is 2026-06-01 00:00 IST.

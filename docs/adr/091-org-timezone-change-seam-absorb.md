@@ -5,6 +5,11 @@
 
 ## Summary
 
+**Since 2026-12-06** anniversary and yearly billing are removed, so only
+the calendar seam is left, and a plan has no base fee to bill for it
+([amendment](#amendment-2026-12-06-no-anniversary-or-yearly-seam)). The
+rest is kept as the record of what was decided.
+
 Changing the org timezone never makes a subscription pay a full base fee for a short "seam" period. The next period boundary is re-read in the new zone, which can create a short period before the next anchor, and an in-advance plan used to bill a full fee for it. A period under one day now gets no in-advance base fee, as in-arrears billing already did. An anniversary or yearly period that starts off its anchor day is prorated against one normal calendar interval, so a one-day seam on a $30 monthly plan costs about $1. Status: active; the one org-level billing timezone ([ADR-077](077-org-level-billing-timezone.md)) stays, and splitting billing from display timezone is deferred ([ADR-092](092-split-billing-timezone-from-display.md)).
 
 ## The defect
@@ -111,5 +116,6 @@ A later change stores the cycle a period was opened with, written by the truncat
 
 Anniversary billing and yearly plans are removed (migration 00272), so the
 anniversary and yearly seam is gone. A change of zone can still leave a short
-period before the next first, read in the new zone. It bills only its
-usage: a plan has no base fee since migration 00271.
+period before the next first, read in the new zone. It has no fee, since a
+plan has none after migration 00271, but its usage is invoiced on its own:
+graduated tiers start again in it.

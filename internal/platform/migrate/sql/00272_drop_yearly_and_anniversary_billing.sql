@@ -41,10 +41,10 @@ ALTER TABLE plans DROP COLUMN billing_interval;
 
 -- +goose Down
 -- The columns come back as monthly plans and calendar subscriptions with no
--- anchor day: what they held is not kept. Every row holds the default just
--- added, so the CHECKs are added without a scan.
+-- anchor day: what they held is not kept.
 ALTER TABLE plans ADD COLUMN billing_interval text DEFAULT 'monthly' NOT NULL;
-ALTER TABLE plans ADD CONSTRAINT plans_billing_interval_check CHECK (billing_interval = ANY (ARRAY['monthly'::text, 'yearly'::text])) NOT VALID;
 ALTER TABLE subscriptions ADD COLUMN billing_time text DEFAULT 'calendar' NOT NULL;
 ALTER TABLE subscriptions ADD COLUMN billing_anchor_day smallint DEFAULT 0 NOT NULL;
-ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_billing_time_check CHECK (billing_time = ANY (ARRAY['calendar'::text, 'anniversary'::text])) NOT VALID;
+-- hardcount:blocking-ddl-ok: every row holds the default just added, and Down runs only while developing
+ALTER TABLE plans ADD CONSTRAINT plans_billing_interval_check CHECK (billing_interval = ANY (ARRAY['monthly'::text, 'yearly'::text]));
+ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_billing_time_check CHECK (billing_time = ANY (ARRAY['calendar'::text, 'anniversary'::text]));

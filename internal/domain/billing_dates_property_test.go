@@ -65,10 +65,9 @@ func genRiskyDate(r *rand.Rand, loc *time.Location) time.Time {
 // adding the month first overflows Jan 31 to Mar 3, which snaps to Mar 1 and
 // skips February.
 //
-// The generator feeds risky days (29, 30, 31), not month boundaries, on
-// purpose. Mutation testing caught this: an earlier draft snapped the input
-// to the 1st, and reintroducing ADR-058 then survived, because from the 1st
-// both orderings agree.
+// The generator feeds days 29 to 31, not firsts: from a first, adding the
+// month before or after taking the first gives the same end, so that bug
+// would pass.
 func TestProperty_NextBillingPeriodEnd_IsTheNextFirst(t *testing.T) {
 	r := dateRand()
 	for _, loc := range dateZones(t) {

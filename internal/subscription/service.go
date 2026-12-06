@@ -177,12 +177,10 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 	s.profiles = r
 }
 
-// SetPlanReader wires the plan reader. With it, Create reads the plan's
-// billing interval and refuses an archived plan and runs the meter-overlap
-// check; the timeline names plans. Unwired (narrow unit tests),
-// the service skips all of those (the store's own meter check still runs)
-// and the first period is monthly. Production wires the pricing store via
-// wire.go.
+// SetPlanReader wires the plan reader. With it, Create refuses an archived
+// plan and runs the meter-overlap check, and the timeline names plans.
+// Unwired (narrow unit tests), the service skips those; the store's own
+// meter check still runs. Production wires the pricing store via wire.go.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r
 }
@@ -234,9 +232,8 @@ func (e *InsideInvoiceGraceError) Error() string {
 
 // tenantLocation returns the tenant's billing timezone (ADR-077), or UTC when
 // the setting is empty. A settings read failure or a zone that does not load
-// is an error, never UTC. The zone sets the stored period boundaries and the
-// anchor day that every later period close bills from, so a guessed zone
-// would store a boundary hours off the tenant's day.
+// is an error, never UTC. The zone sets the stored period boundaries, so a
+// guessed zone would store a boundary hours off the tenant's day.
 // billing.Engine.tenantLocation keeps the same rule.
 func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
 	if s.settings == nil {

@@ -185,7 +185,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   // The plans list counts the price; the meter's page lists the plan.
   await page.goto('/pricing')
   const planRow = page.getByRole('row').filter({ hasText: planCode })
-  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Monthly', 'Active', '1'])
+  await expect(planRow.getByRole('cell')).toHaveText([planName, planCode, 'Active', '1'])
   await page.goto(`/meters/${meter.id}`)
   const pricedBy = card(page, 'Plans that price this meter (1)')
   await expect(pricedBy).toContainText(planName)
