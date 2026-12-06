@@ -37,7 +37,7 @@ type BootstrapDeps struct {
 	CreateUserTx func(ctx context.Context, tx *sql.Tx, email, passwordHash, tenantID, role string) (domain.User, error)
 	// CreateKeyTx mints an API key and writes its audit row inside the
 	// bootstrap tx (auth.Service.CreateKeyTx), so the setup keys have the
-	// same shape, salted hash and audit row as every other key. Required.
+	// same shape, hash and audit row as every other key. Required.
 	CreateKeyTx func(ctx context.Context, tx *sql.Tx, tenantID string, input auth.CreateKeyInput) (auth.CreateKeyResult, error)
 	// SeedDunningTx writes the account's dunning policy in each mode
 	// inside the bootstrap tx (ADR-123). Required: an account created

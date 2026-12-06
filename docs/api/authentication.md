@@ -33,15 +33,14 @@ type and mode:
 | `hc_ingest_test_` | Usage only | Test |
 | `hc_ingest_live_` | Usage only | Live |
 
-A key's **lookup prefix** is its type prefix and the first 12 hex
+A key's **display prefix** is its type prefix and the first 12 hex
 characters. The key list shows it, and the API returns it as `key_prefix`,
 so you can tell keys apart without the whole key.
 
-Hardcount stores only a SHA-256 hash of each key, never the key itself, so
-the full key is shown only once, when it is made. Each key's hash has its own
-random salt, except keys that the setup command (`hardcount-bootstrap` or
-`POST /v1/bootstrap`) made in v0.9.3 or earlier, which have none. They still
-work, and rotating one replaces it with a salted key.
+Hardcount stores only a SHA-256 hash of each key, never the key itself, and
+finds the key by that hash, so the full key is shown only once, when it is
+made. Keys made since v0.9.3 were stored with a salt: the upgrade from
+v0.12.0 marked them revoked ([make them again](../upgrades.md#your-api-keys-stop-working)).
 
 **The mode is fixed by the key.** Each account has two separate sets of
 data, test and live. A test key reads and writes only test data, and a live

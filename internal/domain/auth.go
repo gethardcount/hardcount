@@ -11,9 +11,9 @@ const (
 )
 
 // APIKey is a stored API key as the API returns it, never with its raw value
-// or its hash. KeyPrefix is the key's lookup prefix: its type prefix
+// or its hash. KeyPrefix is the key's display prefix: its type prefix
 // (hc_secret_live_ and so on) and the first 12 hex characters of its secret,
-// by which a request's key is found and an operator recognizes it.
+// by which an operator recognizes it. A request's key is found by its hash.
 type APIKey struct {
 	ID         string     `json:"id"`
 	KeyPrefix  string     `json:"key_prefix"`

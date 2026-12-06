@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/jackc/pgx/v5"
 )
 
 // These tests run auth.Service on the real api_keys table, so its row-level
@@ -75,13 +77,28 @@ func (k keyRig) bypass(t *testing.T, fn func(tx *sql.Tx) error) {
 	}
 }
 
-// stored returns the hash and salt the table holds for key id.
-func (k keyRig) stored(t *testing.T, id string) (hash, salt string) {
+// stored returns the hash the table holds for key id.
+func (k keyRig) stored(t *testing.T, id string) (hash string) {
 	t.Helper()
 	k.bypass(t, func(tx *sql.Tx) error {
-		return tx.QueryRow(`SELECT key_hash, key_salt FROM api_keys WHERE id = $1`, id).Scan(&hash, &salt)
+		return tx.QueryRow(`SELECT key_hash FROM api_keys WHERE id = $1`, id).Scan(&hash)
 	})
-	return hash, salt
+	return hash
+}
+
+// insertEarlierKey stores raw with hash, live, as an earlier release wrote
+// it: no request makes such a row, so it is inserted here.
+func (k keyRig) insertEarlierKey(t *testing.T, id, raw string, hash [32]byte) {
+	t.Helper()
+	k.bypass(t, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`SELECT set_config('app.livemode', 'on', true)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO api_keys (id, key_prefix, key_hash, key_type, name, tenant_id)
+			VALUES ($1, $2, $3, 'secret', 'Earlier Key', $4)`,
+			id, raw[:len("hc_secret_live_")+12], hex.EncodeToString(hash[:]), k.tenantID)
+		return err
+	})
 }
 
 type auditRow struct {
@@ -132,9 +149,9 @@ func wantInvalidKey(t *testing.T, err error, what string) {
 	}
 }
 
-// A new key is its type-and-mode prefix and 64 hex characters, and the table
-// stores it as SHA-256(salt + key) with a salt.
-func TestCreateKey_StoresASaltedHashOfTheKey(t *testing.T) {
+// A new key is its type-and-mode prefix and 64 hex characters. The table
+// stores it as SHA-256(key), and it validates.
+func TestCreateKey_StoresTheHashOfTheKey(t *testing.T) {
 	k := newKeyRig(t)
 	result := k.create(t, liveCtx(t), auth.CreateKeyInput{Name: "Backend Key", KeyType: auth.KeyTypeSecret})
 
@@ -146,15 +163,64 @@ func TestCreateKey_StoresASaltedHashOfTheKey(t *testing.T) {
 			result.Key.Livemode, result.Key.KeyType, result.Key.TenantID, k.tenantID)
 	}
 
-	keyHash, keySalt := k.stored(t, result.Key.ID)
-	salt, err := hex.DecodeString(keySalt)
-	if err != nil || len(salt) == 0 {
-		t.Fatalf("stored salt %q: want hex bytes (%v)", keySalt, err)
+	if hash := sha256.Sum256([]byte(result.RawKey)); k.stored(t, result.Key.ID) != hex.EncodeToString(hash[:]) {
+		t.Error("the stored hash is not SHA-256(raw key)")
 	}
-	hash := sha256.Sum256(append(salt, []byte(result.RawKey)...))
-	if keyHash != hex.EncodeToString(hash[:]) {
-		t.Error("the stored hash is not SHA-256(salt + raw key)")
+	if key, err := k.svc.ValidateKey(t.Context(), result.RawKey); err != nil || key.ID != result.Key.ID {
+		t.Errorf("validate the new key: %s, %v", key.ID, err)
 	}
+}
+
+// ValidateKey reads the key with one statement, by the key's hash.
+func TestValidateKey_IsOneLookupByHash(t *testing.T) {
+	k := newKeyRig(t)
+	result := k.create(t, liveCtx(t), auth.CreateKeyInput{Name: "Traced", KeyType: auth.KeyTypeSecret})
+	var tr selectTracer
+	traced := auth.NewService(testutil.OpenTracedDB(t, &tr), audit.NewLogger(k.db))
+	if _, err := traced.ValidateKey(t.Context(), result.RawKey); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	hash := sha256.Sum256([]byte(result.RawKey))
+	// pgx may pass its result formats as the first argument; the hash is the
+	// query's last.
+	if len(tr.reads) != 1 || !strings.Contains(tr.reads[0].sql, "WHERE key_hash = $1") ||
+		tr.reads[0].args[len(tr.reads[0].args)-1] != hex.EncodeToString(hash[:]) {
+		t.Errorf("reads of api_keys: %+v, want one, by the key's hash", tr.reads)
+	}
+}
+
+// selectTracer records each SELECT on api_keys with its arguments.
+type selectTracer struct {
+	mu    sync.Mutex
+	reads []tracedRead
+}
+
+type tracedRead struct {
+	sql  string
+	args []any
+}
+
+func (tr *selectTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(d.SQL, "SELECT") && strings.Contains(d.SQL, "FROM api_keys") {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		tr.reads = append(tr.reads, tracedRead{sql: d.SQL, args: d.Args})
+	}
+	return ctx
+}
+
+func (*selectTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A key made since v0.9.3 and before this release is stored as
+// SHA-256(salt + key). It no longer validates: its row is found by
+// SHA-256(key) alone.
+func TestValidateKey_ASaltedKeyFromBeforeIsRefused(t *testing.T) {
+	k := newKeyRig(t)
+	raw := "hc_secret_live_" + strings.Repeat("5a17", 16)
+	salt := []byte(strings.Repeat("*", 16))
+	k.insertEarlierKey(t, "hc_key_salted", raw, sha256.Sum256(append(salt, raw...)))
+	_, err := k.svc.ValidateKey(t.Context(), raw)
+	wantInvalidKey(t, err, "a key stored with a salt")
 }
 
 // No key_type means secret, a key_type that is not a key type and a missing
@@ -190,7 +256,7 @@ func TestCreateKey_ChecksNameTypeAndExpiry(t *testing.T) {
 	}
 }
 
-// A key's lookup prefix with another secret is refused.
+// A key's display prefix with another secret is refused.
 func TestValidateKey_RefusesAWrongSecret(t *testing.T) {
 	k := newKeyRig(t)
 	result := k.create(t, liveCtx(t), auth.CreateKeyInput{Name: "Real", KeyType: auth.KeyTypeSecret})
@@ -202,23 +268,12 @@ func TestValidateKey_RefusesAWrongSecret(t *testing.T) {
 	wantInvalidKey(t, err, "the key's prefix with another secret")
 }
 
-// A stored key can have an empty salt and a hash of SHA-256(key) (hashKey).
-// It validates, as a live key.
+// The setup command of v0.9.3 and earlier stored a key's hash as SHA-256(key)
+// with no salt (ADR-141). Such a key still validates, as a live key.
 func TestValidateKey_AnUnsaltedSetupKeyStillValidates(t *testing.T) {
 	k := newKeyRig(t)
 	raw := "hc_secret_live_" + strings.Repeat("5e7a", 16)
-	sum := sha256.Sum256([]byte(raw))
-	// No request makes a key with no salt, so the row is inserted here, live
-	// by the transaction's app.livemode.
-	k.bypass(t, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`SELECT set_config('app.livemode', 'on', true)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO api_keys (id, key_prefix, key_hash, key_type, name, tenant_id)
-			VALUES ('hc_key_setup093', $1, $2, 'secret', 'Bootstrap Key (Live)', $3)`,
-			raw[:len("hc_secret_live_")+12], hex.EncodeToString(sum[:]), k.tenantID)
-		return err
-	})
+	k.insertEarlierKey(t, "hc_key_setup093", raw, sha256.Sum256([]byte(raw)))
 	key, err := k.svc.ValidateKey(t.Context(), raw)
 	if err != nil {
 		t.Fatalf("validate an unsalted setup key: %v", err)
@@ -514,8 +569,7 @@ func TestKeyChange_AFailedAuditRowLeavesNoChange(t *testing.T) {
 
 // Each change writes one row, on the change's transaction: create on the key,
 // revoke on the key, rotate on the replacement with the old key's id. A
-// refused change writes none, and no row holds a key's raw value, hash or
-// salt.
+// refused change writes none, and no row holds a key's raw value or hash.
 func TestKeyChange_WritesItsAuditRow(t *testing.T) {
 	k := newKeyRig(t)
 	ctx := testCtx(t)
@@ -566,7 +620,7 @@ func TestKeyChange_WritesItsAuditRow(t *testing.T) {
 
 	secrets := map[string]string{"the first raw key": created.RawKey, "the replacement's raw key": rotated.RawKey, "the second replacement's raw key": rotatedNow.RawKey}
 	for _, id := range []string{created.Key.ID, rotated.NewKey.ID, rotatedNow.NewKey.ID} {
-		secrets[id+"'s hash"], secrets[id+"'s salt"] = k.stored(t, id)
+		secrets[id+"'s hash"] = k.stored(t, id)
 	}
 	for i, r := range got {
 		for what, secret := range secrets {

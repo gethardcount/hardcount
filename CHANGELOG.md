@@ -21,6 +21,7 @@ original text.
 
 **Before upgrading:**
 
+- **Every API key made since v0.9.3 stops working when you upgrade.** After the upgrade, sign in to the dashboard and make your keys again under **API keys**, including the ones an integration holds: the LiteLLM callback's or plugin's usage key (`HARDCOUNT_INGEST_KEY`), a gateway's key, and the keys in the quick start's `quickstart-credentials.json`. The upgrade marks the old ones revoked, with no audit entry. Keys the setup command made in v0.9.3 or earlier keep working. A key's hash now has no salt ([steps](docs/upgrades.md#your-api-keys-stop-working)).
 - **Stop every copy of v0.12.0 before you start this release.** A migration drops a column v0.12.0 reads.
 - **A meter that counts, or takes the highest or the latest value, sums after the upgrade, which stops and names them while one has a price that can still make a bill.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
 

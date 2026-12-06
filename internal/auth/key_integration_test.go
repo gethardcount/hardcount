@@ -12,14 +12,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// The Go parser (lookupPrefix) and the table's CHECK
+// The Go parser (displayPrefix) and the table's CHECK
 // (api_keys_prefix_shape_check) state one shape for a key: each stored prefix
 // below is accepted by both or refused by both. The parser reads the raw key,
 // the prefix followed by the rest of a 64-character secret.
 func TestKeyShape_ParserAndTableAgree(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Key Shape")
-	rest := strings.Repeat("0", 2*secretBytes-lookupHexLen)
+	rest := strings.Repeat("0", 2*secretBytes-displayHexLen)
 
 	type shapeCase struct {
 		stored string
@@ -42,9 +42,9 @@ func TestKeyShape_ParserAndTableAgree(t *testing.T) {
 		}
 	}
 	for i, c := range cases {
-		parsed, parsedOK := lookupPrefix(c.stored + rest)
+		parsed, parsedOK := displayPrefix(c.stored + rest)
 		if parsedOK && parsed != c.stored {
-			t.Errorf("%s: the parser's lookup prefix is %q", c.stored, parsed)
+			t.Errorf("%s: the parser's display prefix is %q", c.stored, parsed)
 		}
 		if parsedOK != c.valid {
 			t.Errorf("%s: the parser accepts = %v, want %v", c.stored, parsedOK, c.valid)

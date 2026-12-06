@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -12,19 +14,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Each key gets a secret and a salt of its own, drawn at random: two keys
-// share neither, and neither is all zeros.
-func TestMintKey_DrawsASecretAndASaltPerKey(t *testing.T) {
-	raw1, lookup1, h1 := mintKey(KeyTypeSecret, false)
-	raw2, lookup2, h2 := mintKey(KeyTypeSecret, false)
-	if raw1 == raw2 || lookup1 == lookup2 || h1.salt == h2.salt {
-		t.Errorf("two keys share a secret, lookup or salt: %q %q %q", lookup1, h1.salt, h2.salt)
+// Each key gets a secret of its own, drawn at random: two keys share no
+// secret, display prefix or hash, and no secret is all zeros. The hash is
+// SHA-256 of the whole key.
+func TestMintKey_DrawsASecretPerKey(t *testing.T) {
+	raw1, display1, hash1 := mintKey(KeyTypeSecret, false)
+	raw2, display2, hash2 := mintKey(KeyTypeSecret, false)
+	if raw1 == raw2 || display1 == display2 || hash1 == hash2 {
+		t.Errorf("two keys share a secret, display prefix or hash: %q %q", display1, display2)
 	}
 	p := typePrefix(KeyTypeSecret, false)
-	for _, hex := range []string{strings.TrimPrefix(raw1, p), strings.TrimPrefix(raw2, p), h1.salt, h2.salt} {
-		if strings.Trim(hex, "0") == "" {
-			t.Errorf("%q is all zeros", hex)
+	for _, secret := range []string{strings.TrimPrefix(raw1, p), strings.TrimPrefix(raw2, p)} {
+		if strings.Trim(secret, "0") == "" {
+			t.Errorf("%q is all zeros", secret)
 		}
+	}
+	if sum := sha256.Sum256([]byte(raw1)); hash1 != hex.EncodeToString(sum[:]) {
+		t.Errorf("hash %q is not SHA-256 of the key", hash1)
 	}
 }
 
