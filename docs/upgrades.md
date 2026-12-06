@@ -113,7 +113,8 @@ database owner, if you want to fix or remove their addresses first:
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT tenant_id, livemode, id, external_id, email_status, email_last_bounced_at
+SELECT tenant_id, livemode, id, external_id, email_status,
+       email_last_bounced_at, email_bounce_reason
 FROM customers
 WHERE email_status IN ('bounced', 'complained')
 ORDER BY tenant_id, livemode, external_id;
@@ -150,9 +151,11 @@ ORDER BY tenant_id, livemode, external_id;
 
 Hardcount no longer emails a customer with no card a link to add one. It
 emails them the invoice, once, as it already did without Stripe. With Stripe
-connected the email's **View & pay invoice** button opens the hosted invoice
-page, where paying saves their card. To send a link that only adds a card,
-use **Add payment method** on the customer's page.
+connected and `HOSTED_INVOICE_BASE_URL` set, the email's **View & pay
+invoice** button opens the hosted invoice page, where paying saves their
+card. Without `HOSTED_INVOICE_BASE_URL` the email has no payment link. To
+send a link that only adds a card, use **Add payment method** on the
+customer's page.
 
 **Links already sent stop working.** A link lasted 24 hours, so only those
 sent in the last day are affected; the customer lands on the dashboard's
@@ -171,11 +174,16 @@ ORDER BY tenant_id, livemode, expires_at;
 
 - marks a card-update email still queued as failed, without its link. Sent
   ones keep their activity lines;
+- records an invoice whose card-update email went out as emailed, so its
+  customer is not emailed the invoice too;
 - drops the tokens and `invoices.no_pm_notified_at`.
 
 **After the upgrade,** remove `PAYMENT_UPDATE_URL` and
 `PAYMENT_UPDATE_RETURN_URL` from your `.env`: nothing reads them. Keep
-`CUSTOMER_PORTAL_URL`, which the customer page's links need.
+`CUSTOMER_PORTAL_URL`, which the customer page's links need. If
+`HOSTED_INVOICE_BASE_URL` is not set, set it to your hosted invoice page's
+address ([Email setup](ops/email-setup.md#what-breaks-when-a-setting-is-missing)),
+so the invoice email can be paid online.
 
 ### Migration 00272: yearly plans and anniversary billing are removed
 

@@ -318,7 +318,9 @@ export interface Invoice {
      * When Hardcount itself emailed the customer this invoice, because
      * no card could pay it: none was on file, or Stripe is not
      * connected for the invoice's mode. The email is sent once. An invoice you email with `POST /v1/invoices/{id}/send`
-     * does not set it. Absent until then.
+     * does not set it. Absent until then. On an invoice whose
+     * card-update email went out before the upgrade that removed it,
+     * it is when that email was sent.
      */
   invoice_emailed_at?: string;
   /**

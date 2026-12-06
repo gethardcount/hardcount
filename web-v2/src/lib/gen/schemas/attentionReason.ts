@@ -60,9 +60,9 @@
  *   `topup.payment_link_missing` or `topup.stripe_not_connected`.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
- *   first run after a card is added. When Stripe is not connected for
- *   the invoice's mode, no card can be added online and the invoice is
- *   emailed instead. `message` says which applies.
+ *   first run after a card is added. The customer is emailed the
+ *   invoice once. When Stripe is not connected for the invoice's mode,
+ *   no card can be added online. `message` says which applies.
  * - `dunning_exhausted`: the customer still has no card and automatic
  *   recovery has ended without collecting; the policy's final action
  *   ran.

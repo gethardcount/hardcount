@@ -171,10 +171,9 @@ type EmailEventRow struct {
 	// at send time). 0 for non-dunning types and legacy rows.
 	AttemptNumber int
 	// Trigger names why the row was enqueued (payload trigger), for
-	// types where two visually-identical rows can share one invoice —
-	// today the setup-link email: finalize_no_pm /
-	// auto_charge_retry_no_pm / operator_resend. Empty for legacy rows
-	// and types that carry no trigger.
+	// types where two visually-identical rows can share one invoice: a
+	// card-update email sent before migration 00274 (finalize_no_pm /
+	// auto_charge_retry_no_pm / operator_resend). Empty for other rows.
 	Trigger string
 	// EffectiveAt is the row's date: the instant the email's action decided
 	// (ADR-104).
@@ -575,22 +574,17 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	// wrote the finalize audit row (finalizeHook). The tax retry finalizes a
 	// draft through the same hook, inside its tax write's transaction.
 
-	// No automatic "here's your invoice" email on finalize while Stripe is
-	// connected. Hardcount auto-charges the saved card (Stripe
-	// charge_automatically model), so the customer's touchpoint is the
-	// payment receipt on success (fired from the Stripe webhook) or the "set
-	// up payment method" email below when there's no card on file — matching
-	// cycle invoices and Stripe's auto-charge behavior, where finalizing an
-	// auto-charged invoice does NOT email the invoice. Without Stripe for the
-	// invoice's mode the collector below emails the invoice itself instead,
-	// once (ADR-060 amendment 2026-10-30), as for a send-invoice tenant.
-	// Operators can still send it explicitly via POST /{id}/send.
+	// Finalize emails nothing itself. A customer with a card is charged and
+	// gets the payment receipt (from the Stripe webhook), as in Stripe's
+	// charge_automatically model; one with no card is emailed the invoice,
+	// once, by the collector below. Operators can still send it explicitly
+	// via POST /{id}/send.
 
 	// Collect now through the billing engine's one collector (credits, then
-	// the card, or the setup-link email). The finalize write already queued
+	// the card, or the invoice email). The finalize write already queued
 	// the invoice, so if this is unwired or the process dies mid-call the
 	// auto-charge sweep collects it on its next tick. It runs on the
-	// request's instant, so the setup-link email it may enqueue carries the
+	// request's instant, so the invoice email it may enqueue carries the
 	// invoice's billing anchor (ADR-104).
 	if h.collector != nil {
 		h.collector.CollectInvoice(r.Context(), tenantID, inv.ID, nil)

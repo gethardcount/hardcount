@@ -1003,7 +1003,7 @@ export default function InvoiceDetailPage() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
                 <span>
                   No card on file. A card the customer adds is used for new invoices, never this one.
-                  The customer page emails or copies a link to add one.
+                  To send them a link to add one, open the customer page.
                 </span>
                 <Button size="sm" variant="outline" render={<Link to={`/customers/${invoice.customer_id}`} />}>
                   Open customer page

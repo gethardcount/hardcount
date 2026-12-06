@@ -12,6 +12,12 @@ SET status = 'failed',
     payload = payload - 'update_url'
 WHERE email_type = 'payment_setup_request' AND status = 'pending';
 
+-- An invoice whose card-update email went out takes its time as the
+-- invoice email's send-once marker, so the first visit after the upgrade does
+-- not email that customer again.
+UPDATE invoices SET invoice_emailed_at = no_pm_notified_at
+WHERE no_pm_notified_at IS NOT NULL AND invoice_emailed_at IS NULL;
+
 DROP TABLE payment_update_tokens;
 ALTER TABLE invoices DROP COLUMN no_pm_notified_at;
 

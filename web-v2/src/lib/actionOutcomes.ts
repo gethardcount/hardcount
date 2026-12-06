@@ -95,10 +95,10 @@ export type NewInvoiceResult =
   | { kind: 'email_not_configured' }
 
 // emailStepAfterFinalize: what Save & send still has to do once the invoice
-// is finalized. Without Stripe, finalizing a card-less customer's invoice
-// already emails them the invoice (invoice_emailed_at, ADR-060 amendment
-// 2026-10-30), and sending it again would email it twice. Otherwise it is
-// sent to the customer's address, or there is none to send to.
+// is finalized. Finalizing a card-less customer's invoice already emails them
+// the invoice (invoice_emailed_at), and sending it again would email it
+// twice. Otherwise it is sent to the customer's address, or there is none to
+// send to.
 export function emailStepAfterFinalize(
   finalized: { invoice_emailed_at?: string },
   recipient: string | undefined,

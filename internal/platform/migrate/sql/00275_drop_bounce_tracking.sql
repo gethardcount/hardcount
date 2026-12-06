@@ -9,9 +9,8 @@ SET LOCAL app.bypass_rls = 'on';
 
 -- The two events bounce tracking sent are no longer sent: each endpoint's
 -- list loses them, and customer.*, which matched only them, so a later edit
--- of the endpoint is not refused for naming one. An endpoint that listed only
--- those is switched off, not left with an empty list, which an edit would
--- read as every event.
+-- of the endpoint is not refused for naming one. An endpoint left with no
+-- event is switched off.
 UPDATE webhook_endpoints
    SET events = COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(events) e
                            WHERE e #>> '{}' NOT IN ('customer.email_bounced', 'customer.email_complained', 'customer.*')), '[]'::jsonb),

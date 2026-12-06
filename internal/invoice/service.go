@@ -1176,9 +1176,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
-	// Email presence drives the no_payment_method banner variant (the engine's
-	// setup-link email skips silently with no address, so the banner must not
-	// claim it was sent). Read only for the finalized-unpaid-no-PM invoices
+	// Email presence drives the no_payment_method banner variant (the
+	// collector's invoice email skips silently with no address, so the banner
+	// must not claim it was sent). Read only for the finalized-unpaid-no-PM invoices
 	// that actually reach that classifier branch. The guard is a cheap superset
 	// of the classifier's no_payment_method precondition; a rare over-fetch
 	// when a higher-priority reason (tax/payment failure) preempts it is
@@ -2504,7 +2504,7 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	// Still owed after finalize: nothing more to do here. The finalize
 	// queued the invoice for collection (auto_charge_pending), and the
 	// auto-charge sweep is its collector: credits, the card, a decline into
-	// dunning, or the setup-link email.
+	// dunning, or the invoice email.
 	return s.attachAttention(stepsCtx, final), nil
 }
 

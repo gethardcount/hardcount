@@ -41,7 +41,7 @@ One of these:
   `HOSTED_INVOICE_BASE_URL`. Without it the email asks the customer to
   contact you to pay.
 - **A different card ends it.** A card the customer saves through a setup
-  or update link becomes the default, and the next retry charges it.
+  link becomes the default, and the next retry charges it.
 - **Paying on the hosted page with the same card ends it too.** That
   payment saves a new copy of the card, which replaces the old one as the
   default, so the customer's other invoices are retried on it. A different
