@@ -52,9 +52,12 @@ import (
 // anthropic_style 14.0.0 and openai_style 12.0.0 on 2026-12-06: a plan bills
 // calendar months, so a recipe's plan has no `billing_interval`, and
 // parseRecipe refuses one. Prices are unchanged.
+// anthropic_style 14.1.0 and openai_style 12.1.0 on 2026-12-06: the
+// descriptions say every recipe takes a markup_percent. A MINOR bump: with
+// no markup the prices are unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@14.0.0": "6ab457d394bdcc3b57bf0d72c2659c8533468871a4b5a7ab6b20703411c43224",
-	"openai_style@12.0.0":    "08cdfe888ab0e09d0d0509bb01fff63f8fe569a9de4ae58849d5d198ddd2f596",
+	"anthropic_style@14.1.0": "e60a6eeb9d2d530f007961a112e883caa2be9f058b1040ebf7d0f12fe59d700f",
+	"openai_style@12.1.0":    "e5ed5f066dc8b72506b958f8a37495af5b7fba09a0298358efb49f701c3f1612",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

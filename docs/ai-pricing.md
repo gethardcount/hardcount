@@ -21,8 +21,8 @@ A recipe creates, in one call, a monthly plan and its
 prices: one for each model and kind of token. The prices bill the meter in the
 table below. If you have a meter with that event name, the recipe uses it.
 If not, the recipe creates it. It creates nothing else: set payment retries under **Payment retries → Policy** and webhook
-endpoints under **Webhooks**. The prices start at the provider's public
-list prices, which you can change later.
+endpoints under **Webhooks**. Each price is the provider's public list
+price plus the markup you set, if any. You can change any price later.
 
 | Recipe | Meter | Models it prices | Kinds of token (`token_type`) |
 |---|---|---|---|
@@ -60,7 +60,7 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   every price: a price without it prices both at one rate. A provider cost
   has no `context_tier`, so your margin on Haiku 5.5 is wrong for one of
   the two prices ([see your margin](#see-your-margin)).
-- **The prices are Anthropic's list prices.** On Bedrock and Google Cloud,
+- **The prices are Anthropic's list prices, plus your markup.** On Bedrock and Google Cloud,
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
@@ -82,21 +82,33 @@ curl -s "$HARDCOUNT/v1/recipes" -H "Authorization: Bearer $HARDCOUNT_KEY" \
 curl -s -X POST "$HARDCOUNT/v1/recipes/openai_style/instantiate" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"overrides": {"plan_name": "GPT API"}}' \
+  -d '{"overrides": {"plan_name": "GPT API", "markup_percent": 30}}' \
   | jq -c '{recipe_key, plans: .created_objects.plan_ids}'
 ```
 
 **You see:** the two recipes, then the recipe you applied and its new
-plan:
+plan, whose prices are OpenAI's list prices plus 30%:
 
 ```text
 [{"key":"anthropic_style","name":"Anthropic (Claude) token pricing"},{"key":"openai_style","name":"OpenAI (GPT) token pricing"}]
 {"recipe_key":"openai_style","plans":["hc_pln_…"]}
 ```
 
-The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name` and
-`plan_code`. Applying a recipe a second time returns the setup it made
-the first time, so the overrides count only on the first apply.
+The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
+`plan_code` and `markup_percent`.
+
+- **`markup_percent` raises every price by that percentage:** 30 makes a
+  $1.00 list price $1.30. It is from 0 to 1000, and 0 when left out. Send
+  a number or a string holding one, such as `30` or `"12.5"`.
+- **Hardcount does not round a marked-up price.** A markup that would give
+  a price more than 12 decimal places is refused with 422, naming the
+  price.
+- **The markup counts only when the recipe writes the prices.** After
+  that they are ordinary prices: you change one as any other, and the
+  install record keeps the markup, as `"30"`.
+- **Applying a recipe a second time returns the setup it made the first
+  time,** so the overrides count only on the first apply, the markup
+  included.
 
 ## Price a model a recipe does not cover
 

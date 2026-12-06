@@ -172,9 +172,12 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		if _, dup := overrideKeys[ov.Key]; dup {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: duplicate overridable key %q", raw.Key, ov.Key)
 		}
+		if ov.Key == markupKey {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: overridable %q is built into every recipe; remove it", raw.Key, ov.Key)
+		}
 		overrideKeys[ov.Key] = struct{}{}
 		switch ov.Type {
-		case "string", "int":
+		case "string", "decimal":
 		case "":
 			return domain.Recipe{}, fmt.Errorf("recipe %q: overridable %q missing type", raw.Key, ov.Key)
 		default:
@@ -185,6 +188,9 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 			Enum: ov.Enum, MaxLength: ov.MaxLength, Pattern: ov.Pattern,
 		})
 	}
+	// Every recipe takes a markup, last in its form. It is built in, not
+	// written in each file, so a new recipe takes it too.
+	out.Overridable = append(out.Overridable, domain.RecipeOverride{Key: markupKey, Type: "decimal", Default: "0"})
 
 	meterKeys := make(map[string]struct{}, len(raw.Meters))
 	for _, m := range raw.Meters {

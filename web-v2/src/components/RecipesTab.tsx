@@ -308,6 +308,7 @@ const OVERRIDE_LABELS: Record<string, { label: string; hint?: string }> = {
   currency: { label: 'Currency' },
   plan_name: { label: 'Plan name', hint: 'Shown to your customers' },
   plan_code: { label: 'Plan ID', hint: 'Used in links & the API — lowercase letters, numbers, underscores' },
+  markup_percent: { label: 'Markup (%)', hint: 'Added to every list price: 30 puts each price 30% above list' },
 }
 
 function overrideLabel(key: string): string {
@@ -322,13 +323,14 @@ function OverrideField({
 }: {
   schema: RecipeOverride
   value: string | number
-  onChange: (v: string | number) => void
+  onChange: (v: string) => void
   disabled?: boolean
 }) {
   const id = `override-${schema.key}`
   const label = overrideLabel(schema.key)
   const hint = OVERRIDE_LABELS[schema.key]?.hint
-  const intInvalid = schema.type === 'int' && typeof value !== 'number'
+  // A decimal goes as the text typed, so the server reads it exactly.
+  const decimalInvalid = schema.type === 'decimal' && !/^\d+(\.\d+)?$/.test(String(value).trim())
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
@@ -337,22 +339,17 @@ function OverrideField({
       </div>
       <Input
         id={id}
-        type={schema.type === 'int' ? 'number' : 'text'}
+        type="text"
+        inputMode={schema.type === 'decimal' ? 'decimal' : undefined}
         value={String(value)}
-        onChange={(e) => {
-          const raw = e.target.value
-          // A whole number goes as a number. Anything else stays text, is
-          // refused below, and the server refuses it too: Number() read a
-          // blank box as 0 and kept "2.5".
-          onChange(schema.type === 'int' && /^-?\d+$/.test(raw.trim()) ? Number(raw) : raw)
-        }}
-        aria-invalid={intInvalid ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={decimalInvalid ? true : undefined}
         className="mt-1.5"
         maxLength={schema.max_length}
         pattern={schema.pattern}
         disabled={disabled}
       />
-      {intInvalid && <p className="text-xs text-destructive mt-1">Enter a whole number.</p>}
+      {decimalInvalid && <p className="text-xs text-destructive mt-1">Enter a number from 0 to 1000, such as 30 or 12.5.</p>}
     </div>
   )
 }

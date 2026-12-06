@@ -1,5 +1,5 @@
 key: openai_style
-version: 12.0.0
+version: 12.1.0
 name: OpenAI (GPT) token pricing
 summary: |
   Ready-made pricing for reselling OpenAI (GPT) API access. Bills each
@@ -17,9 +17,11 @@ description: |
       cache-write fee)
     • A monthly plan your customers subscribe to
 
-  Prices start at OpenAI's public list rates — a starting point you'll edit
-  to your own margins after setup. Before installing, you can set the
-  currency and the plan's name.
+  Each price is OpenAI's public list rate plus your markup. A markup of
+  30 makes each price 30% above list; 0, the default, keeps list prices.
+  Before installing, you can also set the currency and the plan's name.
+  A recipe installs once: installing it again returns the first install,
+  whatever markup you send.
 
 overridable:
   - key: currency

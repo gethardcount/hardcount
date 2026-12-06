@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -135,6 +136,31 @@ func TestService_Preview_RejectsBadOverride(t *testing.T) {
 	}
 	if !errors.Is(err, errs.ErrValidation) {
 		t.Errorf("expected validation error, got %T (%v)", err, err)
+	}
+}
+
+// A markup outside 0 to 1000, one that is not a number, and one whose result
+// a price cannot hold are refused, the last naming the price. 1000 is taken.
+func TestService_Preview_RefusesAMarkup(t *testing.T) {
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	for _, c := range []struct {
+		markup any
+		want   string
+	}{
+		{"-1", "must be from 0 to 1000"},
+		{"1000.01", "must be from 0 to 1000"},
+		{"thirty", "must be a number"},
+		{30.0, "must be a number"}, // a float may not hold the number sent
+		// 0.00003125 × 1.12345 has 13 decimal places.
+		{"12.345", "tokens price for model=claude-3-haiku, token_type=cache_write_5m"},
+	} {
+		_, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{markupKey: c.markup})
+		if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("markup %#v: %v, want a validation error with %q", c.markup, err, c.want)
+		}
+	}
+	if _, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{markupKey: "1000"}); err != nil {
+		t.Errorf("markup 1000: %v", err)
 	}
 }
 

@@ -51,10 +51,12 @@ interface RecipeInstance {
   overrides: Record<string, unknown>
   created_objects: { meter_ids?: string[]; price_ids?: string[]; plan_ids?: string[] }
 }
+interface RecipePrice { meter: string; dimension_match: Record<string, string>; unit_amount_cents: string }
 interface RecipeListItem {
   key: string
   name: string
   overridable: { key: string; default?: unknown }[]
+  plans: { prices: RecipePrice[] }[]
   instantiated?: RecipeInstance
 }
 interface RecipePreview {
@@ -62,7 +64,7 @@ interface RecipePreview {
     meters: { name: string; unit: string }[]
     plans: {
       code: string; name: string; currency: string
-      prices: { meter: string; dimension_match: Record<string, string> }[]
+      prices: RecipePrice[]
     }[]
   }
 }
@@ -394,7 +396,7 @@ test('a price override for one customer: the form saves the negotiated rate, the
   await expect(overrides).toContainText('No negotiated prices — this customer bills at list price.')
 })
 
-test('install a recipe: the preview lists what it will create, the install creates it once, and installing again changes nothing', async ({ page }) => {
+test('install a recipe: the preview lists what it will create at the markup typed, the install creates it once, and installing again changes nothing', async ({ page }) => {
   const KEY = 'openai_style'
   const listed = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === KEY)
   expect(listed, `${KEY} is a bundled recipe`).toBeDefined()
@@ -417,6 +419,7 @@ test('install a recipe: the preview lists what it will create, the install creat
     await card(page, recipe.name).getByRole('button', { name: 'Configure' }).click()
     await dialog.getByLabel('Plan name', { exact: true }).fill(planName)
     await dialog.getByLabel('Plan ID', { exact: true }).fill(planCode)
+    await dialog.getByLabel('Markup (%)', { exact: true }).fill('25')
 
     // The preview lists what the API says the install will create, with
     // the plan name and code just typed.
@@ -429,6 +432,13 @@ test('install a recipe: the preview lists what it will create, the install creat
     const section = (label: string | RegExp) => field(dialog, label).getByRole('listitem')
     await expect(section('Meters')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
     const labels = (m: Record<string, string>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
+    // Each price is its list price plus the 25% typed. The server's own
+    // tests check the exact decimals; this checks the field reaches it.
+    const list = new Map(recipe.plans[0].prices.map(p => [labels(p.dimension_match), Number(p.unit_amount_cents)]))
+    expect(objects.plans[0].prices.length).toBe(list.size)
+    for (const p of objects.plans[0].prices) {
+      expect(Number(p.unit_amount_cents), labels(p.dimension_match)).toBeCloseTo(list.get(labels(p.dimension_match))! * 1.25, 14)
+    }
     // A long list's label ends with how many it holds.
     await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
@@ -451,6 +461,11 @@ test('install a recipe: the preview lists what it will create, the install creat
     const plan = await api<PlanDetail>('GET', `/plans/${planId}`)
     expect([plan.name, plan.code, [...new Set(plan.prices.map(p => p.meter_id))], plan.prices.map(p => p.id)])
       .toEqual([planName, planCode, instance.created_objects.meter_ids, instance.created_objects.price_ids])
+    // The install wrote the prices the preview showed, and kept the markup.
+    const rate = (ps: { dimension_match: Record<string, string>; unit_amount_cents: string }[]) =>
+      Object.fromEntries(ps.map(p => [labels(p.dimension_match), p.unit_amount_cents]))
+    expect(rate(plan.prices)).toEqual(rate(objects.plans[0].prices))
+    expect(instance.overrides.markup_percent).toBe('25')
     await expect(page.getByRole('heading', { level: 1, name: planName, exact: true })).toBeVisible()
     const prices = card(page, `Usage prices (${plan.prices.length})`)
     await expect(prices).toContainText(objects.meters[0].name)
@@ -476,13 +491,14 @@ test('install a recipe: the preview lists what it will create, the install creat
   await expect(dialog.getByText("Set at install and fixed here. On the plan's page you can rename the plan and edit its prices. Its currency and plan ID cannot change.", { exact: true })).toBeVisible()
   await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue(planName)
   await expect(dialog.getByLabel('Plan name', { exact: true })).toBeDisabled()
+  await expect(dialog.getByLabel('Markup (%)', { exact: true })).toHaveValue(String(instance.overrides.markup_percent ?? '0'))
   await expect(dialog.getByRole('button', { name: 'Already installed' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   // Installing again through the API returns the same install and makes
-  // nothing new (ADR-085).
-  const again = await api<RecipeInstance>('POST', `/recipes/${KEY}/instantiate`, {})
-  expect(again.id).toBe(instance.id)
+  // nothing new, also with another markup (ADR-085).
+  const again = await api<RecipeInstance>('POST', `/recipes/${KEY}/instantiate`, { overrides: { markup_percent: 50 } })
+  expect([again.id, again.overrides.markup_percent]).toEqual([instance.id, instance.overrides.markup_percent])
   const instances = (await api<{ data: RecipeInstance[] }>('GET', '/recipes/instances')).data
   expect(instances.filter(i => i.recipe_key === KEY).map(i => i.id)).toEqual([instance.id])
   const plans = (await api<{ data: PlanDetail[] }>('GET', '/plans')).data

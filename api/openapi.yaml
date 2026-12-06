@@ -3221,7 +3221,8 @@ components:
       description: >-
         One value of a recipe you can set before you install it, such as the
         currency or the plan's name. The recipe's `overridable` list holds
-        them; preview and install check `overrides` against them.
+        them; preview and install check `overrides` against them. Every
+        recipe lists `markup_percent` last.
       required: [key, type, default]
       properties:
         key:
@@ -3229,8 +3230,10 @@ components:
           description: The name to use in `overrides`, such as `currency`.
         type:
           type: string
-          enum: [string, int]
-          description: The JSON type the value must have. `int` takes any JSON number.
+          enum: [string, decimal]
+          description: >-
+            The kind of value. `decimal` takes a JSON number or a string
+            holding one, such as `30` or `"12.5"`, and reads it exactly.
         default:
           description: Default value applied when the override is not supplied.
         enum:
@@ -3433,7 +3436,8 @@ components:
           additionalProperties: true
           description: |
             The overrides the install was sent, as sent (`{}` when none).
-            Defaults are not filled in.
+            Defaults are not filled in. A number is kept as a string holding
+            it: `markup_percent` sent as `30` reads `"30"`.
         created_objects:
           $ref: "#/components/schemas/RecipeCreatedObjects"
         created_at:
@@ -3550,6 +3554,9 @@ components:
             type: string
             default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
+          - key: markup_percent
+            type: decimal
+            default: "0"
         meters:
           - event_name: tokens
             name: Tokens
@@ -3665,6 +3672,9 @@ components:
             type: string
             default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
+          - key: markup_percent
+            type: decimal
+            default: "0"
         meters:
           - event_name: tokens
             name: Tokens
@@ -3797,6 +3807,9 @@ components:
             type: string
             default: ai_api_pro
             pattern: ^[a-z][a-z0-9_]*$
+          - key: markup_percent
+            type: decimal
+            default: "0"
         meters:
           - event_name: tokens
             name: Tokens
@@ -22283,6 +22296,9 @@ paths:
                         type: string
                         default: ai_api_pro
                         pattern: ^[a-z][a-z0-9_]*$
+                      - key: markup_percent
+                        type: decimal
+                        default: "0"
                     meters:
                       - event_name: tokens
                         name: Tokens
@@ -22493,6 +22509,9 @@ paths:
                     type: string
                     default: ai_api_pro
                     pattern: ^[a-z][a-z0-9_]*$
+                  - key: markup_percent
+                    type: decimal
+                    default: "0"
                 meters:
                   - event_name: tokens
                     name: Tokens
@@ -22600,6 +22619,12 @@ paths:
                     `{"currency": "EUR"}`. A key the recipe does not list, or
                     a value that breaks the key's rules, is refused with 422.
                     Keys you leave out take their defaults.
+
+                    Every recipe takes `markup_percent`, from 0 to 1000, 0 when
+                    left out. Each price is the list price × (1 +
+                    markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
+                    markup that gives a price more than 12 decimal places is
+                    refused with 422, naming the price.
             example:
               overrides:
                 plan_name: Claude API
@@ -22748,6 +22773,14 @@ paths:
                     `{"currency": "EUR"}`. A key the recipe does not list, or
                     a value that breaks the key's rules, is refused with 422.
                     Keys you leave out take their defaults.
+
+                    Every recipe takes `markup_percent`, from 0 to 1000, 0 when
+                    left out. Each price is the list price × (1 +
+                    markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
+                    markup that gives a price more than 12 decimal places is
+                    refused with 422, naming the price.
+                    Installing an installed recipe again returns the first
+                    install, whatever markup it carries.
             example:
               overrides:
                 plan_name: Claude API

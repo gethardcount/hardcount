@@ -3,18 +3,22 @@ package recipe
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // renderRecipe applies overrides to every template-bearing string in r,
-// and returns a copy with all `{{ .X }}` substitutions resolved. v1
-// supports plain substitution only: no conditionals, no loops and no
-// functions. The override map lays the caller's overrides over the
-// recipe's declared defaults.
+// and returns a copy with all `{{ .X }}` substitutions resolved and each
+// price raised by the markup (markUp). v1 supports plain substitution only:
+// no conditionals, no loops and no functions. The override map lays the
+// caller's overrides over the recipe's declared defaults.
 func renderRecipe(r domain.Recipe, overrides map[string]any) (domain.Recipe, error) {
 	merged, err := mergeOverrides(r, overrides)
 	if err != nil {
@@ -52,6 +56,11 @@ func renderRecipe(r domain.Recipe, overrides map[string]any) (domain.Recipe, err
 		return domain.Recipe{}, err
 	}
 
+	markup, err := markupOf(merged)
+	if err != nil {
+		return domain.Recipe{}, err
+	}
+
 	out.Plans = append([]domain.RecipePlan(nil), r.Plans...)
 	for i, p := range out.Plans {
 		if out.Plans[i].Code, err = apply(p.Code); err != nil {
@@ -63,9 +72,82 @@ func renderRecipe(r domain.Recipe, overrides map[string]any) (domain.Recipe, err
 		if out.Plans[i].Currency, err = apply(p.Currency); err != nil {
 			return domain.Recipe{}, err
 		}
+		if out.Plans[i].Prices, err = markUp(p.Prices, markup); err != nil {
+			return domain.Recipe{}, err
+		}
 	}
 
 	return out, nil
+}
+
+// markupKey is the choice every recipe takes (parseRecipe adds it): a
+// markup in percent on each price the recipe writes.
+const markupKey = "markup_percent"
+
+// maxMarkupPercent is the largest markup a recipe takes: 1000 makes each
+// price eleven times its list price. Above it a slip such as 3000 for 30
+// would install prices thirty-one times list.
+var maxMarkupPercent = decimal.NewFromInt(1000)
+
+// markupOf reads the markup from the merged overrides, and refuses one
+// under 0, which would write prices under list (under -100, negative ones),
+// or over maxMarkupPercent.
+func markupOf(merged map[string]any) (decimal.Decimal, error) {
+	m, _ := merged[markupKey].(decimal.Decimal)
+	if m.IsNegative() || m.GreaterThan(maxMarkupPercent) {
+		return decimal.Decimal{}, fmt.Errorf("override %q must be from 0 to %s, got %s", markupKey, maxMarkupPercent, m)
+	}
+	return m, nil
+}
+
+// markUp returns prices with each amount raised by markup percent: the list
+// amount × (1 + markup ÷ 100), exact. A result a price cannot hold (more
+// than 12 decimal places, or too large) is refused, naming the price, so
+// nothing is rounded without a word. With no markup the prices are returned
+// as they are, so they are written exactly as the recipe lists them. The
+// prices are copied, never changed in place: they are the registry's.
+func markUp(prices []domain.RecipePrice, markup decimal.Decimal) ([]domain.RecipePrice, error) {
+	if markup.IsZero() {
+		return prices, nil
+	}
+	factor := decimal.NewFromInt(1).Add(markup.Shift(-2))
+	out := make([]domain.RecipePrice, len(prices))
+	for i, p := range prices {
+		raise := func(field string, d decimal.Decimal) (decimal.Decimal, error) {
+			r, err := domain.CheckRate(field, d.Mul(factor))
+			if err != nil {
+				return decimal.Decimal{}, fmt.Errorf("a markup of %s%% makes the %s price for %s %s cents, which a price cannot hold: %w",
+					markup, p.Meter, labelText(p.DimensionMatch), d.Mul(factor), err)
+			}
+			return r, nil
+		}
+		var err error
+		if p.UnitAmountCents, err = raise("unit_amount_cents", p.UnitAmountCents); err != nil {
+			return nil, err
+		}
+		if p.PackageAmountCents, err = raise("package_amount_cents", p.PackageAmountCents); err != nil {
+			return nil, err
+		}
+		if p.Tiers != nil {
+			p.Tiers = slices.Clone(p.Tiers)
+			for j := range p.Tiers {
+				if p.Tiers[j].UnitAmountCents, err = raise("tiers.unit_amount_cents", p.Tiers[j].UnitAmountCents); err != nil {
+					return nil, err
+				}
+			}
+		}
+		out[i] = p
+	}
+	return out, nil
+}
+
+// labelText writes a price's labels as "k=v, k=v", in key order.
+func labelText(match map[string]string) string {
+	parts := make([]string, 0, len(match))
+	for _, k := range slices.Sorted(maps.Keys(match)) {
+		parts = append(parts, k+"="+match[k])
+	}
+	return strings.Join(parts, ", ")
 }
 
 // mergeOverrides validates each caller-supplied override against the
@@ -89,26 +171,30 @@ func mergeOverrides(r domain.Recipe, overrides map[string]any) (map[string]any, 
 	for _, ov := range r.Overridable {
 		v, ok := overrides[ov.Key]
 		if !ok {
-			out[ov.Key] = ov.Default
-			continue
+			v = ov.Default
 		}
-		if err := validateOverrideValue(ov, v); err != nil {
+		checked, err := checkOverrideValue(ov, v)
+		if err != nil {
 			return nil, err
 		}
-		out[ov.Key] = v
+		out[ov.Key] = checked
 	}
 	return out, nil
 }
 
-func validateOverrideValue(ov domain.RecipeOverride, v any) error {
+// checkOverrideValue checks v against ov and returns the value to render
+// with: a decimal choice as a decimal.Decimal, anything else as it is.
+func checkOverrideValue(ov domain.RecipeOverride, v any) (any, error) {
 	switch ov.Type {
+	case "decimal":
+		return overrideDecimal(ov.Key, v)
 	case "string":
 		s, ok := v.(string)
 		if !ok {
-			return fmt.Errorf("override %q must be string, got %T", ov.Key, v)
+			return nil, fmt.Errorf("override %q must be string, got %T", ov.Key, v)
 		}
 		if ov.MaxLength > 0 && len(s) > ov.MaxLength {
-			return fmt.Errorf("override %q exceeds max length %d", ov.Key, ov.MaxLength)
+			return nil, fmt.Errorf("override %q exceeds max length %d", ov.Key, ov.MaxLength)
 		}
 		if len(ov.Enum) > 0 {
 			found := false
@@ -119,28 +205,38 @@ func validateOverrideValue(ov domain.RecipeOverride, v any) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("override %q value %q not in allowed enum %v", ov.Key, s, ov.Enum)
+				return nil, fmt.Errorf("override %q value %q not in allowed enum %v", ov.Key, s, ov.Enum)
 			}
 		}
 		if ov.Pattern != "" {
 			re, err := regexp.Compile(ov.Pattern)
 			if err != nil {
-				return fmt.Errorf("override %q pattern compile: %w", ov.Key, err)
+				return nil, fmt.Errorf("override %q pattern compile: %w", ov.Key, err)
 			}
 			if !re.MatchString(s) {
-				return fmt.Errorf("override %q value %q does not match pattern %s", ov.Key, s, ov.Pattern)
+				return nil, fmt.Errorf("override %q value %q does not match pattern %s", ov.Key, s, ov.Pattern)
 			}
 		}
-	case "int":
-		switch v.(type) {
-		case int, int32, int64, float64:
-			// JSON decoding gives float64 for numbers. Accept it, and let the
-			// consumer convert it.
-		default:
-			return fmt.Errorf("override %q must be int, got %T", ov.Key, v)
-		}
 	}
-	return nil
+	return v, nil
+}
+
+// overrideDecimal reads a decimal choice: a decimal.Decimal (the handler
+// reads a JSON number as one, exactly) or a string holding a number. A float
+// is refused, because it may not hold the number the caller wrote.
+func overrideDecimal(key string, v any) (decimal.Decimal, error) {
+	switch x := v.(type) {
+	case decimal.Decimal:
+		return x, nil
+	case string:
+		d, err := domain.ParseDecimalString(key, x)
+		if err != nil {
+			return decimal.Decimal{}, fmt.Errorf("override %q must be a number, such as 30 or \"12.5\", got %q", key, x)
+		}
+		return d, nil
+	default:
+		return decimal.Decimal{}, fmt.Errorf("override %q must be a number, got %T", key, v)
+	}
 }
 
 // templateRefPattern matches `{{ .X }}` references. Recipe load uses it to

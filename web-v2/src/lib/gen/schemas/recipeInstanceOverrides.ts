@@ -14,6 +14,7 @@
 
 /**
  * The overrides the install was sent, as sent (`{}` when none).
- * Defaults are not filled in.
+ * Defaults are not filled in. A number is kept as a string holding
+ * it: `markup_percent` sent as `30` reads `"30"`.
  */
 export type RecipeInstanceOverrides = { [key: string]: unknown };

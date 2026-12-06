@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -448,13 +450,20 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 
 // copyOverrides returns a defensive shallow copy of the caller's overrides
 // map, so the recipe_instances row cannot be changed through the caller's
-// reference after it is saved.
+// reference after it is saved. A number is kept as the string that holds
+// it, such as "30", so it reads back exactly: JSON read into a map gives a
+// float64.
 func copyOverrides(in map[string]any) map[string]any {
 	if in == nil {
 		return map[string]any{}
 	}
 	out := make(map[string]any, len(in))
 	maps.Copy(out, in)
+	for k, v := range out {
+		if d, ok := v.(decimal.Decimal); ok {
+			out[k] = d.String()
+		}
+	}
 	return out
 }
 
