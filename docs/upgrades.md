@@ -102,18 +102,25 @@ Hardcount cannot answer.
 ### Migration 00271: base fees and scheduled cancels are removed
 
 **Before you upgrade, run this query,** on v0.12.0 and as the database owner.
-It lists each active subscription on a plan with a base fee or billed in
-advance, and each one with a cancel scheduled for its period's end.
+It lists each active subscription that is on a plan with a base fee or
+billed in advance, that has time not billed yet on an earlier plan with a
+base fee, or that has a cancel scheduled for its period's end. A row
+names the subscription's plan (`current_plan` true) or the earlier plan.
 
 ```sql
 SET app.bypass_rls = 'on';
 SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
-       s.id AS subscription_id, s.code, p.code AS plan, p.base_amount_cents, p.currency,
-       p.base_bill_timing, s.cancel_at_period_end, s.current_billing_period_end
-FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+       s.id AS subscription_id, s.code, p.code AS plan, p.id = s.plan_id AS current_plan,
+       p.base_amount_cents, p.currency, p.base_bill_timing,
+       s.cancel_at_period_end, s.current_billing_period_end
+FROM subscriptions s
+JOIN plans p ON p.id = s.plan_id OR p.id IN (
+  SELECT b.plan_id FROM billing_intervals b
+  WHERE b.subscription_id = s.id AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start))
 WHERE s.status = 'active'
-  AND (p.base_amount_cents <> 0 OR p.base_bill_timing = 'in_advance' OR s.cancel_at_period_end)
-ORDER BY s.tenant_id, mode, s.code;
+  AND (p.base_amount_cents <> 0
+       OR (p.id = s.plan_id AND (p.base_bill_timing = 'in_advance' OR s.cancel_at_period_end)))
+ORDER BY s.tenant_id, mode, s.code, current_plan DESC, plan;
 ```
 
 On v0.11.0, a subscription's plans are on its items, so run this instead:
@@ -124,16 +131,19 @@ SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
        s.id AS subscription_id, s.code, p.code AS plan, p.base_amount_cents, p.currency,
        p.base_bill_timing, s.cancel_at_period_end, s.current_billing_period_end
 FROM subscriptions s
-LEFT JOIN subscription_items i ON i.subscription_id = s.id AND i.deleted_at IS NULL
-LEFT JOIN plans p ON p.id = i.plan_id
+LEFT JOIN plans p ON p.id IN (
+  SELECT i.plan_id FROM subscription_items i WHERE i.subscription_id = s.id AND i.deleted_at IS NULL
+  UNION
+  SELECT b.plan_id FROM billing_intervals b
+  WHERE b.subscription_id = s.id AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start))
 WHERE s.status = 'active'
   AND (p.base_amount_cents <> 0 OR p.base_bill_timing = 'in_advance' OR s.cancel_at_period_end)
 ORDER BY s.tenant_id, mode, s.code;
 ```
 
 - **No row:** there is nothing to do.
-- **A plan with a base fee, or billed in advance:** the migration stops and
-  names the subscription. After the upgrade, the fee would not be billed. A
+- **A plan with a base fee, or billed in advance (`current_plan` true):**
+  the migration stops and names the subscription. After the upgrade, the fee would not be billed. A
   plan billed in advance has also invoiced its period in progress already,
   under that period's dates, so that period's close would fail on every
   try. A used plan's fee cannot change, so do this first, on v0.12.0:
@@ -143,6 +153,22 @@ ORDER BY s.tenant_id, mode, s.code;
      To bill a whole period's fee in arrears first, cancel right after that
      period's invoice is made.
   3. Create a subscription for the customer on the new plan.
+- **An earlier plan with a base fee (`current_plan` false):** part of the
+  time not billed yet was on that plan. A plan change an earlier release
+  made in a period still open leaves this, and so does a scheduled change
+  that applied before the ended period was billed. The migration stops and
+  names the subscription: after the upgrade, that fee would not be billed.
+  On v0.12.0:
+  - **If its period has ended** (`current_billing_period_end` is past),
+    retry billing for the subscription, with
+    `POST /v1/subscriptions/{id}/retry-billing` or **Retry billing** on its
+    page, so the ended period is billed. Then run the query again. If
+    billing keeps failing, see
+    [Billing is failing](ops/runbook/billing-failing.md).
+  - **If its period is in progress,** cancel the subscription now, which
+    bills that fee for the days so far, and create a subscription for the
+    customer on a plan with no fee. Or upgrade once the period has ended
+    and is billed.
 - **A cancel scheduled for the period's end:** the migration stops and
   names the subscription. After the upgrade, the cancel would never take
   effect, and the customer would go on being billed. Do one of these first,

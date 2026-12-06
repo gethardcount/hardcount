@@ -7,9 +7,11 @@
 SET LOCAL app.bypass_rls = 'on';
 
 -- The DO block stops the migration, which then changes nothing, while an
--- active subscription is on a plan with a fee or billed in advance, or has a
+-- active subscription is on a plan with a fee or billed in advance, has time
+-- not billed yet on an earlier plan with a fee (billing_intervals), or has a
 -- cancel scheduled for its period's end. It names each one. Without it:
---   - the fee would no longer be billed;
+--   - the fee would no longer be billed, on the subscription's plan or on an
+--     earlier plan for time not billed yet;
 --   - a plan billed in advance has invoiced its period in progress already,
 --     under that period's dates, so that period's close would fail on every
 --     try;
@@ -28,6 +30,16 @@ BEGIN
                           p.base_amount_cents, p.currency, replace(p.base_bill_timing, '_', ' ')) AS line
               FROM subscriptions s JOIN plans p ON p.id = s.plan_id
              WHERE s.status = 'active' AND (p.base_amount_cents <> 0 OR p.base_bill_timing = 'in_advance')
+            UNION ALL
+            SELECT DISTINCT s.tenant_id, s.livemode, s.code, s.id,
+                   format(E'\n  account %s, %s mode: subscription %s (%s) has time not billed yet on plan %s (%s), with a base fee of %s cents %s',
+                          s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END, s.code, s.id, p.code, p.id,
+                          p.base_amount_cents, p.currency)
+              FROM subscriptions s
+              JOIN billing_intervals b ON b.subscription_id = s.id
+              JOIN plans p ON p.id = b.plan_id
+             WHERE s.status = 'active' AND p.id <> s.plan_id AND p.base_amount_cents <> 0
+               AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)
             UNION ALL
             SELECT tenant_id, livemode, code, id,
                    format(E'\n  account %s, %s mode: subscription %s (%s) cancels at its period''s end, %s',
