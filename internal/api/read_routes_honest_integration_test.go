@@ -35,8 +35,7 @@ func TestReadRoutesHonest(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "honest-plan", "name": "Honest Plan", "currency": "USD",
-		"billing_interval": "monthly",
-		"prices":           []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
+		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body
 	planID := flowStr(plan, "id")
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
@@ -46,8 +45,7 @@ func TestReadRoutesHonest(t *testing.T) {
 	}).want(t, 201, "create customer").body, "id")
 	call("POST", "/v1/subscriptions", map[string]any{
 		"code": "honest-sub", "display_name": "Honest Subscription", "customer_id": customerID,
-		"plan_id":      planID,
-		"billing_time": "anniversary",
+		"plan_id": planID,
 	}).want(t, 201, "create subscription")
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "honest-cust", "event_name": "honest_calls",

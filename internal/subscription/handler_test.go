@@ -68,7 +68,6 @@ func seedSubAt(t *testing.T, store *memStore, tenantID, custID, initialPlan stri
 		Code:        fmt.Sprintf("sub-%d", len(store.subs)+1),
 		DisplayName: "Test Sub", CustomerID: custID,
 		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		PlanID:                    initialPlan,

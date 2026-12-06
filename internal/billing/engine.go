@@ -2079,12 +2079,10 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, err
 	}
 
-	// The period this close opens: domain.NextBillingPeriodEnd, so a
-	// calendar-billing sub whose anchor day drifted from a prior
-	// plan-interval change re-aligns to the next calendar boundary instead of
-	// carrying the drifted day forward.
+	// The period this close opens runs to the first of the next month. After
+	// a period an earlier release ended mid-month, that is a short one.
 	nextPeriodStart := periodEnd
-	nextPeriodEnd := domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plans[sub.PlanID].BillingInterval, billingLoc, sub.BillingAnchorDay)
+	nextPeriodEnd := domain.NextBillingPeriodEnd(periodEnd, billingLoc)
 
 	// Close the period without an invoice when it has no lines. A period whose
 	// lines add up to $0 (usage at a $0 price, say) still gets a $0 invoice,

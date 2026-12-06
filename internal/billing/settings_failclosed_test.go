@@ -142,8 +142,7 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD",
-				BillingInterval: domain.BillingMonthly},
+			"pln_api": {ID: "pln_api", Name: "API", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api": {ID: "mtr_api", EventName: "api", Name: "API Calls",

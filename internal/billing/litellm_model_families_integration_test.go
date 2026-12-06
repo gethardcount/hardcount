@@ -90,15 +90,15 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-fam", DisplayName: "Families", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 
 	return &recipeTenant{
 		t: t, db: db, ctx: ctx, authCtx: auth.WithTenantID(ctx, tenantID),

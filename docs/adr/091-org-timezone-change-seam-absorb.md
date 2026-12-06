@@ -1,6 +1,6 @@
 # ADR-091: An org-timezone change never overbills a subscription — absorb/prorate the re-anchor "seam"
 
-**Status:** Accepted (2026-07-14). Keeps [ADR-077](077-org-level-billing-timezone.md) (one org-level billing timezone) and [ADR-058](058-billing-date-math-tenant-timezone.md) (civil-midnight DST-exact anchoring). The full billing/display decouple is the deferred root fix — [ADR-092](092-split-billing-timezone-from-display.md), triggered by a design partner needing multi-timezone billing.
+**Status:** Accepted (2026-07-14; amended 2026-12-06: no anniversary or yearly seam is left, see the [amendment](#amendment-2026-12-06-no-anniversary-or-yearly-seam)). Keeps [ADR-077](077-org-level-billing-timezone.md) (one org-level billing timezone) and [ADR-058](058-billing-date-math-tenant-timezone.md) (civil-midnight DST-exact anchoring). The full billing/display decouple is the deferred root fix — [ADR-092](092-split-billing-timezone-from-display.md), triggered by a design partner needing multi-timezone billing.
 **Context:** money-path review of the ADR-058 + ADR-077 interaction. Reproduced live on the dev server; the anniversary/yearly case found by a 15-agent adversarial review.
 
 ## Summary
@@ -106,3 +106,10 @@ Still wrong, because a period does not carry the cycle or the zone it was opened
 - A full cycle opened on anchor 29 to 31 east of the current zone is prorated at a trial end (Jan 31 to Feb 28 opened in Asia/Kolkata, read in UTC: 28/29).
 
 A later change stores the cycle a period was opened with, written by the truncating swap and by a change of the tenant's zone, and removes all three.
+
+## Amendment 2026-12-06: no anniversary or yearly seam
+
+Anniversary billing and yearly plans are removed (migration 00272), so the
+anniversary and yearly seam is gone. A change of zone can still leave a short
+period before the next first, read in the new zone. It bills only its
+usage: a plan has no base fee since migration 00271.

@@ -218,12 +218,6 @@ card shows the prices as a rate card, one row per model with a column per
 token type, priced per 1M tokens. Select a price to change or remove it; the
 card says which of the two applies before you save.
 
-## Usage on a yearly plan
-
-A subscription bills its plan's usage on the plan's billing period. So on
-a yearly plan, usage is billed once a year, on the invoice at the end of the
-year.
-
 ## Price a Claude model Hardcount does not know
 
 A Claude name from LiteLLM that Hardcount does not know keeps, in `model`,

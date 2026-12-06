@@ -61,9 +61,9 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-concurrency", DisplayName: "Concurrency Sub",
-		CustomerID: cust.ID,
-		PlanID:     plan.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		CustomerID:                cust.ID,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
@@ -71,7 +71,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 		t.Fatalf("create subscription: %v", err)
 	}
 	// Make exactly one period due: next_billing_at = periodEnd.
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 
 	// Pin the clock just past period_end so only one period is due.
@@ -154,13 +154,13 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-race2", DisplayName: "Race2", CustomerID: cust.ID,
 		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
+		Status: domain.SubscriptionActive, StartedAt: &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
 	if err != nil {
 		t.Fatalf("sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 
 	subs := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{subStore}}
@@ -236,13 +236,13 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 		sub2, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code: "sub-race3", DisplayName: "Race3", CustomerID: cust2.ID,
 			PlanID: plan.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
+			Status: domain.SubscriptionActive, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 		})
 		if err != nil {
 			t.Fatalf("sub2: %v", err)
 		}
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub2.ID, periodStart, periodEnd, periodEnd, 0)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub2.ID, periodStart, periodEnd, periodEnd)
 		useEveryMonth(t, ctx, db, tenantID, cust2.ID, meter.ID, periodStart, 100)
 		movedBefore, existsBefore := subs.moved.Load(), invs.alreadyExists.Load()
 
@@ -295,13 +295,13 @@ func TestRunCycleForTenant_BillsOnlyCallerLivemode(t *testing.T) {
 		sub, err := subStore.Create(modeCtx, tenantID, domain.Subscription{
 			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
 			PlanID: plan.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar, StartedAt: &periodStart,
+			Status: domain.SubscriptionActive, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 		})
 		if err != nil {
 			t.Fatalf("%s sub: %v", suffix, err)
 		}
-		subscriptiontest.SetBillingCycle(t, modeCtx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+		subscriptiontest.SetBillingCycle(t, modeCtx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 		useEveryMonth(t, modeCtx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 	}
 	mkSub(false, "test")

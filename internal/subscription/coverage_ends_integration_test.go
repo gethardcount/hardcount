@@ -28,7 +28,7 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	plan := func(code string, meters ...string) string {
 		t.Helper()
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
-			Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
+			Code: code, Name: code, Currency: "USD",
 			Status: domain.PlanActive,
 		}, meters...).ID
 	}

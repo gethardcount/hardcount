@@ -110,8 +110,8 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	// force from the beginning of time (ADR-130 §5).
 	plan, prices, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pln_metered", Name: "Metered Plan",
-		Currency: "USD", BillingInterval: domain.BillingMonthly,
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Currency: "USD",
+		Prices:   []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -157,10 +157,10 @@ func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, c
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			started_at, current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, 'active', 'anniversary', $7, $7, $8, $8, $9, $9)
+		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $7, $8, $8, $9, $9)
 	`, subID, f.tenantID, code, "Metered Sub", customerID, f.planID, f.cycleStart, f.cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)

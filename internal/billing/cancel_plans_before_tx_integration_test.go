@@ -344,7 +344,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		t.Fatalf("create meter: %v", err)
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "usage", Name: "Usage", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "usage", Name: "Usage", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -377,14 +377,14 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		}
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code: fmt.Sprintf("sub-many-%d", i), DisplayName: "Many", CustomerID: cust.ID,
-			PlanID: plan.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			PlanID:    plan.ID,
+			Status:    domain.SubscriptionActive,
 			StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 		})
 		if err != nil {
 			t.Fatalf("create subscription %d: %v", i, err)
 		}
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
 			CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(manySubsFinalCents), Timestamp: &usageAt,
 		}); err != nil {
@@ -547,7 +547,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	otherPlan := func(t *testing.T, r *usageCancelRig) domain.Plan {
 		t.Helper()
 		plan, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "pro-plus", Name: "Pro Plus", Currency: "USD", BillingInterval: domain.BillingMonthly,
+			Code: "pro-plus", Name: "Pro Plus", Currency: "USD",
 		})
 		if err != nil {
 			t.Fatalf("create the other plan: %v", err)
@@ -743,7 +743,7 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 	t.Run("plan changed while priced", func(t *testing.T) {
 		r := newDunningRig(t, "P1-23 dunning cancel: plan", cancelAtTheEnd())
 		plus, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "pro-plus", Name: "Pro Plus", Currency: "USD", BillingInterval: domain.BillingMonthly,
+			Code: "pro-plus", Name: "Pro Plus", Currency: "USD",
 		})
 		if err != nil {
 			t.Fatalf("create the other plan: %v", err)

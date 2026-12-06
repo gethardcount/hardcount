@@ -1,7 +1,7 @@
 # ADR-037: Trial-end and activation period anchoring
 
 **Date:** 2026-05-18
-**Status:** Accepted (amended 2026-05-18 — invoice-shape verification for `in_advance` + metered usage; hard-pause API removed in PR-8 with corrected industry framing); amended 2026-11-25: trials are removed, so only the start helper remains
+**Status:** Accepted (amended 2026-05-18 — invoice-shape verification for `in_advance` + metered usage; hard-pause API removed in PR-8 with corrected industry framing); amended 2026-11-25: trials are removed, so only the start helper remains; amended 2026-12-06: the start helper has no billing time or interval
 
 ## Summary
 
@@ -293,3 +293,9 @@ named as what Hardcount offers in place of a hard pause, is removed
 - [Stripe — Subscription billing-cycle](https://docs.stripe.com/billing/subscriptions/billing-cycle)
 - [Lago — Billing time](https://doc.getlago.com/guide/subscriptions/billing-time)
 - [Stripe — Cancel a subscription](https://docs.stripe.com/api/subscriptions/cancel) (Bug #13 — trial-cancel parity)
+
+## Amendment 2026-12-06: no billing time or interval
+
+Anniversary billing and yearly plans are removed (migration 00272).
+`firstPeriodFromStart` takes only the instant and the billing timezone, and
+returns the period from 00:00 that day to the first of the next month.

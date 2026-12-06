@@ -68,7 +68,7 @@ func TestPostgresStore_Plans(t *testing.T) {
 
 	plan, err := store.CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -121,7 +121,7 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 		{Op: pricing.PriceAdd, MeterID: meter.ID, Match: map[string]string{"model": "a", "token_type": "input"}, Shape: domain.PriceShape{Mode: domain.PricingPackage, PackageSize: 1000, PackageAmountCents: decimal.RequireFromString("0.2")}},
 	}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{
-		Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Code: "pro", Name: "Pro", Currency: "USD", Status: domain.PlanActive,
 	}, shapes)
 	if err != nil {
 		t.Fatalf("create plan with prices: %v", err)

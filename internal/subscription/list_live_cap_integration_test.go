@@ -23,8 +23,8 @@ func TestListLiveByCustomer_RefusesMoreThan1000(t *testing.T) {
 		}
 		defer postgres.Rollback(tx)
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time)
-			SELECT 'hc_sub_cap' || g, tenant_id, 'cap-' || g, display_name, customer_id, plan_id, status, billing_time
+			INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status)
+			SELECT 'hc_sub_cap' || g, tenant_id, 'cap-' || g, display_name, customer_id, plan_id, status
 			FROM subscriptions, generate_series($2::int, $3::int) g WHERE id = $1`, first.ID, from, to); err != nil {
 			t.Fatal(err)
 		}

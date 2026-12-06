@@ -58,7 +58,7 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 		return len(plans)
 	}
 	body := func(code, extra string) string {
-		return `{"code":"` + code + `","name":"` + code + `","currency":"USD","billing_interval":"monthly",` + extra + `}`
+		return `{"code":"` + code + `","name":"` + code + `","currency":"USD",` + extra + `}`
 	}
 
 	refusals := []struct {
@@ -138,7 +138,7 @@ func TestPriceAndOverrideCreate_RefuseUnknownField(t *testing.T) {
 		t.Fatalf("meter: %v", err)
 	}
 	plan, prices, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "strict", Name: "Strict", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "strict", Name: "Strict", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {

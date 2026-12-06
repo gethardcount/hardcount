@@ -230,7 +230,7 @@ export const api = {
   // Subscriptions
   listSubscriptions: (params?: string) =>
     apiRequest<{ data: Subscription[]; total: number }>('GET', `/subscriptions${params ? '?' + params : ''}`),
-  createSubscription: (data: { code: string; display_name: string; customer_id: string; items: { plan_id: string }[]; billing_time?: string }) =>
+  createSubscription: (data: { code: string; display_name: string; customer_id: string; items: { plan_id: string }[] }) =>
     apiRequest<Subscription>('POST', '/subscriptions', data),
 
   // Pricing
@@ -252,7 +252,7 @@ export const api = {
   // used is only on this endpoint, not the list.
   getPlan: (id: string) =>
     apiRequest<PlanDetail>('GET', `/plans/${id}`),
-  createPlan: (data: { code: string; name: string; currency: string; billing_interval: string; prices?: PriceInput[] }) =>
+  createPlan: (data: { code: string; name: string; currency: string; prices?: PriceInput[] }) =>
     apiRequest<PlanDetail>('POST', '/plans', data),
   updatePlan: (id: string, data: Partial<{ name: string; status: string }>) =>
     apiRequest<PlanDetail>('PATCH', `/plans/${id}`, data),
@@ -661,7 +661,6 @@ export interface Subscription {
   // left with no plan.
   plan_id?: string
   status: SubscriptionStatus
-  billing_time: string
   current_billing_period_start?: string
   current_billing_period_end?: string
   // Backend-authored inclusive period range ("Jun 1 – Jun 30"), rendered in the
@@ -995,7 +994,6 @@ export interface Plan {
   code: string
   name: string
   currency: string
-  billing_interval: string
   status: string
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.

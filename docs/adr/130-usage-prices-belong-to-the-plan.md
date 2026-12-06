@@ -26,7 +26,8 @@ from its next simulated period. To keep old customers on an old price, put
 new customers on a new plan. A customer's negotiated price replaces one
 plan price for that customer. Prices take the plan's currency.
 
-Usage on a yearly plan is billed once a year, at the year-end invoice. The
+Usage on a yearly plan was billed once a year, at the year-end invoice;
+yearly plans are removed since 2026-12-06 (migration 00272). The
 base fee stays locked while the plan is used (PR-7, which would have moved
 it to the next-period rule, was cut on 2026-10-27). Recipes
 create meters and plans only; they no longer change dunning or webhook

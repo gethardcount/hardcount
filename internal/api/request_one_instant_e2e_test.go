@@ -78,7 +78,7 @@ func newInstantRig(t *testing.T, live bool) *instantRig {
 		"event_name": "instant_calls", "name": "Calls", "unit": "calls",
 	}, http.StatusCreated)
 	plan := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-		"code": "one-instant", "name": "One instant", "currency": "USD", "billing_interval": "monthly",
+		"code": "one-instant", "name": "One instant", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meter["id"], "mode": "per_unit", "unit_amount_cents": "1"}},
 	}, http.StatusCreated)
 	r.planID = plan["id"].(string)

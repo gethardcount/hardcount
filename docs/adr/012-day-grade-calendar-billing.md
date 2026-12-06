@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing)
 
 ## Status
 Accepted
@@ -342,3 +342,11 @@ first period and a cancel bill only the usage of their windows. Period
 boundaries still snap to midnight in the billing timezone, and usage keeps
 the windows of the amendment of 2026-10-22. Proration lines an earlier
 release issued still read.
+
+## Amendment 2026-12-06: no anniversary billing
+
+Anniversary billing and yearly plans are removed (migration 00272). Every
+subscription bills calendar months: its first period runs from 00:00 on the
+day it is created to the next first, and each period after it is a month.
+A period an earlier release opened on another day is followed by a short
+period to the next first.

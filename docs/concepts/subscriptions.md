@@ -49,27 +49,10 @@ A billing period is the stretch of time one invoice covers. It includes its
 start and not its end. Periods start and end at midnight in your account's
 billing timezone (a setting, UTC unless you change it).
 
-A plan bills monthly or yearly. `billing_time` on the subscription sets the
-day monthly periods start on:
-
-- **`calendar`, the default:** the 1st of each month. A subscription that
-  starts on June 18 has a short first period, June 18 to July 1, then
-  July 1 to August 1, and so on.
-- **`anniversary`:** the day the subscription started. A subscription that
-  starts on June 18 bills June 18 to July 18, then July 18 to August 18.
-
-Yearly plans always bill on the anniversary.
-
-When the start day does not exist in a month, the period starts on that
-month's last day, and goes back to the start day when it can. A
-subscription that starts on January 31, on anniversary billing, bills:
-
-| Period | Start | End |
-|---|---|---|
-| 1 | January 31 | February 28 (February 29 in a leap year) |
-| 2 | February 28 | March 31 |
-| 3 | March 31 | April 30 |
-| 4 | April 30 | May 31 |
+A period ends on the 1st of a month. A subscription that starts on June 18
+has a short first period, June 18 to July 1, then July 1 to August 1, and
+so on. A period that an earlier release opened may end on another day; the
+period after it runs to the next 1st.
 
 ## Another plan
 

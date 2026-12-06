@@ -375,7 +375,7 @@ function ObjectsList({ preview }: { preview: RecipePreviewResult }) {
   if (plans.length) sections.push({
     label: 'Plan',
     items: plans.map(p =>
-      `${p.name} — ${p.billing_interval}, ${p.currency}`,
+      `${p.name} — ${p.currency}`,
     ),
   })
 

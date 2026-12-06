@@ -53,11 +53,10 @@ type rawMeter struct {
 }
 
 type rawPlan struct {
-	Code            string     `yaml:"code"`
-	Name            string     `yaml:"name"`
-	Currency        string     `yaml:"currency"`
-	BillingInterval string     `yaml:"billing_interval"`
-	Prices          []rawPrice `yaml:"prices"`
+	Code     string     `yaml:"code"`
+	Name     string     `yaml:"name"`
+	Currency string     `yaml:"currency"`
+	Prices   []rawPrice `yaml:"prices"`
 
 	// Meters is decoded only to refuse it: a plan's meters are the meters
 	// it has a price for.
@@ -212,14 +211,8 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		if p.Meters != nil {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: meters is no longer accepted: a plan's meters are the meters its prices are on", raw.Key, p.Code)
 		}
-		interval := domain.BillingInterval(p.BillingInterval)
-		switch interval {
-		case domain.BillingMonthly, domain.BillingYearly:
-		default:
-			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q invalid billing_interval %q", raw.Key, p.Code, p.BillingInterval)
-		}
 		plan := domain.RecipePlan{
-			Code: p.Code, Name: p.Name, Currency: p.Currency, BillingInterval: interval,
+			Code: p.Code, Name: p.Name, Currency: p.Currency,
 		}
 		for i, rp := range p.Prices {
 			price, err := parsePrice(fmt.Sprintf("recipe %q: plan %q: prices[%d]", raw.Key, p.Code, i), rp, meterKeys)

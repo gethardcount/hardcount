@@ -49,9 +49,12 @@ import (
 // anthropic_style 13.0.0 and openai_style 11.0.0 on 2026-12-06: a plan has no
 // base fee, so a recipe's plan has no `base_amount_cents`, and parseRecipe
 // refuses one. Prices are unchanged.
+// anthropic_style 14.0.0 and openai_style 12.0.0 on 2026-12-06: a plan bills
+// calendar months, so a recipe's plan has no `billing_interval`, and
+// parseRecipe refuses one. Prices are unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@13.0.0": "f171de1c8ffd0190e04cf3b709e5950e686cd12be17ef4237e1b9b33afd7f924",
-	"openai_style@11.0.0":    "afbb3cc2a4463becba6681c74cccfc6867e17a937d15cfdce5bb4239343350ca",
+	"anthropic_style@14.0.0": "6ab457d394bdcc3b57bf0d72c2659c8533468871a4b5a7ab6b20703411c43224",
+	"openai_style@12.0.0":    "08cdfe888ab0e09d0d0509bb01fff63f8fe569a9de4ae58849d5d198ddd2f596",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

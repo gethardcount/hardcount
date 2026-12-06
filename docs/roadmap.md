@@ -82,9 +82,6 @@ Each item waits until someone using Hardcount needs it:
   expects more than 5 million a day ([scale](scale.md#if-you-need-more)).
 - Quarterly billing, volume tiers, a start date on subscriptions, and
   currencies with no minor unit, such as JPY.
-- Monthly usage on a yearly plan, on one subscription. Today a yearly plan
-  bills its usage at the end of the year; for monthly usage, add a monthly
-  subscription ([how](ai-pricing.md#usage-on-a-yearly-plan)).
 - Billing late usage on the next invoice.
 - After a restore, turning a payment whose invoice the restore lost into
   credit for its customer. Today the catch-up lists such a payment, and the

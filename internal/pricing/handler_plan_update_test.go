@@ -23,7 +23,7 @@ func TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept(t *testing.T) {
 		t.Helper()
 		svc := NewService(newMemStore())
 		p, _, err := svc.CreatePlan(context.Background(), "tnt_test", CreatePlanInput{
-			Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+			Code: "pro", Name: "Pro", Currency: "USD",
 			Description: desc, TaxCode: taxCode,
 		})
 		if err != nil {
@@ -72,7 +72,7 @@ func TestUpdatePlan_OmittedDescriptionAndTaxCodeAreKept(t *testing.T) {
 func TestUpdatePlan_InvalidTaxCodeRefused(t *testing.T) {
 	svc := NewService(newMemStore())
 	p, _, err := svc.CreatePlan(context.Background(), "tnt_test", CreatePlanInput{
-		Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pro", Name: "Pro", Currency: "USD",
 		TaxCode: "txcd_10103001",
 	})
 	if err != nil {

@@ -103,10 +103,10 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $3, $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8)
+		) VALUES ($1, $2, $3, $3, $4, $5, 'active', $6, $7, $7, $8, $8)
 	`, subID, f.tenantID, "code-"+ext, cust.ID, planID, f.cycleStart, f.cycleEnd, now); err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestUnpricedUsage_CycleClose_CountsEachMeter(t *testing.T) {
 	}
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: "pln_unpriced_cyc", Name: "Unpriced Cyc", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{modelA(tok.ID),
+		Prices: []pricing.PriceInput{modelA(tok.ID),
 			{MeterID: single.ID, DimensionMatch: map[string]string{"region": "eu"}, PriceShape: perUnitShape("1")}},
 	})
 	if err != nil {
@@ -224,7 +224,7 @@ func TestUnpricedUsage_ImmediateCancel_NoInvoice_Counted(t *testing.T) {
 	tok := tokensMeter(t, ctx, f, "tok_cxl")
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: "pln_unpriced_cxl", Name: "Unpriced Cxl", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{modelA(tok.ID)},
+		Prices: []pricing.PriceInput{modelA(tok.ID)},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -273,7 +273,7 @@ func TestUnpricedUsage_ImmediateCancelTx_WithInvoice_Counted(t *testing.T) {
 	tok := tokensMeter(t, ctx, f, "tok_cxltx")
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: "pln_unpriced_cxltx", Name: "Unpriced Cxl Tx", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{modelA(tok.ID)},
+		Prices: []pricing.PriceInput{modelA(tok.ID)},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -338,7 +338,7 @@ func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 	tok := tokensMeter(t, ctx, f, "tok_paf")
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: "pln_paf", Name: "Priced Mid-Period", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
+		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: perUnitShape("1")}, modelA(tok.ID)},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

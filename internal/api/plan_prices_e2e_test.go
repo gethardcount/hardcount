@@ -120,7 +120,7 @@ func (r *ppRig) plan(code string, prices ...map[string]any) (string, []string) {
 		prices = []map[string]any{}
 	}
 	out := r.must(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly", "prices": prices,
+		"code": code, "name": code, "currency": "USD", "prices": prices,
 	}, http.StatusCreated)
 	var ids []string
 	for _, p := range flowList(out, "prices") {
@@ -147,14 +147,14 @@ func (r *ppRig) editTo(planID, priceID, cents, effective string) {
 	}
 }
 
-// subscribe starts a subscription now (at, or real now) on planID, billed on
-// the anniversary of its start. It returns the subscription id and its
-// first period.
+// subscribe starts a subscription now (at, or real now) on planID. It
+// returns the subscription id and its first period, which ends on the first
+// of the next month.
 func (r *ppRig) subscribe(at time.Time, customerID, planID string) (string, time.Time, time.Time) {
 	r.t.Helper()
 	r.seq++
 	out := r.must(at, http.MethodPost, "/v1/subscriptions", map[string]any{
-		"code": fmt.Sprintf("pp-sub-%d", r.seq), "display_name": "PP", "customer_id": customerID, "billing_time": "anniversary",
+		"code": fmt.Sprintf("pp-sub-%d", r.seq), "display_name": "PP", "customer_id": customerID,
 		"plan_id": planID,
 	}, http.StatusCreated)
 	start := ppTime(r.t, flowStr(out, "current_billing_period_start"))
@@ -310,20 +310,10 @@ func sortedCents(m map[string]int64) []string {
 // midpoint is an instant halfway through [a, b).
 func midpoint(a, b time.Time) time.Time { return a.Add(b.Sub(a) / 2) }
 
-// monthAfter is the end of the anniversary-monthly period that starts at p,
-// for a subscription whose anchor day is anchorDay (its first period's start
-// day; the rigs' tenants bill in UTC). It is the engine's own step.
-// p.AddDate(0, 1, 0) is not: it overflows a short month (Aug 31 + 1 month =
-// Oct 1), where the engine clamps to the anchor day (ADR-055: Jul 31, Aug 31,
-// Sep 30, Oct 31).
-func monthAfter(p time.Time, anchorDay int) time.Time {
-	return domain.NextBillingPeriodEnd(p, domain.BillingTimeAnniversary, domain.BillingMonthly, time.UTC, anchorDay)
-}
-
-// yearAfter is monthAfter for a yearly period: a Feb 29 anchor ends on
-// Feb 28 the next year, where AddDate(1, 0, 0) gives Mar 1.
-func yearAfter(p time.Time, anchorDay int) time.Time {
-	return domain.NextBillingPeriodEnd(p, domain.BillingTimeAnniversary, domain.BillingYearly, time.UTC, anchorDay)
+// monthAfter is the end of the period that starts at p: the engine's own
+// step (the rigs' tenants bill in UTC).
+func monthAfter(p time.Time) time.Time {
+	return domain.NextBillingPeriodEnd(p, time.UTC)
 }
 
 // recent is an instant between start and now, for usage in the open period.
@@ -415,7 +405,7 @@ func TestE2E_PlanPrices_TiesRefusedWhenSaved(t *testing.T) {
 
 	// One request with two tying prices: the plan is not created.
 	code, out, raw := r.do(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
-		"code": "tied", "name": "tied", "currency": "USD", "billing_interval": "monthly",
+		"code": "tied", "name": "tied", "currency": "USD",
 		"prices": []map[string]any{
 			perUnit(tokens, "1", map[string]string{"model": "a"}),
 			perUnit(tokens, "1", map[string]string{"region": "eu"}),
@@ -600,7 +590,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	catchAll := ids[0]
 	cust := r.customer("pp-used")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	p2 := monthAfter(p1, p0.Day())
+	p2 := monthAfter(p1)
 	r.ingest(time.Time{}, "pp-used", "tokens", 10, recent(p0), map[string]string{"model": "a"})
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"mode": "per_unit", "unit_amount_cents": "2"}, http.StatusOK)
@@ -657,7 +647,7 @@ func TestE2E_PlanPrices_RemovalEndsOverrides(t *testing.T) {
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-ro")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	p2 := monthAfter(p1, p0.Day())
+	p2 := monthAfter(p1)
 	o := r.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
 		"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4", "reason": "negotiated",
 	}, http.StatusCreated)
@@ -700,7 +690,7 @@ func TestE2E_PlanPrices_OverrideFromTheNextPeriod(t *testing.T) {
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-onp")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	p2 := monthAfter(p1, p0.Day())
+	p2 := monthAfter(p1)
 	r.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
 		"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
 	}, http.StatusCreated)
@@ -716,8 +706,9 @@ func TestE2E_PlanPrices_OverrideFromTheNextPeriod(t *testing.T) {
 // TestE2E_PlanPrices_OverrideDeletedMidPeriod: an override deleted while a
 // period is open leaves that period at the negotiated rate; the next period
 // is at list (ADR-130 §6). An override is stamped with the database's
-// clock, so the subscription starts 40 days ago and the delete, now, falls
-// in P1. The override is dated back into P0, so P1 is its first period.
+// clock, so the subscription starts ten days before this month and the
+// delete, now, falls in P1, this month. The override is dated back into P0,
+// so P1 is its first period.
 //
 // Mutation: stamp the delete at the period start it falls in, and P1 bills
 // the list price.
@@ -726,9 +717,10 @@ func TestE2E_PlanPrices_OverrideDeletedMidPeriod(t *testing.T) {
 	calls := r.meter("calls")
 	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
 	cust := r.customer("pp-odm")
-	sub, p0, p1 := r.subscribe(time.Now().UTC().AddDate(0, 0, -40), cust, plan)
-	p2 := monthAfter(p1, p0.Day())
-	p3 := monthAfter(p2, p0.Day())
+	now := time.Now().UTC()
+	sub, p0, p1 := r.subscribe(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -10), cust, plan)
+	p2 := monthAfter(p1)
+	p3 := monthAfter(p2)
 	o := r.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
 		"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
 	}, http.StatusCreated)
@@ -762,7 +754,7 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 		t.Errorf("meter with a default price: %d %s, want 422 unknown field", code, raw)
 	}
 	if code, out, raw := r.do(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
-		"code": "m", "name": "m", "currency": "USD", "billing_interval": "monthly", "meter_ids": []string{calls},
+		"code": "m", "name": "m", "currency": "USD", "meter_ids": []string{calls},
 	}); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "meter_ids" {
 		t.Errorf("plan with meter_ids: %d %s, want 422 unknown field", code, raw)
 	}

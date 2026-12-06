@@ -108,7 +108,6 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 			CustomerID:                cust.ID,
 			PlanID:                    plan,
 			Status:                    domain.SubscriptionActive,
-			BillingTime:               domain.BillingTimeCalendar,
 			StartedAt:                 &periodStart,
 			CurrentBillingPeriodStart: &periodStart,
 			CurrentBillingPeriodEnd:   &periodEnd,
@@ -118,7 +117,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 		}
 		// next_billing_at = periodEnd makes the sub due the moment the clock
 		// passes the period close.
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 1)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 		useEveryMonth(t, ctx, db, tenantID, cust.ID, meter, periodStart, billedCents)
 		subIDs = append(subIDs, sub.ID)
 	}
@@ -384,14 +383,13 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 		CustomerID:                healthy.CustomerID,
 		PlanID:                    planID,
 		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeCalendar,
 		StartedAt:                 &start,
 		CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,
 	})
 	if err != nil {
 		t.Fatalf("create failing sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, seed.tenantID, sub.ID, start, end, end, 1)
+	subscriptiontest.SetBillingCycle(t, ctx, db, seed.tenantID, sub.ID, start, end, end)
 	// Raw SQL: no writer leaves an active subscription with no billing
 	// interval, which is why the close refuses one.
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, seed.tenantID)

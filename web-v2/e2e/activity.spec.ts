@@ -37,7 +37,6 @@ function subscribe(customerId: string, planId: string): Promise<Subscription> {
     display_name: `E2E Activity ${id}`,
     customer_id: customerId,
     plan_id: planId,
-    billing_time: 'anniversary',
   })
 }
 

@@ -40,8 +40,7 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "lifecycle-monthly", Name: "Lifecycle", Currency: "USD",
-		BillingInterval: domain.BillingMonthly,
-		Status:          domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -86,7 +85,7 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 		// create's interval writer (ADR-101) requires.
 		s := domain.Subscription{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
+			Status:                    domain.SubscriptionActive,
 			CurrentBillingPeriodStart: bivPS(time.Now().UTC()),
 			CurrentBillingPeriodEnd:   bivPE(time.Now().UTC()),
 			PlanID:                    plan.ID,

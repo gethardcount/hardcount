@@ -21,7 +21,6 @@ export function createPlan(currency = 'USD'): Promise<Plan> {
     code: `e2e-plan-${id}`,
     name: `E2E Plan ${id}`,
     currency,
-    billing_interval: 'monthly',
   })
 }
 
@@ -61,7 +60,6 @@ export function createSubscription(customerId: string, planId: string): Promise<
     display_name: `E2E Subscription ${id}`,
     customer_id: customerId,
     plan_id: planId,
-    billing_time: 'anniversary',
   })
 }
 
@@ -86,7 +84,6 @@ export async function billedCustomer() {
     code: `e2e-usage-plan-${id}`,
     name: `E2E Usage Plan ${id}`,
     currency: 'USD',
-    billing_interval: 'monthly',
   })
   const meter = await createMeter()
   await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '100' })

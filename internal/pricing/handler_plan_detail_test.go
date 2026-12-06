@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-
-	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // TestGetPlan_Used: GET /v1/plans/{id} carries whether the plan is used,
@@ -17,7 +15,7 @@ func TestGetPlan_Used(t *testing.T) {
 		store := newMemStore()
 		svc := NewService(store)
 		p, _, err := svc.CreatePlan(context.Background(), "tnt_test", CreatePlanInput{
-			Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
+			Code: "pro", Name: "Pro", Currency: "USD",
 		})
 		if err != nil {
 			t.Fatalf("seed: %v", err)

@@ -67,7 +67,7 @@ func TestE2E_CustomerArchive_NamesTheSubscriptionsThatStillBill(t *testing.T) {
 	create := func(code, name string) string {
 		plan, _ := r.plan(code)
 		return flowStr(r.must(time.Time{}, http.MethodPost, "/v1/subscriptions", map[string]any{
-			"code": code, "display_name": name, "customer_id": cust, "plan_id": plan, "billing_time": "calendar",
+			"code": code, "display_name": name, "customer_id": cust, "plan_id": plan,
 		}, http.StatusCreated), "id")
 	}
 	first, second, third := create("a", "First"), create("b", "Second"), create("c", "Third")

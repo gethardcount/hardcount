@@ -187,7 +187,7 @@ test('create a subscription for a customer', async ({ page }) => {
 test('a customer already on the plan is not put on it again', async ({ page }) => {
   const plan = await createPlan()
   const customer = await createCustomer()
-  await api('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id, billing_time: 'calendar' })
+  await api('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id })
   const [first] = (await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)).data
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
@@ -383,7 +383,6 @@ test('a next-invoice preview with no lines says no invoice is expected, with no 
   const id = uniq()
   const plan = await api<Plan>('POST', '/plans', {
     code: `e2e-free-${id}`, name: `E2E Free ${id}`, currency: 'USD',
-    billing_interval: 'monthly',
   })
   const customer = await createCustomer()
   const sub = await createSubscription(customer.id, plan.id)
@@ -795,7 +794,7 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
     event_name: `e2e_gb_hours_${id}`, name: `E2E GB-hours ${id}`, unit: 'GB-hour',
   })
   const plan = await api<Plan>('POST', '/plans', {
-    code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD', billing_interval: 'monthly',
+    code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '1' }],
   })
   const customer = await createCustomer()
@@ -1501,7 +1500,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
 
   // A plan that prices tokens for another model only.
   const plan = await api<{ id: string }>('POST', '/plans', {
-    code: `noprice-${id}`, name: `No price ${id}`, currency: 'USD', billing_interval: 'monthly',
+    code: `noprice-${id}`, name: `No price ${id}`, currency: 'USD',
     prices: [{ meter_id: tokens.id, dimension_match: { model: 'claude-other' }, mode: 'per_unit', unit_amount_cents: '1' }],
   })
   const customer = await api<Customer>('POST', '/customers', {

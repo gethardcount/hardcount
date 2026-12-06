@@ -11,13 +11,6 @@ const (
 	SubscriptionCanceled SubscriptionStatus = "canceled"
 )
 
-type SubscriptionBillingTime string
-
-const (
-	BillingTimeCalendar    SubscriptionBillingTime = "calendar"
-	BillingTimeAnniversary SubscriptionBillingTime = "anniversary"
-)
-
 // BeginningOfDayIn snaps `t` to 00:00:00 on its calendar date in `loc`,
 // returned as a UTC instant for storage. Day-grade billing requires
 // this to align UI-displayed dates with proration math.
@@ -29,11 +22,8 @@ func BeginningOfDayIn(t time.Time, loc *time.Location) time.Time {
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UTC()
 }
 
-// beginningOfMonthIn snaps `t` to the first-of-month-at-00:00 in `loc`,
-// returned as UTC. Calendar-billing anchor helper. Shared between
-// subscription.Service (creation / reset) and
-// billing.Engine (cycle close re-anchoring) so both compute the same
-// boundary from the same inputs. loc=nil falls back to UTC.
+// beginningOfMonthIn snaps `t` to 00:00 on the first of its month in `loc`,
+// returned as UTC. loc=nil falls back to UTC.
 func beginningOfMonthIn(t time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC
@@ -118,154 +108,24 @@ func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 	return startCivil.Format(layout) + " – " + inc.Format(layout) //tz:ok — both values constructed IN loc above (time.Date(..., loc)); the zone is applied at construction, not at render
 }
 
-// NextBillingPeriodEnd computes the next period's end boundary at
-// cycle close, honoring billing_time + interval. The semantics:
+// NextBillingPeriodEnd returns the end of the period a close opens at
+// periodEnd: 00:00 on the first of the next month in loc, the billing
+// timezone (ADR-077). It counts from the first of periodEnd's month, so a
+// period that ends mid-month is followed by a short one to the first, and
+// every period after that is a calendar month. A subscription's first period
+// ends on the first, and so does every period this release opens. One that
+// ends mid-month is a period an earlier release opened on the day the
+// subscription started, or a year from it.
 //
-//   - Yearly: always anniversary (periodEnd + 1 year). No industry analog
-//     for "calendar yearly stub to Jan 1"; Hardcount doesn't ship it either.
-//   - Calendar monthly: snap to first-of-next-month in tenant TZ, so the
-//     boundary is always the 1st regardless of the input day-of-month
-//     (anchorDay is unused on this path). A high day-of-month only reaches
-//     here transiently — the first-period stub when a sub is created on
-//     the 29th/30th/31st.
-//   - Anniversary monthly: advance to the anchor day-of-month, clamped to the
-//     target month's last day (ADR-055), from the stored anchorDay — so a
-//     Jan-31 anchor yields Jan 31, Feb 28, Mar 31, … and never ratchets off
-//     month-end.
-//
-// Returns the new periodEnd. The new periodStart = the old periodEnd
-// at every cycle close (continuous coverage). Caller passes
-// `next_billing_at = new periodEnd` so the scheduler picks the sub up
-// at the right boundary.
-//
-// Replaces the legacy interval-only `advanceBillingPeriod(from, interval)`
-// used in cycle close, which silently preserved a drifted anchor across
-// plan-interval changes (industry-standard per Stripe-flexible / Lago /
-// Chargebee but conflicts with the operator's calendar-billing intent).
-func NextBillingPeriodEnd(periodEnd time.Time, billingTime SubscriptionBillingTime, interval BillingInterval, loc *time.Location, anchorDay int) time.Time {
-	if interval == BillingYearly {
-		// Anniversary yearly: advance in tenant TZ (ADR-058) AND clamp the
-		// anchor day to the target month's length (ADR-055) so a Feb-29
-		// (leap) anchor bills Feb 28 in non-leap years and restores to Feb 29
-		// the next leap year — instead of Go's AddDate overflowing Feb 29 +
-		// 1yr to Mar 1 and ratcheting the anniversary off February forever.
-		return advanceAnchored(periodEnd, interval, loc, anchorDay)
-	}
-	if billingTime == BillingTimeCalendar {
-		// Snap to the 1st of periodEnd's month in tenant TZ, THEN add a
-		// month — so a day-29/30/31 anchor never overflows a short month.
-		// Pre-fix this added the month first (Jan 31 + 1mo = Mar 3 in Go's
-		// overflow), then snapped to the 1st of the *result's* month →
-		// Mar 1, silently skipping February (ADR-058 Root C). Adding the
-		// month in `loc` also keeps the boundary in the tenant's zone.
-		// anchorDay is irrelevant here — calendar always lands on the 1st.
-		return addIntervalIn(beginningOfMonthIn(periodEnd, loc), BillingMonthly, loc)
-	}
-	// Anniversary monthly: advance to the same day-of-month, clamped to the
-	// target month's last day (ADR-055). Computed from the stored anchorDay,
-	// not periodEnd's (possibly already month-end-clamped) day, so a Jan-31
-	// anchor restores to the 31st in long months: Jan 31, Feb 28, Mar 31, …
-	return advanceAnchored(periodEnd, interval, loc, anchorDay)
-}
-
-// advanceAnchored advances `t` by one interval (+1 month / +1 year) in tenant
-// TZ, placing the operator's original anchor day-of-month CLAMPED to the
-// target month's last day. This is the ADR-055 fix for the anniversary
-// month-end ratchet: because the historical advance added onto the previously
-// computed (already-drifted) boundary, a day-29/30/31 anchor permanently lost
-// its billing day after the first short month (Jan 31 → Mar 3 → Apr 3 …).
-// Clamping from the stored anchorDay both prevents the overflow AND restores
-// the higher day in long months (min(anchorDay, lastDay)), matching Stripe /
-// Chargebee / Lago end-of-month behavior.
-//
-// anchorDay <= 0 means "unknown" (legacy rows pre-migration-0120): we fall
-// back to the historical addIntervalIn path so the column is additive and the
-// behavior is unchanged when it is unset.
-func advanceAnchored(t time.Time, interval BillingInterval, loc *time.Location, anchorDay int) time.Time {
+// The month is added in loc, not to the UTC instant, so the boundary stays
+// at midnight there across DST changes and month lengths (ADR-058). Taking
+// the first of the month before adding keeps January 31 from overflowing
+// past February. loc=nil falls back to UTC.
+func NextBillingPeriodEnd(periodEnd time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC
 	}
-	if anchorDay <= 0 {
-		return addIntervalIn(t, interval, loc)
-	}
-	local := t.In(loc)
-	var year int
-	var month time.Month
-	if interval == BillingYearly {
-		year, month = local.Year()+1, local.Month()
-	} else {
-		// First-of-next-month normalizes December → January of next year.
-		fn := time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, loc)
-		year, month = fn.Year(), fn.Month()
-	}
-	day := anchorDay
-	if last := lastDayOfMonthIn(year, month, loc); day > last {
-		day = last
-	}
-	return time.Date(year, month, day, local.Hour(), local.Minute(), local.Second(), local.Nanosecond(), loc).UTC()
-}
-
-// lastDayOfMonthIn returns the last calendar day (28/29/30/31) of the given
-// year+month in loc. Uses the day-0-of-next-month trick, which Go normalizes
-// (month+1 wraps December → January of the next year correctly).
-func lastDayOfMonthIn(year int, month time.Month, loc *time.Location) int {
-	return time.Date(year, month+1, 0, 0, 0, 0, 0, loc).Day()
-}
-
-// AnchorDayFor returns the billing anchor day-of-month (1..31) to persist for a
-// subscription, read from the first period's start in the tenant TZ. It is the
-// stable reference advanceAnchored clamps against. Calendar-monthly subs return
-// 0 (their boundary is always the 1st, so the anchor is meaningless and the
-// clamp must not fire on the proration denominator); yearly and
-// anniversary-monthly subs return the real day-of-month.
-func AnchorDayFor(periodStart time.Time, billingTime SubscriptionBillingTime, interval BillingInterval, loc *time.Location) int {
-	if loc == nil {
-		loc = time.UTC
-	}
-	if interval != BillingYearly && billingTime == BillingTimeCalendar {
-		return 0
-	}
-	return periodStart.In(loc).Day()
-}
-
-// addIntervalIn advances `t` by one billing interval (+1 month, or +1 year for
-// yearly), performing the calendar add in `loc` so the result is anchored to
-// the tenant's timezone rather than `t`'s ambient Location or the host
-// time.Local (ADR-058). Returns a UTC instant. loc=nil falls back to UTC.
-//
-// This is the single fix for the timezone date-math defect class: every
-// month/year advance MUST go through here (or NextBillingPeriodEnd, which
-// does), so the result no longer varies with whether the input time.Time was
-// freshly built in UTC or DB-scanned as time.Local. Day-grade adds are not
-// TZ-invariant either: N days on a UTC instant is N×24h, which crosses a DST
-// change one hour off civil time. Due dates use AddDaysIn.
-func addIntervalIn(t time.Time, interval BillingInterval, loc *time.Location) time.Time {
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := t.In(loc)
-	if interval == BillingYearly {
-		return local.AddDate(1, 0, 0).UTC()
-	}
-	return local.AddDate(0, 1, 0).UTC()
-}
-
-// AddBillingInterval returns t advanced by exactly one billing interval —
-// the anniversary advance: +1 year for yearly, otherwise +1 month, on
-// anchorDay clamped to the target month's end (plain month arithmetic when
-// anchorDay is 0).
-//
-// Deliberately calendar-agnostic. For the calendar-snapping cycle-CLOSE
-// advance (which re-anchors to the 1st of the next month in tenant TZ), use
-// NextBillingPeriodEnd instead.
-//
-// `loc` is the tenant's billing timezone: the advance is computed in `loc`
-// (ADR-058) so the full-cycle length is independent of whether `t` was built
-// in UTC or DB-scanned as time.Local. loc=nil falls back to UTC. Pre-fix this
-// took no loc and did a bare AddDate on `t`'s ambient Location, making the
-// proration denominator host-TZ-dependent (30 vs 31 for an offset-TZ tenant).
-func AddBillingInterval(t time.Time, interval BillingInterval, loc *time.Location, anchorDay int) time.Time {
-	return advanceAnchored(t, interval, loc, anchorDay)
+	return beginningOfMonthIn(periodEnd, loc).In(loc).AddDate(0, 1, 0).UTC()
 }
 
 // PlanInterval is one row of billing_intervals (ADR-101): the plan that
@@ -295,13 +155,12 @@ type Subscription struct {
 	CustomerID  string `json:"customer_id"`
 	// PlanID is the plan the subscription bills now. It is empty only on a
 	// canceled subscription that an earlier release left with no plan.
-	PlanID                    string                  `json:"plan_id,omitempty"`
-	Status                    SubscriptionStatus      `json:"status"`
-	BillingTime               SubscriptionBillingTime `json:"billing_time"`
-	StartedAt                 *time.Time              `json:"started_at,omitempty"`
-	CanceledAt                *time.Time              `json:"canceled_at,omitempty"`
-	CurrentBillingPeriodStart *time.Time              `json:"current_billing_period_start,omitempty"`
-	CurrentBillingPeriodEnd   *time.Time              `json:"current_billing_period_end,omitempty"`
+	PlanID                    string             `json:"plan_id,omitempty"`
+	Status                    SubscriptionStatus `json:"status"`
+	StartedAt                 *time.Time         `json:"started_at,omitempty"`
+	CanceledAt                *time.Time         `json:"canceled_at,omitempty"`
+	CurrentBillingPeriodStart *time.Time         `json:"current_billing_period_start,omitempty"`
+	CurrentBillingPeriodEnd   *time.Time         `json:"current_billing_period_end,omitempty"`
 	// CurrentBillingPeriodDisplay is the human period string with the INCLUSIVE
 	// last covered day ("Jun 1, 2028 – Jun 30, 2028"), rendered date-only in the
 	// org's billing timezone (ADR-077) — the exact analogue of
@@ -311,15 +170,6 @@ type Subscription struct {
 	// so the inclusive end can't drift across the Go and TS runtimes.
 	CurrentBillingPeriodDisplay string     `json:"current_billing_period_display,omitempty"`
 	NextBillingAt               *time.Time `json:"next_billing_at,omitempty"`
-	// BillingAnchorDay is the operator's intended billing day-of-month (1..31)
-	// for yearly and anniversary-monthly subs — the stable reference the
-	// month-end clamp advances from so a Jan-31 anchor bills Jan 31, Feb 28,
-	// Mar 31, … instead of ratcheting off month-end (ADR-055). 0 for
-	// calendar-monthly subs (always the 1st) and legacy/unset rows (the
-	// advance then falls back to the historical path). Set when the
-	// subscription is created; a row an earlier release's cross-interval swap
-	// re-anchored keeps the day that swap wrote.
-	BillingAnchorDay int `json:"billing_anchor_day,omitempty"`
 	// BillingFailure is set while the billing run is failing on the work
 	// this subscription has due now, and nil otherwise (ADR-119). Composed at
 	// the store's row scan; never written through this struct.

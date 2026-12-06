@@ -51,14 +51,14 @@ func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRi
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-cycle", DisplayName: "Cycle Sub", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 	clk := clock.NewFake(now)
 	return &cycleRig{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, subID: sub.ID,
@@ -170,7 +170,7 @@ func TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod(t *testing.T) {
 	if count, runErrs := r.engine.RunCycle(r.ctx, 50, nil); count != 1 || len(runErrs) != 0 {
 		t.Fatalf("run 1 = %d invoices, errors %v; want 1, none", count, runErrs)
 	}
-	subscriptiontest.SetBillingCycle(t, r.ctx, r.db, r.tenantID, r.subID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, r.ctx, r.db, r.tenantID, r.subID, periodStart, periodEnd, periodEnd)
 
 	count, runErrs := r.engine.RunCycle(r.ctx, 50, nil)
 	if count != 0 || len(runErrs) != 1 || errs.Code(runErrs[0]) != errs.CodeInvoiceBillingPeriodTaken {

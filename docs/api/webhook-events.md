@@ -1161,7 +1161,6 @@ A subscription was created.
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "subscription": {
-      "billing_time": "calendar",
       "code": "acme-pro",
       "created_at": "2026-09-01T12:00:00Z",
       "current_billing_period_end": "2026-11-01T12:00:00Z",
@@ -1202,7 +1201,6 @@ itself). A cancel by dunning says `dunning`.
   "data": {
     "canceled_by": "operator",
     "subscription": {
-      "billing_time": "calendar",
       "code": "acme-pro",
       "created_at": "2026-09-01T12:00:00Z",
       "current_billing_period_end": "2026-11-01T12:00:00Z",

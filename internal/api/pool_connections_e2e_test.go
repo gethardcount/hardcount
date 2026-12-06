@@ -34,7 +34,7 @@ func TestE2E_PoolConnections_AsManyRequestsAtOnceAsConnections(t *testing.T) {
 		{"create a subscription", func(r *poolRig, i int) (string, string, any, int, string) {
 			cust := r.customer(i)
 			return http.MethodPost, "/v1/subscriptions", map[string]any{
-				"code": fmt.Sprintf("pool-%d", i), "display_name": "Pool", "customer_id": cust, "plan_id": r.planA, "billing_time": "calendar",
+				"code": fmt.Sprintf("pool-%d", i), "display_name": "Pool", "customer_id": cust, "plan_id": r.planA,
 			}, 201, cust
 		}},
 		{"archive a customer", func(r *poolRig, i int) (string, string, any, int, string) {
@@ -272,7 +272,7 @@ func (r *poolRig) call(method, path string, body any, want int) map[string]any {
 func (r *poolRig) plan(code string) string {
 	r.t.Helper()
 	return flowStr(r.call(http.MethodPost, "/v1/plans", map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+		"code": code, "name": code, "currency": "USD",
 		"prices": []map[string]any{},
 	}, 201), "id")
 }

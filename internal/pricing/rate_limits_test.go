@@ -306,7 +306,7 @@ func TestCreatePlanWithPricesTx_RatesTakeTheLimits(t *testing.T) {
 }
 
 func recipePlan() domain.Plan {
-	return domain.Plan{Code: "r", Name: "r", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive}
+	return domain.Plan{Code: "r", Name: "r", Currency: "USD", Status: domain.PlanActive}
 }
 
 // The recipe installer's save entrypoint takes the public route's shape

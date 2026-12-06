@@ -245,7 +245,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Name:   "billing_period_never_inverted",
 		Domain: "subscriptions",
 		Why:    "a billing period can never strictly invert (start > end)",
-		SQL:    `SELECT id, tenant_id, code, status, current_billing_period_start, current_billing_period_end, next_billing_at, billing_anchor_day FROM subscriptions WHERE current_billing_period_start IS NOT NULL AND current_billing_period_end IS NOT NULL AND current_billing_period_start > current_billing_period_end;`,
+		SQL:    `SELECT id, tenant_id, code, status, current_billing_period_start, current_billing_period_end, next_billing_at FROM subscriptions WHERE current_billing_period_start IS NOT NULL AND current_billing_period_end IS NOT NULL AND current_billing_period_start > current_billing_period_end;`,
 	},
 	{
 		Name:   "live_sub_cycle_stamps_complete_and_watermark_aligned",

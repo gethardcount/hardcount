@@ -22,7 +22,6 @@ func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		PlanID:                    "pln_1",
 		Status:                    domain.SubscriptionActive,
-		BillingTime:               domain.BillingTimeCalendar,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		NextBillingAt:             &nextBilling,
@@ -43,7 +42,6 @@ func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 		plans: map[string]domain.Plan{
 			"pln_1": {
 				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
 			},
 		},
 		meters: map[string]domain.Meter{

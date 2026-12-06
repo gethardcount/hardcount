@@ -459,7 +459,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 
 	plan := func(code string) string {
 		return flowStr(call("POST", "/v1/plans", flowReq{body: map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+			"code": code, "name": code, "currency": "USD",
 		}}).want(t, 201, "create plan "+code).body, "id")
 	}
 	starter := plan("wp-starter")
@@ -481,7 +481,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 
 	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "wp-sub", "display_name": "WP Sub", "customer_id": customerID,
-		"plan_id": starter, "billing_time": "anniversary",
+		"plan_id": starter,
 	}}).want(t, 201, "create subscription").body
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
@@ -593,7 +593,7 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		"event_name": "wpe_calls", "name": "Calls", "unit": "calls",
 	}).want(t, 201, "create meter").body, "id")
 	planID := flowStr(call("POST", "/v1/plans", map[string]any{
-		"code": "wpe-plan", "name": "wpe-plan", "currency": "USD", "billing_interval": "monthly",
+		"code": "wpe-plan", "name": "wpe-plan", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
 	}).want(t, 201, "create plan").body, "id")
 	newSub := func(code, planID string) string {
@@ -603,7 +603,7 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		}).want(t, 201, "create customer "+code).body, "id")
 		return flowStr(call("POST", "/v1/subscriptions", map[string]any{
 			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": planID, "billing_time": "anniversary",
+			"plan_id": planID,
 		}).want(t, 201, "create "+code).body, "id")
 	}
 	getSub := func(id string) map[string]any {

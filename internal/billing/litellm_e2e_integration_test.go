@@ -102,15 +102,15 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-wedge", DisplayName: "Wedge sub", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 
 	// 3. POST a realistic LiteLLM spend payload through the REAL /spend handler.
 	//    Quantities are scaled to whole-cent amounts at the recipe's

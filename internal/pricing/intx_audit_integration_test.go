@@ -93,7 +93,7 @@ func (f pricingFixture) seedPlan(t *testing.T, code string) (domain.Plan, domain
 	t.Helper()
 	m := f.seedMeter(t, code+"_meter")
 	plan, prices, err := pricing.NewService(f.store).CreatePlan(f.ctx, f.tenantID, pricing.CreatePlanInput{
-		Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: code, Name: code, Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: m.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}}},
 	})
 	if err != nil {

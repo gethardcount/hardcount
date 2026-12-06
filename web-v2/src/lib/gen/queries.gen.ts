@@ -5294,8 +5294,8 @@ export const getUpdatePlanUrl = (id: string,) => {
 
 /**
  * A field left out keeps its current value. To clear `description` or
- * `tax_code`, send an empty string. `code`, `currency` and
- * `billing_interval` cannot be changed: sending one is a 422 naming it.
+ * `tax_code`, send an empty string. `code` and `currency` cannot be
+ * changed: sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
  * `name`, `description`, `tax_code` and `status` change at once. The
@@ -12930,7 +12930,7 @@ export const getExportSubscriptionsCsvUrl = (params?: ExportSubscriptionsCsvPara
  *
  * Streams every subscription in the caller's mode, newest first,
  * from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
- * billing_time, started_at, canceled_at, current_billing_period_start,
+ * started_at, canceled_at, current_billing_period_start,
  * current_billing_period_end, next_billing_at, plan_id (the
  * subscription's plan), created_at.
  *

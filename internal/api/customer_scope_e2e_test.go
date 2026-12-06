@@ -58,7 +58,6 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 
 	resp := doPost(t, ts, "/v1/plans", aLive, map[string]any{
 		"code": "scope-plan", "name": "Scope Plan", "currency": "USD",
-		"billing_interval": "monthly",
 	})
 	assertStatus(t, resp, 201)
 	planID := readJSON(t, resp)["id"].(string)
@@ -229,7 +228,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 				prices = append(prices, map[string]any{"meter_id": m, "mode": "per_unit", "unit_amount_cents": "100"})
 			}
 			return create("POST", "/v1/plans", map[string]any{
-				"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
+				"code": code, "name": code, "currency": "USD",
 				"prices": prices,
 			})
 		}
@@ -393,7 +392,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 
 		// --- meter and price ids ---
 		{"plan create [prices[].meter_id]", "POST", fixed("/v1/plans"), func(_, f scopeRefs) any {
-			return map[string]any{"code": "p-" + suffix(f.meter), "name": "p", "currency": "USD", "billing_interval": "monthly",
+			return map[string]any{"code": "p-" + suffix(f.meter), "name": "p", "currency": "USD",
 				"prices": []map[string]any{{"meter_id": f.meter, "mode": "per_unit", "unit_amount_cents": "1"}}}
 		}, 422, "not found", 201},
 		{"plan price add [meter_id]", "POST", func(o, _ scopeRefs) string { return "/v1/plans/" + o.plan3 + "/prices" }, func(_, f scopeRefs) any {

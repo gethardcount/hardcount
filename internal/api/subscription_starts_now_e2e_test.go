@@ -37,10 +37,9 @@ var updateStartsNowGolden = flag.Bool("update-starts-now-golden", false, "rewrit
 
 // startsNowBody is a create body for the rig's customer on plan_a.
 // extra adds or overrides fields.
-func (r *lagRig) startsNowBody(code, billingTime string, extra map[string]any) map[string]any {
+func (r *lagRig) startsNowBody(code string, extra map[string]any) map[string]any {
 	body := map[string]any{
-		"code": code, "display_name": code, "customer_id": r.custID, "billing_time": billingTime,
-		"plan_id": r.planA,
+		"code": code, "display_name": code, "customer_id": r.custID, "plan_id": r.planA,
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -215,32 +214,28 @@ func checkStartsNowGolden(t *testing.T, name string, got []byte) {
 // TestCreateSubscription_StartsNowByDefault: a create is active at once. Its
 // request opens one billing interval on the subscription's plan from the
 // first period's start and bills nothing; the subscription is byte-equal to
-// the golden files. Calendar billing makes a stub to May 1; anniversary
-// billing makes a full month.
+// the golden file. Created on Apr 10, its first period is a short one to
+// May 1.
 func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
-	for _, billingTime := range []string{"calendar", "anniversary"} {
-		t.Run(billingTime, func(t *testing.T) {
-			r := newLagRigBare(t, 0)
-			out := r.must(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody("starts-now", billingTime, nil), http.StatusCreated)
-			if got := flowStr(out, "status"); got != string(domain.SubscriptionActive) {
-				t.Fatalf("status = %q, want active", got)
-			}
-			subID := flowStr(out, "id")
-			if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
-				t.Fatalf("after one create: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
-			}
-			periodStart := flowStr(out, "current_billing_period_start")
-			all := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID)
-			open := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals bi
-				JOIN subscriptions s ON s.id = bi.subscription_id
-				WHERE bi.subscription_id = $1 AND bi.starts_at = $2 AND bi.ends_at IS NULL
-				AND bi.plan_id = s.plan_id`, subID, periodStart)
-			if all != 1 || open != 1 {
-				t.Fatalf("billing intervals: %d, of which %d open from %s on the subscription's plan; want 1, open from the period start", all, open, periodStart)
-			}
-			checkStartsNowGolden(t, billingTime, r.startsNowSnapshot(subID))
-		})
+	r := newLagRigBare(t, 0)
+	out := r.must(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody("starts-now", nil), http.StatusCreated)
+	if got := flowStr(out, "status"); got != string(domain.SubscriptionActive) {
+		t.Fatalf("status = %q, want active", got)
 	}
+	subID := flowStr(out, "id")
+	if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
+		t.Fatalf("after one create: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
+	}
+	periodStart := flowStr(out, "current_billing_period_start")
+	all := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID)
+	open := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals bi
+		JOIN subscriptions s ON s.id = bi.subscription_id
+		WHERE bi.subscription_id = $1 AND bi.starts_at = $2 AND bi.ends_at IS NULL
+		AND bi.plan_id = s.plan_id`, subID, periodStart)
+	if all != 1 || open != 1 {
+		t.Fatalf("billing intervals: %d, of which %d open from %s on the subscription's plan; want 1, open from the period start", all, open, periodStart)
+	}
+	checkStartsNowGolden(t, "calendar", r.startsNowSnapshot(subID))
 }
 
 // TestCreateSubscription_RefusesAmbiguousStart: a create has no field that
@@ -260,7 +255,7 @@ func TestCreateSubscription_RefusesAmbiguousStart(t *testing.T) {
 		{"trial_days", "trial_days", map[string]any{"trial_days": 14}},
 	}
 	for i, tc := range cases {
-		code, raw := r.do(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody(fmt.Sprintf("refused-%d", i), "calendar", tc.extra))
+		code, raw := r.do(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody(fmt.Sprintf("refused-%d", i), tc.extra))
 		var body struct {
 			Error struct {
 				Param string `json:"param"`
@@ -284,7 +279,7 @@ func TestCreateSubscription_RetryCreatesOne(t *testing.T) {
 
 	t.Run("serial, same key", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
-		body := r.startsNowBody("retry-serial", "calendar", nil)
+		body := r.startsNowBody("retry-serial", nil)
 		first := r.doKey(http.MethodPost, "/v1/subscriptions", "idem-starts-now-1", startsNowAt, body)
 		if first.Code != http.StatusCreated {
 			t.Fatalf("first: %d %s", first.Code, first.Body.String())
@@ -311,7 +306,7 @@ func TestCreateSubscription_RetryCreatesOne(t *testing.T) {
 
 	t.Run("concurrent, same key", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
-		body := r.startsNowBody("retry-concurrent", "calendar", nil)
+		body := r.startsNowBody("retry-concurrent", nil)
 		const n = 4
 		codes := make([]int, n)
 		var wg sync.WaitGroup

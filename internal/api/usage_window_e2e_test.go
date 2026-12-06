@@ -31,11 +31,11 @@ func dayAt(h, m int) time.Time {
 }
 
 // newSub creates a subscription for the rig's customer at `at` on planID,
-// billed on the anniversary of its start, and points the rig at it.
+// and points the rig at it.
 func (r *lagRig) newSub(code, planID string, at time.Time) string {
 	r.t.Helper()
 	body := map[string]any{
-		"code": code, "display_name": code, "customer_id": r.custID, "billing_time": "anniversary",
+		"code": code, "display_name": code, "customer_id": r.custID,
 		"plan_id": planID,
 	}
 	out := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)

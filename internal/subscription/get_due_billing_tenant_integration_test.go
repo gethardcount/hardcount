@@ -45,15 +45,14 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 		}
 		plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 			Code: "plan-" + suffix, Name: suffix, Currency: "USD",
-			BillingInterval: domain.BillingMonthly,
-			Status:          domain.PlanActive,
+			Status: domain.PlanActive,
 		})
 		if err != nil {
 			t.Fatalf("%s plan: %v", suffix, err)
 		}
 		sub, err := store.Create(ctx, tenantID, domain.Subscription{
 			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			Status:    domain.SubscriptionActive,
 			StartedAt: &past, NextBillingAt: &past,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
 			PlanID: plan.ID,
@@ -118,15 +117,14 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 	mk := func(code string, next time.Time) string {
 		plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 			Code: "plan-" + code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly,
-			Status:          domain.PlanActive,
+			Status: domain.PlanActive,
 		})
 		if err != nil {
 			t.Fatalf("plan: %v", err)
 		}
 		s, err := store.Create(ctx, tenantID, domain.Subscription{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			Status:    domain.SubscriptionActive,
 			StartedAt: &past, NextBillingAt: &next,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
 			PlanID: plan.ID,

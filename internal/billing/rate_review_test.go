@@ -44,7 +44,7 @@ func TestCloser_FailureNamesTheSameMeterEveryRun(t *testing.T) {
 func TestPreview_UsageLinesInMeterIDOrder(t *testing.T) {
 	engine, subs, usage, pricing, _ := setupEngine()
 	for planID, meterID := range map[string]string{"pln_a": "mtr_a", "pln_b": "mtr_b"} {
-		pricing.plans[planID] = domain.Plan{ID: planID, Name: planID, Currency: "USD", BillingInterval: domain.BillingMonthly}
+		pricing.plans[planID] = domain.Plan{ID: planID, Name: planID, Currency: "USD"}
 		pricing.meters[meterID] = domain.Meter{ID: meterID, Name: meterID, Unit: "calls"}
 		pricing.prices[planID] = []domain.PlanPrice{perUnit("prc_"+meterID, meterID, 2500)}
 		usage.totals[meterID] = 10

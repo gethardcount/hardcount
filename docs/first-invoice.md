@@ -51,9 +51,9 @@ variable into the JSON for you.
 |---|---|
 | Recipe | A ready-made pricing setup that Hardcount creates in one call. |
 | Meter | Adds up the quantities of the usage events that carry one event name, here `tokens`. A plan's prices read from it. |
-| Plan | What you sell: a currency, a billing period such as monthly, and a price for each kind of usage. |
+| Plan | What you sell: a currency and a price for each kind of usage, billed each month. |
 | Customer | A person or company you bill. Its external ID is your own ID for it, such as the user ID in your database. |
-| Subscription | Puts a customer on a plan, and says when each billing month starts. |
+| Subscription | Puts a customer on a plan. Its billing months end on the 1st. |
 | Usage event | One "this customer used this much" record that your app sends. |
 | Idempotency key | A unique ID for one usage event. If you send the same event again with the same key, Hardcount counts it once. |
 
@@ -110,16 +110,14 @@ variable into the JSON for you.
    ACME Corp is now on the **Customers** page.
 
 3. **Put the customer on the plan.** This makes a subscription. It starts
-   when you create it: its first month starts at 00:00 today, in your
-   account's billing time zone. `billing_time: "anniversary"` makes each
-   month run from the day you create the subscription.
+   when you create it: its first month runs from 00:00 today, in your
+   account's billing time zone, to the 1st of next month.
 
    <!-- docs-run: command -->
    ```bash
    SUBSCRIPTION=$(jq -n --arg ref "$CUSTOMER_REF" --arg cus "$CUSTOMER_ID" --arg plan "$PLAN_ID" \
        '{code: ($ref + "-ai-api"), display_name: "ACME Corp AI API",
-         customer_id: $cus, plan_id: $plan,
-         billing_time: "anniversary"}' \
+         customer_id: $cus, plan_id: $plan}' \
      | curl -s -X POST "$HARDCOUNT/v1/subscriptions" \
        -H "Authorization: Bearer $HARDCOUNT_KEY" \
        -H "Content-Type: application/json" \

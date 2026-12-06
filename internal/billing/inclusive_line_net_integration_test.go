@@ -75,7 +75,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 				prices = append(prices, pricing.PriceInput{MeterID: m.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}})
 			}
 			plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-				Code: "incl", Name: "Inclusive", Currency: "USD", BillingInterval: domain.BillingMonthly,
+				Code: "incl", Name: "Inclusive", Currency: "USD",
 				Prices: prices,
 			})
 			if err != nil {
@@ -87,14 +87,14 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			periodEnd := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 			sub, err := subs.Create(ctx, tenantID, domain.Subscription{
 				Code: "sub-incl", DisplayName: "Inclusive", CustomerID: cust.ID,
-				PlanID: plan.ID,
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:    plan.ID,
+				Status:    domain.SubscriptionActive,
 				StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 			})
 			if err != nil {
 				t.Fatalf("create subscription: %v", err)
 			}
-			subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+			subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 
 			usageStore := usage.NewPostgresStore(db)
 			usedAt := periodStart.AddDate(0, 0, 2)

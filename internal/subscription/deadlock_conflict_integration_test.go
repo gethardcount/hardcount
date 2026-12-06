@@ -84,13 +84,13 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 		t.Fatalf("create customer: %v", err)
 	}
 	plan := createPlanPricing(t, db, ctx, tenantID, domain.Plan{
-		Code: "basic", Name: "Basic", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "basic", Name: "Basic", Currency: "USD",
 		Status: domain.PlanActive,
 	})
 	store := NewPostgresStore(db)
 	sub, err := store.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-rig", DisplayName: "sub-rig", CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &proPeriodStart,
 		CurrentBillingPeriodStart: &proPeriodStart,
 		CurrentBillingPeriodEnd:   &proPeriodEnd,

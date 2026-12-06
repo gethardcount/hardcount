@@ -21,16 +21,15 @@ import (
 // The rig is ppRig (plan_prices_e2e_test.go): a subscription starts now,
 // and the period closes run at later instants on a fake clock.
 
-// shapePlan creates a plan billed every interval with its prices, and returns
-// its id and its prices' ids in order.
-func (r *ppRig) shapePlan(code, interval string, prices ...map[string]any) (string, []string) {
+// shapePlan creates a plan with its prices, and returns its id and its
+// prices' ids in order.
+func (r *ppRig) shapePlan(code string, prices ...map[string]any) (string, []string) {
 	r.t.Helper()
 	if prices == nil {
 		prices = []map[string]any{}
 	}
 	body := map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": interval,
-		"prices": prices,
+		"code": code, "name": code, "currency": "USD", "prices": prices,
 	}
 	out := r.must(time.Time{}, http.MethodPost, "/v1/plans", body, http.StatusCreated)
 	var ids []string
@@ -202,7 +201,7 @@ usage "tokens (units)" qty=20 amount=40 price=fallback`)
 func TestPricingShapes_4_Overage(t *testing.T) {
 	r := newPPRig(t, "shape 4")
 	calls := r.meter("calls")
-	plan, ids := r.shapePlan("pro", "monthly", map[string]any{
+	plan, ids := r.shapePlan("pro", map[string]any{
 		"meter_id": calls, "dimension_match": map[string]any{}, "mode": "graduated",
 		"tiers": []map[string]any{{"up_to": 1000, "unit_amount_cents": "0"}, {"up_to": nil, "unit_amount_cents": "2"}},
 	})
@@ -216,33 +215,6 @@ func TestPricingShapes_4_Overage(t *testing.T) {
 	}
 	wantLines(t, "the period's invoice", r.cycle(sub, p0), names(ids[0], "overage"), `
 usage "calls (units)" qty=1500 amount=1000 price=overage`)
-}
-
-// TestPricingShapes_5_YearlyUsage: usage on a yearly plan is billed once a
-// year, at the year-end invoice (ADR-130 §13): 300 calls in month 2, 400 in
-// month 7 and 5,000 in month 10 all go on it. No invoice is made in between.
-func TestPricingShapes_5_YearlyUsage(t *testing.T) {
-	r := newPPRig(t, "shape 5")
-	calls := r.meter("calls")
-	yearly, yIDs := r.shapePlan("yearly", "yearly", perUnit(calls, "1", nil))
-	cust := r.customer("shape-5")
-	sub, p0, p1 := r.subscribe(time.Time{}, cust, yearly)
-	if !p1.Equal(yearAfter(p0, p0.Day())) {
-		t.Fatalf("yearly period = [%v, %v), want a year", p0, p1)
-	}
-
-	m2, m7, m10 := p0.AddDate(0, 2, 0), p0.AddDate(0, 7, 0), p0.AddDate(0, 10, 0)
-	r.ingest(time.Time{}, "shape-5", "calls", 300, m2, nil)
-	r.run(p0.AddDate(0, 3, 0)) // a month end: nothing to invoice
-	r.ingest(time.Time{}, "shape-5", "calls", 400, m7, nil)
-	r.ingest(time.Time{}, "shape-5", "calls", 5000, m10, nil)
-	r.run(p1.Add(time.Hour))
-
-	if invs := r.invoices(sub); len(invs) != 1 {
-		t.Fatalf("%d invoices, want only the year-end invoice: %+v", len(invs), invs)
-	}
-	wantLines(t, "the year-end invoice: the year's usage", r.cycle(sub, p0), names(yIDs[0], "calls"), `
-usage "calls (units)" qty=5700 amount=5700 price=calls`)
 }
 
 // TestPricingShapes_6_PrepaidCommit: a customer pays 900c for 1,000c of
@@ -280,20 +252,15 @@ usage "calls (units)" qty=300 amount=300 price=calls`)
 }
 
 // TestPricingShapes_8_GrandfatheredRateIsANewPlan: to keep early customers
-// on their rate, new customers go on a new plan. Customers on the old plan
-// are unchanged by it. An edit on the old plan applies from each of its
-// subscribers' own next billing period: A's periods start ten days before
-// B's, so for ten days A pays the new rate while B still pays the old one.
+// on their rate, new customers go on a new plan, and customers on the old
+// plan are unchanged by it. An edit on the old plan applies from its
+// subscribers' next period: the period open at the edit keeps the old rate.
 func TestPricingShapes_8_GrandfatheredRateIsANewPlan(t *testing.T) {
 	r := newPPRig(t, "shape 8")
 	calls := r.meter("calls")
 	early, eIDs := r.plan("early", perUnit(calls, "1", nil))
-	custA, custB := r.customer("shape-8a"), r.customer("shape-8b")
-	subA, a0, a1 := r.subscribe(time.Now().UTC().AddDate(0, 0, -10), custA, early)
-	subB, b0, b1 := r.subscribe(time.Time{}, custB, early)
-	if !a1.Before(b1) {
-		t.Fatalf("A's period [%v, %v) does not end before B's [%v, %v)", a0, a1, b0, b1)
-	}
+	custA := r.customer("shape-8a")
+	subA, a0, a1 := r.subscribe(time.Time{}, custA, early)
 
 	// New customers get the new rate on a new plan.
 	current, cIDs := r.plan("current", perUnit(calls, "3", nil))
@@ -302,25 +269,20 @@ func TestPricingShapes_8_GrandfatheredRateIsANewPlan(t *testing.T) {
 
 	r.editTo(early, eIDs[0], "2", "next_period")
 
-	for _, ext := range []string{"shape-8a", "shape-8b", "shape-8c"} {
-		r.ingest(time.Time{}, ext, "calls", 10, recent(b0), nil)
+	for _, ext := range []string{"shape-8a", "shape-8c"} {
+		r.ingest(time.Time{}, ext, "calls", 10, recent(a0), nil)
 	}
 	r.run(a1.Add(time.Hour))
-	// After A's period ends and before B's does, both use the old plan.
-	between := a1.Add(2 * time.Hour)
-	r.ingest(between.Add(time.Minute), "shape-8a", "calls", 10, between, nil)
-	r.ingest(between.Add(time.Minute), "shape-8b", "calls", 10, between, nil)
-	r.run(b1.Add(time.Hour))
-	r.run(monthAfter(a1, a0.Day()).Add(time.Hour))
 	r.run(c1.Add(time.Hour))
+	next := a1.Add(2 * time.Hour)
+	r.ingest(next.Add(time.Minute), "shape-8a", "calls", 10, next, nil)
+	r.run(monthAfter(a1).Add(time.Hour))
 
 	nm := names(eIDs[0], "early", cIDs[0], "current")
 	wantLines(t, "A's period open at the edit: the old rate", r.cycle(subA, a0), nm, `
 usage "calls (units)" qty=10 amount=10 price=early`)
 	wantLines(t, "A's next period: the new rate", r.cycle(subA, a1), nm, `
 usage "calls (units)" qty=10 amount=20 price=early`)
-	wantLines(t, "B's period open at the edit, through the days A pays the new rate: the old rate", r.cycle(subB, b0), nm, `
-usage "calls (units)" qty=20 amount=20 price=early`)
 	wantLines(t, "C on the new plan: its rate", r.cycle(subC, c0), nm, `
 usage "calls (units)" qty=10 amount=30 price=current`)
 }

@@ -210,10 +210,10 @@ func (lf *liveFixture) addSub(t *testing.T, planID string, start, end time.Time)
 	now := time.Now().UTC()
 	lf.exec(t, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status, billing_time,
+			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at, livemode
-		) VALUES ($1, $2, $3, 'Second Sub', $4, $5, 'active', 'anniversary', $6, $7, $7, $8, $8, false)
+		) VALUES ($1, $2, $3, 'Second Sub', $4, $5, 'active', $6, $7, $7, $8, $8, false)
 	`, subID, lf.tenantID, "code-"+subID, lf.customerID, planID, start, end, now)
 	lf.exec(t, `
 		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source, livemode)
@@ -284,7 +284,7 @@ func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T)
 		t.Fatalf("create meter: %v", err)
 	}
 	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_tok", Name: "Tok Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pln_tok", Name: "Tok Plan", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: tok.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -373,7 +373,7 @@ func TestLiveBalance_TwoSubscriptionsDifferentCycles_EachOwnWindow(t *testing.T)
 		t.Fatalf("create meter: %v", err)
 	}
 	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_tokens", Name: "Tokens Plan", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pln_tokens", Name: "Tokens Plan", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: tokens.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -483,7 +483,7 @@ func TestInvoicedCredit(t *testing.T) {
 	// The service refuses a customer two currencies, so the second
 	// subscription is made by raw SQL, as one from before that rule.
 	eur, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_eur", Name: "EUR Plan", Currency: "EUR", BillingInterval: domain.BillingMonthly,
+		Code: "pln_eur", Name: "EUR Plan", Currency: "EUR",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -569,7 +569,7 @@ func TestLiveBalance_CountsEverySubscriptionPastOnePage(t *testing.T) {
 	lf.ingestUsage(t, lf.ctx, 25, 100) // $25.00 on the fixture subscription
 
 	empty, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_no_meters", Name: "No Meters", Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: "pln_no_meters", Name: "No Meters", Currency: "USD",
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

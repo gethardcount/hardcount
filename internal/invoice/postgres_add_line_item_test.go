@@ -241,7 +241,7 @@ func seedDraftInvoiceWithLines(t *testing.T, db *postgres.DB, tenantID string, l
 
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "line-item-plan", Name: "Line Item Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -250,8 +250,8 @@ func seedDraftInvoiceWithLines(t *testing.T, db *postgres.DB, tenantID string, l
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-line-item", DisplayName: "Line Item Sub",
-		CustomerID: cust.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		CustomerID:                cust.ID,
+		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 		PlanID: plan.ID,

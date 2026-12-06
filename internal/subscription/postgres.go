@@ -64,10 +64,9 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 
 const subCols = `id, tenant_id, code, display_name, customer_id,
 	COALESCE(plan_id,''),
-	status, billing_time,
+	status,
 	started_at, canceled_at,
 	current_billing_period_start, current_billing_period_end, next_billing_at,
-	COALESCE(billing_anchor_day, 0),
 	billing_failed_for, billing_failure_count, billing_failed_at,
 	billing_next_attempt_at, COALESCE(billing_last_error,''),
 	created_at, updated_at`
@@ -146,18 +145,16 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	// create, never during (ADR-130 §4).
 	err = scanSubRow(tx.QueryRowContext(ctx, `
 		INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
-			billing_time, started_at,
+			started_at,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
-			billing_anchor_day,
 			created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
 		RETURNING `+subCols,
 		id, tenantID, sub.Code, sub.DisplayName, sub.CustomerID, sub.PlanID,
-		sub.Status, sub.BillingTime, postgres.NullableTime(sub.StartedAt),
+		sub.Status, postgres.NullableTime(sub.StartedAt),
 		postgres.NullableTime(sub.CurrentBillingPeriodStart),
 		postgres.NullableTime(sub.CurrentBillingPeriodEnd),
 		postgres.NullableTime(sub.NextBillingAt),
-		sub.BillingAnchorDay,
 		now,
 	), &sub)
 
@@ -531,9 +528,8 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // committed. It matches no row and writes nothing, and the engine rolls back
 // its transaction before any invoice exists.
 //
-// billing_anchor_day is left as it is. tenantID is unused; it keeps the
-// signature of the store's other *Tx methods, and the tx carries the RLS
-// scope.
+// tenantID is unused; it keeps the signature of the store's other *Tx
+// methods, and the tx carries the RLS scope.
 func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions
@@ -892,10 +888,9 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 	dest := []any{
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
 		&sub.PlanID,
-		&sub.Status, &sub.BillingTime, &sub.StartedAt, &sub.CanceledAt,
+		&sub.Status, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CurrentBillingPeriodStart,
 		&sub.CurrentBillingPeriodEnd, &sub.NextBillingAt,
-		&sub.BillingAnchorDay,
 		&failedFor, &failureCount, &failedAt, &nextAttemptAt, &lastError,
 		&sub.CreatedAt, &sub.UpdatedAt,
 	}

@@ -11,13 +11,12 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { PlanBillingInterval } from './planBillingInterval';
 import type { PlanPrice } from './planPrice';
 import type { PlanStatus } from './planStatus';
 
 /**
  * A plan is what a subscription buys: the usage prices of its meters,
- * in one currency and billing interval.
+ * in one currency.
  * `GET /v1/plans` lists plans in this shape. Get, create and update
  * answer a `PlanDetail`, which adds two fields.
  */
@@ -42,8 +41,6 @@ export interface Plan {
      * The plan's prices take it.
      */
   currency: string;
-  /** How often a subscription to the plan is billed. Fixed after create. */
-  billing_interval: PlanBillingInterval;
   /**
      * An archived plan takes no new subscriptions and no plan change
      * onto it. Subscriptions already on it keep billing.

@@ -5,12 +5,6 @@ import (
 	"time"
 )
 
-// These pin the ADR-058 fix: every month/year billing advance is anchored in
-// the tenant timezone, so the result depends ONLY on the tenant loc — never on
-// the input time.Time's ambient Location (which, for a pgx-scanned timestamptz,
-// is the host time.Local). The pre-fix bug gave 30 vs 31 days for the SAME
-// instant depending on whether it was UTC-located or Local-located. The
-// existing suite builds every input in time.UTC, so it never exercised this.
 func mustLoc(t *testing.T, name string) *time.Location {
 	t.Helper()
 	loc, err := time.LoadLocation(name)
@@ -20,83 +14,45 @@ func mustLoc(t *testing.T, name string) *time.Location {
 	return loc
 }
 
-// TestAddBillingInterval_ProvenanceIndependent: the SAME instant, presented in
-// UTC vs IST Location, must advance to the SAME tenant-anchored result.
-func TestAddBillingInterval_ProvenanceIndependent(t *testing.T) {
+// The next period's end depends only on the billing timezone, not on the
+// input's Location: the same instant built in UTC and scanned on an IST host
+// ends its period on the same day (ADR-058). Before the fix, a month added
+// to the instant's own Location gave a 30 or 31 day period for one instant.
+func TestNextBillingPeriodEnd_ProvenanceIndependent(t *testing.T) {
 	ist := mustLoc(t, "Asia/Kolkata")
-	// 2026-05-31 18:30 UTC == 2026-06-01 00:00 IST — an IST anniversary anchored
-	// on the 1st, stored as a month-end instant in UTC. The trap case.
+	// 2026-05-31 18:30 UTC is 2026-06-01 00:00 IST.
 	inst := time.Date(2026, 5, 31, 18, 30, 0, 0, time.UTC)
-	// Correct: a June (IST) anniversary cycle is 30 days → Jul 1 00:00 IST.
-	want := time.Date(2026, 7, 1, 0, 0, 0, 0, ist).UTC() // = 2026-06-30 18:30 UTC
-
-	for _, in := range []struct {
-		name string
-		t    time.Time
-	}{
-		{"UTC-located (fresh build / UTC host)", inst},
-		{"IST-located (DB-scanned on IST host)", inst.In(ist)},
-	} {
-		t.Run(in.name, func(t *testing.T) {
-			got := AddBillingInterval(in.t, BillingMonthly, ist, 0)
-			if !got.Equal(want) {
-				t.Errorf("AddBillingInterval = %s, want %s (must depend only on loc, not input Location)",
-					got.UTC(), want.UTC())
-			}
-		})
+	want := time.Date(2026, 7, 1, 0, 0, 0, 0, ist).UTC()
+	for _, in := range []time.Time{inst, inst.In(ist)} {
+		if got := NextBillingPeriodEnd(in, ist); !got.Equal(want) {
+			t.Errorf("from %s: %s, want %s", in, got, want)
+		}
 	}
-
-	// Guard the pre-fix behavior is what we moved away from: with loc=UTC the
-	// same instant overflows May-31 -> Jul-1 (31 days). This documents WHY the
-	// loc matters — not the desired result for an IST tenant.
-	utcResult := AddBillingInterval(inst, BillingMonthly, time.UTC, 0)
-	if utcResult.Equal(want) {
-		t.Error("UTC-loc advance unexpectedly matched the IST anniversary — the test instant no longer isolates the bug")
+	// In UTC the same instant is May 31, so its period ends Jun 1: the zone
+	// is what decides.
+	if got := NextBillingPeriodEnd(inst, time.UTC); got.Equal(want) {
+		t.Error("the UTC result matched the IST one: the instant no longer tells the zones apart")
 	}
 }
 
-// TestNextBillingPeriodEnd_TenantTZAnchored covers the anniversary + calendar +
-// yearly branches under a non-UTC tenant.
+// Under a non-UTC zone, a period ending on the 1st is followed by a calendar
+// month, and one ending mid-month (an earlier release's anniversary or yearly
+// period) by a short one to the next 1st.
 func TestNextBillingPeriodEnd_TenantTZAnchored(t *testing.T) {
 	ist := mustLoc(t, "Asia/Kolkata")
-	cases := []struct {
-		name      string
-		periodEnd time.Time
-		billing   SubscriptionBillingTime
-		interval  BillingInterval
-		want      time.Time
+	for _, c := range []struct {
+		name            string
+		periodEnd, want time.Time
 	}{
-		{
-			// Anniversary monthly, Jun 1 IST anchor → Jul 1 IST (30-day June cycle).
-			name:      "anniversary monthly Jun1 IST -> Jul1 IST",
-			periodEnd: time.Date(2026, 6, 1, 0, 0, 0, 0, ist).UTC(),
-			billing:   BillingTimeAnniversary, interval: BillingMonthly,
-			want: time.Date(2026, 7, 1, 0, 0, 0, 0, ist).UTC(),
-		},
-		{
-			// Calendar month-end (Root C): a Jan 31 IST boundary must roll to
-			// Feb 1 IST, NOT skip February to Mar 1 (the snap-after-overflow bug).
-			name:      "calendar monthly Jan31 IST -> Feb1 IST (no Feb skip)",
-			periodEnd: time.Date(2026, 1, 31, 0, 0, 0, 0, ist).UTC(),
-			billing:   BillingTimeCalendar, interval: BillingMonthly,
-			want: time.Date(2026, 2, 1, 0, 0, 0, 0, ist).UTC(),
-		},
-		{
-			// Yearly anniversary, Mar 1 2027 IST anchor (stored Feb 28 UTC) →
-			// Mar 1 2028 IST, not a day-early Feb 29 IST.
-			name:      "yearly Mar1-2027 IST -> Mar1-2028 IST (leap-safe)",
-			periodEnd: time.Date(2027, 3, 1, 0, 0, 0, 0, ist).UTC(),
-			billing:   BillingTimeAnniversary, interval: BillingYearly,
-			want: time.Date(2028, 3, 1, 0, 0, 0, 0, ist).UTC(),
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := NextBillingPeriodEnd(c.periodEnd, c.billing, c.interval, ist, 0)
-			if !got.Equal(c.want) {
-				t.Errorf("got %s, want %s", got.UTC(), c.want.UTC())
-			}
-		})
+		// A Jan 31 end rolls to Feb 1, not to Mar 1 (ADR-058's February skip).
+		{"Jan 31 -> Feb 1", time.Date(2026, 1, 31, 0, 0, 0, 0, ist), time.Date(2026, 2, 1, 0, 0, 0, 0, ist)},
+		{"Feb 1 -> Mar 1", time.Date(2026, 2, 1, 0, 0, 0, 0, ist), time.Date(2026, 3, 1, 0, 0, 0, 0, ist)},
+		{"Jun 15 -> Jul 1", time.Date(2026, 6, 15, 0, 0, 0, 0, ist), time.Date(2026, 7, 1, 0, 0, 0, 0, ist)},
+		{"Dec 15 -> Jan 1", time.Date(2026, 12, 15, 0, 0, 0, 0, ist), time.Date(2027, 1, 1, 0, 0, 0, 0, ist)},
+	} {
+		if got := NextBillingPeriodEnd(c.periodEnd.UTC(), ist); !got.Equal(c.want.UTC()) {
+			t.Errorf("%s: got %s, want %s", c.name, got.In(ist), c.want)
+		}
 	}
 }
 

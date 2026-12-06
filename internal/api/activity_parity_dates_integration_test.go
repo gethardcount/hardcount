@@ -55,7 +55,7 @@ func newDatesRigOn(t *testing.T, name string, clk clock.Clock) *datesRig {
 		"event_name": "dates_calls", "name": "Calls", "unit": "calls",
 	}}).want(t, 201, "create meter").body, "id")
 	r.planID = flowStr(r.call("POST", "/v1/plans", flowReq{body: map[string]any{
-		"code": "dates-pro", "name": "Dates Pro", "currency": "USD", "billing_interval": "monthly",
+		"code": "dates-pro", "name": "Dates Pro", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
 	}}).want(t, 201, "create plan").body, "id")
 	return r
@@ -98,7 +98,7 @@ func (r *datesRig) subOnPlan(key, planID string) string {
 	customerID := flowStr(r.call("POST", "/v1/customers", flowReq{body: cust}).want(r.t, 201, key+": create customer").body, "id")
 	sub := r.call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
 		"code": "dates-" + key, "display_name": "Dates " + key, "customer_id": customerID,
-		"plan_id": planID, "billing_time": "anniversary",
+		"plan_id": planID,
 	}}).want(r.t, 201, key+": create subscription").body
 	if got := flowStr(sub, "plan_id"); got != planID {
 		r.t.Fatalf("%s: plan_id %q, want %q", key, got, planID)

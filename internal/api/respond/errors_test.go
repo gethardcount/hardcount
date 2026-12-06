@@ -61,7 +61,7 @@ func TestFromError_UntypedErrorIsServerFault(t *testing.T) {
 		"amount must be at least 50",
 		"customer_id is required",
 		"cannot void a paid invoice",
-		"invalid billing_interval",
+		"invalid currency",
 	}
 	for _, msg := range cases {
 		t.Run(msg, func(t *testing.T) {

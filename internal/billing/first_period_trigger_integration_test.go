@@ -52,23 +52,22 @@ func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	plan, meter := billedPlan(t, ctx, db, tenantID, "first-period")
 
 	// The ADR-012 first period for a sub created RIGHT NOW (default org
-	// TZ = UTC): day-snapped start, one anniversary month forward —
+	// TZ = UTC): day-snapped start, to the first of the next month —
 	// exactly what firstPeriodFromStart stamps on a create that starts now.
 	periodStart := domain.BeginningOfDayIn(time.Now().UTC(), time.UTC)
-	anchorDay := domain.AnchorDayFor(periodStart, domain.BillingTimeAnniversary, domain.BillingMonthly, time.UTC)
-	periodEnd := domain.NextBillingPeriodEnd(periodStart, domain.BillingTimeAnniversary, domain.BillingMonthly, time.UTC, anchorDay)
+	periodEnd := domain.NextBillingPeriodEnd(periodStart, time.UTC)
 
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-first-period", DisplayName: "First Period",
-		CustomerID: cust.ID,
-		PlanID:     plan.ID,
-		Status:     domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary,
+		CustomerID:                cust.ID,
+		PlanID:                    plan.ID,
+		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 	})
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, anchorDay)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 	if _, err := usage.NewPostgresStore(db).Ingest(ctx, tenantID, domain.UsageEvent{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(2900), Timestamp: periodStart,
 	}); err != nil {

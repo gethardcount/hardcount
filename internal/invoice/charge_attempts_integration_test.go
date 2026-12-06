@@ -39,7 +39,7 @@ func TestRecordChargeAttempt_UpsertContract(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "attempts-plan", Name: "Attempts", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -48,7 +48,7 @@ func TestRecordChargeAttempt_UpsertContract(t *testing.T) {
 	pe := ps.AddDate(0, 1, 0)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-attempts", DisplayName: "Attempts Sub", CustomerID: cust.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &ps, PlanID: plan.ID,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 	})

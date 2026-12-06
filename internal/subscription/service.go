@@ -256,22 +256,12 @@ func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Lo
 	return loc, nil
 }
 
-// firstPeriodFromStart computes the first billing period of a sub created
-// at `at`.
-//
-// Yearly billing: always anniversary semantics — period begins at `at`
-// (day-snapped) and ends at `at + 1 year`. Stripe doesn't ship calendar
-// yearly either; a "stub to next Jan 1" model has no industry analog.
-//
-// Monthly + calendar: stub from `at` to the next calendar-month
-// boundary.
-//
-// Monthly + anniversary: full month from `at`.
-func firstPeriodFromStart(at time.Time, billingTime domain.SubscriptionBillingTime, interval domain.BillingInterval, loc *time.Location) (time.Time, time.Time, int) {
+// firstPeriodFromStart returns the first period of a subscription created at
+// `at`: from 00:00 that day to the first of the next month, both in loc. One
+// created on the 1st gets a whole month.
+func firstPeriodFromStart(at time.Time, loc *time.Location) (time.Time, time.Time) {
 	ps := domain.BeginningOfDayIn(at, loc)
-	anchorDay := domain.AnchorDayFor(ps, billingTime, interval, loc)
-	pe := domain.NextBillingPeriodEnd(ps, billingTime, interval, loc, anchorDay)
-	return ps, pe, anchorDay
+	return ps, domain.NextBillingPeriodEnd(ps, loc)
 }
 
 // readNewPlan reads the plan a create puts the subscription on, and refuses
@@ -373,17 +363,16 @@ func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, 
 }
 
 type CreateInput struct {
-	Code        string                         `json:"code"`
-	DisplayName string                         `json:"display_name"`
-	CustomerID  string                         `json:"customer_id"`
-	PlanID      string                         `json:"plan_id"`
-	BillingTime domain.SubscriptionBillingTime `json:"billing_time"`
+	Code        string `json:"code"`
+	DisplayName string `json:"display_name"`
+	CustomerID  string `json:"customer_id"`
+	PlanID      string `json:"plan_id"`
 }
 
-// Create creates a subscription that starts now and bills its first
-// in-advance period. The caller binds one instant on ctx first (the API does,
-// for the create route). Create reads every time from ctx, so all its writes
-// share that instant.
+// Create creates a subscription that starts now, in its first period. The
+// caller binds one instant on ctx first (the API does, for the create
+// route). Create reads every time from ctx, so all its writes share that
+// instant.
 func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.Subscription, error) {
 	code := strings.TrimSpace(input.Code)
 	displayName := strings.TrimSpace(input.DisplayName)
@@ -402,14 +391,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	}
 	if input.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
-	}
-
-	billingTime := input.BillingTime
-	if billingTime == "" {
-		billingTime = domain.BillingTimeCalendar
-	}
-	if billingTime != domain.BillingTimeCalendar && billingTime != domain.BillingTimeAnniversary {
-		return domain.Subscription{}, errs.Invalid("billing_time", "must be calendar or anniversary")
 	}
 
 	// Skipped when the customer reader isn't wired (narrow unit-test path).
@@ -436,10 +417,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		}
 	}
 
-	// The plan's billing interval anchors the first period, and readNewPlan
-	// refuses an archived plan (ADR-067). Skipped when PlanReader isn't wired
-	// (narrow unit tests): the period is then monthly.
-	interval := domain.BillingMonthly
+	// readNewPlan refuses an archived plan (ADR-067). Skipped when PlanReader
+	// isn't wired (narrow unit tests).
 	currency := ""
 	if s.plans != nil {
 		plan, err := s.readNewPlan(ctx, tenantID, input.PlanID)
@@ -447,10 +426,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			return domain.Subscription{}, err
 		}
 		currency = strings.ToUpper(strings.TrimSpace(plan.Currency)) // a plan's currency never changes
-		if plan.BillingInterval == "" {
-			return domain.Subscription{}, fmt.Errorf("plan %s has no billing interval", plan.ID)
-		}
-		interval = plan.BillingInterval
 
 		// Double-billing guard: the plan's meters must be disjoint from those
 		// of the customer's other active subscriptions. The store checks
@@ -477,7 +452,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return domain.Subscription{}, err
 	}
 
-	periodStart, periodEnd, billingAnchorDay := firstPeriodFromStart(now, billingTime, interval, loc)
+	periodStart, periodEnd := firstPeriodFromStart(now, loc)
 
 	// A subscription bills nothing when it is created: its first invoice is
 	// its first period's close.
@@ -486,12 +461,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		DisplayName:               displayName,
 		CustomerID:                input.CustomerID,
 		Status:                    domain.SubscriptionActive,
-		BillingTime:               billingTime,
 		StartedAt:                 &now,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
 		NextBillingAt:             &periodEnd,
-		BillingAnchorDay:          billingAnchorDay,
 		PlanID:                    input.PlanID,
 	}, func(tx *sql.Tx, created domain.Subscription) error {
 		// Currency pin (ADR-100): the plan must agree with the profile

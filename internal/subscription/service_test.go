@@ -216,9 +216,6 @@ func TestCreate(t *testing.T) {
 		if sub.StartedAt == nil {
 			t.Error("started_at should be set")
 		}
-		if sub.BillingTime != domain.BillingTimeCalendar {
-			t.Errorf("got billing_time %q, want calendar", sub.BillingTime)
-		}
 		if sub.PlanID != "pln_1" {
 			t.Errorf("plan_id: got %q, want pln_1", sub.PlanID)
 		}
@@ -226,11 +223,10 @@ func TestCreate(t *testing.T) {
 
 	t.Run("validation errors", func(t *testing.T) {
 		cases := []CreateInput{
-			{DisplayName: "x", CustomerID: "c", PlanID: "p"},                                   // missing code
-			{Code: "x", CustomerID: "c", PlanID: "p"},                                          // missing display_name
-			{Code: "x", DisplayName: "x", PlanID: "p"},                                         // missing customer_id
-			{Code: "x", DisplayName: "x", CustomerID: "c"},                                     // missing plan_id
-			{Code: "x", DisplayName: "x", CustomerID: "c", PlanID: "p", BillingTime: "weekly"}, // invalid billing_time
+			{DisplayName: "x", CustomerID: "c", PlanID: "p"}, // missing code
+			{Code: "x", CustomerID: "c", PlanID: "p"},        // missing display_name
+			{Code: "x", DisplayName: "x", PlanID: "p"},       // missing customer_id
+			{Code: "x", DisplayName: "x", CustomerID: "c"},   // missing plan_id
 		}
 		for _, input := range cases {
 			_, err := svc.Create(ctx, "t1", input)
@@ -467,9 +463,8 @@ func (f *fakeBiller) FinalizeCancelInvoice(ctx context.Context, _ domain.Subscri
 	f.postCommitCtxErr = append(f.postCommitCtxErr, ctx.Err())
 }
 
-// fakePlanReader returns plans by id — lets tests stub plan intervals
-// for the yearly-vs-monthly period-anchoring branches without standing
-// up the full pricing package.
+// fakePlanReader returns plans by id, without standing up the pricing
+// package.
 type fakePlanReader struct {
 	plans map[string]domain.Plan
 }
@@ -530,28 +525,6 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 		t.Errorf("calendar periodEnd: got %v, want %v", sub.CurrentBillingPeriodEnd, expectedEnd)
 	}
 
-	// Anniversary billing: same snap rule — 14:00 signup → 00:00
-	// start in tenant TZ. For a May 1 IST start the next anniversary is
-	// June 1 IST (May has 31 days), identical to the calendar boundary —
-	// computed in the TENANT zone (ADR-058), NOT a UTC AddDate on the
-	// UTC-located start (which lands a day early on May 31 IST).
-	sub, err = svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-snap-anniversary", DisplayName: "Snap Anniversary",
-		CustomerID:  "cus_1",
-		PlanID:      "pln_1",
-		BillingTime: domain.BillingTimeAnniversary,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if sub.CurrentBillingPeriodStart == nil || !sub.CurrentBillingPeriodStart.Equal(expectedStart) {
-		t.Errorf("anniversary periodStart: got %v, want %v", sub.CurrentBillingPeriodStart, expectedStart)
-	}
-	annivExpectedEnd := expectedEnd // June 1 IST — same as the calendar boundary for a 1st-of-month start
-	if sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.Equal(annivExpectedEnd) {
-		t.Errorf("anniversary periodEnd: got %v, want %v", sub.CurrentBillingPeriodEnd, annivExpectedEnd)
-	}
-
 	// SettingsReader nil → UTC fallback, behaviour stays correct.
 	// Operators who haven't configured a TZ get the same shape, just
 	// against the UTC clock instead.
@@ -600,11 +573,10 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 }
 
 // TestPeriodAnchoring: a created subscription's first billing period starts
-// on the create day. Calendar billing gives a stub period that ends at the
-// next calendar month; anniversary gives a full cycle from the create day.
+// on the create day and ends on the first of the next month.
 func TestPeriodAnchoring(t *testing.T) {
-	// Pick a mid-month "now" so the calendar-billing branch produces a
-	// non-trivial stub. UTC for all snaps — no tenant TZ surprises.
+	// A mid-month "now", so the first period is a short one. UTC for all
+	// snaps: no tenant TZ surprises.
 	now := time.Date(2025, 11, 29, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 
@@ -615,8 +587,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(onBoundary))
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID:      "p",
-			BillingTime: domain.BillingTimeCalendar,
+			PlanID: "p",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -635,8 +606,7 @@ func TestPeriodAnchoring(t *testing.T) {
 		svc := NewService(newMemStore(), clock.NewFake(now))
 		sub, err := svc.Create(ctx, "t1", CreateInput{
 			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID:      "p",
-			BillingTime: domain.BillingTimeCalendar,
+			PlanID: "p",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -651,74 +621,6 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 		if !sub.CurrentBillingPeriodEnd.Equal(wantPeriodEnd) {
 			t.Errorf("period_end: got %v, want %v", sub.CurrentBillingPeriodEnd, wantPeriodEnd)
-		}
-	})
-
-	t.Run("Create + anniversary → period starts on the create day, ends +1 month", func(t *testing.T) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID:      "p",
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		wantPeriodStart := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
-		wantPeriodEnd := time.Date(2025, 12, 29, 0, 0, 0, 0, time.UTC)
-		if !sub.CurrentBillingPeriodStart.Equal(wantPeriodStart) {
-			t.Errorf("period_start: got %v, want %v", sub.CurrentBillingPeriodStart, wantPeriodStart)
-		}
-		if !sub.CurrentBillingPeriodEnd.Equal(wantPeriodEnd) {
-			t.Errorf("period_end: got %v, want %v (anniversary cycle, NOT calendar)", sub.CurrentBillingPeriodEnd, wantPeriodEnd)
-		}
-	})
-
-	t.Run("Create + anniversary + yearly plan → first period is 1 YEAR, not 1 month (Bug #10)", func(t *testing.T) {
-		// The period helpers read the plan's interval. With monthly math a
-		// yearly plan's first cycle would bill 1/12 of the yearly fee.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p": {ID: "p", BillingInterval: domain.BillingYearly},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID:      "p",
-			BillingTime: domain.BillingTimeAnniversary,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		wantPeriodStart := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
-		wantPeriodEnd := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC) // +1 YEAR
-		if !sub.CurrentBillingPeriodStart.Equal(wantPeriodStart) {
-			t.Errorf("period_start: got %v, want %v", sub.CurrentBillingPeriodStart, wantPeriodStart)
-		}
-		if !sub.CurrentBillingPeriodEnd.Equal(wantPeriodEnd) {
-			t.Errorf("period_end: got %v, want %v (full year, NOT 1 month)", sub.CurrentBillingPeriodEnd, wantPeriodEnd)
-		}
-	})
-
-	t.Run("Create (starts now) + yearly plan → first period is 1 year from now (no calendar stub)", func(t *testing.T) {
-		// Yearly billing ignores billing_time — Stripe doesn't ship
-		// calendar yearly either. Even with billing_time=calendar, a
-		// yearly plan anchors anniversary-style.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p": {ID: "p", BillingInterval: domain.BillingYearly},
-		}})
-		sub, _ := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID:      "p",
-			BillingTime: domain.BillingTimeCalendar, // intentionally calendar
-		})
-		wantPeriodStart := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
-		wantPeriodEnd := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC) // +1 YEAR (billing_time ignored)
-		if !sub.CurrentBillingPeriodStart.Equal(wantPeriodStart) {
-			t.Errorf("period_start: got %v, want %v", sub.CurrentBillingPeriodStart, wantPeriodStart)
-		}
-		if !sub.CurrentBillingPeriodEnd.Equal(wantPeriodEnd) {
-			t.Errorf("period_end: got %v, want %v (yearly forces anniversary, ignores calendar)", sub.CurrentBillingPeriodEnd, wantPeriodEnd)
 		}
 	})
 }

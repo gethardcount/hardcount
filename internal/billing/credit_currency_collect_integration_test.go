@@ -75,7 +75,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 		t.Fatalf("create meter: %v", err)
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "pro-eur", Name: "Pro EUR", Currency: "EUR", BillingInterval: domain.BillingMonthly,
+		Code: "pro-eur", Name: "Pro EUR", Currency: "EUR",
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -83,14 +83,14 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	}
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-ccy-eur", DisplayName: "EUR", CustomerID: cust.ID,
-		PlanID: plan.ID,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+		PlanID:    plan.ID,
+		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
 	})
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 	usageStore := usage.NewPostgresStore(db)
 	if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(4900), Timestamp: ptrTime(periodStart.AddDate(0, 0, 2)),

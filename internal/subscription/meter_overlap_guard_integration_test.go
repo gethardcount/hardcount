@@ -41,8 +41,7 @@ func TestMeterOverlapGuard(t *testing.T) {
 	newPlan := func(code string, meterIDs []string) domain.Plan {
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 			Code: code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly,
-			Status:          domain.PlanActive,
+			Status: domain.PlanActive,
 		}, meterIDs...)
 	}
 	const meterTokens = "mtr_guard_tokens"
@@ -59,7 +58,7 @@ func TestMeterOverlapGuard(t *testing.T) {
 	create := func(code, planID string) (domain.Subscription, error) {
 		return svc.Create(ctx, tenantID, CreateInput{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			PlanID: planID, BillingTime: domain.BillingTimeAnniversary,
+			PlanID: planID,
 		})
 	}
 	wantConflict := func(err error, wantSub string) {

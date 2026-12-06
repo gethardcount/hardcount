@@ -183,11 +183,10 @@ func (s *Service) ListMetersPage(ctx context.Context, tenantID string, limit, of
 // ---------------------------------------------------------------------------
 
 type CreatePlanInput struct {
-	Code            string                 `json:"code"`
-	Name            string                 `json:"name"`
-	Description     string                 `json:"description,omitempty"`
-	Currency        string                 `json:"currency"`
-	BillingInterval domain.BillingInterval `json:"billing_interval"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Currency    string `json:"currency"`
 	// Prices are the plan's usage prices, created with it.
 	Prices []PriceInput `json:"prices"`
 	// Status is optional and may only be "active": create always makes an
@@ -216,7 +215,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID string, input CreateP
 func (s *Service) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
 	input := CreatePlanInput{
 		Code: plan.Code, Name: plan.Name, Description: plan.Description, Currency: plan.Currency,
-		BillingInterval: plan.BillingInterval, Status: string(plan.Status), TaxCode: plan.TaxCode,
+		Status: string(plan.Status), TaxCode: plan.TaxCode,
 	}
 	for _, p := range prices {
 		input.Prices = append(input.Prices, PriceInput{MeterID: p.MeterID, DimensionMatch: p.DimensionMatch, PriceShape: p.PriceShape})
@@ -263,9 +262,6 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 	if err := domain.ValidateCurrency(currency); err != nil {
 		return domain.Plan{}, err
 	}
-	if input.BillingInterval != domain.BillingMonthly && input.BillingInterval != domain.BillingYearly {
-		return domain.Plan{}, errs.Invalid("billing_interval", "must be monthly or yearly")
-	}
 	// Create always makes the plan active. A caller sending another status
 	// used to get a 201 that ignored it.
 	if input.Status != "" && domain.PlanStatus(input.Status) != domain.PlanActive {
@@ -276,13 +272,12 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 		return domain.Plan{}, err
 	}
 	return domain.Plan{
-		Code:            code,
-		Name:            name,
-		Description:     strings.TrimSpace(input.Description),
-		Currency:        currency,
-		BillingInterval: input.BillingInterval,
-		Status:          domain.PlanActive,
-		TaxCode:         taxCode,
+		Code:        code,
+		Name:        name,
+		Description: strings.TrimSpace(input.Description),
+		Currency:    currency,
+		Status:      domain.PlanActive,
+		TaxCode:     taxCode,
 	}, nil
 }
 
@@ -315,8 +310,8 @@ func (s *Service) ListPlansPage(ctx context.Context, tenantID string, limit, off
 // UpdatePlanInput is the PATCH /v1/plans/{id} body. A field left out keeps
 // its stored value. Description and TaxCode are pointers because an empty
 // string is a real value for them, so "left out" has to be told apart from
-// "set to empty". code, currency and billing_interval
-// cannot change, so they are not here.
+// "set to empty". code and currency cannot change, so they are not
+// here.
 type UpdatePlanInput struct {
 	Name        string  `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`

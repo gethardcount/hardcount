@@ -140,7 +140,6 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &nextBilling,
 			},
@@ -557,7 +556,7 @@ func perUnit(id, meterID string, cents int64) domain.PlanPrice {
 // call. With callsUsage, every period has something to bill.
 func callsPricing() *mockPricing {
 	return &mockPricing{
-		plans:  map[string]domain.Plan{"pln_1": {ID: "pln_1", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly}},
+		plans:  map[string]domain.Plan{"pln_1": {ID: "pln_1", Name: "Pro", Currency: "USD"}},
 		meters: map[string]domain.Meter{"mtr_calls": {ID: "mtr_calls", Name: "Calls", Unit: "calls"}},
 		prices: map[string][]domain.PlanPrice{"pln_1": {perUnit("prc_calls", "mtr_calls", 1)}},
 	}
@@ -956,8 +955,8 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID: "pln_1",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                    "pln_1",
+				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &nextBilling,
 			},
@@ -976,7 +975,6 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 		plans: map[string]domain.Plan{
 			"pln_1": {
 				ID: "pln_1", Name: "Pro Plan", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
 			},
 		},
 		meters: map[string]domain.Meter{
@@ -1170,22 +1168,10 @@ func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
 	}
 }
 
-// TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose locks in the
-// fix for the drifted-anchor case: a calendar-billing monthly sub
-// whose period anchored on day-20 (e.g. inherited from a prior
-// yearly→monthly plan swap) MUST auto-realign to the next calendar
-// boundary on its next cycle close, not preserve day-20 forever.
-//
-// Pre-fix advanceBillingPeriod was interval-only and silently
-// preserved the input timestamp's day-of-month. Now cycle close
-// calls domain.NextBillingPeriodEnd which honors billing_time —
-// calendar+monthly snaps to first-of-next-month.
-//
-// Anniversary subs are unaffected (covered by the existing day-20
-// → day-20 + 1mo cycle in setupEngine variants).
-func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
-	// Period anchored mid-month (May 20 → Jun 20). Simulates the
-	// drifted-anchor state from a yearly→monthly plan swap.
+// A period that ends mid-month, as an earlier release's anniversary or yearly
+// period did, is followed at its close by a short period to the first of the
+// next month, and the subscription bills calendar months from then on.
+func TestRunCycle_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 	periodStart := time.Date(2029, 5, 20, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2029, 6, 20, 0, 0, 0, 0, time.UTC)
 
@@ -1195,7 +1181,6 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart,
 				CurrentBillingPeriodEnd:   &periodEnd,
 				NextBillingAt:             &periodEnd,
@@ -1207,7 +1192,6 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 		plans: map[string]domain.Plan{
 			"pln_1": {
 				ID: "pln_1", Name: "Mo", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
 			},
 		},
 	}
@@ -1223,57 +1207,13 @@ func TestRunCycle_CalendarMonthly_AutoRealignsOnCycleClose(t *testing.T) {
 	if updated.CurrentBillingPeriodStart == nil || updated.CurrentBillingPeriodEnd == nil {
 		t.Fatal("period should have advanced")
 	}
-	// New period start = the prior period end (Jun 20). New period end =
-	// first-of-next-month after Jun 20 = Jul 1. Calendar boundary
-	// restored — auto-realign worked.
 	wantStart := time.Date(2029, 6, 20, 0, 0, 0, 0, time.UTC)
 	wantEnd := time.Date(2029, 7, 1, 0, 0, 0, 0, time.UTC)
 	if !updated.CurrentBillingPeriodStart.Equal(wantStart) {
 		t.Errorf("new period start: got %v, want %v", updated.CurrentBillingPeriodStart, wantStart)
 	}
 	if !updated.CurrentBillingPeriodEnd.Equal(wantEnd) {
-		t.Errorf("new period end: got %v, want %v (calendar-snap)", updated.CurrentBillingPeriodEnd, wantEnd)
-	}
-}
-
-// TestRunCycle_AnniversaryMonthly_PreservesDayOfMonth is the negative
-// guard: anniversary billing must NOT snap to calendar boundary. The
-// configured anchor is the sub-start day-of-month; cycle close rolls
-// by +1 month preserving it.
-func TestRunCycle_AnniversaryMonthly_PreservesDayOfMonth(t *testing.T) {
-	periodStart := time.Date(2029, 5, 20, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2029, 6, 20, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_1",
-				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeAnniversary,
-				CurrentBillingPeriodStart: &periodStart,
-				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Name: "Mo", Currency: "USD", BillingInterval: domain.BillingMonthly},
-		},
-	}
-	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, &mockInvoices{}, nil, &mockSettings{}, nil, nil, fakeClk))
-
-	_, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	updated := subs.subs["sub_1"]
-	wantEnd := time.Date(2029, 7, 20, 0, 0, 0, 0, time.UTC) // Jun 20 + 1 month = Jul 20
-	if !updated.CurrentBillingPeriodEnd.Equal(wantEnd) {
-		t.Errorf("anniversary monthly should preserve day-20: got end %v, want %v", updated.CurrentBillingPeriodEnd, wantEnd)
+		t.Errorf("new period end: got %v, want %v", updated.CurrentBillingPeriodEnd, wantEnd)
 	}
 }
 
@@ -1435,8 +1375,8 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID: "pln_1",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                    "pln_1",
+				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1448,7 +1388,6 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 		plans: map[string]domain.Plan{
 			"pln_1": {
 				ID: "pln_1", Name: "Round Plan", Currency: "USD",
-				BillingInterval: domain.BillingMonthly,
 			},
 		},
 		meters: map[string]domain.Meter{
@@ -1508,15 +1447,15 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_ok": {
 				ID: "sub_ok", TenantID: "t1", CustomerID: "cus_ok",
-				PlanID: "pln_ok",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                    "pln_ok",
+				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
 			"sub_bad": {
 				ID: "sub_bad", TenantID: "t1", CustomerID: "cus_bad",
-				PlanID: "pln_bad",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                    "pln_bad",
+				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1526,8 +1465,8 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_ok":  {ID: "pln_ok", Name: "Calls", Currency: "USD", BillingInterval: domain.BillingMonthly},
-			"pln_bad": {ID: "pln_bad", Name: "Broken", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_ok":  {ID: "pln_ok", Name: "Calls", Currency: "USD"},
+			"pln_bad": {ID: "pln_bad", Name: "Broken", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{"mtr_calls": {ID: "mtr_calls", Name: "Calls", Unit: "calls"}},
 		// pln_bad prices mtr_missing, which isn't in meters — the meter read
@@ -1608,7 +1547,6 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 				// Free plan + no usage = zero billable lines.
 				PlanID:                    "pln_free",
 				Status:                    domain.SubscriptionActive,
-				BillingTime:               domain.BillingTimeCalendar,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1617,7 +1555,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_free": {ID: "pln_free", Name: "Free", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_free": {ID: "pln_free", Name: "Free", Currency: "USD"},
 		},
 	}
 	invoices := &mockInvoices{}
@@ -1662,8 +1600,8 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 		subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID: "pln_b",
-				Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+				PlanID:                    "pln_b",
+				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 				NextBillingAt: &periodEnd,
 			},
@@ -1679,8 +1617,8 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD", BillingInterval: domain.BillingMonthly},
-			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD"},
+			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
@@ -1777,8 +1715,8 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{"sub_1": {
 			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-			PlanID: "pln_cur",
-			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
+			PlanID:                    "pln_cur",
+			Status:                    domain.SubscriptionActive,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
 			NextBillingAt: &periodEnd,
 		}},
@@ -1790,8 +1728,8 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD", BillingInterval: domain.BillingMonthly},
-			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD"},
+			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
@@ -1826,18 +1764,19 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 // Mutation-verify: remove the `if movedRetry { return count, nil }` cap →
 // the always-moving case spins to maxPeriodsPerSubPerCall.
 func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	periodStart := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	periodEnd := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)
 	mk := func() (*Engine, *mockSubs, *mockInvoices) {
 		subs := &mockSubs{subs: map[string]domain.Subscription{
 			"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 				PlanID: "pln_1",
 				Status: domain.SubscriptionActive,
-				// Anniversary, not calendar: a calendar sub truncated to Mar 31
-				// re-aligns its next period to Apr 1 — also due at this clock —
-				// and the retry would legitimately bill two periods.
-				BillingTime:               domain.BillingTimeAnniversary,
+				// A period ending mid-month, as an earlier release's did:
+				// truncated to Apr 14, it is followed by Apr 14 to May 1, not
+				// due at this clock. A period truncated to Mar 31 would be
+				// followed by Mar 31 to Apr 1, also due, and the retry would
+				// rightly bill two periods.
 				CurrentBillingPeriodStart: &periodStart,
 				CurrentBillingPeriodEnd:   &periodEnd,
 				NextBillingAt:             &periodEnd,

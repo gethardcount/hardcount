@@ -1,9 +1,13 @@
 # ADR-055: Anniversary billing clamps to month-end from a persisted anchor day
 
 **Date:** 2026-06-18
-**Status:** Accepted (supersedes the ADR-058 §"Explicitly NOT a bug" note on anniversary month-end overflow)
+**Status:** Deprecated (2026-12-06: every period is a calendar month, so no anchor day is kept, see the [amendment](#amendment-2026-12-06-no-anchor-day)). Accepted (supersedes the ADR-058 §"Explicitly NOT a bug" note on anniversary month-end overflow)
 
 ## Summary
+
+**Not in force since 2026-12-06:** anniversary and yearly billing are
+removed, and `billing_anchor_day` with them. It is kept as the record of
+what was decided.
 
 Anniversary and yearly billing keep the operator's day of month, clamped to each month's last day: an anchor on the 31st bills Jan 31, Feb 28, Mar 31, Apr 30. The day is stored in `subscriptions.billing_anchor_day` (migration 0120), and every advance starts from it, so a short month no longer shifts later periods. The old code advanced from the previous boundary and drifted for good (Jan 31, Mar 3, Apr 3). A cross-interval swap recomputes the anchor day (the threshold reset did too, until it was removed on 2026-10-23), and calendar billing (always the 1st) is unchanged. Status: active; this replaces the "not a bug" note in [ADR-058](058-billing-date-math-tenant-timezone.md).
 
@@ -63,3 +67,11 @@ Self-referential advance is the root cause, so the fix **must** persist the anch
 - Memory: `feedback_verify_examples_before_stating`, `feedback_billing_accuracy`, `feedback_verify_stripe_parity_claims`.
 - Guarded by `TestAnniversaryMonthEnd_ClampsAndRestores`, `TestYearlyLeapAnchor_ClampsAndRestores`, `TestAnniversaryAnchorDayZero_LegacyFallback`, `TestAnchorDayFor`.
 - [Stripe billing cycle](https://docs.stripe.com/billing/subscriptions/billing-cycle), [Chargebee](https://www.chargebee.com/docs/2.0/billing-cycle.html).
+
+## Amendment 2026-12-06: no anchor day
+
+Anniversary billing and yearly plans are removed (migration 00272), and so
+are `billing_time` and `billing_anchor_day`. Every period ends at 00:00 on
+the first of a month in the billing timezone, so no day needs keeping. A
+period an earlier release ended on an anchor day is followed by a short
+period to the next first.

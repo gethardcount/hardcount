@@ -53,14 +53,14 @@ func (r *onePlanRig) customer(externalID string) string {
 func (r *onePlanRig) plan(code string, meters ...string) string {
 	r.t.Helper()
 	return createPlanPricing(r.t, r.db, r.ctx, r.tenantID, domain.Plan{
-		Code: code, Name: code, Currency: "USD", BillingInterval: domain.BillingMonthly,
+		Code: code, Name: code, Currency: "USD",
 		Status: domain.PlanActive,
 	}, meters...).ID
 }
 
 func (r *onePlanRig) create(custID, code, planID string) (domain.Subscription, error) {
 	return r.svc.Create(r.ctx, r.tenantID, CreateInput{
-		Code: code, DisplayName: code, CustomerID: custID, PlanID: planID, BillingTime: domain.BillingTimeAnniversary,
+		Code: code, DisplayName: code, CustomerID: custID, PlanID: planID,
 	})
 }
 
@@ -124,8 +124,8 @@ func TestOneSubscriptionPerPlan_TwoAtOnce(t *testing.T) {
 	end := now.AddDate(0, 1, 0)
 	_, err := r.store.CreateWithCheck(r.ctx, r.tenantID, domain.Subscription{
 		Code: "sub-early", DisplayName: "early", CustomerID: r.custID, PlanID: plan,
-		Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeAnniversary, StartedAt: &now,
-		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: &end, NextBillingAt: &end, BillingAnchorDay: now.Day(),
+		Status: domain.SubscriptionActive, StartedAt: &now,
+		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: &end, NextBillingAt: &end,
 	}, func(*sql.Tx, domain.Subscription) error {
 		// The first create holds the customer's lock here.
 		go func() {

@@ -12,7 +12,6 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { BillingFailure } from './billingFailure';
-import type { SubscriptionBillingTime } from './subscriptionBillingTime';
 import type { SubscriptionStatus } from './subscriptionStatus';
 
 /**
@@ -58,17 +57,6 @@ export interface Subscription {
      */
   status: SubscriptionStatus;
   /**
-     * How monthly periods line up. The first period starts on the day
-     * the subscription is created.
-     * `calendar`: every period ends on the 1st of a month, in your
-     * account's billing time zone, so the first period runs from that
-     * day to the next 1st. `anniversary`: each period starts on the
-     * same day of the month as the first one (the last day of a
-     * shorter month). A plan billed yearly always bills a year from
-     * that first day, whatever this says.
-     */
-  billing_time: SubscriptionBillingTime;
-  /**
      * The moment the subscription was created. Its first period, and
      * the usage it bills, start at the beginning of that day in the
      * account's time zone. A subscription that an earlier release activated from a
@@ -85,7 +73,12 @@ export interface Subscription {
   current_billing_period_start?: string;
   /**
      * End of the current period (exclusive): the start of the next
-     * one. On a canceled subscription it keeps its last value.
+     * one, at 00:00 on the first of a month in your account's billing
+     * time zone. A subscription's first period runs from the day it
+     * is created to the next first, and every period after it is a
+     * calendar month. A period an earlier release opened may end on
+     * another day; the one after it runs to the next first. On a
+     * canceled subscription it keeps its last value.
      */
   current_billing_period_end?: string;
   /**
@@ -103,13 +96,6 @@ export interface Subscription {
      * that time.
      */
   next_billing_at?: string;
-  /**
-     * Day of the month the subscription bills on (1-31): the day its
-     * first period started, or the day an earlier release switched it
-     * to a plan with another billing interval. Absent for
-     * calendar-monthly subscriptions.
-     */
-  billing_anchor_day?: number;
   billing_failure?: BillingFailure;
   /** When the subscription was created. */
   created_at: string;

@@ -27,13 +27,13 @@ func Cancel(ctx context.Context, store *subscription.PostgresStore, tenantID, id
 }
 
 // SetBillingCycle re-stamps a newly created subscription's period
-// boundaries, next_billing_at and billing anchor day. It uses raw SQL on
+// boundaries and next_billing_at. It uses raw SQL on
 // the app pool, scoped by RLS to tenantID. It is test-only on purpose.
 // Production has no unguarded period writer: every closer (code that bills
 // or moves a subscription's billing period) proves a
 // subscription.PeriodSnapshot in its first statement (ADR-115). A fixture
 // that rewinds a subscription to "due" has no snapshot to prove.
-func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, subID string, start, end, next time.Time, anchorDay int) {
+func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, subID string, start, end, next time.Time) {
 	t.Helper()
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -45,10 +45,9 @@ func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantI
 		   SET current_billing_period_start = $1,
 		       current_billing_period_end   = $2,
 		       next_billing_at              = $3,
-		       billing_anchor_day           = $4,
 		       updated_at                   = now()
-		 WHERE id = $5
-	`, start, end, next, anchorDay, subID)
+		 WHERE id = $4
+	`, start, end, next, subID)
 	if err != nil {
 		t.Fatalf("subscriptiontest.SetBillingCycle: update %s: %v", subID, err)
 	}

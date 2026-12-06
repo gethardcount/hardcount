@@ -219,8 +219,7 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD",
-				BillingInterval: domain.BillingMonthly},
+			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_seats": {ID: "mtr_seats", EventName: "seats", Name: "Seats", Unit: "seats"},
@@ -279,8 +278,7 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD",
-				BillingInterval: domain.BillingMonthly},
+			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_tokens": {ID: "mtr_tokens", EventName: "tokens", Name: "Tokens", Unit: "tokens"},
@@ -348,7 +346,7 @@ func TestBillFinalOnImmediateCancel_NetNegativeRowNamesItsWindow(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly},
+			"pln_1": {ID: "pln_1", Name: "P", Currency: "USD"},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api":     {ID: "mtr_api", EventName: "api_calls", Name: "API", Unit: "calls"},

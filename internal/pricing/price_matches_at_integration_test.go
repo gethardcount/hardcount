@@ -39,7 +39,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 	m1, m2, m3 := meters[0], meters[1], meters[2]
 	perUnit := domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{
-		Code: "mpa", Name: "mpa", Currency: "USD", BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
+		Code: "mpa", Name: "mpa", Currency: "USD", Status: domain.PlanActive,
 	}, []pricing.PriceChange{
 		{Op: pricing.PriceAdd, MeterID: m1, Shape: perUnit},
 		{Op: pricing.PriceAdd, MeterID: m1, Match: map[string]string{"model": "x", "tier": "1"}, Shape: perUnit},

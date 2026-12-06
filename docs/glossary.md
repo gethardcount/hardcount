@@ -116,8 +116,8 @@ follows.
   it becomes usage events under its original keys and times; or you discard
   it. [More](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet),
   and [the decision](adr/122-hold-and-release-usage-for-unknown-customers.md)
-- **plan**: A price package you sell: a currency, a billing interval
-  (monthly or yearly), and its usage prices. Its meters
+- **plan**: A price package you sell: a currency and its usage prices,
+  billed each month. Its meters
   are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
@@ -139,11 +139,8 @@ follows.
   [More](concepts/subscriptions.md)
 - **billing period**: The dates one subscription invoice covers. The start
   day is included and the end is not. Periods start and end at midnight in
-  the account's billing timezone. A monthly period starts either on the 1st
-  of the month (calendar billing, the default, after a first partial
-  period) or on the day the subscription started (anniversary billing). A
-  start day that a month lacks, such as the 31st, falls on the month's last day.
-  Yearly periods are always anniversary.
+  the account's billing timezone. A period ends on the 1st of a month, so a
+  subscription's first period runs from the day it starts to the next 1st.
   [More](concepts/subscriptions.md#billing-periods), and
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **billing timezone**: The one timezone for your whole account (an

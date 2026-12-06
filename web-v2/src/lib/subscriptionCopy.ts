@@ -6,20 +6,3 @@
 // made as it is, so the words name both.
 export const CANCEL_IMMEDIATELY_SENTENCE =
   "Ends the subscription now. Usage so far goes on a final invoice. Invoices already made stay as they are, and unpaid ones stay owed. This can't be undone."
-
-// billingCycleChoice: the billing cycle of a new subscription, in an
-// operator's words, for its plan's interval. A monthly plan (or none chosen
-// yet) starts each period on the 1st (calendar; the first period runs to the
-// 1st) or on the day it starts (anniversary). A yearly plan renews on the day
-// it starts either way, so it offers no choice.
-export type BillingCycleChoice =
-  | { kind: 'choose'; options: { value: 'calendar' | 'anniversary'; label: string }[] }
-  | { kind: 'fixed'; sentence: string }
-
-export function billingCycleChoice(interval: string | undefined): BillingCycleChoice {
-  if (interval === 'yearly') return { kind: 'fixed', sentence: 'Renews on the day it starts, each year.' }
-  return { kind: 'choose', options: [
-    { value: 'calendar', label: 'The 1st of each month' },
-    { value: 'anniversary', label: 'The day it starts, each month' },
-  ] }
-}

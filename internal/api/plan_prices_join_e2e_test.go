@@ -325,7 +325,7 @@ type lateJoiner struct {
 func newLateJoiner(t *testing.T, name string) *lateJoiner {
 	j := newJoinRig(t, name)
 	calls := j.meter("calls")
-	body := map[string]any{"code": "pro", "name": "pro", "currency": "USD", "billing_interval": "monthly", "prices": []map[string]any{perUnit(calls, "1", nil)}}
+	body := map[string]any{"code": "pro", "name": "pro", "currency": "USD", "prices": []map[string]any{perUnit(calls, "1", nil)}}
 	out := j.must(time.Time{}, http.MethodPost, "/v1/plans", body, http.StatusCreated)
 	plan, ids := flowStr(out, "id"), []string{flowStr(flowList(out, "prices")[0], "id")}
 	l := &lateJoiner{j: j, plan: plan, price: ids[0]}
