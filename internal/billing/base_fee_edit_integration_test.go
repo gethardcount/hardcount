@@ -22,13 +22,20 @@ func TestUpdatePlan_BaseFee_FixedWhileAnEndedPeriodIsUnbilled(t *testing.T) {
 	f := newMeteredFixture(t, "Base Fee Unbilled Period")
 	base, stop := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 60*time.Second)
 	defer stop()
-	// The period is sold at 1000.
+	// The period is sold at 1000, over one calendar month from its start: the
+	// fixture's 30 days are less than a full cycle in a 31-day month, and the
+	// fee would be prorated. A month from any start is that month's length,
+	// so the fee is 1000 on every date.
 	tx, err := f.db.BeginTx(base, postgres.TxTenant, f.tenantID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(base, `UPDATE plans SET base_amount_cents = 1000 WHERE id = $1`, f.planID); err != nil {
+		t.Fatal(err)
+	}
+	f.cycleEnd = f.cycleStart.AddDate(0, 1, 0)
+	if _, err := tx.ExecContext(base, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`, f.cycleEnd, f.subID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
