@@ -429,11 +429,6 @@ export default function CustomerDetailPage() {
               <p className="text-sm text-muted-foreground">Email</p>
               <div className="flex items-center gap-2 mt-1">
                 <p className="text-sm font-medium text-foreground break-all">{customer.email || '—'}</p>
-                {customer.email_status === 'bounced' && (
-                  <Badge variant="destructive" className="text-xs" title={customer.email_bounce_reason || 'Permanent delivery failure'}>
-                    Bounced
-                  </Badge>
-                )}
               </div>
             </div>
             <CustomerCreditStat customerId={customer.id} zeroCurrency={creditCurrency} />
@@ -809,11 +804,6 @@ export default function CustomerDetailPage() {
                 </DetailRow>
                 <DetailRow label="Email">
                   <span className="min-w-0">{customer.email || '—'}</span>
-                  {customer.email_status === 'bounced' && customer.email_last_bounced_at && (
-                    <Badge variant="destructive" className="text-xs" title={customer.email_bounce_reason || 'Permanent delivery failure'}>
-                      Bounced · {formatDate(customer.email_last_bounced_at)}
-                    </Badge>
-                  )}
                 </DetailRow>
                 <DetailRow label="ID">
                   <span className="min-w-0 font-mono">{customer.id}</span>

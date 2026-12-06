@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -161,9 +160,9 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 // reset, invite), the hosted-invoice token, and the
 // rendered PDF. Sent rows are kept as the delivery record, so without
 // this these values would stay readable in the database for as long as
-// the row exists. Every other key stays; the invoice timeline, the
-// Sent-emails panel and the Postmark webhook read to, invoice_number,
-// attempt_number and trigger from sent rows.
+// the row exists. Every other key stays; the invoice timeline and the
+// Sent-emails panel read to, invoice_number, attempt_number and trigger
+// from sent rows.
 //
 // A new outboxMessage field must be added here or to the kept list in
 // TestOutboxMessage_EveryPayloadKeyIsClassified.
@@ -190,51 +189,19 @@ var scrubbedPayloadSQL = `payload - '{` + strings.Join(scrubbedPayloadKeys, ",")
 // already know the tenant at every site — they just weren't passing it
 // through.
 type OutboxSender struct {
-	store       *OutboxStore
-	suppression RecipientSuppressionChecker
+	store *OutboxStore
 }
 
 func NewOutboxSender(store *OutboxStore) *OutboxSender {
 	return &OutboxSender{store: store}
 }
 
-// SetSuppressionChecker wires the recipient-suppression gate. Without
-// it, the OutboxSender skips the check and always enqueues. Mirrors
-// Sender.SetSuppressionChecker so both code paths gate identically.
-func (s *OutboxSender) SetSuppressionChecker(c RecipientSuppressionChecker) { s.suppression = c }
-
-// preparePayload runs the shared half of every enqueue — the argument
-// guards, the suppression gate and the tag-driven payload derivation —
-// so the post-commit path (enqueue, tx nil) and the in-tx path (enqueueTx)
-// cannot drift apart.
-func (s *OutboxSender) preparePayload(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
+// preparePayload runs the shared half of every enqueue — the tenant guard
+// and the tag-driven payload derivation — so the post-commit path
+// (enqueue) and the in-tx path (enqueueTx) cannot drift apart.
+func preparePayload(tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("email outbox sender: tenant_id required for %s", emailType)
-	}
-	// Write no row for a recipient that bounced or complained: the dispatcher
-	// would retry it to the end. A failed check is logged and the email goes
-	// ahead (Sender.checkSuppression does the same), except on a transaction:
-	// the failed statement aborted it, so the insert would fail too.
-	if s.suppression != nil && msg.To != "" {
-		var suppressed bool
-		var reason string
-		var err error
-		if tx != nil {
-			suppressed, reason, err = s.suppression.IsSuppressedTx(ctx, tx, tenantID, msg.To)
-		} else {
-			suppressed, reason, err = s.suppression.IsSuppressed(ctx, tenantID, msg.To)
-		}
-		switch {
-		case err != nil && tx != nil:
-			return nil, fmt.Errorf("email outbox: check %s recipient for a bounce: %w", emailType, err)
-		case err != nil:
-			slog.Warn("email outbox: suppression check failed; proceeding with enqueue",
-				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "error", err)
-		case suppressed:
-			slog.Info("email outbox: recipient suppressed — skipping enqueue",
-				"tenant_id", tenantID, "to", msg.To, "email_type", emailType, "reason", reason)
-			return nil, ErrRecipientSuppressed
-		}
 	}
 	// Marshal-then-unmarshal-to-map: drives the wire payload off the
 	// outboxMessage struct's `json:` tags so adding a new field to the
@@ -253,19 +220,17 @@ func (s *OutboxSender) preparePayload(ctx context.Context, tx *sql.Tx, tenantID,
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return nil, fmt.Errorf("unmarshal outbox payload: %w", err)
 	}
-	// ctx must carry livemode (set by caller's auth middleware or, for
-	// system-initiated emails fired from background workers, derived
-	// from the originating row). EnqueueStandalone opens TxTenant; the
-	// email_outbox BEFORE INSERT trigger reads app.livemode from the
-	// session and stamps it on the row, so emails enqueued in test mode
-	// land on test-mode rows and the dispatcher routes them correctly.
-	// Pre-fix this used context.Background() and every email_outbox row
-	// got stamped livemode=true regardless of the actual mode.
 	return payload, nil
 }
 
+// enqueue writes the row in its own transaction. ctx must carry livemode
+// (set by the caller's auth middleware or, for system-initiated emails
+// fired from background workers, derived from the originating row):
+// EnqueueStandalone opens TxTenant, and the email_outbox BEFORE INSERT
+// trigger stamps the session's mode on the row, so the dispatcher routes
+// a test-mode email as test mode.
 func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, nil, tenantID, emailType, msg)
+	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}
@@ -281,7 +246,7 @@ func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, 
 // not: an invitation without its email is a dead end, so its failure rolls
 // the invitation back.
 func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) error {
-	payload, err := s.preparePayload(ctx, tx, tenantID, emailType, msg)
+	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
 		return err
 	}

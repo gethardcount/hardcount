@@ -104,9 +104,8 @@ var txBypassUsers = map[string]string{
 	"internal/customer/postgres.go PostgresStore.GetByCostDashboardToken": "public",
 	"internal/invoice/postgres.go PostgresStore.GetByPublicToken":         "public",
 
-	// Incoming webhooks: Stripe, Postmark. A Stripe webhook finds its
-	// endpoint's tenant and mode by the endpoint id in its URL.
-	"internal/email/outbox.go OutboxStore.GetByID":                                   "webhook",
+	// Incoming webhooks: Stripe. A Stripe webhook finds its endpoint's
+	// tenant and mode by the endpoint id in its URL.
 	"internal/payment/checkout_sessions_store.go CheckoutSessionStore.MarkCompleted": "webhook",
 	"internal/tenantstripe/postgres.go Store.GetByID":                                "webhook",
 

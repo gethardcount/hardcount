@@ -117,8 +117,8 @@ func smtpStepReply(step string, code int, msg string) error {
 	return fmt.Errorf("send email: %w", fmt.Errorf("%s: %w", step, &textproto.Error{Code: code, Msg: msg}))
 }
 
-// TestIsPermanentSMTPBounce checks the classifier behind the
-// bounce-capture hook and the outbox's dead-letter decision. Only the
+// TestIsPermanentSMTPBounce checks the classifier behind the outbox's
+// dead-letter decision. Only the
 // server's REPLY to RCPT TO can be a bounce: 550-553 or a 5.1.x / 5.2.x
 // status → permanent; sender-side 5xx, 4xx, a reply to any other step and
 // every non-reply error → not.
@@ -140,11 +140,9 @@ func TestIsPermanentSMTPBounce(t *testing.T) {
 		{"enhanced 5.2.2 over quota", smtpReply(552, "5.2.2 mailbox full"), true},
 		{"multi-line 550", smtpReply(550, "5.1.1 The email account that you tried to reach does not exist.\n5.1.1 Check the address and try again."), true},
 		// Sender/server-side 5xx — must NOT classify as bounce (the
-		// recipient is fine; OUR side has a problem). Pre-fix every
-		// 5xx mapped to bounce; surfaced 2026-05-29 when a wrong
-		// Postmark Server Token returned 535 and Hardcount flagged
-		// every recipient as bounced as a result.
-		{"535 auth failed (Postmark token mismatch)", smtpReply(535, "5.7.8 Error: authentication failed"), false},
+		// recipient is fine; OUR side has a problem). A wrong relay
+		// token answers 535.
+		{"535 auth failed (wrong relay token)", smtpReply(535, "5.7.8 Error: authentication failed"), false},
 		{"530 access denied", smtpReply(530, "5.7.0 authentication required"), false},
 		{"521 server doesn't accept mail", smtpReply(521, "mail not accepted"), false},
 		{"534 auth too weak", smtpReply(534, "5.7.9 auth too weak"), false},

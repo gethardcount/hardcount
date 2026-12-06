@@ -355,7 +355,7 @@ The OpenAPI file lists these too, but your code does not need them:
 - The data behind the hosted invoice page and the public cost dashboard
   (`/v1/public/invoices/*`, `/v1/public/cost-dashboard/*`). Share the
   page link instead.
-- The inbound webhooks that Stripe and Postmark call
-  (`/v1/webhooks/stripe/{endpoint_id}`, `/v1/webhooks/postmark`).
+- The inbound webhook that Stripe calls
+  (`/v1/webhooks/stripe/{endpoint_id}`).
 
 **Next:** let your app react when an invoice is paid or a payment fails: [Webhooks](webhooks.md).

@@ -197,8 +197,6 @@ import type {
   ProviderCostRate,
   RateLimitedResponse,
   ReadinessReport,
-  ReceivePostmarkWebhook200,
-  ReceivePostmarkWebhookBody,
   ReceiveStripeWebhook200,
   ReceiveStripeWebhookBody,
   RecipeDetail,
@@ -675,9 +673,8 @@ export const getListCustomersUrl = (params?: ListCustomersParams,) => {
 
 /**
  * Customers in the mode of your API key, newest first unless you choose
- * a sort. The list answer leaves out `additional_emails`,
- * `email_status`, the bounce fields and `stripe_customer_id`: get one
- * customer for those.
+ * a sort. The list answer leaves out `additional_emails` and
+ * `stripe_customer_id`: get one customer for those.
  * @summary List customers
  */
 export const listCustomers = async (params?: ListCustomersParams, options?: RequestInit): Promise<ListCustomers200> => {
@@ -973,9 +970,7 @@ export const getUpdateCustomerUrl = (id: string,) => {
  *   primary email. More than 10 after deduplication is refused with
  *   422.
  * - A new `email` that is already on the CC list is refused with 422
- *   unless you send a new `additional_emails` too. Changing the email
- *   sets `email_status` back to `unknown`, after the answer is built:
- *   the answer still shows the earlier `email_status`.
+ *   unless you send a new `additional_emails` too.
  *
  * When the customer has a linked Stripe customer, every update then
  * sends Stripe the customer's email and the billing profile's fields:
@@ -4713,95 +4708,6 @@ export const useReceiveStripeWebhook = <TError = Error,
         TContext
       > => {
       return useMutation(getReceiveStripeWebhookMutationOptions(options), queryClient);
-    }
-
-export const getReceivePostmarkWebhookUrl = () => {
-
-
-
-
-  return `/v1/webhooks/postmark`
-}
-
-/**
- * Postmark calls this route; your code does not. It is not part of the
- * integration API. Hardcount reads
- * `Delivery`, `Bounce` and `SpamComplaint` records and ignores other
- * record types and soft bounces. Without `POSTMARK_WEBHOOK_USER` and
- * `POSTMARK_WEBHOOK_PASS` set, every request gets 401. See
- * [Set up email](https://gethardcount.com/docs/self-host/email-setup/).
- *
- * Each record is matched to the email Hardcount sent through the
- * `hc-outbox-id` key in its `Metadata`. A delivery, hard bounce or
- * spam complaint updates that email's delivery state when the record
- * is about the email's main recipient, not a copy. A bounce or
- * complaint also marks the account's customers who use that address
- * as bounced or complained, when `HARDCOUNT_EMAIL_BIDX_KEY` is set.
- *
- * A body that a retry cannot fix is answered 200, so Postmark stops
- * retrying: over 64 KB, invalid JSON, or no known Hardcount email id
- * in its metadata. A soft bounce is answered 200 as `ignored`. Errors
- * use the usual error body.
- * @summary Receive a Postmark delivery webhook
- */
-export const receivePostmarkWebhook = async (receivePostmarkWebhookBody: ReceivePostmarkWebhookBody, options?: RequestInit): Promise<ReceivePostmarkWebhook200> => {
-
-  return orvalClient<ReceivePostmarkWebhook200>(getReceivePostmarkWebhookUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(receivePostmarkWebhookBody)
-  }
-);}
-
-
-
-
-
-export const getReceivePostmarkWebhookMutationOptions = <TError = Error,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof receivePostmarkWebhook>>, TError,{data: ReceivePostmarkWebhookBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof receivePostmarkWebhook>>, TError,{data: ReceivePostmarkWebhookBody}, TContext> => {
-
-const mutationKey = ['receivePostmarkWebhook'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof receivePostmarkWebhook>>, {data: ReceivePostmarkWebhookBody}> = (props) => {
-          const {data} = props ?? {};
-
-          return  receivePostmarkWebhook(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ReceivePostmarkWebhookMutationResult = NonNullable<Awaited<ReturnType<typeof receivePostmarkWebhook>>>
-    export type ReceivePostmarkWebhookMutationBody = ReceivePostmarkWebhookBody
-    export type ReceivePostmarkWebhookMutationError = Error
-
-    /**
- * @summary Receive a Postmark delivery webhook
- */
-export const useReceivePostmarkWebhook = <TError = Error,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof receivePostmarkWebhook>>, TError,{data: ReceivePostmarkWebhookBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof receivePostmarkWebhook>>,
-        TError,
-        {data: ReceivePostmarkWebhookBody},
-        TContext
-      > => {
-      return useMutation(getReceivePostmarkWebhookMutationOptions(options), queryClient);
     }
 
 export const getCreatePlanUrl = () => {
@@ -12402,7 +12308,7 @@ export const getExportCustomersCsvUrl = (params?: ExportCustomersCsvParams,) => 
  *
  * Streams every customer in the caller's mode, newest first, from
  * one consistent snapshot. Columns: id, external_id, display_name, email, status,
- * email_status, created_at, updated_at.
+ * created_at, updated_at.
  *
  * Each export writes an `export` row to the audit log before any
  * data is sent. If that row cannot be written, the call returns 500

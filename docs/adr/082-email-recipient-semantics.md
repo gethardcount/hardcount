@@ -1,7 +1,7 @@
 # ADR-082: Email recipient semantics — additional_emails + CC coverage matrix
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-07-19 by [ADR-098](098-postmark-delivery-webhook-ingestion.md). Amended 2026-10-18: [addresses must be bare](#amendment-2026-10-18-every-address-must-be-one-bare-address).
+Status: Accepted. Amended 2026-07-19 by [ADR-098](098-postmark-delivery-webhook-ingestion.md). Amended 2026-10-18: [addresses must be bare](#amendment-2026-10-18-every-address-must-be-one-bare-address). Amended 2026-12-07: [no suppression](#amendment-2026-12-07-no-suppression).
 Design basis: docs/dev/design/cc-emails.md (two-lens divergent panel +
 adversarial judge; plumbing claims verified against the code before
 acceptance).
@@ -125,3 +125,11 @@ What changes:
 - **Stored addresses are not rewritten.** The sender checks To and every Cc again before it connects. If one fails, the send fails as a permanent error: the outbox row is marked `failed` at once, no bounce is recorded, and the operator fixes the address and sends again. A failing Cc fails the whole send, like a Cc with a control character did before; it is not dropped.
 
 The dashboard forms already refused these values, so only API callers see the new 422.
+
+## Amendment 2026-12-07: no suppression
+
+Bounce tracking is removed ([ADR-098, amendment
+2026-12-07](098-postmark-delivery-webhook-ingestion.md#amendment-2026-12-07-bounce-tracking-is-removed)).
+Section 5 is not in force: no address is skipped, the primary or a CC. A CC
+the server rejects at RCPT is still logged and dropped from that send, and
+the send goes on (section 4); nothing records it.

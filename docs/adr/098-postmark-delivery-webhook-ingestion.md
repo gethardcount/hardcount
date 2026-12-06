@@ -1,10 +1,13 @@
 # ADR-098: Postmark delivery/bounce/complaint webhook ingestion
 
 Date: 2026-07-19
-Status: Accepted
+Status: Deprecated (2026-12-07: bounce tracking is removed, see the [amendment](#amendment-2026-12-07-bounce-tracking-is-removed)). Accepted 2026-07-19
 Amends: ADR-082 (whose "Still cut" list deferred email provider events)
 
 ## Summary
+
+**Not in force since 2026-12-07:** Hardcount no longer ingests provider
+reports or tracks bounces. It is kept as the record of what was decided.
 
 Hardcount ingests Postmark's delivery, bounce and spam-complaint webhooks at `POST /v1/webhooks/postmark`, and ignores opens and clicks. Postmark answers SMTP 250 before it knows whether a message will deliver and reports bounces only later, so without this the dashboard could not show delivery and bounced addresses were never suppressed. The endpoint uses HTTP Basic Auth (`POSTMARK_WEBHOOK_USER`, `POSTMARK_WEBHOOK_PASS`), refuses every post with 401 when they are unset, and finds the tenant only through the outbox row id each email carries. A verdict sets `email_outbox.delivery_state`, which only moves to a more severe state; a hard bounce or spam complaint also flags the customer's email, and a soft bounce changes nothing. Status: active; it partly reverses [ADR-082](082-email-recipient-semantics.md)'s cut of provider events, and with other SMTP providers the state stays `unknown`.
 
@@ -143,3 +146,14 @@ exists only where the provider reports it.
   list; Basic-Auth-over-HTTPS is the gate today.
 - Suppression reactivation UI — operator-only decision, deferred with
   the rest of the suppression-management surface.
+
+## Amendment 2026-12-07: bounce tracking is removed
+
+The Postmark route, the outbox's `delivery_state`, the customer's
+`email_status` and its blind index, the suppression check before a send and
+the `customer.email_bounced` and `customer.email_complained` events are gone
+(migration 00275). Hardcount emails an address whatever happened to earlier
+emails; the provider's own suppression list stops sends to dead or
+complaining addresses. An SMTP reply that rejects the recipient still ends
+the email failed at once (`isPermanentSMTPBounce`), so the outbox does not
+retry a dead address for two days.

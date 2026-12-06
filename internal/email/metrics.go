@@ -13,7 +13,7 @@ var (
 	emailOutboxDeadLettered = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_email_outbox_dead_lettered_total",
-			Help: "Emails given up on (email_outbox status='failed'), by cause and mode. permanent = the send can never succeed: the address bounced, is suppressed or is not a valid address, or the row cannot be read; max_attempts = 15 tries over about 52 hours failed, often a relay that refuses the sender or credentials. The email is not sent unless an operator requeues it.",
+			Help: "Emails given up on (email_outbox status='failed'), by cause and mode. permanent = the send can never succeed: the address bounced or is not a valid address, or the row cannot be read; max_attempts = 15 tries over about 52 hours failed, often a relay that refuses the sender or credentials. The email is not sent unless an operator requeues it.",
 		},
 		[]string{"cause", "mode"},
 	)

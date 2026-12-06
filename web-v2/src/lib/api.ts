@@ -605,10 +605,6 @@ export interface SentEmail {
   email_type: string
   recipient: string
   status: 'pending' | 'dispatched' | 'failed' | 'skipped' | string
-  // Provider-confirmed outcome layered over status (ADR-098):
-  // 'dispatched' means the relay accepted the handoff; delivery_state is
-  // what the provider then reported via webhook.
-  delivery_state: 'unknown' | 'delivered' | 'bounced' | 'complained' | string
   invoice_number?: string
   last_error?: string
   created_at: string
@@ -627,11 +623,6 @@ export interface Customer {
   // Whether GET /v1/gate refuses the customer once their credit is used up.
   stop_when_credit_runs_out: boolean
   created_at: string
-  // Deliverability signal populated by the email bounce-capture hook
-  // (T0-20). Absent on cold tenants; defaults to 'unknown' server-side.
-  email_status?: 'unknown' | 'ok' | 'bounced' | 'complained'
-  email_last_bounced_at?: string
-  email_bounce_reason?: string
 }
 
 // Present while the subscription's billing is failing. The billing run

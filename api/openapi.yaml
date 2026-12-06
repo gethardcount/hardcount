@@ -71,8 +71,8 @@ tags:
       between releases.
   - name: InboundWebhooks
     description: |
-      Webhooks that Stripe and Postmark send to Hardcount. You give these
-      addresses to the provider; your code does not call them.
+      Webhooks that Stripe sends to Hardcount. You give this address to
+      Stripe; your code does not call it.
 
 components:
   securitySchemes:
@@ -119,13 +119,6 @@ components:
         The value of the `METRICS_TOKEN` setting, sent as
         `Authorization: Bearer <token>`. Used only by `GET /metrics`. It is
         not an API key.
-    PostmarkBasicAuth:
-      type: http
-      scheme: basic
-      description: |
-        HTTP Basic auth with `POSTMARK_WEBHOOK_USER` and
-        `POSTMARK_WEBHOOK_PASS`. You put both in the webhook URL you give
-        Postmark. Used only by `POST /v1/webhooks/postmark`.
 
   parameters:
     IdempotencyKey:
@@ -446,9 +439,9 @@ components:
                 lists, spelled and cased as listed. Any other field, or one
                 the server sets (such as `id`), is refused with 422 and
                 `param` naming it. An operation with no request body lists
-                no fields: send no body, `{}` or `null`. The Stripe and
-                Postmark webhooks and the LiteLLM callback take their
-                sender's body as it comes.
+                no fields: send no body, `{}` or `null`. The Stripe
+                webhook and the LiteLLM callback take their sender's body
+                as it comes.
       example:
         error:
           type: invalid_request_error
@@ -509,14 +502,12 @@ components:
       description: |
         A customer you bill: the person or company that subscriptions,
         invoices, credits and payment methods belong to. Create, list, get
-        and update customers under `/v1/customers`. The
-        `customer.email_bounced` and `customer.email_complained` webhook
-        events carry this object too.
+        and update customers under `/v1/customers`.
 
         Not every route fills every optional field. Get and update return
         the whole record. The list and create answers leave out
-        `email_status`, the bounce fields and `stripe_customer_id`, and the
-        list also leaves out `additional_emails`.
+        `stripe_customer_id`, and the list also leaves out
+        `additional_emails`.
       required: [id, external_id, display_name, status, stop_when_credit_runs_out, created_at, updated_at]
       properties:
         id:
@@ -574,27 +565,6 @@ components:
         tenant_id:
           type: string
           description: The account the customer belongs to.
-        email_status:
-          type: string
-          enum: [unknown, ok, bounced, complained]
-          description: |
-            Whether `email` receives mail, learned from bounce and spam
-            reports. `unknown` until a report arrives. `bounced` or
-            `complained` after one, and Hardcount then stops emailing the
-            address. Changing `email` sets it back to `unknown`. Hardcount
-            does not set `ok` today.
-        email_last_bounced_at:
-          type: string
-          format: date-time
-          description: |
-            When the last bounce or spam report was recorded. Absent until
-            one is, and again after `email` changes.
-        email_bounce_reason:
-          type: string
-          description: |
-            The reason the email provider gave with the last bounce or spam
-            report. Absent until one is recorded, when the report gave no
-            reason, and again after `email` changes.
         stripe_customer_id:
           type: string
           description: |
@@ -621,7 +591,6 @@ components:
         additional_emails: [finance@acme.example]
         status: active
         stop_when_credit_runs_out: true
-        email_status: unknown
         stripe_customer_id: cus_RkT9qW2xYz3AbC
         created_at: "2026-09-30T16:20:00Z"
         updated_at: "2026-10-15T09:12:44Z"
@@ -4174,7 +4143,7 @@ components:
         One billing email Hardcount sent, or tried to send, to a customer
         about one of its invoices. `GET /v1/customers/{id}/sent-emails`
         lists them.
-      required: [id, email_type, recipient, status, delivery_state, created_at]
+      required: [id, email_type, recipient, status, created_at]
       properties:
         id:
           type: string
@@ -4207,12 +4176,6 @@ components:
             reminder, final notice, payment setup request); a final notice
             or payment setup request still goes out for an uncollectible
             invoice.
-        delivery_state:
-          type: string
-          enum: [unknown, delivered, bounced, complained]
-          description: |
-            What the email provider reported back about delivery.
-            `unknown` until it reports.
         invoice_number:
           type: string
           description: The number of the invoice the email is about.
@@ -4234,7 +4197,7 @@ components:
           description: |
             The email in the words of the activity line standard, the same
             as on the invoice's payment timeline: its name and what
-            happened to it ("Receipt email delivered"), why it was not
+            happened to it ("Receipt email sent"), why it was not
             sent, the invoice it was about, and who it went to. Dated at
             the instant the action that sent it took effect. Present for
             every email type this list returns.
@@ -4245,14 +4208,13 @@ components:
         email_type: invoice
         recipient: billing@acme.example
         status: dispatched
-        delivery_state: delivered
         invoice_number: HC-000001
         created_at: "2026-11-01T00:05:02Z"
         dispatched_at: "2026-11-01T00:05:09Z"
         line:
           id: email:hc_emob_dbj84cqq3gpgqfoq5cbg
           kind: email.invoice
-          title: Invoice email delivered
+          title: Invoice email sent
           detail:
             - - link:
                   kind: invoice
@@ -8926,7 +8888,8 @@ components:
           type: string
           description: |
             The customer the event is about: the `customer_id` of the
-            resource in `payload` (its `id` for a `customer.*` event).
+            resource in `payload` (its `id` for a `customer.*` event, which
+            Hardcount no longer sends; older ones stay listed).
             Absent when the event is about no customer.
         delivery_status:
           type: string
@@ -9277,8 +9240,8 @@ paths:
       responses:
         "201":
           description: |
-            The new customer. The create answer leaves out `email_status`
-            and `stripe_customer_id`.
+            The new customer. The create answer leaves out
+            `stripe_customer_id`.
           content:
             application/json:
               schema:
@@ -9344,9 +9307,8 @@ paths:
       operationId: listCustomers
       description: |
         Customers in the mode of your API key, newest first unless you choose
-        a sort. The list answer leaves out `additional_emails`,
-        `email_status`, the bounce fields and `stripe_customer_id`: get one
-        customer for those.
+        a sort. The list answer leaves out `additional_emails` and
+        `stripe_customer_id`: get one customer for those.
       parameters:
         - name: status
           in: query
@@ -9566,7 +9528,6 @@ paths:
                   - finance@acme.example
                 status: active
                 stop_when_credit_runs_out: true
-                email_status: unknown
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-10-15T09:12:44Z"
@@ -9604,9 +9565,7 @@ paths:
           primary email. More than 10 after deduplication is refused with
           422.
         - A new `email` that is already on the CC list is refused with 422
-          unless you send a new `additional_emails` too. Changing the email
-          sets `email_status` back to `unknown`, after the answer is built:
-          the answer still shows the earlier `email_status`.
+          unless you send a new `additional_emails` too.
 
         When the customer has a linked Stripe customer, every update then
         sends Stripe the customer's email and the billing profile's fields:
@@ -9681,7 +9640,6 @@ paths:
                   - finance@acme.example
                 status: active
                 stop_when_credit_runs_out: true
-                email_status: unknown
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-10-15T09:12:44Z"
@@ -9997,14 +9955,13 @@ paths:
                     email_type: invoice
                     recipient: billing@acme.example
                     status: dispatched
-                    delivery_state: delivered
                     invoice_number: HC-000001
                     created_at: "2026-11-01T00:05:02Z"
                     dispatched_at: "2026-11-01T00:05:09Z"
                     line:
                       id: email:hc_emob_dbj84cqq3gpgqfoq5cbg
                       kind: email.invoice
-                      title: Invoice email delivered
+                      title: Invoice email sent
                       detail:
                         - - link:
                               kind: invoice
@@ -13481,106 +13438,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "500":
           description: Temporary failure. Stripe retries.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: internal_error
-                  message: an internal error occurred
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/webhooks/postmark:
-    post:
-      tags: [InboundWebhooks]
-      x-internal: true
-      security:
-        - PostmarkBasicAuth: []
-      summary: Receive a Postmark delivery webhook
-      operationId: receivePostmarkWebhook
-      description: |
-        Postmark calls this route; your code does not. It is not part of the
-        integration API. Hardcount reads
-        `Delivery`, `Bounce` and `SpamComplaint` records and ignores other
-        record types and soft bounces. Without `POSTMARK_WEBHOOK_USER` and
-        `POSTMARK_WEBHOOK_PASS` set, every request gets 401. See
-        [Set up email](https://gethardcount.com/docs/self-host/email-setup/).
-
-        Each record is matched to the email Hardcount sent through the
-        `hc-outbox-id` key in its `Metadata`. A delivery, hard bounce or
-        spam complaint updates that email's delivery state when the record
-        is about the email's main recipient, not a copy. A bounce or
-        complaint also marks the account's customers who use that address
-        as bounced or complained, when `HARDCOUNT_EMAIL_BIDX_KEY` is set.
-
-        A body that a retry cannot fix is answered 200, so Postmark stops
-        retrying: over 64 KB, invalid JSON, or no known Hardcount email id
-        in its metadata. A soft bounce is answered 200 as `ignored`. Errors
-        use the usual error body.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: A Postmark webhook payload.
-              additionalProperties: true
-            example:
-              RecordType: Bounce
-              MessageID: 883953f4-6105-42a2-a16a-77a8eac79483
-              Type: HardBounce
-              TypeCode: 1
-              Email: billing@acme.example
-              Inactive: true
-              Description: "The server was unable to deliver your message (ex. unknown user, mailbox not found)."
-              Metadata:
-                hc-outbox-id: hc_emob_dbj84cqq3gpgqfoq5cbg
-      responses:
-        "200":
-          description: Processed, skipped or ignored.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status:
-                    type: string
-                    enum: [processed, skipped, ignored]
-                    description: |
-                      `processed`: the record was applied. `skipped`: it
-                      could not be used (too large, invalid JSON, or no
-                      known email id). `ignored`: Hardcount does not read
-                      this record type, or it is a soft bounce.
-                  reason:
-                    type: string
-                    description: |
-                      Why the record was skipped or ignored:
-                      `payload too large`, `invalid json`,
-                      `no correlation metadata`, `unknown outbox id`,
-                      `record type not ingested` or `transient bounce`.
-                      Absent when it was processed.
-              example:
-                status: processed
-        "401":
-          description: |
-            Wrong or missing Basic auth, or the credentials are not set on
-            the server. The answer carries a `WWW-Authenticate: Basic`
-            header.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: unauthorized
-                  message: unauthorized
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "500":
-          description: Temporary failure. Postmark retries.
           content:
             application/json:
               schema:
@@ -22502,7 +22359,7 @@ paths:
 
         Streams every customer in the caller's mode, newest first, from
         one consistent snapshot. Columns: id, external_id, display_name, email, status,
-        email_status, created_at, updated_at.
+        created_at, updated_at.
 
         Each export writes an `export` row to the audit log before any
         data is sent. If that row cannot be written, the call returns 500

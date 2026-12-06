@@ -97,8 +97,8 @@ func TestRefuseUnknownQuery_QueryThatDoesNotParseIs422(t *testing.T) {
 
 // A route marked withAnyQuery takes any name.
 func TestRefuseUnknownQuery_AnyQueryRoutePassesAnyName(t *testing.T) {
-	if status, param, _ := queryCheckAnswer(t, "POST", "/v1/webhooks/postmark", "/v1/webhooks/postmark?anything=1&else="); status != http.StatusNoContent {
-		t.Errorf("POST /v1/webhooks/postmark?anything=1 = %d (param %q), want it to reach the handler", status, param)
+	if status, param, _ := queryCheckAnswer(t, "POST", "/v1/webhooks/stripe/{endpoint_id}", "/v1/webhooks/stripe/whe_1?anything=1&else="); status != http.StatusNoContent {
+		t.Errorf("POST /v1/webhooks/stripe/whe_1?anything=1 = %d (param %q), want it to reach the handler", status, param)
 	}
 }
 

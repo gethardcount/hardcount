@@ -171,13 +171,6 @@ const (
 	EventPaymentRefundedInStripe = "payment.refunded_in_stripe"
 	EventSubscriptionCreated     = "subscription.created"
 	EventSubscriptionCanceled    = "subscription.canceled"
-	EventCustomerEmailBounced    = "customer.email_bounced"
-	// EventCustomerEmailComplained fires when the email provider's
-	// SpamComplaint webhook reports that the recipient marked a message as
-	// spam (ADR-098). It is its own event on purpose, not folded into
-	// email_bounced. A complaint is a person opting out, not a dead mailbox,
-	// and it is the more severe state, which the provider cannot undo.
-	EventCustomerEmailComplained = "customer.email_complained"
 	EventDunningStarted          = "dunning.started"
 	EventDunningEscalated        = "dunning.escalated"
 	EventDunningResolved         = "dunning.resolved"
@@ -249,8 +242,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventPaymentMethodUpdated:           true,
 	EventSubscriptionCreated:            true,
 	EventSubscriptionCanceled:           true,
-	EventCustomerEmailBounced:           true,
-	EventCustomerEmailComplained:        true,
 	EventDunningStarted:                 true,
 	EventDunningEscalated:               true,
 	EventDunningResolved:                true,

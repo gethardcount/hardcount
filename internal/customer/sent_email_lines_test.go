@@ -85,17 +85,13 @@ func TestSentEmails_EveryRowHasALine(t *testing.T) {
 	created := time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
 	dispatched := created.Add(2 * time.Minute)
 	rows := []SentEmailOutboxRow{
-		{ID: "emob_1", EmailType: "invoice", Recipient: "billing@acme.test", Status: "dispatched", DeliveryState: "delivered",
+		{ID: "emob_1", EmailType: "invoice", Recipient: "billing@acme.test", Status: "dispatched",
 			CreatedAt: created, DispatchedAt: &dispatched, InvoiceNumber: "HC-000123"},
-		{ID: "emob_2", EmailType: "payment_failed", Recipient: "billing@acme.test", Status: "dispatched", DeliveryState: "bounced",
-			CreatedAt: created, DispatchedAt: &dispatched, InvoiceNumber: "HC-000123"},
-		{ID: "emob_3", EmailType: "dunning_warning", Recipient: "billing@acme.test", Status: "skipped", DeliveryState: "unknown",
+		{ID: "emob_3", EmailType: "dunning_warning", Recipient: "billing@acme.test", Status: "skipped",
 			CreatedAt: created, InvoiceNumber: "HC-000123",
 			LastError: "email outbox: obsolete — invoice settled before delivery: invoice HC-000123 reached voided before delivery"},
-		{ID: "emob_4", EmailType: "dunning_escalation", Recipient: "billing@acme.test", Status: "pending", DeliveryState: "unknown",
+		{ID: "emob_4", EmailType: "dunning_escalation", Recipient: "billing@acme.test", Status: "pending",
 			CreatedAt: created, InvoiceNumber: "HC-000123"},
-		{ID: "emob_5", EmailType: "payment_receipt", Recipient: "billing@acme.test", Status: "dispatched", DeliveryState: "complained",
-			CreatedAt: created, DispatchedAt: &dispatched, InvoiceNumber: "HC-000123"},
 	}
 	action := created.Add(-time.Second) // the instant of each send's action
 	for i := range rows {
@@ -107,13 +103,11 @@ func TestSentEmails_EveryRowHasALine(t *testing.T) {
 	}
 
 	want := []struct{ title, tone, problem, meta string }{
-		{"Invoice email delivered", "neutral", "", "HC-000123 · To billing@acme.test"},
-		{"Failed payment notice bounced", "failure", "The customer's mail server rejected it.", "HC-000123 · To billing@acme.test · Automatic"},
+		{"Invoice email sent", "neutral", "", "HC-000123 · To billing@acme.test"},
 		// A row skipped before the reason was a field: the line says what
 		// it can know, never "settled first".
 		{"Payment reminder email not sent", "neutral", "", "The invoice was already closed · HC-000123 · To billing@acme.test · Automatic"},
 		{"Final notice queued", "neutral", "", "HC-000123 · To billing@acme.test · Automatic"},
-		{"Receipt email marked as spam", "failure", "", "HC-000123 · To billing@acme.test · Automatic"},
 	}
 	for i, row := range got {
 		l, ok := row["line"].(map[string]any)

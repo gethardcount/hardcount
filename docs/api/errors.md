@@ -335,13 +335,13 @@ A request body may hold only the fields its operation lists in the
   object is refused with `400`, before any other fault in it. A field sent
   twice is named in `param`. In a usage batch this refuses the whole batch.
 - A body that is `null` is refused with `400`, unless the body is optional.
-- The Stripe and Postmark webhooks and the LiteLLM callback are the
-  exceptions: they take their sender's body as it comes.
+- The Stripe webhook and the LiteLLM callback are the exceptions: they take
+  their sender's body as it comes.
 
 Bodies are limited to 1 MB, LiteLLM callback bodies to 32 MB, and Stripe
 webhook bodies to 64 KB. A larger body gets `413`: `batch_too_large` from
 the usage batch and the LiteLLM callback, `payload_too_large` from the
-other routes. The Postmark webhook is the exception below.
+other routes.
 
 ## Query parameters
 
@@ -356,8 +356,8 @@ A query string may hold only the parameters its operation lists in the
   operation takes.
 - A query string that does not parse (a bad `%` escape, or `;` between
   parameters) is refused whole, with no `param`.
-- The Stripe and Postmark webhooks and the cost dashboard's public link
-  take any query string.
+- The Stripe webhook and the cost dashboard's public link take any query
+  string.
 
 ## Answers in another shape
 
@@ -372,8 +372,6 @@ A query string may hold only the parameters its operation lists in the
   cut. Treat a file as complete only if your client got the whole response
   without an error.
 - **`GET /health/ready`** answers `503` with `{"status", "checks"}`.
-- **The Postmark webhook** accepts a body that is too large or not JSON
-  with `200` and `{"status": "skipped", "reason": "<reason>"}`.
 - **Plain text, not JSON**, comes from two places:
   - The HTTP server itself, before Hardcount sees the request. A request it
     cannot parse gets `400`; headers over about 12 KB get `431`; an unknown

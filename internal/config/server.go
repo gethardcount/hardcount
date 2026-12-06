@@ -16,8 +16,6 @@ type Server struct {
 	// EncryptionKey is HARDCOUNT_ENCRYPTION_KEY: it encrypts customer PII and
 	// keys the login throttle.
 	EncryptionKey string
-	// EmailBlindIndexKey is HARDCOUNT_EMAIL_BIDX_KEY.
-	EmailBlindIndexKey string
 
 	// Hardcount's own public addresses (publicAddressSettings).
 	DashboardBaseURL     string // DASHBOARD_BASE_URL
@@ -27,11 +25,6 @@ type Server struct {
 
 	// CookieDomain is HARDCOUNT_COOKIE_DOMAIN, the sign-in cookie's Domain.
 	CookieDomain string
-
-	// PostmarkWebhookUser and PostmarkWebhookPass are the basic-auth pair
-	// Postmark's webhook sends (POSTMARK_WEBHOOK_USER, POSTMARK_WEBHOOK_PASS).
-	PostmarkWebhookUser string
-	PostmarkWebhookPass string
 
 	// TrustProxy is TRUST_PROXY, trimmed: the proxies whose forwarded client
 	// addresses the router honours. It is required in production. Behind a
@@ -55,14 +48,11 @@ func ServerFromEnv() Server {
 	trimmed := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	return Server{
 		EncryptionKey:        trimmed("HARDCOUNT_ENCRYPTION_KEY"),
-		EmailBlindIndexKey:   trimmed("HARDCOUNT_EMAIL_BIDX_KEY"),
 		DashboardBaseURL:     trimmed("DASHBOARD_BASE_URL"),
 		CustomerPortalURL:    trimmed("CUSTOMER_PORTAL_URL"),
 		HostedInvoiceBaseURL: trimmed("HOSTED_INVOICE_BASE_URL"),
 		APIBaseURL:           trimmed("HARDCOUNT_API_BASE_URL"),
 		CookieDomain:         trimmed("HARDCOUNT_COOKIE_DOMAIN"),
-		PostmarkWebhookUser:  trimmed("POSTMARK_WEBHOOK_USER"),
-		PostmarkWebhookPass:  trimmed("POSTMARK_WEBHOOK_PASS"),
 		TrustProxy:           trimmed("TRUST_PROXY"),
 		CORSAllowedOrigins:   os.Getenv("CORS_ALLOWED_ORIGINS"),
 		MetricsToken:         trimmed("METRICS_TOKEN"),

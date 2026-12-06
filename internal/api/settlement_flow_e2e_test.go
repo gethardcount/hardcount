@@ -10,10 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/customer"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -302,7 +299,7 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 }
 
 // webhookSettles is an account with Stripe connected whose invoices Stripe's
-// webhooks settle, over HTTP, with the check for bounced addresses on.
+// webhooks settle, over HTTP.
 type webhookSettles struct {
 	t        *testing.T
 	db       *postgres.DB
@@ -317,7 +314,6 @@ const webhookSettlesSecret = "whsec_webhook_settles"
 
 func newWebhookSettles(t *testing.T) *webhookSettles {
 	t.Helper()
-	t.Setenv("HARDCOUNT_EMAIL_BIDX_KEY", strings.Repeat("ab", 32))
 	db := testutil.SetupTestDB(t)
 	r := &webhookSettles{t: t, db: db, ts: httptest.NewServer(NewServer(db, clock.Real(), nil))}
 	// The server closes before the stub is removed, so a request still running
@@ -451,79 +447,6 @@ func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
 				if n := r.emails(tc.emailType, fmt.Sprintf("ap%d@settle-pool.test", i)); n != 1 {
 					t.Errorf("customer %d: %d %s emails, want 1", i, n, tc.emailType)
 				}
-			}
-		})
-	}
-}
-
-// TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt: a payment is recorded
-// and its receipt is not queued when the customer's address bounced or
-// complained, in any letter case, or another customer of the account shares it
-// and complained. A bounce of the
-// same address in another account, or in the other mode, stops nothing.
-func TestE2E_InvoiceSettlement_BouncedAddressGetsNoReceipt(t *testing.T) {
-	r := newWebhookSettles(t)
-	otherTenant := testutil.CreateTestTenant(t, r.db, "Another Co")
-	customers := customer.NewPostgresStore(r.db)
-	blinder, err := crypto.NewBlinder(strings.Repeat("ab", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	customers.SetBlinder(blinder)
-	recorder := &bounceReporterAdapter{store: customers, svc: customer.NewService(customers)}
-	testMode := postgres.WithLivemode(context.Background(), false)
-	bounce := func(tenantID string, live bool, custID string) {
-		t.Helper()
-		if err := customers.MarkEmailBounced(postgres.WithLivemode(context.Background(), live), tenantID, custID, "mailbox gone"); err != nil {
-			t.Fatalf("bounce: %v", err)
-		}
-	}
-	another := func(tenantID string, live bool, email string) string {
-		t.Helper()
-		c, err := customers.Create(postgres.WithLivemode(context.Background(), live), tenantID, domain.Customer{ExternalID: "another-" + email, DisplayName: "Another", Email: email})
-		if err != nil {
-			t.Fatalf("create customer: %v", err)
-		}
-		return c.ID
-	}
-	for _, tc := range []struct {
-		name     string
-		suppress func(email, custID string)
-		receipts int
-	}{
-		{"nothing-bounced", func(string, string) {}, 1},
-		{"its-own-address-bounced", func(email, _ string) { recorder.ReportBounce(testMode, r.tenantID, email, "mailbox gone") }, 0},
-		{"Its-Own-Address-With-Capitals-Bounced", func(email, _ string) { recorder.ReportBounce(testMode, r.tenantID, email, "mailbox gone") }, 0},
-		{"Its-Own-Address-With-Capitals-Complained", func(email, _ string) {
-			if err := recorder.SuppressComplained(testMode, r.tenantID, email, "spam"); err != nil {
-				t.Fatalf("complain: %v", err)
-			}
-		}, 0},
-		{"shared-address-complained", func(email, _ string) {
-			if err := customers.MarkEmailComplained(testMode, r.tenantID, another(r.tenantID, false, email), "spam"); err != nil {
-				t.Fatalf("complain: %v", err)
-			}
-		}, 0},
-		{"shared-address-bounced-on-an-archived-customer", func(email, _ string) {
-			other := another(r.tenantID, false, email)
-			bounce(r.tenantID, false, other)
-			r.call("PATCH", "/v1/customers/"+other, flowReq{body: map[string]any{"status": "archived"}}).want(t, 200, "archive")
-		}, 1},
-		{"bounced-in-another-account", func(email, _ string) { bounce(otherTenant, false, another(otherTenant, false, email)) }, 1},
-		{"bounced-in-the-other-mode", func(email, _ string) { bounce(r.tenantID, true, another(r.tenantID, true, email)) }, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			email := tc.name + "@bounced.test"
-			id, custID := r.invoice(email)
-			tc.suppress(email, custID)
-			if code, err := r.event("payment_intent.succeeded", id, custID)(); err != nil || code != http.StatusOK {
-				t.Fatalf("event: %d, %v, want 200", code, err)
-			}
-			if inv := flowObj(r.call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice"); flowStr(inv, "status") != "paid" {
-				t.Errorf("invoice is %s, want paid", flowStr(inv, "status"))
-			}
-			if n := r.emails("payment_receipt", email); n != tc.receipts {
-				t.Errorf("%d receipts, want %d", n, tc.receipts)
 			}
 		})
 	}

@@ -43,8 +43,8 @@ Every request passes the root chain, then its group's chain, then its handler. I
 | `/health`, `/metrics` | query check, the request's time (`/metrics` also checks its token) |
 | `/v1/bootstrap` | bootstrap rate limit, query check, 30 s, the request's time |
 | `/v1/auth` | CSRF guard, sign-in rate limit, query check, 30 s, the request's time |
-| `/v1/webhooks` | query check, 30 s, the request's time; each provider's own check (Stripe's signature, Postmark's credentials) runs in its handler |
-| `/v1/public/…` (hosted invoice, payment update, cost dashboard) | public-page rate limit, query check, 30 s, the request's time |
+| `/v1/webhooks` | query check, 30 s, the request's time; Stripe's signature check runs in its handler |
+| `/v1/public/…` (hosted invoice, cost dashboard) | public-page rate limit, query check, 30 s, the request's time |
 | every other `/v1` route: | CSRF guard, authentication, the route's permission, then one of: |
 | — ordinary | general rate limit, query check, Idempotency, 30 s, the request's time |
 | — usage ingest | ingest rate limit, query check, 30 s, the request's time |

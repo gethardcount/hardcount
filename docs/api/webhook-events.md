@@ -18,7 +18,7 @@ an example message. How messages are delivered, signed and retried:
   body on one line, with its keys in this order; it is indented here. Tests
   check every example against the code that builds the message
   ([test files](../../internal/domain/testdata/webhook_payloads/)). The
-  examples share one fixed invoice, subscription, customer and so on, so a
+  examples share one fixed invoice, subscription and so on, so a
   value such as an invoice's `status` does not always fit the event: the
   `invoice.finalized` example shows a paid invoice.
 - **`operator`** in `canceled_by` and `triggered_by` means a dashboard user
@@ -1217,86 +1217,6 @@ itself). A cancel by dunning says `dunning`.
     }
   },
   "event_type": "subscription.canceled",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-## Customers: `data.customer`
-
-`data.customer` is the customer as `GET /v1/customers/{id}` returns it.
-
-### `customer.email_bounced`
-
-An email to a customer bounced, and Hardcount stopped emailing that address.
-`reason` is the email provider's.
-
-**Also in `data`:** `reason`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "customer": {
-      "created_at": "2026-08-02T12:00:00Z",
-      "display_name": "Acme Inc",
-      "email": "billing@acme.example",
-      "email_bounce_reason": "mailbox does not exist",
-      "email_last_bounced_at": "2026-10-01T12:00:00Z",
-      "email_status": "bounced",
-      "external_id": "acme-1",
-      "id": "hc_cus_golden",
-      "status": "active",
-      "stop_when_credit_runs_out": false,
-      "stripe_customer_id": "cus_golden",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    },
-    "reason": "mailbox does not exist"
-  },
-  "event_type": "customer.email_bounced",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `customer.email_complained`
-
-A customer marked an email from Hardcount as spam, and Hardcount stopped
-emailing that address. `reason` is the email provider's.
-
-**Also in `data`:** `reason`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "customer": {
-      "created_at": "2026-08-02T12:00:00Z",
-      "display_name": "Acme Inc",
-      "email": "billing@acme.example",
-      "email_bounce_reason": "mailbox does not exist",
-      "email_last_bounced_at": "2026-10-01T12:00:00Z",
-      "email_status": "bounced",
-      "external_id": "acme-1",
-      "id": "hc_cus_golden",
-      "status": "active",
-      "stop_when_credit_runs_out": false,
-      "stripe_customer_id": "cus_golden",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    },
-    "reason": "mailbox does not exist"
-  },
-  "event_type": "customer.email_complained",
   "id": "hc_whevt_golden"
 }
 ```

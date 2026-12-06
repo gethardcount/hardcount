@@ -40,11 +40,6 @@ type OutboxRow struct {
 	LastError     string
 	CreatedAt     time.Time
 	DispatchedAt  *time.Time
-	// DeliveryState is the provider-confirmed outcome (ADR-098),
-	// orthogonal to Status. Populated by the read paths that surface it
-	// (ListByInvoice/ListByCustomer/GetByID); the dispatcher's claim
-	// path leaves it zero — dispatch never reads it.
-	DeliveryState string
 	// EffectiveAt is the instant of the email's action, the one bound on its
 	// ctx (ADR-104): the date its activity line shows.
 	EffectiveAt time.Time
@@ -68,21 +63,6 @@ const (
 	OutboxFailed     = "failed"
 )
 
-// Delivery states (ADR-098) — what the provider learned about a send
-// AFTER the SMTP handoff, reported via its webhooks. Orthogonal to the
-// status lifecycle above ('dispatched' = relay accepted the handoff;
-// 'delivered' = the RECIPIENT's mail server accepted the message — every
-// major ESP models both, never one column). Severity-monotonic:
-// unknown < delivered < bounced < complained; a webhook write only ever
-// promotes, so at-least-once redelivery and Delivery-vs-Bounce
-// reordering converge to the most-severe truth without a dedup table.
-const (
-	DeliveryUnknown    = "unknown"
-	DeliveryDelivered  = "delivered"
-	DeliveryBounced    = "bounced"
-	DeliveryComplained = "complained"
-)
-
 // MaxOutboxAttempts is the DLQ threshold. After this many failed attempts a
 // row becomes terminal ('failed') and is no longer retried automatically.
 // Same shape as webhook_outbox — backoff ramp (see outboxBackoff) totals
@@ -94,10 +74,9 @@ const MaxOutboxAttempts = 15
 //
 //	BatchSize × PerRowBudget ≤ BatchTimeout < ClaimLease(BatchSize)
 //
-// with the bounce report and the marks each on a run.Record of its own.
-// PerRowBudget is the worst-case cost of one row end-to-end: suppression
-// check 5s (bounded in checkSuppression) + branding 5s + dial 10s + SMTP
-// exchange 30s = 50s, rounded to 60s and
+// with the marks each on a run.Record of its own.
+// PerRowBudget is the worst-case cost of one row end-to-end: branding 5s +
+// dial 10s + SMTP exchange 30s = 45s, rounded to 60s and
 // ENFORCED by a per-row ctx — the budget is a guarantee, not an estimate.
 // A row claimed but not attempted (budget exhausted) simply waits out its
 // lease and is re-claimed; a row attempted but whose mark is lost is
@@ -122,9 +101,7 @@ func ClaimLease(batchSize int) time.Duration {
 
 // IsPermanentSendError classifies handler failures that can NEVER succeed
 // on retry: riding the ~52h backoff ramp on these wastes 15 cycles before
-// an operator sees 'failed' (and a suppressed recipient would be
-// re-attempted against a known-dead inbox every slot). ProcessBatch DLQs
-// these immediately.
+// an operator sees 'failed'. ProcessBatch DLQs these immediately.
 func IsPermanentSendError(err error) bool {
 	// Classification statement, not a second guard: an email_type this
 	// binary does not know is RETRYABLE (rolling-deploy skew — a newer
@@ -133,7 +110,7 @@ func IsPermanentSendError(err error) bool {
 	if errors.Is(err, ErrUnknownEmailType) {
 		return false
 	}
-	if errors.Is(err, ErrRecipientSuppressed) || errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) {
+	if errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) {
 		return true
 	}
 	permanent, _ := isPermanentSMTPBounce(err)
@@ -614,82 +591,6 @@ func (s *OutboxStore) markCAS(ctx context.Context, rowID, query string, args ...
 	return true
 }
 
-// GetByID fetches one outbox row by id under a BYPASS-RLS read: the
-// caller is the provider-webhook handler, which arrives with NO tenant
-// context — the row IS the tenant resolution (same pattern as the
-// blind-index lookup). The id is unguessable (96 random bits), so
-// presenting a live one is itself the capability that binds the event to
-// exactly that row's tenant. Returns sql.ErrNoRows when absent.
-func (s *OutboxStore) GetByID(ctx context.Context, outboxID string) (OutboxRow, error) {
-	var r OutboxRow
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return r, err
-	}
-	defer postgres.Rollback(tx)
-
-	var payload []byte
-	var dispatchedAt sql.NullTime
-	if err := tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, livemode, email_type, payload, status, attempts,
-		       next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at,
-		       delivery_state
-		FROM email_outbox
-		WHERE id = $1
-	`, outboxID).Scan(&r.ID, &r.TenantID, &r.Livemode, &r.EmailType, &payload, &r.Status,
-		&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.CreatedAt, &dispatchedAt,
-		&r.DeliveryState); err != nil {
-		return OutboxRow{}, err
-	}
-	if len(payload) > 0 {
-		_ = json.Unmarshal(payload, &r.Payload)
-	}
-	if dispatchedAt.Valid {
-		t := dispatchedAt.Time
-		r.DispatchedAt = &t
-	}
-	return r, nil
-}
-
-// MarkDeliveryState records a provider-confirmed outcome on the row,
-// SEVERITY-MONOTONIC: the write lands only when the new state outranks
-// the current one (unknown < delivered < bounced < complained), so a
-// redelivered webhook is a harmless no-op and a late Delivery can never
-// downgrade a Bounce. Returns whether a row was updated — false is
-// benign (already at-or-above). A state outside the known set ranks -1
-// and never writes: an unrecognized value fails closed, not loud-crash,
-// because the caller already 200-acks deterministically-unprocessable
-// events. Runs under the row's own tenant tx (RLS) — the caller resolved
-// tenantID from the row via GetByID.
-func (s *OutboxStore) MarkDeliveryState(ctx context.Context, tenantID, outboxID, state string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return false, err
-	}
-	defer postgres.Rollback(tx)
-
-	res, err := tx.ExecContext(ctx, `
-		UPDATE email_outbox
-		SET delivery_state = $2
-		WHERE id = $1
-		  AND (CASE $2 WHEN 'delivered' THEN 1 WHEN 'bounced' THEN 2
-		               WHEN 'complained' THEN 3 ELSE -1 END)
-		    > (CASE delivery_state WHEN 'unknown' THEN 0 WHEN 'delivered' THEN 1
-		            WHEN 'bounced' THEN 2 WHEN 'complained' THEN 3 ELSE 99 END)
-	`, outboxID, state)
-	if err != nil {
-		return false, fmt.Errorf("email outbox: mark delivery state: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return n > 0, nil
-}
-
 // PendingCount returns the current number of rows awaiting dispatch. Intended
 // for metrics — not on the hot path.
 func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
@@ -726,7 +627,7 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, tenant_id, livemode, email_type, payload, status, attempts,
 		       next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at,
-		       delivery_state, effective_at, COALESCE(skip_reason,'')
+		       effective_at, COALESCE(skip_reason,'')
 		FROM email_outbox
 		WHERE email_type IN ('invoice', 'payment_receipt', 'payment_failed',
 		                     'payment_setup_request', 'dunning_warning',
@@ -746,7 +647,7 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 		var dispatchedAt sql.NullTime
 		if err := rows.Scan(&r.ID, &r.TenantID, &r.Livemode, &r.EmailType, &payload, &r.Status,
 			&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.CreatedAt, &dispatchedAt,
-			&r.DeliveryState, &r.EffectiveAt, &r.SkipReason); err != nil {
+			&r.EffectiveAt, &r.SkipReason); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(payload, &r.Payload); err != nil {
@@ -786,7 +687,7 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 	rows, err := tx.QueryContext(ctx, `
 		SELECT eo.id, eo.tenant_id, eo.livemode, eo.email_type, eo.payload, eo.status,
 		       eo.attempts, eo.next_attempt_at, COALESCE(eo.last_error,''),
-		       eo.created_at, eo.dispatched_at, eo.delivery_state,
+		       eo.created_at, eo.dispatched_at,
 		       eo.effective_at, COALESCE(eo.skip_reason,''),
 		       i.id, COALESCE(cn.id,'')
 		FROM email_outbox eo
@@ -816,7 +717,7 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 		var dispatchedAt sql.NullTime
 		if err := rows.Scan(&r.ID, &r.TenantID, &r.Livemode, &r.EmailType, &payload, &r.Status,
 			&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.CreatedAt, &dispatchedAt,
-			&r.DeliveryState, &r.EffectiveAt, &r.SkipReason,
+			&r.EffectiveAt, &r.SkipReason,
 			&r.InvoiceID, &r.CreditNoteID); err != nil {
 			return nil, err
 		}
@@ -834,8 +735,7 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 
 // FailedCount returns rows currently in the DLQ — used for alerting. Growth
 // means SMTP persistently broken, a producer emitting malformed payloads, or
-// (post-P5) suppressed recipients being written to — permanent failures land
-// here immediately now.
+// bounced or invalid recipients — permanent failures land here immediately.
 func (s *OutboxStore) FailedCount(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {

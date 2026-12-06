@@ -114,39 +114,3 @@ func TestStreamForExport_IsASnapshot(t *testing.T) {
 		t.Errorf("streamed %d rows, want exactly the %d that existed when the snapshot opened", len(order), seeded)
 	}
 }
-
-// The export's columns are its OWN contract. It used to borrow customer.List,
-// whose SELECT omits email_status — so `email_status` in customers.csv was
-// always the empty string: a column the artifact promised and never filled.
-// Nothing failed; the field was just silently blank in every export ever taken.
-func TestStreamForExport_CarriesEmailStatus(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	store := customer.NewPostgresStore(db)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Export Columns")
-
-	c, err := store.Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_bounced", DisplayName: "Bounced", Email: "bounced@export.test",
-	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if err := store.MarkEmailBounced(ctx, tenantID, c.ID, "hard bounce"); err != nil {
-		t.Fatalf("mark bounced: %v", err)
-	}
-
-	var got domain.CustomerEmailStatus
-	if err := store.StreamForExport(ctx, tenantID, time.Time{}, time.Time{}, func(e domain.Customer) error {
-		if e.ID == c.ID {
-			got = e.EmailStatus
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("StreamForExport: %v", err)
-	}
-
-	if got != domain.EmailStatusBounced {
-		t.Errorf("email_status = %q, want %q — the export ships this column and it must not be blank",
-			got, domain.EmailStatusBounced)
-	}
-}

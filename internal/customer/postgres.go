@@ -19,30 +19,13 @@ import (
 )
 
 type PostgresStore struct {
-	db      *postgres.DB
-	enc     *crypto.Encryptor
-	blinder *crypto.Blinder
-	outbox  OutboxEnqueuer
-}
-
-// OutboxEnqueuer inserts a webhook-event row on the caller's tx, so the event
-// commits or rolls back with the change that caused it (ADR-040
-// transactional outbox). Satisfied by *webhook.OutboxStore; declared here so
-// this store needs no webhook import. Same seam as the subscription, invoice,
-// credit and dunning stores.
-type OutboxEnqueuer interface {
-	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
+	db  *postgres.DB
+	enc *crypto.Encryptor
 }
 
 func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
-
-// SetOutboxEnqueuer wires customer.email_bounced and .email_complained into
-// the transaction of the suppression write each reports. Optional: when
-// unset (narrow tests), no event is enqueued. Production boot refuses an
-// unset one (webhook.MustWiredOutbox).
-func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // SetEncryptor configures PII field encryption for customer data at rest.
 // When set, email, display_name (Customer) and legal_name, email, phone,
@@ -50,23 +33,6 @@ func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 // decrypted after read.
 func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
-}
-
-// SetBlinder configures the HMAC blinder used to populate customers.email_bidx,
-// which bounces and the suppression check find a customer by. Unset, the
-// column is NULL and they find none.
-func (s *PostgresStore) SetBlinder(b *crypto.Blinder) {
-	s.blinder = b
-}
-
-// EmailBlindIndex is the address's blind index as customers.email_bidx holds
-// it: of the trimmed, lower-cased address. "" when no blinder is set or the
-// address is empty, which no row matches.
-func (s *PostgresStore) EmailBlindIndex(email string) string {
-	if s.blinder == nil {
-		return ""
-	}
-	return s.blinder.Blind(strings.ToLower(strings.TrimSpace(email)))
 }
 
 // encryptCustomer encrypts PII fields on a Customer before writing to the DB.
@@ -210,11 +176,11 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 		return domain.Customer{}, err
 	}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO customers (id, tenant_id, external_id, display_name, email, email_bidx, additional_emails, status, created_at, updated_at, stop_when_credit_runs_out)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), $7, $8, $9, $9, $10)
+		INSERT INTO customers (id, tenant_id, external_id, display_name, email, additional_emails, status, created_at, updated_at, stop_when_credit_runs_out)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
 		RETURNING id, tenant_id, external_id, display_name, email, status, created_at, updated_at
 	`, id, tenantID, c.ExternalID, enc.DisplayName, enc.Email,
-		s.EmailBlindIndex(c.Email), storedCC, domain.CustomerStatusActive, now, c.StopWhenCreditRunsOut,
+		storedCC, domain.CustomerStatusActive, now, c.StopWhenCreditRunsOut,
 	).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.CreatedAt, &c.UpdatedAt)
 
 	if err != nil {
@@ -248,7 +214,6 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 // the whole customer record, scanned by scanCustomerFull. One list, so every
 // one of them returns the same customer, field for field.
 const customerFullCols = `id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
-			email_status, email_last_bounced_at, COALESCE(email_bounce_reason,''),
 			COALESCE(stripe_customer_id, ''),
 			additional_emails,
 			stop_when_credit_runs_out,
@@ -260,7 +225,6 @@ func (s *PostgresStore) scanCustomerFull(row interface{ Scan(...any) error }) (d
 	var c domain.Customer
 	var storedCC string
 	if err := row.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
-		(*string)(&c.EmailStatus), &c.EmailLastBouncedAt, &c.EmailBounceReason,
 		&c.StripeCustomerID,
 		&storedCC,
 		&c.StopWhenCreditRunsOut,
@@ -465,12 +429,10 @@ func (s *PostgresStore) GetByCostDashboardToken(ctx context.Context, token strin
 	var c domain.Customer
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
-			email_status, email_last_bounced_at, COALESCE(email_bounce_reason,''),
 			livemode,
 			created_at, updated_at
 		FROM customers WHERE cost_dashboard_token_hash = $1
 	`, HashCostDashboardToken(token)).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
-		(*string)(&c.EmailStatus), &c.EmailLastBouncedAt, &c.EmailBounceReason,
 		&c.Livemode,
 		&c.CreatedAt, &c.UpdatedAt)
 
@@ -519,11 +481,9 @@ func (s *PostgresStore) GetByStripeCustomerID(ctx context.Context, tenantID, str
 	var c domain.Customer
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
-			email_status, email_last_bounced_at, COALESCE(email_bounce_reason,''),
 			created_at, updated_at
 		FROM customers WHERE stripe_customer_id = $1
 	`, stripeCustomerID).Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
-		(*string)(&c.EmailStatus), &c.EmailLastBouncedAt, &c.EmailBounceReason,
 		&c.CreatedAt, &c.UpdatedAt)
 
 	if err == sql.ErrNoRows {
@@ -533,63 +493,6 @@ func (s *PostgresStore) GetByStripeCustomerID(ctx context.Context, tenantID, str
 		return domain.Customer{}, err
 	}
 	return s.decryptCustomer(c)
-}
-
-// CustomerIDsByEmail returns the active customers of tenantID, in ctx's mode,
-// whose address has the blind index. An empty blind matches none.
-func (s *PostgresStore) CustomerIDsByEmail(ctx context.Context, tenantID, blind string) ([]string, error) {
-	if blind == "" {
-		return nil, nil
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id FROM customers
-		WHERE tenant_id = $1 AND email_bidx = $2 AND status = 'active'
-		ORDER BY id`, tenantID, blind)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
-// SuppressedEmail is SuppressedEmailTx on a transaction of its own.
-func (s *PostgresStore) SuppressedEmail(ctx context.Context, tenantID, blind string) (domain.CustomerEmailStatus, string, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return "", "", err
-	}
-	defer postgres.Rollback(tx)
-	return s.SuppressedEmailTx(ctx, tx, tenantID, blind)
-}
-
-// SuppressedEmailTx returns the email status and bounce reason of an active
-// customer of tenantID whose address has the blind index and bounced or
-// complained, or "" when there is none. tx is the tenant's (TxTenant), so
-// row-level security limits it to tx's mode.
-func (s *PostgresStore) SuppressedEmailTx(ctx context.Context, tx *sql.Tx, tenantID, blind string) (status domain.CustomerEmailStatus, reason string, err error) {
-	err = tx.QueryRowContext(ctx, `
-		SELECT email_status, COALESCE(email_bounce_reason, '') FROM customers
-		WHERE tenant_id = $1 AND email_bidx = $2 AND status = 'active'
-		  AND email_status IN ('bounced', 'complained')
-		ORDER BY id
-		LIMIT 1`, tenantID, blind).Scan((*string)(&status), &reason)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
-	}
-	return status, reason, err
 }
 
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.Customer, int, error) {
@@ -661,9 +564,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 // searchScanCap bounds the decrypt-and-match scan backing
 // ListFilter.Search. display_name and email are encrypted at rest
 // (SetEncryptor), so SQL ILIKE can't see them — the only correct
-// substring match is post-decrypt in Go. The email blind index
-// (email_bidx) is equality-only and doesn't help a search box.
-// At pre-launch tenant sizes (hundreds of customers) the scan is
+// substring match is post-decrypt in Go. At pre-launch tenant sizes (hundreds of customers) the scan is
 // trivially cheap; if a tenant ever approaches this cap, the upgrade
 // path is a trigram-indexed search-token column, not a bigger cap.
 const searchScanCap = 5000
@@ -913,7 +814,7 @@ func (s *PostgresStore) WithCustomerRulesLock(ctx context.Context, tenantID, id 
 }
 
 // UpdateTx: see the Store interface.
-func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer, emailChanged bool) (domain.Customer, error) {
+func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer) (domain.Customer, error) {
 	enc, err := s.encryptCustomer(c)
 	if err != nil {
 		return domain.Customer{}, err
@@ -923,15 +824,12 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 		return domain.Customer{}, err
 	}
 	out, err := s.scanCustomerFull(tx.QueryRowContext(ctx, `
-		UPDATE customers SET display_name = $1, email = $2, email_bidx = NULLIF($3,''),
-			additional_emails = $4, status = $5, updated_at = $6, stop_when_credit_runs_out = $9,
-			email_status = CASE WHEN $8::boolean THEN 'unknown' ELSE email_status END,
-			email_bounce_reason = CASE WHEN $8::boolean THEN NULL ELSE email_bounce_reason END,
-			email_last_bounced_at = CASE WHEN $8::boolean THEN NULL ELSE email_last_bounced_at END
-		WHERE id = $7
+		UPDATE customers SET display_name = $1, email = $2,
+			additional_emails = $3, status = $4, updated_at = $5, stop_when_credit_runs_out = $7
+		WHERE id = $6
 		RETURNING `+customerFullCols,
-		enc.DisplayName, enc.Email, s.EmailBlindIndex(c.Email), storedCC, c.Status,
-		clock.Now(ctx), c.ID, emailChanged, c.StopWhenCreditRunsOut,
+		enc.DisplayName, enc.Email, storedCC, c.Status,
+		clock.Now(ctx), c.ID, c.StopWhenCreditRunsOut,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Customer{}, errs.ErrNotFound
@@ -943,87 +841,16 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 }
 
 // Update is UpdateTx in a transaction of its own, under the customer-rules
-// lock, for a caller with no rule to check, such as a test fixture. It
-// clears the bounce state when c's email differs from the stored one.
+// lock, for a caller with no rule to check, such as a test fixture.
 // Service.Update checks its rules inside WithCustomerRulesLock instead.
 func (s *PostgresStore) Update(ctx context.Context, tenantID string, c domain.Customer) (domain.Customer, error) {
 	var out domain.Customer
-	err := s.WithCustomerRulesLock(ctx, tenantID, c.ID, func(tx *sql.Tx, locked domain.Customer) error {
+	err := s.WithCustomerRulesLock(ctx, tenantID, c.ID, func(tx *sql.Tx, _ domain.Customer) error {
 		var err error
-		out, err = s.UpdateTx(ctx, tx, c, c.Email != locked.Email)
+		out, err = s.UpdateTx(ctx, tx, c)
 		return err
 	})
 	return out, err
-}
-
-// MarkEmailBounced flips email_status to 'bounced' and records the
-// timestamp + free-text reason. Accepts customerID (not email) to avoid
-// routing a raw email string through the store — the caller holds the
-// blind-index lookup, which keeps encrypted email handling in one place.
-// Idempotent: repeated calls refresh the timestamp and reason but are
-// otherwise no-ops. NEVER downgrades 'complained' (ADR-098): a spam
-// complaint outranks a bounce, and provider webhooks arrive in any order
-// — a Bounce landing after a SpamComplaint is a benign no-op, not an
-// ErrNotFound. ErrNotFound means the row is gone: both callers skip it as
-// a customer deleted after their blind-index lookup.
-// Each call queues customer.email_bounced in its transaction, that no-op
-// included (see markEmailSuppressed).
-func (s *PostgresStore) MarkEmailBounced(ctx context.Context, tenantID, customerID, reason string) error {
-	return s.markEmailSuppressed(ctx, tenantID, customerID, reason, string(domain.EmailStatusBounced), domain.EventCustomerEmailBounced)
-}
-
-// MarkEmailComplained flips email_status to 'complained' — the top of the
-// suppression lattice (unknown < ok < bounced < complained). Sole caller
-// is the provider's SpamComplaint webhook (ADR-098; the state 0050
-// anticipated but nothing wrote until now): a complaint is at least as
-// severe as a hard bounce, and provider-side it is effectively
-// irreversible. Idempotent; never downgraded by later bounces. Each call
-// queues customer.email_complained in its transaction.
-func (s *PostgresStore) MarkEmailComplained(ctx context.Context, tenantID, customerID, reason string) error {
-	return s.markEmailSuppressed(ctx, tenantID, customerID, reason, string(domain.EmailStatusComplained), domain.EventCustomerEmailComplained)
-}
-
-// markEmailSuppressed writes the suppression and queues eventType on the same
-// transaction: one event per signal, also when the monotonic guard leaves a
-// complained row as it is. The event carries the customer as this
-// transaction left it, with the provider's reason beside it (ADR-131). A
-// failed insert fails the call, and the write rolls back with it. The
-// Postmark webhook then answers 5xx, and Postmark sends the signal again.
-// The SMTP bounce path (ReportBounce) has nothing that sends it again, so it
-// logs the failure at ERROR.
-func (s *PostgresStore) markEmailSuppressed(ctx context.Context, tenantID, customerID, reason, status, eventType string) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE customers SET email_status = $3,
-			email_last_bounced_at = NOW(),
-			email_bounce_reason = NULLIF($1, ''),
-			updated_at = NOW()
-		WHERE id = $2 AND email_status <> 'complained'
-	`, reason, customerID, status); err != nil {
-		return err
-	}
-	// No row is a real miss the caller should hear about. A row the
-	// monotonic guard skipped (already 'complained') is not: the write is a
-	// benign no-op, and the signal still gets its event.
-	c, err := s.scanCustomerFull(tx.QueryRowContext(ctx,
-		`SELECT `+customerFullCols+` FROM customers WHERE id = $1`, customerID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return errs.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if s.outbox != nil {
-		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, eventType, domain.CustomerWebhookData(c, map[string]any{"reason": reason})); err != nil {
-			return fmt.Errorf("enqueue %s: %w", eventType, err)
-		}
-	}
-	return tx.Commit()
 }
 
 // UpsertBillingProfile is UpsertBillingProfileTx in a transaction of its
@@ -1199,10 +1026,8 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 // delete symmetrically SKIPPED one). That file is what an operator hands to an
 // auditor. Under a single MVCC snapshot the question cannot arise (issue #475).
 //
-// The SELECT is the EXPORT's, not List's. The export used to borrow List, whose
-// SELECT omits email_status — so the `email_status` column in customers.csv was
-// always empty: a field the artifact promised and never filled. An export's
-// columns are its own contract; borrowing a list query is how they go blank.
+// The SELECT is the EXPORT's, not List's: an export's columns are its own
+// contract, and borrowing a list query is how they go blank.
 //
 // The date range is applied in SQL. It used to be applied in Go, AFTER the page
 // was fetched, so a filtered export still walked every customer in the tenant.
@@ -1229,7 +1054,7 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''),
-			status, email_status, created_at, updated_at
+			status, created_at, updated_at
 		FROM customers
 		WHERE TRUE`+where+`
 		ORDER BY created_at DESC, id DESC`, args...)
@@ -1241,7 +1066,7 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	for rows.Next() {
 		var c domain.Customer
 		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email,
-			&c.Status, &c.EmailStatus, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			&c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return err
 		}
 		c, err = s.decryptCustomer(c)

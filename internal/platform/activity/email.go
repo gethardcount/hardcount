@@ -10,7 +10,7 @@ import "strings"
 
 // emailNames maps an email type to its name. Each name is a noun, so a title
 // reads as one event with its outcome word after it: "Failed payment notice
-// delivered", never "Payment failed email failed".
+// sent", never "Payment failed email failed".
 var emailNames = map[string]string{
 	"invoice":               "Invoice email",
 	"payment_receipt":       "Receipt email",
@@ -42,6 +42,9 @@ func EmailTypes() []string {
 // The SendFailure constants are the email send failures that an outcome can
 // name in plain words. The email adapter classifies an outbox row's error
 // into one of them.
+//
+// SendFailureRecipientSuppressed is only on rows failed before migration
+// 00275, which removed bounce tracking: nothing refuses an address now.
 const (
 	SendFailureSMTPNotConfigured   = "smtp_not_configured"
 	SendFailureRecipientSuppressed = "recipient_suppressed"
@@ -93,8 +96,6 @@ type Email struct {
 	Type string
 	// Status is the outbox status: pending, dispatched, failed or skipped.
 	Status string
-	// DeliveryState is what the email provider reported back (ADR-098).
-	DeliveryState string
 	// SendFailure is a failed row's classified send error (one of the
 	// SendFailure constants), or empty.
 	SendFailure string
@@ -108,8 +109,7 @@ type Email struct {
 }
 
 // EmailOutcome is what happened to one email, in the words every surface
-// uses: queued, sent, delivered, bounced, marked as spam, couldn't be sent,
-// not sent.
+// uses: queued, sent, couldn't be sent, not sent.
 type EmailOutcome struct {
 	// Word goes at the end of the title, after the email's name.
 	Word string
@@ -121,9 +121,8 @@ type EmailOutcome struct {
 	Reason string
 }
 
-// Outcome maps an outbox row's status, the provider's delivery verdict
-// (ADR-098), and the classified send failure or recorded skip reason to its
-// outcome.
+// Outcome maps an outbox row's status, and the classified send failure or
+// recorded skip reason, to its outcome.
 func Outcome(e Email) EmailOutcome {
 	switch e.Status {
 	case "pending":
@@ -139,14 +138,6 @@ func Outcome(e Email) EmailOutcome {
 		}
 		return EmailOutcome{Word: "not sent", Tone: ToneNeutral, Reason: reason}
 	}
-	switch e.DeliveryState {
-	case "delivered":
-		return EmailOutcome{Word: "delivered", Tone: ToneNeutral}
-	case "bounced":
-		return EmailOutcome{Word: "bounced", Tone: ToneFailure, Problem: "The customer's mail server rejected it."}
-	case "complained":
-		return EmailOutcome{Word: "marked as spam", Tone: ToneFailure}
-	}
 	return EmailOutcome{Word: "sent", Tone: ToneNeutral}
 }
 
@@ -155,7 +146,7 @@ func sendFailureProblem(failure string) string {
 	case SendFailureSMTPNotConfigured:
 		return "Email sending is not set up on this server."
 	case SendFailureRecipientSuppressed:
-		return "This address bounced or marked an earlier email as spam, so Hardcount no longer emails it."
+		return "This address had bounced or marked an earlier email as spam, so Hardcount did not send it."
 	case SendFailureInvalidRecipient:
 		return "The customer's email address is not valid."
 	}
@@ -230,7 +221,7 @@ func EmailLine(e Email, about ...Segment) (Line, bool) {
 }
 
 // EmailClause returns an email's one appearance, as a clause in another row's
-// meta line: "Payment reminder email delivered". It is for the
+// meta line: "Payment reminder email sent". It is for the
 // payment-recovery emails that fold into the retry and retries-ran-out rows.
 func EmailClause(e Email) string {
 	name, ok := EmailName(e.Type)

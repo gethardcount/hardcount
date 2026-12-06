@@ -16,8 +16,7 @@ import (
 // TestProcessBatch_TerminalMarksScrubPayload locks the at-rest rule for
 // email_outbox.payload: a row that will never be sent again (dispatched,
 // skipped) drops its link tokens, URLs and PDF bytes in the mark itself,
-// and keeps the keys the timeline, the Sent-emails panel and the Postmark
-// webhook read. A row that can still be sent (retrying, or failed and
+// and keeps the keys the timeline and the Sent-emails panel read. A row that can still be sent (retrying, or failed and
 // awaiting a manual re-send) keeps its whole payload.
 func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 	db := testutil.SetupTestDB(t)

@@ -105,23 +105,17 @@ export function dunningRunStatus(state: string): StatusDisplay {
   return { label: humanizeStatus(state), tone: 'neutral' }
 }
 
-// sentEmailStatus is a sent email's badge on the customer page: what the
-// mail provider reported when it did (delivered, bounced, marked as spam),
-// else where the email is in our outbox. "Dispatched" is our word for handed
-// to the mail server, so the customer-facing reader sees "Sent".
-export function sentEmailStatus(em: { status: string; delivery_state?: string }): StatusDisplay {
-  switch (em.delivery_state) {
-    case 'delivered': return { label: 'Delivered', tone: 'success' }
-    case 'bounced': return { label: 'Bounced', tone: 'danger' }
-    case 'complained': return { label: 'Marked as spam', tone: 'danger' }
-  }
+// sentEmailStatus is a sent email's badge on the customer page: where the
+// email is in our outbox. "Dispatched" is our word for handed to the mail
+// server, so the customer-facing reader sees "Sent".
+export function sentEmailStatus(em: { status: string }): StatusDisplay {
   switch (em.status) {
     case 'pending': return { label: 'Queued', tone: 'neutral' }
     case 'dispatched': return { label: 'Sent', tone: 'info' }
     case 'failed': return { label: 'Failed', tone: 'danger' }
     case 'skipped': return { label: 'Not sent: settled first', tone: 'neutral' }
   }
-  return { label: humanizeStatus(em.delivery_state && em.delivery_state !== 'unknown' ? em.delivery_state : em.status), tone: 'neutral' }
+  return { label: humanizeStatus(em.status), tone: 'neutral' }
 }
 
 // genericStatus covers everything else (customers, plans, credit notes,

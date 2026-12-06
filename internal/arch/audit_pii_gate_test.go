@@ -97,12 +97,11 @@ func TestNoEmailAddressesEnterTheAppendOnlyLog(t *testing.T) {
 
 			for _, loc := range emailBearingArg.FindAllStringIndex(call, -1) {
 				m := call[loc[0]:loc[1]]
-				// `email_set`, `email_changed`, `email_status` are FLAGS, not
-				// addresses — recording the flag instead of the value is exactly
-				// the pattern this rule asks for.
+				// `email_set` and `email_changed` are FLAGS, not addresses —
+				// recording the flag instead of the value is exactly the
+				// pattern this rule asks for.
 				if strings.Contains(strings.ToLower(m), "email_set") ||
 					strings.Contains(strings.ToLower(m), "email_changed") ||
-					strings.Contains(strings.ToLower(m), "email_status") ||
 					strings.Contains(strings.ToLower(m), "emailset") {
 					continue
 				}

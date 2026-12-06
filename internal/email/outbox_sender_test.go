@@ -2,8 +2,6 @@ package email
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,67 +42,6 @@ func TestOutboxSender_RequiresTenantID(t *testing.T) {
 	if err == nil {
 		t.Error("SendInvoice with empty tenantID should error")
 	}
-}
-
-// TestOutboxSender_SuppressedRecipient verifies that when the
-// suppression checker reports a recipient is bounced/complained, the
-// enqueue is soft-skipped with ErrRecipientSuppressed and no DB write
-// is attempted. Nil store proves no write happened (would panic).
-func TestOutboxSender_SuppressedRecipient(t *testing.T) {
-	t.Parallel()
-	s := NewOutboxSender(nil)
-	s.SetSuppressionChecker(suppressionFake{suppressed: true, reason: "bounced: 550 user unknown"})
-
-	err := s.SendInvoice(context.Background(), "tnt_a", "bounced@x.com", nil, "n", "inv", 1, "USD", nil, "", false)
-	if !errors.Is(err, ErrRecipientSuppressed) {
-		t.Errorf("expected ErrRecipientSuppressed; got %v", err)
-	}
-}
-
-// TestOutboxSender_SuppressionCheckerErrorFailsOpen — a flaky lookup
-// must NOT block legitimate sends. The enqueue should proceed and we
-// see the store call (nil store → expected nil-deref panic, which
-// confirms we passed the gate). Caught + recovered.
-func TestOutboxSender_SuppressionCheckerErrorFailsOpen(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		// Recovery confirms we reached the store call (intended panic)
-		// rather than short-circuiting on the suppression error.
-		_ = recover()
-	}()
-	s := NewOutboxSender(nil) // nil store will panic on enqueue
-	s.SetSuppressionChecker(suppressionFake{err: errors.New("db down")})
-
-	_ = s.SendInvoice(context.Background(), "tnt_a", "ok@x.com", nil, "n", "inv", 1, "USD", nil, "", false)
-	t.Error("expected the nil-store panic confirming fail-open path")
-}
-
-// A failed check on a transaction fails the email: the statement aborted the
-// transaction, so the insert after it would fail too. (Outside one the email
-// goes ahead, TestOutboxSender_SuppressionCheckerErrorFailsOpen.)
-func TestOutboxSender_SuppressionCheckerErrorOnATransaction(t *testing.T) {
-	t.Parallel()
-	dbDown := errors.New("db down")
-	s := NewOutboxSender(nil) // a nil store panics when the enqueue goes ahead
-	s.SetSuppressionChecker(suppressionFake{err: dbDown})
-	err := s.SendPaymentReceiptTx(context.Background(), &sql.Tx{}, "tnt_a", "ok@x.com", nil, "n", "inv", 1, "USD", "", nil)
-	if !errors.Is(err, dbDown) {
-		t.Errorf("enqueue = %v, want the failed check", err)
-	}
-}
-
-type suppressionFake struct {
-	suppressed bool
-	reason     string
-	err        error
-}
-
-func (f suppressionFake) IsSuppressed(_ context.Context, _, _ string) (bool, string, error) {
-	return f.suppressed, f.reason, f.err
-}
-
-func (f suppressionFake) IsSuppressedTx(_ context.Context, _ *sql.Tx, _, _ string) (bool, string, error) {
-	return f.suppressed, f.reason, f.err
 }
 
 // TestOutboxMessage_EveryPayloadKeyIsClassified makes adding a field to
@@ -150,7 +87,7 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 		}
 	}
 	// Keys the readers of sent rows depend on; scrubbing one breaks the
-	// invoice timeline, the Sent-emails panel or the Postmark webhook.
+	// invoice timeline or the Sent-emails panel.
 	for _, k := range []string{"to", "invoice_number", "attempt_number", "trigger"} {
 		if scrubbed[k] {
 			t.Errorf("%q is read from sent rows and must not be scrubbed", k)

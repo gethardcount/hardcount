@@ -178,7 +178,6 @@ var inlineNotChecked = map[string]string{
 	"POST /v1/customers/{id}/rotate-cost-dashboard-token 200": mapLiteral,
 	"DELETE /v1/webhook-endpoints/endpoints/{id} 200":         mapLiteral,
 	"POST /v1/webhooks/stripe/{endpoint_id} 200":              mapLiteral,
-	"POST /v1/webhooks/postmark 200":                          mapLiteral,
 	"POST /v1/subscriptions/{id}/retry-billing 200":           mapLiteral,
 	"GET /v1/subscriptions/{id}/timeline 200":                 mapLiteral,
 	"GET /v1/usage-events/held 200":                           mapLiteral,

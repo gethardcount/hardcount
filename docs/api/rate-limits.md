@@ -22,8 +22,8 @@ the first four (see [Change a limit](#change-a-limit)).
   secret key on your server never use up each other's limit.
 - One key has three separate counts: one for usage routes, one for the gate
   and one for every other route.
-- `/health`, `/health/ready`, `/metrics` and the routes Stripe and Postmark
-  call are not counted.
+- `/health`, `/health/ready`, `/metrics` and the route Stripe calls are not
+  counted.
 
 **The count refills steadily.** It is not reset at the start of each
 minute. A full allowance lets a burst of up to the limit through at once.
@@ -35,9 +35,8 @@ After that, one request's allowance comes back every period ÷ limit: every
 session cookie of the wrong shape is refused without reading the database;
 a well-formed one that matches nothing costs one read. Hardcount does not
 limit how many requests one address sends before they are authenticated on
-the `/v1` routes that take a key or session cookie, or on the Stripe and
-Postmark webhooks under `/v1/webhooks`,
-which are checked by their signature or password. Put a per-address limit
+the `/v1` routes that take a key or session cookie, or on the Stripe
+webhook under `/v1/webhooks`, which is checked by its signature. Put a per-address limit
 on both in front of Hardcount, in your load balancer or proxy. The proxy in
 Hardcount's Compose stack carries one, ready to switch on
 ([how](../production-one-vm.md#3-add-https-with-caddy)). Its `429` is

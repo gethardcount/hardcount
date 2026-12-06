@@ -33,12 +33,9 @@ type Store interface {
 	// its checks on locked and then writes on tx.
 	WithCustomerRulesLock(ctx context.Context, tenantID, id string, fn func(tx *sql.Tx, locked domain.Customer) error) error
 	// UpdateTx writes c's display name, email, CC list, status and dunning
-	// policy on tx and returns the saved row. When emailChanged is set it
-	// also clears the bounce and complaint state, which belonged to the old
-	// address: email_status becomes 'unknown' (the new address is untested)
-	// and the bounce reason and time are cleared. ErrNotFound when the row
-	// is gone. Call it inside WithCustomerRulesLock.
-	UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer, emailChanged bool) (domain.Customer, error)
+	// policy on tx and returns the saved row. ErrNotFound when the row is
+	// gone. Call it inside WithCustomerRulesLock.
+	UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer) (domain.Customer, error)
 
 	// UpsertBillingProfileTx writes the customer's billing profile on tx.
 	// Call it inside WithCustomerRulesLock, so its currency check and its
@@ -52,22 +49,6 @@ type Store interface {
 	// cache. Card details and default-PM flag now live on
 	// payment_methods rows, written by paymentmethods.Service.
 	SetStripeCustomerID(ctx context.Context, tenantID, customerID, stripeCustomerID string) error
-
-	// MarkEmailBounced records a permanent delivery failure for a customer.
-	// Sender calls this via a narrow interface when SMTP returns a 5xx; the
-	// Postmark webhook reuses the same path for async hard bounces
-	// (ADR-098). Idempotent — repeated calls just refresh the timestamp.
-	// Never downgrades an existing 'complained' (benign no-op, not an error).
-	// Each call queues customer.email_bounced in its transaction, that no-op
-	// included, and a failed insert fails the call.
-	MarkEmailBounced(ctx context.Context, tenantID, customerID, reason string) error
-
-	// MarkEmailComplained records a spam complaint — the most severe
-	// recipient state, written only by the provider's SpamComplaint
-	// webhook (ADR-098). Idempotent; outranks and is never replaced by
-	// a later bounce. Each call queues customer.email_complained in its
-	// transaction, and a failed insert fails the call.
-	MarkEmailComplained(ctx context.Context, tenantID, customerID, reason string) error
 
 	// SetCostDashboardToken writes (or rotates) the public cost-dashboard
 	// token on a customer row. Old tokens are discarded immediately —

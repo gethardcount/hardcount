@@ -9,11 +9,10 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Protection | Key or method | Used for |
 |---|---|---|
 | **Encrypted** | AES-256-GCM with `HARDCOUNT_ENCRYPTION_KEY` | Customer names, emails, phone numbers and tax IDs, signing secrets, Stripe keys, hosted invoice links |
-| **Blind index** | HMAC-SHA256 with `HARDCOUNT_EMAIL_BIDX_KEY` | Finding a customer by email (for bounce reports) without reading the encrypted address |
 | **Hashed** | bcrypt, or SHA-256 | Passwords, API keys, session IDs, link tokens |
 | **Plain** | None | Everything else, including the copies listed under [Known gaps](#known-gaps) |
 
-`HARDCOUNT_ENCRYPTION_KEY` is required in production. Elsewhere, without it, the "encrypted" fields are stored in plain text and start-up logs a warning. Both keys: [Settings, Security and keys](../settings.md#security-and-keys). Hardcount has no built-in rotation for either key.
+`HARDCOUNT_ENCRYPTION_KEY` is required in production. Elsewhere, without it, the "encrypted" fields are stored in plain text and start-up logs a warning. The key: [Settings, Security and keys](../settings.md#security-and-keys). Hardcount has no built-in rotation for it.
 
 ## Personal and sensitive data
 
@@ -22,7 +21,7 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Data | Where | At rest | Also appears in |
 |---|---|---|---|
 | Customer display name | `customers.display_name` | Encrypted | Customer CSV export, audit log (plain), Stripe, emails, outbound webhooks |
-| Customer email and CC addresses | `customers.email`, `customers.additional_emails` | Encrypted, plus the blind index `customers.email_bidx` | Customer CSV export, email queue (plain), server log, Stripe, emails, outbound webhooks |
+| Customer email and CC addresses | `customers.email`, `customers.additional_emails` | Encrypted | Customer CSV export, email queue (plain), server log, Stripe, emails, outbound webhooks |
 | Legal name, phone | `customer_billing_profiles.legal_name`, `.phone` | Encrypted | Stripe; the legal name in the audit log (plain) |
 | Postal address | `customer_billing_profiles.address_line1` to `.country` | Plain | Stripe, Stripe Tax, tax records, issued invoices, invoice PDFs |
 | Tax ID | `customer_billing_profiles.tax_id` | Encrypted | `invoices.tax_id` and tax records (plain), Stripe, invoice PDFs |

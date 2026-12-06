@@ -79,7 +79,6 @@ type Server struct {
 	webhookH          *payment.Handler
 	invoiceH          *invoice.Handler
 	hostedInvoiceH    *hostedinvoice.Handler
-	postmarkH         *email.PostmarkHandler
 	billingH          *billing.Handler
 	createPreviewH    *billing.CreatePreviewHandler
 	analyticsH        *analytics.Handler
@@ -204,17 +203,15 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// Inbound webhooks take no API key: their handlers check Stripe's
-	// signature and Postmark's Basic Auth. The static Postmark route wins
-	// over the mount's wildcard.
+	// signature.
 	r.Group(func(r chi.Router) {
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
 		r.Mount("/v1/webhooks", s.webhookH.Routes())
-		r.Post("/v1/webhooks/postmark", s.postmarkH.HandleWebhook)
 	})
 
-	// The public pages (a card update, the hosted invoice, the cost dashboard)
+	// The public pages (the hosted invoice, the cost dashboard)
 	// take no auth: the token in the path is the credential. They share one
 	// tight per-address bucket, so guessing a token is not free.
 	r.Group(func(r chi.Router) {

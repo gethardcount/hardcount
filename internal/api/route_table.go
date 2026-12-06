@@ -293,11 +293,6 @@ var routeTable = map[routeKey]routeDecl{
 	// Stripe posts to the URL the operator typed into Stripe, with any query
 	// string it holds.
 	{"POST", "/v1/webhooks/stripe/{endpoint_id}"}: outsideAuth().withAnyQuery().withAudit(exempt(reasonWebhookOwned, "Its handlers audit a card saved at checkout, a refund's status and a refund made in Stripe, each in its own transaction.")),
-	// Accepted loss: the effects of email reports are not audit_log rows; the
-	// outbox row's delivery state, the customer's email status and the outbox
-	// events record them. Postmark posts to the URL the operator typed into
-	// Postmark, with any query string it holds.
-	{"POST", "/v1/webhooks/postmark"}: outsideAuth().withAnyQuery().withAudit(exempt(reasonWebhookOwned, "Postmark's delivery reports, behind Basic Auth; the tenant comes from the stored outbox row (ADR-098).")),
 
 	// --- public pages ---------------------------------------------------
 	{"GET", "/v1/public/invoices/{token}"}:           outsideAuth(),

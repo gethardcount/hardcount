@@ -138,7 +138,7 @@ Caddy is a web server that gets a free HTTPS certificate from Let's Encrypt and 
 Hardcount reads each visitor's real address from the headers that Caddy and the stack's nginx forward. nginx is the web server container in front of the Hardcount API. Caddy's requests reach Hardcount through Docker's private network, which the Compose stack's default `TRUST_PROXY` already trusts, so leave that setting as it is.
 
 **A limit per address, ready to switch on.** The stack's nginx (`deploy/compose/nginx.conf`) carries two limits, switched off. Each counts per client address:
-- 2,000 requests a second, in bursts of up to 4,000, on usage ingest and the Stripe and Postmark webhooks. That is twice Hardcount's own ingest limit for one key, so one key sending from one address at the default rate meets Hardcount's limit first.
+- 2,000 requests a second, in bursts of up to 4,000, on usage ingest and the Stripe webhook. That is twice Hardcount's own ingest limit for one key, so one key sending from one address at the default rate meets Hardcount's limit first.
 - 100 a second, in bursts of up to 1,000, on the rest of the API, `/health` included.
 
 They bound requests Hardcount refuses before counting them, such as ones with bad keys ([rate limits](api/rate-limits.md)).
@@ -190,22 +190,9 @@ Each container keeps at most five compressed 10 MB log files (Docker's `local` l
 | Warning starts with | What it means | Do you need to act? |
 |---|---|---|
 | `SMTP NOT CONFIGURED` | No email is sent. | Yes. [Step 5](#5-connect-email) fixes it. |
-| `HARDCOUNT_EMAIL_BIDX_KEY not set` | Hardcount cannot find a customer by email address, so it cannot stop emailing an address that bounced. | Yes, before your first customer. See below. |
-| `POSTMARK_WEBHOOK_USER/POSTMARK_WEBHOOK_PASS not set` | Hardcount turns away Postmark's reports of late bounces. | Only if you send email through Postmark. See [Email setup](ops/email-setup.md#when-postmark-reports-a-bounce-later). |
 | `METRICS_TOKEN not set` | `/metrics` answers 401 to everyone. | Only if you collect metrics with Prometheus. See [What to watch](self-host.md#what-to-watch). |
 | `HARDCOUNT_API_BASE_URL NOT SET` | The link you copy to share a customer's cost dashboard (a page of their usage and charges) is a path, not a full address. | Only if you share cost dashboards. Set it in `.env` to your HTTPS address. |
 | `DASHBOARD_BASE_URL is an http:// address`, or the same for another address setting | That setting starts with `http://`, so Hardcount is served without HTTPS there. Sign-in needs HTTPS, and links to that address are not encrypted. | Yes. Change it to your `https://` address, as in [step 4](#4-set-the-web-addresses). |
-
-To set `HARDCOUNT_EMAIL_BIDX_KEY`, add a random key and restart. Set it before you add customers: Hardcount indexes a customer's email only when the customer is created or edited.
-
-```bash
-echo "HARDCOUNT_EMAIL_BIDX_KEY=$(openssl rand -hex 32)" >> .env
-docker compose up -d
-sleep 10
-docker compose logs hardcount-api | grep "email blind index enabled"
-```
-
-**You see:** a line with `email blind index enabled`. The email blind index is what lets Hardcount find a customer by email address. Do not change this key later: a new key does not match the customers indexed with the old one.
 
 ## 5. Connect email
 
@@ -233,7 +220,7 @@ Hardcount sends invoices, receipts, payment reminders, password resets and team 
 
 **Settings → Email** shows whether each email setting is in place and has a **Send test email** button.
 
-Settings for each provider, sender-domain setup (SPF and DKIM) and bounce handling are in [Email setup](ops/email-setup.md).
+Settings for each provider, sender-domain setup (SPF and DKIM) and what happens to bounces are in [Email setup](ops/email-setup.md).
 
 ## 6. Connect Stripe
 
@@ -364,7 +351,7 @@ Keep these paths reachable from the internet. The dashboard shares its address w
 
 | Path | Who uses it |
 |---|---|
-| `/v1/webhooks/` | Stripe, to tell Hardcount about payments. Postmark too, if you send email through it. |
+| `/v1/webhooks/` | Stripe, to tell Hardcount about payments |
 | `/invoice/…`, `/payment-method-added` | Your customers: the invoice page, and the page Stripe sends them back to after they add a card |
 | `/v1/public/` | The customer pages above, and shared cost dashboards |
 | `/assets/`, `/favicon.svg` | The page files. The customer pages and the dashboard load the same ones. |

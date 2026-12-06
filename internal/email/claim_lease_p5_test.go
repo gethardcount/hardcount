@@ -74,9 +74,9 @@ func TestP5_MarkSurvivesBatchCtxDeath(t *testing.T) {
 	}
 }
 
-// TestP5_PermanentErrorsDLQImmediately: suppressed recipients and
+// TestP5_PermanentErrorsDLQImmediately: invalid recipients and
 // undecodable payloads can never succeed — riding the ~72h ramp on them
-// wastes 15 cycles and pounds dead inboxes.
+// wastes 15 cycles.
 func TestP5_PermanentErrorsDLQImmediately(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
@@ -88,13 +88,13 @@ func TestP5_PermanentErrorsDLQImmediately(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 	if _, err := store.ProcessBatch(ctx, 5, func(context.Context, email.OutboxRow) error {
-		return fmt.Errorf("wrapped: %w", email.ErrRecipientSuppressed)
+		return fmt.Errorf("wrapped: %w", email.ErrInvalidRecipient)
 	}); err != nil {
 		t.Fatalf("process batch: %v", err)
 	}
 	status, attempts := emailRowState(t, db, id)
 	if status != "failed" || attempts != 1 {
-		t.Fatalf("suppressed recipient: status=%q attempts=%d, want failed/1 (immediate DLQ)", status, attempts)
+		t.Fatalf("invalid recipient: status=%q attempts=%d, want failed/1 (immediate DLQ)", status, attempts)
 	}
 }
 

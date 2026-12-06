@@ -32,9 +32,8 @@ sends them through your SMTP relay. Back to the [runbook index](index.md).
 
   Hardcount retries these for about 52 hours (15 tries), then dead-letters them
   with `cause="max_attempts"`.
-- **The address can never get mail.** It bounced, it is suppressed after an
-  earlier bounce, or it is not a valid address. These are dead-lettered at
-  once, with `cause="permanent"`. A bounce is the relay's answer to the
+- **The address can never get mail.** It bounced, or it is not a valid
+  address. These are dead-lettered at once, with `cause="permanent"`. A bounce is the relay's answer to the
   recipient address: 550 to 553 without a `5.7.x` status, or any 5xx with
   a `5.1.x` or `5.2.x` status. A refusal of the sender or of the message
   is retried, whatever its code.
@@ -151,8 +150,8 @@ new reset, or you send a new setup link.
    ```
 
    - A failed row keeps its links and PDF, so it can be sent again.
-   - Emails that failed at once are left out: a bounce, or a suppressed or
-     invalid address. A requeued email goes to the address saved in it, so
+   - Emails that failed at once are left out: a bounce, or an invalid
+     address. A requeued email goes to the address saved in it, so
      it would fail again. Fix the customer's email, then send the email
      again from the dashboard.
    - Password resets and payment setup emails are left out: their links

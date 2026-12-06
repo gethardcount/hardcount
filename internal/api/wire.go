@@ -204,7 +204,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceStore.SetOutboxEnqueuer(outboxStore)
 	creditStore.SetOutboxEnqueuer(outboxStore)
 	subStore.SetOutboxEnqueuer(outboxStore)
-	customerStore.SetOutboxEnqueuer(outboxStore)
 	paymentMethodsStore.SetOutboxEnqueuer(outboxStore)
 
 	invoiceStore.SetCommitFunder(creditSvc)
@@ -345,14 +344,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
 	invoiceH.SetTopupGrants(creditStore)
 	customerH.SetSentEmailsLister(&customerSentEmailsAdapter{store: emailOutboxStore})
-	// Postmark reports to one platform route: one Postmark account serves
-	// every tenant (ADR-098).
-	postmarkWebhookUser := srv.PostmarkWebhookUser
-	postmarkWebhookPass := srv.PostmarkWebhookPass
-	postmarkH := email.NewPostmarkHandler(emailOutboxStore, postmarkWebhookUser, postmarkWebhookPass)
-	if postmarkWebhookUser == "" || postmarkWebhookPass == "" {
-		slog.Warn("POSTMARK_WEBHOOK_USER/POSTMARK_WEBHOOK_PASS not set — /v1/webhooks/postmark rejects all posts (401); delivery/bounce webhooks will not ingest")
-	}
 	outboxSender := email.NewOutboxSender(emailOutboxStore)
 	invoiceH.SetEmailSender(outboxSender)
 	invoiceH.SetEmailConfigured(emailSender.IsConfigured())
@@ -443,7 +434,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
 		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
-	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, dunningStore, customerStore, paymentMethodsStore, creditNoteSvc)
+	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, dunningStore, paymentMethodsStore, creditNoteSvc)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	// Money returned outside Hardcount on a top-up is a credit note that
 	// takes its credit back; the dispute notices on a top-up read its figures.
@@ -468,27 +459,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		billing.NewPreviewService(engine, customerStore, subStore),
 	)
 	analyticsH := analytics.NewHandler(db)
-
-	// The email blind index finds a customer by email without decrypting, for
-	// bounce reports and the suppression gate. Without its key neither runs:
-	// bounces are not recorded and bounced addresses are still sent to.
-	if bidxKey := srv.EmailBlindIndexKey; bidxKey != "" {
-		b, err := crypto.NewBlinder(bidxKey)
-		if err != nil {
-			slog.Error("invalid HARDCOUNT_EMAIL_BIDX_KEY — bounces are not recorded and bounced addresses are still sent to", "error", err)
-		} else {
-			customerStore.SetBlinder(b)
-			bounceReporter := &bounceReporterAdapter{store: customerStore, svc: customerSvc}
-			emailSender.SetBounceReporter(bounceReporter)
-			postmarkH.SetSuppressor(bounceReporter)
-			suppressionChecker := &suppressionCheckerAdapter{store: customerStore}
-			emailSender.SetSuppressionChecker(suppressionChecker)
-			outboxSender.SetSuppressionChecker(suppressionChecker)
-			slog.Info("email blind index enabled for bounce reporting + recipient suppression gate")
-		}
-	} else {
-		slog.Warn("HARDCOUNT_EMAIL_BIDX_KEY not set — bounces are not recorded and bounced addresses are still sent to (no customer can be found by email)")
-	}
 
 	paymentMethodsH := paymentmethods.NewHandler(paymentMethodsSvc)
 	paymentMethodsH.SetCustomerLookup(&pmCustomerLookupAdapter{store: customerStore})
@@ -636,7 +606,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.webhookH = webhookH
 	s.invoiceH = invoiceH
 	s.hostedInvoiceH = hostedInvoiceH
-	s.postmarkH = postmarkH
 	s.billingH = billingH
 	s.createPreviewH = createPreviewH
 	s.analyticsH = analyticsH

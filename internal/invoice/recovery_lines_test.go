@@ -77,8 +77,8 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 			AmountCents: 4900, DeclineCode: "insufficient_funds", ProviderReason: "Your card has insufficient funds.", OccurredAt: wall,
 		}},
 		emails: []EmailEventRow{
-			{ID: "em_1", EmailType: "dunning_warning", Status: "dispatched", DeliveryState: "delivered", AttemptNumber: 1, EffectiveAt: wall},
-			{ID: "em_2", EmailType: "dunning_escalation", Status: "dispatched", DeliveryState: "bounced", EffectiveAt: wall},
+			{ID: "em_1", EmailType: "dunning_warning", Status: "dispatched", AttemptNumber: 1, EffectiveAt: wall},
+			{ID: "em_2", EmailType: "dunning_escalation", Status: "failed", EffectiveAt: wall},
 		},
 	}
 	dunning, onInvoice, degraded := recoveryLinesOf(t, c)
@@ -91,10 +91,10 @@ func TestRecoveryRunLines_SameWordsAsTheInvoicePageWithoutItsFolds(t *testing.T)
 		at                         time.Time
 	}{
 		"evt_start": {"Payment recovery started", "neutral", "", "Automatic", 0, t0},
-		"evt_retry": {"Payment retry 1 failed", "failure", "Card declined: insufficient funds", "Payment reminder email delivered · Automatic", 4900, t1},
+		"evt_retry": {"Payment retry 1 failed", "failure", "Card declined: insufficient funds", "Payment reminder email sent · Automatic", 4900, t1},
 		// Nothing folded: the write-off is named here, where no
 		// "Invoice marked uncollectible" row stands beside it.
-		"evt_out": {"Payment retries ran out", "warning", "Subscription canceled · Invoice marked uncollectible", "Final notice bounced · Automatic", 0, t2},
+		"evt_out": {"Payment retries ran out", "warning", "Subscription canceled · Invoice marked uncollectible", "Final notice couldn't be sent · Automatic", 0, t2},
 	}
 	if len(dunning) != len(want) {
 		t.Fatalf("%d lines, want %d: %v", len(dunning), len(want), dunning)

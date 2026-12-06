@@ -152,7 +152,6 @@ type writerTokens struct {
 	billingReasons    []string
 	emailTypes        []string // the invoice timeline's email allowlist
 	outboxStatuses    []string
-	deliveryStates    []string
 	emailTriggers     []string
 	skipReasons       []string // why the dispatcher skipped a queued email
 	cnReasons         []string // reason codes the engine and the refund form write
@@ -221,10 +220,6 @@ func readWriterTokens(t *testing.T) writerTokens {
 		w.outboxStatuses = append(w.outboxStatuses, s)
 	}
 	sort.Strings(w.outboxStatuses)
-	for _, m := range regexp.MustCompile(`Delivery\w+\s*=\s*"(\w+)"`).FindAllStringSubmatch(src, -1) {
-		w.deliveryStates = append(w.deliveryStates, m[1])
-	}
-	sort.Strings(w.deliveryStates)
 	for _, m := range regexp.MustCompile(`SkipReason\w+\s*=\s*"(\w+)"`).FindAllStringSubmatch(src, -1) {
 		w.skipReasons = append(w.skipReasons, m[1])
 	}
@@ -251,7 +246,7 @@ func readWriterTokens(t *testing.T) writerTokens {
 
 	for name, list := range map[string][]string{
 		"dunning event types": w.dunningEventTypes, "resolutions": w.resolutions, "email types": w.emailTypes,
-		"outbox statuses": w.outboxStatuses, "delivery states": w.deliveryStates, "email triggers": w.emailTriggers,
+		"outbox statuses": w.outboxStatuses, "email triggers": w.emailTriggers,
 		"skip reasons": w.skipReasons, "credit-note reasons": w.cnReasons,
 	} {
 		if len(list) == 0 {
@@ -422,18 +417,15 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		RefundStatus: domain.RefundFailed,
 	}, key, "expired_or_canceled_card"))
 
-	// I-9 to I-13: every email type × every outbox status × every delivery
-	// state; every setup-email trigger; a classified send failure; a credit
-	// note email naming its note.
+	// I-9 to I-13: every email type × every outbox status; every setup-email
+	// trigger; a classified send failure; a credit note email naming its note.
 	for _, et := range w.emailTypes {
 		for _, st := range w.outboxStatuses {
-			for _, ds := range w.deliveryStates {
-				l, ok := emailLine(EmailEventRow{EmailType: et, Status: st, DeliveryState: ds, To: "billing@acme.test"}, nil)
-				if !ok {
-					t.Fatalf("email type %q on the invoice timeline's allowlist has no name", et)
-				}
-				add(fmt.Sprintf("email/%s/%s/%s", et, st, ds), l)
+			l, ok := emailLine(EmailEventRow{EmailType: et, Status: st, To: "billing@acme.test"}, nil)
+			if !ok {
+				t.Fatalf("email type %q on the invoice timeline's allowlist has no name", et)
 			}
+			add(fmt.Sprintf("email/%s/%s", et, st), l)
 		}
 	}
 	for _, tr := range w.emailTriggers {
@@ -445,7 +437,7 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		add("email/send failure/"+f, l)
 	}
 	cnLink := activity.L(activity.LinkCreditNote, "hc_cn_1", "CN-000012")
-	l, _ := emailLine(EmailEventRow{EmailType: "credit_note", Status: "dispatched", DeliveryState: "delivered", To: "billing@acme.test"}, &cnLink)
+	l, _ := emailLine(EmailEventRow{EmailType: "credit_note", Status: "dispatched", To: "billing@acme.test"}, &cnLink)
 	add("email/credit note email names its note", l)
 	// Every recorded skip reason, and a row skipped before the reason was
 	// recorded.
@@ -474,7 +466,7 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 	for _, cause := range []string{string(domain.DunningCausePaymentFailed), string(domain.DunningCauseNoPaymentMethod), ""} {
 		add("dunning/started/"+cause, dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventStarted, Reason: cause}, dunningContext{}))
 	}
-	reminder := EmailEventRow{EmailType: "dunning_warning", Status: "dispatched", DeliveryState: "delivered"}
+	reminder := EmailEventRow{EmailType: "dunning_warning", Status: "dispatched"}
 	for _, reason := range []string{"payment failed: Your card has insufficient funds.", string(domain.DunningCauseNoPaymentMethod),
 		domain.ErrNoPaymentMethodOnRetry.Error(), domain.DunningRetryReasonCardRefused, domain.DunningRetryReasonNeedsConfirmation, "succeeded",
 		domain.DunningRetryReasonPaymentProcessing} {
@@ -485,7 +477,7 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 	add("dunning/retry/succeeded/invoice paid (Dunning page)", dunningLine(
 		domain.InvoiceDunningEvent{EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, Reason: "succeeded"},
 		dunningContext{email: &reminder, invoicePaid: true}))
-	final := EmailEventRow{EmailType: "dunning_escalation", Status: "dispatched", DeliveryState: "bounced"}
+	final := EmailEventRow{EmailType: "dunning_escalation", Status: "failed"}
 	for mask := 0; mask < 4; mask++ {
 		o := domain.DunningEscalationOutcome{SubscriptionCanceled: mask&1 != 0, InvoiceWrittenOff: mask&2 != 0}
 		reason := o.Reason()
@@ -613,10 +605,8 @@ func TestActivityLines_NoFallback(t *testing.T) {
 		}
 	}
 	for _, st := range w.outboxStatuses {
-		for _, ds := range w.deliveryStates {
-			if out := activity.Outcome(activity.Email{Status: st, DeliveryState: ds}); out.Word == "" {
-				t.Errorf("outbox status %q / delivery %q has no outcome word", st, ds)
-			}
+		if out := activity.Outcome(activity.Email{Status: st}); out.Word == "" {
+			t.Errorf("outbox status %q has no outcome word", st)
 		}
 	}
 	for _, r := range w.skipReasons {

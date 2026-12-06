@@ -76,15 +76,11 @@ test('a dunning run reads Active in amber, Escalated in red, Resolved in green',
   assert.deepEqual(genericStatus('active'), { label: 'Active', tone: 'success' }, 'control: a subscription or customer stays green')
 })
 
-// A sent email says what the mail provider reported, else where it is in the
-// outbox, in words a reader knows: never "dispatched".
-test('a sent email reads Queued, Sent, Delivered, Bounced, Marked as spam, Failed', () => {
+// A sent email says where it is in the outbox, in words a reader knows:
+// never "dispatched".
+test('a sent email reads Queued, Sent, Failed, Not sent', () => {
   assert.deepEqual(sentEmailStatus({ status: 'pending' }), { label: 'Queued', tone: 'neutral' })
   assert.deepEqual(sentEmailStatus({ status: 'dispatched' }), { label: 'Sent', tone: 'info' })
-  assert.deepEqual(sentEmailStatus({ status: 'dispatched', delivery_state: 'unknown' }), { label: 'Sent', tone: 'info' })
-  assert.deepEqual(sentEmailStatus({ status: 'dispatched', delivery_state: 'delivered' }), { label: 'Delivered', tone: 'success' })
-  assert.deepEqual(sentEmailStatus({ status: 'dispatched', delivery_state: 'bounced' }), { label: 'Bounced', tone: 'danger' })
-  assert.deepEqual(sentEmailStatus({ status: 'dispatched', delivery_state: 'complained' }), { label: 'Marked as spam', tone: 'danger' })
   assert.deepEqual(sentEmailStatus({ status: 'failed' }), { label: 'Failed', tone: 'danger' })
   assert.deepEqual(sentEmailStatus({ status: 'skipped' }), { label: 'Not sent: settled first', tone: 'neutral' })
 })

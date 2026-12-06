@@ -51,7 +51,7 @@ func deadLettered(t *testing.T, cause string) float64 {
 // The real trigger is the relay refusing the sender: AWS SES answers "554
 // Message rejected: Email address is not verified." 554 is outside the
 // 550-553 bounce range, so it is retried and dead-letters after the last
-// attempt (max_attempts). A suppressed recipient dead-letters at once
+// attempt (max_attempts). An invalid recipient dead-letters at once
 // (permanent). A mark that matches no row — another processor already
 // resolved it after this one's lease ran out — moved nothing and must not
 // count, nor log the row as moved to the dead-letter queue.
@@ -97,11 +97,11 @@ func TestDeadLetter_CountedOnlyWhenTheMarkApplied(t *testing.T) {
 		}
 	})
 
-	t.Run("a suppressed recipient counts once as permanent", func(t *testing.T) {
+	t.Run("an invalid recipient counts once as permanent", func(t *testing.T) {
 		before := deadLettered(t, "permanent")
 		id := enqueue(0)
 		process(func(context.Context, email.OutboxRow) error {
-			return fmt.Errorf("wrapped: %w", email.ErrRecipientSuppressed)
+			return fmt.Errorf("wrapped: %w", email.ErrInvalidRecipient)
 		})
 		if status, _ := emailRowState(t, db, id); status != "failed" {
 			t.Fatalf("status = %q, want failed", status)
@@ -119,7 +119,7 @@ func TestDeadLetter_CountedOnlyWhenTheMarkApplied(t *testing.T) {
 			if _, err := admin.ExecContext(ctx, `UPDATE email_outbox SET status = 'dispatched', dispatched_at = now() WHERE id = $1`, id); err != nil {
 				t.Fatalf("resolve elsewhere: %v", err)
 			}
-			return fmt.Errorf("wrapped: %w", email.ErrRecipientSuppressed)
+			return fmt.Errorf("wrapped: %w", email.ErrInvalidRecipient)
 		})
 		if status, _ := emailRowState(t, db, id); status != "dispatched" {
 			t.Fatalf("status = %q, want dispatched: a stale mark regressed a terminal row", status)

@@ -138,7 +138,7 @@ The default 20 connections carried 1,200 requests a second for one account in th
 |---|---|---|
 | `usage_events` | Every usage event. Can pass 10 million rows a month. | All. Hardcount cannot yet split the table by month. Do not delete or archive old rows yourself. An event's idempotency key is the unique ID your app sends with it, so a resent event is stored once. That key is kept only in the event's row, so a resent old event would be stored again ([If you need more](../scale.md#if-you-need-more)). |
 | `audit_log` | Every change by a person or by Hardcount. Hundreds a day per account. | Often 7 years for audits such as SOC 2 |
-| `email_outbox` | One row per email sent | All. The invoice timeline, the customer's Sent emails and the Postmark webhook read them. |
+| `email_outbox` | One row per email sent | All. The invoice timeline and the customer's Sent emails read them. |
 | `webhook_outbox` | One row per webhook queued | Rows with `status='dispatched'` can be deleted at any age; Hardcount does not delete them. Keep `failed` rows: [the runbook](runbook/webhook-outbox-backed-up.md#send-failed-rows-again) sends them again. |
 | `webhook_events`, `webhook_deliveries` | Every webhook Hardcount sends, and every try | All. Replay and timelines read them. |
 | `stripe_webhook_events` | Every event Stripe sends | At least 90 days |

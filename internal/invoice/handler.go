@@ -165,10 +165,7 @@ type EmailEventRow struct {
 	ID        string
 	EmailType string
 	Status    string // pending / dispatched / failed / skipped
-	// DeliveryState is the provider-confirmed outcome layered over
-	// Status (ADR-098): unknown / delivered / bounced / complained.
-	DeliveryState string
-	To            string // resolved from payload
+	To        string // resolved from payload
 	// AttemptNumber pairs a dunning_warning email with the retry
 	// attempt it warns about (payload attempt_number = run.AttemptCount
 	// at send time). 0 for non-dunning types and legacy rows.

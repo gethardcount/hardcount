@@ -74,7 +74,6 @@ To check it, sign in, switch the dashboard to test mode and open the audit log. 
 |---|---|---|
 | `HARDCOUNT_ENCRYPTION_KEY` | Encrypts stored personal data, webhook signing secrets, Stripe keys and hosted-invoice tokens (AES-256-GCM). The sign-in throttle also uses it, to hash the emails and addresses it counts. 64 hex characters: `openssl rand -hex 32`. Keep a copy: [Back up Hardcount](ops/backup-considerations.md). | Unset: that data is stored in plain text, with a warning. Production: required. A set value that is not 64 hex characters stops start-up in every environment. |
 | `HARDCOUNT_BOOTSTRAP_TOKEN` | Allows the `POST /v1/bootstrap` call that creates the first account. | Unset: that call is turned off. Outside local, a value shorter than 16 characters stops start-up. |
-| `HARDCOUNT_EMAIL_BIDX_KEY` | A separate key for the email blind index, which lets Hardcount find a customer by email address, for bounce reports and for not sending to an address that bounced. 64 hex characters, not the encryption key: `openssl rand -hex 32`. | Unset: bounces are not recorded against customers, and bounced addresses are still sent to. Start-up logs a warning. A value that is not 64 hex characters logs an error and works as unset. |
 
 ## Email
 
@@ -89,7 +88,6 @@ Without `SMTP_HOST`, Hardcount sends no email: every send fails with "SMTP not c
 | `SMTP_FROM` | The sender address on every email. | `billing@hardcount.local` |
 | `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the "View & pay invoice" link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, and the page shows no **Pay** button, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 | `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset and team-invite links. | Unset: password-reset emails are not sent and invites are refused, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
-| `POSTMARK_WEBHOOK_USER`, `POSTMARK_WEBHOOK_PASS` | User name and password Postmark must send with bounce reports to `POST /v1/webhooks/postmark`. Postmark only. | Unset (either one): that route answers 401 to every post, with a warning. |
 
 ## Stripe and payments
 

@@ -3,8 +3,6 @@ package email
 import (
 	"bufio"
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -145,36 +143,6 @@ func (s *scriptedSMTP) session(conn net.Conn) {
 	}
 }
 
-// recordingBounce captures ReportBounce calls so tests can pin WHICH
-// address a bounce was attributed to — the misattribution guard.
-type recordingBounce struct {
-	mu    sync.Mutex
-	calls []string
-}
-
-func (r *recordingBounce) ReportBounce(_ context.Context, _, email, _ string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls = append(r.calls, email)
-}
-
-func (r *recordingBounce) addresses() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.calls...)
-}
-
-// staticSuppression suppresses a fixed set of addresses.
-type staticSuppression struct{ suppressed map[string]bool }
-
-func (s staticSuppression) IsSuppressed(_ context.Context, _, email string) (bool, string, error) {
-	return s.suppressed[strings.ToLower(email)], "bounced", nil
-}
-
-func (s staticSuppression) IsSuppressedTx(ctx context.Context, _ *sql.Tx, tenantID, email string) (bool, string, error) {
-	return s.IsSuppressed(ctx, tenantID, email)
-}
-
 func newCCTestSender(t *testing.T, srv *scriptedSMTP) *Sender {
 	t.Helper()
 	host, port := srv.addr()
@@ -245,18 +213,14 @@ func TestCC_HeaderInjectionNeutralized(t *testing.T) {
 	}
 }
 
-// TestCC_RcptRejectionAttribution is the misattribution pin: a 550 on a
-// CC recipient must (a) NOT fail the send, (b) report the bounce for
-// the CC address and NEVER for the primary — a leaked CC error would
-// flip the primary customer to bounced and suppression-gate their real
-// invoices. A 550 on the PRIMARY keeps today's semantics: hard error,
-// bounce attributed to the primary.
-func TestCC_RcptRejectionAttribution(t *testing.T) {
+// TestCC_RcptRejection: a 550 on a CC recipient drops that address and
+// does NOT fail the send — a leaked CC error would read as the primary's
+// failure and retry or dead-letter the customer's email. A 550 on the
+// PRIMARY is a hard error.
+func TestCC_RcptRejection(t *testing.T) {
 	srv := newScriptedSMTP(t)
 	srv.rcptReplies["dead@acme.test"] = "550 5.1.1 no such user"
 	s := newCCTestSender(t, srv)
-	bounces := &recordingBounce{}
-	s.SetBounceReporter(bounces)
 
 	err := s.sendRich(context.Background(), richMessage{
 		TenantID: "t1", To: "ap@acme.test",
@@ -270,37 +234,25 @@ func TestCC_RcptRejectionAttribution(t *testing.T) {
 	if fmt.Sprint(rcpts) != fmt.Sprint([]string{"ap@acme.test", "finance@acme.test"}) {
 		t.Errorf("surviving RCPT set: got %v", rcpts)
 	}
-	if addrs := bounces.addresses(); len(addrs) != 1 || addrs[0] != "dead@acme.test" {
-		t.Errorf("bounce attribution: got %v, want exactly [dead@acme.test] — attributing to the primary suppression-gates their real invoices", addrs)
-	}
 
-	// Primary rejection: hard error + bounce on the primary.
 	srv2 := newScriptedSMTP(t)
 	srv2.rcptReplies["gone@acme.test"] = "550 5.1.1 no such user"
-	s2 := newCCTestSender(t, srv2)
-	bounces2 := &recordingBounce{}
-	s2.SetBounceReporter(bounces2)
-	err = s2.sendRich(context.Background(), richMessage{
+	err = newCCTestSender(t, srv2).sendRich(context.Background(), richMessage{
 		TenantID: "t1", To: "gone@acme.test", Cc: []string{"finance@acme.test"},
 		Subject: "x", TextBody: "b", HTMLBody: "<p>b</p>",
 	})
 	if err == nil {
 		t.Fatal("primary RCPT rejection must fail the send")
 	}
-	if addrs := bounces2.addresses(); len(addrs) != 1 || addrs[0] != "gone@acme.test" {
-		t.Errorf("primary bounce attribution: got %v, want [gone@acme.test]", addrs)
-	}
 }
 
 // TestCC_TransportErrorAborts: a connection death mid-CC-RCPT is a
 // transport failure, not a recipient rejection — the whole send must
-// error (retry-safe: DATA never sent) and no bounce may be recorded.
+// error (retry-safe: DATA never sent).
 func TestCC_TransportErrorAborts(t *testing.T) {
 	srv := newScriptedSMTP(t)
 	srv.dropOnRcpt = "finance@acme.test"
 	s := newCCTestSender(t, srv)
-	bounces := &recordingBounce{}
-	s.SetBounceReporter(bounces)
 
 	err := s.sendRich(context.Background(), richMessage{
 		TenantID: "t1", To: "ap@acme.test", Cc: []string{"finance@acme.test"},
@@ -309,49 +261,7 @@ func TestCC_TransportErrorAborts(t *testing.T) {
 	if err == nil {
 		t.Fatal("transport failure mid-RCPT must abort the whole send — continuing would silently lose the primary's email")
 	}
-	if len(bounces.addresses()) != 0 {
-		t.Errorf("transport failure is not a bounce; got reports for %v", bounces.addresses())
-	}
 	if srv.lastData() != "" {
 		t.Error("nothing may be delivered on a transport abort")
-	}
-}
-
-// TestCC_SuppressionSemantics: a suppressed PRIMARY blocks the whole
-// send with zero SMTP traffic (never downgraded to CC-only); a
-// suppressed CC is silently dropped from the recipient set while the
-// send proceeds.
-func TestCC_SuppressionSemantics(t *testing.T) {
-	srv := newScriptedSMTP(t)
-	s := newCCTestSender(t, srv)
-	s.SetSuppressionChecker(staticSuppression{suppressed: map[string]bool{"bounced@acme.test": true}})
-
-	// Primary suppressed → ErrRecipientSuppressed, no SMTP traffic.
-	err := s.sendRich(context.Background(), richMessage{
-		TenantID: "t1", To: "bounced@acme.test", Cc: []string{"finance@acme.test"},
-		Subject: "x", TextBody: "b", HTMLBody: "<p>b</p>",
-	})
-	if !errors.Is(err, ErrRecipientSuppressed) {
-		t.Fatalf("suppressed primary: got %v, want ErrRecipientSuppressed", err)
-	}
-	if len(srv.recordedRcpts()) != 0 {
-		t.Errorf("suppressed primary must produce ZERO SMTP traffic (no CC-only downgrade); got RCPTs %v", srv.recordedRcpts())
-	}
-
-	// CC suppressed → dropped, primary + clean CC still delivered.
-	err = s.sendRich(context.Background(), richMessage{
-		TenantID: "t1", To: "ap@acme.test",
-		Cc:      []string{"bounced@acme.test", "finance@acme.test"},
-		Subject: "x", TextBody: "b", HTMLBody: "<p>b</p>",
-	})
-	if err != nil {
-		t.Fatalf("send with one suppressed cc: %v", err)
-	}
-	rcpts := srv.recordedRcpts()
-	if fmt.Sprint(rcpts) != fmt.Sprint([]string{"ap@acme.test", "finance@acme.test"}) {
-		t.Errorf("RCPT set with suppressed cc: got %v, want primary + clean cc only", rcpts)
-	}
-	if strings.Contains(srv.lastData(), "bounced@acme.test") {
-		t.Error("suppressed cc must not appear in the Cc header either")
 	}
 }

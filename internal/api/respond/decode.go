@@ -83,8 +83,8 @@ func (e *BodyError) Unwrap() error { return e.Err }
 // PATCH with a misspelled field would answer 200 and change nothing.
 //
 // Every request body Hardcount defines is decoded this way. The exceptions
-// are the Stripe and Postmark webhooks and the LiteLLM callback, whose
-// senders add fields when they like.
+// are the Stripe webhook and the LiteLLM callback, whose senders add fields
+// when they like.
 //
 // Decode the body before changing anything. A refused body then frees the
 // request's Idempotency-Key (TrackBodyRefusal), so the corrected request

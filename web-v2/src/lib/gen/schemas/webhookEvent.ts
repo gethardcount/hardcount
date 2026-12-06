@@ -51,7 +51,8 @@ export interface WebhookEvent {
   replay_of_event_id?: string;
   /**
      * The customer the event is about: the `customer_id` of the
-     * resource in `payload` (its `id` for a `customer.*` event).
+     * resource in `payload` (its `id` for a `customer.*` event, which
+     * Hardcount no longer sends; older ones stay listed).
      * Absent when the event is about no customer.
      */
   customer_id?: string;

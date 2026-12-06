@@ -26,8 +26,7 @@ const maxAdditionalEmails = 10
 // header. All of these are refused.
 //
 // The domain must also contain a dot. net/mail allows `foo@bar`, which is
-// valid RFC syntax but no use for delivery. Bounce-driven suppression
-// catches the addresses that pass and still do not deliver.
+// valid RFC syntax but no use for delivery.
 func ValidateEmail(field, email string) (string, error) {
 	email = strings.TrimSpace(email)
 	addr, err := mail.ParseAddress(email)
