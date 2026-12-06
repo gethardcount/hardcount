@@ -263,7 +263,6 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	engine.SetIntervalReader(subs)
 	engine.SetTaxProviderResolver(fixedTaxResolver{stripeTax})
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

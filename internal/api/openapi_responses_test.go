@@ -25,7 +25,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/integrations/litellm"
 	"github.com/gethardcount/hardcount/internal/invoice"
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/recipe"
@@ -86,7 +85,6 @@ var responseTypes = map[string][]any{
 	"PlanPrice":                   {domain.PlanPrice{}},
 	"PriceWrite":                  {pricing.PriceWriteResponse{}},
 	"ProviderCostRate":            {domain.ProviderCostRate{}},
-	"PublicPaymentUpdate":         {payment.TokenValidateResponse{}},
 	"RecipeDetail":                {recipe.RecipeDetail{}},
 	"RecipeInstance":              {domain.RecipeInstance{}},
 	"RecipeListItem":              {recipe.RecipeListItem{}},
@@ -168,7 +166,6 @@ var inlineResponseTypes = map[string]any{
 	"POST /v1/customers/{customer_id}/payment-methods/setup-session 201":    paymentmethods.SetupSessionResponse{},
 	"GET /v1/public/cost-dashboard/{token} 200":                             usage.CostDashboardProjection{},
 	"POST /v1/public/invoices/{token}/checkout 200":                         hostedinvoice.CheckoutResponse{},
-	"POST /v1/public/payment-updates/{token}/checkout 201":                  payment.CheckoutResponse{},
 	"GET /v1/webhook_events/{id}/deliveries 200":                            webhook.DeliveriesResponse{},
 	"POST /v1/auth/login 200":                                               user.LoginResponse{},
 	"GET /v1/settings/email 200":                                            emailSettingsStatus{},
@@ -187,7 +184,6 @@ var inlineNotChecked = map[string]string{
 	"GET /v1/usage-events/held 200":                           mapLiteral,
 	"POST /v1/usage-events/held/discard 200":                  mapLiteral,
 	"POST /v1/invoices/{id}/send 200":                         mapLiteral,
-	"POST /v1/invoices/{id}/resend-setup-link 200":            mapLiteral,
 	"POST /v1/credit-notes/{id}/send 200":                     mapLiteral,
 	"POST /v1/auth/mode 200":                                  mapLiteral,
 	"POST /v1/auth/password-reset/request 200":                mapLiteral,

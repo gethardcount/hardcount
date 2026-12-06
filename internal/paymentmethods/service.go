@@ -382,7 +382,7 @@ func (s *Service) AttachForWebhook(ctx context.Context, tenantID, customerID, st
 // tenant+livemode.
 //
 // makeDefault is set for a card saved through a Hardcount setup flow (the
-// operator's Add payment method link, the customer's payment-update link):
+// operator's Add payment method link):
 // that card becomes the default, the card Hardcount charges next (ADR-021).
 // Without it the store's rule applies: the first card, or a card replacing
 // a default the bank refused for good, becomes the default; any other is

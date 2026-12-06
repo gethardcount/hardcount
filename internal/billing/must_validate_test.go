@@ -13,7 +13,7 @@ import (
 // — not just the first — so one boot failure yields one complete fix.
 func TestMustValidate_NamesEveryNilCollaborator(t *testing.T) {
 	// Construct WITHOUT wireBaseTax: that helper now defaults the collect
-	// collaborators (paymentSetups/charger/noPMNotifier), and this test needs
+	// collaborators (paymentSetups/charger), and this test needs
 	// them nil to assert they are named.
 	e := NewEngine(&mockSubs{}, &mockUsage{}, &mockPricing{}, &mockInvoices{}, nil, &mockSettings{}, nil, nil, billingTestClock())
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
@@ -57,7 +57,7 @@ func TestMustValidate_CoversEveryCollaborator(t *testing.T) {
 		// maintainer would, in lockstep with the struct: a change means a
 		// collaborator was added or removed, so update the wiring in wire.go
 		// and this count deliberately.
-		const collaborators = 21
+		const collaborators = 20
 		if nilCount != collaborators {
 			t.Errorf("zero engine names %d nil collaborators, expected %d — Engine's dep set changed; update router wiring + this count deliberately", nilCount, collaborators)
 		}

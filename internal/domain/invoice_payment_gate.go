@@ -10,7 +10,6 @@ const (
 	ActionRecordOfflinePayment InvoiceAction = "record_offline_payment"
 	ActionIssueCreditNote      InvoiceAction = "issue_credit_note"
 	ActionCollectPayment       InvoiceAction = "collect_payment"
-	ActionResendSetupLink      InvoiceAction = "resend_setup_link"
 	ActionEmailInvoice         InvoiceAction = "email_invoice"
 )
 
@@ -153,7 +152,7 @@ func inFlightMessage(action InvoiceAction) string {
 		return why + " — wait for it to report an outcome before crediting, so money that was never collected is not refunded"
 	case ActionCollectPayment:
 		return why + " — retry once it resolves"
-	case ActionResendSetupLink, ActionEmailInvoice:
+	case ActionEmailInvoice:
 		return why + " — wait for it to report an outcome before asking the customer to pay again"
 	default:
 		return why + " — wait for it to report an outcome"

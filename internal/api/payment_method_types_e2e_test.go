@@ -8,9 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -185,14 +183,11 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 // TestE2E_CheckoutOffersNoLink: every Stripe Checkout page Hardcount opens
 // sends wallet_options[link][display]=never beside payment_method_types
 // [card], so Checkout offers no Link method, which Hardcount could not
-// charge: the operator's setup link, the customer's add-a-card link and the
-// hosted invoice's payment page.
+// charge: the operator's setup link and the hosted invoice's payment page.
 func TestE2E_CheckoutOffersNoLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.no-link.test")
 	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.no-link.test")
-	t.Setenv("PAYMENT_UPDATE_URL", "https://app.no-link.test/update-payment")
-	t.Setenv("PAYMENT_UPDATE_RETURN_URL", "https://app.no-link.test/payment-method-added")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
 
@@ -239,13 +234,6 @@ func TestE2E_CheckoutOffersNoLink(t *testing.T) {
 	}).want(t, 201, "create invoice").body, "id")
 	call("POST", "/v1/invoices/"+invoiceID+"/finalize", nil).want(t, 200, "finalize")
 	inv := flowObj(call("GET", "/v1/invoices/"+invoiceID, nil).want(t, 200, "get invoice").body, "invoice")
-	token, err := payment.NewTokenService(db).Create(postgres.WithLivemode(t.Context(), false), tenantID, cust, invoiceID)
-	if err != nil {
-		t.Fatalf("mint an add-a-card link: %v", err)
-	}
-	flowDo(t, ts, "POST", "/v1/public/payment-updates/"+token+"/checkout", flowReq{}).want(t, 201, "add-a-card checkout")
-	noLink("the customer's add-a-card link", "setup")
-
 	flowDo(t, ts, "POST", "/v1/public/invoices/"+flowStr(inv, "public_token")+"/checkout", flowReq{}).want(t, 200, "hosted invoice checkout")
 	noLink("the hosted invoice's payment page", "payment")
 }

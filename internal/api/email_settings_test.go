@@ -68,7 +68,7 @@ func TestEmailSettings_Status(t *testing.T) {
 	if !got.SMTPConfigured || got.SMTPHost != "smtp.example.com" || got.FromAddress != "billing@example.com" {
 		t.Errorf("smtp fields: %+v", got)
 	}
-	want := map[string]bool{"HOSTED_INVOICE_BASE_URL": true, "PAYMENT_UPDATE_URL": false, "DASHBOARD_BASE_URL": false}
+	want := map[string]bool{"HOSTED_INVOICE_BASE_URL": true, "CUSTOMER_PORTAL_URL": false, "DASHBOARD_BASE_URL": false}
 	if len(got.Links) != len(want) {
 		t.Fatalf("links: got %+v", got.Links)
 	}

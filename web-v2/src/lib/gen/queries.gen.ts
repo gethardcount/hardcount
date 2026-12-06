@@ -62,7 +62,6 @@ import type {
   CreateMeterBody,
   CreatePlanBody,
   CreatePriceOverrideBody,
-  CreatePublicPaymentUpdateCheckout201,
   CreateSubscriptionBody,
   CreateUsageEventBatch422,
   CreateUsageEventBatchBodyItem,
@@ -196,7 +195,6 @@ import type {
   PriceShape,
   PriceWrite,
   ProviderCostRate,
-  PublicPaymentUpdate,
   RateLimitedResponse,
   ReadinessReport,
   ReceivePostmarkWebhook200,
@@ -211,7 +209,6 @@ import type {
   ReleaseHeldUsageBody,
   RequestPasswordReset200,
   RequestPasswordResetBody,
-  ResendInvoiceSetupLink200,
   RetrySubscriptionBilling200,
   RotateApiKeyBody,
   RotateCustomerCostDashboardToken200,
@@ -2073,7 +2070,7 @@ export const getGetPublicCostDashboardUrl = (token: string,) => {
  * balance.
  *
  * Limited to 60 requests a minute per IP address. The limit is shared
- * with the hosted invoice and payment-update pages.
+ * with the hosted invoice pages.
  * @summary Get a customer's public cost dashboard
  */
 export const getPublicCostDashboard = async (token: string, options?: RequestInit): Promise<GetPublicCostDashboard200> => {
@@ -2452,199 +2449,6 @@ export const useCreateHostedInvoiceCheckout = <TError = InvalidBodyResponse | Er
         TContext
       > => {
       return useMutation(getCreateHostedInvoiceCheckoutMutationOptions(options), queryClient);
-    }
-
-export const getGetPublicPaymentUpdateUrl = (token: string,) => {
-
-
-
-
-  return `/v1/public/payment-updates/${token}`
-}
-
-/**
- * Public: no API key. The token from the link in a payment setup email
- * is the only credential. Hardcount queues that email when an invoice has
- * no payment method to charge, the customer has an email address and
- * `PAYMENT_UPDATE_URL` is set, and again on each
- * `POST /v1/invoices/{id}/resend-setup-link`. The link is the server's
- * `PAYMENT_UPDATE_URL` with `?token=` and the token. The token is valid
- * for 24 hours, and starting checkout uses it up. Share the page link
- * with customers instead of calling this route.
- *
- * Limited to 60 requests a minute per IP address. The limit is shared
- * with the checkout call below, the hosted invoice page and the public
- * cost dashboard.
- * @summary Get what the payment-update page shows
- */
-export const getPublicPaymentUpdate = async (token: string, options?: RequestInit): Promise<PublicPaymentUpdate> => {
-
-  return orvalClient<PublicPaymentUpdate>(getGetPublicPaymentUpdateUrl(token),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetPublicPaymentUpdateQueryKey = (token: string,) => {
-    return [
-    `/v1/public/payment-updates/${token}`
-    ] as const;
-    }
-
-
-export const getGetPublicPaymentUpdateQueryOptions = <TData = Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError = Error | RateLimitedResponse>(token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetPublicPaymentUpdateQueryKey(token);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPublicPaymentUpdate>>> = () => getPublicPaymentUpdate(token, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetPublicPaymentUpdateQueryResult = NonNullable<Awaited<ReturnType<typeof getPublicPaymentUpdate>>>
-export type GetPublicPaymentUpdateQueryError = Error | RateLimitedResponse
-
-
-export function useGetPublicPaymentUpdate<TData = Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError = Error | RateLimitedResponse>(
- token: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getPublicPaymentUpdate>>,
-          TError,
-          Awaited<ReturnType<typeof getPublicPaymentUpdate>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetPublicPaymentUpdate<TData = Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getPublicPaymentUpdate>>,
-          TError,
-          Awaited<ReturnType<typeof getPublicPaymentUpdate>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetPublicPaymentUpdate<TData = Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get what the payment-update page shows
- */
-
-export function useGetPublicPaymentUpdate<TData = Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicPaymentUpdate>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetPublicPaymentUpdateQueryOptions(token,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getCreatePublicPaymentUpdateCheckoutUrl = (token: string,) => {
-
-
-
-
-  return `/v1/public/payment-updates/${token}/checkout`
-}
-
-/**
- * Public: no API key. Returns a Stripe Checkout URL in setup mode (card
- * only, no charge) for the customer behind the token. Creates the Stripe
- * customer if there is none. This call uses up the token. If Stripe
- * fails to create the session, the token works again.
- *
- * Stripe sends the customer to the server's `PAYMENT_UPDATE_RETURN_URL`
- * with `?status=success` or `?status=cancel` added. Without that
- * setting the call answers 409 and the token is not used up. The card is saved when
- * Stripe reports the setup succeeded. Writes an audit row. Send no body.
- * @summary Start adding a card in Stripe Checkout
- */
-export const createPublicPaymentUpdateCheckout = async (token: string, options?: RequestInit): Promise<CreatePublicPaymentUpdateCheckout201> => {
-
-  return orvalClient<CreatePublicPaymentUpdateCheckout201>(getCreatePublicPaymentUpdateCheckoutUrl(token),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getCreatePublicPaymentUpdateCheckoutMutationOptions = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>, TError,{token: string}, TContext> => {
-
-const mutationKey = ['createPublicPaymentUpdateCheckout'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>, {token: string}> = (props) => {
-          const {token} = props ?? {};
-
-          return  createPublicPaymentUpdateCheckout(token,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreatePublicPaymentUpdateCheckoutMutationResult = NonNullable<Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>>
-
-    export type CreatePublicPaymentUpdateCheckoutMutationError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Start adding a card in Stripe Checkout
- */
-export const useCreatePublicPaymentUpdateCheckout = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createPublicPaymentUpdateCheckout>>,
-        TError,
-        {token: string},
-        TContext
-      > => {
-      return useMutation(getCreatePublicPaymentUpdateCheckoutMutationOptions(options), queryClient);
     }
 
 export const getCreateMeterUrl = () => {
@@ -7849,88 +7653,6 @@ export const useVoidInvoice = <TError = InvalidBodyResponse | UnauthorizedRespon
       return useMutation(getVoidInvoiceMutationOptions(options), queryClient);
     }
 
-export const getResendInvoiceSetupLinkUrl = (id: string,) => {
-
-
-
-
-  return `/v1/invoices/${id}/resend-setup-link`
-}
-
-/**
- * Emails the customer the link to add a payment method again. It is
- * the same email Hardcount sends when an invoice is finalized and the
- * customer has no card on file: a single-use link to the
- * payment-update page (`PAYMENT_UPDATE_URL`), sent to the customer's
- * email address only, with no copies. Once a card is added, the
- * automatic charge collects a `finalized` invoice; a written-off one
- * is not charged automatically.
- *
- * Works on unpaid invoices that are `finalized` or `uncollectible`.
- * This is different from `POST /v1/invoices/{id}/send`, which emails
- * the invoice itself with a link to pay it. The route takes no body.
- * @summary Resend the payment-method setup link
- */
-export const resendInvoiceSetupLink = async (id: string, options?: RequestInit): Promise<ResendInvoiceSetupLink200> => {
-
-  return orvalClient<ResendInvoiceSetupLink200>(getResendInvoiceSetupLinkUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getResendInvoiceSetupLinkMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resendInvoiceSetupLink>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof resendInvoiceSetupLink>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['resendInvoiceSetupLink'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resendInvoiceSetupLink>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  resendInvoiceSetupLink(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ResendInvoiceSetupLinkMutationResult = NonNullable<Awaited<ReturnType<typeof resendInvoiceSetupLink>>>
-
-    export type ResendInvoiceSetupLinkMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Resend the payment-method setup link
- */
-export const useResendInvoiceSetupLink = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resendInvoiceSetupLink>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof resendInvoiceSetupLink>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getResendInvoiceSetupLinkMutationOptions(options), queryClient);
-    }
-
 export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
 
 
@@ -9898,17 +9620,11 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  *    customer when they have an email address. A declined charge sets
  *    `payment_status` to `failed`, sends `payment.failed`, and starts
  *    dunning when the account's dunning policy is enabled.
- * 3. With no card on file, an email with a link to add one is queued
- *    for the customer, once, when they have an email address and the
- *    server's `PAYMENT_UPDATE_URL` is set; `no_pm_notified_at` records
- *    it. It reaches the customer only when the server can send email
- *    (SMTP is set up). `POST /v1/invoices/{id}/resend-setup-link` sends
- *    it again. Dunning starts when the policy is enabled.
- * 4. When Stripe is not connected for the invoice's mode, the customer
- *    is emailed the invoice itself, card or not, when they have an
- *    email address and the server can send email. `invoice_emailed_at`
- *    records it, and it goes once. Dunning starts when the policy is
- *    enabled.
+ * 3. When no card can pay it (none is on file, or Stripe is not
+ *    connected for the invoice's mode), the customer is emailed the
+ *    invoice, once, when they have an email address and the server can
+ *    send email. `invoice_emailed_at` records it. Dunning starts when
+ *    the policy is enabled.
  *
  * The response is the invoice after collection: paid, failed, or still
  * queued. A collection step that does not finish is not an error
@@ -11182,8 +10898,8 @@ export const getGetWhoamiUrl = () => {
  * in. Any valid credential can call it, a usage-only key included. With
  * an API key the answer has `key_id` and `key_type`; with a dashboard
  * session it has `user_id` and `email` instead. Every answer has
- * `tenant_id`, `livemode`, `can_email_setup_links`,
- * `can_send_invites` and `smtp_configured`.
+ * `tenant_id`, `livemode`, `can_send_invites` and
+ * `smtp_configured`.
  * @summary Get the account and mode of the current credential
  */
 export const getWhoami = async ( options?: RequestInit): Promise<GetWhoami200> => {

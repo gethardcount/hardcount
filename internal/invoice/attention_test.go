@@ -429,103 +429,6 @@ func TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment(t *testing.T) {
 	}
 }
 
-// TestClassifyInvoiceAttention_NoPaymentMethod pins the operator-
-// actionable distinction: a finalized invoice with no PaymentSetup
-// surfaces no_payment_method (warning, action: add_payment_method),
-// not the generic awaiting_payment. Without this branch, operators
-// see "Invoice is finalized and awaiting payment" and have no
-// indication that the engine will never auto-charge.
-func TestClassifyInvoiceAttention_NoPaymentMethod(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentPending
-	inv.AutoChargePending = true
-	inv.UpdatedAt = time.Now()
-
-	// Customer HAS an email → the engine emailed a setup link, so the banner
-	// claims it and offers both a resend and the customer-page path.
-	att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: false, CustomerHasEmail: true, StripeConnected: true})
-	if att == nil {
-		t.Fatalf("expected attention")
-	}
-	if att.Reason != domain.AttentionReasonNoPaymentMethod {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonNoPaymentMethod)
-	}
-	if att.Severity != domain.AttentionSeverityWarning {
-		t.Errorf("severity = %s, want warning", att.Severity)
-	}
-	codes := make(map[domain.AttentionAction]bool)
-	for _, a := range att.Actions {
-		codes[a.Code] = true
-	}
-	if !codes[domain.AttentionActionAddPaymentMethod] {
-		t.Errorf("no_payment_method must offer add_payment_method, got %+v", att.Actions)
-	}
-	if !codes[domain.AttentionActionSendReminder] {
-		t.Errorf("has-email no_payment_method must offer a resend, got %+v", att.Actions)
-	}
-	// Disposition form (2026-07-10): the banner states what the ENGINE DOES
-	// and where delivery is verifiable — never "has been emailed", which is
-	// unverifiable from the classifier's inputs (false under suppression/DLQ).
-	if strings.Contains(att.Message, "has been emailed") {
-		t.Errorf("banner must not assert a completed send it cannot observe, got %q", att.Message)
-	}
-	// Line 1: what adding a card does. Line 2: the setup-link email.
-	want := "This invoice is charged automatically once the customer adds a card.\n" +
-		"A setup link is emailed to the customer once; use Resend setup link to send it again."
-	if att.Message != want {
-		t.Errorf("has-email message =\n%q\nwant\n%q", att.Message, want)
-	}
-	if !strings.Contains(att.Detail, "activity shows whether the email was sent") {
-		t.Errorf("has-email detail must say where delivery shows, got %q", att.Detail)
-	}
-	if att.NextAttemptAt != nil {
-		t.Errorf("no_payment_method must not set NextAttemptAt — engine won't auto-charge without PM, got %v", att.NextAttemptAt)
-	}
-}
-
-// TestClassifyInvoiceAttention_NoPaymentMethod_NoEmail pins the honest variant
-// for a customer with no email on file: the engine's setup-link email skips
-// silently (no address), so the banner must NOT claim it was emailed, must NOT
-// offer a resend that can't send, and must point the operator at the copy-a-
-// link / add-an-email path (add_payment_method). Zero-value CustomerHasEmail
-// (the conservative default) selects this variant.
-func TestClassifyInvoiceAttention_NoPaymentMethod_NoEmail(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentPending
-	inv.AutoChargePending = true
-	inv.UpdatedAt = time.Now()
-
-	att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: false, CustomerHasEmail: false, StripeConnected: true})
-	if att == nil {
-		t.Fatalf("expected attention")
-	}
-	if att.Reason != domain.AttentionReasonNoPaymentMethod {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonNoPaymentMethod)
-	}
-	if strings.Contains(att.Message, "has been emailed") {
-		t.Errorf("no-email variant must NOT claim a setup link was emailed, got %q", att.Message)
-	}
-	// Honest under uncertainty: states engine behavior ("only to customers
-	// with an email address"), never asserts this customer's email state — so
-	// it's correct whether the address is confirmably absent or merely
-	// undetermined.
-	if !strings.Contains(att.Message, "\nSetup links are emailed only to customers with an email address, so copy one from the customer page") {
-		t.Errorf("no-email variant must state the conditional engine behavior on line 2, got %q", att.Message)
-	}
-	codes := make(map[domain.AttentionAction]bool)
-	for _, a := range att.Actions {
-		codes[a.Code] = true
-	}
-	if !codes[domain.AttentionActionAddPaymentMethod] {
-		t.Errorf("no-email variant must offer add_payment_method (copy link / add email), got %+v", att.Actions)
-	}
-	if codes[domain.AttentionActionSendReminder] {
-		t.Errorf("no-email variant must NOT offer a resend that can't send, got %+v", att.Actions)
-	}
-}
-
 func TestClassifyInvoiceAttention_DraftSuppressesAttention(t *testing.T) {
 	inv := draft()
 	// Status=draft, payment_status=pending — should NOT raise attention
@@ -677,8 +580,7 @@ func TestClassifyTaxAttention_RetryPolicyTruth(t *testing.T) {
 // TestClassifyInvoiceAttention_DunningExhausted pins the escalated-run state
 // (2026-07-22 audit, P1-4): once the invoice's dunning run has escalated,
 // the banner must stop implying recovery is still running — it names the
-// exhaustion, keeps charge-on-attach as the fix, and keeps the resend
-// action only when an email exists. Mutation seam: drop the
+// exhaustion and keeps charge-on-attach as the fix. Mutation seam: drop the
 // atc.DunningEscalated branch and every assertion here fails.
 func TestClassifyInvoiceAttention_DunningExhausted(t *testing.T) {
 	inv := draft()
@@ -699,31 +601,14 @@ func TestClassifyInvoiceAttention_DunningExhausted(t *testing.T) {
 	if att.Code != "payment.dunning_exhausted" {
 		t.Errorf("code = %s, want payment.dunning_exhausted", att.Code)
 	}
-	if att.Message != "Retries stopped; this invoice is charged automatically once the customer adds a card." {
+	if want := "Retries stopped; this invoice is charged automatically once the customer adds a card.\nThe invoice is emailed to the customer once."; att.Message != want {
 		t.Errorf("escalated banner must state retries stopped and keep charge-on-attach as the fix, got %q", att.Message)
 	}
 	if !strings.Contains(att.Detail, "ended without collecting") {
 		t.Errorf("escalated detail must state recovery ended, got %q", att.Detail)
 	}
-	codes := make(map[domain.AttentionAction]bool)
-	for _, a := range att.Actions {
-		codes[a.Code] = true
-	}
-	if !codes[domain.AttentionActionSendReminder] || !codes[domain.AttentionActionAddPaymentMethod] {
-		t.Errorf("escalated (has-email) must offer resend + customer page, got %+v", att.Actions)
-	}
-
-	// No email: the resend action must drop, same rule as the base branch.
-	att = classifyInvoiceAttention(inv, attentionContext{
-		HasPaymentMethod: false, CustomerHasEmail: false, DunningEscalated: true,
-	})
-	if att.Reason != domain.AttentionReasonDunningExhausted {
-		t.Fatalf("no-email escalated reason = %s, want dunning_exhausted", att.Reason)
-	}
-	for _, a := range att.Actions {
-		if a.Code == domain.AttentionActionSendReminder {
-			t.Errorf("no-email escalated must not offer a resend that cannot send, got %+v", att.Actions)
-		}
+	if got := actionCodes(att); !sameActions(got, domain.AttentionActionAddPaymentMethod) {
+		t.Errorf("escalated must offer the customer page, got %v", got)
 	}
 }
 
@@ -919,109 +804,6 @@ func noPMInvoice() domain.Invoice {
 		ID: "hc_inv_copy", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		AutoChargePending: true, UpdatedAt: time.Now(),
 		TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-	}
-}
-
-// TestNoPaymentMethodCopy_EveryBranch: line 1 says the invoice is charged
-// once a card is added; line 2 branches on customer email, then on email
-// sending; the Resend action exists only when an email can actually be sent.
-func TestNoPaymentMethodCopy_EveryBranch(t *testing.T) {
-	const (
-		wall = "This invoice is charged automatically once the customer adds a card."
-
-		sent    = "A setup link is emailed to the customer once; use Resend setup link to send it again."
-		noEmail = "Setup links are emailed only to customers with an email address, so copy one from the customer page and send it."
-		off     = "This server can't email setup links, so none was sent; copy one from the customer page instead."
-	)
-	cases := []struct {
-		name               string
-		hasEmail, emailOff bool
-		line1, line2       string
-		resend             bool
-	}{
-		{"email", true, false, wall, sent, true},
-		{"no email", false, false, wall, noEmail, false},
-		{"email off", true, true, wall, off, false},
-		// No email AND email off: the missing address is the first thing to fix.
-		{"no email and email off", false, true, wall, noEmail, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
-				StripeConnected:  true,
-				CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff,
-			})
-			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
-				t.Fatalf("got %+v, want no_payment_method", att)
-			}
-			if want := tc.line1 + "\n" + tc.line2; att.Message != want {
-				t.Errorf("message =\n%q\nwant\n%q", att.Message, want)
-			}
-			checkShape(t, att.Message)
-			if att.Detail == "" {
-				t.Error("detail is empty; the email explanation belongs there")
-			}
-			if att.Severity != domain.AttentionSeverityWarning {
-				t.Errorf("severity = %s, want warning", att.Severity)
-			}
-			want := []domain.AttentionAction{domain.AttentionActionAddPaymentMethod}
-			if tc.resend {
-				want = []domain.AttentionAction{domain.AttentionActionSendReminder, domain.AttentionActionAddPaymentMethod}
-			}
-			if got := actionCodes(att); !sameActions(got, want...) {
-				t.Errorf("actions = %v, want %v", got, want)
-			}
-		})
-	}
-}
-
-// TestRecoveryEndedCopy_EveryBranch: once dunning has escalated, line 1 says
-// retries stopped and a card the customer adds is charged. When no setup link
-// can be emailed, the reason Resend is missing shows as a second line, not
-// only in Details.
-func TestRecoveryEndedCopy_EveryBranch(t *testing.T) {
-	const (
-		noEmailLine  = "Setup links are emailed only to customers with an email address, so copy one from the customer page and send it."
-		emailOffLine = "This server can't email setup links, so none was sent; copy one from the customer page instead."
-	)
-	cases := []struct {
-		name               string
-		hasEmail, emailOff bool
-		msg                string
-		resend             bool
-	}{
-		{"email", true, false,
-			"Retries stopped; this invoice is charged automatically once the customer adds a card.", true},
-		{"no email", false, false,
-			"Retries stopped; this invoice is charged automatically once the customer adds a card.\n" + noEmailLine, false},
-		{"email off", true, true,
-			"Retries stopped; this invoice is charged automatically once the customer adds a card.\n" + emailOffLine, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
-				StripeConnected:  true,
-				DunningEscalated: true,
-				CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff,
-			})
-			if att == nil || att.Reason != domain.AttentionReasonDunningExhausted {
-				t.Fatalf("got %+v, want dunning_exhausted", att)
-			}
-			if att.Message != tc.msg {
-				t.Errorf("message = %q, want %q", att.Message, tc.msg)
-			}
-			checkShape(t, att.Message)
-			if !strings.Contains(att.Detail, "ended without collecting") {
-				t.Errorf("detail = %q, want the recovery-ended explanation", att.Detail)
-			}
-			want := []domain.AttentionAction{domain.AttentionActionAddPaymentMethod}
-			if tc.resend {
-				want = []domain.AttentionAction{domain.AttentionActionSendReminder, domain.AttentionActionAddPaymentMethod}
-			}
-			if got := actionCodes(att); !sameActions(got, want...) {
-				t.Errorf("actions = %v, want %v", got, want)
-			}
-		})
 	}
 }
 
@@ -1244,42 +1026,6 @@ func TestRefusedCardAttention_HostedPayOff(t *testing.T) {
 	}
 }
 
-// With no CUSTOMER_PORTAL_URL the customer page can't make a setup link to
-// copy, so the no-payment-method notice doesn't offer one.
-func TestNoPaymentMethodCopy_SetupLinkCopyOff(t *testing.T) {
-	const copyFrom = "copy one from the customer page"
-	cases := []struct {
-		name               string
-		hasEmail, emailOff bool
-		line2              string
-	}{
-		{"email, sending works", true, false, "A setup link is emailed to the customer once; use Resend setup link to send it again."},
-		{"no email", false, false, "Setup links are emailed only to customers with an email address, and this server can't make one to copy."},
-		{"email off", true, true, "This server can't email setup links or make one to copy, so none was sent."},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
-				StripeConnected: true, CustomerHasEmail: tc.hasEmail, SetupLinkEmailOff: tc.emailOff, SetupLinkCopyOff: true,
-			})
-			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
-				t.Fatalf("got %+v, want no_payment_method", att)
-			}
-			checkShape(t, att.Message)
-			lines := strings.Split(att.Message, "\n")
-			if got := lines[len(lines)-1]; got != tc.line2 {
-				t.Errorf("line 2 = %q, want %q", got, tc.line2)
-			}
-			if strings.Contains(att.Message, copyFrom) || strings.Contains(att.Detail, "can also copy") {
-				t.Errorf("notice still offers a copied link:\n%s\n%s", att.Message, att.Detail)
-			}
-			if !strings.Contains(att.Detail, "CUSTOMER_PORTAL_URL") {
-				t.Errorf("detail does not say how to make copying work: %q", att.Detail)
-			}
-		})
-	}
-}
-
 func belowMinimumInvoice() domain.Invoice {
 	at := time.Date(2026, 10, 22, 6, 46, 57, 0, time.UTC)
 	return domain.Invoice{
@@ -1453,13 +1199,10 @@ func TestClassifyInvoiceAttention_DuplicateChargeAfterOfflinePayment(t *testing.
 }
 
 // TestNoPaymentMethodCopy_NoStripe: while Stripe is not connected for the
-// invoice's mode no card can be added online, so the collector emails the
-// customer the invoice instead of a setup link (ADR-060 amendment
-// 2026-10-30). The notice says so, says what happened to the invoice email,
-// and offers no Resend setup link (there is no link); the customer page stays.
-// Once recovery has ended it says retries stopped. Mutation: drop the
-// !StripeConnected branch (the notice promises a charge once a card is added
-// and offers Resend setup link).
+// invoice's mode no card can be added online. The notice says so, says what
+// happened to the invoice email, and offers the customer page. Once recovery
+// has ended it says retries stopped. Mutation: drop the !StripeConnected
+// branch (the notice promises a charge once a card is added).
 func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 	const (
 		line1   = "Stripe isn't connected in this mode, so no card can be added online."
@@ -1505,11 +1248,58 @@ func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// With Stripe connected the setup-link copy is unchanged.
-	att := classifyInvoiceAttention(noPMInvoice(), attentionContext{StripeConnected: true, CustomerHasEmail: true})
-	if att == nil || !strings.Contains(att.Message, "A setup link is emailed to the customer once") {
-		t.Fatalf("connected: got %+v, want the setup-link copy", att)
+// TestNoPaymentMethodCopy_StripeConnected: with Stripe connected, line 1 says
+// the invoice is charged once a card is added; line 2 says what happened to
+// the invoice email, as without Stripe. The detail sends the operator to the
+// customer page for a link to add a card, or says how to make that work. No
+// action promises a send the server cannot make: the only one is the customer
+// page. NextAttemptAt stays unset: nothing retries a charge with no card.
+func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
+	const (
+		line1   = "This invoice is charged automatically once the customer adds a card."
+		ended   = "Retries stopped; this invoice is charged automatically once the customer adds a card."
+		sent    = "The invoice is emailed to the customer once."
+		noEmail = "The invoice is emailed only to customers with an email address; add one on the customer page."
+		off     = "This server can't send email, so the invoice was not emailed to the customer."
+	)
+	cases := []struct {
+		name                               string
+		hasEmail, emailOff, ended, copyOff bool
+		reason                             domain.AttentionReason
+		message, detail                    string
+	}{
+		{"email", true, false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent, "The customer page sends the customer a link to add a card."},
+		{"no email", false, false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail, "The customer page sends"},
+		{"email off", true, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + off, "The customer page sends"},
+		{"no email and email off", false, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail, "The customer page sends"},
+		{"no customer page link", true, false, false, true, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent, "set CUSTOMER_PORTAL_URL"},
+		{"recovery ended", true, false, true, false, domain.AttentionReasonDunningExhausted, ended + "\n" + sent, "ended without collecting"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
+				StripeConnected: true, CustomerHasEmail: tc.hasEmail, InvoiceEmailOff: tc.emailOff,
+				DunningEscalated: tc.ended, SetupLinkCopyOff: tc.copyOff,
+			})
+			if att == nil || att.Reason != tc.reason {
+				t.Fatalf("got %+v, want %s", att, tc.reason)
+			}
+			if att.Message != tc.message {
+				t.Errorf("message =\n%q\nwant\n%q", att.Message, tc.message)
+			}
+			checkShape(t, att.Message)
+			if !strings.Contains(att.Detail, tc.detail) {
+				t.Errorf("detail %q does not contain %q", att.Detail, tc.detail)
+			}
+			if att.Severity != domain.AttentionSeverityWarning || att.NextAttemptAt != nil {
+				t.Errorf("severity %s, next attempt %v; want warning and none", att.Severity, att.NextAttemptAt)
+			}
+			if got := actionCodes(att); !sameActions(got, domain.AttentionActionAddPaymentMethod) {
+				t.Errorf("actions = %v, want only Open customer page", got)
+			}
+		})
 	}
 }
 

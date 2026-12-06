@@ -15,7 +15,7 @@ the first four (see [Change a limit](#change-a-limit)).
 | Usage: `/v1/usage-events…` and `/v1/integrations/litellm…` | 1,000 a second | API key, or account and mode for the dashboard |
 | The gate: `GET /v1/gate` | 200 a second | API key, or account and mode for the dashboard |
 | Sign-in, password reset and invites (`/v1/auth…`), and `/v1/bootstrap` | 100 a minute | Client IP address |
-| The hosted invoice page, the payment-update page and the public cost dashboard (`/v1/public/…`) | 60 a minute | Client IP address |
+| The hosted invoice page and the public cost dashboard (`/v1/public/…`) | 60 a minute | Client IP address |
 | `POST /v1/customers/{customer_id}/payment-methods/send-setup-email` | 1 a minute, only on a server with Redis | Customer |
 
 - Each API key has its own counts. A usage-only key on a gateway and a

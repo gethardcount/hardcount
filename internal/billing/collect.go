@@ -11,14 +11,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// Labels for the no-payment-method email, read back by the invoice email
-// timeline ("Sent automatically — …"). The collector is the same either way;
-// the label says what woke it.
-const (
-	noPMTriggerFinalize = "finalize_no_pm"
-	noPMTriggerSweep    = "auto_charge_retry_no_pm"
-)
-
 // collectBudget bounds one collect: credits, the charge (chargeLimit) and the
 // settle or decline after it, or the email and dunning of a customer with no
 // card.
@@ -64,7 +56,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 	if inv.Status != domain.InvoiceFinalized {
 		return
 	}
-	if _, errs := e.processAutoCharge(ctx, inv, at, noPMTriggerFinalize); len(errs) > 0 {
+	if _, errs := e.processAutoCharge(ctx, inv, at); len(errs) > 0 {
 		for _, cerr := range errs {
 			if refusedClaim(cerr) {
 				slog.DebugContext(ctx, "collect: another charge has the invoice", "invoice_id", invoiceID, "error", cerr)

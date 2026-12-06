@@ -688,11 +688,8 @@ func (s *Sender) SendPaymentFailed(ctx context.Context, tenantID, to string, cc 
 }
 
 // SendPaymentSetupLink emails the operator-initiated "add a payment
-// method" link. Distinct from SendPaymentSetupRequest (which fires
-// at invoice finalize with no PM on file and carries the failing
-// invoice context). This variant is for an operator clicking "Send
-// Setup Link" on a customer page when there's no specific invoice
-// pressure — the customer just needs a card on file. operatorNote
+// method" link, for an operator clicking "Send Setup Link" on a
+// customer page: the customer needs a card on file. operatorNote
 // is an optional free-form prefix the operator typed into the
 // dashboard dialog (e.g. "Your card on file expired last week —
 // here's a link to update it.").
@@ -724,36 +721,6 @@ func (s *Sender) SendPaymentSetupLink(ctx context.Context, tenantID, to, custome
 		return fmt.Errorf("render payment setup link html: %w", err)
 	}
 	textBody := paymentSetupLinkTextBody(customerName, operatorNote, setupURL)
-
-	return s.sendRich(ctx, richMessage{
-		TenantID: tenantID, To: to, Subject: subject,
-		TextBody: textBody, HTMLBody: htmlBody, FromName: brand.CompanyName,
-	})
-}
-
-// SendPaymentSetupRequest emails the tokenized payment-method-setup
-// link. CTA points at updateURL (NOT the hosted invoice URL — this
-// flow sets up the saved payment method, a separate concern from
-// charging an invoice). Sent at finalize when the customer has no PM
-// on file. Distinct from SendPaymentFailed which fires after a charge
-// has already been attempted and declined.
-func (s *Sender) SendPaymentSetupRequest(ctx context.Context, tenantID, to, customerName, invoiceNumber string, amountDueCents int64, currency, updateURL string, writtenOff bool, _ string) error {
-	if updateURL == "" {
-		return fmt.Errorf("update_url required: refusing to send payment-setup-request email with no link")
-	}
-	brand := s.brandingFor(ctx, tenantID)
-	amount := formatAmount(amountDueCents, currency)
-
-	subject, contentHTML, ctaURL, ctaLabel := renderPaymentUpdateRequestHTML(customerName, invoiceNumber, amount, updateURL, writtenOff)
-	htmlBody, err := renderLayout(layoutInputs{
-		Subject: subject, CompanyName: brand.CompanyName, LogoURL: brand.LogoURL,
-		BrandColor: brand.BrandColor, SupportURL: brand.SupportURL,
-		Content: template.HTML(contentHTML), CTAURL: ctaURL, CTALabel: ctaLabel,
-	})
-	if err != nil {
-		return fmt.Errorf("render payment update request html: %w", err)
-	}
-	textBody := paymentUpdateRequestTextBody(customerName, invoiceNumber, amount, updateURL, writtenOff)
 
 	return s.sendRich(ctx, richMessage{
 		TenantID: tenantID, To: to, Subject: subject,
@@ -987,20 +954,6 @@ func paymentFailedTextBody(customerName, invoiceNumber, reason, hostedURL string
 		fmt.Fprintf(&b, "\nPay invoice: %s\n", hostedURL)
 	}
 	return b.String()
-}
-
-func paymentUpdateRequestTextBody(customerName, invoiceNumber, amount, updateURL string, writtenOff bool) string {
-	// No-PM path only (see renderPaymentSetupLinkHTML) — never claim a
-	// decline the customer didn't have. Same copy as the HTML part.
-	lead, ask := setupLinkInvoiceCopy(invoiceNumber, amount, writtenOff)
-	return fmt.Sprintf(`Hi %s,
-
-%s %s
-
-The link expires in 24 hours and can only be used once.
-
-%s
-`, customerName, lead, ask, updateURL)
 }
 
 func paymentSetupLinkTextBody(customerName, operatorNote, setupURL string) string {

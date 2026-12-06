@@ -163,7 +163,8 @@ func sendFailureProblem(failure string) string {
 }
 
 // EmailCause returns a payment setup email's cause, from the trigger it was
-// queued with. It returns "" for a trigger with no words.
+// queued with. It returns "" for a trigger with no words. Nothing queues
+// these emails since migration 00274; rows sent before it still show.
 func EmailCause(trigger string) string {
 	switch trigger {
 	case "finalize_no_pm":
@@ -171,8 +172,7 @@ func EmailCause(trigger string) string {
 	case "auto_charge_retry_no_pm":
 		return "A charge found no payment method"
 	case "operator_resend":
-		// The row does not record who resent it yet. Once it does, the actor
-		// replaces this word.
+		// The row does not record who resent it.
 		return "Resent"
 	}
 	return ""

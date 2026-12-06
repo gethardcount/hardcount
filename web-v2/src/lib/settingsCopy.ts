@@ -1,8 +1,8 @@
 // Settings copy that has to match what the server does (sweep C7, C9, C10).
 
 // The business email is printed in the From block of invoice and credit note
-// PDFs, and the hosted invoice and payment-update pages link to it when no
-// support URL is set (lib/sellerContact). No email sets it as Reply-To:
+// PDFs, and the hosted invoice page links to it when no support URL is set
+// (lib/sellerContact). No email sets it as Reply-To:
 // ADR-082 leaves Reply-To out on purpose.
 export const COMPANY_EMAIL_HINT =
   'Printed on invoices and credit notes. Payment pages link to it when no support URL is set.'

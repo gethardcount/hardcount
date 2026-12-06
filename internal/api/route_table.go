@@ -300,11 +300,9 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/webhooks/postmark"}: outsideAuth().withAnyQuery().withAudit(exempt(reasonWebhookOwned, "Postmark's delivery reports, behind Basic Auth; the tenant comes from the stored outbox row (ADR-098).")),
 
 	// --- public pages ---------------------------------------------------
-	{"GET", "/v1/public/invoices/{token}"}:                  outsideAuth(),
-	{"POST", "/v1/public/invoices/{token}/checkout"}:        outsideAuth().withAudit(explicit("api.hostedInvoiceStripeAdapter.CreateInvoicePaymentSession (LogInTx)")),
-	{"GET", "/v1/public/invoices/{token}/pdf"}:              outsideAuth(),
-	{"GET", "/v1/public/payment-updates/{token}"}:           outsideAuth(),
-	{"POST", "/v1/public/payment-updates/{token}/checkout"}: outsideAuth().withAudit(explicit("payment.PublicPaymentHandler.createCheckoutSession (LogInTx)")),
+	{"GET", "/v1/public/invoices/{token}"}:           outsideAuth(),
+	{"POST", "/v1/public/invoices/{token}/checkout"}: outsideAuth().withAudit(explicit("api.hostedInvoiceStripeAdapter.CreateInvoicePaymentSession (LogInTx)")),
+	{"GET", "/v1/public/invoices/{token}/pdf"}:       outsideAuth(),
 	// The cost dashboard's URL is given to the tenant's customers, who open it
 	// in a browser from a mail or a chat; those add their own tracking
 	// parameters to a link.
@@ -448,7 +446,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/invoices/{id}/pdf"}:                                        needs(invoiceRead),
 	{"POST", "/v1/invoices/{id}/record-payment"}:                            needs(invoiceWrite).withAudit(explicit("invoice.Service.RecordOfflinePayment (Log)")),
 	{"POST", "/v1/invoices/{id}/refund"}:                                    needs(invoiceWrite).withAudit(explicit("invoice.Handler.refund (Log)")),
-	{"POST", "/v1/invoices/{id}/resend-setup-link"}:                         needs(invoiceWrite).withAudit(explicit("invoice.Handler.resendSetupLink (Log)")),
 	{"POST", "/v1/invoices/{id}/retry-tax"}:                                 needs(invoiceWrite).withAudit(explicit("invoice.Handler.retryTax (Log)")),
 	{"POST", "/v1/invoices/{id}/rotate-public-token"}:                       needs(invoiceWrite).withAudit(explicit("invoice.Handler.rotatePublicToken (Log)")),
 	{"POST", "/v1/invoices/{id}/send"}:                                      needs(invoiceWrite).withAudit(explicit("invoice.Handler.sendEmail (Log)")),

@@ -56,7 +56,6 @@ function toUserContext(s: SessionInfo): UserContext | null {
 function isCustomerTokenRoute(pathname: string): boolean {
   return (
     pathname.startsWith('/invoice/') ||
-    pathname === '/update-payment' ||
     pathname === '/payment-method-added'
   )
 }

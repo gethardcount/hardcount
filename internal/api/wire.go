@@ -303,7 +303,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		DunningTimeline:   &dunningTimelineAdapter{store: dunningStore},
 		RefundIssuer:      &refundIssuerAdapter{svc: creditNoteSvc},
 	})
-	tokenSvc := payment.NewTokenService(db)
 
 	// The reconciler asks Stripe for a charge whose outcome is unknown or
 	// still processing. It waits 60 s, or 30 minutes for a processing one, so
@@ -313,13 +312,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	paymentReconciler.SetProcessingReconcileAfter(30 * time.Minute)
 	paymentReconciler.SetHostedSessions(checkoutSessionStore, stripeClient, stripeAdapter)
 
-	// The public pages: payment update and the hosted invoice.
-	paymentUpdateReturnURL := srv.PaymentUpdateReturnURL
-	if paymentUpdateReturnURL == "" {
-		slog.Warn("PAYMENT_UPDATE_RETURN_URL NOT SET — \"add a payment method\" emails are not sent, and an existing link's page refuses to add the card, because Stripe would have no page to send the customer back to. Set this to your dashboard's /payment-method-added page, e.g. https://app.example.com/payment-method-added")
-	}
-	publicPaymentH := payment.NewPublicPaymentHandler(tokenSvc, db, stripeClients, customerStore, paymentMethodsStripe,
-		paymentUpdateReturnURL)
+	// The public page: the hosted invoice.
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
 	// A named variable, so audit.MustWired can check its emitter.
 	hostedInvoiceStripe := &hostedInvoiceStripeAdapter{clients: stripeClients, ensurer: paymentMethodsStripe, sessions: checkoutSessionStore, audit: auditLogger, belowMinimum: stripeAdapter}
@@ -367,12 +360,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	dunningSvc.SetEmailNotifier(outboxSender)
 	dunningSvc.SetCustomerEmailFetcher(customerEmailAdapter)
 	stripeAdapter.SetEmailReceipt(outboxSender, customerEmailAdapter)
-	paymentUpdateURL := srv.PaymentUpdateURL
-	if paymentUpdateURL == "" {
-		slog.Warn("PAYMENT_UPDATE_URL NOT SET — payment-setup-request emails (no-PM-at-finalize) will fail at send time. Set this to your customer-portal payment-update page URL.")
-	}
-	setupLinksEmailable := canEmailSetupLinks(emailSender.IsConfigured(), paymentUpdateURL, paymentUpdateReturnURL)
-	invoiceSvc.SetSetupLinkEmailConfigured(setupLinksEmailable)
 	invoiceSvc.SetHostedPayConfigured(hostedInvoiceBaseURL != "")
 	invoiceSvc.SetSetupLinkCopyConfigured(customerPortalURL != "")
 	invoiceSvc.SetInvoiceEmailConfigured(emailSender.IsConfigured())
@@ -384,7 +371,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	creditSvc.SetAuditLogger(auditLogger)
 	creditNoteSvc.SetAuditLogger(auditLogger)
 	stripeAdapter.SetAuditLogger(auditLogger)
-	publicPaymentH.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditStamps(&invoiceAuditStampsAdapter{logger: auditLogger})
 	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
@@ -440,19 +426,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc.SetDisputeReader(invoiceStore)
 	invoiceSvc.SetCreditApplier(creditSvc)
 	invoiceSvc.SetCustomerCurrencyFacts(customerCurrencyFactsAdapter{profiles: customerStore, subs: subStore})
-	// The no-payment-method notifier is always wired. Without
-	// PAYMENT_UPDATE_URL or PAYMENT_UPDATE_RETURN_URL it refuses at send time,
-	// as the warnings above say.
-	noPMNotifier := &noPaymentMethodNotifierAdapter{
-		email:                  outboxSender,
-		customerEmail:          customerEmailAdapter,
-		paymentUpdateURL:       paymentUpdateURL,
-		paymentUpdateReturnURL: paymentUpdateReturnURL,
-		tokenSvc:               tokenSvc,
-		auditLogger:            auditLogger,
-	}
-	engine.SetNoPaymentMethodNotifier(noPMNotifier)
-	invoiceH.SetNoPaymentMethodNotifier(noPMNotifier)
 	invoiceH.SetCollector(engine)
 	engine.SetDunningStarter(&dunningStarterAdapter{dunning: dunningSvc})
 	engine.SetStripeReadiness(stripeClients)
@@ -469,8 +442,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	engine.MustValidate()
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
-		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc,
-		noPMNotifier, publicPaymentH)
+		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
 	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, dunningStore, customerStore, paymentMethodsStore, creditNoteSvc)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	// Money returned outside Hardcount on a top-up is a credit note that
@@ -564,10 +536,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	membersH.SetSignInRecorder(loginThrottle)
 
 	emailSettingsH := &emailSettingsHandler{
-		sender:             emailSender,
-		links:              emailLinkEnvs(srv),
-		canEmailSetupLinks: setupLinksEmailable,
-		canSendInvites:     membersSvc.CanInvite(),
+		sender:         emailSender,
+		links:          emailLinkEnvs(srv),
+		canSendInvites: membersSvc.CanInvite(),
 		userEmail: func(ctx context.Context, userID string) (string, error) {
 			u, err := userSvc.GetByID(ctx, userID)
 			if err != nil {
@@ -600,7 +571,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		InvoiceSvc:          invoiceSvc,
 		CreditNoteSvc:       creditNoteSvc,
 		SubscriptionSvc:     subSvc,
-		TokenSvc:            tokenSvc,
 		PaymentReconciler:   paymentReconciler,
 		LoginThrottle:       loginThrottle,
 		RestoreCatchUp:      payment.NewCatchUp(stripeAdapter, stripeClients, tenantStripeSvc, customerStore, creditNoteStore),
@@ -665,10 +635,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.recipeH = recipeH
 	s.webhookH = webhookH
 	s.invoiceH = invoiceH
-	s.publicPaymentH = publicPaymentH
 	s.hostedInvoiceH = hostedInvoiceH
 	s.postmarkH = postmarkH
-	s.setupLinksEmailable = setupLinksEmailable
 	s.billingH = billingH
 	s.createPreviewH = createPreviewH
 	s.analyticsH = analyticsH

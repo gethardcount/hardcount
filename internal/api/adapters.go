@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +28,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -987,15 +985,6 @@ func emailSendFailure(status, lastError string) string {
 	return ""
 }
 
-// paymentSetupEmailSender is the narrow part of email/ that
-// noPaymentMethodNotifierAdapter needs. It is defined here, by its consumer,
-// so the email package does not leak an interface name into the dependency
-// graph of api and payment. Both *email.Sender and *email.OutboxSender
-// satisfy it.
-type paymentSetupEmailSender interface {
-	SendPaymentSetupRequest(ctx context.Context, tenantID, to, customerName, invoiceNumber string, amountDueCents int64, currency, updateURL string, writtenOff bool, trigger string) error
-}
-
 // customerSentEmailsAdapter implements customer.SentEmailsLister over
 // email.OutboxStore.ListByCustomer. It converts shapes, reads fields from the
 // payload (recipient, invoice and credit-note numbers, trigger), and applies
@@ -1037,101 +1026,6 @@ func (a *customerSentEmailsAdapter) ListByCustomer(ctx context.Context, tenantID
 		})
 	}
 	return out, nil
-}
-
-// canEmailSetupLinks reports whether a setup-link email can be sent at all.
-// It needs SMTP, the payment-update page for the link to open
-// (PAYMENT_UPDATE_URL), and the page Stripe sends the customer back to
-// (PAYMENT_UPDATE_RETURN_URL). Without the last one, the page refuses to add
-// the card, so the email would carry a link that can never work.
-// NotifyNoPaymentMethod refuses without either address. The invoice notices
-// read this to decide whether to say a link is emailed and whether to offer
-// Resend.
-func canEmailSetupLinks(smtpConfigured bool, paymentUpdateURL, paymentUpdateReturnURL string) bool {
-	return smtpConfigured && paymentUpdateURL != "" && paymentUpdateReturnURL != ""
-}
-
-// noPaymentMethodNotifierAdapter implements billing.NoPaymentMethodNotifier
-// with email.SendPaymentSetupRequest. The engine uses it at finalize to send
-// a "set up your payment method" email when the customer has no payment
-// method ready. The post-decline path (Stripe.handlePaymentFailed) is
-// different: it sends the customer to the hosted invoice URL. This email
-// instead creates a single-use token for the /update-payment route of the
-// single-page app (SPA). See ADR-013 and ADR-023.
-//
-// The link goes to the SPA with a token, not straight to Stripe Checkout.
-// The SPA checks the customer-scoped token, shows "for invoice X, $Y", and
-// only then creates a Checkout session. That suits a link the customer may
-// click days after it is sent: the operator can invalidate tokens at any
-// time, and the customer sees the invoice before reaching Stripe.
-type noPaymentMethodNotifierAdapter struct {
-	email            paymentSetupEmailSender
-	customerEmail    *customerEmailFetcherAdapter
-	paymentUpdateURL string
-	// paymentUpdateReturnURL is PAYMENT_UPDATE_RETURN_URL. The page the link
-	// opens refuses without it, so the email is not sent either.
-	paymentUpdateReturnURL string
-	tokenSvc               *payment.TokenService
-	auditLogger            *audit.Logger // optional — engine fires this background task; audit row records the send for operator forensics.
-}
-
-// NotifyNoPaymentMethod emails the customer a setup link for inv. The caller
-// supplies trigger, because only the caller knows why the link is being
-// sent. With a fixed trigger, an operator's "Resend setup link" would write a
-// permanent row saying the finalize path sent the mail, when it never ran. A
-// row that names the wrong cause is false evidence (ADR-090).
-func (a *noPaymentMethodNotifierAdapter) NotifyNoPaymentMethod(ctx context.Context, tenantID string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error) {
-	if a.paymentUpdateURL == "" {
-		return "", errors.New("PAYMENT_UPDATE_URL not configured")
-	}
-	if a.paymentUpdateReturnURL == "" {
-		return "", errors.New("PAYMENT_UPDATE_RETURN_URL not configured")
-	}
-	if a.tokenSvc == nil {
-		// The SPA requires ?token= and rejects a URL without it ("Link
-		// expired or invalid · No payment update token provided").
-		// Refusing to send is always better than emailing the customer a
-		// link that can never work.
-		return "", errors.New("payment update TokenService not wired")
-	}
-	// Drop the CC list on purpose. payment_setup_request carries a
-	// single-use URL, with a token, for entering payment details. So it is
-	// never CC'd (ADR-082 coverage matrix).
-	to, name, _, err := a.customerEmail.GetCustomerEmail(ctx, tenantID, inv.CustomerID)
-	if err != nil || to == "" {
-		// A missing email is a delivery gap, not a billing failure. It is
-		// still reported, not hidden. The typed skip lets the engine log
-		// what really happened, and lets the resend endpoint answer with a
-		// typed 409 instead of a false "sent".
-		return domain.NotifySkippedNoEmail, nil
-	}
-	rawToken, err := a.tokenSvc.Create(ctx, tenantID, inv.CustomerID, inv.ID)
-	if err != nil {
-		return "", fmt.Errorf("create payment update token: %w", err)
-	}
-	updateURL, err := weblink.Build(a.paymentUpdateURL, url.Values{"token": {rawToken}})
-	if err != nil {
-		return "", fmt.Errorf("build payment update link: %w", err)
-	}
-	if err := a.email.SendPaymentSetupRequest(ctx, tenantID, to, name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, updateURL, inv.Status == domain.InvoiceUncollectible, trigger); err != nil {
-		return "", err
-	}
-	// Audit the send the engine made, so the operator can answer "did we
-	// email the customer at finalize?" from the AuditLog page, without
-	// searching the outbox tables. The row matches the setup_link_sent row
-	// that paymentmethods.Handler writes for an operator's send.
-	if a.auditLogger != nil {
-		// The append-only row holds no recipient address (GDPR erasure).
-		// The email outbox holds the delivery record, and the row links
-		// the customer.
-		_ = a.auditLogger.Log(ctx, tenantID, "update", "customer", inv.CustomerID, name, map[string]any{
-			"action":         "setup_link_sent",
-			"invoice_id":     inv.ID,
-			"invoice_number": inv.InvoiceNumber,
-			"trigger":        trigger,
-		})
-	}
-	return domain.NotifySent, nil
 }
 
 // pmCustomerLookupAdapter implements paymentmethods.CustomerLookup over

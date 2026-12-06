@@ -99,6 +99,37 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00274: the card-update link is removed
+
+Hardcount no longer emails a customer with no card a link to add one. It
+emails them the invoice, once, as it already did without Stripe. With Stripe
+connected the email's **View & pay invoice** button opens the hosted invoice
+page, where paying saves their card. To send a link that only adds a card,
+use **Add payment method** on the customer's page.
+
+**Links already sent stop working.** A link lasted 24 hours, so only those
+sent in the last day are affected; the customer lands on the dashboard's
+sign-in page. To list them, run this query on v0.12.0 as the database owner,
+then send each customer a link from their page after the upgrade:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, customer_id, invoice_id, expires_at
+FROM payment_update_tokens
+WHERE used_at IS NULL AND expires_at > now()
+ORDER BY tenant_id, livemode, expires_at;
+```
+
+**The upgrade also:**
+
+- marks a card-update email still queued as failed, without its link. Sent
+  ones keep their activity lines;
+- drops the tokens and `invoices.no_pm_notified_at`.
+
+**After the upgrade,** remove `PAYMENT_UPDATE_URL` and
+`PAYMENT_UPDATE_RETURN_URL` from your `.env`: nothing reads them. Keep
+`CUSTOMER_PORTAL_URL`, which the customer page's links need.
+
 ### Migration 00272: yearly plans and anniversary billing are removed
 
 **Before you upgrade, run this query,** on v0.12.0 and as the database owner.

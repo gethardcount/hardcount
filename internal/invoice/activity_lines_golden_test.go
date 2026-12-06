@@ -230,17 +230,9 @@ func readWriterTokens(t *testing.T) writerTokens {
 	}
 	sort.Strings(w.skipReasons)
 
-	triggers := map[string]bool{}
-	for _, v := range grepSource(t, filepath.Join(root, "internal"), regexp.MustCompile(`noPMTrigger\w+\s*=\s*"(\w+)"`)) {
-		triggers[v] = true
-	}
-	for _, v := range grepSource(t, filepath.Join(root, "internal"), regexp.MustCompile(`NotifyNoPaymentMethod\([^)]*"(\w+)"\)`)) {
-		triggers[v] = true
-	}
-	for v := range triggers {
-		w.emailTriggers = append(w.emailTriggers, v)
-	}
-	sort.Strings(w.emailTriggers)
+	// Nothing writes a setup-link email since migration 00274; these are the
+	// triggers its old rows carry.
+	w.emailTriggers = []string{"auto_charge_retry_no_pm", "finalize_no_pm", "operator_resend"}
 
 	reasons := map[string]bool{}
 	for _, v := range grepSource(t, filepath.Join(root, "internal", "subscription"), regexp.MustCompile(`return "(subscription_\w+)"`)) {

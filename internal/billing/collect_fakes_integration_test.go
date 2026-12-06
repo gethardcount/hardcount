@@ -41,7 +41,6 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 	)
 	e.SetIntervalReader(subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
@@ -49,10 +48,10 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 }
 
 // Collect-pipeline collaborators for integration engines. REQUIRED post-#442
-// (the charger/paymentSetups/noPMNotifier nil guards are deleted): every
-// engine whose flow can reach the collector (CollectInvoice) wires these. The defaults
-// steer flows into the no-PM arm — queue for the sweep + notify — which only
-// writes auto_charge_pending on the test's own tenant.
+// (the charger/paymentSetups nil guards are deleted): every engine whose
+// flow can reach the collector (CollectInvoice) wires these. The defaults
+// steer flows into the no-PM arm — queue for the sweep + the invoice email —
+// which only writes auto_charge_pending on the test's own tenant.
 
 // testPaymentSetupsNoPM reports "no payment method on file" for everyone.
 type testPaymentSetupsNoPM struct{}
@@ -78,22 +77,13 @@ func (d *testDunningResolver) ResolveByInvoice(_ context.Context, _, invoiceID s
 	return nil
 }
 
-// testNoPMNotifier records sends (queue+notify arm).
-type testNoPMNotifier struct{ got []domain.Invoice }
-
-func (n *testNoPMNotifier) NotifyNoPaymentMethod(_ context.Context, _ string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error) {
-	n.got = append(n.got, inv)
-	return domain.NotifySent, nil
-}
-
-// testStripeConnected reports Stripe connected, so a card-less invoice takes
-// the setup-link arm as it did before ADR-060's 2026-10-30 amendment.
+// testStripeConnected reports Stripe connected, so a saved card is charged.
 type testStripeConnected struct{}
 
 func (testStripeConnected) HasFor(context.Context, string, bool) (bool, error) { return true, nil }
 
-// testInvoiceEmailer records the invoice emails the collector sends when
-// Stripe is not connected.
+// testInvoiceEmailer records the invoice emails the collector sends when no
+// card can pay.
 type testInvoiceEmailer struct{ got []string }
 
 func (m *testInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string) (domain.NotifyOutcome, error) {

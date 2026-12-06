@@ -117,7 +117,7 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 	keptAfterSend := map[string]bool{
 		"to": true, "cc": true, "customer_name": true, "invoice_number": true, "invoice_id": true,
 		"credit_note_number": true, "amount_cents": true, "currency": true,
-		"trigger": true, "attempt_number": true, "max_attempts": true,
+		"attempt_number": true, "max_attempts": true,
 		"next_retry_date": true, "reason": true, "failure_reason": true,
 		"escalation_outcome": true, "operator_note": true, "inviter_email": true,
 		"tenant_name": true, "invoice_written_off": true,
@@ -135,7 +135,7 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 	for _, k := range scrubbedPayloadKeys {
 		scrubbed[k] = true
 	}
-	for _, want := range []string{"setup_url", "update_url", "password_reset_url", "invite_url", "public_token", "pdf"} {
+	for _, want := range []string{"setup_url", "password_reset_url", "invite_url", "public_token", "pdf"} {
 		if !scrubbed[want] {
 			t.Errorf("%q must be removed from sent rows", want)
 		}

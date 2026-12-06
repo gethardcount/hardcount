@@ -97,8 +97,8 @@ export interface Customer {
      * The Stripe customer linked to this customer. Absent until
      * Hardcount first creates it: when you create a payment-method
      * link (setup session or setup email), or when the customer opens
-     * Stripe Checkout from a payment-update link or the hosted invoice
-     * page. Set once, never replaced.
+     * Stripe Checkout from the hosted invoice page. Set once, never
+     * replaced.
      */
   stripe_customer_id?: string;
   /**

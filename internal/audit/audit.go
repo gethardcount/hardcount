@@ -80,7 +80,7 @@ func NewLogger(db *postgres.DB) *Logger {
 // customers display_name, or a users email. customers.display_name is ENCRYPTED
 // AT REST (customer.PostgresStore.SetEncryptor), and audit_log has no encryptor,
 // so with HARDCOUNT_ENCRYPTION_KEY set — i.e. in production — every customer-actor
-// row (a hosted-invoice Pay click, a payment-update link) rendered its Actor as
+// row (a hosted-invoice Pay click) rendered its Actor as
 // CIPHERTEXT: on the dashboard, and in the CSV handed to an auditor.
 //
 // Decrypting here is safe for all three sources: Encryptor.Decrypt passes a

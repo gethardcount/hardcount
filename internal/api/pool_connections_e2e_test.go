@@ -5,15 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -165,66 +160,6 @@ func TestE2E_PoolConnections_OneCreditNoteIssuedManyTimesAtOnce(t *testing.T) {
 		}
 	}
 }
-
-// As many customers as the pool has connections open the link of a
-// payment-update email at once. gate lets none go on until each has its
-// transaction.
-func TestE2E_PoolConnections_AsManyPaymentLinksAtOnceAsConnections(t *testing.T) {
-	const opens = 4
-	_ = testutil.SetupTestDB(t)
-	gate := &queryGate{sql: "SELECT COALESCE(invoice_number, ''), amount_due_cents", n: opens, open: make(chan struct{})}
-	r := newPoolRigOn(t, testutil.OpenTracedDB(t, gate))
-	cust := r.customer(0)
-	inv := flowStr(r.call(http.MethodPost, "/v1/invoices", map[string]any{
-		"customer_id": cust, "line_items": []map[string]any{{"description": "Work", "quantity": 1, "unit_amount_cents": 5000}},
-	}, 201), "id")
-	token, err := payment.NewTokenService(r.db).Create(callerCtx(r.tenantID, false), r.tenantID, cust, inv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.capPool(opens)
-	codes := make(chan int, opens)
-	for range opens {
-		r.running.Go(func() {
-			code, _ := serveJSON(r.srv, "", http.MethodGet, "/v1/public/payment-updates/"+token, context.Background(), nil)
-			codes <- code
-		})
-	}
-	for i := range opens {
-		select {
-		case code := <-codes:
-			if code != http.StatusOK {
-				t.Errorf("the link answered %d, want 200", code)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%d of %d links answered in 10 s", i, opens)
-		}
-	}
-}
-
-// queryGate holds each query that starts with sql until n of them have come,
-// or for ten seconds.
-type queryGate struct {
-	sql  string
-	n    int64
-	come atomic.Int64
-	open chan struct{}
-}
-
-func (g *queryGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	if strings.HasPrefix(strings.TrimSpace(d.SQL), g.sql) {
-		if g.come.Add(1) == g.n {
-			close(g.open)
-		}
-		select {
-		case <-g.open:
-		case <-time.After(10 * time.Second):
-		}
-	}
-	return ctx
-}
-
-func (*queryGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type poolRig struct {
 	t        *testing.T

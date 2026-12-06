@@ -85,7 +85,6 @@ More: [Retries](../webhooks.md#retries).
 |---|---|
 | Hosted invoice link | Never expires. `POST /v1/invoices/{id}/rotate-public-token` replaces it. |
 | Stripe Checkout page opened from the hosted invoice's **Pay** | 1 hour |
-| Payment-update link | 24 hours, and it works once |
 | Dashboard session | 7 days from sign-in |
 | Password-reset link | 1 hour |
 | Team invite link | 7 days |

@@ -1,6 +1,6 @@
 # ADR-110: A written-off invoice closes the customer's self-service payment route
 
-**Status:** Accepted (2026-08-05; amended 2026-10-22; its 2026-08-05 amendment was superseded by [ADR-113](113-nothing-charges-a-written-off-invoice.md) on 2026-08-06)
+**Status:** Accepted (2026-08-05; amended 2026-10-22 and 2026-12-07; its 2026-08-05 amendment was superseded by [ADR-113](113-nothing-charges-a-written-off-invoice.md) on 2026-08-06)
 **Relates to:** [ADR-036](036-dunning-campaigns-model.md) (dunning campaigns),
 [ADR-112](112-dunning-exhaustion-settles-two-questions.md) (`mark_uncollectible`
 is the terminal INVOICE action, set independently of the subscription's),
@@ -274,3 +274,12 @@ What changes:
   money; credit is not a payment, even credit the customer bought.
   `GET /v1/dunning/stats` adds `recovered_count`; `resolved_count` keeps its
   meaning (every resolved run).
+
+## Amendment (2026-12-07): the payment-update page is gone
+
+The card-update link and its page were removed ([ADR-060, amendment
+2026-12-07](060-no-payment-method-dunning-enrollment.md#amendment-2026-12-07-the-invoice-email-with-stripe-connected-too)).
+The hosted invoice page is the one public payment page this decision covers.
+The written-off notice in the dashboard no longer emails a card link from the
+invoice: it offers the customer's page, whose **Add payment method** emails or
+copies one.

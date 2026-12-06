@@ -14,8 +14,9 @@
 
 /**
  * Which email it is: the invoice, a payment receipt, a failed
- * payment notice, a request to add a payment method, a payment
- * reminder (`dunning_warning`), a final notice
+ * payment notice, a request to add a payment method
+ * (`payment_setup_request`, no longer sent; older emails keep it),
+ * a payment reminder (`dunning_warning`), a final notice
  * (`dunning_escalation`), or a credit note.
  */
 export type SentEmailEmailType = typeof SentEmailEmailType[keyof typeof SentEmailEmailType];

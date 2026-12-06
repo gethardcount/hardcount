@@ -79,12 +79,11 @@ while read -r path referer; do
 done <<'EOF'
 /invoice/hc_pinv_secret01?paid=1 /invoice/hc_pinv_secret02
 /v1/public/invoices/hc_pinv_secret03/pdf /invoice/hc_pinv_secret04
-/v1/public/payment-updates/hc_pt_secret05/checkout /update-payment?token=secret06
 /v1/public/cost-dashboard/hc_pcd_secret07 /
 /v1/auth/invite/secret08 /accept-invite?token=secret09
 /reset-password?token=secret10&next=1 /
 /v1/auth/password-reset/check?token=secret11 /reset-password?token=secret12
-/update-payment?a=1&token=secret13&token=secret14 /
+/accept-invite?a=1&token=secret13&token=secret14 /
 /invoices/hc_inv_visible /invoices
 EOF
 for c in proxy dash; do

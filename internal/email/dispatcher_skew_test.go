@@ -50,7 +50,7 @@ func TestDispatcherEveryDeclaredTypeDispatches(t *testing.T) {
 	ctx := context.Background()
 	all := []string{
 		TypeInvoice, TypePaymentReceipt, TypeDunningWarning, TypeDunningEscalation,
-		TypePaymentFailed, TypePaymentSetupRequest, TypePaymentSetupLink,
+		TypePaymentFailed, TypePaymentSetupLink,
 		TypePasswordReset, TypeMemberInvite, TypeCreditNote, TypeTopupOffer,
 	}
 	for _, typ := range all {

@@ -119,7 +119,6 @@ func newExpiryEnv(t *testing.T, name string, taxProvider tax.Provider) *expiryEn
 	)
 	e.SetIntervalReader(env.subs)
 	e.SetTaxProviderResolver(resolver)
-	e.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

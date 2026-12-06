@@ -21,7 +21,7 @@ import (
 // an api_keys name, a customers display_name, or a users email. But
 // customers.display_name is ENCRYPTED AT REST, and the audit reader had no
 // encryptor. So with HARDCOUNT_ENCRYPTION_KEY set — i.e. in production — every
-// customer-actor row (a hosted-invoice Pay click, a payment-update link click)
+// customer-actor row (a hosted-invoice Pay click)
 // showed its Actor as CIPHERTEXT: on the dashboard, and in the CSV export handed
 // to an auditor. "Who did this" is the audit log's first job, and for the one
 // actor type that is a real human customer it was answering in gibberish.

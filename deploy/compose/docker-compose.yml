@@ -164,8 +164,6 @@ services:
       POSTMARK_WEBHOOK_PASS: ${POSTMARK_WEBHOOK_PASS:-}
       # Optional — public URLs the engine renders into invoice emails / portal redirects
       HOSTED_INVOICE_BASE_URL: ${HOSTED_INVOICE_BASE_URL:-}
-      PAYMENT_UPDATE_URL: ${PAYMENT_UPDATE_URL:-}
-      PAYMENT_UPDATE_RETURN_URL: ${PAYMENT_UPDATE_RETURN_URL:-}
       CUSTOMER_PORTAL_URL: ${CUSTOMER_PORTAL_URL:-}
       # Optional — public API origin for shareable cost-dashboard links
       HARDCOUNT_API_BASE_URL: ${HARDCOUNT_API_BASE_URL:-}

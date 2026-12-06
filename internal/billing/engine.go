@@ -64,7 +64,6 @@ type Engine struct {
 	taxProviders    TaxProviderResolver
 	taxCalcStore    TaxCalculationWriter
 	clock           clock.Clock
-	noPMNotifier    NoPaymentMethodNotifier
 	stripeReady     StripeReadiness
 	invoiceEmailer  InvoiceEmailer
 	dunningStarter  DunningStarter
@@ -168,20 +167,6 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 	return e.auditLogger.LogInTx(ctx, tx, entry)
 }
 
-// NoPaymentMethodNotifier emails the customer a card-setup link for an owed
-// invoice when the customer has no default card to charge and Stripe is
-// connected. The collection (processAutoCharge) sends it once per invoice, at
-// the collect right after finalize or on a later auto-charge sweep, and
-// stamps no_pm_notified_at once it is sent. Without it the customer is never
-// told to add a card. Stripe sends a similar "payment method needed" email
-// for a failed charge; this gives the no-card case the same email.
-//
-// REQUIRED: MustValidate refuses to boot without it, and the collection calls
-// it with no nil check. Wire via SetNoPaymentMethodNotifier.
-type NoPaymentMethodNotifier interface {
-	NotifyNoPaymentMethod(ctx context.Context, tenantID string, inv domain.Invoice, trigger string) (domain.NotifyOutcome, error)
-}
-
 // StripeReadiness reports whether a tenant has Stripe connected for a mode:
 // the same check the hosted invoice page makes before it offers Pay.
 // Implemented by *payment.StripeClients (HasFor). A read error is an error,
@@ -193,8 +178,7 @@ type NoPaymentMethodNotifier interface {
 //   - not connected: nothing is charged, not even a saved card; the customer
 //     is emailed the invoice itself (InvoiceEmailer) and no-payment dunning
 //     starts;
-//   - connected, no card: the customer is emailed a card-setup link and
-//     no-payment dunning starts;
+//   - connected, no card: the same email and dunning;
 //   - connected, with a card: the card is charged.
 //
 // REQUIRED; wire via SetStripeReadiness.
@@ -205,9 +189,9 @@ type StripeReadiness interface {
 // InvoiceEmailer emails the customer the invoice itself: the PDF and the
 // hosted invoice page link, the same email as the operator's "Email
 // invoice", to the customer's email address and stored CC list. The
-// collection (processAutoCharge) sends it once for an owed invoice when
-// Stripe is not connected for the invoice's mode, whether or not a card is
-// saved. The outcomes:
+// collection (processAutoCharge) sends it once for an owed invoice no card
+// can pay: none is saved, or Stripe is not connected for the invoice's mode.
+// The outcomes:
 //   - NotifySent: sent; the collection stamps invoice_emailed_at.
 //   - NotifySkippedNoEmail: the customer has no email address; nothing sent.
 //   - an error (no SMTP on this server, an invoice that cannot be emailed, a
@@ -397,14 +381,9 @@ type InvoiceWriter interface {
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
-	// SetNoPMNotifiedAt stamps the send-once marker for the no-PM setup-link
-	// email (ADR-087 follow-up): whoever delivers the email stamps it; the
-	// auto-charge sweep checks it so a card-less invoice is emailed exactly
-	// once, not once per tick.
-	SetNoPMNotifiedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
-	// the collector sends when Stripe is not connected for the invoice's mode
-	// (ADR-060 amendment 2026-10-30).
+	// the collector sends when no card can pay the invoice, so it goes once,
+	// not on every sweep.
 	SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error
 	// ClaimAutoCharge takes the invoice's charge hold (ADR-127), which lets
 	// one collector at a time charge it. Its UPDATE re-checks every condition
@@ -734,13 +713,6 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 		ts.TaxProvider = "stripe_tax"
 	}
 	return ts
-}
-
-// SetNoPaymentMethodNotifier wires the customer-notification dispatcher
-// fired when an invoice finalizes without a PaymentSetup ready. See
-// the NoPaymentMethodNotifier doc-comment for the full rationale.
-func (e *Engine) SetNoPaymentMethodNotifier(n NoPaymentMethodNotifier) {
-	e.noPMNotifier = n
 }
 
 // SetStripeReadiness wires the Stripe-connected check. The collection
@@ -2658,7 +2630,7 @@ func (e *Engine) retryPendingCharges(ctx context.Context, pageSize int, onPage f
 		}
 		listed++
 		rowCtx, cancel := run.Limit(ctx, limit)
-		n, rowErrs := e.processAutoCharge(rowCtx, inv, nil, noPMTriggerSweep)
+		n, rowErrs := e.processAutoCharge(rowCtx, inv, nil)
 		cancel()
 		charged += n
 		for _, rerr := range rowErrs {
@@ -2749,13 +2721,12 @@ func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, er
 }
 
 // emailInvoiceOnce emails the customer an owed invoice (PDF and hosted page
-// link) when Stripe is not connected for its mode, whether or not a card is
-// saved: no card can be charged or added online then. It then stamps
-// invoice_emailed_at so later sweeps send nothing more. The caller holds the
-// invoice's charge hold, so two runs cannot both send.
+// link) that no card can pay: none is saved, or Stripe is not connected for
+// its mode. It then stamps invoice_emailed_at so later sweeps send nothing
+// more. The caller holds the invoice's charge hold, so two runs cannot both
+// send.
 //
-// The invoice is left unstamped, and the next sweep tries again, as for the
-// card-setup-link email (NotifyNoPaymentMethod), when:
+// The invoice is left unstamped, and the next sweep tries again, when:
 //   - the customer has no email address;
 //   - the send fails or is refused (no SMTP on this server).
 //
@@ -2764,15 +2735,15 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	outcome, err := e.invoiceEmailer.EmailInvoice(ctx, inv.TenantID, inv.ID)
 	switch {
 	case err != nil:
-		slog.Warn("auto-charge: Stripe is not connected and the invoice email was not sent; the next visit tries again",
+		slog.Warn("auto-charge: no card can pay the invoice and its email was not sent; the next visit tries again",
 			"invoice_id", inv.ID, "error", err)
 	case outcome == domain.NotifySkippedNoEmail:
-		slog.Info("auto-charge: Stripe is not connected; invoice email skipped: customer has no email on file", "invoice_id", inv.ID)
+		slog.Info("auto-charge: no card can pay the invoice; its email skipped: customer has no email on file", "invoice_id", inv.ID)
 	default:
 		if serr := e.invoices.SetInvoiceEmailedAt(ctx, inv.TenantID, inv.ID, e.clock.Now(ctx)); serr != nil {
 			slog.Warn("auto-charge: failed to stamp the invoice-emailed marker; the next visit may email it again", "invoice_id", inv.ID, "error", serr)
 		}
-		slog.Info("auto-charge: Stripe is not connected; invoice email queued", "invoice_id", inv.ID)
+		slog.Info("auto-charge: no card can pay the invoice; its email queued", "invoice_id", inv.ID)
 	}
 }
 
@@ -2786,9 +2757,7 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 // this invoice; after it, AtArrival re-dates what this function writes.
 //
 // at is the instant credits are applied at, and the paid_at of an invoice
-// that then owes nothing; nil means the instant on ctx (the sweep). trigger
-// labels the no-payment-method email (finalize_no_pm from CollectInvoice,
-// auto_charge_retry_no_pm from the sweep).
+// that then owes nothing; nil means the instant on ctx (the sweep).
 //
 // What a charge's outcome returns:
 //   - a card refusal, with a decline_code or without: no error.
@@ -2801,7 +2770,7 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 //     refusal by Stripe (a wrong parameter), and non-Stripe errors (config,
 //     infrastructure): the error, so the caller counts it. After Unknown,
 //     the reconciler follows up on the PaymentIntent.
-func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time, trigger string) (int, []error) {
+func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time) (int, []error) {
 	// Fix one instant on ctx for every write about this invoice: the one the
 	// caller already put on ctx (CollectInvoice after a finalize), else the
 	// clock read once now (the sweep).
@@ -2851,8 +2820,8 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 	}
 	// Work from the row as it is now, not the list snapshot: a rival
-	// collector may have applied credits or sent the no-payment-method
-	// email (and stamped no_pm_notified_at) between the list and the claim.
+	// collector may have applied credits or sent the invoice email (and
+	// stamped invoice_emailed_at) between the list and the claim.
 	fresh, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("reload invoice %s after claim: %w", inv.ID, err))
@@ -2941,38 +2910,14 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 	}
 	if err != nil || stripePMID == "" || stripeCusID == "" || !connected {
-		// No card, or no Stripe to charge one with: email the customer and
-		// start dunning. Without Stripe no card can be added or charged
-		// online, so the email is the invoice, never a setup link, as for a
-		// tenant that collects by sending invoices. That includes a card saved
-		// before Stripe was disconnected: charging it fails as "Stripe not
+		// No card, or no Stripe to charge one with: email the customer the
+		// invoice once and start dunning. That includes a card saved before
+		// Stripe was disconnected: charging it fails as "Stripe not
 		// configured", and the sweep would skip it on every visit with no
-		// email and no dunning run.
-		if err == nil && !connected && inv.InvoiceEmailedAt == nil {
+		// email and no dunning run. A failed resolve is not "no card", so it
+		// sends nothing; a later sweep reads the card again.
+		if err == nil && inv.InvoiceEmailedAt == nil {
 			e.emailInvoiceOnce(ctx, inv)
-		}
-		// Send the card-setup-link email once (ADR-087) when no card was
-		// found (not a failed resolve), Stripe is connected, and
-		// no_pm_notified_at is unset; stamping it keeps later sweeps from
-		// sending again. An invoice whose resolve failed at finalize gets its
-		// email on a later sweep. A customer with no email is left unstamped,
-		// so the email goes out once they have an address. The charge hold
-		// keeps two runs from both sending. An invoice emailed while Stripe
-		// was not connected gets the link on the first sweep after Stripe is
-		// connected: its no_pm_notified_at is still unset.
-		if err == nil && connected && inv.NoPMNotifiedAt == nil {
-			outcome, nerr := e.noPMNotifier.NotifyNoPaymentMethod(ctx, inv.TenantID, inv, trigger)
-			switch {
-			case nerr != nil:
-				slog.Warn("auto-charge retry: no-PM notification failed", "invoice_id", inv.ID, "error", nerr)
-			case outcome == domain.NotifySkippedNoEmail:
-				slog.Info("auto-charge retry: setup-link email skipped: customer has no email on file", "invoice_id", inv.ID)
-			default:
-				if serr := e.invoices.SetNoPMNotifiedAt(ctx, inv.TenantID, inv.ID, e.clock.Now(ctx)); serr != nil {
-					slog.Warn("auto-charge retry: failed to stamp no-PM notified marker", "invoice_id", inv.ID, "error", serr)
-				}
-				slog.Info("auto-charge retry: setup-link email queued", "invoice_id", inv.ID)
-			}
 		}
 		// Start no-payment dunning when the invoice is owed after credits and
 		// no card was found, so it reaches a final action (cancel or

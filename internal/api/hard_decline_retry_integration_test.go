@@ -399,9 +399,9 @@ func TestDunningRetry_LittleTimeLeft_ChargesNothing_RealStore(t *testing.T) {
 // page promises, and the next retry charges it. Before, it sat beside the
 // declining card, and every retry charged the old card again. Driven through
 // the real setup_intent.succeeded handler, once per setup flow: the
-// operator's Add payment method link, the customer's payment-update link,
-// and a SetupIntent with no purpose (a session from the removed
-// POST /v1/checkout/setup, made before the upgrade and finished after).
+// operator's Add payment method link, and two sessions made before the
+// upgrade and finished after: one from the removed card-update link and one
+// with no purpose (from the removed POST /v1/checkout/setup).
 func TestSetupLinkCard_AfterOrdinaryDecline_NextRetryChargesIt_RealStore(t *testing.T) {
 	for _, purpose := range []string{"portal_add_payment_method", "payment_update_token", ""} {
 		name := purpose

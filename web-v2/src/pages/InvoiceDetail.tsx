@@ -30,7 +30,7 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffCardLine, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
+import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
 import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -388,13 +388,12 @@ export default function InvoiceDetailPage() {
 
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
-  // Server config (SMTP + PAYMENT_UPDATE_URL): whether "Email a payment-method
-  // link" on a written-off invoice can really send, and whether the Finalize
-  // confirmation on a draft may promise the no-card email. Read only for those.
+  // Server config (SMTP): whether the Finalize confirmation on a draft may
+  // promise the no-card invoice email. Read only for a draft.
   const { data: whoami } = useQuery({
     queryKey: ['whoami'],
     queryFn: () => authApi.whoami(),
-    enabled: invoice?.status === 'uncollectible' || invoice?.status === 'draft',
+    enabled: invoice?.status === 'draft',
     staleTime: Infinity,
   })
 
@@ -478,21 +477,6 @@ export default function InvoiceDetailPage() {
     // such as the credit applied before a settle that answered 409
     // concurrent_change, so the amount due shown may be stale.
     onError: (err) => { invalidateAll(); setShowCollectConfirm(false); showApiError(err, "Couldn't charge") },
-  })
-
-  // No-payment-method nudge: re-send the SAME setup-link email the engine sent
-  // at finalize (Stripe Checkout in setup mode → add a card → engine
-  // auto-charges). Goes straight to the customer's email — no recipient modal,
-  // unlike the hosted-invoice "pay" email behind setShowEmailModal.
-  //
-  // Two buttons send it — "Resend setup link" on the payment notice and
-  // "Email a payment-method link" on the written-off notice — so the caller
-  // passes the failure title that matches the button the operator pressed.
-  // The variable is the failure title; the request itself needs nothing.
-  const resendSetupLinkMutation = useMutation<Awaited<ReturnType<typeof api.resendSetupLink>>, Error, string>({
-    mutationFn: () => api.resendSetupLink(id!),
-    onSuccess: () => toast.success('Setup link emailed to the customer'),
-    onError: (err, failureTitle) => showApiError(err, failureTitle),
   })
 
   // Stripe-parity operator actions on finalized / uncollectible invoices.
@@ -978,7 +962,6 @@ export default function InvoiceDetailPage() {
         // A card serves new invoices only (ADR-113: a written-off invoice is
         // never charged), so this line exists to set up future collection.
         const showCardLine = invoiceDueCents(invoice) > 0 && !hasPaymentMethod
-        const cardLine = writtenOffCardLine(customer?.email, whoami?.can_email_setup_links)
         return (
           <Callout
             tone="neutral"
@@ -1020,25 +1003,11 @@ export default function InvoiceDetailPage() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
                 <span>
                   No card on file. A card the customer adds is used for new invoices, never this one.
-                  {cardLine.note && <> {cardLine.note}</>}
+                  The customer page emails or copies a link to add one.
                 </span>
-                {/* Emailed only when it can really go out (writtenOffCardLine
-                    says when); otherwise the customer page can copy the link
-                    or add an address. */}
-                {cardLine.action === 'email_link' ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={acting || resendSetupLinkMutation.isPending}
-                    onClick={() => resendSetupLinkMutation.mutate("Couldn't email the payment-method link")}
-                  >
-                    {resendSetupLinkMutation.isPending ? 'Sending…' : 'Email a payment-method link'}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="outline" render={<Link to={`/customers/${invoice.customer_id}`} />}>
-                    Open customer page
-                  </Button>
-                )}
+                <Button size="sm" variant="outline" render={<Link to={`/customers/${invoice.customer_id}`} />}>
+                  Open customer page
+                </Button>
               </div>
             )}
           </Callout>
@@ -1052,19 +1021,9 @@ export default function InvoiceDetailPage() {
           invoice={invoice as unknown as ApiInvoice}
           onRetryTax={() => retryTaxMutation.mutate()}
           onChargeNow={() => setShowCollectConfirm(true)}
-          // send_reminder is state-aware. At the no_payment_method stage the
-          // matching action is to re-send the payment-METHOD setup link the
-          // engine already emailed (Checkout setup mode → add a card → engine
-          // auto-charges); that goes straight to the customer, no recipient
-          // modal. Every other reason (awaiting_payment, payment_failed,
-          // overdue) opens the email dialog to send the hosted-invoice "pay"
-          // link, where the operator confirms the recipient.
-          onSendReminder={() =>
-            invoice?.attention?.reason === 'no_payment_method' ||
-            invoice?.attention?.reason === 'dunning_exhausted'
-              ? resendSetupLinkMutation.mutate("Couldn't resend the setup link")
-              : setShowEmailModal(true)
-          }
+          // send_reminder opens the email dialog to send the hosted-invoice
+          // "pay" link, where the operator confirms the recipient.
+          onSendReminder={() => setShowEmailModal(true)}
           // Reuses the page's existing void confirmation rather than voiding
           // straight from the notice: void is irreversible, and the dialog is
           // where the consequences are spelled out.
@@ -1101,7 +1060,6 @@ export default function InvoiceDetailPage() {
           acting={acting}
           retrying={retryTaxMutation.isPending}
           charging={collectMutation.isPending}
-          sending={resendSetupLinkMutation.isPending}
           now={now}
         />
       )}
@@ -1662,7 +1620,7 @@ export default function InvoiceDetailPage() {
               stripeConnected,
               hasCard: paymentMethodsList === undefined ? undefined : hasPaymentMethod,
               hasEmail: !!customer?.email,
-              canEmailSetupLinks: whoami?.can_email_setup_links,
+              canSendEmail: whoami?.smtp_configured,
               taxAtFinalize: !invoice.billing_reason || invoice.billing_reason === 'manual',
             }).map(line => <p key={line}>{line}</p>)}
           </div>

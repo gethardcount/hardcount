@@ -343,12 +343,6 @@ export const api = {
   sendCreditNoteEmail: (creditNoteId: string, email: string, additionalEmails?: string[]) =>
     apiRequest<{ status: string }>('POST', `/credit-notes/${creditNoteId}/send`,
       additionalEmails === undefined ? { email } : { email, additional_emails: additionalEmails }),
-  // Resends the payment-METHOD setup link email (Stripe Checkout in setup
-  // mode) for a finalized, unpaid invoice with no card on file — the
-  // no_payment_method attention card's "Resend setup link" nudge. Distinct
-  // from sendInvoiceEmail, which emails the hosted-invoice "pay" link.
-  resendSetupLink: (invoiceId: string) =>
-    apiRequest<{ status: string }>('POST', `/invoices/${invoiceId}/resend-setup-link`, {}),
   getPaymentTimeline: (invoiceId: string) =>
     apiRequest<{ events: TimelineEvent[]; degraded: string[]; truncated: boolean }>('GET', `/invoices/${invoiceId}/payment-timeline`),
   getSubscriptionTimeline: (subscriptionId: string) =>
@@ -692,7 +686,7 @@ export interface InvoiceAttention {
   severity: AttentionSeverity
   reason: AttentionReason
   // One sentence per line, up to two lines split on "\n": the cause, then
-  // a fact that must show up front, such as the setup-link email.
+  // a fact that must show up front, such as the invoice email.
   message: string
   actions?: AttentionActionItem[]
   // Open dotted code (e.g. "tax.customer_data_invalid"). Stable but

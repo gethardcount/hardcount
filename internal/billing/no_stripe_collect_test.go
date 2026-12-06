@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -54,7 +55,6 @@ type noStripeHarness struct {
 	invoices *mockInvoices
 	ready    *switchableStripeReadiness
 	emailer  *fakeInvoiceEmailer
-	links    *triggerNoPMNotifier
 	starter  *recordingDunningStarter
 }
 
@@ -64,13 +64,11 @@ func newNoStripeHarness(t *testing.T) noStripeHarness {
 		invoices: &mockInvoices{invoices: []domain.Invoice{pendingInvoice()}},
 		ready:    &switchableStripeReadiness{},
 		emailer:  &fakeInvoiceEmailer{},
-		links:    &triggerNoPMNotifier{},
 		starter:  &recordingDunningStarter{},
 	}
 	h.engine = noPMEngine(t, h.invoices)
 	h.engine.SetStripeReadiness(h.ready)
 	h.engine.SetInvoiceEmailer(h.emailer)
-	h.engine.SetNoPaymentMethodNotifier(h.links)
 	h.engine.SetDunningStarter(h.starter)
 	return h
 }
@@ -81,16 +79,24 @@ func (h noStripeHarness) sweep(t *testing.T) []error {
 	return errs
 }
 
-// Without Stripe for the invoice's mode, an owed invoice with no card is
-// collected like a send-invoice tenant's (ADR-060 amendment 2026-10-30): the
-// customer is emailed the invoice once, never a setup link, and the
-// no-payment dunning run starts so the invoice still reaches the policy's
-// final action. The second sweep sends nothing more. Mutations: drop the
-// !connected guard (the setup link goes out), drop the invoice_emailed_at
-// guard (two invoice emails), skip the stamp (two invoice emails).
-func TestCollector_NoStripe_EmailsInvoiceOnceAndStartsDunning(t *testing.T) {
-	h := newNoStripeHarness(t)
+// An owed invoice no card can pay, with Stripe connected or not, is
+// collected like a send-invoice tenant's: the customer is emailed the
+// invoice once, and the no-payment dunning run starts so the invoice still
+// reaches the policy's final action. The second sweep sends nothing more.
+// Mutations: drop the invoice_emailed_at guard (two invoice emails), skip
+// the stamp (two invoice emails).
+func TestCollector_NoCard_EmailsInvoiceOnceAndStartsDunning(t *testing.T) {
+	for _, connected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stripe connected=%v", connected), func(t *testing.T) {
+			h := newNoStripeHarness(t)
+			h.ready.connected = connected
+			h.emailsInvoiceOnceAndStartsDunning(t)
+		})
+	}
+}
 
+func (h noStripeHarness) emailsInvoiceOnceAndStartsDunning(t *testing.T) {
+	t.Helper()
 	for i := 0; i < 2; i++ {
 		if errs := h.sweep(t); len(errs) != 0 {
 			t.Fatalf("sweep %d: errors %v", i+1, errs)
@@ -101,9 +107,6 @@ func TestCollector_NoStripe_EmailsInvoiceOnceAndStartsDunning(t *testing.T) {
 	}
 	if h.invoices.invoices[0].InvoiceEmailedAt == nil {
 		t.Fatal("invoice_emailed_at not stamped after the invoice email was sent")
-	}
-	if len(h.links.triggers) != 0 || h.invoices.invoices[0].NoPMNotifiedAt != nil {
-		t.Fatalf("setup links %v (no_pm_notified_at %v), want none without Stripe", h.links.triggers, h.invoices.invoices[0].NoPMNotifiedAt)
 	}
 	if len(h.starter.started) == 0 || h.starter.started[0] != "inv_1" || h.starter.causes[0] != domain.DunningCauseNoPaymentMethod {
 		t.Fatalf("dunning starts %v causes %v, want inv_1 with cause no_payment_method", h.starter.started, h.starter.causes)
@@ -116,27 +119,6 @@ func TestCollector_NoStripe_EmailsInvoiceOnceAndStartsDunning(t *testing.T) {
 		if !live {
 			t.Fatalf("readiness asked for modes %v, want the sweep's livemode (true)", h.ready.modes)
 		}
-	}
-}
-
-// Connecting Stripe later puts the invoice back on today's path: the next
-// visit sends the setup link once, and the invoice email is not sent again.
-func TestCollector_NoStripe_ConnectLaterSendsSetupLinkOnce(t *testing.T) {
-	h := newNoStripeHarness(t)
-	if errs := h.sweep(t); len(errs) != 0 {
-		t.Fatalf("sweep without Stripe: %v", errs)
-	}
-	h.ready.connected = true
-	for i := 0; i < 2; i++ {
-		if errs := h.sweep(t); len(errs) != 0 {
-			t.Fatalf("sweep %d with Stripe: %v", i+1, errs)
-		}
-	}
-	if len(h.links.triggers) != 1 {
-		t.Fatalf("setup links %v, want one once Stripe is connected", h.links.triggers)
-	}
-	if len(h.emailer.sent) != 1 {
-		t.Fatalf("invoice emails %v, want only the one sent before Stripe was connected", h.emailer.sent)
 	}
 }
 
@@ -167,9 +149,8 @@ func TestCollector_StripeReadError_SendsAndStartsNothing(t *testing.T) {
 			if tc.err == nil && len(errs) == 0 {
 				t.Fatal("no error for a ctx with no mode, want one")
 			}
-			if len(h.emailer.sent) != 0 || len(h.links.triggers) != 0 || len(h.starter.causes) != 0 {
-				t.Fatalf("invoice emails %v, setup links %v, dunning starts %v; want none",
-					h.emailer.sent, h.links.triggers, h.starter.causes)
+			if len(h.emailer.sent) != 0 || len(h.starter.causes) != 0 {
+				t.Fatalf("invoice emails %v, dunning starts %v; want none", h.emailer.sent, h.starter.causes)
 			}
 			if tc.err != nil && (h.invoices.holdSet("inv_1") || !h.invoices.invoices[0].AutoChargePending) {
 				t.Fatal("want the hold released and the invoice still queued")
@@ -205,28 +186,10 @@ func TestCollector_NoStripe_UnsentInvoiceEmailIsRetried(t *testing.T) {
 			if tc.emailer.err == nil && len(tc.emailer.sent) != 2 {
 				t.Fatalf("invoice email attempts %v, want one per sweep", tc.emailer.sent)
 			}
-			if len(h.starter.started) == 0 || len(h.links.triggers) != 0 {
-				t.Fatalf("dunning starts %v, setup links %v; want the run started and no link", h.starter.started, h.links.triggers)
+			if len(h.starter.started) == 0 {
+				t.Fatal("no dunning start, want the run started")
 			}
 		})
-	}
-}
-
-// With Stripe connected the path is as before: the setup link once, and no
-// invoice email from the collector.
-func TestCollector_StripeConnected_SetupLinkNoInvoiceEmail(t *testing.T) {
-	h := newNoStripeHarness(t)
-	h.ready.connected = true
-	for i := 0; i < 2; i++ {
-		if errs := h.sweep(t); len(errs) != 0 {
-			t.Fatalf("sweep %d: %v", i+1, errs)
-		}
-	}
-	if len(h.links.triggers) != 1 || len(h.emailer.sent) != 0 {
-		t.Fatalf("setup links %v, invoice emails %v; want one link and no invoice email", h.links.triggers, h.emailer.sent)
-	}
-	if len(h.starter.started) == 0 {
-		t.Fatal("no dunning start, want the no-payment run")
 	}
 }
 
@@ -250,8 +213,8 @@ func TestCollector_NoStripe_CardOnFileIsNotCharged(t *testing.T) {
 	if len(charger.got) != 0 {
 		t.Fatalf("charges %d, want none without Stripe", len(charger.got))
 	}
-	if len(h.emailer.sent) != 1 || len(h.links.triggers) != 0 {
-		t.Fatalf("invoice emails %v, setup links %v; want one invoice email and no link", h.emailer.sent, h.links.triggers)
+	if len(h.emailer.sent) != 1 {
+		t.Fatalf("invoice emails %v, want one", h.emailer.sent)
 	}
 	if len(h.starter.started) == 0 || h.starter.causes[0] != domain.DunningCauseNoPaymentMethod {
 		t.Fatalf("dunning starts %v, want the no-payment run", h.starter.started)

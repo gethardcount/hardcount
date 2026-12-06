@@ -54,8 +54,7 @@ var txBypassUsers = map[string]string{
 
 	"internal/platform/postgres/postgres.go DB.BeginTx": "definer",
 
-	// The cleanups of expired rows (payment-update tokens, idempotency keys,
-	// sign-in throttle rows).
+	// The cleanups of expired rows (idempotency keys, sign-in throttle rows).
 	"internal/platform/postgres/delete_batches.go DB.deleteOneBatch": "background",
 
 	// Background jobs: sweeps across tenants, start-up recovery and backfill.
@@ -101,10 +100,9 @@ var txBypassUsers = map[string]string{
 	"internal/user/throttle.go LoginThrottle.Reserve":          "signin",
 	"internal/user/throttle.go LoginThrottle.proved":           "signin",
 
-	// Public links: hosted invoice, payment-update link, cost page.
+	// Public links: hosted invoice, cost page.
 	"internal/customer/postgres.go PostgresStore.GetByCostDashboardToken": "public",
 	"internal/invoice/postgres.go PostgresStore.GetByPublicToken":         "public",
-	"internal/payment/token.go TokenService.Validate":                     "public",
 
 	// Incoming webhooks: Stripe, Postmark. A Stripe webhook finds its
 	// endpoint's tenant and mode by the endpoint id in its URL.

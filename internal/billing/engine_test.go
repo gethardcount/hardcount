@@ -181,7 +181,7 @@ func wireBaseTax(e *Engine) *Engine {
 		}
 	}
 	// Collect-pipeline collaborators are REQUIRED post-#442 — the old
-	// charger/paymentSetups/noPMNotifier nil guards are deleted, so any
+	// charger/paymentSetups nil guards are deleted, so any
 	// fixture whose flow reaches the collector (CollectInvoice / processAutoCharge) needs them wired.
 	// Defaults (only when the fixture didn't provide its own): no ready PM
 	// → the pipeline takes the queue+notify arm; the sentinel charger errors
@@ -192,11 +192,7 @@ func wireBaseTax(e *Engine) *Engine {
 	if e.charger == nil {
 		e.charger = sentinelCharger{}
 	}
-	if e.noPMNotifier == nil {
-		e.noPMNotifier = &fakeNoPMNotifier{}
-	}
-	// Stripe connected by default, so a card-less invoice takes the
-	// setup-link arm; the no-Stripe tests wire their own.
+	// Stripe connected by default; the no-Stripe tests wire their own.
 	if e.stripeReady == nil {
 		e.stripeReady = fakeStripeReadiness{connected: true}
 	}
@@ -311,17 +307,6 @@ func sameInstant(a, b *time.Time) bool {
 		return a == nil && b == nil
 	}
 	return a.Equal(*b)
-}
-
-// fakeNoPMNotifier records NotifyNoPaymentMethod calls, so a test can assert
-// that the no-payment-method arm notifies (and that a draft does not).
-type fakeNoPMNotifier struct {
-	got []domain.Invoice
-}
-
-func (f *fakeNoPMNotifier) NotifyNoPaymentMethod(_ context.Context, _ string, inv domain.Invoice, _ string) (domain.NotifyOutcome, error) {
-	f.got = append(f.got, inv)
-	return domain.NotifySent, nil
 }
 
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
@@ -750,16 +735,6 @@ func (m *mockInvoices) holdSet(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.claimed[id].Held()
-}
-
-func (m *mockInvoices) SetNoPMNotifiedAt(_ context.Context, _, id string, at time.Time) error {
-	for i, inv := range m.invoices {
-		if inv.ID == id {
-			m.invoices[i].NoPMNotifiedAt = &at
-			return nil
-		}
-	}
-	return fmt.Errorf("not found")
 }
 
 func (m *mockInvoices) SetInvoiceEmailedAt(_ context.Context, _, id string, at time.Time) error {

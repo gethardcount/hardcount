@@ -67,11 +67,6 @@ type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
-// TokenCleaner cleans up expired payment update tokens.
-type TokenCleaner interface {
-	Cleanup(ctx context.Context) (int, error)
-}
-
 // IdempotencyCleaner cleans up expired idempotency keys.
 type IdempotencyCleaner interface {
 	Cleanup(ctx context.Context) (int, error)
@@ -95,7 +90,6 @@ type Scheduler struct {
 	dunning           DunningProcessor
 	tenants           TenantLister
 	credits           CreditExpirer
-	tokenCleaner      TokenCleaner
 	idempotencyClean  IdempotencyCleaner
 	loginThrottle     LoginThrottleCleaner
 	taxRetrier        TaxRetrier
@@ -123,11 +117,6 @@ func NewScheduler(engine *Engine, interval time.Duration, batch int, dunning Dun
 		s.credits = credits[0]
 	}
 	return s
-}
-
-// SetTokenCleaner sets the token cleanup dependency for expired payment update tokens.
-func (s *Scheduler) SetTokenCleaner(cleaner TokenCleaner) {
-	s.tokenCleaner = cleaner
 }
 
 // SetIdempotencyCleaner wires the idempotency-key cleanup task. Without a
@@ -232,8 +221,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 // test) under a ctx set to that mode, so its TxTenant transactions see that
 // mode's rows under row-level security. A ctx with no mode gets no fallback:
 // TxTenant refuses it (postgres.ErrLivemodeUnset). The cross-mode cleanup
-// steps (the payment-update token, idempotency-key and sign-in throttle
-// purges) run once, outside the fan-out.
+// steps (the idempotency-key and sign-in throttle purges) run once, outside
+// the fan-out.
 //
 // Each step runs under one Panics guard. A step that panics (a nil
 // dereference on one unusual row) stops, every other step still runs in both
@@ -257,8 +246,8 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 	recordBillingCycleDuration(duration.Seconds())
 
 	// Cross-mode cleanup: TxBypass DELETEs that are mode-agnostic by design
-	// (payment-update tokens, idempotency keys and sign-in throttle rows
-	// expire regardless of mode). Running these once saves DB round-trips
+	// (idempotency keys and sign-in throttle rows expire regardless of
+	// mode). Running these once saves DB round-trips
 	// per tick.
 	s.runCrossModeCleanup(ctx, &panics)
 	panics.Repanic()
@@ -368,29 +357,12 @@ const cleanupBudget = 5 * time.Minute
 
 // runCrossModeCleanup runs the mode-agnostic cleanup steps exactly once per
 // tick. These operate via TxBypass DELETEs that intentionally ignore livemode
-// (an expired idempotency key or payment-update token is expired regardless
+// (an expired idempotency key is expired regardless
 // of which partition it belonged to), so fanning out would just double the
 // DB round-trips for no additional work. Each step has cleanupBudget, and what
 // it deleted by then stays deleted.
 func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.Panics) {
-	// 3. Payment update token cleanup (expired > 7 days)
-	if s.tokenCleaner != nil {
-		func() {
-			defer panics.Guard("step", "token_cleanup")
-			ctx, cancel := run.Limit(ctx, cleanupBudget)
-			defer cancel()
-			cleaned, err := s.tokenCleaner.Cleanup(ctx)
-			if err != nil {
-				slog.Error("token cleanup error", "error", err)
-			}
-			if cleaned > 0 {
-				slog.Info("expired payment tokens cleaned up", "count", cleaned)
-				recordScheduledCleanup("payment_tokens", cleaned)
-			}
-		}()
-	}
-
-	// 4. Idempotency key cleanup (expires_at < now, default 24h retention).
+	// Idempotency key cleanup (expires_at < now, default 24h retention).
 	// Prevents unbounded growth of idempotency_keys, which would slow every
 	// cache lookup as the B-tree deepens.
 	if s.idempotencyClean != nil {

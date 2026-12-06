@@ -10,10 +10,8 @@ import (
 // skip (for example, "the customer has no email, so there is nothing to
 // send") from a successful send. The rule: returning nil for a skipped effect
 // is forbidden, because no surface may claim an effect whose outcome it
-// cannot read. The rule applies to new effect interfaces, and of the older
-// ones only to NotifyNoPaymentMethod. A silent skip there would let two
-// surfaces claim a send that never happened: the "has been emailed" banner
-// (#403), and a resend endpoint answering 200 {"status":"sent"}.
+// cannot read: a silent skip let a "has been emailed" banner claim a send
+// that never happened (#403). The rule applies to new effect interfaces.
 type NotifyOutcome string
 
 const (
@@ -23,8 +21,8 @@ const (
 	NotifySent NotifyOutcome = "sent"
 	// NotifySkippedNoEmail: a policy skip. The customer has no email address
 	// on file, so there is nothing to send to. It is not an error, and
-	// callers branch on it. The engine logs it, and the resend endpoint
-	// returns a typed 409 instead of a false success.
+	// callers branch on it. The collector logs it and leaves the invoice
+	// unstamped, so its next visit tries again.
 	NotifySkippedNoEmail NotifyOutcome = "skipped_no_email"
 )
 

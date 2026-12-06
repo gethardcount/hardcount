@@ -1329,13 +1329,6 @@ const piPurposeTopup = "topup"
 // recorded on its attempt row and never moves the invoice (SettleFailed).
 const PurposeHostedInvoicePay = "hosted_invoice_pay"
 
-// purposePaymentUpdateToken tags a SetupIntent created by the customer-driven
-// payment-update token link (public_handler.createCheckoutSession). It is the
-// signal that the resulting setup_intent.succeeded attach was CUSTOMER-driven
-// — so the audit row is attributed to the customer, not "System". Operator
-// attach flows leave the purpose empty or "portal_add_payment_method".
-const purposePaymentUpdateToken = "payment_update_token"
-
 // startDunningWithRetry calls StartDunning with bounded inline retry to
 // absorb transient blips (DB connection hiccup, brief contention) without
 // silently losing the dunning start. StartDunning is idempotent by
@@ -1677,10 +1670,10 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 
 	customerID := parsed.Data.Object.Metadata["hardcount_customer_id"]
 	pmID := parsed.Data.Object.PaymentMethod
-	// A SetupIntent Hardcount created (both of its Checkout setup sessions stamp
+	// A SetupIntent Hardcount created (its Checkout setup sessions stamp
 	// hardcount_customer_id in setup_intent_data.metadata: the operator's Add
-	// payment method link and the customer's payment-update link) saved a
-	// card to be charged: it becomes the default (ADR-021). Read before the resolver fallback below, which also
+	// payment method link, and the card-update link before it was removed)
+	// saved a card to be charged: it becomes the default (ADR-021). Read before the resolver fallback below, which also
 	// lets in SetupIntents Hardcount did not create; their card is added beside.
 	fromHardcountSetup := customerID != ""
 
@@ -1727,19 +1720,6 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 			parsed.Data.Object.Customer, pmID)
 	}
 	ctx = s.bindEvent(ctx)
-
-	// Attribute the attach to the CUSTOMER when this SetupIntent came from the
-	// customer-driven payment-update token link (hardcount_purpose set on the
-	// public flow's setup_intent_data.metadata). Operator-driven attaches
-	// (portal "Add payment method" → "portal_add_payment_method", or a
-	// session from the removed POST /v1/checkout/setup → empty purpose) are
-	// left as-is so ResolveActor keeps them as system/operator. Without the
-	// gate every webhook-attach row — operator and customer alike — resolved
-	// to "System", so a customer self-serving a card was indistinguishable
-	// from an operator adding one in the audit log.
-	if parsed.Data.Object.Metadata["hardcount_purpose"] == purposePaymentUpdateToken {
-		ctx = hardcountauth.WithCustomerActor(ctx, customerID)
-	}
 
 	// payment_method.attached is queued in the attach's transaction, with the
 	// card as it commits, when the attach changed the card (ADR-040, ADR-131).
@@ -2419,11 +2399,11 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		StripePaymentMethodID:       card.PaymentMethodID,
 	}
 
-	// Attribute customer-driven completions to the CUSTOMER actor — the
-	// same hardcount_purpose gate as the setup_intent attach path (#461); an
-	// operator-driven or purposeless session stays system-attributed.
+	// Attribute a completion on the hosted invoice page to the CUSTOMER
+	// actor; an operator-driven or purposeless session stays
+	// system-attributed.
 	auditCtx := ctx
-	if purpose == PurposeHostedInvoicePay || purpose == purposePaymentUpdateToken {
+	if purpose == PurposeHostedInvoicePay {
 		auditCtx = hardcountauth.WithCustomerActor(ctx, customerID)
 	}
 	var emit func(tx *sql.Tx) error

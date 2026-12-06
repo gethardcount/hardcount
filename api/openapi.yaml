@@ -279,9 +279,8 @@ components:
         sessions of one account share one limit per mode. The routes under
         `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
         accept, setup) count per client address, by default 100 a minute
-        (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice,
-        payment-update and cost-dashboard pages allow 60 a minute per client
-        address.
+        (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice and
+        cost-dashboard pages allow 60 a minute per client address.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
@@ -602,8 +601,8 @@ components:
             The Stripe customer linked to this customer. Absent until
             Hardcount first creates it: when you create a payment-method
             link (setup session or setup email), or when the customer opens
-            Stripe Checkout from a payment-update link or the hosted invoice
-            page. Set once, never replaced.
+            Stripe Checkout from the hosted invoice page. Set once, never
+            replaced.
         livemode:
           type: boolean
           description: |
@@ -1768,10 +1767,8 @@ components:
           correct it there. Offered on `payment_anomaly`.
         - `review_registration`: check your tax registrations with the tax
           provider.
-        - `send_reminder`: email the customer. On `no_payment_method` and
-          `dunning_exhausted` that is the setup link
-          (`POST /v1/invoices/{id}/resend-setup-link`); otherwise it is the
-          invoice with its payment link (`POST /v1/invoices/{id}/send`).
+        - `send_reminder`: email the customer the invoice with its payment
+          link (`POST /v1/invoices/{id}/send`).
         - `add_payment_method`: add a card for the customer.
         - `update_payment_method`: send the customer a link to replace a
           card that was declined.
@@ -1838,9 +1835,9 @@ components:
             Text that is safe to show as it is: one plain sentence saying
             what happens and what to do. Facts that must show up front
             follow on more lines, separated by a newline (`\n`), one sentence
-            each and up to two lines in all, such as the setup-link email on
-            `no_payment_method` (and on `dunning_exhausted` when no link can
-            be emailed). The wording can change between releases; switch on
+            each and up to two lines in all, such as what happened to the
+            invoice email on `no_payment_method` and `dunning_exhausted`.
+            The wording can change between releases; switch on
             `reason` and `code`, not on this text.
         actions:
           type: array
@@ -2337,24 +2334,13 @@ components:
           description: |
             True while the invoice is queued for the automatic charge, which
             applies credit and charges the saved card. Absent when false.
-        no_pm_notified_at:
-          type: string
-          format: date-time
-          description: |
-            When Hardcount automatically queued an email to the customer with
-            a link to add a payment method for this invoice. It is queued
-            once, when Stripe is connected, the customer has an email address
-            and the server's `PAYMENT_UPDATE_URL` is set; it reaches the
-            customer only when the server can send email.
-            `POST /v1/invoices/{id}/resend-setup-link` sends it again and does
-            not change this time. Absent until the automatic email is queued.
         invoice_emailed_at:
           type: string
           format: date-time
           description: |
             When Hardcount itself emailed the customer this invoice, because
-            Stripe is not connected for the invoice's mode. The email is sent
-            once. An invoice you email with `POST /v1/invoices/{id}/send`
+            no card could pay it: none was on file, or Stripe is not
+            connected for the invoice's mode. The email is sent once. An invoice you email with `POST /v1/invoices/{id}/send`
             does not set it. Absent until then.
         provider_payment_status:
           type: string
@@ -4198,8 +4184,9 @@ components:
           enum: [invoice, payment_receipt, payment_failed, payment_setup_request, dunning_warning, dunning_escalation, credit_note]
           description: |
             Which email it is: the invoice, a payment receipt, a failed
-            payment notice, a request to add a payment method, a payment
-            reminder (`dunning_warning`), a final notice
+            payment notice, a request to add a payment method
+            (`payment_setup_request`, no longer sent; older emails keep it),
+            a payment reminder (`dunning_warning`), a final notice
             (`dunning_escalation`), or a credit note.
         recipient:
           type: string
@@ -8677,69 +8664,6 @@ components:
         pay_enabled: true
         livemode: false
 
-    PublicPaymentUpdate:
-      type: object
-      description: |
-        What the payment-update page shows before the customer adds a
-        card: `GET /v1/public/payment-updates/{token}`. The page opens from
-        the link in a payment setup email. Hardcount queues one when an
-        invoice has no payment method to charge, the customer has an email
-        address and the server's `PAYMENT_UPDATE_URL` is set, and again on
-        each `POST /v1/invoices/{id}/resend-setup-link`.
-      required: [customer_name, invoice_number, invoice_status, amount_due_cents, currency, branding]
-      properties:
-        customer_name:
-          type: string
-          description: The customer's display name.
-        invoice_number:
-          type: string
-          description: The number of the invoice the link was sent for.
-        invoice_status:
-          $ref: "#/components/schemas/InvoiceStatus"
-        amount_due_cents:
-          type: integer
-          format: int64
-          description: |
-            What is due on the invoice, in the currency's minor unit (cents
-            for USD). Not cleared when the invoice is voided: check
-            `invoice_status` before asking for payment.
-        currency:
-          type: string
-          description: The invoice's currency, such as `USD`.
-        branding:
-          type: object
-          description: |
-            The seller's branding from its account settings. A field the
-            seller has not set is absent.
-          properties:
-            company_name:
-              type: string
-              description: The seller's company name.
-            company_email:
-              type: string
-              description: The seller's contact email.
-            logo_url:
-              type: string
-              description: The address of the seller's logo.
-            brand_color:
-              type: string
-              description: The seller's brand color, such as `#4F46E5`.
-            support_url:
-              type: string
-              description: Where the customer can get help.
-      example:
-        customer_name: Acme Inc
-        invoice_number: HC-000001
-        invoice_status: finalized
-        amount_due_cents: 3650
-        currency: USD
-        branding:
-          company_name: Example Labs
-          company_email: billing@examplelabs.example
-          logo_url: https://examplelabs.example/logo.png
-          brand_color: "#4F46E5"
-          support_url: https://examplelabs.example/support
-
     ReadinessReport:
       type: object
       description: The body of `GET /health/ready`, on both 200 and 503.
@@ -10898,7 +10822,7 @@ paths:
         balance.
 
         Limited to 60 requests a minute per IP address. The limit is shared
-        with the hosted invoice and payment-update pages.
+        with the hosted invoice pages.
       parameters:
         - name: token
           in: path
@@ -11259,7 +11183,7 @@ paths:
                   message: invoice not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice, payment-update and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
+          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -11330,7 +11254,7 @@ paths:
                   message: A top-up has no document until it is paid.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice, payment-update and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
+          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -11438,7 +11362,7 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice, payment-update and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
+          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -11469,188 +11393,6 @@ paths:
                   type: api_error
                   code: stripe_error
                   message: failed to create checkout session
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/public/payment-updates/{token}:
-    get:
-      tags: [Public]
-      security: []
-      summary: Get what the payment-update page shows
-      operationId: getPublicPaymentUpdate
-      description: |
-        Public: no API key. The token from the link in a payment setup email
-        is the only credential. Hardcount queues that email when an invoice has
-        no payment method to charge, the customer has an email address and
-        `PAYMENT_UPDATE_URL` is set, and again on each
-        `POST /v1/invoices/{id}/resend-setup-link`. The link is the server's
-        `PAYMENT_UPDATE_URL` with `?token=` and the token. The token is valid
-        for 24 hours, and starting checkout uses it up. Share the page link
-        with customers instead of calling this route.
-
-        Limited to 60 requests a minute per IP address. The limit is shared
-        with the checkout call below, the hosted invoice page and the public
-        cost dashboard.
-      parameters:
-        - name: token
-          in: path
-          required: true
-          description: The payment-update token, `hc_pt_` and 64 hex characters.
-          schema:
-            type: string
-      responses:
-        "200":
-          description: What the page shows.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublicPaymentUpdate"
-              example:
-                customer_name: Acme Inc
-                invoice_number: HC-000001
-                invoice_status: finalized
-                amount_due_cents: 3650
-                currency: USD
-                branding:
-                  company_name: Example Labs
-                  company_email: billing@examplelabs.example
-                  logo_url: https://examplelabs.example/logo.png
-                  brand_color: "#4F46E5"
-                  support_url: https://examplelabs.example/support
-        "401":
-          description: |
-            The token is unknown, expired or already used, or its invoice is
-            gone. Code `invalid_token`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: invalid_token
-                  message: invalid or expired token
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "404":
-          description: |
-            The link's customer no longer exists (code `customer_not_found`),
-            or the invoice it names was deleted while the request ran (code
-            `invoice_not_found`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: customer_not_found
-                  message: this payment link is no longer valid — the customer it references is unavailable
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/public/payment-updates/{token}/checkout:
-    post:
-      tags: [Public]
-      security: []
-      summary: Start adding a card in Stripe Checkout
-      operationId: createPublicPaymentUpdateCheckout
-      description: |
-        Public: no API key. Returns a Stripe Checkout URL in setup mode (card
-        only, no charge) for the customer behind the token. Creates the Stripe
-        customer if there is none. This call uses up the token. If Stripe
-        fails to create the session, the token works again.
-
-        Stripe sends the customer to the server's `PAYMENT_UPDATE_RETURN_URL`
-        with `?status=success` or `?status=cancel` added. Without that
-        setting the call answers 409 and the token is not used up. The card is saved when
-        Stripe reports the setup succeeded. Writes an audit row. Send no body.
-      parameters:
-        - name: token
-          in: path
-          required: true
-          description: The payment-update token, `hc_pt_` and 64 hex characters.
-          schema:
-            type: string
-      responses:
-        "201":
-          description: Checkout session created.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [url]
-                properties:
-                  url:
-                    type: string
-                    description: Stripe Checkout URL. Send the customer there.
-              example:
-                url: https://checkout.stripe.com/c/pay/cs_test_b2C3d4E5f6G7h8I9j0KlMnOpQrStUvWxYzA1
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          description: |
-            The token is unknown, expired or already used, or its invoice is
-            gone. Code `invalid_token`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: invalid_token
-                  message: invalid or expired token
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            A card cannot be added online: the seller has not connected
-            Stripe for this mode, or the server has no
-            `PAYMENT_UPDATE_RETURN_URL` for Stripe to send the customer back
-            to. Code `online_payment_unavailable`. Stripe was not called, and
-            the token still works.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: online_payment_unavailable
-                  message: Adding a card online isn't available for this account right now. Please contact your billing administrator.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field. This route takes no body
-            (`param` names the field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "return_url"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: return_url
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "502":
-          description: |
-            Starting the session failed, at Stripe or on the server. Code
-            `stripe_error`. The token still works, so the customer can try
-            again.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: stripe_error
-                  message: We couldn't start the payment update right now. Please try the link again in a few minutes, or contact support if the problem persists.
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/meters:
@@ -17412,99 +17154,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/invoices/{id}/resend-setup-link:
-    post:
-      tags: [Invoices]
-      summary: Resend the payment-method setup link
-      operationId: resendInvoiceSetupLink
-      description: |
-        Emails the customer the link to add a payment method again. It is
-        the same email Hardcount sends when an invoice is finalized and the
-        customer has no card on file: a single-use link to the
-        payment-update page (`PAYMENT_UPDATE_URL`), sent to the customer's
-        email address only, with no copies. Once a card is added, the
-        automatic charge collects a `finalized` invoice; a written-off one
-        is not charged automatically.
-
-        Works on unpaid invoices that are `finalized` or `uncollectible`.
-        This is different from `POST /v1/invoices/{id}/send`, which emails
-        the invoice itself with a link to pay it. The route takes no body.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The invoice id (`hc_inv_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Email queued.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status:
-                    type: string
-                    enum: [sent]
-                    description: Always `sent`, meaning the email is queued.
-              example:
-                status: sent
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No invoice with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: invoice not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Nothing was sent. Codes: `invoice_not_collectible` (the invoice
-            is draft, voided or paid), `payment_in_flight` (a charge is
-            unresolved),
-            `email_not_configured` (this server has no SMTP set up), or
-            `no_email_on_file` (the customer has no email address).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: no_email_on_file
-                  message: customer has no email on file — add one on the customer record, or copy the setup link from the customer page and share it directly
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: The request has a body with a field. This route takes no body (`param` names the field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "email"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: email
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/mark-uncollectible:
     post:
       tags: [Invoices]
@@ -19854,17 +19503,11 @@ paths:
            customer when they have an email address. A declined charge sets
            `payment_status` to `failed`, sends `payment.failed`, and starts
            dunning when the account's dunning policy is enabled.
-        3. With no card on file, an email with a link to add one is queued
-           for the customer, once, when they have an email address and the
-           server's `PAYMENT_UPDATE_URL` is set; `no_pm_notified_at` records
-           it. It reaches the customer only when the server can send email
-           (SMTP is set up). `POST /v1/invoices/{id}/resend-setup-link` sends
-           it again. Dunning starts when the policy is enabled.
-        4. When Stripe is not connected for the invoice's mode, the customer
-           is emailed the invoice itself, card or not, when they have an
-           email address and the server can send email. `invoice_emailed_at`
-           records it, and it goes once. Dunning starts when the policy is
-           enabled.
+        3. When no card can pay it (none is on file, or Stripe is not
+           connected for the invoice's mode), the customer is emailed the
+           invoice, once, when they have an email address and the server can
+           send email. `invoice_emailed_at` records it. Dunning starts when
+           the policy is enabled.
 
         The response is the invoice after collection: paid, failed, or still
         queued. A collection step that does not finish is not an error
@@ -21368,8 +21011,8 @@ paths:
         in. Any valid credential can call it, a usage-only key included. With
         an API key the answer has `key_id` and `key_type`; with a dashboard
         session it has `user_id` and `email` instead. Every answer has
-        `tenant_id`, `livemode`, `can_email_setup_links`,
-        `can_send_invites` and `smtp_configured`.
+        `tenant_id`, `livemode`, `can_send_invites` and
+        `smtp_configured`.
       responses:
         "200":
           description: The credential's account, mode and server email setup
@@ -21377,7 +21020,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tenant_id, livemode, can_email_setup_links, can_send_invites, smtp_configured]
+                required: [tenant_id, livemode, can_send_invites, smtp_configured]
                 properties:
                   tenant_id:
                     type: string
@@ -21385,13 +21028,6 @@ paths:
                   livemode:
                     type: boolean
                     description: The mode the credential works in, true for live.
-                  can_email_setup_links:
-                    type: boolean
-                    description: |
-                      Whether this server can email a customer a link to add
-                      a payment method. False when email sending (SMTP),
-                      PAYMENT_UPDATE_URL or PAYMENT_UPDATE_RETURN_URL is not
-                      set up; resending a setup link then fails.
                   can_send_invites:
                     type: boolean
                     description: |
@@ -21420,7 +21056,6 @@ paths:
               example:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 livemode: false
-                can_email_setup_links: true
                 can_send_invites: true
                 smtp_configured: true
                 key_id: hc_key_dajqj1iq3gpgqfoq5ca0
@@ -24774,7 +24409,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [smtp_configured, smtp_host, from_address, tls_mode, links, can_email_setup_links, can_send_invites]
+                required: [smtp_configured, smtp_host, from_address, tls_mode, links, can_send_invites]
                 properties:
                   smtp_configured:
                     type: boolean
@@ -24798,7 +24433,7 @@ paths:
                       properties:
                         env:
                           type: string
-                          enum: [HOSTED_INVOICE_BASE_URL, PAYMENT_UPDATE_URL, DASHBOARD_BASE_URL]
+                          enum: [HOSTED_INVOICE_BASE_URL, CUSTOMER_PORTAL_URL, DASHBOARD_BASE_URL]
                           description: The environment variable's name.
                         set:
                           type: boolean
@@ -24806,9 +24441,6 @@ paths:
                         effect:
                           type: string
                           description: What doesn't work while it is unset.
-                  can_email_setup_links:
-                    type: boolean
-                    description: Whether this server can email a customer a link to add a payment method (SMTP, `PAYMENT_UPDATE_URL` and `PAYMENT_UPDATE_RETURN_URL` are set up).
                   can_send_invites:
                     type: boolean
                     description: Whether this server can invite a teammate (SMTP and `DASHBOARD_BASE_URL` are set up).
@@ -24821,13 +24453,12 @@ paths:
                   - env: HOSTED_INVOICE_BASE_URL
                     set: true
                     effect: Invoice, receipt and reminder emails go out without a link to view and pay the invoice, and the invoice page has no Pay button.
-                  - env: PAYMENT_UPDATE_URL
+                  - env: CUSTOMER_PORTAL_URL
                     set: true
-                    effect: Emails asking a customer to add a payment method can't be sent.
+                    effect: The customer page can't email or copy a link for a customer to add a payment method.
                   - env: DASHBOARD_BASE_URL
                     set: true
                     effect: Password reset and team invite emails can't be sent.
-                can_email_setup_links: true
                 can_send_invites: true
         "401":
           $ref: "#/components/responses/Unauthorized"

@@ -315,19 +315,9 @@ export interface Invoice {
      */
   auto_charge_pending?: boolean;
   /**
-     * When Hardcount automatically queued an email to the customer with
-     * a link to add a payment method for this invoice. It is queued
-     * once, when Stripe is connected, the customer has an email address
-     * and the server's `PAYMENT_UPDATE_URL` is set; it reaches the
-     * customer only when the server can send email.
-     * `POST /v1/invoices/{id}/resend-setup-link` sends it again and does
-     * not change this time. Absent until the automatic email is queued.
-     */
-  no_pm_notified_at?: string;
-  /**
      * When Hardcount itself emailed the customer this invoice, because
-     * Stripe is not connected for the invoice's mode. The email is sent
-     * once. An invoice you email with `POST /v1/invoices/{id}/send`
+     * no card could pay it: none was on file, or Stripe is not
+     * connected for the invoice's mode. The email is sent once. An invoice you email with `POST /v1/invoices/{id}/send`
      * does not set it. Absent until then.
      */
   invoice_emailed_at?: string;

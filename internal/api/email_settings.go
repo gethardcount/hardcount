@@ -40,9 +40,8 @@ type emailSettingsStatus struct {
 	TLSMode        string `json:"tls_mode"`
 	// Links lists every email-link env var, set or not, in a fixed order.
 	Links []emailLinkEnv `json:"links"`
-	// The same two flags whoami carries, so the page needs one request.
-	CanEmailSetupLinks bool `json:"can_email_setup_links"`
-	CanSendInvites     bool `json:"can_send_invites"`
+	// The flag whoami carries, so the page needs one request.
+	CanSendInvites bool `json:"can_send_invites"`
 }
 
 type emailStatusSender interface {
@@ -54,10 +53,9 @@ type emailStatusSender interface {
 }
 
 type emailSettingsHandler struct {
-	sender             emailStatusSender
-	links              []emailLinkEnv
-	canEmailSetupLinks bool
-	canSendInvites     bool
+	sender         emailStatusSender
+	links          []emailLinkEnv
+	canSendInvites bool
 	// userEmail resolves the signed-in member's email. The test email goes
 	// only there, so this endpoint cannot be used to mail anyone else.
 	userEmail func(ctx context.Context, userID string) (string, error)
@@ -76,8 +74,8 @@ func emailLinkEnvs(srv config.Server) []emailLinkEnv {
 	return []emailLinkEnv{
 		{Env: "HOSTED_INVOICE_BASE_URL", Set: srv.HostedInvoiceBaseURL != "",
 			Effect: "Invoice, receipt and reminder emails go out without a link to view and pay the invoice, and the invoice page has no Pay button."},
-		{Env: "PAYMENT_UPDATE_URL", Set: srv.PaymentUpdateURL != "",
-			Effect: "Emails asking a customer to add a payment method can't be sent."},
+		{Env: "CUSTOMER_PORTAL_URL", Set: srv.CustomerPortalURL != "",
+			Effect: "The customer page can't email or copy a link for a customer to add a payment method."},
 		{Env: "DASHBOARD_BASE_URL", Set: srv.DashboardBaseURL != "",
 			Effect: "Password reset and team invite emails can't be sent."},
 	}
@@ -92,13 +90,12 @@ func (h *emailSettingsHandler) Routes() chi.Router {
 
 func (h *emailSettingsHandler) status(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, emailSettingsStatus{
-		SMTPConfigured:     h.sender.IsConfigured(),
-		SMTPHost:           h.sender.SMTPHost(),
-		FromAddress:        h.sender.FromAddress(),
-		TLSMode:            h.sender.TLSMode(),
-		Links:              h.links,
-		CanEmailSetupLinks: h.canEmailSetupLinks,
-		CanSendInvites:     h.canSendInvites,
+		SMTPConfigured: h.sender.IsConfigured(),
+		SMTPHost:       h.sender.SMTPHost(),
+		FromAddress:    h.sender.FromAddress(),
+		TLSMode:        h.sender.TLSMode(),
+		Links:          h.links,
+		CanSendInvites: h.canSendInvites,
 	})
 }
 

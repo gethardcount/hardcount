@@ -486,12 +486,6 @@ func (f *fakeDeliverer) SendPaymentFailed(_ context.Context, tenantID, to string
 	f.lastPublicToken = publicToken
 	return nil
 }
-func (f *fakeDeliverer) SendPaymentSetupRequest(_ context.Context, tenantID, to, name, inv string, amount int64, cur, url string, _ bool, _ string) error {
-	f.calls++
-	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypePaymentSetupRequest, tenantID, to, name, inv
-	f.lastAmount, f.lastCurrency, f.lastUpdateURL = amount, cur, url
-	return nil
-}
 func (f *fakeDeliverer) SendPaymentSetupLink(_ context.Context, tenantID, to, name, _ /*operatorNote*/, setupURL string) error {
 	f.calls++
 	f.lastType, f.lastTenant, f.lastTo, f.lastName = email.TypePaymentSetupLink, tenantID, to, name
@@ -550,7 +544,6 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		FailureReason      string                          `json:"failure_reason"`
 		CardNeedsReplacing bool                            `json:"card_needs_replacing"`
 		DeclineAsk         domain.DeclineAsk               `json:"decline_ask"`
-		UpdateURL          string                          `json:"update_url"`
 		InvoiceWrittenOff  bool                            `json:"invoice_written_off"`
 		PublicToken        string                          `json:"public_token"`
 		PDF                []byte                          `json:"pdf"`
@@ -569,8 +562,6 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		return d.SendDunningEscalation(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.EscalationOutcome, m.PublicToken)
 	case email.TypePaymentFailed:
 		return d.SendPaymentFailed(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.Reason, m.PublicToken, m.DeclineAsk)
-	case email.TypePaymentSetupRequest:
-		return d.SendPaymentSetupRequest(ctx, row.TenantID, m.To, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.UpdateURL, m.InvoiceWrittenOff, m.Trigger)
 	case email.TypeCreditNote:
 		return d.SendCreditNote(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.CreditNoteNumber, m.InvoiceNumber, m.AmountCents, m.CreditTakenBackCents, m.ReturnedByBank, m.Currency, m.PDF)
 	default:

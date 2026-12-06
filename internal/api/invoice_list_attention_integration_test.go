@@ -153,13 +153,10 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 		}
 		return ""
 	}
-	hasResend := func(id string) bool {
-		for _, a := range byID[id].Attention.Actions {
-			if a.Code == domain.AttentionActionSendReminder {
-				return true
-			}
-		}
-		return false
+	// The no-card notice's second line says whether the invoice was emailed,
+	// from the customer's email address.
+	emailed := func(id string) bool {
+		return strings.HasSuffix(byID[id].Attention.Message, "\nThe invoice is emailed to the customer once.")
 	}
 	for id, want := range map[string]string{
 		scheduled:     "payment.scheduled",         // ready card, queued at finalize: payment readiness
@@ -173,11 +170,11 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 			t.Errorf("%s: attention code %q, want %q", id, got, want)
 		}
 	}
-	if !hasResend(noCardEmail) {
-		t.Error("customer with an email: no Resend setup link (email fact lost)")
+	if !emailed(noCardEmail) {
+		t.Errorf("customer with an email: notice %q does not say the invoice is emailed (email fact lost)", byID[noCardEmail].Attention.Message)
 	}
-	if hasResend(noCardNoEmail) {
-		t.Error("customer without an email: offered Resend setup link")
+	if emailed(noCardNoEmail) {
+		t.Error("customer without an email: notice says the invoice is emailed")
 	}
 
 	// The list row is the banner Get shows.

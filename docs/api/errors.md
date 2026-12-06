@@ -66,7 +66,6 @@ the API has one.
 | `code` | When | What to do |
 |---|---|---|
 | `unauthorized` | No key or session, or a wrong, revoked or expired one. Also a wrong sign-in, and a bad public cost-dashboard link. | Fix the key. The messages: [When a key is refused](authentication.md#when-a-key-is-refused). |
-| `invalid_token` | A payment-update link that is unknown, expired or already used, or whose invoice was removed | Ask for a new link |
 
 ### 403 Forbidden
 
@@ -80,8 +79,6 @@ the API has one.
 |---|---|---|
 | `not_found` | The resource, or one the body names, does not exist in this account and mode. A bad hosted invoice link gets it too. | Check the ID and the key's mode |
 | `route_not_found` | No route has this path | Check the URL |
-| `invoice_not_found` | The invoice behind a payment-update link was removed while the request ran | Ask for a new link |
-| `customer_not_found` | The customer behind a payment-update link no longer exists | Ask for a new link |
 
 ### 405 Method Not Allowed
 
@@ -191,7 +188,7 @@ first:
 | `email_not_configured` | An action that sends email, on a server with no email set up (`SMTP_HOST`). Nothing was sent. | The person who runs your server sets up email: [Email setup](../ops/email-setup.md) |
 | `stripe_not_connected` | An action that needs Stripe, in a mode with no Stripe keys | Connect Stripe under **Settings** |
 | `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `CUSTOMER_PORTAL_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `CUSTOMER_PORTAL_URL`: [Settings](../settings.md) |
-| `online_payment_unavailable` | The hosted invoice or payment-update page cannot take a card: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`, `PAYMENT_UPDATE_RETURN_URL`) | The customer pays another way. A payment-update link is not used up, so it works once the seller fixes the setup |
+| `online_payment_unavailable` | The hosted invoice page cannot take a card: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way |
 
 **Rare: a record that must be unique already exists**
 

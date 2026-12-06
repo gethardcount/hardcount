@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -212,8 +213,8 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	// Escalated run + email on file: every fact the page-of-one read reached
 	// the banner.
 	if one.Attention == nil || one.Attention.Code != "payment.dunning_exhausted" ||
-		len(one.Attention.Actions) == 0 || one.Attention.Actions[0].Code != domain.AttentionActionSendReminder {
-		t.Fatalf("get attention = %+v, want dunning_exhausted, Resend first", one.Attention)
+		!strings.Contains(one.Attention.Message, "\nThe invoice is emailed to the customer once.") {
+		t.Fatalf("get attention = %+v, want dunning_exhausted saying the invoice is emailed", one.Attention)
 	}
 	if !reflect.DeepEqual(one.Attention, list[0].Attention) {
 		t.Fatalf("get attention %+v != list row attention %+v", one.Attention, list[0].Attention)

@@ -74,20 +74,6 @@ test.describe('signed out', () => {
     await expect(page.getByText(/contact support/i)).toHaveCount(0)
   })
 
-  test('an update-payment link with no code says to open it from the email', async ({ page }) => {
-    await page.goto('/update-payment')
-    await expect(page.getByText('This link is incomplete', { exact: true })).toBeVisible()
-    await expect(page.getByText('Open it again from your email.')).toBeVisible()
-    await expect(page.getByText(/token|billing provider/i)).toHaveCount(0)
-  })
-
-  test('a dead update-payment link asks for a new one, in plain words', async ({ page }) => {
-    await page.goto('/update-payment?token=hc_put_does_not_exist')
-    await expect(page.getByText('This link has expired or was already used', { exact: true })).toBeVisible()
-    await expect(page.getByText('Ask the company that sent you this link for a new one.')).toBeVisible()
-    await expect(page.getByText(/token|billing provider/i)).toHaveCount(0)
-  })
-
   test('a reset or invite link with a dead code says the link is no longer valid, as the API does', async ({ page }) => {
     const answer = (path: RegExp) => page.waitForResponse(r => path.test(new URL(r.url()).pathname))
 

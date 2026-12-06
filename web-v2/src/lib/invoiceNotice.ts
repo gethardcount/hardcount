@@ -45,36 +45,8 @@ export function writtenOffSubscriptionLine(
   }
 }
 
-// The written-off notice's "No card on file" line offers to email the
-// customer a link to add a card only when that email can really go out: the
-// customer has an address AND this server can send setup links (SMTP and
-// PAYMENT_UPDATE_URL, reported by whoami). A written-off invoice carries no
-// server attention notice to decide this, so the page decides it here.
-// Otherwise the line says why and offers the customer page, whose "Add
-// payment method" dialog copies the link to share directly. Unknown server
-// support (whoami still loading or failed) is treated as "can't": offering a
-// button that may fail is the lie this exists to remove.
-export interface WrittenOffCardLine {
-  action: 'email_link' | 'open_customer'
-  // Why the email button is missing, or null when it is offered.
-  note: string | null
-}
-
-export function writtenOffCardLine(
-  customerEmail: string | null | undefined,
-  canEmailSetupLinks: boolean | undefined,
-): WrittenOffCardLine {
-  if (!customerEmail) {
-    return { action: 'open_customer', note: 'The customer has no email address, so share a link from the customer page.' }
-  }
-  if (canEmailSetupLinks !== true) {
-    return { action: 'open_customer', note: "This server can't email setup links, so copy one from the customer page." }
-  }
-  return { action: 'email_link', note: null }
-}
-
 // The message is one sentence per line, up to two lines split on "\n": the
-// cause, then a fact that must show up front (such as the setup-link email).
+// cause, then a fact that must show up front (such as the invoice email).
 export function messageLines(message: string | undefined | null): string[] {
   return (message ?? '').split('\n').map(l => l.trim()).filter(Boolean)
 }
@@ -89,31 +61,29 @@ export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): st
 // follows the server: invoice.Service.Finalize issues the invoice (a manual
 // one gets its tax worked out first), and the finalize route then collects it
 // at once through billing.CollectInvoice: the customer's credit balance first,
-// then the card on file, or with no card an email asking for one.
+// then the card on file, or with no card the invoice by email.
 //   - hasCard: whether the customer has a default card; undefined while the
 //     page has not loaded it.
 //   - hasEmail: whether the customer has an email address.
-//   - canEmailSetupLinks: whoami.can_email_setup_links. The no-card email
-//     needs SMTP and PAYMENT_UPDATE_URL; without them nothing is sent, so
-//     only true promises one.
+//   - canSendEmail: whoami.smtp_configured. Without SMTP the no-card
+//     invoice email is not sent, so only true promises one.
 //   - taxAtFinalize: a manual invoice, whose tax is worked out at finalize.
 //   - stripeConnected: whether Stripe is connected in this mode (GET
 //     /settings/stripe has a row for it, the same test as the server's
 //     StripeClients.HasFor); undefined while not known. Without it no card
-//     can be charged, a setup link is refused (409 stripe_not_connected) and
-//     the update-payment page says adding a card isn't available, so the
-//     confirmation promises none of them.
+//     can be charged and a setup link is refused (409 stripe_not_connected),
+//     so the confirmation promises neither.
 export function finalizeConfirmLines(o: {
   stripeConnected: boolean | undefined
   hasCard: boolean | undefined
   hasEmail: boolean
-  canEmailSetupLinks: boolean | undefined
+  canSendEmail: boolean | undefined
   taxAtFinalize: boolean
 }): string[] {
   const lines = ["The invoice is issued. You can't edit it afterwards, and the only way to cancel it is to void it."]
   if (o.taxAtFinalize) lines.push('Tax is worked out now, so the total may change.')
   const collect = "Hardcount then collects payment right away. It uses the customer's credit balance first."
-  const canEmail = o.canEmailSetupLinks === true
+  const canEmail = o.canSendEmail === true
   if (o.stripeConnected === false) {
     lines.push(`${collect} Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.`)
   } else if (o.stripeConnected === undefined) {
@@ -124,12 +94,12 @@ export function finalizeConfirmLines(o: {
     if (!o.hasEmail) {
       lines.push(`${collect} The customer has no card on file and no email address, so nothing is charged.`)
     } else if (canEmail) {
-      lines.push(`${collect} The customer has no card on file, so if anything is left to pay, Hardcount emails them a link to add one.`)
+      lines.push(`${collect} The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.`)
     } else {
-      lines.push(`${collect} The customer has no card on file and this server can't email setup links, so if anything is left to pay, copy a setup link from the customer page and send it to them.`)
+      lines.push(`${collect} The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.`)
     }
   } else if (canEmail) {
-    lines.push(`${collect} If anything is left to pay, it charges their card on file, or emails them a link to add one.`)
+    lines.push(`${collect} If anything is left to pay, it charges their card on file, or emails them the invoice.`)
   } else {
     lines.push(`${collect} If anything is left to pay, it charges their card on file if they have one.`)
   }

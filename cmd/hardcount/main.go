@@ -211,7 +211,6 @@ func serve() {
 	// checks. The scheduler skips a worker whose service is nil, which tests
 	// rely on. A nil check here would hide a wiring bug by turning off a
 	// money-path worker without a word.
-	scheduler.SetTokenCleaner(server.TokenSvc)
 	scheduler.SetIdempotencyCleaner(mw.NewIdempotencyCleaner(db))
 	scheduler.SetLoginThrottleCleaner(server.LoginThrottle)
 	scheduler.SetTaxRetrier(server.InvoiceSvc)
@@ -476,8 +475,6 @@ Environment:
   APP_ENV                    Environment: local, staging, production (default: local)
   RUN_MIGRATIONS_ON_BOOT     Run migrations on server start (default: false)
   HARDCOUNT_BOOTSTRAP_TOKEN  Token for POST /v1/bootstrap endpoint (min 16 chars outside local)
-  PAYMENT_UPDATE_URL         Base URL for payment update page (e.g. https://app.example.com/update-payment)
-  PAYMENT_UPDATE_RETURN_URL  Where Stripe Checkout returns after the public payment-update flow; must be a real SPA route, e.g. https://app.example.com/payment-method-added (handler appends ?status=success|cancel)
   HARDCOUNT_ENCRYPTION_KEY   64-char hex key for PII encryption at rest
   REDIS_URL                  Redis URL for distributed rate limiting`)
 }

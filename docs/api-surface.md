@@ -352,9 +352,8 @@ The OpenAPI file lists these too, but your code does not need them:
 
 - `GET /health`, `GET /health/ready` and `/metrics`, for load balancers
   and Prometheus.
-- The data behind the hosted invoice page, the payment-update page and the
-  public cost dashboard (`/v1/public/invoices/*`,
-  `/v1/public/payment-updates/*`, `/v1/public/cost-dashboard/*`). Share the
+- The data behind the hosted invoice page and the public cost dashboard
+  (`/v1/public/invoices/*`, `/v1/public/cost-dashboard/*`). Share the
   page link instead.
 - The inbound webhooks that Stripe and Postmark call
   (`/v1/webhooks/stripe/{endpoint_id}`, `/v1/webhooks/postmark`).

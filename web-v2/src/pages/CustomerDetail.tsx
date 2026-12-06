@@ -2031,7 +2031,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
               stripeConnected,
               hasCard,
               hasEmail: !!customer.email,
-              canEmailSetupLinks: whoami?.can_email_setup_links,
+              canSendEmail: whoami?.smtp_configured,
               taxAtFinalize: true,
             }).map(line => <p key={line}>{line}</p>)}
             <p>

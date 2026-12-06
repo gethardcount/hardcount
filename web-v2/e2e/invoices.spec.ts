@@ -215,9 +215,9 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   // happens to anything left to pay. With Stripe not connected in this mode
   // (CI connects none), no card can be charged or added online, so it
   // promises neither. With Stripe connected, this customer, who has no card,
-  // is emailed a link to add one, but only when this server can email setup
-  // links (SMTP and PAYMENT_UPDATE_URL set). Cancel changes nothing.
-  const { can_email_setup_links: canEmail } = await api<{ can_email_setup_links: boolean }>('GET', '/settings/email')
+  // is emailed the invoice, but only when this server can send email (SMTP
+  // set). Cancel changes nothing.
+  const { smtp_configured: canEmail } = await api<{ smtp_configured: boolean }>('GET', '/settings/email')
   const stripeConnected = (await api<{ data: { livemode: boolean }[] }>('GET', '/settings/stripe')).data.some(c => !c.livemode)
   await page.getByRole('button', { name: 'Finalize', exact: true }).click()
   const confirm = page.getByRole('alertdialog', { name: `Finalize invoice ${number}?` })
@@ -227,11 +227,10 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   if (!stripeConnected) {
     await expect(confirm).toContainText("Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.")
     await expect(confirm).not.toContainText('emails them')
-    await expect(confirm).not.toContainText('copy a setup link')
   } else if (canEmail) {
-    await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them a link to add one.')
+    await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.')
   } else {
-    await expect(confirm).toContainText("The customer has no card on file and this server can't email setup links, so if anything is left to pay, copy a setup link from the customer page and send it to them.")
+    await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.")
     await expect(confirm).not.toContainText('emails them')
   }
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -295,10 +294,9 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
 })
 
 // With Stripe connected, the Finalize confirmation of a customer with no card
-// says Hardcount emails them a link to add one only when this server can email
-// setup links (whoami.can_email_setup_links), and otherwise sends the
-// operator to copy one. CI connects no Stripe and sets no PAYMENT_UPDATE_URL,
-// so both answers are set in the browser: the page must read them on a draft.
+// says Hardcount emails them the invoice only when this server can send email
+// (whoami.smtp_configured). CI connects no Stripe, so both answers are set in
+// the browser: the page must read them on a draft.
 test('finalize confirmation with Stripe connected: the no-card email is promised only when the server can send it', async ({ page }) => {
   const customer = await createCustomer()
   const draft = await api<Invoice>('POST', '/invoices', {
@@ -312,7 +310,7 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
   let canEmail = true
   await page.route(url => url.pathname === '/v1/whoami', async route => {
     const answer = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
-    await route.fulfill({ response: answer, json: { ...(await answer.json()), can_email_setup_links: canEmail } })
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), smtp_configured: canEmail } })
   })
 
   for (const can of [true, false]) {
@@ -322,9 +320,9 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
     await page.getByRole('button', { name: 'Finalize', exact: true }).click()
     const confirm = page.getByRole('alertdialog', { name: `Finalize invoice ${draft.invoice_number}?` })
     if (can) {
-      await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them a link to add one.')
+      await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.')
     } else {
-      await expect(confirm).toContainText("The customer has no card on file and this server can't email setup links, so if anything is left to pay, copy a setup link from the customer page and send it to them.")
+      await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.")
     }
     await expect(confirm).not.toContainText("Stripe isn't connected")
     await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()

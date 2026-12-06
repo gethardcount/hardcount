@@ -108,10 +108,6 @@ func (a *invoiceStoreAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, 
 	return a.store.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 }
 
-func (a *invoiceStoreAdapter) SetNoPMNotifiedAt(ctx context.Context, tenantID, id string, at time.Time) error {
-	return a.store.SetNoPMNotifiedAt(ctx, tenantID, id, at)
-}
-
 func (a *invoiceStoreAdapter) SetInvoiceEmailedAt(ctx context.Context, tenantID, id string, at time.Time) error {
 	return a.store.SetInvoiceEmailedAt(ctx, tenantID, id, at)
 }

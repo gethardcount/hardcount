@@ -409,7 +409,6 @@ func TestRequestEdge_PreflightSpanKeepsTheFirstSegment(t *testing.T) {
 	srv := newTestServer()
 	for _, path := range []string{
 		"/v1/public/invoices/" + fakeLinkToken + "/pdf",
-		"/v1/public/payment-updates/" + fakeLinkToken,
 		"/v1/public/cost-dashboard/" + fakeLinkToken,
 		"/v1/auth/invite/" + fakeLinkToken,
 	} {

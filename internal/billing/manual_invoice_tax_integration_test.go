@@ -72,7 +72,6 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
@@ -196,7 +195,6 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetNoPaymentMethodNotifier(&testNoPMNotifier{})
 	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

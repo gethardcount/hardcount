@@ -440,7 +440,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"invoice send [path invoice]", "POST", at("/v1/invoices/%s/send", inv), func(_, _ scopeRefs) any {
 			return map[string]any{"email": "billing@example.com"}
 		}, 404, "", 0},
-		{"invoice resend setup link [path invoice]", "POST", at("/v1/invoices/%s/resend-setup-link", inv), none, 404, "", 0},
 		{"invoice collect [path invoice]", "POST", at("/v1/invoices/%s/collect", inv), none, 404, "", 0},
 		{"invoice refund [path invoice]", "POST", at("/v1/invoices/%s/refund", inv), func(_, _ scopeRefs) any {
 			return map[string]any{"amount_cents": 100, "reason": "requested_by_customer"}

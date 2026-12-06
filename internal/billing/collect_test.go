@@ -25,7 +25,7 @@ func (f *erroringPaymentSetups) ResolveForCharge(_ context.Context, _, _ string)
 // collectFixture builds an engine around one finalized $50 invoice, queued for
 // collection the way the store writes it at finalize. paymentSetups/charger
 // default to wireBaseTax's no-PM/sentinel pair; tests override per arm.
-func collectFixture() (*Engine, *mockInvoices, *fakeNoPMNotifier, domain.Invoice) {
+func collectFixture() (*Engine, *mockInvoices, *fakeInvoiceEmailer, domain.Invoice) {
 	inv := domain.Invoice{
 		ID: "inv_c1", TenantID: "t1", CustomerID: "cus_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
@@ -35,8 +35,8 @@ func collectFixture() (*Engine, *mockInvoices, *fakeNoPMNotifier, domain.Invoice
 	}
 	invoices := &mockInvoices{invoices: []domain.Invoice{inv}}
 	e := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, &mockPricing{}, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-	notifier := e.noPMNotifier.(*fakeNoPMNotifier)
-	return e, invoices, notifier, inv
+	emailer := e.invoiceEmailer.(*fakeInvoiceEmailer)
+	return e, invoices, emailer, inv
 }
 
 func autoChargePending(t *testing.T, invoices *mockInvoices, id string) bool {
@@ -48,14 +48,6 @@ func autoChargePending(t *testing.T, invoices *mockInvoices, id string) bool {
 	}
 	t.Fatalf("invoice %s not in mock", id)
 	return false
-}
-
-// triggerNoPMNotifier records the trigger label of each setup-link email.
-type triggerNoPMNotifier struct{ triggers []string }
-
-func (n *triggerNoPMNotifier) NotifyNoPaymentMethod(_ context.Context, _ string, _ domain.Invoice, trigger string) (domain.NotifyOutcome, error) {
-	n.triggers = append(n.triggers, trigger)
-	return domain.NotifySent, nil
 }
 
 // anchorCreditApplier records the instant credits were applied at.
@@ -76,7 +68,7 @@ func TestCollectInvoice(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false) // the collector reads the mode for the Stripe connection
 
 	t.Run("PM ready → charged once, flag cleared, no email", func(t *testing.T) {
-		e, invoices, notifier, inv := collectFixture()
+		e, invoices, emailer, inv := collectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		charger := &recordingCharger{store: invoices}
 		e.charger = charger
@@ -88,53 +80,48 @@ func TestCollectInvoice(t *testing.T) {
 		if autoChargePending(t, invoices, inv.ID) {
 			t.Error("a successful charge must clear the queue flag")
 		}
-		if len(notifier.got) != 0 {
-			t.Errorf("PM-ready path must not email, got %d", len(notifier.got))
+		if len(emailer.sent) != 0 {
+			t.Errorf("PM-ready path must not email, got %d", len(emailer.sent))
 		}
 	})
 
-	t.Run("no PM → setup-link email labelled finalize_no_pm, stays queued", func(t *testing.T) {
-		e, invoices, _, inv := collectFixture()
-		n := &triggerNoPMNotifier{}
-		e.noPMNotifier = n
+	t.Run("no PM → the invoice email, stays queued", func(t *testing.T) {
+		e, invoices, emailer, inv := collectFixture()
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
-		if len(n.triggers) != 1 || n.triggers[0] != noPMTriggerFinalize {
-			t.Fatalf("triggers = %v, want [%s]", n.triggers, noPMTriggerFinalize)
+		if len(emailer.sent) != 1 {
+			t.Fatalf("invoice emails = %v, want one", emailer.sent)
 		}
 		if !autoChargePending(t, invoices, inv.ID) {
 			t.Error("a card-less invoice must stay queued so attaching a card collects it")
 		}
 		got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
-		if got.NoPMNotifiedAt == nil {
+		if got.InvoiceEmailedAt == nil {
 			t.Error("send-once marker must be stamped")
 		}
 	})
 
 	t.Run("then the sweep stays silent: one email across nudge + sweep", func(t *testing.T) {
-		e, invoices, _, inv := collectFixture()
-		n := &triggerNoPMNotifier{}
-		e.noPMNotifier = n
+		e, _, emailer, inv := collectFixture()
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
 		// The sweep lists the same row; hand it the PRE-email snapshot to
 		// prove the collector re-reads after claiming instead of trusting it.
-		if _, errs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep); len(errs) != 0 {
+		if _, errs := e.processAutoCharge(ctx, inv, nil); len(errs) != 0 {
 			t.Fatalf("sweep errs: %v", errs)
 		}
-		if len(n.triggers) != 1 {
-			t.Errorf("emails = %d (%v), want exactly 1", len(n.triggers), n.triggers)
+		if len(emailer.sent) != 1 {
+			t.Errorf("emails = %v, want exactly 1", emailer.sent)
 		}
-		_ = invoices
 	})
 
 	t.Run("PM resolve ERROR → no email (unknown ≠ missing), stays queued", func(t *testing.T) {
-		e, invoices, notifier, inv := collectFixture()
+		e, invoices, emailer, inv := collectFixture()
 		e.paymentSetups = &erroringPaymentSetups{err: errors.New("db blip")}
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
-		if len(notifier.got) != 0 {
-			t.Errorf("resolver error must NOT email the customer, got %d", len(notifier.got))
+		if len(emailer.sent) != 0 {
+			t.Errorf("resolver error must NOT email the customer, got %d", len(emailer.sent))
 		}
 		if !autoChargePending(t, invoices, inv.ID) {
 			t.Error("must stay queued for the sweep")
@@ -180,9 +167,9 @@ func TestCollectInvoice(t *testing.T) {
 		e.credits = applier
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
-		if len(charger.got) != 0 || len(notifier.got) != 0 || applier.calls != 0 {
+		if len(charger.got) != 0 || len(notifier.sent) != 0 || applier.calls != 0 {
 			t.Errorf("a draft must not be charged, emailed, or have credits applied (charges=%d emails=%d credit applies=%d)",
-				len(charger.got), len(notifier.got), applier.calls)
+				len(charger.got), len(notifier.sent), applier.calls)
 		}
 	})
 
@@ -259,8 +246,8 @@ func TestCollect_Credits(t *testing.T) {
 		if len(resolver.resolved) != 1 {
 			t.Errorf("credit settle must resolve dunning, got %d", len(resolver.resolved))
 		}
-		if len(notifier.got) != 0 {
-			t.Errorf("no email on a settled invoice, got %d", len(notifier.got))
+		if len(notifier.sent) != 0 {
+			t.Errorf("no email on a settled invoice, got %d", len(notifier.sent))
 		}
 	})
 
@@ -294,15 +281,15 @@ func TestCollect_ZeroDueSettles(t *testing.T) {
 	charger := &recordingCharger{}
 	e.charger = charger
 
-	if n, errs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep); n != 1 || len(errs) != 0 {
+	if n, errs := e.processAutoCharge(ctx, inv, nil); n != 1 || len(errs) != 0 {
 		t.Fatalf("settled=%d errs=%v, want 1 settle", n, errs)
 	}
 	got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
 	if got.Status != domain.InvoicePaid {
 		t.Errorf("status = %s, want paid", got.Status)
 	}
-	if len(charger.got) != 0 || len(notifier.got) != 0 {
-		t.Errorf("a $0 invoice is neither charged nor emailed (charges=%d emails=%d)", len(charger.got), len(notifier.got))
+	if len(charger.got) != 0 || len(notifier.sent) != 0 {
+		t.Errorf("a $0 invoice is neither charged nor emailed (charges=%d emails=%d)", len(charger.got), len(notifier.sent))
 	}
 }
 
@@ -316,62 +303,6 @@ func (c *ctxProbeCharger) ChargeInvoice(ctx context.Context, _ string, inv domai
 	c.ctxErrAtCall = ctx.Err()
 	_, c.hadDeadline = ctx.Deadline()
 	return inv, nil
-}
-
-// TestSweepNoPM_SetupEmailSentExactlyOnce pins the sweep-side no-PM email
-// (ADR-087 follow-up): a card-less queued invoice gets the setup-link email
-// exactly ONCE across ticks, gated by the durable no_pm_notified_at stamp. A
-// resolve ERROR sends nothing (unknown ≠ missing), and a skipped-no-email
-// outcome stays unstamped so it self-heals when the customer gains an address.
-func TestSweepNoPM_SetupEmailSentExactlyOnce(t *testing.T) {
-	ctx := postgres.WithLivemode(context.Background(), false) // the collector reads the mode for the Stripe connection
-
-	t.Run("no PM, never emailed → one email, stamped; second tick silent", func(t *testing.T) {
-		e, invoices, notifier, inv := collectFixture()
-		if n, errs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep); n != 0 || len(errs) != 0 {
-			t.Fatalf("tick 1: charged=%d errs=%v", n, errs)
-		}
-		if len(notifier.got) != 1 {
-			t.Fatalf("tick 1 notifies = %d, want 1", len(notifier.got))
-		}
-		stamped, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
-		if stamped.NoPMNotifiedAt == nil {
-			t.Fatal("send-once marker must be stamped after the email")
-		}
-		if _, errs := e.processAutoCharge(ctx, stamped, nil, noPMTriggerSweep); len(errs) != 0 {
-			t.Fatalf("tick 2 errs: %v", errs)
-		}
-		if len(notifier.got) != 1 {
-			t.Errorf("tick 2 must NOT re-email, total notifies = %d", len(notifier.got))
-		}
-	})
-
-	t.Run("customer has no email → unstamped, retried next tick (self-heal)", func(t *testing.T) {
-		e, invoices, _, inv := collectFixture()
-		skipper := &skippingNoPMNotifier{}
-		e.noPMNotifier = skipper
-		if _, errs := e.processAutoCharge(ctx, inv, nil, noPMTriggerSweep); len(errs) != 0 {
-			t.Fatalf("errs: %v", errs)
-		}
-		got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
-		if got.NoPMNotifiedAt != nil {
-			t.Fatal("skipped-no-email must NOT stamp — it must retry when an address appears")
-		}
-		if _, errs := e.processAutoCharge(ctx, got, nil, noPMTriggerSweep); len(errs) != 0 {
-			t.Fatalf("tick 2 errs: %v", errs)
-		}
-		if skipper.calls != 2 {
-			t.Errorf("tick 2 must re-attempt (self-heal), attempts = %d", skipper.calls)
-		}
-	})
-}
-
-// skippingNoPMNotifier always reports the customer has no email on file.
-type skippingNoPMNotifier struct{ calls int }
-
-func (n *skippingNoPMNotifier) NotifyNoPaymentMethod(_ context.Context, _ string, _ domain.Invoice, trigger string) (domain.NotifyOutcome, error) {
-	n.calls++
-	return domain.NotifySkippedNoEmail, nil
 }
 
 // A catch-up cycle close (several periods closed in one run, as a late tick
@@ -433,7 +364,7 @@ func TestCollect_DefiniteFailureWithoutDeclineCode_ClearsFlag(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = refusingCharger{store: invoices}
 
-	_, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil, noPMTriggerSweep)
+	_, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil)
 	if len(errs) != 1 {
 		t.Errorf("an unusual refusal is surfaced to the caller, got errs=%v", errs)
 	}
@@ -486,21 +417,21 @@ func TestProcessAutoCharge_BelowMinimumIsNotAnError(t *testing.T) {
 	charger := &belowMinimumCharger{}
 	e.charger = charger
 
-	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil, noPMTriggerSweep); len(errs) != 0 {
+	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); len(errs) != 0 {
 		t.Fatalf("errs = %v, want none", errs)
 	}
-	if charger.calls != 1 || len(notifier.got) != 0 {
-		t.Errorf("charges %d, setup-link emails %d; want 1 and 0", charger.calls, len(notifier.got))
+	if charger.calls != 1 || len(notifier.sent) != 0 {
+		t.Errorf("charges %d, invoice emails %d; want 1 and 0", charger.calls, len(notifier.sent))
 	}
 }
 
 // collectEach runs processAutoCharge on each invoice, as a sweep does, and
 // adds up what it charged and the errors.
-func collectEach(e *Engine, ctx context.Context, invs []domain.Invoice, at *time.Time, trigger string) (int, []error) {
+func collectEach(e *Engine, ctx context.Context, invs []domain.Invoice, at *time.Time) (int, []error) {
 	charged := 0
 	var errs []error
 	for _, inv := range invs {
-		n, rowErrs := e.processAutoCharge(ctx, inv, at, trigger)
+		n, rowErrs := e.processAutoCharge(ctx, inv, at)
 		charged += n
 		errs = append(errs, rowErrs...)
 	}
@@ -525,7 +456,7 @@ func TestCollect_CardRefusalWithoutDeclineCodeIsADecline(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = cardRefusingCharger{store: invoices}
 
-	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil, noPMTriggerSweep); len(errs) != 0 {
+	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); len(errs) != 0 {
 		t.Errorf("errors = %v, want none: a card refusal is dunning's, not an error", errs)
 	}
 	if autoChargePending(t, invoices, inv.ID) {

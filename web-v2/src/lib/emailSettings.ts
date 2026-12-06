@@ -16,7 +16,6 @@ export interface EmailSettingsStatus {
   from_address: string
   tls_mode: string
   links: EmailLinkEnv[]
-  can_email_setup_links: boolean
   can_send_invites: boolean
 }
 

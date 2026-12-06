@@ -155,13 +155,11 @@ To switch them on:
 
 Emails and Stripe send people to pages in Hardcount: your customers to the invoice page and the page to add a card, and your team to the password-reset page. Hardcount needs your address to build those links. It never guesses the address from a request.
 
-1. Add five lines to `.env`. With this setup the dashboard and the customer pages share one address.
+1. Add three lines to `.env`. With this setup the dashboard and the customer pages share one address.
 
    ```bash
    cat >> .env <<'EOF'
    HOSTED_INVOICE_BASE_URL=https://billing.example.com
-   PAYMENT_UPDATE_URL=https://billing.example.com/update-payment
-   PAYMENT_UPDATE_RETURN_URL=https://billing.example.com/payment-method-added
    DASHBOARD_BASE_URL=https://billing.example.com
    CUSTOMER_PORTAL_URL=https://billing.example.com
    EOF
@@ -174,10 +172,10 @@ Emails and Stripe send people to pages in Hardcount: your customers to the invoi
 
    ```bash
    docker compose logs hardcount-api \
-     | grep -E "(HOSTED_INVOICE_BASE_URL|PAYMENT_UPDATE_URL|PAYMENT_UPDATE_RETURN_URL|DASHBOARD_BASE_URL|CUSTOMER_PORTAL_URL) NOT SET"
+     | grep -E "(HOSTED_INVOICE_BASE_URL|DASHBOARD_BASE_URL|CUSTOMER_PORTAL_URL) NOT SET"
    ```
 
-   **You see:** nothing. Each of these five settings that is still missing logs a warning that starts with its name and `NOT SET`. Without `PAYMENT_UPDATE_RETURN_URL`, for example, the "add a payment method" email is not sent, because its page could not add the card.
+   **You see:** nothing. Each of these three settings that is still missing logs a warning that starts with its name and `NOT SET`. Without `CUSTOMER_PORTAL_URL`, for example, a setup link from the customer's page is refused.
 
 ### Other start-up warnings
 
@@ -367,7 +365,7 @@ Keep these paths reachable from the internet. The dashboard shares its address w
 | Path | Who uses it |
 |---|---|
 | `/v1/webhooks/` | Stripe, to tell Hardcount about payments. Postmark too, if you send email through it. |
-| `/invoice/…`, `/update-payment`, `/payment-method-added` | Your customers: the invoice page, the page to add a card, and the page Stripe sends them back to |
+| `/invoice/…`, `/payment-method-added` | Your customers: the invoice page, and the page Stripe sends them back to after they add a card |
 | `/v1/public/` | The customer pages above, and shared cost dashboards |
 | `/assets/`, `/favicon.svg` | The page files. The customer pages and the dashboard load the same ones. |
 | The rest of `/v1/` | Your app, which sends an API key with each call |

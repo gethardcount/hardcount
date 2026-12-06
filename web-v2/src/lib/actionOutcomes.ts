@@ -134,7 +134,7 @@ export function newInvoiceOutcome(invoiceNumber: string, result: NewInvoiceResul
   }
 }
 
-// Every operator email action (send invoice, resend or send a setup link, send
+// Every operator email action (send invoice, send a setup link, send
 // a credit note, invite a teammate) answers 409 with this code when the server
 // has no SMTP. Emails are queued, so before the refusal existed the action said
 // "sent" and the queued email then failed out of sight. Error toasts show the

@@ -1135,84 +1135,6 @@ func TestHandleWebhook_SetupIntentSucceeded(t *testing.T) {
 	}
 }
 
-// TestHandleWebhook_SetupIntent_CustomerActor — an attach whose SetupIntent
-// carries hardcount_purpose=payment_update_token (the customer-driven public
-// token link) must be attributed to the CUSTOMER in the audit log, so a
-// self-served card is distinguishable from an operator-added one.
-func TestHandleWebhook_SetupIntent_CustomerActor(t *testing.T) {
-	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
-	attacher := &recordingAttacher{}
-	stripe.SetPaymentMethodAttacher(attacher)
-
-	rawPayload := `{
-		"id": "evt_seti_cust",
-		"type": "setup_intent.succeeded",
-		"data": { "object": {
-			"id": "seti_2",
-			"payment_method": "pm_stripe_cust",
-			"customer": "cus_stripe_99",
-			"metadata": {
-				"hardcount_tenant_id": "tnt_x",
-				"hardcount_customer_id": "cus_local_7",
-				"hardcount_purpose": "payment_update_token"
-			}
-		}}
-	}`
-
-	if err := stripe.HandleWebhook(context.Background(), "tnt_x", domain.StripeWebhookEvent{
-		StripeEventID: "evt_seti_cust",
-		EventType:     "setup_intent.succeeded",
-		Payload:       map[string]any{"raw": rawPayload},
-	}); err != nil {
-		t.Fatalf("HandleWebhook: %v", err)
-	}
-	if attacher.actorType != "customer" || attacher.actorID != "cus_local_7" {
-		t.Errorf("customer-driven attach must resolve to customer actor cus_local_7, got %q/%q",
-			attacher.actorType, attacher.actorID)
-	}
-	if !attacher.makeDefault {
-		t.Error("the payment-update link's card must be attached as the default")
-	}
-}
-
-// TestHandleWebhook_SetupIntent_OperatorPurposeStaysSystem — the operator
-// "Add payment method" flow (hardcount_purpose=portal_add_payment_method) must
-// NOT be attributed to the customer.
-func TestHandleWebhook_SetupIntent_OperatorPurposeStaysSystem(t *testing.T) {
-	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
-	attacher := &recordingAttacher{}
-	stripe.SetPaymentMethodAttacher(attacher)
-
-	rawPayload := `{
-		"id": "evt_seti_op",
-		"type": "setup_intent.succeeded",
-		"data": { "object": {
-			"id": "seti_3",
-			"payment_method": "pm_stripe_op",
-			"customer": "cus_stripe_99",
-			"metadata": {
-				"hardcount_tenant_id": "tnt_x",
-				"hardcount_customer_id": "cus_local_7",
-				"hardcount_purpose": "portal_add_payment_method"
-			}
-		}}
-	}`
-
-	if err := stripe.HandleWebhook(context.Background(), "tnt_x", domain.StripeWebhookEvent{
-		StripeEventID: "evt_seti_op",
-		EventType:     "setup_intent.succeeded",
-		Payload:       map[string]any{"raw": rawPayload},
-	}); err != nil {
-		t.Fatalf("HandleWebhook: %v", err)
-	}
-	if attacher.actorType != "system" {
-		t.Errorf("operator-purpose attach must stay system, got %q/%q", attacher.actorType, attacher.actorID)
-	}
-	if !attacher.makeDefault {
-		t.Error("the operator's Add payment method card must be attached as the default")
-	}
-}
-
 // TestHandleWebhook_SetupIntent_NoAttacherNoError — if the operator hasn't
 // wired an attacher (e.g. test env without the paymentmethods package),
 // setup_intent events should ack silently rather than error.
@@ -1442,7 +1364,6 @@ func (f fixedCardFetcher) FetchCardForPaymentIntent(context.Context, string) (Ca
 func TestHandleWebhook_CheckoutCompleted_NeverAsksForTheDefault(t *testing.T) {
 	for _, tc := range []struct{ name, mode, purpose string }{
 		{"setup mode, operator link", "setup", "portal_add_payment_method"},
-		{"setup mode, payment-update link", "setup", "payment_update_token"},
 		{"payment mode, hosted pay", "payment", PurposeHostedInvoicePay},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

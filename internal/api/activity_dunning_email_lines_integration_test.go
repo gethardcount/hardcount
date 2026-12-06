@@ -142,11 +142,11 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 	}
 }
 
-// TestActivityLines_SkippedEmailSaysWhy: an invoice is finalized with no
-// card on file, so a payment setup email is queued; email delivery is
-// stalled (an SMTP outage, G6), the operator records the customer's wire,
-// and when the dispatcher reaches the email it skips it, because the
-// invoice is paid. Found live on the FLOW E walk, 2026-07-19. Both cards
+// TestActivityLines_SkippedEmailSaysWhy: the operator emails a top-up's
+// link while email delivery is stalled (an SMTP outage, G6), then records
+// the customer's wire, and when the dispatcher reaches the email it skips
+// it, because the top-up is paid. Found live on the FLOW E walk, 2026-07-19,
+// with an email that asked for a card. Both cards
 // that show the email say why: the invoice's Activity card and the
 // customer's Sent emails card each read the recorded skip reason through
 // their own adapter, so a reason dropped by either one reads "already
@@ -154,17 +154,14 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "smtp.skipped-email.invalid")
-	t.Setenv("PAYMENT_UPDATE_URL", "https://billing.skipped-email.test/update-payment")
-	// The setup-link email is sent only when its page can add the card.
-	t.Setenv("PAYMENT_UPDATE_RETURN_URL", "https://billing.skipped-email.test/payment-method-added")
+	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.skipped-email.test")
 	srv := NewServer(db, clock.Real(), nil)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Skipped Email Co")
 	key := createAPIKeyWithMode(t, db, tenantID, false)
-	// The setup-link email goes out only with Stripe connected (ADR-060
-	// amendment 2026-10-30); without it the customer gets the invoice.
+	// A top-up's link is sent only where its page can take a card.
 	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
 		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_skipped_email", PublishableKey: "pk_test_skipped_email",
 	}); err != nil {
@@ -181,16 +178,16 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	}}).want(t, 201, "create customer").body, "id")
 	invoiceID := flowStr(call("POST", "/v1/invoices", flowReq{body: map[string]any{
 		"customer_id": customerID,
-		"line_items":  []map[string]any{{"description": "Skipped email", "quantity": 1, "unit_amount_cents": 4900}},
-	}}).want(t, 201, "create invoice").body, "id")
-	call("POST", "/v1/invoices/"+invoiceID+"/finalize", flowReq{}).want(t, 200, "finalize")
+		"line_items":  []map[string]any{{"description": "Prepaid credit", "quantity": 1, "unit_amount_cents": 4900, "commit_granted_cents": 5000}},
+	}}).want(t, 201, "create top-up").body, "id")
+	call("POST", "/v1/invoices/"+invoiceID+"/send", flowReq{body: map[string]any{"email": "billing@skipped-email.test"}}).want(t, 200, "email the top-up link")
 	call("POST", "/v1/invoices/"+invoiceID+"/record-payment", flowReq{body: map[string]any{"note": "Wire 2051"}}).want(t, 200, "record payment")
 
-	setupLine := func(rows []map[string]any) string {
+	linkLine := func(rows []map[string]any) string {
 		t.Helper()
 		lines := normalizeLines(linesOf(t, rows))
 		for _, l := range lines {
-			if l["kind"] == "email.payment_setup_request" {
+			if l["kind"] == "email.topup_offer" {
 				return summaries([]map[string]any{l})[0]
 			}
 		}
@@ -198,10 +195,10 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	}
 	onInvoice := func() string {
 		t.Helper()
-		return setupLine(flowList(call("GET", "/v1/invoices/"+invoiceID+"/payment-timeline", flowReq{}).want(t, 200, "invoice timeline").body, "events"))
+		return linkLine(flowList(call("GET", "/v1/invoices/"+invoiceID+"/payment-timeline", flowReq{}).want(t, 200, "invoice timeline").body, "events"))
 	}
-	if got := onInvoice(); !strings.HasPrefix(got, "Payment setup email queued") {
-		t.Fatalf("before delivery resumes, the invoice card reads %q; want the setup email queued", got)
+	if got := onInvoice(); !strings.HasPrefix(got, "Top-up link queued") {
+		t.Fatalf("before delivery resumes, the invoice card reads %q; want the top-up link queued", got)
 	}
 
 	// Delivery resumes: the dispatcher runs as cmd/hardcount runs it, behind
@@ -212,18 +209,18 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); d.Start(ctx) }()
 	got := onInvoice()
-	for deadline := time.Now().Add(15 * time.Second); strings.HasPrefix(got, "Payment setup email queued") && time.Now().Before(deadline); got = onInvoice() {
+	for deadline := time.Now().Add(15 * time.Second); strings.HasPrefix(got, "Top-up link queued") && time.Now().Before(deadline); got = onInvoice() {
 		time.Sleep(50 * time.Millisecond)
 	}
 	cancel()
 	<-stopped
 
-	const want = "Payment setup email not sent | The invoice was already paid"
+	const want = "Top-up link not sent | The top-up was already paid"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("invoice Activity card: %q, want it to start %q", got, want)
 	}
 	sent := flowList(call("GET", "/v1/customers/"+customerID+"/sent-emails", flowReq{}).want(t, 200, "sent emails").body, "data")
-	if got := setupLine(sent); !strings.HasPrefix(got, want) {
+	if got := linkLine(sent); !strings.HasPrefix(got, want) {
 		t.Errorf("Sent emails card: %q, want it to start %q", got, want)
 	}
 }

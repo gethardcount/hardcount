@@ -420,7 +420,7 @@ func TestValidate_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
 	}
 	settings := []string{
 		"DASHBOARD_BASE_URL", "CUSTOMER_PORTAL_URL", "HOSTED_INVOICE_BASE_URL",
-		"PAYMENT_UPDATE_URL", "PAYMENT_UPDATE_RETURN_URL", "HARDCOUNT_API_BASE_URL",
+		"HARDCOUNT_API_BASE_URL",
 	}
 	for _, name := range settings {
 		t.Run(name, func(t *testing.T) {
