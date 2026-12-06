@@ -5,7 +5,6 @@ package subscriptiontest
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -59,19 +58,4 @@ func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantI
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("subscriptiontest.SetBillingCycle: commit: %v", err)
 	}
-}
-
-// SchedulePlanChange schedules the subscription's move to planID at
-// effectiveAt, on a transaction of its own, with the store write the
-// service's plan change makes after its checks
-// (subscription.Service.SchedulePlanChange). For tests that need a pending
-// change without a request.
-func SchedulePlanChange(ctx context.Context, store *subscription.PostgresStore, tenantID, subscriptionID, planID string, effectiveAt time.Time) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		sub, err = store.SetPendingPlanTx(ctx, tx, tenantID, subscriptionID, planID, effectiveAt)
-		return err
-	})
-	return sub, err
 }

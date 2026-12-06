@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 )
@@ -21,14 +21,33 @@ import (
 // Mocks for handler-level tests.
 // ---------------------------------------------------------------------------
 
-type plansMock struct{ plans map[string]domain.Plan }
+// capturingAudit records audit Log calls so a test can assert what a handler
+// wrote, without a real DB. Satisfies auditRecorder. It keeps no instant: the
+// real writer stores created_at from the wall clock, not from ctx.
+type capturingAudit struct {
+	entries []capturedAudit
+}
 
-func (m *plansMock) GetPlan(_ context.Context, _, id string) (domain.Plan, error) {
-	p, ok := m.plans[id]
-	if !ok {
-		return domain.Plan{}, errors.New("plan not found")
+type capturedAudit struct {
+	action string
+	meta   map[string]any
+}
+
+func (c *capturingAudit) Log(_ context.Context, _, action, _, _, _ string, metadata map[string]any) error {
+	c.entries = append(c.entries, capturedAudit{action: action, meta: metadata})
+	return nil
+}
+
+func (c *capturingAudit) Query(_ context.Context, _ string, _ audit.QueryFilter) ([]domain.AuditEntry, int, error) {
+	return nil, 0, nil
+}
+
+func (c *capturingAudit) actions() []string {
+	out := make([]string, 0, len(c.entries))
+	for _, e := range c.entries {
+		out = append(out, e.action)
 	}
-	return p, nil
+	return out
 }
 
 // A fixed reference window: a full 30-day calendar month (June 2026) with
@@ -69,39 +88,17 @@ func seedSubAt(t *testing.T, store *memStore, tenantID, custID, initialPlan stri
 	return sub.ID
 }
 
-// planChangeRequest builds a request for the schedule-plan-change handler
-// (POST, with body) or the scheduled-plan-change one (DELETE, body nil),
-// with the chi context's {id} param so chi.URLParam resolves it.
-func planChangeRequest(ctx context.Context, method, subID string, body []byte) *http.Request {
-	path := "/subscriptions/" + subID + "/schedule-plan-change"
-	if method == http.MethodDelete {
-		path = "/subscriptions/" + subID + "/scheduled-plan-change"
-	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(body))
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", subID)
-	return req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Handler tests for each mutating subscription route. Every subscription
-// event is queued in the transaction of its change: the store's writers
-// queue the lifecycle events, and the service queues the plan change's event
-// through Store.EnqueueEventTx, which the memStore records. The real-Postgres tests
-// (outbox_in_tx_integration_test.go, lifecycle_outbox_integration_test.go)
-// check that each event commits with its change.
+// event is queued in the transaction of its change by the store's writers.
+// The real-Postgres tests (outbox_in_tx_integration_test.go,
+// lifecycle_outbox_integration_test.go) check that each event commits with
+// its change.
 // ---------------------------------------------------------------------------
-
-// capturedEvent is one event the memStore recorded.
-type capturedEvent struct {
-	tenantID  string
-	eventType string
-	payload   map[string]any
-}
 
 func TestHandler_Cancel_CancelsTheSubscription(t *testing.T) {
 	ctx := context.Background()
@@ -133,92 +130,6 @@ func TestHandler_Cancel_CancelsTheSubscription(t *testing.T) {
 	}
 	// subscription.canceled is queued in the cancel tx by the store's cancel
 	// writer, proven by lifecycle_outbox_integration_test.go.
-}
-
-func TestHandler_SchedulePlanChange_QueuesPendingChangeScheduled(t *testing.T) {
-	ctx := context.Background()
-	tenantID := "t1"
-
-	store := newMemStore()
-	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
-	svc := NewService(store, nil)
-
-	plans := &plansMock{plans: map[string]domain.Plan{
-		"plan_old": {ID: "plan_old", Name: "Basic", BaseAmountCents: 1000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-		"plan_new": {ID: "plan_new", Name: "Pro", BaseAmountCents: 3000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-	}}
-	svc.SetPlanReader(plans)
-	h := NewHandler(svc)
-
-	body, _ := json.Marshal(PlanChangeInput{PlanID: "plan_new"})
-	rr := httptest.NewRecorder()
-	h.schedulePlanChange(rr, planChangeRequest(auth.WithTenantID(ctx, tenantID), http.MethodPost, subID, body))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
-	}
-
-	ev, ok := store.firstEvent(domain.EventSubscriptionPendingChangeScheduled)
-	if !ok {
-		t.Fatalf("expected %s, got types=%v", domain.EventSubscriptionPendingChangeScheduled, eventTypes(store.events))
-	}
-	if sub := eventSubscription(t, ev.eventType, ev.payload); sub["plan_id"] != "plan_old" || sub["pending_plan_id"] != "plan_new" {
-		t.Errorf("plan_id, pending_plan_id: got %v, %v; want plan_old, plan_new", sub["plan_id"], sub["pending_plan_id"])
-	}
-	// No other event is queued: the intent is observable, but the plan has
-	// not changed yet.
-	if got := eventTypes(store.events); len(got) != 1 {
-		t.Errorf("events queued: %v, want only %s", got, domain.EventSubscriptionPendingChangeScheduled)
-	}
-}
-
-// TestHandler_CancelScheduledPlanChange_ClearsTheChange: canceling a
-// scheduled plan change clears it from the subscription, and the answer is
-// the subscription. The store queues subscription.pending_change.canceled in
-// the clear's transaction, only when it canceled a change
-// (TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled).
-func TestHandler_CancelScheduledPlanChange_ClearsTheChange(t *testing.T) {
-	ctx := context.Background()
-	tenantID := "t1"
-
-	store := newMemStore()
-	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
-	svc := NewService(store, nil)
-
-	plans := &plansMock{plans: map[string]domain.Plan{
-		"plan_old": {ID: "plan_old", Name: "Basic", BaseAmountCents: 1000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-		"plan_new": {ID: "plan_new", Name: "Pro", BaseAmountCents: 3000, Currency: "USD", BaseBillTiming: domain.BillInAdvance},
-	}}
-
-	svc.SetPlanReader(plans)
-
-	// Stage a scheduled change first, through the service, so the cancel
-	// has something to clear.
-	if _, err := svc.SchedulePlanChange(ctx, tenantID, subID, PlanChangeInput{PlanID: "plan_new"}); err != nil {
-		t.Fatalf("stage scheduled change: %v", err)
-	}
-
-	h := NewHandler(svc)
-	rr := httptest.NewRecorder()
-	h.cancelScheduledPlanChange(rr, planChangeRequest(auth.WithTenantID(ctx, tenantID), http.MethodDelete, subID, nil))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
-	}
-
-	var got domain.Subscription
-	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if got.ID != subID || got.PlanID != "plan_old" || got.PendingPlanID != "" || got.PendingPlanEffectiveAt != nil {
-		t.Errorf("subscription %+v, want %s on plan_old with no change scheduled", got, subID)
-	}
-}
-
-func eventTypes(events []capturedEvent) []string {
-	out := make([]string, 0, len(events))
-	for _, e := range events {
-		out = append(out, e.eventType)
-	}
-	return out
 }
 
 // TestHandler_ScheduleCancel_SetsTheSchedule covers the soft-cancel handler
@@ -344,63 +255,49 @@ func TestHandler_ClearScheduledCancel_ClearsTheSchedule(t *testing.T) {
 	}
 }
 
-// TestHandler_NothingToUndo_WritesNoAudit: clearing a cancel that is not
-// scheduled, or canceling a plan change that is not scheduled, answers 200
-// with the subscription and changes nothing. So it writes no
-// audit entry. The store writes nothing either, so it queues no
-// subscription.cancel_cleared or .pending_change.canceled
-// (TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued,
-// TestCancelPendingPlanChange_EventOnlyWhenAChangeIsCanceled).
-func TestHandler_NothingToUndo_WritesNoAudit(t *testing.T) {
-	cases := []struct {
-		name string
-		path string // after /subscriptions/{id}
-		call func(h *Handler, w http.ResponseWriter, r *http.Request)
-	}{
-		{"clear scheduled cancel, none scheduled", "/scheduled-cancel", (*Handler).clearScheduledCancel},
-		{"cancel plan change, none scheduled", "/scheduled-plan-change", (*Handler).cancelScheduledPlanChange},
+// TestHandler_ClearScheduledCancel_NoneScheduled_WritesNoAudit: clearing a
+// cancel that is not scheduled answers 200 with the subscription and changes
+// nothing. So it writes no audit entry. The store writes nothing either, so
+// it queues no subscription.cancel_cleared
+// (TestLifecycleEvents_ContextEndsAfterCommit_EventIsQueued).
+func TestHandler_ClearScheduledCancel_NoneScheduled_WritesNoAudit(t *testing.T) {
+	ctx := context.Background()
+	tenantID := "t1"
+	store := newMemStore()
+	subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
+	before, err := store.Get(ctx, tenantID, subID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			tenantID := "t1"
-			store := newMemStore()
-			subID := seedSub(t, store, tenantID, "cus_1", "plan_old")
-			before, err := store.Get(ctx, tenantID, subID)
-			if err != nil {
-				t.Fatalf("get: %v", err)
-			}
 
-			audits := &capturingAudit{}
-			h := NewHandler(NewService(store, nil))
-			h.SetAuditLogger(audits)
+	audits := &capturingAudit{}
+	h := NewHandler(NewService(store, nil))
+	h.SetAuditLogger(audits)
 
-			req := httptest.NewRequest(http.MethodDelete, "/subscriptions/"+subID+tc.path, nil)
-			rctx := chi.NewRouteContext()
-			rctx.URLParams.Add("id", subID)
-			req = req.WithContext(auth.WithTenantID(
-				context.WithValue(ctx, chi.RouteCtxKey, rctx),
-				tenantID,
-			))
-			rr := httptest.NewRecorder()
-			tc.call(h, rr, req)
-			if rr.Code != http.StatusOK {
-				t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
-			}
-			var got struct {
-				ID        string    `json:"id"`
-				UpdatedAt time.Time `json:"updated_at"`
-			}
-			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
-			if got.ID != subID || !got.UpdatedAt.Equal(before.UpdatedAt) {
-				t.Errorf("response: id %s updated_at %v, want %s unchanged at %v", got.ID, got.UpdatedAt, subID, before.UpdatedAt)
-			}
-			if len(audits.entries) != 0 {
-				t.Errorf("audit entries %v, want none", audits.actions())
-			}
-		})
+	req := httptest.NewRequest(http.MethodDelete, "/subscriptions/"+subID+"/scheduled-cancel", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", subID)
+	req = req.WithContext(auth.WithTenantID(
+		context.WithValue(ctx, chi.RouteCtxKey, rctx),
+		tenantID,
+	))
+	rr := httptest.NewRecorder()
+	h.clearScheduledCancel(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status: got %d, want 200. body=%s", rr.Code, rr.Body.String())
+	}
+	var got struct {
+		ID        string    `json:"id"`
+		UpdatedAt time.Time `json:"updated_at"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.ID != subID || !got.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("response: id %s updated_at %v, want %s unchanged at %v", got.ID, got.UpdatedAt, subID, before.UpdatedAt)
+	}
+	if len(audits.entries) != 0 {
+		t.Errorf("audit entries %v, want none", audits.actions())
 	}
 }
 

@@ -41,7 +41,6 @@ func TestCurrencyPin(t *testing.T) {
 	}
 	// Distinct meters so the meter-overlap guard stays out of the way.
 	usdA := newPlan("pin-usd-a", "USD", "mtr_pin_a")
-	usdB := newPlan("pin-usd-b", "USD", "mtr_pin_b")
 	eurC := newPlan("pin-eur-c", "EUR", "mtr_pin_c")
 	eurD := newPlan("pin-eur-d", "EUR", "mtr_pin_d")
 
@@ -77,8 +76,7 @@ func TestCurrencyPin(t *testing.T) {
 	wantRefusal(err, "billing profile", "profile-first ordering")
 
 	// Coherent twin: EUR plan under the EUR profile passes.
-	subEUR, err := create("pin-eur-ok", eurC.ID)
-	if err != nil {
+	if _, err := create("pin-eur-ok", eurC.ID); err != nil {
 		t.Fatalf("EUR sub under EUR profile must pass: %v", err)
 	}
 
@@ -96,9 +94,4 @@ func TestCurrencyPin(t *testing.T) {
 	if _, err := create("pin-eur-second", eurD.ID); err != nil {
 		t.Fatalf("second EUR sub must pass: %v", err)
 	}
-
-	// A plan change to another currency refuses: the outgoing plan bills the
-	// period it applies after.
-	_, err = svc.SchedulePlanChange(ctx, tenantID, subEUR.ID, PlanChangeInput{PlanID: usdB.ID})
-	wantRefusal(err, "current plan", "cross-currency plan change")
 }

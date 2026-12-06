@@ -1,7 +1,6 @@
 package subscription
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,35 +21,9 @@ func TestMutationRoutes_UnknownFieldRefused(t *testing.T) {
 	cases := []struct {
 		method, path, body, param string
 	}{
-		{http.MethodPost, "/sub_1/schedule-plan-change", `{"plan_id":"plan_2","immediately":true}`, "immediately"},
 		{http.MethodPost, "/sub_1/schedule-cancel", `{"cancel_at_period_end":true}`, "cancel_at_period_end"},
 	}
 	runUnknownFieldCases(t, srv, cases)
-}
-
-// TestSchedulePlanChange_ChangeNowAndOldFieldsRefused: the plan changes only
-// at the end of the period. A body that asks for a change now, for a
-// quantity, or names the new plan by the field the item route took
-// (new_plan_id), is refused with a 422 naming the field, and nothing is
-// scheduled.
-func TestSchedulePlanChange_ChangeNowAndOldFieldsRefused(t *testing.T) {
-	store := newMemStore()
-	subID := seedSubAt(t, store, "t1", "cus_1", "plan_1", proPeriodStart, proPeriodEnd)
-	h := NewHandler(NewService(store, nil))
-	path := "/" + subID + "/schedule-plan-change"
-	runUnknownFieldCases(t, h.Routes(), []struct{ method, path, body, param string }{
-		{http.MethodPost, path, `{"plan_id":"plan_2","immediate":true}`, "immediate"},
-		{http.MethodPost, path, `{"plan_id":"plan_2","immediate":false}`, "immediate"},
-		{http.MethodPost, path, `{"quantity":3}`, "quantity"},
-		{http.MethodPost, path, `{"new_plan_id":"plan_2"}`, "new_plan_id"},
-	})
-	sub, err := store.Get(auth.WithTenantID(context.Background(), "t1"), "t1", subID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if sub.PlanID != "plan_1" || sub.PendingPlanID != "" {
-		t.Errorf("subscription = plan %s, pending %q; want plan_1, nothing scheduled", sub.PlanID, sub.PendingPlanID)
-	}
 }
 
 // TestCreate_ItemsRefused: a subscription holds one plan, named by plan_id.

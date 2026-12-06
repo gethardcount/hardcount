@@ -428,28 +428,6 @@ async function boxInside(el: Locator, outer?: Locator) {
   return b.x >= o.x - 0.5 && b.y >= o.y - 0.5 && b.x + b.width <= o.x + o.width + 0.5 && b.y + b.height <= o.y + o.height + 0.5
 }
 
-for (const width of [1440, 390]) {
-  test(`change plan at ${width}px: a long plan name keeps the button in the dialog`, async ({ page }) => {
-    const { subscription } = await subscribedCustomer()
-    const other = await createPlan()
-    await page.setViewportSize({ width, height: 844 })
-    await page.goto(`/subscriptions/${subscription.id}`)
-    await page.getByRole('button', { name: 'Change plan', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Change plan' })
-    await dialog.getByRole('button', { name: 'Select a plan...' }).click()
-    await page.getByRole('option', { name: new RegExp(other.code) }).click()
-    await expect(dialog.getByRole('button', { name: new RegExp(other.code) })).toBeVisible()
-    // Nothing in the dialog is wider than the dialog, and both actions are
-    // fully inside it and on screen.
-    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    for (const name of ['Schedule change', 'Cancel']) {
-      const button = dialog.getByRole('button', { name, exact: true })
-      expect(await boxInside(button, dialog)).toBe(true)
-      expect(await boxInside(button)).toBe(true)
-    }
-  })
-}
-
 test('new invoice at phone width fits the dialog', async ({ page }) => {
   const customer = await createCustomer()
   await page.setViewportSize({ width: 390, height: 844 })

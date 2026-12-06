@@ -642,8 +642,8 @@ func endOverridesTx(ctx context.Context, tx *sql.Tx, priceID string, used bool, 
 }
 
 // refuseMeterOverlapTx refuses a price that would add meterID to a used plan
-// when a customer with a live subscription on the plan (its plan or its
-// pending plan) has another live subscription that has the meter or the plan:
+// when a customer with a live subscription on the plan has another live
+// subscription that has the meter or the plan:
 // each would bill the same usage (rejectMeterOverlap in the subscription
 // service is the same rule at subscription writes). Two on one plan are a pair
 // an earlier release allowed. A plan's meters are every meter it ever priced. It
@@ -656,10 +656,9 @@ func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, planID, meterID strin
 		FROM subscriptions s
 		JOIN subscriptions s2 ON s2.customer_id = s.customer_id AND s2.status = 'active' AND s2.id <> s.id
 		WHERE s.status = 'active'
-		  AND (s.plan_id = $1 OR s.pending_plan_id = $1)
-		  AND (s2.plan_id = $1 OR s2.pending_plan_id = $1
-		       OR EXISTS (SELECT 1 FROM plan_prices pp
-		                  WHERE pp.meter_id = $2 AND (pp.plan_id = s2.plan_id OR pp.plan_id = s2.pending_plan_id)))
+		  AND s.plan_id = $1
+		  AND (s2.plan_id = $1
+		       OR EXISTS (SELECT 1 FROM plan_prices pp WHERE pp.meter_id = $2 AND pp.plan_id = s2.plan_id))
 		ORDER BY s2.code
 		LIMIT 1`, planID, meterID).Scan(&code)
 	if err == sql.ErrNoRows {

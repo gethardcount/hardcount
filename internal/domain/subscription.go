@@ -321,16 +321,11 @@ type Subscription struct {
 	CustomerID  string `json:"customer_id"`
 	// PlanID is the plan the subscription bills now. It is empty only on a
 	// canceled subscription that an earlier release left with no plan.
-	PlanID string `json:"plan_id,omitempty"`
-	// PendingPlanID is the plan the subscription moves to at
-	// PendingPlanEffectiveAt, the end of the period in which the change was
-	// scheduled. Both are empty when no change is scheduled.
-	PendingPlanID          string                  `json:"pending_plan_id,omitempty"`
-	PendingPlanEffectiveAt *time.Time              `json:"pending_plan_effective_at,omitempty"`
-	Status                 SubscriptionStatus      `json:"status"`
-	BillingTime            SubscriptionBillingTime `json:"billing_time"`
-	StartedAt              *time.Time              `json:"started_at,omitempty"`
-	CanceledAt             *time.Time              `json:"canceled_at,omitempty"`
+	PlanID      string                  `json:"plan_id,omitempty"`
+	Status      SubscriptionStatus      `json:"status"`
+	BillingTime SubscriptionBillingTime `json:"billing_time"`
+	StartedAt   *time.Time              `json:"started_at,omitempty"`
+	CanceledAt  *time.Time              `json:"canceled_at,omitempty"`
 	// CancelAtPeriodEnd is the scheduled cancel: the close of the current
 	// period cancels the subscription and skips the next period's in-advance
 	// base fee. Setting it false before that close undoes the schedule.

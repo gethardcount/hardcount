@@ -1,11 +1,11 @@
 package api
 
 import (
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // billing_status follows the windows the close bills a meter's usage over,
@@ -116,8 +116,9 @@ func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
 }
 
 // TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary: the
-// subscription is on plan A (prices calls) in April, with a change to plan C
-// (no meter) scheduled for May 1. April's invoice bills calls on plan A. An
+// subscription is on plan A (prices calls) in April, and an earlier release
+// moved it to plan C (no meter) on May 1. April's invoice bills calls on
+// plan A. An
 // April event sent after that invoice is after_close: its period was
 // invoiced, whatever plan the subscription is on now. It is not not_on_plan,
 // which would say that adding a price to the plan bills it.
@@ -127,8 +128,7 @@ func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
 func TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary(t *testing.T) {
 	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 3), 5)
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 9),
-		map[string]any{"plan_id": r.planC}, http.StatusOK)
+	testutil.EarlierReleasePlanChange(t, uwCtx(lagB), r.db, r.tenantID, r.subID, lagB, r.planC)
 	r.run(lagB.Add(2 * time.Hour))
 	if s := r.sub(); s.PlanID != r.planC {
 		t.Fatalf("plan after April's close = %s, want plan C", s.PlanID)

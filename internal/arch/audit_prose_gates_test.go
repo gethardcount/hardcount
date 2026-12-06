@@ -76,7 +76,7 @@ var markSkipCallers = map[string]markSkipCaller{
 	"internal/api/middleware/idempotency.go":     {1, "idempotency replay — the cached response of a request whose original DID emit"},
 	"internal/creditnote/handler.go":             {1, "credit-note issue that defers"},
 	"internal/creditnote/service.go":             {1, "credit-note issue that lost to another issue of the same note"},
-	"internal/subscription/handler.go":           {2, "clear a scheduled cancel when none is scheduled; cancel a plan change when none is scheduled (both change nothing)"},
+	"internal/subscription/handler.go":           {1, "clear a scheduled cancel when none is scheduled (changes nothing)"},
 }
 
 // TestMarkSkipCallers_MatchTheCode is the gate on the class that drifted in all

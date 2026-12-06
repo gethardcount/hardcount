@@ -56,11 +56,11 @@ func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 		at(t, pinned(sub, rows, pe, next), "pln_a", pe)
 	})
 
-	// A scheduled change applied at the period end: the period it ends is
-	// read on the outgoing plan, and the new plan, with no stretch there,
-	// reads at the period start; the next period reads the new plan at its
-	// start.
-	t.Run("scheduled change at the period end", func(t *testing.T) {
+	// A change at the period end, as an earlier release's scheduled change
+	// left it: the period it ends is read on the outgoing plan, and the new
+	// plan, with no stretch there, reads at the period start; the next
+	// period reads the new plan at its start.
+	t.Run("change at the period end", func(t *testing.T) {
 		created := ps.AddDate(0, -2, 0)
 		sub := domain.Subscription{StartedAt: &created, PlanID: "pln_b"}
 		rows := []domain.PlanInterval{

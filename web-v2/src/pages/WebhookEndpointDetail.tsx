@@ -214,7 +214,9 @@ export default function WebhookEndpointDetailPage() {
               <span className="flex flex-wrap gap-1">
                 {isAllEvents(endpoint.events)
                   ? <Badge variant="outline">all events</Badge>
-                  : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
+                  : endpoint.events!.length === 0
+                    ? <Badge variant="outline">no events</Badge>
+                    : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
               </span>
             </div>
           )}

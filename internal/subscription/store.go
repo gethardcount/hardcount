@@ -22,23 +22,6 @@ type SubPlanCurrency struct {
 // subscription.cancel_cleared must not be sent.
 var ErrNoScheduledCancel = errors.New("subscription: no cancel is scheduled")
 
-// ErrNoPendingChange is returned by ClearPendingPlan when the subscription
-// has no plan change scheduled under its row lock: another ClearPendingPlan
-// cleared it, or ApplyDuePlanChange made it the subscription's plan. The
-// clear changed nothing, so subscription.pending_change.canceled must not be
-// sent, and no audit row is written.
-var ErrNoPendingChange = errors.New("subscription: no plan change is scheduled")
-
-// AppliedPlanChange is what ApplyDuePlanChange committed.
-type AppliedPlanChange struct {
-	// Subscription is the subscription as ApplyDuePlanChange's transaction
-	// read it after its write: the plan the period close bills.
-	Subscription domain.Subscription
-	// OldPlanID is the plan the subscription left, read under its row lock.
-	// Empty when no change was due, as when it was canceled first.
-	OldPlanID string
-}
-
 // PeriodSnapshot is the period state a writer derived its inputs from — the
 // status, period start and next_billing_at it read before building an
 // invoice or computing a new period. Every period-closing write proves it in
@@ -171,56 +154,13 @@ type Store interface {
 	// it returns ErrNoScheduledCancel and is not written.
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
-	// LockForPlanChangeTx locks the subscription row FOR NO KEY UPDATE on
-	// the caller's tx and returns it as that select read it, then takes
-	// postgres.LockCustomerRulesTx for the row's customer. Every writer of
-	// the plan or the period takes the row lock first, so the row holds every
-	// change committed before it, and a later change waits for the tx. The
-	// customer-rules lock orders this tx with the customer's other
-	// subscription writers, so the meter check after it sees them all.
-	// ErrNotFound when the row is gone.
-	//
-	// The currency pin (rejectCurrencyMismatch) runs before the transaction
-	// and is not checked again here. It cannot go stale: while this
-	// subscription is active, a create or a billing-profile change in
-	// another currency is refused under the same lock, and the plan change
-	// reads the subscription's status again under the row lock.
-	LockForPlanChangeTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error)
-
-	// WithTenantTx runs fn in one tenant-scoped transaction: commit when fn
-	// returns nil, rollback otherwise. A plan change runs here, so it takes
-	// the lock and runs its checks under it.
-	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
-
-	// SetPendingPlanTx schedules a plan change on the subscription, on the
-	// caller's tx, which already holds the row (LockForPlanChangeTx), and
-	// returns the row as written. After the write it refuses another active
-	// subscription of the customer on the plan (already_on_plan), and checks
-	// again that the pending plan has the current plan's billing timing
-	// (refuseTimingChangeTx) and prices no meter that another active
-	// subscription of the customer already bills (refuseMeterOverlapTx).
-	SetPendingPlanTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error)
-
-	// ClearPendingPlan cancels the subscription's scheduled plan change and
-	// queues subscription.pending_change.canceled in the same transaction. A
-	// subscription with no change scheduled under its row lock returns
-	// ErrNoPendingChange and is not written.
-	ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error)
-
-	// EnqueueEventTx queues eventType for the subscription on the caller's
-	// tx, carrying the subscription as tx reads it, and extra beside it
-	// (ADR-040, ADR-131). A plan change calls it after its last write to the
-	// subscription, so the event commits or rolls back with the change. An
-	// error fails the change.
-	EnqueueEventTx(ctx context.Context, tx *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error
-
 	// FindMeterConflicts returns, for each meter in meterIDs, the active
 	// subscriptions of the customer other than excludeSubID ("" for a
-	// create) whose plan_id or pending_plan_id bills that meter. It backs the
+	// create) whose plan_id bills that meter. It backs the
 	// double-billing guard: usage is summed per customer and meter with no
 	// subscription filter, so two active subscriptions on one meter would
 	// each invoice the same usage. It leaves out a subscription that has
-	// planID as its plan or pending plan.
+	// planID as its plan.
 	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error)
 }
 

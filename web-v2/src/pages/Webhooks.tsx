@@ -210,7 +210,9 @@ function EndpointsTab() {
                       <div className="flex flex-wrap gap-1">
                         {isAllEvents(ep.events)
                           ? <span className="text-xs text-muted-foreground">all events</span>
-                          : ep.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
+                          : ep.events!.length === 0
+                            ? <span className="text-xs text-muted-foreground">no events</span>
+                            : ep.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -380,9 +382,6 @@ const EVENT_GROUPS: { label: string; events: { type: string; description: string
       { type: 'subscription.canceled', description: 'Subscription canceled' },
       { type: 'subscription.cancel_scheduled', description: 'Cancellation scheduled for the period end' },
       { type: 'subscription.cancel_cleared', description: 'A scheduled cancellation was cleared' },
-      { type: 'subscription.pending_change.scheduled', description: 'A change was scheduled for the next cycle' },
-      { type: 'subscription.pending_change.applied', description: 'A scheduled change took effect' },
-      { type: 'subscription.pending_change.canceled', description: 'A scheduled change was canceled' },
     ],
   },
   {

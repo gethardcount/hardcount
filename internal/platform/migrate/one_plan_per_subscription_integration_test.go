@@ -127,7 +127,7 @@ INSERT INTO billing_intervals (tenant_id, subscription_id, subscription_item_id,
 // code and mode.
 const (
 	onePlanSubs = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, s.display_name, s.status, s.customer_id,
-		coalesce(s.plan_id, '-'), coalesce(s.pending_plan_id, '-'), coalesce(to_char(s.pending_plan_effective_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), '-'),
+		coalesce(s.plan_id, '-'),
 		coalesce(to_char(s.started_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), '-'), to_char(s.created_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'),
 		coalesce(to_char(s.current_billing_period_start AT TIME ZONE 'UTC', 'MM-DD'), '-'), coalesce(to_char(s.next_billing_at AT TIME ZONE 'UTC', 'MM-DD'), '-'),
 		s.cancel_at_period_end), E'\n' ORDER BY s.livemode DESC, s.code) FROM subscriptions s`
@@ -142,23 +142,22 @@ const (
 // when the item was added, after sub_multi's start; both keep sub_multi's
 // period, next billing instant and scheduled cancel. Each split is named
 // after its plan (A to D), and the original keeps its name. sub_gone takes
-// the plan of si_g2, removed last; sub_none, with no item, takes none.
-// sub_cxl and cxl-2 are canceled, so neither keeps its item's scheduled
-// change. The test-mode split takes "multi-2", free in test mode.
-const wantOnePlanSubs = `cxl | t | Cxl | canceled | cus_1 | pln_a | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
-cxl-2 | t | C | canceled | cus_1 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
-gone | t | Gone | canceled | cus_1 | pln_b | - | - | 06-01 00:00 | 06-01 00:00 | 07-01 | 08-01 | f
-hist | t | Hist | active | cus_3 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
-late | t | Late | active | cus_3 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
-multi | t | Multi | active | cus_2 | pln_a | - | - | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
-multi-2 | t | Taken | canceled | cus_2 | pln_b | - | - | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
-multi-3 | t | C | active | cus_2 | pln_c | - | - | 11-10 12:00 | 11-10 12:00 | 11-01 | 12-01 | t
-multi-si_m2 | t | B | active | cus_2 | pln_b | pln_d | 12-01 00:00 | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
-none | t | None | canceled | cus_1 | - | - | - | - | 06-01 00:00 | - | - | f
-one | t | One | active | cus_1 | pln_a | pln_b | 12-01 00:00 | 10-05 10:00 | 10-05 10:00 | 11-01 | 12-01 | f
-seq | t | Seq | active | cus_1 | pln_c | - | - | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
-multi | f | Test | active | cus_t | pln_a | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f
-multi-2 | f | B | active | cus_t | pln_b | - | - | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f`
+// the plan of si_g2, removed last; sub_none, with no item, takes none. The
+// test-mode split takes "multi-2", free in test mode.
+const wantOnePlanSubs = `cxl | t | Cxl | canceled | cus_1 | pln_a | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+cxl-2 | t | C | canceled | cus_1 | pln_c | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+gone | t | Gone | canceled | cus_1 | pln_b | 06-01 00:00 | 06-01 00:00 | 07-01 | 08-01 | f
+hist | t | Hist | active | cus_3 | pln_c | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+late | t | Late | active | cus_3 | pln_c | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+multi | t | Multi | active | cus_2 | pln_a | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
+multi-2 | t | Taken | canceled | cus_2 | pln_b | 08-01 00:00 | 08-01 00:00 | 08-01 | 09-01 | f
+multi-3 | t | C | active | cus_2 | pln_c | 11-10 12:00 | 11-10 12:00 | 11-01 | 12-01 | t
+multi-si_m2 | t | B | active | cus_2 | pln_b | 09-01 08:00 | 09-01 08:00 | 11-01 | 12-01 | t
+none | t | None | canceled | cus_1 | - | - | 06-01 00:00 | - | - | f
+one | t | One | active | cus_1 | pln_a | 10-05 10:00 | 10-05 10:00 | 11-01 | 12-01 | f
+seq | t | Seq | active | cus_1 | pln_c | 08-01 00:00 | 08-01 00:00 | 11-01 | 12-01 | f
+multi | f | Test | active | cus_t | pln_a | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f
+multi-2 | f | B | active | cus_t | pln_b | 11-01 00:00 | 11-01 00:00 | 11-01 | 12-01 | f`
 
 // wantOnePlanRows is every billing interval after the Up. Deleted:
 //   - si_mr's row: it overlaps si_m1's, the kept item's;
@@ -193,7 +192,6 @@ multi-2 | f | pln_b | 11-01 00:00 | open`
 //     item's plan and interval rows, the original's customer, period, next
 //     billing instant and scheduled cancel, a start no earlier than the
 //     item's creation, and a unique code;
-//   - only an active subscription keeps its item's scheduled change;
 //   - a removed item's row is deleted when it overlaps a row of the kept
 //     item or a removed row that ends later, and rows one after the other
 //     stay;
@@ -298,24 +296,24 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	if _, err := down(ctx, dsn, migrationFiles(), onePlanVersion-1); err != nil {
 		t.Fatalf("Down to %d: %v", onePlanVersion-1, err)
 	}
-	const items = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, i.plan_id, coalesce(i.pending_plan_id, '-'),
+	const items = `SELECT string_agg(concat_ws(' | ', s.code, s.livemode, i.plan_id,
 		(SELECT count(*) FROM billing_intervals b WHERE b.subscription_item_id = i.id)), E'\n' ORDER BY s.livemode DESC, s.code)
 		FROM subscription_items i JOIN subscriptions s ON s.id = i.subscription_id WHERE i.deleted_at IS NULL`
-	const wantItems = `cxl | t | pln_a | - | 1
-cxl-2 | t | pln_c | - | 1
-gone | t | pln_b | - | 1
-hist | t | pln_c | - | 2
-late | t | pln_c | - | 2
-multi | t | pln_a | - | 1
-multi-2 | t | pln_b | - | 1
-multi-3 | t | pln_c | - | 1
-multi-si_m2 | t | pln_b | pln_d | 1
-one | t | pln_a | pln_b | 1
-seq | t | pln_c | - | 2
-multi | f | pln_a | - | 1
-multi-2 | f | pln_b | - | 1`
+	const wantItems = `cxl | t | pln_a | 1
+cxl-2 | t | pln_c | 1
+gone | t | pln_b | 1
+hist | t | pln_c | 2
+late | t | pln_c | 2
+multi | t | pln_a | 1
+multi-2 | t | pln_b | 1
+multi-3 | t | pln_c | 1
+multi-si_m2 | t | pln_b | 1
+one | t | pln_a | 1
+seq | t | pln_c | 2
+multi | f | pln_a | 1
+multi-2 | f | pln_b | 1`
 	if got := onePlanScalar[string](t, db, items); got != wantItems {
-		t.Errorf("items after the Down (subscription, mode, plan, pending plan, interval rows):\n%s\nwant:\n%s", got, wantItems)
+		t.Errorf("items after the Down (subscription, mode, plan, interval rows):\n%s\nwant:\n%s", got, wantItems)
 	}
 	if columnExists(t, db, "subscriptions", "plan_id") {
 		t.Error("after the Down, subscriptions.plan_id still exists")
@@ -324,21 +322,21 @@ multi-2 | f | pln_b | - | 1`
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
-	const plans = `SELECT string_agg(concat_ws(' | ', code, livemode, coalesce(plan_id, '-'), coalesce(pending_plan_id, '-')), E'\n' ORDER BY livemode DESC, code) FROM subscriptions`
-	const wantPlans = `cxl | t | pln_a | -
-cxl-2 | t | pln_c | -
-gone | t | pln_b | -
-hist | t | pln_c | -
-late | t | pln_c | -
-multi | t | pln_a | -
-multi-2 | t | pln_b | -
-multi-3 | t | pln_c | -
-multi-si_m2 | t | pln_b | pln_d
-none | t | - | -
-one | t | pln_a | pln_b
-seq | t | pln_c | -
-multi | f | pln_a | -
-multi-2 | f | pln_b | -`
+	const plans = `SELECT string_agg(concat_ws(' | ', code, livemode, coalesce(plan_id, '-')), E'\n' ORDER BY livemode DESC, code) FROM subscriptions`
+	const wantPlans = `cxl | t | pln_a
+cxl-2 | t | pln_c
+gone | t | pln_b
+hist | t | pln_c
+late | t | pln_c
+multi | t | pln_a
+multi-2 | t | pln_b
+multi-3 | t | pln_c
+multi-si_m2 | t | pln_b
+none | t | -
+one | t | pln_a
+seq | t | pln_c
+multi | f | pln_a
+multi-2 | f | pln_b`
 	if got := onePlanScalar[string](t, db, plans); got != wantPlans {
 		t.Errorf("plans after the Up again:\n%s\nwant:\n%s", got, wantPlans)
 	}

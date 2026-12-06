@@ -45,9 +45,9 @@ test('replay: only the explicit no-match status warns; any other status reads as
   assert.equal(replayToast(undefined).level, 'success')
 })
 
-test('isAllEvents: empty, missing and the * wildcard all mean every event', () => {
+test('isAllEvents: a missing list and the * wildcard mean every event; an empty list none', () => {
   assert.equal(isAllEvents(undefined), true)
-  assert.equal(isAllEvents([]), true)
+  assert.equal(isAllEvents([]), false)
   assert.equal(isAllEvents(['*']), true)
   assert.equal(isAllEvents(['invoice.paid']), false)
 })

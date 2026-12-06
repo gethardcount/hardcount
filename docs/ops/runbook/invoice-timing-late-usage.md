@@ -20,9 +20,9 @@ invoice ([how long that takes](../../api/timing-and-limits.md#when-invoices-are-
 - These build the invoice at once, with no grace: an immediate cancel, and
   `POST /v1/subscriptions/{id}/retry-billing` on a subscription whose
   billing is failing.
-- A change you make now to a subscription whose period has ended, such as
-  a plan change, builds that period's invoice at once too. Usage still on
-  its way then misses it.
+- A cancel you schedule or clear on a subscription whose period has ended
+  builds that period's invoice at once too. Usage still on its way then
+  misses it.
 - The invoice is still dated at the period end. Its webhook, tax record,
   use of prepaid credit and card charge come when it is built, and payment
   retries count from then.
@@ -282,10 +282,9 @@ billed:
   final cancel waits until that grace ends. The invoice page shows that
   time as "Final step", and the Payment retries page as "Final step in …".
   No charge is retried then: the cancel runs.
-- **A cancel or plan change scheduled for the period's end.** It takes
-  effect when Hardcount builds that period's invoice, up to one grace period
-  after the period ends. Until then the subscription is `active` on its old
-  plan. `subscription.canceled` is sent then, with `canceled_at` at the
+- **A cancel scheduled for the period's end.** It takes effect when
+  Hardcount builds that period's invoice, up to one grace period after the
+  period ends. Until then the subscription is `active`. `subscription.canceled` is sent then, with `canceled_at` at the
   period's end.
 - **The subscription's period.** During the grace the subscription still
   shows the ended period. The current credit balance does not count the

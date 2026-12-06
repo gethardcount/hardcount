@@ -3,7 +3,6 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -14,8 +13,6 @@ import (
 // subscription over [starts_at, ends_at). Every write that changes the plan a
 // subscription bills writes its row in the same transaction:
 //   - a create opens the subscription's first row (intervalOpen);
-//   - ApplyDuePlanChange ends the open row at the period boundary and opens
-//     the next (intervalChangePlan);
 //   - a cancel closes the open row (intervalCloseForCancel).
 //
 // The billing reader reads only this table, and nothing rebuilds it. Every
@@ -45,48 +42,6 @@ func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, sour
 		sub.TenantID, sub.ID, sub.PlanID, *sub.CurrentBillingPeriodStart, source,
 	); err != nil {
 		return fmt.Errorf("open billing interval of subscription %s (%s): %w", sub.ID, source, err)
-	}
-	return nil
-}
-
-// intervalChangePlan ends the subscription's open interval at `at` and opens
-// the next one on newPlanID, for a scheduled plan change applied at the
-// period boundary it was due at. No open interval, or an `at` before the
-// open interval starts, is a writer bug and fails the tx. An open interval
-// already on newPlanID is left as it is.
-func intervalChangePlan(ctx context.Context, tx *sql.Tx, subscriptionID string, at time.Time, newPlanID string) error {
-	var id, tenantID, planID string
-	var startsAt time.Time
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, plan_id, starts_at
-		FROM billing_intervals
-		WHERE subscription_id = $1 AND ends_at IS NULL
-		FOR UPDATE`,
-		subscriptionID,
-	).Scan(&id, &tenantID, &planID, &startsAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("interval plan change: subscription %s has no open billing interval", subscriptionID)
-	}
-	if err != nil {
-		return fmt.Errorf("interval plan change of subscription %s: %w", subscriptionID, err)
-	}
-	if startsAt.After(at) {
-		return fmt.Errorf("interval plan change: instant %s is before subscription %s's open interval", at.UTC().Format(time.RFC3339Nano), subscriptionID)
-	}
-	if planID == newPlanID {
-		return nil
-	}
-	// Close the open interval before the insert, so neither exclusion
-	// constraint (no overlap, one open row) refuses the new row.
-	if _, err := tx.ExecContext(ctx, `UPDATE billing_intervals SET ends_at = $1 WHERE id = $2`, at, id); err != nil {
-		return fmt.Errorf("interval plan change close %s: %w", id, err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
-		VALUES ($1,$2,$3,$4,'plan_scheduled')`,
-		tenantID, subscriptionID, newPlanID, at,
-	); err != nil {
-		return fmt.Errorf("interval plan change open of subscription %s: %w", subscriptionID, err)
 	}
 	return nil
 }

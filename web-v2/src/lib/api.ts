@@ -440,12 +440,6 @@ export const api = {
     apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-cancel`),
   clearScheduledSubscriptionCancel: (id: string) =>
     apiRequest<Subscription>('DELETE', `/subscriptions/${id}/scheduled-cancel`),
-  // Schedules the subscription's plan change for the end of the current
-  // period. It takes an Idempotency-Key (same contract as the credits calls),
-  // so a network-level retry replays the original response; the generated
-  // hooks cannot send that header yet (docs/dev/openapi-workflow.md).
-  schedulePlanChange: (id: string, data: { plan_id: string }, idempotencyKey?: string) =>
-    apiRequest<Subscription>('POST', `/subscriptions/${id}/schedule-plan-change`, data, { idempotencyKey }),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
   // customer + subscription + period.
   // Pass {customer_id} and the server picks the primary active sub +
@@ -670,10 +664,6 @@ export interface Subscription {
   // plan_id is absent only on a canceled subscription an earlier release
   // left with no plan.
   plan_id?: string
-  // The scheduled plan change: the plan, and the end of the period it was
-  // scheduled in, when it takes effect. Absent when none is scheduled.
-  pending_plan_id?: string
-  pending_plan_effective_at?: string
   status: SubscriptionStatus
   billing_time: string
   current_billing_period_start?: string

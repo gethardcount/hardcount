@@ -240,19 +240,8 @@ type failableSubAdapter struct {
 	// afterTx runs as each transaction returns, committed or not: the seam
 	// where a crash or a cancelled request lands right after the commit.
 	afterTx func()
-	// afterApply runs as ApplyDuePlanChange returns: the same seam for the
-	// scheduled plan change a close applies in a transaction of its own.
-	afterApply func()
 	// moved counts ClosePeriodTx calls that lost the ADR-115 CAS.
 	moved atomic.Int32
-}
-
-func (a *failableSubAdapter) ApplyDuePlanChange(ctx context.Context, tenantID, id string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error) {
-	applied, err := a.subStoreAdapter.ApplyDuePlanChange(ctx, tenantID, id, gate, appliedAt)
-	if a.afterApply != nil {
-		a.afterApply()
-	}
-	return applied, err
 }
 
 func (a *failableSubAdapter) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {

@@ -18,9 +18,8 @@ import (
 // lines (ADR-128, PR 4): the standard's words, in the order they happened,
 // with no Recorded time.
 //
-// The story: a plan change is scheduled for renewal and then canceled, and a
-// cancellation is scheduled and undone. The plans bill in arrears, so the
-// story needs no payment method.
+// The story: a cancellation is scheduled and undone. The plan bills in
+// arrears, so the story needs no payment method.
 //
 // Each date inside a line is checked against the instant it names: the
 // current period's end.
@@ -44,7 +43,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 		}}).want(t, 201, "create plan "+name).body, "id")
 	}
 	starter := plan("parity-starter", "Parity Starter", 1000)
-	basic := plan("parity-basic", "Parity Basic", 500)
 
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "sub-parity-real", "display_name": "Sub Parity real", "email": "billing@parity.test",
@@ -56,8 +54,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
 
-	call("POST", base+"/schedule-plan-change", flowReq{body: map[string]any{"plan_id": basic}}).want(t, 200, "schedule plan change")
-	call("DELETE", base+"/scheduled-plan-change", flowReq{}).want(t, 200, "cancel scheduled plan change")
 	call("POST", base+"/schedule-cancel", flowReq{}).want(t, 200, "schedule cancel")
 	call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "undo scheduled cancel")
 
@@ -69,13 +65,11 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	lines := linesOf(t, flowList(call("GET", base+"/timeline", flowReq{}).want(t, 200, "timeline").body, "events"))
 	names := map[string]time.Time{"<period end>": periodEnd}
 
-	if len(lines) < 5 {
+	if len(lines) < 3 {
 		t.Fatalf("%d rows, want the whole story", len(lines))
 	}
 	want := []string{
 		"Subscription created | by API key",
-		"Plan change scheduled | Parity Starter → Parity Basic at renewal on <period end> · by API key",
-		"Scheduled plan change canceled | by API key",
 		"Cancellation scheduled | At the end of the current period (<period end>) · by API key",
 		"Scheduled cancellation cleared | by API key",
 	}

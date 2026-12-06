@@ -22,8 +22,7 @@ import (
 // the table: every subscription has an interval, every active one has
 // exactly one open one, and a canceled one has none.
 //
-// Mutation check: drop the intervalOpen call in createInTx, or the
-// intervalChangePlan call in ApplyDuePlanChange, and this fails.
+// Mutation check: drop the intervalOpen call in createInTx and this fails.
 func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -35,18 +34,11 @@ func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	at := func(d time.Duration) context.Context { return clock.WithEffectiveNow(ctx, ivPS.Add(d)) }
 	day := 24 * time.Hour
 
-	// An active subscription that goes through every plan writer: create,
-	// and the apply of a scheduled plan change at the period end.
-	active := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-active", planA.ID)
-	if _, err := schedulePending(ctx, store, tenantID, active.ID, planC.ID, ivPE); err != nil {
-		t.Fatalf("schedule plan change: %v", err)
-	}
-	if _, err := store.ApplyDuePlanChange(ctx, tenantID, active.ID, ivPE, ivPE); err != nil {
-		t.Fatalf("apply scheduled plan change: %v", err)
-	}
+	// An active subscription: a create is its only plan writer.
+	ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-active", planA.ID)
 
 	// An active subscription canceled mid-period.
-	canceled := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-canceled", planA.ID)
+	canceled := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-canceled", planC.ID)
 	if _, err := cancelNow(at(12*day), store, tenantID, canceled.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

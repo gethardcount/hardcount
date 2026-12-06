@@ -87,10 +87,6 @@ type PreviewResult struct {
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
-	// Apply in memory the plan change due at the period end, as the close
-	// does before it reads plans (applyDueScheduledPlanChange), so the
-	// estimate reads the plan the close will bill.
-	sub = withDuePlanChange(sub, periodEnd)
 	return e.previewWindow(ctx, sub, periodStart, periodEnd, true)
 }
 

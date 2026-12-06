@@ -238,13 +238,19 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 // wrote with them. subscription.proration_failed: items no longer change in
 // the middle of a period. activate: a subscription starts when it is
 // created. The spend threshold rows: subscriptions have no spend thresholds.
+// The plan change rows: a subscription's plan no longer changes at a
+// period's end.
 var retiredAuditActions = map[string]bool{
-	domain.AuditActionSubscriptionProrationFailed:   true,
-	domain.AuditActionActivate:                      true,
-	domain.AuditActionSubscriptionThresholdCrossed:  true,
-	domain.AuditActionSubscriptionThresholdDeferred: true,
-	domain.SubAuditThresholdsSet:                    true,
-	domain.SubAuditThresholdsCleared:                true,
+	domain.AuditActionSubscriptionProrationFailed:      true,
+	domain.AuditActionActivate:                         true,
+	domain.AuditActionSubscriptionThresholdCrossed:     true,
+	domain.AuditActionSubscriptionThresholdDeferred:    true,
+	domain.SubAuditThresholdsSet:                       true,
+	domain.SubAuditThresholdsCleared:                   true,
+	domain.AuditActionSubscriptionPlanChange:           true,
+	domain.AuditActionSubscriptionPendingChangeApplied: true,
+	domain.SubAuditPlanChangeScheduled:                 true,
+	domain.SubAuditPendingPlanChangeCanceled:           true,
 }
 
 func TestSubscriptionAuditWriters_UseTheVocabulary(t *testing.T) {

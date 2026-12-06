@@ -139,54 +139,6 @@ func TestIntervals_CreateOpensTheInterval(t *testing.T) {
 	}
 }
 
-// TestIntervals_ScheduledPlanApply: the boundary apply of a scheduled plan
-// change ends the subscription's open interval at the gate and opens its
-// successor on the new plan. An apply at an instant before the open interval
-// starts is a writer bug: it fails, and nothing is written.
-func TestIntervals_ScheduledPlanApply(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "IV Scheduled")
-	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_sch")
-	planA := ivPlan(t, db, ctx, tenantID, "iv-sch-a", 1000)
-	planB := ivPlan(t, db, ctx, tenantID, "iv-sch-b", 2000)
-	store := NewPostgresStore(db)
-	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-sch", planA.ID)
-
-	if _, err := schedulePending(ctx, store, tenantID, sub.ID, planB.ID, ivPE); err != nil {
-		t.Fatalf("schedule: %v", err)
-	}
-	applied, err := store.ApplyDuePlanChange(ctx, tenantID, sub.ID, ivPE, ivPE)
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	if applied.OldPlanID != planA.ID || applied.Subscription.PlanID != planB.ID || applied.Subscription.PendingPlanID != "" {
-		t.Errorf("apply = left %q, now on %q pending %q; want left %s, on %s, nothing pending",
-			applied.OldPlanID, applied.Subscription.PlanID, applied.Subscription.PendingPlanID, planA.ID, planB.ID)
-	}
-	ivs := readSubIntervals(t, db, ctx, tenantID, sub.ID)
-	if len(ivs) != 2 ||
-		ivs[0].planID != planA.ID || !ivs[0].startsAt.Equal(ivPS) || !ivEndEq(ivs[0].endsAt, ivPE) ||
-		ivs[1].planID != planB.ID || !ivs[1].startsAt.Equal(ivPE) || ivs[1].endsAt != nil || ivs[1].source != "plan_scheduled" {
-		t.Fatalf("intervals after the apply: %+v, want [A ivPS..ivPE) then [B ivPE..open, plan_scheduled]", ivs)
-	}
-
-	// A change due before the open interval starts: the apply refuses it.
-	early := ivPS.Add(10 * 24 * time.Hour)
-	if _, err := schedulePending(ctx, store, tenantID, sub.ID, planA.ID, early); err != nil {
-		t.Fatalf("schedule early: %v", err)
-	}
-	if _, err := store.ApplyDuePlanChange(ctx, tenantID, sub.ID, early, early); err == nil {
-		t.Fatal("apply at an instant before the open interval: no error, want the writer to refuse it")
-	}
-	if got := readSubIntervals(t, db, ctx, tenantID, sub.ID); len(got) != 2 {
-		t.Fatalf("intervals after the refused apply: %+v, want the two above unchanged", got)
-	}
-	if got, err := store.Get(ctx, tenantID, sub.ID); err != nil || got.PlanID != planB.ID || got.PendingPlanID != planA.ID {
-		t.Fatalf("after the refused apply: %v, plan %q pending %q; want %s with %s still pending", err, got.PlanID, got.PendingPlanID, planB.ID, planA.ID)
-	}
-}
-
 func TestIntervals_CancelSealsTheOpenInterval(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -319,17 +271,4 @@ func insertInfinityOpen(t *testing.T, db *postgres.DB, ctx context.Context, tena
 		t.Fatalf("insert: %v, want a constraint violation", err)
 	}
 	return pg.ConstraintName
-}
-
-// schedulePending schedules subID's move to planID at effectiveAt on a
-// transaction of its own, with the store write SchedulePlanChange makes
-// after its checks.
-func schedulePending(ctx context.Context, store *PostgresStore, tenantID, subID, planID string, effectiveAt time.Time) (domain.Subscription, error) {
-	var sub domain.Subscription
-	err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		sub, err = store.SetPendingPlanTx(ctx, tx, tenantID, subID, planID, effectiveAt)
-		return err
-	})
-	return sub, err
 }

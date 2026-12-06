@@ -53,10 +53,6 @@ func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantI
 	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
 }
 
-func (a *subStoreAdapter) ApplyDuePlanChange(ctx context.Context, tenantID, id string, gate, appliedAt time.Time) (subscription.AppliedPlanChange, error) {
-	return a.store.ApplyDuePlanChange(ctx, tenantID, id, gate, appliedAt)
-}
-
 func (a *subStoreAdapter) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	return a.store.FireScheduledCancellationTx(ctx, tx, tenantID, id, expected, at)
 }

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -21,35 +20,9 @@ import (
 // memStore is an in-memory Store implementation used across the subscription
 // package's unit tests. It does not enforce every invariant the postgres store
 // does — it covers just the behaviour the service layer depends on (atomic
-// transitions and the scheduled plan change).
+// transitions).
 type memStore struct {
 	subs map[string]domain.Subscription
-	// events records each EnqueueEventTx call: the events the service queues
-	// on the change's tx. The store's own writers queue the lifecycle
-	// events, which the real-Postgres tests check.
-	events []capturedEvent
-}
-
-// EnqueueEventTx records the event with the subscription as the memStore
-// holds it. WithTenantTx runs no real tx, so a failed change keeps it; the
-// rollback is tested on Postgres.
-func (m *memStore) EnqueueEventTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID, eventType string, extra map[string]any) error {
-	sub, err := m.Get(ctx, tenantID, subscriptionID)
-	if err != nil {
-		return err
-	}
-	m.events = append(m.events, capturedEvent{tenantID: tenantID, eventType: eventType, payload: domain.SubscriptionWebhookData(sub, extra)})
-	return nil
-}
-
-// firstEvent returns the first recorded event of eventType.
-func (m *memStore) firstEvent(eventType string) (capturedEvent, bool) {
-	for _, e := range m.events {
-		if e.eventType == eventType {
-			return e, true
-		}
-	}
-	return capturedEvent{}, false
 }
 
 func newMemStore() *memStore {
@@ -198,13 +171,10 @@ func (m *memStore) ListPlanIntervalsTx(context.Context, *sql.Tx, string) ([]doma
 }
 
 // retireLiveOnlyState mirrors the store's retireLiveOnlyStateTx: the last
-// write of every cancel writer clears the schedule and the pending plan
-// change.
+// write of every cancel writer clears the scheduled cancel.
 func (m *memStore) retireLiveOnlyState(id string) domain.Subscription {
 	s := m.subs[id]
 	s.CancelAtPeriodEnd = false
-	s.PendingPlanID = ""
-	s.PendingPlanEffectiveAt = nil
 	m.subs[id] = s
 	return s
 }
@@ -258,57 +228,11 @@ func (m *memStore) ClearScheduledCancellation(ctx context.Context, tenantID, id 
 	return s, nil
 }
 
-// LockForPlanChangeTx: the in-memory store has no locks or transactions, so
-// it returns the subscription as Get does. The lock is proven against real
-// Postgres in plan_change_race_integration_test.go.
-func (m *memStore) LockForPlanChangeTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID string) (domain.Subscription, error) {
-	return m.Get(ctx, tenantID, subscriptionID)
-}
-
-// WithTenantTx: no transactions in memory; the *Tx methods ignore the tx.
-// When fn fails, the rows it wrote are restored, as the real store's
-// rollback does, so a test can see that a failed change left nothing behind.
-func (m *memStore) WithTenantTx(_ context.Context, _ string, fn func(tx *sql.Tx) error) error {
-	subs := maps.Clone(m.subs)
-	if err := fn(nil); err != nil {
-		m.subs = subs
-		return err
-	}
-	return nil
-}
-
 // FindMeterConflicts: the in-memory fake reports no conflicts — the
 // double-billing guard's SQL is proven against real Postgres in
 // meter_overlap_guard_integration_test.go.
 func (m *memStore) FindMeterConflicts(context.Context, string, string, string, string, []string) ([]MeterConflict, error) {
 	return nil, nil
-}
-
-func (m *memStore) SetPendingPlanTx(ctx context.Context, _ *sql.Tx, tenantID, subscriptionID, pendingPlanID string, effectiveAt time.Time) (domain.Subscription, error) {
-	s, ok := m.subs[subscriptionID]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	s.PendingPlanID = pendingPlanID
-	s.PendingPlanEffectiveAt = &effectiveAt
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[subscriptionID] = s
-	return s, nil
-}
-
-func (m *memStore) ClearPendingPlan(ctx context.Context, tenantID, subscriptionID string) (domain.Subscription, error) {
-	s, ok := m.subs[subscriptionID]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if s.PendingPlanID == "" {
-		return domain.Subscription{}, ErrNoPendingChange
-	}
-	s.PendingPlanID = ""
-	s.PendingPlanEffectiveAt = nil
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[subscriptionID] = s
-	return s, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -774,99 +698,6 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 	})
 }
 
-// TestSchedulePlanChange locks in that a plan change records the pending
-// fields at the billing period boundary and leaves plan_id untouched.
-// Cancel-pending, a later schedule replacing the pending one and a body with
-// no plan are exercised too.
-func TestSchedulePlanChange(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
-	ctx := context.Background()
-
-	sub, _ := svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-sched", DisplayName: "Test", CustomerID: "c",
-		PlanID: "plan_old",
-	})
-
-	store := svc.store.(*memStore)
-	s := store.subs[sub.ID]
-	start := clock.Now(ctx).AddDate(0, 0, -5)
-	end := clock.Now(ctx).AddDate(0, 0, 25)
-	s.CurrentBillingPeriodStart = &start
-	s.CurrentBillingPeriodEnd = &end
-	store.subs[sub.ID] = s
-
-	t.Run("records pending, leaves plan_id untouched", func(t *testing.T) {
-		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_new"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result.PlanID != "plan_old" {
-			t.Errorf("plan_id must not change on scheduled: got %q, want plan_old", result.PlanID)
-		}
-		if result.PendingPlanID != "plan_new" {
-			t.Errorf("pending_plan_id: got %q, want plan_new", result.PendingPlanID)
-		}
-		if result.PendingPlanEffectiveAt == nil {
-			t.Fatal("pending_plan_effective_at must be set")
-		}
-		if !result.PendingPlanEffectiveAt.Equal(end) {
-			t.Errorf("pending_plan_effective_at: got %v, want period end %v", *result.PendingPlanEffectiveAt, end)
-		}
-	})
-
-	t.Run("cancel pending clears scheduled change", func(t *testing.T) {
-		updated, canceled, err := svc.CancelPendingPlanChange(ctx, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !canceled {
-			t.Error("canceled = false, want true: a change was scheduled")
-		}
-		if updated.PendingPlanID != "" {
-			t.Errorf("pending_plan_id should be cleared: got %q", updated.PendingPlanID)
-		}
-		if updated.PendingPlanEffectiveAt != nil {
-			t.Errorf("pending_plan_effective_at should be nil: got %v", updated.PendingPlanEffectiveAt)
-		}
-		if updated.PlanID != "plan_old" {
-			t.Errorf("plan_id should remain unchanged: got %q", updated.PlanID)
-		}
-	})
-
-	t.Run("cancel with no pending is no-op", func(t *testing.T) {
-		updated, canceled, err := svc.CancelPendingPlanChange(ctx, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if canceled {
-			t.Error("canceled = true, want false: nothing was scheduled")
-		}
-		if updated.PendingPlanID != "" {
-			t.Errorf("expected no pending: got %q", updated.PendingPlanID)
-		}
-	})
-
-	t.Run("a later schedule replaces the pending one", func(t *testing.T) {
-		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_first"}); err != nil {
-			t.Fatalf("schedule: %v", err)
-		}
-		result, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "plan_second"})
-		if err != nil {
-			t.Fatalf("schedule again: %v", err)
-		}
-		if result.PlanID != "plan_old" || result.PendingPlanID != "plan_second" {
-			t.Errorf("subscription = plan %q pending %q, want plan_old with plan_second pending", result.PlanID, result.PendingPlanID)
-		}
-	})
-
-	t.Run("no plan is refused naming plan_id", func(t *testing.T) {
-		_, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{})
-		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "plan_id" {
-			t.Errorf("err = %v, want a validation error on plan_id", err)
-		}
-	})
-}
-
 // TestScheduleCancel covers the service layer of the scheduled cancel: it
 // sets the at-period-end flag, a canceled subscription is refused before
 // anything is written, and the clear undoes the schedule.
@@ -1039,26 +870,6 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("SchedulePlanChange allows a plan change to another billing interval", func(t *testing.T) {
-		// The close that applies the change starts the next period on the
-		// new plan's interval, so monthly → yearly is a plain change.
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-			"p_monthly": {ID: "p_monthly", BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
-			"p_yearly":  {ID: "p_yearly", BillingInterval: domain.BillingYearly, BaseBillTiming: domain.BillInArrears},
-		}})
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID: "p_monthly",
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		if _, err := svc.SchedulePlanChange(ctx, "t1", sub.ID, PlanChangeInput{PlanID: "p_yearly"}); err != nil {
-			t.Errorf("monthly → yearly change should succeed, got: %v", err)
-		}
-	})
-
 	t.Run("Create (starts now) + yearly plan → first period is 1 year from now (no calendar stub)", func(t *testing.T) {
 		// Yearly billing ignores billing_time — Stripe doesn't ship
 		// calendar yearly either. Even with billing_time=calendar, a
@@ -1150,33 +961,6 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 		}
 		if out.CanceledAt == nil || !out.CanceledAt.Equal(frozen) {
 			t.Errorf("canceled_at: got %v, want %v (frozen)", out.CanceledAt, frozen)
-		}
-		if !out.UpdatedAt.Equal(frozen) {
-			t.Errorf("updated_at: got %v, want %v (frozen)", out.UpdatedAt, frozen)
-		}
-	})
-
-	t.Run("SchedulePlanChange", func(t *testing.T) {
-		svc, sub := newPinned(t, domain.SubscriptionActive)
-		res, err := svc.SchedulePlanChange(decided, "t1", sub.ID, PlanChangeInput{PlanID: "pln_2"})
-		if err != nil {
-			t.Fatalf("SchedulePlanChange: %v", err)
-		}
-		if !res.UpdatedAt.Equal(frozen) {
-			t.Errorf("updated_at: got %v, want %v (frozen)", res.UpdatedAt, frozen)
-		}
-	})
-
-	t.Run("CancelPendingPlanChange", func(t *testing.T) {
-		svc, sub := newPinned(t, domain.SubscriptionActive)
-		// Schedule a plan change so there's something to cancel.
-		_, err := svc.store.SetPendingPlanTx(context.Background(), nil, "t1", sub.ID, "pln_2", frozen.Add(72*time.Hour))
-		if err != nil {
-			t.Fatalf("seed pending plan: %v", err)
-		}
-		out, _, err := svc.CancelPendingPlanChange(decided, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("CancelPendingPlanChange: %v", err)
 		}
 		if !out.UpdatedAt.Equal(frozen) {
 			t.Errorf("updated_at: got %v, want %v (frozen)", out.UpdatedAt, frozen)

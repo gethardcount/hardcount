@@ -49,8 +49,10 @@ export function endpointSaveErrorTarget(err: unknown): 'url' | 'toast' {
   return field === 'url' ? 'url' : 'toast'
 }
 
-// isAllEvents: an endpoint listens to every event when its list is empty or
-// holds the "*" wildcard (what the dashboard sends for "All events").
+// isAllEvents: an endpoint listens to every event when its list holds the
+// "*" wildcard (what the dashboard sends for "All events"). An empty list
+// matches no event: the server never writes one, but an upgrade that removed
+// every event an endpoint listed leaves it, with the endpoint switched off.
 export function isAllEvents(events: readonly string[] | null | undefined): boolean {
-  return !events || events.length === 0 || events.includes('*')
+  return !events || events.includes('*')
 }

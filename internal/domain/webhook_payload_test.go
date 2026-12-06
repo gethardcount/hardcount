@@ -180,19 +180,10 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_payment_method_id": "pm_golden"})
 	case EventPaymentMethodUpdated:
 		return PaymentMethodWebhookData(goldenPaymentMethod(), map[string]any{"stripe_customer_id": "cus_golden"})
-	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared,
-		EventSubscriptionPendingChangeCanceled:
+	case EventSubscriptionCreated, EventSubscriptionCancelScheduled, EventSubscriptionCancelCleared:
 		return SubscriptionWebhookData(goldenSubscription(), nil)
-	case EventSubscriptionPendingChangeScheduled:
-		sub := goldenSubscription()
-		sub.PendingPlanID, sub.PendingPlanEffectiveAt = "hc_pln_team", at(31*24*time.Hour)
-		return SubscriptionWebhookData(sub, nil)
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "schedule"})
-	case EventSubscriptionPendingChangeApplied:
-		return SubscriptionWebhookData(goldenSubscription(), map[string]any{
-			"old_plan_id": "hc_pln_basic", "applied_at": goldenAt,
-		})
 	case EventCustomerEmailBounced, EventCustomerEmailComplained:
 		return CustomerWebhookData(goldenCustomer(), map[string]any{"reason": "mailbox does not exist"})
 	case EventDunningStarted, EventDunningResolved:

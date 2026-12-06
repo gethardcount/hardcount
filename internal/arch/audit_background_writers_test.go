@@ -49,9 +49,8 @@ import (
 // job: one entry removed, proven, gone.
 var residualOwnTxAuditWriters = map[string]int{
 	// Engine-driven subscription lifecycle: the scheduled cancel the billing run
-	// fires, and a scheduled plan change it applies.
-	"cancel":                              1,
-	"subscription.pending_change_applied": 1,
+	// fires.
+	"cancel": 1,
 }
 
 // Own-tx audit writes that are REQUEST-scoped (chi handlers living inside the

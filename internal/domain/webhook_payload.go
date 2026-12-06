@@ -90,15 +90,12 @@ var webhookEventExtras = map[string][]string{
 	EventPaymentMethodAttached: {"stripe_payment_method_id"},
 	EventPaymentMethodUpdated:  {"stripe_customer_id"},
 
-	EventSubscriptionCreated:                {},
-	EventSubscriptionCanceled:               {"canceled_by"},
-	EventSubscriptionCancelScheduled:        {},
-	EventSubscriptionCancelCleared:          {},
-	EventSubscriptionPendingChangeScheduled: {},
+	EventSubscriptionCreated:         {},
+	EventSubscriptionCanceled:        {"canceled_by"},
+	EventSubscriptionCancelScheduled: {},
+	EventSubscriptionCancelCleared:   {},
 	// old_plan_id: the plan the subscription left; the subscription in the
 	// event carries the new one in plan_id.
-	EventSubscriptionPendingChangeApplied:  {"old_plan_id", "applied_at"},
-	EventSubscriptionPendingChangeCanceled: {},
 
 	EventCustomerEmailBounced:    {"reason"},
 	EventCustomerEmailComplained: {"reason"},

@@ -120,8 +120,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
 	// A plan change takes effect at the end of the period.
-	r.Post("/{id}/schedule-plan-change", h.schedulePlanChange)
-	r.Delete("/{id}/scheduled-plan-change", h.cancelScheduledPlanChange)
 	r.Get("/{id}/timeline", h.activityTimeline)
 	return r
 }
@@ -384,95 +382,6 @@ func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
 
 	// The store queued subscription.cancel_cleared in the clear's transaction
 	// (PostgresStore.ClearScheduledCancellation); the handler sends no event.
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
-// schedulePlanChange schedules a plan change for the end of the current
-// period. The body takes plan_id only; any other field is refused, naming
-// it. The close of the period applies the change, after it bills the ended
-// period on the current plan. The answer is the subscription, with the
-// change in pending_plan_id and pending_plan_effective_at.
-func (h *Handler) schedulePlanChange(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	subID := chi.URLParam(r, "id")
-
-	var input PlanChangeInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	ctx := r.Context()
-
-	// Close an ended, unbilled period first, so the change is scheduled for
-	// the end of the period that is running (Service.CloseEndedPeriodFirst).
-	if _, err := h.svc.CloseEndedPeriodFirst(ctx, tenantID, subID); err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	sub, err := h.svc.SchedulePlanChange(ctx, tenantID, subID, input)
-	if err != nil {
-		// Answer 409 concurrent_change when the change lost a deadlock or a
-		// lock wait. The client may send it again (ADR-136):
-		//   - the only thing committed before it is CloseEndedPeriodFirst's
-		//     invoice, and the period close bills a period at most once, by a
-		//     compare-and-set on the period;
-		//   - once the change's transaction commits, it returns no error.
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
-		return
-	}
-
-	if h.auditLogger != nil {
-		payload := map[string]any{
-			"action": domain.SubAuditPlanChangeScheduled,
-			// The subscription keeps its plan until the change takes effect.
-			"old_plan_id": sub.PlanID,
-			"new_plan_id": sub.PendingPlanID,
-		}
-		// The boundary the change lands on.
-		if sub.PendingPlanEffectiveAt != nil {
-			payload["effective_at"] = sub.PendingPlanEffectiveAt.UTC()
-		}
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSubscriptionPlanChange, "subscription", sub.ID, sub.Code, payload)
-	}
-
-	// Service.SchedulePlanChange queued subscription.pending_change.scheduled
-	// in the change's transaction; the handler sends no event.
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
-// cancelScheduledPlanChange cancels the scheduled plan change. The store
-// queues subscription.pending_change.canceled in the clear's transaction.
-// It is idempotent. When no change is scheduled, or another request already
-// canceled it, it answers 200 with the unchanged subscription and records
-// nothing. A change that already took effect answers 409.
-func (h *Handler) cancelScheduledPlanChange(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	subID := chi.URLParam(r, "id")
-
-	sub, canceled, err := h.svc.CancelPendingPlanChange(r.Context(), tenantID, subID)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-	if !canceled {
-		// Nothing was canceled, so the activity timeline gets no row. The
-		// store queued no event either.
-		audit.MarkSkip(r.Context())
-		h.respondSub(w, r, http.StatusOK, sub)
-		return
-	}
-
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, map[string]any{
-			"action": domain.SubAuditPendingPlanChangeCanceled,
-		})
-	}
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }

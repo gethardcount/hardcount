@@ -1,7 +1,7 @@
 # ADR-131: Webhook events carry the resource they are about
 
 **Date:** 2026-10-24
-**Status:** Accepted (amended 2026-11-09; amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event); amended 2026-11-30 (later): a subscription carries its plan, see the [amendment](#amendment-2026-11-30-a-subscription-carries-its-plan))
+**Status:** Accepted (amended 2026-11-09; amended 2026-12-06: the three `subscription.pending_change.*` events are removed with scheduled plan changes (migration 00270); amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event); amended 2026-11-30 (later): a subscription carries its plan, see the [amendment](#amendment-2026-11-30-a-subscription-carries-its-plan))
 
 ## Summary
 

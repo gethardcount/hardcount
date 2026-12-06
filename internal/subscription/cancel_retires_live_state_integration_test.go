@@ -14,14 +14,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// A canceled subscription carries no cancel schedule and no pending plan
-// change: both say what a live subscription does next. Every
-// cancel writer used to leave them, so the API and the dashboard showed a
-// scheduled cancel (with Undo) or a coming plan change on a canceled
+// A canceled subscription carries no cancel schedule: it says what a live
+// subscription does next. Every cancel writer used to leave it, so the API
+// and the dashboard showed a scheduled cancel (with Undo) on a canceled
 // subscription.
 
-// liveStateRig is one tenant with two plans, for subscriptions that carry a
-// cancel schedule and a pending plan change.
+// liveStateRig is one tenant with a plan, for subscriptions that carry a
+// cancel schedule.
 type liveStateRig struct {
 	t        *testing.T
 	ctx      context.Context
@@ -30,7 +29,6 @@ type liveStateRig struct {
 	tenantID string
 	custID   string
 	planA    domain.Plan
-	planB    domain.Plan
 	now      time.Time
 }
 
@@ -43,13 +41,11 @@ func newLiveStateRig(t *testing.T, name string) *liveStateRig {
 		t: t, ctx: ctx, db: db, store: NewPostgresStore(db), tenantID: tenantID,
 		custID: ivCustomer(t, db, ctx, tenantID, "cus_live_state"),
 		planA:  ivPlan(t, db, ctx, tenantID, "live-state-a", 1000),
-		planB:  ivPlan(t, db, ctx, tenantID, "live-state-b", 2000),
 		now:    time.Now().UTC().Truncate(time.Second),
 	}
 }
 
-// seed creates an active subscription with a pending plan change. The caller
-// schedules its cancel.
+// seed creates an active subscription. The caller schedules its cancel.
 func (r *liveStateRig) seed(code string) domain.Subscription {
 	r.t.Helper()
 	start := r.now.Add(-24 * time.Hour)
@@ -64,15 +60,6 @@ func (r *liveStateRig) seed(code string) domain.Subscription {
 	if err != nil {
 		r.t.Fatalf("create %s: %v", code, err)
 	}
-	if _, err := schedulePending(r.ctx, r.store, r.tenantID, sub.ID, r.planB.ID, end); err != nil {
-		r.t.Fatalf("pending plan %s: %v", code, err)
-	}
-	if sub, err = r.store.Get(r.ctx, r.tenantID, sub.ID); err != nil {
-		r.t.Fatalf("re-read %s: %v", code, err)
-	}
-	if sub.PendingPlanID != r.planB.ID {
-		r.t.Fatalf("seed %s: pending=%q, want %q", code, sub.PendingPlanID, r.planB.ID)
-	}
 	return sub
 }
 
@@ -83,20 +70,8 @@ func (r *liveStateRig) schedule(sub domain.Subscription) {
 	}
 }
 
-// intervals counts subID's billing-interval rows.
-func (r *liveStateRig) intervals(subID string) int {
-	r.t.Helper()
-	var n int
-	if err := r.db.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(r.ctx, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID).Scan(&n)
-	}); err != nil {
-		r.t.Fatalf("count billing intervals: %v", err)
-	}
-	return n
-}
-
 // requireRetired fails unless sub (the returned and the stored row) is
-// canceled with no schedule and no pending plan change.
+// canceled with no schedule.
 func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 	r.t.Helper()
 	if sub.Status != domain.SubscriptionCanceled {
@@ -108,23 +83,16 @@ func (r *liveStateRig) requireRetired(label string, sub domain.Subscription) {
 	if sub.PlanID != r.planA.ID {
 		r.t.Errorf("%s: plan %q, want %s: the cancel keeps the plan the subscription billed", label, sub.PlanID, r.planA.ID)
 	}
-	if sub.PendingPlanID != "" || sub.PendingPlanEffectiveAt != nil {
-		r.t.Errorf("%s: keeps pending plan %q at %v", label, sub.PendingPlanID, sub.PendingPlanEffectiveAt)
-	}
 }
 
 // TestCancelWriters_RetireLiveOnlyState runs each cancel writer on a
-// subscription with a cancel schedule and a pending plan change. Each must
-// hand back, and store, a row with no schedule and no pending plan change,
-// without opening a billing interval (clearing the pending columns is no
-// plan change). Each writer queues one subscription.canceled
-// whose subscription is the stored row (ADR-131): queued before the retire,
-// it would still show the pending plan change, and on the operator cancel
-// the schedule.
+// subscription with a cancel schedule. Each must hand back, and store, a row
+// with no schedule. Each writer queues one subscription.canceled whose
+// subscription is the stored row (ADR-131): queued before the retire, it
+// would still show the schedule.
 //
 // Mutation: drop retireLiveOnlyStateTx from any one writer and its case
-// fails; drop its pending-plan columns from the UPDATE and every case fails;
-// queue the event before the retire and every case fails.
+// fails; queue the event before the retire and every case fails.
 func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 	r := newLiveStateRig(t, "Cancel Retires Live State")
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))
@@ -158,7 +126,6 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 	for _, w := range writers {
 		t.Run(w.name, func(t *testing.T) {
 			sub := r.seed("sub-live-state-" + strings.ToLower(w.name))
-			intervalsBefore := r.intervals(sub.ID)
 
 			got := w.cancel(t, sub)
 
@@ -168,9 +135,6 @@ func TestCancelWriters_RetireLiveOnlyState(t *testing.T) {
 				t.Fatalf("re-read: %v", err)
 			}
 			r.requireRetired("stored row", stored)
-			if after := r.intervals(sub.ID); after != intervalsBefore {
-				t.Errorf("billing-interval rows %d → %d: clearing a pending plan is not a plan change", intervalsBefore, after)
-			}
 			sent := r.canceledEvent(sub.ID)
 			var sentSub domain.Subscription
 			if err := json.Unmarshal(sent, &sentSub); err != nil {

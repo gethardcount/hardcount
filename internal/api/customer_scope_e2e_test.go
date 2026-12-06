@@ -426,18 +426,11 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"subscription create [plan_id]", "POST", fixed("/v1/subscriptions"), func(o, f scopeRefs) any {
 			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cus, "plan_id": f.plan2}
 		}, 422, "", 201},
-		{"subscription plan change scheduled [plan_id]", "POST", func(o, _ scopeRefs) string { return "/v1/subscriptions/" + o.activeSub + "/schedule-plan-change" }, func(_, f scopeRefs) any {
-			return map[string]any{"plan_id": f.plan2}
-		}, 422, "", 200},
 
 		// --- subscription ids ---
 		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
 			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
 		}, 404, "subscription not found", 201},
-		{"subscription plan change schedule [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-plan-change", sub), func(o, _ scopeRefs) any {
-			return map[string]any{"plan_id": o.plan2}
-		}, 404, "", 0},
-		{"subscription scheduled plan change clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-plan-change", sub), none, 404, "", 0},
 		{"subscription schedule cancel [path subscription]", "POST", at("/v1/subscriptions/%s/schedule-cancel", sub), none, 404, "", 0},
 		{"subscription scheduled cancel clear [path subscription]", "DELETE", at("/v1/subscriptions/%s/scheduled-cancel", sub), none, 404, "", 0},
 		{"subscription retry billing [path subscription]", "POST", at("/v1/subscriptions/%s/retry-billing", sub), none, 404, "", 0},

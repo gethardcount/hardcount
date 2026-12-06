@@ -351,26 +351,6 @@ func TestUsageAfterClose_HeldReleaseInTheGrace_CancelAtPeriodEnd(t *testing.T) {
 	}
 }
 
-// TestUsageAfterClose_HeldReleaseInTheGrace_PendingPlan: the subscription is
-// on a plan without the meter, with a change at April's end to plan T, which
-// prices it. Rows stamped in May are priced by plan T: in_open_period.
-//
-// Mutation checks: classify against the current plan only → not_on_plan;
-// don't load the pending plan in the release handler → not_on_plan.
-func TestUsageAfterClose_HeldReleaseInTheGrace_PendingPlan(t *testing.T) {
-	r, planT := newTokensRig(t)
-	r.newSub("held", r.planC, lagP0)
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-plan-change", lagP0.AddDate(0, 0, 9),
-		map[string]any{"plan_id": planT}, http.StatusOK)
-	if s := r.sub(); s.PendingPlanID != planT || s.PendingPlanEffectiveAt == nil || !s.PendingPlanEffectiveAt.Equal(lagB) {
-		t.Fatalf("pending plan = %s at %v, want plan T at %v", s.PendingPlanID, s.PendingPlanEffectiveAt, lagB)
-	}
-	out := r.heldRelease(lagB.Add(10*time.Minute), lagB.Add(20*time.Minute))
-	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "not_on_plan") != 0 {
-		t.Errorf("release answer = %v, want released 2, in_open_period 2", out)
-	}
-}
-
 // storedThresholdInvoice writes the finalized spend-threshold invoice an
 // earlier release would have issued on the rig's subscription for
 // [from, to), billing usageCents, and returns its id. Nothing writes one

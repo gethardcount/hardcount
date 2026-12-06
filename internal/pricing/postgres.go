@@ -372,7 +372,7 @@ func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, er
 // after lockPlanTx this statement sees every such row that committed first,
 // and a later one waits for the lock holder.
 const planUsedSQL = `
-	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1 OR pending_plan_id = $1)
+	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1)
 	    OR EXISTS (SELECT 1 FROM billing_intervals WHERE plan_id = $1)`
 
 func planUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error) {

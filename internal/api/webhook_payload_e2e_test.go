@@ -463,7 +463,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
 		}}).want(t, 201, "create plan "+code).body, "id")
 	}
-	starter, pro := plan("wp-starter", 1000), plan("wp-pro", 2000)
+	starter := plan("wp-starter", 1000)
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "wp-subs", "display_name": "Webhook Payload Subs",
 	}}).want(t, 201, "create customer").body, "id")
@@ -516,30 +516,6 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 		t.Errorf("clear scheduled cancel again queued %v, want none", extra)
 	}
 
-	// The subscription carries its plan and the scheduled change, and no
-	// items; the pending_change events carry the subscription alone.
-	ev = step("schedule plan change", domain.EventSubscriptionPendingChangeScheduled, "POST", base+"/schedule-plan-change", map[string]any{"plan_id": pro}, 200)
-	scheduled := getSub(subID)
-	checkEventResource(t, "subscription.pending_change.scheduled", ev, scheduled)
-	if flowStr(scheduled, "plan_id") != starter || flowStr(scheduled, "pending_plan_id") != pro || flowStr(scheduled, "pending_plan_effective_at") != flowStr(scheduled, "current_billing_period_end") {
-		t.Errorf("GET subscription after the schedule: plan_id %v, pending_plan_id %v, pending_plan_effective_at %v; want %s, %s and the period end %v",
-			scheduled["plan_id"], scheduled["pending_plan_id"], scheduled["pending_plan_effective_at"], starter, pro, scheduled["current_billing_period_end"])
-	}
-	if v, ok := scheduled["items"]; ok {
-		t.Errorf("GET subscription carries items: %v", v)
-	}
-	if len(ev.Data) != 1 {
-		t.Errorf("subscription.pending_change.scheduled data keys = %v, want the subscription alone", ev.Data)
-	}
-	ev = step("cancel plan change", domain.EventSubscriptionPendingChangeCanceled, "DELETE", base+"/scheduled-plan-change", nil, 200)
-	checkEventResource(t, "subscription.pending_change.canceled", ev, getSub(subID))
-	if len(ev.Data) != 1 {
-		t.Errorf("subscription.pending_change.canceled data keys = %v, want the subscription alone", ev.Data)
-	}
-
-	// A plan change still scheduled at the cancel: the cancel clears it, and
-	// the event shows the subscription without it, as the API does.
-	step("schedule plan change before cancel", domain.EventSubscriptionPendingChangeScheduled, "POST", base+"/schedule-plan-change", map[string]any{"plan_id": pro}, 200)
 	call("POST", base+"/cancel", flowReq{body: map[string]any{}}).want(t, 200, "cancel")
 	got := events.next("cancel", domain.EventSubscriptionCanceled)
 	ev = got[domain.EventSubscriptionCanceled]
@@ -608,8 +584,8 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 }
 
 // TestE2E_WebhookPayloads_SubscriptionSchedule drives the schedule-side
-// subscription.* emitters (the billing engine at the period's end): a plan
-// change that comes due, and a cancel at period end.
+// subscription.* emitter (the billing engine at the period's end): a cancel
+// at period end.
 func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	start := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
@@ -632,7 +608,7 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
 		}).want(t, 201, "create plan "+code).body, "id")
 	}
-	starter, pro, other := plan("wps-starter", 1000), plan("wps-pro", 2000), plan("wps-other", 1000)
+	other := plan("wps-other", 1000)
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "wps-cust", "display_name": "Webhook Payload Schedule",
 	}).want(t, 201, "create customer").body, "id")
@@ -646,29 +622,13 @@ func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
 		t.Helper()
 		return call("GET", "/v1/subscriptions/"+id, nil).want(t, 200, "get subscription").body
 	}
-	changing := newSub("wps-change", starter)
-	call("POST", "/v1/subscriptions/"+flowStr(changing, "id")+"/schedule-plan-change",
-		map[string]any{"plan_id": pro}).want(t, 200, "schedule plan change")
 	ending := newSub("wps-ending", other)
 	call("POST", "/v1/subscriptions/"+flowStr(ending, "id")+"/schedule-cancel", nil).want(t, 200, "schedule cancel")
 	events.next("setup")
 
-	// Past the first period end: the plan change applies and the scheduled
-	// cancel fires.
+	// Past the first period end: the scheduled cancel fires.
 	tickAt(t, srv, wall, tenantID, start.AddDate(0, 1, 1))
-	got := events.next("period end", domain.EventSubscriptionPendingChangeApplied, domain.EventSubscriptionCanceled)
-	ev := got[domain.EventSubscriptionPendingChangeApplied]
-	// The change applies at the period end, before the close that starts
-	// the next period: the event shows the period that just ended.
-	checkEventResource(t, "subscription.pending_change.applied", ev, getSub(flowStr(changing, "id")),
-		"current_billing_period_start", "current_billing_period_end", "next_billing_at", "updated_at")
-	if _, ok := ev.Data["item_id"]; ok || ev.Data["old_plan_id"] != starter || flowStr(ev.Data, "applied_at") == "" {
-		t.Errorf("subscription.pending_change.applied extras = %v, want old_plan_id %s, applied_at a time and no item_id", ev.Data, starter)
-	}
-	if applied := flowObj(ev.Data, "subscription"); flowStr(applied, "plan_id") != pro || flowStr(applied, "pending_plan_id") != "" {
-		t.Errorf("subscription.pending_change.applied subscription plan_id %v, pending_plan_id %v; want %s and none", applied["plan_id"], applied["pending_plan_id"], pro)
-	}
-	ev = got[domain.EventSubscriptionCanceled]
+	ev := events.next("period end", domain.EventSubscriptionCanceled)[domain.EventSubscriptionCanceled]
 	checkEventResource(t, "subscription.canceled (schedule)", ev, getSub(flowStr(ending, "id")))
 	if ev.Data["canceled_by"] != "schedule" {
 		t.Errorf("subscription.canceled canceled_by = %v, want schedule", ev.Data["canceled_by"])

@@ -168,8 +168,8 @@ follows.
   billing period. A short first period is prorated when billed, and a
   cancel inside a period bills a fee billed in arrears for the days used.
   A fee billed in advance is not prorated at a cancel: the cancel keeps it.
-  A subscription's plan changes only at the end of a period, so nothing
-  else is prorated. A period in which an earlier release moved the plan is
+  A subscription keeps its plan, so nothing else is prorated. A period in
+  which an earlier release moved the plan is
   still billed part by part when it closes; one in which it added or removed
   an item is billed as its [upgrade note](upgrades.md#migration-00260-a-subscription-holds-one-plan)
   says.

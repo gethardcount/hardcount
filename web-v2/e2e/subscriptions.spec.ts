@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response } from '@playwright/test'
 import { api, uniq } from './fixtures/api'
 import {
   createCustomer, createSubscription, subscribedCustomer,
-  type Invoice, type Plan, type Subscription,
+  type Plan, type Subscription,
 } from './fixtures/seed'
 
 // Changing a subscription through the screen: its plan and its end. Each
@@ -12,8 +12,6 @@ import {
 // The subscription fields these journeys read, beyond the shared fixture's.
 interface Sub extends Subscription {
   plan_id: string
-  pending_plan_id?: string
-  pending_plan_effective_at?: string
   current_billing_period_end?: string
   next_billing_at?: string
   cancel_at_period_end?: boolean
@@ -22,10 +20,6 @@ interface Sub extends Subscription {
 }
 function getSub(id: string) {
   return api<Sub>('GET', `/subscriptions/${id}`)
-}
-
-async function subscriptionInvoices(id: string): Promise<Invoice[]> {
-  return (await api<{ data: Invoice[] }>('GET', `/invoices?subscription_id=${id}`)).data
 }
 
 // A monthly USD plan whose base fee is billed at the start of each period.
@@ -61,10 +55,6 @@ function toasts(page: Page) {
   return page.getByRole('region', { name: /^Notifications/ })
 }
 
-function planCard(page: Page) {
-  return page.getByRole('main').locator('[data-slot="card"]').filter({ has: page.locator('[data-slot="card-title"]', { hasText: /^Plan$/ }) })
-}
-
 // The "Billing cycle" cell of the summary card and its value.
 function summaryCell(page: Page, label: string) {
   return page.getByRole('main').getByText(label, { exact: true }).locator('..')
@@ -75,54 +65,6 @@ function summaryCell(page: Page, label: string) {
 function renewsOn(sub: Sub, zone: string): string {
   return day(sub.next_billing_at ?? sub.current_billing_period_end!, zone)
 }
-
-test('a change of plan at renewal charges nothing and shows as pending until canceled', async ({ page }) => {
-  const small = await planBilledInAdvance(4900)
-  const bigger = await planBilledInAdvance(9900)
-  const customer = await createCustomer()
-  const subscription = await createSubscription(customer.id, bigger.id)
-  const zone = await workspaceZone()
-  const periodEnd = day((await getSub(subscription.id)).current_billing_period_end!, zone)
-
-  await page.goto(`/subscriptions/${subscription.id}`)
-  const card = planCard(page)
-  const dialog = page.getByRole('dialog', { name: 'Change plan' })
-
-  // A plan change applies at the end of the current period, which the dialog
-  // names: nothing is charged; the plan card shows the pending plan and its
-  // date until the change is canceled.
-  await card.getByRole('button', { name: 'Change plan', exact: true }).click()
-  await expect(dialog.getByText(`The new plan starts at the end of the current period, ${periodEnd}.`, { exact: false })).toBeVisible()
-  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Select a plan...' }).click()
-  await page.getByRole('option', { name: new RegExp(small.code) }).click()
-  const scheduling = apiCall(page, 'POST', /\/schedule-plan-change$/)
-  await dialog.getByRole('button', { name: 'Schedule change', exact: true }).click()
-  const laterRes = await scheduling
-  expect(laterRes.ok()).toBe(true)
-  const later = (await laterRes.json()) as Sub
-  expect(later.id).toBe(subscription.id)
-  expect(later.plan_id).toBe(bigger.id)
-  expect(later.pending_plan_id).toBe(small.id)
-  const effectiveOn = day(later.pending_plan_effective_at!, zone)
-  await expect(toasts(page).getByText(`The new plan starts ${effectiveOn}.`, { exact: true })).toBeVisible()
-
-  const pending = await getSub(subscription.id)
-  expect([pending.plan_id, pending.pending_plan_id]).toEqual([bigger.id, small.id])
-  expect(day(pending.pending_plan_effective_at!, zone)).toBe(effectiveOn)
-  expect(await subscriptionInvoices(subscription.id)).toHaveLength(1)
-  const row = card
-  await expect(row).toContainText(bigger.name)
-  await expect(row.getByText(`→ ${small.name}`, { exact: true })).toBeVisible()
-  await expect(row).toContainText(effectiveOn)
-
-  await row.getByRole('button', { name: 'Cancel change', exact: true }).click()
-  await expect(toasts(page).getByText('Pending plan change canceled', { exact: true })).toBeVisible()
-  const cleared = await getSub(subscription.id)
-  expect([cleared.plan_id, cleared.pending_plan_id ?? null, cleared.pending_plan_effective_at ?? null]).toEqual([bigger.id, null, null])
-  await expect(row).not.toContainText(small.name)
-  await expect(row.getByRole('button', { name: 'Cancel change', exact: true })).toHaveCount(0)
-})
 
 test('cancel at period end shows its date and can be undone; cancel now needs CANCEL typed and reads "Ended"', async ({ page }) => {
   const { subscription } = await subscribedCustomer()
