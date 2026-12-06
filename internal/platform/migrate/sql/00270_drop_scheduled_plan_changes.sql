@@ -20,23 +20,23 @@ BEGIN
       INTO found FROM subscriptions WHERE pending_plan_id IS NOT NULL;
     IF found IS NOT NULL THEN
         RAISE EXCEPTION 'migration 00270 removes scheduled plan changes, and these subscriptions have one:%', found
-            USING HINT = 'Nothing was changed. What to do, and the query that lists them: docs/upgrades.md#migration-00270-scheduled-plan-changes-are-removed';
+            USING HINT = 'This migration changed nothing; the ones before it are applied, and v0.12.0 does not run on this database. The statement that lets the upgrade go on: docs/upgrades.md#migration-00270-scheduled-plan-changes-are-removed';
     END IF;
 END
 $$;
 -- +goose StatementEnd
 
 -- The three events a scheduled change sent are no longer sent: each
--- endpoint's list loses them, so a later edit of the endpoint is not refused
--- for naming one. An endpoint that listed only those is switched off, not
+-- endpoint's list loses them, and the prefix entry that matched only them,
+-- so a later edit of the endpoint is not refused for naming one. An endpoint that listed only those is switched off, not
 -- left with an empty list, which an edit would read as every event.
 UPDATE webhook_endpoints
    SET events = COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(events) e
-                           WHERE e #>> '{}' NOT IN ('subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled')), '[]'::jsonb),
+                           WHERE e #>> '{}' NOT IN ('subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled', 'subscription.pending_change.*')), '[]'::jsonb),
        active = active AND EXISTS (SELECT 1 FROM jsonb_array_elements(events) e
-                                    WHERE e #>> '{}' NOT IN ('subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled')),
+                                    WHERE e #>> '{}' NOT IN ('subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled', 'subscription.pending_change.*')),
        updated_at = now()
- WHERE events ?| ARRAY['subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled'];
+ WHERE events ?| ARRAY['subscription.pending_change.scheduled', 'subscription.pending_change.applied', 'subscription.pending_change.canceled', 'subscription.pending_change.*'];
 
 ALTER TABLE subscriptions DROP CONSTRAINT subscriptions_pending_both_or_neither;
 ALTER TABLE subscriptions DROP CONSTRAINT subscriptions_pending_plan_id_fkey;

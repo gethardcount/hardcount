@@ -509,9 +509,9 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 
 // settleNeverUsedTx puts every price of a never-used plan at its latest
 // version from the beginning of time (ADR-130 §5). A plan whose only
-// references were scheduled plan changes onto it is never-used again once
-// they are cleared or replaced before they apply, and then it can hold
-// versions written while it was used. A write to a never-used plan applies
+// references were plan changes an earlier release scheduled onto it, canceled
+// before they applied, is never-used again, and can hold versions written
+// while it was used. A write to a never-used plan applies
 // at once, so no older version may stay in force at an earlier pin: a price
 // removed while the plan was used would otherwise still take events at those
 // pins, beside a price added now that ties with it. No period of the plan

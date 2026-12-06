@@ -119,7 +119,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Delete("/{id}/scheduled-cancel", h.clearScheduledCancel)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
-	// A plan change takes effect at the end of the period.
 	r.Get("/{id}/timeline", h.activityTimeline)
 	return r
 }

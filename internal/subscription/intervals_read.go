@@ -28,7 +28,7 @@ func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscri
 // cancel reads the rows on its transaction, after its compare-and-set on the
 // PeriodSnapshot locked the subscription row, and compares them with the rows
 // it priced from (ADR-139). Every interval writer locks that row first, so
-// the read sees every plan change committed before the lock.
+// the read sees every interval write committed before the lock.
 //
 // The rows are ordered by starts_at, then ends_at (NULL last). Rows of one
 // subscription never overlap, so two rows share a start only when one is

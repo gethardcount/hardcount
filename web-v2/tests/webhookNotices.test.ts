@@ -24,6 +24,9 @@ test('paused endpoint gets the notice; an active one does not', () => {
   assert.equal(n.title, 'Endpoint paused')
   assert.match(n.body, /until you resume it/)
   assert.equal(pausedEndpointNotice(true), null)
+  // An endpoint that lists no events gets none after a resume either.
+  assert.match(pausedEndpointNotice(false, [])!.body, /lists no events/)
+  assert.doesNotMatch(pausedEndpointNotice(false, ['invoice.paid'])!.body, /lists no events/)
 })
 
 test('paused notice waits for the endpoint to load', () => {

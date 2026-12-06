@@ -32,9 +32,17 @@ export function replayToast(status: string | undefined): ToastCopy {
 
 // A paused endpoint gets no new events (dispatch and event replay skip
 // inactive endpoints) and refuses per-delivery replay (webhook.Service
-// ReplayDelivery: "endpoint is paused"). Null when active: no notice.
-export function pausedEndpointNotice(active: boolean | undefined): { title: string; body: string } | null {
+// ReplayDelivery: "endpoint is paused"). Null when active: no notice. An
+// endpoint that lists no events (an upgrade removed every one it listed)
+// gets none after a resume either, so the notice says to pick them first.
+export function pausedEndpointNotice(active: boolean | undefined, events?: readonly string[] | null): { title: string; body: string } | null {
   if (active !== false) return null
+  if (events && events.length === 0) {
+    return {
+      title: 'Endpoint paused',
+      body: 'It lists no events: edit it to pick the events it gets, then resume it.',
+    }
+  }
   return {
     title: 'Endpoint paused',
     body: 'No events are sent here, and Resend is off, until you resume it.',

@@ -160,7 +160,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 	// Before the insert, so a customer already on the plan gets
 	// already_on_plan and not a taken code.
-	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, "", sub.PlanID); err != nil {
+	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, sub.PlanID); err != nil {
 		return domain.Subscription{}, err
 	}
 
@@ -891,10 +891,12 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // committed before the lock. ErrNotFound when RLS shows no such customer.
 //
 // A create takes it, after it reads the clock, before it locks its plan and
-// before any invoice, credit note or invoice number. The harm it prevents:
-// two creates for one customer at once would each pass the checks across the
-// customer's subscriptions (a second subscription on the plan, a meter
-// another one bills) and both commit, so usage would be invoiced twice.
+// before any invoice, credit note or invoice number; a customer update and a
+// billing-profile write take it too (postgres.LockCustomerRulesTx). The harm
+// it prevents: two such writers for one customer at once would each pass the
+// checks across the customer's subscriptions (a second subscription on the
+// plan, a meter another one bills, a second currency) and both commit, so
+// usage would be invoiced twice or in two currencies.
 func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) (domain.CustomerStatus, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, customerID); err != nil {
 		return "", err
@@ -911,19 +913,18 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 }
 
 // refuseSecondOnPlanTx refuses to put a customer on planID when another active
-// subscription of the customer, not exceptSubID, has planID as its plan. Two
+// subscription of the customer has planID as its plan. Two
 // would bill the plan's base fee twice.
 //
 // A create calls it holding the customer-rules lock (lockCustomerRulesTx)
 // until it commits, so it reads what another create committed.
-func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, exceptSubID, planID string) error {
+func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, planID string) error {
 	var code string
 	err := tx.QueryRowContext(ctx, `
 		SELECT code FROM subscriptions
-		WHERE customer_id = $1 AND status = 'active' AND id <> $2
-		  AND plan_id = $3
+		WHERE customer_id = $1 AND status = 'active' AND plan_id = $2
 		ORDER BY code
-		LIMIT 1`, customerID, exceptSubID, planID).Scan(&code)
+		LIMIT 1`, customerID, planID).Scan(&code)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -982,13 +983,12 @@ func errMeterOverlap(code, meterID string) error {
 		code, meterID))
 }
 
-// FindMeterConflicts: one query over the customer's active subscriptions
-// other than excludeSubID and the meters their plans have ever priced,
-// limited to meterIDs.
+// FindMeterConflicts: one query over the customer's active subscriptions and
+// the meters their plans have ever priced, limited to meterIDs.
 //
 // A subscription that has planID is left out: the write refuses it as a second
 // subscription on the plan (refuseSecondOnPlanTx).
-func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error) {
+func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, planID string, meterIDs []string) ([]MeterConflict, error) {
 	if len(meterIDs) == 0 {
 		return nil, nil
 	}
@@ -1009,11 +1009,10 @@ func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, custom
 		  ON m.plan_id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'
-		  AND sub.id <> $2
-		  AND sub.plan_id <> $4
-		  AND m.meter_id IN (SELECT jsonb_array_elements_text($3::jsonb))
+		  AND sub.plan_id <> $3
+		  AND m.meter_id IN (SELECT jsonb_array_elements_text($2::jsonb))
 		ORDER BY m.meter_id, sub.code`,
-		customerID, excludeSubID, string(candidates), planID)
+		customerID, string(candidates), planID)
 	if err != nil {
 		return nil, err
 	}

@@ -49,6 +49,26 @@ backup, and `made by Velox` for one from a later build.
 Install Hardcount fresh, with an empty database: a new VM, or a new Compose
 data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
 
+### If the upgrade stops with a refusal
+
+Some migrations stop the upgrade while the database holds something the
+release removes and that could still change a bill. The error names each
+row and links the migration's section on this page. When one stops:
+
+- Every migration before it has already been applied and stays applied.
+  Only the refusing migration's own file changed nothing.
+- Whether the previous release still runs on that database depends on what
+  those earlier migrations dropped: the refusal's section says.
+- Nothing has been billed differently: the upgrade stopped before the change.
+
+Then go on one of two ways:
+
+1. **Fix the named rows by hand** with the statement the refusal's section
+   gives, as the database owner, and start this release again. The section
+   says what the statement changes for the customer.
+2. **Restore the backup** taken before the upgrade, start the previous
+   release, do the steps the section gives, and upgrade again.
+
 ## Upgrade from v0.12.0
 
 These sections apply to an install on v0.12.0 that upgrades to a later
@@ -82,12 +102,18 @@ Hardcount cannot answer.
 ### Migration 00270: scheduled plan changes are removed
 
 **The `subscription.pending_change.scheduled`, `.applied` and `.canceled`
-events are gone:** the upgrade takes them off each webhook endpoint's list, and
-an endpoint that listed only those is turned off, not deleted (its URL and
-secret stay).
+events are gone:** the upgrade takes them (and a `subscription.pending_change.*`
+entry) off each webhook endpoint's list, and an endpoint that listed only those
+is turned off, not deleted (its URL and secret stay). Before you stop v0.12.0,
+let the events already queued go out: wait until this query, as the database
+owner, returns 0.
 
-**Before you upgrade, run the query below,** on v0.12.0 and as the database
-owner. It lists the subscriptions with a plan change scheduled.
+```sql
+SELECT count(*) FROM webhook_outbox WHERE event_type LIKE 'subscription.pending_change.%' AND status = 'pending';
+```
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database owner.
+It lists the subscriptions with a plan change scheduled.
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -98,25 +124,42 @@ WHERE pending_plan_id IS NOT NULL
 ORDER BY tenant_id, mode, code;
 ```
 
+On v0.11.0, where a change is kept on the subscription's item, query
+`subscription_items` instead: `SELECT s.tenant_id, s.id, s.code,
+i.pending_plan_id, i.pending_plan_effective_at FROM subscription_items i JOIN
+subscriptions s ON s.id = i.subscription_id WHERE i.pending_plan_id IS NOT
+NULL AND s.status = 'active';`, after `SET app.bypass_rls = 'on';`.
+
 - **No row:** there is nothing to do.
-- **A row:** the migration stops, and names the account, the mode, the
-  subscription, the plan it moves to and when. Dropped, the change would never
-  apply, and the customer would go on being billed on the old plan. Do one of
-  these first, on v0.12.0:
+- **A row:** the migration would stop and name it. Dropped, the change would
+  never apply, and the customer would go on being billed on the old plan. Do
+  one of these first, on v0.12.0:
   - **Keep the current plan:** cancel the change, with
     `DELETE /v1/subscriptions/{id}/scheduled-plan-change` or **Cancel change**
     on the subscription's page.
   - **Move now:** cancel the subscription now, which bills its usage so far,
     and create a new subscription on the new plan.
-  - **Move at the period's end:** upgrade after the period has ended and its
-    invoice is made: the change has then applied.
+  - **Move at the period's end:** upgrade after the period's invoice is made:
+    the change has then applied.
+
+**If the upgrade already stopped here,** the database is at migration 00269,
+and v0.12.0 does not run on it: 00266 dropped `meters.aggregation` and 00269
+the keys' salt ([why](#if-the-upgrade-stops-with-a-refusal)). To keep each
+named customer on the current plan, run this as the database owner, then start
+this release again. It drops every scheduled plan change: the customer stays
+on the current plan, and nothing is billed or credited.
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE subscriptions SET pending_plan_id = NULL, pending_plan_effective_at = NULL WHERE pending_plan_id IS NOT NULL;
+```
+
+To move a customer instead, restore the backup taken before the upgrade, do
+**Move now** or **Move at the period's end** on v0.12.0, and upgrade again.
 
 The release with migration `00270_drop_scheduled_plan_changes` removes
 scheduled plan changes: a subscription keeps its plan. To move a customer to
 another plan, cancel the subscription and create one on the new plan.
-
-**If the migration stopped,** nothing of it was changed. Start v0.12.0 again
-on the database, do the steps, then upgrade again.
 
 ### Migration 00266: a meter sums its events
 

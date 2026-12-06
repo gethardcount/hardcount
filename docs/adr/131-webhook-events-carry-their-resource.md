@@ -1,7 +1,7 @@
 # ADR-131: Webhook events carry the resource they are about
 
 **Date:** 2026-10-24
-**Status:** Accepted (amended 2026-11-09; amended 2026-12-06: the three `subscription.pending_change.*` events are removed with scheduled plan changes (migration 00270); amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event); amended 2026-11-30 (later): a subscription carries its plan, see the [amendment](#amendment-2026-11-30-a-subscription-carries-its-plan))
+**Status:** Accepted (amended 2026-11-09; amended 2026-11-30: `subscription.threshold_crossed` is removed, see the [amendment](#amendment-2026-11-30-no-threshold-crossing-event); amended 2026-11-30 (later): a subscription carries its plan, see the [amendment](#amendment-2026-11-30-a-subscription-carries-its-plan); amended 2026-12-06: the `subscription.pending_change.*` events are removed, see the [amendment](#amendment-2026-12-06-no-pending-change-events))
 
 ## Summary
 
@@ -169,3 +169,11 @@ every `subscription.*` event carries `plan_id`, `pending_plan_id` and
 gone; `applied` keeps `old_plan_id` and `applied_at`, and a subscription
 sends one `applied` event when its change takes effect. Events queued before
 the upgrade keep the payload they were built with.
+
+## Amendment 2026-12-06: no pending-change events
+
+Scheduled plan changes are removed (migration 00270), and with them
+`subscription.pending_change.scheduled`, `.applied` and `.canceled`. The
+migration takes them, and the `subscription.pending_change.*` prefix, off each
+endpoint's list, and pauses an endpoint left with none. The subscription family
+still carries the subscription.

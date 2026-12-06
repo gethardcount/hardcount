@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed))
 
 ## Summary
 
@@ -196,3 +196,11 @@ only thing it commits first is `CloseEndedPeriodFirst`'s invoice, and it
 returns no error once its transaction has committed. The canceling route,
 `DELETE /v1/subscriptions/{id}/scheduled-plan-change`, converts neither, as
 `DELETE …/pending-change` did not.
+
+## Amendment 2026-12-06: the plan change routes are removed
+
+Scheduled plan changes are removed (migration 00270), so
+`POST /v1/subscriptions/{id}/schedule-plan-change` and
+`DELETE /v1/subscriptions/{id}/scheduled-plan-change` answer `404`. The
+2026-11-30 amendment's routes no longer exist; the other routes it lists are
+unchanged.

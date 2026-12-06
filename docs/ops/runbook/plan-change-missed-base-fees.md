@@ -19,8 +19,8 @@ changed, and the usage of every item, but not the base fee of any other item.
 
 ## Why
 
-At the end of a period, the billing run first applies the plan changes due
-then, and then builds the period's invoice. The older code built the invoice
+At the end of a period, the billing run of those releases first applied the
+plan changes due then, and then built the period's invoice. The older code built the invoice
 from the changed items only, so each other item's base fee was left out.
 Base fees billed at the end of the period (in arrears) and usage were billed
 in full. Hardcount 0.9.2 and earlier have this bug

@@ -79,8 +79,7 @@ type Store interface {
 	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
 
 	// CustomerSubPlanCurrencies returns the distinct plan currencies of the
-	// customer's active subscriptions, pending plan changes included, leaving
-	// out excludeSubID ("" leaves out none). The customer currency pin
+	// customer's active subscriptions, leaving out excludeSubID ("" leaves out none). The customer currency pin
 	// (ADR-100) uses it to keep one customer's billing in one currency.
 	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error)
 	// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
@@ -134,8 +133,7 @@ type Store interface {
 	//
 	// Every cancel writer (this and the period close's
 	// FireScheduledCancellationTx) stores and returns the canceled row
-	// with no cancel schedule and no pending plan change
-	// (retireLiveOnlyStateTx).
+	// with no cancel schedule (retireLiveOnlyStateTx).
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListPlanIntervals reads the subscription's full billing-interval
@@ -155,13 +153,12 @@ type Store interface {
 	ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 
 	// FindMeterConflicts returns, for each meter in meterIDs, the active
-	// subscriptions of the customer other than excludeSubID ("" for a
-	// create) whose plan_id bills that meter. It backs the
+	// subscriptions of the customer whose plan_id bills that meter. It backs the
 	// double-billing guard: usage is summed per customer and meter with no
 	// subscription filter, so two active subscriptions on one meter would
 	// each invoice the same usage. It leaves out a subscription that has
 	// planID as its plan.
-	FindMeterConflicts(ctx context.Context, tenantID, customerID, excludeSubID, planID string, meterIDs []string) ([]MeterConflict, error)
+	FindMeterConflicts(ctx context.Context, tenantID, customerID, planID string, meterIDs []string) ([]MeterConflict, error)
 }
 
 // MeterConflict names one meter that a live subscription of the customer

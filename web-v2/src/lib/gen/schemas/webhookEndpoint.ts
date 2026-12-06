@@ -39,7 +39,9 @@ export interface WebhookEndpoint {
   /**
      * The event types the endpoint gets. `*` means every event, and a
      * prefix such as `invoice.*` means every event whose type starts
-     * with `invoice.`.
+     * with `invoice.`. An empty list matches no event: only an upgrade
+     * that removed every event the endpoint listed leaves one, and it
+     * pauses that endpoint.
      */
   events: string[];
   /**

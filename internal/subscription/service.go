@@ -359,12 +359,11 @@ func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, tenantID,
 // is the rule. It refuses only the overlap that bills twice: subscriptions on
 // disjoint meters stay allowed.
 //
-// planID is the plan the create binds, already read by the caller.
-// excludeSubID is a subscription to leave out ("" on Create). A subscription
-// that has planID is
-// left out: the write answers already_on_plan for it. Skipped when PlanReader
+// planID is the plan the create binds, already read by the caller. A
+// subscription that has planID is left out: the write answers
+// already_on_plan for it. Skipped when PlanReader
 // or PlanMeterReader isn't wired (narrow unit tests), like every guard here.
-func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, excludeSubID, planID string) error {
+func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, planID string) error {
 	if s.plans == nil || s.planMeters == nil {
 		return nil
 	}
@@ -372,7 +371,7 @@ func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, 
 	if err != nil {
 		return fmt.Errorf("read the meters of plan %s: %w", planID, err)
 	}
-	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, excludeSubID, planID, meters)
+	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, planID, meters)
 	if err != nil {
 		return err
 	}
@@ -466,7 +465,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		// of the customer's other active subscriptions. The store checks
 		// again on the create's transaction, under the customer-rules lock
 		// (postgres.LockCustomerRulesTx).
-		if err := s.rejectMeterOverlap(ctx, tenantID, input.CustomerID, "", input.PlanID); err != nil {
+		if err := s.rejectMeterOverlap(ctx, tenantID, input.CustomerID, input.PlanID); err != nil {
 			return domain.Subscription{}, err
 		}
 	}
@@ -641,8 +640,7 @@ func CancelOrigin(ctx context.Context) string {
 // in local), longer after downtime or a failed attempt. Until then the row
 // still describes the ended period, and a write in that gap would act on it:
 //   - a cancel scheduled "at period end" would cancel retroactively at the
-//     boundary;
-//   - a plan change would be scheduled for a boundary that has passed.
+//     boundary.
 //
 // The close is the billing run's own attempt (DueBiller.BillDue): a
 // compare-and-set on the PeriodSnapshot, catch-up over several periods and
@@ -771,8 +769,8 @@ func (s *Service) CancelForDunning(ctx context.Context, tenantID, id string) (do
 
 // cancelAttempts is how many times a cancel plans its bill. The bill is
 // priced before the cancel's transaction (ADR-139). What it read can change
-// before that transaction locks the row: a period close, which can also apply
-// a scheduled plan change. The cancel then wrote nothing, so it plans again
+// before that transaction locks the row: a period close. The cancel then wrote
+// nothing, so it plans again
 // from the new row. A second change answers ErrPeriodMoved: when other
 // writers keep changing the subscription, the cancel does not loop to win.
 const cancelAttempts = 2

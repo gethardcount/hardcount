@@ -58,13 +58,11 @@ type PreviewTotal struct {
 }
 
 // PreviewResult is the response of POST /v1/invoices/create_preview.
-// PlanName is the subscription's plan; the cycle estimate (previewCycle)
-// reads it after any plan change due at the period end. In the cycle
-// estimate, the names of the other plans the period's stretches bill (a
-// stretch is the time the subscription was on one plan) follow it,
-// comma-separated: the plan a change due at the period end replaces, which
-// bills the elapsed period, or a plan an earlier Hardcount release changed
-// away from in the middle of the period.
+// PlanName is the subscription's plan. In the cycle estimate (previewCycle),
+// the names of the other plans the period's stretches bill (a stretch is the
+// time the subscription was on one plan) follow it, comma-separated: a plan
+// an earlier Hardcount release changed away from in the middle of the
+// period.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`

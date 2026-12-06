@@ -105,7 +105,7 @@ export default function WebhookEndpointDetailPage() {
   })
 
   const endpoint = endpointQuery.data
-  const pausedNotice = pausedEndpointNotice(endpoint?.active)
+  const pausedNotice = pausedEndpointNotice(endpoint?.active, endpoint?.events)
   const deliveries = data?.data ?? []
   const totalDeliveries = data?.total ?? 0
   const stats = statsData?.data.find(s => s.endpoint_id === id)

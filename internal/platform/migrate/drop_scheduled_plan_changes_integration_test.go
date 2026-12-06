@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"os"
 	"strings"
 	"testing"
 )
@@ -11,9 +12,9 @@ import (
 const scheduledPlanChangesVersion = 270
 
 // scheduledPlanChangesSeed has one subscription with a plan change scheduled
-// and one without, and four webhook endpoints: one listing only the removed
-// events, one listing them and another, one listing "*", and one listing
-// another event only. Raw SQL: no release since writes a scheduled change.
+// and one without, and five webhook endpoints: one listing only the removed
+// events, one listing only their prefix, one listing them and another, one
+// listing "*", and one listing another event only. Raw SQL: no release since writes a scheduled change.
 const scheduledPlanChangesSeed = `
 INSERT INTO tenants (id, name, status) VALUES ('ten_c', 'Changes', 'active');
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('cus_1', 'ten_c', 'c1', 'C'), ('cus_2', 'ten_c', 'c2', 'C');
@@ -25,15 +26,17 @@ INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, statu
  ('sub_staying', 'ten_c', 'staying', 'S', 'cus_2', 'active', 'pln_a', NULL, NULL, '2026-08-01Z', '2026-11-01Z', '2026-12-01Z', '2026-12-01Z');
 INSERT INTO webhook_endpoints (id, tenant_id, url, events, secret_encrypted, secret_last4) VALUES
  ('whe_only', 'ten_c', 'https://a.test/h', '["subscription.pending_change.scheduled", "subscription.pending_change.applied"]', 'x', 'abcd'),
+ ('whe_prefix', 'ten_c', 'https://e.test/h', '["subscription.pending_change.*"]', 'x', 'abcd'),
  ('whe_mixed', 'ten_c', 'https://b.test/h', '["subscription.pending_change.canceled", "invoice.paid"]', 'x', 'abcd'),
  ('whe_all', 'ten_c', 'https://c.test/h', '["*"]', 'x', 'abcd'),
  ('whe_other', 'ten_c', 'https://d.test/h', '["subscription.canceled"]', 'x', 'abcd');`
 
 // The upgrade stops while a subscription has a plan change scheduled, names
-// it, and changes nothing. Once none has, it runs: the removed events leave
-// every endpoint's list, an endpoint that listed only them is switched off,
-// and the others are as they were. Down brings the columns back, and Up runs
-// again.
+// it, and changes nothing; the upgrade note's query lists the same one. The
+// note's statement for a stopped database clears it, and the upgrade then
+// runs: the removed events leave every endpoint's list, an endpoint that
+// listed only them is switched off, and the others are as they were. Down
+// brings the columns back, and Up runs again.
 func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_test_scheduled_plan_changes")
 	ctx := context.Background()
@@ -73,6 +76,25 @@ func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 	}
 	exec(scheduledPlanChangesSeed)
 	before := endpoints()
+	query, statement := noteBlocks(t)
+	var listed []string
+	if err := withBypass(ctx, db, func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT subscription_id FROM (` + query + `) q`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			listed = append(listed, id)
+		}
+		return rows.Err()
+	}); err != nil || len(listed) != 1 || listed[0] != "sub_moving" {
+		t.Fatalf("the note's query lists %v (%v), want sub_moving", listed, err)
+	}
 
 	err := up(ctx, dsn, migrationFiles())
 	if err == nil {
@@ -92,7 +114,7 @@ func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 		}
 	}
 
-	exec(`UPDATE subscriptions SET pending_plan_id = NULL, pending_plan_effective_at = NULL WHERE id = 'sub_moving'`)
+	exec(statement)
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up with no change scheduled: %v", err)
 	}
@@ -101,7 +123,8 @@ func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 	}
 	got := endpoints()
 	for id, w := range map[string]string{
-		"whe_only": `[] off`, "whe_mixed": `["invoice.paid"] active`, "whe_all": before["whe_all"], "whe_other": before["whe_other"],
+		"whe_only": `[] off`, "whe_prefix": `[] off`, "whe_mixed": `["invoice.paid"] active`,
+		"whe_all": before["whe_all"], "whe_other": before["whe_other"],
 	} {
 		if got[id] != w {
 			t.Errorf("endpoint %s: %s, want %s", id, got[id], w)
@@ -117,4 +140,28 @@ func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 	if err := up(ctx, dsn, migrationFiles()); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
+}
+
+// noteBlocks returns the two SQL blocks of the 00270 upgrade note that start
+// with the bypass: the query that lists the subscriptions, and the statement
+// for a database where the upgrade already stopped.
+func noteBlocks(t *testing.T) (query, statement string) {
+	t.Helper()
+	page, err := os.ReadFile("../../../docs/upgrades.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(page), "### Migration 00270")
+	section, _, _ = strings.Cut(section, "\n### ")
+	var blocks []string
+	for _, part := range strings.Split(section, "```sql\nSET app.bypass_rls = 'on';\n")[1:] {
+		block, _, ends := strings.Cut(part, ";\n```")
+		if ends {
+			blocks = append(blocks, block)
+		}
+	}
+	if !found || len(blocks) != 2 {
+		t.Fatalf("docs/upgrades.md has %d bypass blocks under Migration 00270, want 2", len(blocks))
+	}
+	return blocks[0], blocks[1]
 }

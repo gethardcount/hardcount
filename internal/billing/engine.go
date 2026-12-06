@@ -2165,8 +2165,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Dated at the boundary:
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
-	//   - canceled_at of a scheduled cancel, applied_at of a scheduled plan
-	//     change;
+	//   - canceled_at of a scheduled cancel;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
 	//     after them (CollectInvoice is passed now).
 	// The tax request carries no date: the provider prices it when called.
