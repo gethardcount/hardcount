@@ -19,15 +19,12 @@ import type { Plan } from './plan';
  */
 export type PlanDetail = Plan & {
   /**
-     * Whether a subscription is on the plan, was on it (canceled
-     * ones included), or is scheduled to move to it. A plan that
-     * only scheduled plan changes name is no longer used once they
-     * are canceled.
+     * Whether a subscription is on the plan or was on it (canceled
+     * ones included).
      *
-     * On a plan that is not used, a price change applies at once,
-     * and `base_amount_cents` and `base_bill_timing` can change. On
-     * a used plan they are fixed, and a price change applies from
-     * each subscriber's next billing period. A subscriber who first
+     * On a plan that is not used, a price change applies at once.
+     * On a used plan, a price change applies from each
+     * subscriber's next billing period. A subscriber who first
      * joins the plan in a period after the change gets it from the
      * moment they join.
      */

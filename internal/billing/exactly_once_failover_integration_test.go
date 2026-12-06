@@ -56,8 +56,8 @@ import (
 
 const (
 	exactlyOnceHelperEnv = "HARDCOUNT_TEST_BILLING_LEADER"
-	// billedCents is the flat in-arrears base fee each seeded subscription
-	// bills per period. Value is arbitrary; what matters is that it is
+	// billedCents is what each seeded subscription bills per period: as many
+	// calls at 1c. Value is arbitrary; what matters is that it is
 	// non-zero, so a duplicate would be visible as money and not just as a row.
 	billedCents = 2500
 )
@@ -78,7 +78,7 @@ type exactlyOnceSeed struct {
 }
 
 // seedDueSubscriptions creates one tenant, one customer, and n subscriptions,
-// each on its own in-arrears plan, whose period has already closed — so a billing run has
+// each on its own plan, whose period has already closed — so a billing run has
 // exactly n invoices to generate and the expected end state is unambiguous.
 func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed {
 	t.Helper()
@@ -101,7 +101,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 
 	subIDs := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		plan := failoverPlan(t, db, tenantID, fmt.Sprintf("failover-flat-%03d", i))
+		plan, meter := failoverPlan(t, db, tenantID, fmt.Sprintf("failover-flat-%03d", i))
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code:                      fmt.Sprintf("sub-failover-%03d", i),
 			DisplayName:               fmt.Sprintf("Failover %03d", i),
@@ -119,6 +119,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 		// next_billing_at = periodEnd makes the sub due the moment the clock
 		// passes the period close.
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 1)
+		useEveryMonth(t, ctx, db, tenantID, cust.ID, meter, periodStart, billedCents)
 		subIDs = append(subIDs, sub.ID)
 	}
 
@@ -135,19 +136,13 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 	}
 }
 
-// failoverPlan makes a plan and returns its id. Each subscription has its own:
-// a customer has at most one active subscription on a plan.
-func failoverPlan(t *testing.T, db *postgres.DB, tenantID, code string) string {
+// failoverPlan makes a plan and returns its id and its meter's. Each
+// subscription has its own: a customer has at most one active subscription on
+// a plan.
+func failoverPlan(t *testing.T, db *postgres.DB, tenantID, code string) (planID, meterID string) {
 	t.Helper()
-	plan, err := pricing.NewPostgresStore(db).CreatePlan(postgres.WithLivemode(context.Background(), false), tenantID, domain.Plan{
-		Code: code, Name: code, Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: billedCents, BaseBillTiming: domain.BillInArrears,
-	})
-	if err != nil {
-		t.Fatalf("create plan %s: %v", code, err)
-	}
-	return plan.ID
+	plan, meter := billedPlan(t, postgres.WithLivemode(context.Background(), false), db, tenantID, code)
+	return plan.ID, meter.ID
 }
 
 // newFailoverEngine builds an engine wired to real Postgres stores on a fake
@@ -383,10 +378,11 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 		t.Fatalf("read a seeded subscription: %v", err)
 	}
 	start, end := seed.periodStart.AddDate(0, -1, 0), seed.periodStart
+	planID, _ := failoverPlan(t, db, seed.tenantID, "failover-failing")
 	sub, err := subStore.Create(ctx, seed.tenantID, domain.Subscription{
 		Code: "sub-failover-failing", DisplayName: "Failover failing",
 		CustomerID:                healthy.CustomerID,
-		PlanID:                    failoverPlan(t, db, seed.tenantID, "failover-failing"),
+		PlanID:                    planID,
 		Status:                    domain.SubscriptionActive,
 		BillingTime:               domain.BillingTimeCalendar,
 		StartedAt:                 &start,

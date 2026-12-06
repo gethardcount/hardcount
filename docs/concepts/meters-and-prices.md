@@ -2,7 +2,7 @@
 
 A meter adds up one kind of usage. A plan's prices turn that total into
 money. This page explains both, how Hardcount picks the price for each
-event, and how a base fee is billed.
+event, and when usage is billed.
 
 ## Meters
 
@@ -86,27 +86,15 @@ billed at two rates:
 
 More: [Change a price](../ai-pricing.md#change-a-price).
 
-## The base fee, and when it is billed
+## When usage is billed
 
-A plan can also have a fixed base fee, `base_amount_cents`, such as $49.00
-a month. A plan with a base fee must say when it is billed, in
-`base_bill_timing`:
-
-- `in_advance`: at the start of the period it covers;
-- `in_arrears`: at the end, on the same invoice as the period's usage.
-
-There is no default: a plan with a base fee and no `base_bill_timing` is
-refused with `422`. A plan with no base fee bills in arrears. Usage is
-always billed in arrears, at the end of the period, because its quantity is
-known only then.
-
-The base fee and its timing are fixed while a subscription is on the plan, was
-on it, or is scheduled to move to it: for a new fee, create a new plan.
+Usage is billed at the end of each period, on that period's invoice,
+because its quantity is known only then. A plan bills only its prices, so
+a period with no usage makes no invoice.
 
 ## Worked example: usage in, invoice lines out
 
-An "AI API" plan in USD has a $20.00 base fee billed in arrears, and three
-prices on a `tokens` meter (`sum`):
+An "AI API" plan in USD has three prices on a `tokens` meter:
 
 | Price | `dimension_match` | Rate |
 |---|---|---|
@@ -126,12 +114,11 @@ cache-read events. The invoice lines are:
 
 | Line | Sum | Amount |
 |---|---|---|
-| Base fee | | $20.00 |
 | Price A | 1,000,000 × 0.0003 = 300 cents | $3.00 |
 | Price B | 175,000 × 0.0015 = 262.5 cents, rounded to the even cent | $2.62 |
 | Price C | 200,000 × 0.0003 = 60 cents | $0.60 |
 
-The subtotal is $20.00 + $3.00 + $2.62 + $0.60 = $26.22, before any tax.
+The subtotal is $3.00 + $2.62 + $0.60 = $6.22, before any tax.
 
 The other two shapes, on a `requests` meter:
 

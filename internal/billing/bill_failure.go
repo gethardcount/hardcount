@@ -285,8 +285,7 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 // failure against the row the failing step planned from. It is the one
 // caller of billSubscription: the scheduler run and POST /v1/billing/run
 // (drainDue), and BillDue, all come through it. Invoices written by other
-// paths, such as the first invoice billed when a subscription is created or
-// a cancel's final invoice, do not, and save no failure.
+// paths, such as a cancel's final invoice, do not, and save no failure.
 //
 // billSubscription keeps billProgress current with the row it last read and
 // the invoices it has generated, and both survive an error return and a

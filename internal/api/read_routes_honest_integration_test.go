@@ -35,8 +35,7 @@ func TestReadRoutesHonest(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "honest-plan", "name": "Honest Plan", "currency": "USD",
-		"billing_interval": "monthly", "base_amount_cents": 1000,
-		"base_bill_timing": "in_arrears",
+		"billing_interval": "monthly",
 		"prices":           []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body
 	planID := flowStr(plan, "id")

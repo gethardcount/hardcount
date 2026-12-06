@@ -20,7 +20,7 @@ import (
 // Mutation-verify: add mw.Idempotency to the ingest group in router.go → the
 // second event on each route answers 422 idempotency_error, and rows are written.
 func TestIngest_IdempotencyKeyHeaderIsIgnored(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	ts := lagP0.Add(24 * time.Hour)
 	at := lagP0.Add(48 * time.Hour)
 	ev := func(key string, qty int) map[string]any {

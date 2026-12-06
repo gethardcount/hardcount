@@ -42,15 +42,15 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	return s, nil
 }
 
-func (m *memStore) CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
+func (m *memStore) CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	created, err := m.create(ctx, tenantID, s)
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	if billFn != nil {
-		if err := billFn(nil, created); err != nil {
+	if check != nil {
+		if err := check(nil, created); err != nil {
 			// Simulate the tx rollback: the real store does not persist the
-			// subscription when billFn fails.
+			// subscription when check fails.
 			delete(m.subs, created.ID)
 			return domain.Subscription{}, err
 		}
@@ -240,30 +240,12 @@ func TestCreate(t *testing.T) {
 		}
 	})
 
-	t.Run("ADR-031 biller called for active sub", func(t *testing.T) {
-		svcWithBiller := NewService(newMemStore(), nil)
-		fb := &fakeBiller{}
-		svcWithBiller.SetBiller(fb)
-		_, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-bill-active", DisplayName: "Active",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err != nil {
-			t.Fatalf("unexpected: %v", err)
-		}
-		// ADR-056: the day-1 invoice is now built in-tx via BillOnCreateTx.
-		if fb.createTxCalls != 1 {
-			t.Errorf("BillOnCreateTx called %d times, want 1", fb.createTxCalls)
-		}
-	})
-
 	t.Run("PR-10: the final invoice is billed on Cancel (covers partial-period usage gap)", func(t *testing.T) {
 		// Pre-fix: mid-period immediate cancel generated NO final
 		// invoice. Customer's partial-period usage went uncaptured
 		// (revenue leak). Fix: Service.Cancel now also calls
-		// PlanCancelBill, which prices a usage + prorated
-		// in_arrears base invoice for [period_start, canceled_at].
+		// PlanCancelBill, which prices the usage of
+		// [period_start, canceled_at].
 		svcWithBiller := NewService(newMemStore(), nil)
 		fb := &fakeBiller{}
 		svcWithBiller.SetBiller(fb)
@@ -316,7 +298,7 @@ func TestCreate(t *testing.T) {
 		}
 		// The collection after commit must NOT run when the cancel didn't commit.
 		if fb.finalizeCalls != finalizedBefore {
-			t.Errorf("FinalizeOnCreateInvoice ran %d time(s) after a rolled-back cancel, want 0", fb.finalizeCalls-finalizedBefore)
+			t.Errorf("FinalizeCancelInvoice ran %d time(s) after a rolled-back cancel, want 0", fb.finalizeCalls-finalizedBefore)
 		}
 	})
 
@@ -353,40 +335,10 @@ func TestCreate(t *testing.T) {
 				fb.finalizeCalls-finalizedBefore, fb.afterCommitCalls)
 		}
 	})
-
-	t.Run("ADR-056 a hard day-1 billing failure rolls back the create (atomic)", func(t *testing.T) {
-		// Pre-ADR-056 a BillOnCreate failure was swallowed: the sub stayed
-		// active with NO first-period invoice — a permanent revenue leak (the
-		// cycle scheduler bills the UPCOMING period and skips the just-elapsed
-		// in_advance segment, so it is NOT "deferred to next cycle close"). Now
-		// the day-1 invoice is built IN the create tx, so a hard failure rolls
-		// the whole create back rather than orphaning a sub.
-		store := newMemStore()
-		svcWithBiller := NewService(store, nil)
-		fb := &fakeBiller{createTxErr: fmt.Errorf("invoice insert failed")}
-		svcWithBiller.SetBiller(fb)
-		_, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-bill-err", DisplayName: "Error path",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err == nil {
-			t.Fatal("a day-1 billing failure must fail Create (atomic), not orphan a sub with no first-period invoice")
-		}
-		if len(store.subs) != 0 {
-			t.Fatalf("subscription must be rolled back on a billing failure; got %d persisted", len(store.subs))
-		}
-		if fb.createTxCalls != 1 {
-			t.Errorf("BillOnCreateTx called %d times, want 1", fb.createTxCalls)
-		}
-		if fb.finalizeCalls != 0 {
-			t.Errorf("FinalizeOnCreateInvoice must NOT run when the create rolled back; got %d", fb.finalizeCalls)
-		}
-	})
 }
 
 // After a cancel commits, its final invoice is collected
-// (FinalizeOnCreateInvoice), and the caller's context ending right after the
+// (FinalizeCancelInvoice), and the caller's context ending right after the
 // commit does not stop that: the API request's timeout or a client disconnect
 // for Cancel, the dunning tick stopping for dunning's cancel.
 //
@@ -397,7 +349,7 @@ func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testi
 	svc := NewService(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	fb.finalCancelInv = domain.Invoice{ID: "inv_final", Currency: "USD"}
 	fb.onAfterCommit = cancel // the request ends as the cancel commits
 
@@ -415,7 +367,7 @@ func TestCancel_StuckCollect_EndsAtItsDeadline(t *testing.T) {
 	svc := NewService(newMemStore(), nil)
 	fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc, fb)
+	id := seedActiveSub(t, svc)
 	fb.stuck = true
 	ctx, cancel := run.Detach(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -435,11 +387,7 @@ type fakeBiller struct {
 	finalCalls     int
 	finalCancelErr error
 	finalCancelInv domain.Invoice
-	createTxCalls  int
-	finalizedAt    []time.Time // the instant each FinalizeOnCreateInvoice ran on
-	createTxOK     bool
-	createTxInv    domain.Invoice
-	createTxErr    error
+	finalizedAt    []time.Time // the instant each FinalizeCancelInvoice ran on
 	finalizeCalls  int
 	// The cancel's writer (PlanCancelBill's): how often it ran in the cancel
 	// tx, and the error it fails with.
@@ -458,7 +406,7 @@ type fakeBiller struct {
 	// afterCommit (the unpriced-usage count, #981): post-commit only.
 	afterCommitCalls int
 	// postCommit is the post-commit legs in order: "finalize:<invoice id>"
-	// per FinalizeOnCreateInvoice.
+	// per FinalizeCancelInvoice.
 	postCommit []string
 	// onAfterCommit runs inside the cancel writer's afterCommit,
 	// right after the cancel commits; a test ends the caller's context here.
@@ -466,7 +414,7 @@ type fakeBiller struct {
 	// postCommitCtxErr is ctx.Err() as each post-commit leg saw it, in
 	// postCommit's order.
 	postCommitCtxErr []error
-	// stuck makes FinalizeOnCreateInvoice wait until its context ends, for
+	// stuck makes FinalizeCancelInvoice wait until its context ends, for
 	// ten seconds at most.
 	stuck bool
 }
@@ -506,12 +454,7 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 	}, nil
 }
 
-func (f *fakeBiller) BillOnCreateTx(_ context.Context, _ *sql.Tx, _ domain.Subscription) (domain.Invoice, bool, error) {
-	f.createTxCalls++
-	return f.createTxInv, f.createTxOK, f.createTxErr
-}
-
-func (f *fakeBiller) FinalizeOnCreateInvoice(ctx context.Context, _ domain.Subscription, inv domain.Invoice) {
+func (f *fakeBiller) FinalizeCancelInvoice(ctx context.Context, _ domain.Subscription, inv domain.Invoice) {
 	f.finalizeCalls++
 	f.finalizedAt = append(f.finalizedAt, clock.Now(ctx))
 	f.postCommit = append(f.postCommit, "finalize:"+inv.ID)
@@ -823,7 +766,7 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 		// Seed a sub directly via the store so we sidestep Create's
 		// own (correctly-bound) path — the goal is to exercise the
 		// post-create mutators in isolation.
-		sub, err := store.CreateWithBill(context.Background(), "t1", domain.Subscription{
+		sub, err := store.CreateWithCheck(context.Background(), "t1", domain.Subscription{
 			Code:        "sub-pinned",
 			DisplayName: "Pinned",
 			CustomerID:  "cus_pinned",

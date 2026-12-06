@@ -55,7 +55,7 @@ func TestE2E_Gate(t *testing.T) {
 
 	meter := flowStr(do(201, "POST", "/v1/meters", map[string]any{"event_name": "calls", "name": "Calls", "unit": "calls"}), "id")
 	plan := flowStr(do(201, "POST", "/v1/plans", map[string]any{
-		"code": "gate", "name": "Gate", "currency": "USD", "billing_interval": "monthly", "base_amount_cents": 0, "base_bill_timing": "in_arrears",
+		"code": "gate", "name": "Gate", "currency": "USD", "billing_interval": "monthly",
 		"prices": []map[string]any{{"meter_id": meter, "mode": "per_unit", "unit_amount_cents": "1"}},
 	}), "id")
 
@@ -219,7 +219,7 @@ func gateMarks(r *lagRig) gate.Marks {
 // credit note lowers its amount due, and a void takes it away. The customer had
 // no credit at the close, so the invoice is queued, and is granted some after it.
 func TestGate_OnlyTheDrawsChange(t *testing.T) {
-	r := newLagRig(t, "in_arrears")
+	r := newLagRig(t)
 	expect := gateOnTwoServers(r)
 	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
 	closed := lagB.Add(2 * time.Hour)
@@ -228,14 +228,14 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	}
 	inv := r.invoices()[0].id
 	r.must(http.MethodPost, "/v1/credits/grant", closed, map[string]any{"customer_id": r.custID, "currency": "USD", "amount_cents": 20000, "description": "prepaid"}, http.StatusCreated)
-	expect("the invoice waits to draw its 5000", closed, 15000)
+	expect("the invoice waits to draw its 2000", closed, 18000)
 	for _, step := range []struct {
 		name, path string
 		body       any
 		status     int
 		left       int64
 	}{
-		{"a credit note of 1000 on it", "/v1/credit-notes", map[string]any{"invoice_id": inv, "reason": "order_change", "auto_issue": true, "lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}}}, http.StatusCreated, 16000},
+		{"a credit note of 1000 on it", "/v1/credit-notes", map[string]any{"invoice_id": inv, "reason": "order_change", "auto_issue": true, "lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}}}, http.StatusCreated, 19000},
 		{"its void", "/v1/invoices/" + inv + "/void", nil, http.StatusOK, 20000},
 	} {
 		before := gateMarks(r)
@@ -249,10 +249,10 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	}
 }
 
-// A period's close shows on the next ask: the usage is billed with the base
-// fee, and the close's invoice draws the credit.
+// A period's close shows on the next ask: the close's invoice draws the
+// credit, and the usage it bills is not counted again.
 func TestGate_PeriodClose(t *testing.T) {
-	r := newLagRigGranted(t, "in_arrears", 20000)
+	r := newLagRigGranted(t, 20000)
 	expect := gateOnTwoServers(r)
 	at := lagP0.AddDate(0, 0, 10)
 	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
@@ -265,7 +265,7 @@ func TestGate_PeriodClose(t *testing.T) {
 	if s := r.sub(); s.PlanID != r.planA || s.Status != domain.SubscriptionActive {
 		t.Fatalf("after the close: plan %s %s, want plan A active", s.PlanID, s.Status)
 	}
-	expect("after the close", closed, 15000) // 20000 - 2000 of usage - 3000 base
+	expect("after the close", closed, 18000) // 20000 - 2000 of usage, counted once
 
 	// A close also moves the ledger and the draws, so each of a subscription's
 	// own marks is changed alone, by raw SQL.

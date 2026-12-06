@@ -169,13 +169,12 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id str
 // ---------------------------------------------------------------------------
 
 const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency, billing_interval,
-	status, base_amount_cents, created_at, updated_at, tax_code, base_bill_timing`
+	status, created_at, updated_at, tax_code`
 
 func scanPlan(row rowScanner) (domain.Plan, error) {
 	var p domain.Plan
 	err := row.Scan(&p.ID, &p.TenantID, &p.Code, &p.Name, &p.Description, &p.Currency,
-		&p.BillingInterval, &p.Status, &p.BaseAmountCents,
-		&p.CreatedAt, &p.UpdatedAt, &p.TaxCode, &p.BaseBillTiming)
+		&p.BillingInterval, &p.Status, &p.CreatedAt, &p.UpdatedAt, &p.TaxCode)
 	if err == sql.ErrNoRows {
 		return domain.Plan{}, errs.ErrNotFound
 	}
@@ -220,16 +219,13 @@ func (s *PostgresStore) CreatePlanTx(ctx context.Context, tx *sql.Tx, tenantID s
 func (s *PostgresStore) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error) {
 	id := postgres.NewID("hc_pln")
 	now := time.Now().UTC()
-	if p.BaseBillTiming == "" {
-		p.BaseBillTiming = domain.BillInArrears
-	}
 	created, err := scanPlan(tx.QueryRowContext(ctx, `
 		INSERT INTO plans (id, tenant_id, code, name, description, currency, billing_interval,
-			status, base_amount_cents, created_at, updated_at, tax_code, base_bill_timing)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12)
+			status, created_at, updated_at, tax_code)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)
 		RETURNING `+planColumns,
 		id, tenantID, p.Code, p.Name, postgres.NullableString(p.Description),
-		p.Currency, p.BillingInterval, p.Status, p.BaseAmountCents, now, p.TaxCode, p.BaseBillTiming))
+		p.Currency, p.BillingInterval, p.Status, now, p.TaxCode))
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
 			return domain.Plan{}, errs.AlreadyExists("code", fmt.Sprintf("plan code %q already exists", p.Code))
@@ -304,12 +300,12 @@ func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limi
 	return plans, total, rows.Err()
 }
 
-// UpdatePlan locks the plan FOR UPDATE, as a writer of plan content (ADR-130
-// §8 step 2), reads whether it is used, and writes what guard returns.
-// A subscription writer referencing the plan takes it FOR KEY SHARE, so it
-// waits for this write, and this write waits for it: "used" is read after
-// the lock, and a plan that is not used stays so until the commit.
-func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan, used bool) (domain.Plan, error)) (domain.Plan, error) {
+// UpdatePlan locks the plan FOR UPDATE and writes what guard returns from the
+// locked row. Without the lock, two updates at once would each read the plan,
+// and the one that commits second would put back the old value of a field
+// the first changed. Writers of plan content lock the plan first (ADR-130,
+// section 8).
+func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Plan{}, err
@@ -320,21 +316,17 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 	if err != nil {
 		return domain.Plan{}, err
 	}
-	used, err := planUsedTx(ctx, tx, id)
-	if err != nil {
-		return domain.Plan{}, err
-	}
-	p, err := guard(locked, used)
+	p, err := guard(locked)
 	if err != nil {
 		return domain.Plan{}, err
 	}
 	out, err := scanPlan(tx.QueryRowContext(ctx, `
-		UPDATE plans SET name = $1, description = $2, status = $3, base_amount_cents = $4,
-			updated_at = $5, tax_code = $6, base_bill_timing = $7
-		WHERE id = $8
+		UPDATE plans SET name = $1, description = $2, status = $3,
+			updated_at = $4, tax_code = $5
+		WHERE id = $6
 		RETURNING `+planColumns,
-		p.Name, postgres.NullableString(p.Description), p.Status, p.BaseAmountCents,
-		time.Now().UTC(), p.TaxCode, p.BaseBillTiming, p.ID))
+		p.Name, postgres.NullableString(p.Description), p.Status,
+		time.Now().UTC(), p.TaxCode, p.ID))
 	if err != nil {
 		return domain.Plan{}, err
 	}

@@ -104,12 +104,12 @@ func (r *lagRig) newMeter(key string) string {
 	return m["id"].(string)
 }
 
-// planWith creates a monthly in-arrears plan pricing meters at 1c per unit.
-func (r *lagRig) planWith(code string, base int64, meters ...string) string {
+// planWith creates a monthly plan pricing meters at 1c per unit.
+func (r *lagRig) planWith(code string, meters ...string) string {
 	r.t.Helper()
 	p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
 		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": base, "base_bill_timing": "in_arrears", "prices": centPrices(meters),
+		"prices": centPrices(meters),
 	}, http.StatusCreated)
 	return p["id"].(string)
 }
@@ -125,7 +125,7 @@ func (r *lagRig) planWith(code string, base int64, meters ...string) string {
 // the May event is flagged; count before the write → the replay is counted;
 // recompute billing_status on the replay → the 200 carries it.
 func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	api0, bf0 := afterCloseCount(t, "api"), afterCloseCount(t, "backfill")
 
 	out := r.postEvent("/v1/usage-events", "calls", "open-apr", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
@@ -186,7 +186,7 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 //
 // Mutation check: count prepared rows instead of inserted ones → 2.
 func TestUsageAfterClose_BatchCountsInsertedRowsOnly(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.postEvent("/v1/usage-events", "calls", "apr-1", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
 	r.run(lagB.Add(2 * time.Hour))
 	api0 := afterCloseCount(t, "api")
@@ -236,9 +236,9 @@ func litellmCall(id, user string, end time.Time, prompt, completion int) map[str
 // adapter's meter, 1c per token) on plan T, and no subscription yet.
 func newTokensRig(t *testing.T) (*lagRig, string) {
 	t.Helper()
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
-	return r, r.planWith("plan_t", 3000, tokens)
+	return r, r.planWith("plan_t", tokens)
 }
 
 // TestUsageAfterClose_LiteLLMCountsAfterClose: a LiteLLM call that ended in
@@ -280,7 +280,7 @@ func TestUsageAfterClose_LiteLLMCountsAfterClose(t *testing.T) {
 // flagged. Both are billed: the April event on April's invoice, the May event
 // on May's.
 func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	api0 := afterCloseCount(t, "api")
 	out := r.postEvent("/v1/usage-events", "calls", "apr-grace", lagB.Add(-10*time.Minute), lagB.Add(20*time.Minute), 40, http.StatusCreated)
 	wantStatus(t, "April event inside the grace", out, "")

@@ -65,7 +65,7 @@ func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 // Mutation: drop the ErrPeriodMoved mapping in the cancel handler → a 500,
 // which the idempotency layer stores and replays.
 func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
-	r := newLagRig(t, "in_arrears")
+	r := newLagRig(t)
 	cancelAt := lagP0.Add(15 * 24 * time.Hour)
 	runAt := lagB.Add(time.Hour)
 	const key = "idem-e2e-cancel-period-closed"
@@ -128,6 +128,7 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	}
 
 	resolver.set(nil)
+	r.ingest(lagB.AddDate(0, 0, 3), 150) // the second period's usage, for the final invoice
 	again := r.doKey(http.MethodPost, path, key, lagB.Add(15*24*time.Hour), nil)
 	if again.Code != http.StatusOK || again.Header().Get("Idempotent-Replayed") != "" {
 		t.Fatalf("resend with the same key: %d (replayed=%q) %s, want 200 from the handler",

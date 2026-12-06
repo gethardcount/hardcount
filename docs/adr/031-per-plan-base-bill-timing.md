@@ -1,12 +1,15 @@
 # ADR-031: Per-plan base bill_timing (in_advance vs in_arrears)
 
-**Status:** Accepted (amended 2026-06-01; amended 2026-11-29: a cancel keeps the fee billed in advance); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (`base_bill_timing` has no default above a base of 0; `in_advance` at a base of 0 is refused), built in PR-4 (#1386)
+**Status:** Deprecated (2026-12-06: a plan has no base fee, see the [amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Accepted (amended 2026-06-01; amended 2026-11-29: a cancel keeps the fee billed in advance); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (`base_bill_timing` has no default above a base of 0; `in_advance` at a base of 0 is refused), built in PR-4 (#1386)
 **Date:** 2026-05-14
 **Related**: ADR-028 (period loop), `project_billing_timing_model.md`, `feedback_stripe_parity_framing.md`
 
 **Amended by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23 and built in PR-4 (#1386). Where this ADR differs, ADR-130 describes the code. `base_bill_timing` has no default when the base fee is above 0, so a plan must name it; with a base of 0 it is stored `in_arrears`, and `in_advance` is refused (PR-4). Usage still bills in arrears.
 
 ## Summary
+
+**Not in force since 2026-12-06:** a plan has no base fee, so it has no
+bill timing. It is kept as the record of what was decided.
 
 Each plan has a `base_bill_timing`: `in_arrears` (the default) bills the base fee at the end of each period, and `in_advance` bills it at the start, with a first invoice when the subscription is created. Usage always bills in arrears, because its quantity is unknown until the period ends. On a mid-period cancel of an `in_advance` plan, the unused base of a paid invoice is credited back. Amended 2026-06-01: an unpaid prebilled invoice is voided when no time was used, or else reduced to the used part with a credit note. Status: active, amended; [ADR-048](048-credit-clawback-tax-reversal.md) and [ADR-118](118-cancel-and-swap-relief-in-the-change-transaction.md) later changed how this relief is written. Amended 2026-11-29: a cancel keeps the fee billed in advance, paid or not, and credits nothing; the relief is removed.
 
@@ -102,3 +105,11 @@ A cancel keeps a base fee billed in advance, paid or not, and bills only
 what was used and not yet billed. A cancel that finds an ended period not
 billed yet bills it first, as the billing run would: the fee in advance
 for the period the cancel lands in is billed and kept.
+
+## Amendment 2026-12-06: a plan has no base fee
+
+A plan bills only its usage prices, at the end of each period (migration
+00271). `base_amount_cents` and `base_bill_timing` are gone from the plan,
+the API and recipes, and with them the invoice a create made for a fee
+billed in advance and the proration of a fee. Invoices already issued keep
+their `base_fee` lines and the `subscription_create` reason, and still read.

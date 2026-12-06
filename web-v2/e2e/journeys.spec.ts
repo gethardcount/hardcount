@@ -200,18 +200,10 @@ test('a customer already on the plan is not put on it again', async ({ page }) =
   expect(subs.data.map(s => s.id)).toEqual([first.id])
 })
 
-// A plan billed in advance: a subscription that starts bills its first month
-// at once.
-function createAdvancePlan(): Promise<Plan> {
-  const id = uniq()
-  return api<Plan>('POST', '/plans', {
-    code: `e2e-adv-${id}`, name: `E2E Advance ${id}`, currency: 'USD',
-    billing_interval: 'monthly', base_amount_cents: 4900, base_bill_timing: 'in_advance',
-  })
-}
-
-test('a new subscription starts now and bills its first month', async ({ page }) => {
-  const plan = await createAdvancePlan()
+// A subscription bills nothing when it starts: its first invoice is its first
+// period's close.
+test('a new subscription starts now and bills nothing yet', async ({ page }) => {
+  const plan = await createPlan()
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
@@ -222,7 +214,7 @@ test('a new subscription starts now and bills its first month', async ({ page })
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
   expect(subs.data.map(s => s.status)).toEqual(['active'])
-  expect(await invoicesFor(customer.id)).toHaveLength(1)
+  expect(await invoicesFor(customer.id)).toHaveLength(0)
 })
 
 test('the invoices list names an open invoice Open, and its page shows the subtotal and amount due', async ({ page }) => {
@@ -386,12 +378,12 @@ test('a canceled subscription reads "Ended", never "Renews"', async ({ page }) =
 })
 
 test('a next-invoice preview with no lines says no invoice is expected, with no empty table', async ({ page }) => {
-  // A plan with no base fee and no prices bills nothing, so the preview has
-  // no lines and no warning.
+  // A plan with no prices bills nothing, so the preview has no lines and no
+  // warning.
   const id = uniq()
   const plan = await api<Plan>('POST', '/plans', {
     code: `e2e-free-${id}`, name: `E2E Free ${id}`, currency: 'USD',
-    billing_interval: 'monthly', base_amount_cents: 0, base_bill_timing: 'in_arrears',
+    billing_interval: 'monthly',
   })
   const customer = await createCustomer()
   const sub = await createSubscription(customer.id, plan.id)
@@ -803,7 +795,7 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
     event_name: `e2e_gb_hours_${id}`, name: `E2E GB-hours ${id}`, unit: 'GB-hour',
   })
   const plan = await api<Plan>('POST', '/plans', {
-    code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD', billing_interval: 'monthly', base_amount_cents: 0,
+    code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD', billing_interval: 'monthly',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '1' }],
   })
   const customer = await createCustomer()
@@ -1510,7 +1502,6 @@ test('held usage released into a plan with no matching price says so', async ({ 
   // A plan that prices tokens for another model only.
   const plan = await api<{ id: string }>('POST', '/plans', {
     code: `noprice-${id}`, name: `No price ${id}`, currency: 'USD', billing_interval: 'monthly',
-    base_amount_cents: 0, base_bill_timing: 'in_arrears',
     prices: [{ meter_id: tokens.id, dimension_match: { model: 'claude-other' }, mode: 'per_unit', unit_amount_cents: '1' }],
   })
   const customer = await api<Customer>('POST', '/customers', {

@@ -2,41 +2,41 @@ package billing_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
+	"github.com/gethardcount/hardcount/internal/usage"
+	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E: ADR-012 snaps the first
-// period start BACKWARD to the creation day's midnight, and the create opens
-// the subscription's billing interval at that period start, not at the raw creation
-// instant. The close then bills a full base for the first period, not
-// "prorated 30/31 days" (found live, FLOW I1 invoice NIM-000247).
+// TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E: ADR-012 snaps the
+// first period start BACKWARD to the creation day's midnight, and the create
+// opens the subscription's billing interval at that period start, not at the
+// raw creation instant. The close then bills usage from midnight: a call at
+// 00:00, before the create, is on the first invoice (found live, FLOW I1
+// invoice NIM-000247).
 //
 // Unlike TestFullBillingCycle_E2E (which backdates the period to a fixed
 // past date, so the creation instant falls outside it), this test derives
 // the period from the actual creation day's snap — never hardcode dates here:
 // a test that stamps a wall-clock instant into a hardcoded period passes only
 // while real-now is inside that period.
-func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
+func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
 
 	customerStore := customer.NewPostgresStore(db)
-	pricingStore := pricing.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)
 	invoiceStore := invoice.NewPostgresStore(db)
 
@@ -49,14 +49,7 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	plan, err := pricingStore.CreatePlan(ctx, tenantID, domain.Plan{
-		Code: "first-period", Name: "First Period Plan", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 2900,
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	plan, meter := billedPlan(t, ctx, db, tenantID, "first-period")
 
 	// The ADR-012 first period for a sub created RIGHT NOW (default org
 	// TZ = UTC): day-snapped start, one anniversary month forward —
@@ -76,6 +69,11 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 		t.Fatalf("create subscription: %v", err)
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, anchorDay)
+	if _, err := usage.NewPostgresStore(db).Ingest(ctx, tenantID, domain.UsageEvent{
+		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(2900), Timestamp: periodStart,
+	}); err != nil {
+		t.Fatalf("usage at midnight: %v", err)
+	}
 
 	// The interval opens at the period start, though the subscription was
 	// created later that day.
@@ -111,18 +109,14 @@ func TestFirstPeriod_CreatedMidDay_BillsFullBase_E2E(t *testing.T) {
 		t.Fatalf("list line items: %v", err)
 	}
 	if len(items) != 1 {
-		t.Fatalf("expected 1 base line item, got %d", len(items))
+		t.Fatalf("expected 1 usage line item, got %d", len(items))
 	}
 	li := items[0]
-	// Full $29: the interval opens at the period start, so the first
-	// period is one whole segment.
-	if li.AmountCents != 2900 {
-		t.Errorf("base fee: got %d, want 2900 (full first period per ADR-012)", li.AmountCents)
-	}
-	if strings.Contains(li.Description, "prorated") {
-		t.Errorf("base line claims proration on a full first period: %q", li.Description)
+	// The interval opens at the period start, so the midnight call is billed.
+	if li.LineType != domain.LineTypeUsage || li.AmountCents != 2900 {
+		t.Errorf("line: %s %dc, want usage 2900c (the call at midnight, per ADR-012)", li.LineType, li.AmountCents)
 	}
 	if li.BillingPeriodStart == nil || !li.BillingPeriodStart.Equal(periodStart) {
-		t.Errorf("base line period start: got %v, want %v (the invoice period, not the creation instant)", li.BillingPeriodStart, periodStart)
+		t.Errorf("usage line period start: got %v, want %v (the invoice period, not the creation instant)", li.BillingPeriodStart, periodStart)
 	}
 }

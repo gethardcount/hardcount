@@ -297,8 +297,7 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	// Operator already has a foreign plan under the recipe's default plan_code.
 	pre, _, err := f.pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "ai_api_pro", Name: "Operator Pro", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseAmountCents: 9900,
-		BaseBillTiming: domain.BillInAdvance,
+		BillingInterval: domain.BillingMonthly,
 	})
 	if err != nil {
 		t.Fatalf("pre-create plan: %v", err)
@@ -334,8 +333,11 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPlan: %v", err)
 	}
-	if got.Code != "ai_api_pro" || got.BaseBillTiming != domain.BillInAdvance || got.BaseAmountCents != 9900 {
-		t.Errorf("operator's plan was mutated: code=%s timing=%s base=%d, want ai_api_pro/in_advance/9900 (never touched)", got.Code, got.BaseBillTiming, got.BaseAmountCents)
+	if got.Code != "ai_api_pro" || got.Name != "Operator Pro" {
+		t.Errorf("operator's plan was mutated: code=%s name=%s, want ai_api_pro/Operator Pro (never touched)", got.Code, got.Name)
+	}
+	if meters, err := f.pricingSvc.PlanMeterIDs(ctx, tenantID, pre.ID); err != nil || len(meters) != 0 {
+		t.Errorf("operator's plan gained prices: meters %v, %v", meters, err)
 	}
 }
 

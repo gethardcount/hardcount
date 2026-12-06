@@ -153,7 +153,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The store queued subscription.created in the create's transaction
-	// (PostgresStore.CreateWithBill); the handler sends no event.
+	// (PostgresStore.CreateWithCheck); the handler sends no event.
 
 	h.respondSub(w, r, http.StatusCreated, sub)
 }

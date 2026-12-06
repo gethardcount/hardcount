@@ -29,14 +29,10 @@ export interface InvoicePreview {
   plan_name: string;
   /**
      * Start of the period the invoice would bill (included): the
-     * previewed window, or, when a plan on the subscription bills its
-     * fee in advance, the period after it, as on the real invoice.
+     * previewed window.
      */
   billing_period_start: string;
-  /**
-     * End of the period the invoice would bill (not included). Shifts
-     * with `billing_period_start` when a fee is billed in advance.
-     */
+  /** End of the period the invoice would bill (not included). */
   billing_period_end: string;
   /** The lines the invoice would have. An empty list when nothing would be billed. */
   lines: InvoicePreviewLine[];

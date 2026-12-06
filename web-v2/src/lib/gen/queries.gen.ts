@@ -5011,8 +5011,7 @@ export const getCreatePlanUrl = () => {
 /**
  * Creates an active plan and its usage prices in one request: if any
  * price is refused, nothing is created. Every price takes the plan's
- * currency. `base_bill_timing` is required when the base fee is above 0.
- * The create is written to the audit log.
+ * currency. The create is written to the audit log.
  * @summary Create a plan
  */
 export const createPlan = async (createPlanBody: CreatePlanBody, options?: RequestInit): Promise<PlanDetail> => {
@@ -5299,10 +5298,8 @@ export const getUpdatePlanUrl = (id: string,) => {
  * `billing_interval` cannot be changed: sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
- * `base_amount_cents` and `base_bill_timing` cannot change while the
- * plan is used (`used` on Get plan): create a new plan instead. A plan
- * with no base fee must be `in_arrears`. `name`, `description`,
- * `tax_code` and `status` change at once. The change is written to the audit log.
+ * `name`, `description`, `tax_code` and `status` change at once. The
+ * change is written to the audit log.
  * @summary Update a plan
  */
 export const updatePlan = async (id: string,
@@ -5747,14 +5744,12 @@ export const getCreateSubscriptionUrl = () => {
  * The plan's currency must match the customer's billing profile and
  * the customer's other `active` subscriptions; canceled ones do not
  * count. The customer may have no other `active` subscription on the
- * plan or scheduled to move to it, and the plan may not bill a meter
+ * plan, and the plan may not bill a meter
  * that another `active` subscription of the customer bills. The
  * customer and the plan must not be archived.
  *
- * A subscription whose plan bills a non-zero base fee in advance is
- * saved together with its first invoice, in one database transaction:
- * both are saved, or neither is. The invoice is then collected like
- * any other invoice.
+ * A subscription bills nothing when it is created: its first invoice
+ * comes when its first period ends.
  *
  * Sends the `subscription.created` webhook event.
  * @summary Create a subscription
@@ -6142,18 +6137,14 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * subscription. Takes no body.
  *
  * In the transaction that cancels it, Hardcount writes the final
- * invoice for the part of the current period that has been used:
- * usage, and base fees billed in arrears, prorated to the cancel.
- * After the transaction commits, the final invoice is collected. A
- * base fee billed in advance is kept, paid or not, and no invoice
- * that already exists changes: an unpaid one stays owed, and its
- * payment retries go on. To give money back, issue a credit note.
+ * invoice for the usage in the part of the current period that has
+ * been used. After the transaction commits, the final invoice is
+ * collected. No invoice that already exists changes: an unpaid one
+ * stays owed, and its payment retries go on. To give money back,
+ * issue a credit note.
  *
  * If a billing period has already ended, it is billed first, as the
- * billing run would bill it. With plans that bill a base fee in
- * advance, that bills the fee for the period the cancel lands in,
- * and the fee is kept: to end a subscription without it, cancel
- * before the period ends. The canceled subscription keeps its last `current_billing_period_*` and
+ * billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and
  * `next_billing_at`; nothing is billed at that time.
  *
  * Sends the `subscription.canceled` webhook event.
@@ -7321,9 +7312,8 @@ export const getCreateInvoicePreviewUrl = () => {
  * included.
  *
  * Without `period`, the preview mirrors the invoice the subscription's
- * current period will close with: base fees prorate for a short first
- * period, and each meter's usage counts only while a plan carrying it
- * was on the subscription. With an explicit `period`, it is a flat
+ * current period will close with: each meter's usage counts only while
+ * a plan carrying it was on the subscription. With an explicit `period`, it is a flat
  * estimate over that window, at today's prices.
  *
  * Without `subscription_id`, Hardcount uses the customer's active
@@ -11654,7 +11644,7 @@ export const getGetCustomerMarginUrl = (id: string,
 /**
  * The customer's rated usage revenue against the provider cost stamped
  * on its usage events, for a window. It is a usage unit-economics view:
- * base fees, credits and taxes are not included. Per-model margin shows
+ * credits and taxes are not included. Per-model margin shows
  * only where the price that billed the usage names the model; other
  * revenue is reported as unattributed, never split by a guess. Provider
  * costs never appear on the public cost dashboard.
@@ -11965,8 +11955,8 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax, base fees billed at
- * period end, and amounts due on unpaid invoices. A usage-only key
+ * Not included, so the figure can read high: tax and amounts due on
+ * unpaid invoices. A usage-only key
  * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */

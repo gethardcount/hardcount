@@ -1,9 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -40,9 +40,13 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 	assertStatus(t, resp, 201)
 	custID := readJSON(t, resp)["id"].(string)
 
+	resp = doPost(t, ts, "/v1/meters", auth, map[string]any{"event_name": "month_end_calls", "name": "Calls", "unit": "calls"})
+	assertStatus(t, resp, 201)
+	meterID := readJSON(t, resp)["id"].(string)
 	resp = doPost(t, ts, "/v1/plans", auth, map[string]any{
 		"code": "month-end-mo", "name": "Month End Monthly", "currency": "USD",
-		"billing_interval": "monthly", "base_amount_cents": 5000, "base_bill_timing": "in_arrears", "status": "active",
+		"billing_interval": "monthly", "status": "active",
+		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "100"}},
 	})
 	assertStatus(t, resp, 201)
 	planID := readJSON(t, resp)["id"].(string)
@@ -107,42 +111,36 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 
 	// --- expected amounts, derived from this test's inputs (issue #988) ---
 	//
-	// Inputs: one item on a plan with
-	// base_amount_cents 5000, monthly, base_bill_timing omitted (pricing
-	// defaults it to in_arrears), no meters, no credit grant, and
-	// no tax setup on a freshly bootstrapped tenant.
+	// Inputs: a monthly plan pricing one meter at 100c a call, 50 calls in
+	// each period, no credit grant, and no tax setup on a freshly
+	// bootstrapped tenant.
 	//
-	// Engine rules that decide the number:
-	//   - in_arrears: each cycle close bills the period that just ENDED,
-	//     so close i bills [periodStart_i, ends[i]] (periodStart_0 is the
-	//     Jan 31 00:00 snap of the 10:00 start, ADR-012).
-	//   - A base fee is prorated only when the billed days are FEWER than a
-	//     full cycle measured from the period start (emitBaseSegmentLine:
-	//     segDays < fullCycleDays, or periodDays < fullCycleDays). Every
-	//     period here runs anchor boundary → anchor boundary, so it IS a full
-	//     cycle by definition (ADR-055 clamps the 31st to Feb 28 / Apr 30 and
-	//     restores it after). The days differ (28, 30, 31) but the fee is a
-	//     flat monthly price, not a per-day one, so each period bills the
-	//     whole 5000.
-	//     Day counts checked by hand: Jan31→Feb28 = 28 of a 28-day cycle;
-	//     Feb28→Mar31 = 31 days against a cycle of 28 if the anchor is
-	//     re-derived from the clamped Feb 28 start (31 ≥ 28, so still not
-	//     prorated); Mar31→Apr30 = 30/30; Apr30→May31 = 31 vs 30; and so on.
-	//     No period is SHORTER than its cycle, so no proration fires.
-	//   - So per invoice: one base_fee line, quantity 1, unit 5000, amount
-	//     5000, no "prorated" in its description; subtotal = 5000 (sum of
-	//     the one line); discount 0; tax 0 (no tax provider configured);
-	//     total = 5000 + 0 - 0 = 5000.
-	// The doctor only checks total = subtotal + tax - discount, which a
-	// self-consistent wrong amount (e.g. a 31/28-prorated 5536) would pass.
+	// Each cycle close bills the period that just ENDED, so close i bills
+	// [periodStart_i, ends[i]] (periodStart_0 is the Jan 31 00:00 snap of the
+	// 10:00 start, ADR-012). Per invoice: one usage line, quantity 50, amount
+	// 5000; subtotal = 5000 (the one line); discount 0; tax 0 (no tax provider
+	// configured); total = 5000. The doctor only checks total = subtotal +
+	// tax - discount, which a self-consistent wrong amount (the usage of two
+	// periods, say) would pass.
 	const (
-		wantBaseCents     = int64(5000) // the plan's base_amount_cents
-		wantLines         = 1           // base fee only: no meters, no tax lines
+		callsPerPeriod    = 50
+		wantLineCents     = int64(5000) // 50 calls at 100c
+		wantLines         = 1           // the one usage line: no tax lines
 		wantDiscountCents = int64(0)
 		wantTaxCents      = int64(0)
-		wantSubtotalCents = wantBaseCents                                        // sum of the single line
+		wantSubtotalCents = wantLineCents                                        // sum of the single line
 		wantTotalCents    = wantSubtotalCents + wantTaxCents - wantDiscountCents // 5000
 	)
+	// useCalls reports the period's calls at the wall clock's instant, which
+	// is inside the open period.
+	useCalls := func(step int) {
+		t.Helper()
+		resp := doPost(t, ts, "/v1/usage-events", auth, map[string]any{
+			"external_customer_id": "month_end_cust", "event_name": "month_end_calls", "quantity": callsPerPeriod,
+			"idempotency_key": fmt.Sprintf("month-end-%d", step),
+		})
+		assertStatus(t, resp, 201)
+	}
 
 	num := func(m map[string]any, k string) int64 {
 		t.Helper()
@@ -205,7 +203,7 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 			t.Fatalf("step %d: response has no invoice object: %v", step, body)
 		}
 		if !sameDay(inv["billing_period_start"], periodStart) || !sameDay(inv["billing_period_end"], periodEnd) {
-			t.Errorf("step %d: invoice period = %v → %v, want %s → %s (in_arrears bills the period that just closed)",
+			t.Errorf("step %d: invoice period = %v → %v, want %s → %s (a close bills the period that just ended)",
 				step, inv["billing_period_start"], inv["billing_period_end"], periodStart.Format("2006-01-02"), periodEnd.Format("2006-01-02"))
 		}
 		if got := num(inv, "subtotal_cents"); got != wantSubtotalCents {
@@ -228,26 +226,21 @@ func TestE2E_MonthEndAnchor_SurvivesTheClose(t *testing.T) {
 			t.Fatalf("step %d: %d line items, want %d: %v", step, len(items), wantLines, items)
 		}
 		li := items[0].(map[string]any)
-		if lt, _ := li["line_type"].(string); lt != "base_fee" {
-			t.Errorf("step %d: line_type = %q, want base_fee", step, lt)
+		if lt, _ := li["line_type"].(string); lt != "usage" {
+			t.Errorf("step %d: line_type = %q, want usage", step, lt)
 		}
-		if got := li["quantity"]; got != "1" {
-			t.Errorf("step %d: line quantity = %v, want \"1\"", step, got)
+		if got := li["quantity"]; got != strconv.Itoa(callsPerPeriod) {
+			t.Errorf("step %d: line quantity = %v, want \"%d\"", step, got, callsPerPeriod)
 		}
-		if got, want := li["unit_amount_decimal"], strconv.FormatInt(wantBaseCents, 10); got != want {
-			t.Errorf("step %d: line unit_amount_decimal = %v, want %q", step, got, want)
-		}
-		if got := num(li, "amount_cents"); got != wantBaseCents {
-			t.Errorf("step %d: line amount_cents = %d, want %d", step, got, wantBaseCents)
-		}
-		if d, _ := li["description"].(string); strings.Contains(d, "prorated") {
-			t.Errorf("step %d: line description %q says prorated, but every period is a full anchored cycle", step, d)
+		if got := num(li, "amount_cents"); got != wantLineCents {
+			t.Errorf("step %d: line amount_cents = %d, want %d", step, got, wantLineCents)
 		}
 	}
 
 	periodStart := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC) // ADR-012 snap of the 10:00 start
 	for i := 0; i < len(ends)-1; i++ {
 		step := i + 1
+		useCalls(step)
 		tickAt(t, srv, wall, tenantID, ends[i].Add(26*time.Hour)) // past boundary i, well short of boundary i+1
 
 		// One close per tick: the new open period must end at ends[i+1]…

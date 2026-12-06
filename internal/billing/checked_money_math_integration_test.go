@@ -2,13 +2,8 @@ package billing_test
 
 import (
 	"errors"
-	"fmt"
-	"math"
-	"math/big"
 	"testing"
 	"time"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -21,26 +16,6 @@ import (
 // invoice path the invoice is refused (nothing is written, and the close is
 // retried); on a read path (preview, live balance) the read fails. Inside int64 every amount is what it was.
 
-// prorated is fee × num / den rounded half to even, worked exactly.
-func prorated(fee int64, num, den int) int64 {
-	p := new(big.Int).Mul(big.NewInt(fee), big.NewInt(int64(num)))
-	q, r := new(big.Int).QuoRem(p, big.NewInt(int64(den)), new(big.Int))
-	twice := new(big.Int).Mul(r, big.NewInt(2))
-	if c := twice.Cmp(big.NewInt(int64(den))); c > 0 || (c == 0 && q.Bit(0) == 1) {
-		q.Add(q, big.NewInt(1))
-	}
-	if !q.IsInt64() {
-		panic(fmt.Sprintf("prorated(%d, %d, %d) does not fit int64", fee, num, den))
-	}
-	return q.Int64()
-}
-
-// setBase gives the fixture plan an in_arrears base fee.
-func setBase(t *testing.T, lf *liveFixture, base int64) {
-	t.Helper()
-	lf.exec(t, `UPDATE plans SET base_amount_cents = $1 WHERE id = $2`, base, lf.planID)
-}
-
 // closeNow ends the period just ahead of now and runs the real close.
 func closeNow(t *testing.T, lf *liveFixture) (int, []billing.SubBillError) {
 	t.Helper()
@@ -48,152 +23,6 @@ func closeNow(t *testing.T, lf *liveFixture) (int, []billing.SubBillError) {
 	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
 	time.Sleep(time.Until(newEnd.Add(500 * time.Millisecond)))
 	return lf.engine.RunCycleForTenant(lf.ctx, lf.tenantID, 50)
-}
-
-// baseLine is the one base-fee line of the invoice, and the days it was
-// prorated over, read from its description. It bills one fee: its quantity is
-// 1 and its unit amount is its amount.
-func baseLine(t *testing.T, lf *liveFixture, inv domain.Invoice) (domain.InvoiceLineItem, int, int) {
-	t.Helper()
-	lines, err := lf.invStore.ListLineItems(lf.ctx, lf.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("list lines: %v", err)
-	}
-	for _, l := range lines {
-		if l.LineType != domain.LineTypeBaseFee {
-			continue
-		}
-		var num, den int
-		if _, err := fmt.Sscanf(l.Description, "Metered Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
-			t.Fatalf("base line %q is not prorated: %v", l.Description, err)
-		}
-		if l.Quantity != 1 || l.UnitAmountCents != l.AmountCents {
-			t.Errorf("base line quantity %d, unit %d; want 1, and the unit amount %d", l.Quantity, l.UnitAmountCents, l.AmountCents)
-		}
-		return l, num, den
-	}
-	t.Fatalf("invoice %s has no base-fee line", inv.ID)
-	return domain.InvoiceLineItem{}, 0, 0
-}
-
-// A full fee this large fits int64 cents; × the days did not, and wrapped.
-var baseFeeCases = []struct {
-	name string
-	base int64
-}{
-	{name: "4e18 full fee, prorated", base: 4_000_000_000_000_000_000},
-	{name: "MaxInt64 full fee, prorated", base: math.MaxInt64},
-}
-
-// The period close prorates the in_arrears base (here 3 of a month's days,
-// the fixture's period so far). The proration is exact for every full fee.
-func TestCheckedMath_CloseBaseFee(t *testing.T) {
-	for _, tc := range baseFeeCases {
-		t.Run(tc.name, func(t *testing.T) {
-			lf := newLiveFixture(t, "Checked Close "+tc.name, 0)
-			setBase(t, lf, tc.base)
-			generated, failures := closeNow(t, lf)
-			invs := lf.listInvoices(t, lf.ctx)
-			if len(failures) > 0 || generated != 1 || len(invs) != 1 {
-				t.Fatalf("close: generated=%d failures=%v invoices=%d, want 1 invoice", generated, failures, len(invs))
-			}
-			line, num, den := baseLine(t, lf, invs[0])
-			want := prorated(tc.base, num, den)
-			if line.AmountCents != want || invs[0].SubtotalCents != want || invs[0].TotalAmountCents != want {
-				t.Errorf("base line %d, subtotal %d, total %d; want %d (%d × %d/%d)",
-					line.AmountCents, invs[0].SubtotalCents, invs[0].TotalAmountCents, want, tc.base, num, den)
-			}
-		})
-	}
-}
-
-// The immediate cancel bills the in_arrears base prorated to the cancel,
-// with the same math.
-func TestCheckedMath_CancelBaseFee(t *testing.T) {
-	for _, tc := range baseFeeCases {
-		t.Run(tc.name, func(t *testing.T) {
-			lf := newLiveFixture(t, "Checked Cancel "+tc.name, 0)
-			setBase(t, lf, tc.base)
-			sub, err := lf.subStore.Get(lf.ctx, lf.tenantID, lf.subID)
-			if err != nil {
-				t.Fatalf("get sub: %v", err)
-			}
-			now := time.Now().UTC()
-			sub.Status, sub.CanceledAt = domain.SubscriptionCanceled, &now
-			inv, err := lf.engine.BillFinalOnCancel(lf.ctx, sub)
-			invs := lf.listInvoices(t, lf.ctx)
-			if err != nil || inv.ID == "" || len(invs) != 1 {
-				t.Fatalf("cancel: err=%v invoice=%q invoices=%d, want one invoice", err, inv.ID, len(invs))
-			}
-			line, num, den := baseLine(t, lf, invs[0])
-			if want := prorated(tc.base, num, den); line.AmountCents != want || invs[0].TotalAmountCents != want {
-				t.Errorf("base line %d, total %d; want %d (%d × %d/%d)", line.AmountCents, invs[0].TotalAmountCents, want, tc.base, num, den)
-			}
-		})
-	}
-}
-
-// The operator preview of the period (the close's own base-fee math) shows
-// the same amount. The explicit-window estimate bills the full fee.
-func TestCheckedMath_PreviewBaseFee(t *testing.T) {
-	for _, tc := range baseFeeCases {
-		t.Run(tc.name, func(t *testing.T) {
-			lf := newLiveFixture(t, "Checked Preview "+tc.name, 0)
-			setBase(t, lf, tc.base)
-			// A 20-day period is shorter than any month, so the preview
-			// prorates the base on every date. The fixture's own 30-day
-			// period is a full month when it starts in a 30-day month, and
-			// then nothing is prorated.
-			const previewDays = 20
-			lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`,
-				lf.cycleStart.Add(previewDays*24*time.Hour), lf.subID)
-			svc := billing.NewPreviewService(lf.engine, customer.NewPostgresStore(lf.db), lf.subStore)
-			got, err := svc.CreatePreview(lf.ctx, lf.tenantID, billing.CreatePreviewRequest{CustomerID: lf.customerID, SubscriptionID: lf.subID})
-			if err != nil {
-				t.Fatalf("preview: %v", err)
-			}
-			var base *billing.PreviewLine
-			for i := range got.Lines {
-				if got.Lines[i].LineType == "base_fee" {
-					base = &got.Lines[i]
-				}
-			}
-			if base == nil {
-				t.Fatalf("preview has no base line: %+v", got.Lines)
-			}
-			var num, den int
-			if _, err := fmt.Sscanf(base.Description, "Metered Plan - base fee (prorated %d/%d days)", &num, &den); err != nil {
-				t.Fatalf("preview base line %q is not prorated: %v", base.Description, err)
-			}
-			if num != previewDays {
-				t.Fatalf("preview prorated %d/%d days, want %d days", num, den, previewDays)
-			}
-			if want := prorated(tc.base, num, den); base.AmountCents != want || len(got.Totals) != 1 || got.Totals[0].AmountCents != want {
-				t.Errorf("preview base %d, totals %+v; want %d", base.AmountCents, got.Totals, want)
-			}
-			if !base.Quantity.Equal(decimal.NewFromInt(1)) || base.UnitAmountCents != base.AmountCents {
-				t.Errorf("preview base quantity %s, unit %d; want 1, and the unit amount %d", base.Quantity, base.UnitAmountCents, base.AmountCents)
-			}
-
-			// The explicit window bills the full fee.
-			start := lf.cycleStart
-			end := start.Add(24 * time.Hour)
-			win, err := svc.CreatePreview(lf.ctx, lf.tenantID, billing.CreatePreviewRequest{
-				CustomerID: lf.customerID, SubscriptionID: lf.subID, Period: billing.CreatePreviewPeriod{From: start, To: end},
-			})
-			if err != nil {
-				t.Fatalf("window preview: %v", err)
-			}
-			if len(win.Totals) != 1 || win.Totals[0].AmountCents != tc.base {
-				t.Errorf("window preview totals %+v, want %d", win.Totals, tc.base)
-			}
-			want := billing.PreviewLine{LineType: "base_fee", Description: "Metered Plan - base fee", Quantity: decimal.NewFromInt(1), UnitAmountCents: tc.base, AmountCents: tc.base}
-			if len(win.Lines) == 0 || win.Lines[0].LineType != want.LineType || win.Lines[0].Description != want.Description ||
-				!win.Lines[0].Quantity.Equal(want.Quantity) || win.Lines[0].UnitAmountCents != want.UnitAmountCents || win.Lines[0].AmountCents != want.AmountCents {
-				t.Errorf("window preview lines %+v, want the base-fee line first: %+v", win.Lines, want)
-			}
-		})
-	}
 }
 
 // twoHugeBuckets gives the fixture meter two pricing buckets at

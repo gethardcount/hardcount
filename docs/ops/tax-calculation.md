@@ -37,7 +37,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 1. Connect Stripe under **Settings → Payments**, in each mode you use. Test mode and live mode use separate Stripe keys, so connect both.
 2. In your Stripe account, add your tax registrations.
-3. Choose **Stripe Tax** and save. You can also set a **Default product tax code**. Stripe uses it for usage, and for the base fee of a plan that does not name its own `tax_code`. Left empty, Hardcount saves `txcd_10103001`, Stripe's code for software as a service bought by a business.
+3. Choose **Stripe Tax** and save. You can also set a **Default product tax code**. Stripe uses it for usage. Left empty, Hardcount saves `txcd_10103001`, Stripe's code for software as a service bought by a business.
 4. Make sure each customer has a full address, at least the country. Stripe Tax cannot work out tax without it.
 
    **You see:** the next invoice has a tax line that matches Stripe's calculation.
@@ -118,7 +118,7 @@ The query lists every invoice of the shapes above, and some that are right:
 - A draft that waits for tax since billing built it is listed with the failed refreshes.
 - `s.tax_inclusive` is the account's setting today. If an account turned tax-inclusive pricing off since then, remove that condition to list its invoices too.
 
-**Fix.** For each row, work out what the invoice's lines should charge: the plan's base fee and the period's usage at the plan's prices. With tax-inclusive pricing, that sum is the right total. If the stored total is lower, the customer was under-billed by the difference.
+**Fix.** For each row, work out what the invoice's lines should charge: the base fee the plan charged, if it had one, and the period's usage at the plan's prices. With tax-inclusive pricing, that sum is the right total. If the stored total is lower, the customer was under-billed by the difference.
 
 - A draft: void it (`POST /v1/invoices/{id}/void`) and bill the period on a [one-off invoice](../concepts/invoices.md#when-hardcount-makes-an-invoice). Or finalize it and bill the difference on a one-off invoice.
 - A finalized or paid invoice: bill the difference on a one-off invoice.
@@ -127,7 +127,7 @@ A one-off invoice is taxed when you finalize it, so with tax-inclusive pricing t
 
 ### Credits for unused time on tax-inclusive prices
 
-**Who is affected:** accounts that have, or had, tax-inclusive pricing on, and that ran a release that credited unused prepaid time. Hardcount now credits none: a cancel keeps a fee billed in advance.
+**Who is affected:** accounts that have, or had, tax-inclusive pricing on, and that ran a release that credited unused prepaid time. Hardcount now credits none.
 
 **Credits already issued too high.** Before migration 00228, a credit for unused prepaid time on an invoice whose prices included tax was grossed up for tax a second time. A cancel or a plan swap with half of a 120.00 month (20% tax included) unused credited 72.00, not 60.00. A quantity decrease, a downgrade or an item removal was over-credited by the tax rate the same way: 10 → 5 seats with half of a 120.00 month left credited 36.00, not 30.00. This lists the credit notes those changes wrote before the upgrade; `correct_total_cents` is what the note would have been. Run it in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)):
 

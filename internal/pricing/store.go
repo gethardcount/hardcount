@@ -42,7 +42,7 @@ type Store interface {
 	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked
 	// and whether it is used (ADR-130 §5), and writes what guard returns,
 	// all on one transaction.
-	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan, used bool) (domain.Plan, error)) (domain.Plan, error)
+	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error)
 	// PlanUsed reports whether the plan is used (ADR-130 §5).
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
 

@@ -112,7 +112,7 @@ func perUnit(meterID, cents string, match map[string]string) map[string]any {
 	return map[string]any{"meter_id": meterID, "dimension_match": m, "mode": "per_unit", "unit_amount_cents": cents}
 }
 
-// plan creates a monthly in_arrears plan with no base fee and prices, and
+// plan creates a monthly plan with prices, and
 // returns its id and its prices' ids in order.
 func (r *ppRig) plan(code string, prices ...map[string]any) (string, []string) {
 	r.t.Helper()
@@ -743,49 +743,6 @@ func TestE2E_PlanPrices_OverrideDeletedMidPeriod(t *testing.T) {
 	r.ingest(p2.Add(2*time.Hour), "pp-odm", "calls", 10, p2.Add(time.Hour), nil)
 	r.run(p3.Add(time.Hour))
 	wantUsage(t, "P2: list again", r.cycle(sub, p2), map[string]int64{ids[0]: 100})
-}
-
-// TestE2E_PlanPrices_BaseBillTiming: base_bill_timing is required when the
-// base fee is above 0, defaults to in_arrears at 0, and in_advance with a
-// base of 0 is refused on create and on PATCH (ADR-130 §14). A PATCH can set
-// the base fee to 0 (B9).
-func TestE2E_PlanPrices_BaseBillTiming(t *testing.T) {
-	r := newPPRig(t, "base bill timing")
-	plan := func(base int64, timing string) (int, map[string]any) {
-		body := map[string]any{"code": fmt.Sprintf("p%d%s", base, timing), "name": "p", "currency": "USD", "billing_interval": "monthly", "base_amount_cents": base}
-		if timing != "" {
-			body["base_bill_timing"] = timing
-		}
-		code, out, _ := r.do(time.Time{}, http.MethodPost, "/v1/plans", body)
-		return code, out
-	}
-	if code, out := plan(500, ""); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "base_bill_timing" {
-		t.Errorf("base 500 without a timing: %d %v, want 422 on base_bill_timing", code, out)
-	}
-	if code, out := plan(0, "in_advance"); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "base_bill_timing" {
-		t.Errorf("base 0 in_advance: %d %v, want 422 on base_bill_timing", code, out)
-	}
-	code, out := plan(0, "")
-	if code != http.StatusCreated || flowStr(out, "base_bill_timing") != "in_arrears" {
-		t.Errorf("base 0 without a timing: %d %v, want 201 in_arrears", code, out)
-	}
-	code, adv := plan(500, "in_advance")
-	if code != http.StatusCreated {
-		t.Fatalf("base 500 in_advance: %d %v", code, adv)
-	}
-	if code, out, raw := r.do(time.Time{}, http.MethodPatch, "/v1/plans/"+flowStr(adv, "id"), map[string]any{"base_amount_cents": 0}); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "base_amount_cents" {
-		t.Errorf("base to 0 on an in_advance plan: %d %s, want 422 on base_amount_cents", code, raw)
-	}
-	code, arr := plan(700, "in_arrears")
-	if code != http.StatusCreated {
-		t.Fatalf("base 700 in_arrears: %d %v", code, arr)
-	}
-	if got := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+flowStr(arr, "id"), map[string]any{"base_amount_cents": 0}, http.StatusOK); flowInt(got, "base_amount_cents") != 0 {
-		t.Errorf("PATCH base 0: %v, want base_amount_cents 0", got)
-	}
-	if code, out, raw := r.do(time.Time{}, http.MethodPatch, "/v1/plans/"+flowStr(arr, "id"), map[string]any{"base_bill_timing": "in_advance"}); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "base_bill_timing" {
-		t.Errorf("in_advance on a base-0 plan: %d %s, want 422 on base_bill_timing", code, raw)
-	}
 }
 
 // TestE2E_PlanPrices_OldContractRefused: the rating rules and meter pricing

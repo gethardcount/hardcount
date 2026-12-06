@@ -5,16 +5,10 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import {
-  api,
-  formatCents,
-  formatDate,
-  getCurrencySymbol,
-} from '@/lib/api'
+import { api, formatDate } from '@/lib/api'
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 import { LoadError } from '@/components/LoadError'
 import { showApiError } from '@/lib/formErrors'
-import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -60,10 +54,6 @@ import { RecipesTab } from '@/components/RecipesTab'
 const INTERVAL_OPTIONS = [
   { value: 'monthly', label: 'Monthly' },
   { value: 'yearly', label: 'Yearly' },
-]
-const BILL_TIMING_OPTIONS = [
-  { value: 'in_arrears', label: 'At end of period (usage-first)' },
-  { value: 'in_advance', label: 'At start of period (platform fee + usage)' },
 ]
 
 function badgeVariant(val: string): 'success' | 'info' | 'secondary' | 'outline' {
@@ -124,7 +114,7 @@ export default function PricingPage() {
           <h1 className="text-2xl font-semibold text-foreground">Pricing</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Set what you charge. A meter adds up something your customers use, like API calls or tokens.
-            A plan has a base fee and the prices of its meters' usage. To bill a customer, you put
+            A plan holds the prices of its meters' usage. To bill a customer, you put
             them on a plan with a subscription.
           </p>
           {tab === 'plans' && (
@@ -202,7 +192,6 @@ export default function PricingPage() {
                           <TableHead>Code</TableHead>
                           <TableHead>Interval</TableHead>
                           <TableHead>Status</TableHead>
-                          <TableHead className="text-right">Base Price</TableHead>
                           <TableHead className="text-right">Prices</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -225,7 +214,6 @@ export default function PricingPage() {
                             <TableCell className="font-mono text-muted-foreground">{p.code}</TableCell>
                             <TableCell><Badge variant={badgeVariant(p.billing_interval)}>{humanizeStatus(p.billing_interval)}</Badge></TableCell>
                             <TableCell><StatusBadge status={genericStatus(p.status)} /></TableCell>
-                            <TableCell className="text-right font-medium">{formatCents(p.base_amount_cents, p.currency)}</TableCell>
                             <TableCell className="text-right text-muted-foreground">{p.prices?.length || 0}</TableCell>
                           </TableRow>
                         ))}
@@ -405,19 +393,14 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
   const [interval, setInterval] = useState('monthly')
-  const [basePrice, setBasePrice] = useState('')
-  const [billTiming, setBillTiming] = useState<'in_arrears' | 'in_advance'>('in_arrears')
   const [saving, setSaving] = useState(false)
-  const [errors, setErrors] = useState<{ name?: string; code?: string; basePrice?: string }>({})
+  const [errors, setErrors] = useState<{ name?: string; code?: string }>({})
 
   // A plan is created in the account's default currency, and its prices take
   // it. Create waits for the settings, so the currency is never a guess. The
-  // Base Price label names the same value.
+  // dialog's description names the same value.
   const settings = useTenantSettings()
   const planCurrency = settings.isSuccess ? settings.data.default_currency : undefined
-  // null while the box does not hold an amount; nothing is rounded or
-  // filled in. A plan with no base fee is a typed 0.
-  const baseCents = dollarsToWholeCents(basePrice)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -426,9 +409,8 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
     if (!name.trim()) errs.name = 'Enter a plan name.'
     if (!code.trim()) errs.code = 'Enter a code.'
     else if (!/^[A-Za-z0-9_-]+$/.test(code.trim())) errs.code = 'Letters, numbers, hyphens and underscores only.'
-    if (baseCents === null) errs.basePrice = amountInputError(basePrice, '49.00', true)
     setErrors(errs)
-    if (Object.keys(errs).length > 0 || baseCents === null) return
+    if (Object.keys(errs).length > 0) return
     setSaving(true)
     try {
       const created = await api.createPlan({
@@ -436,9 +418,6 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
         code: code.trim(),
         currency: planCurrency,
         billing_interval: interval,
-        base_amount_cents: baseCents,
-        // Required with a base fee; a plan with none is billed at period end.
-        ...(baseCents > 0 ? { base_bill_timing: billTiming } : {}),
       })
       onCreated(created.id)
     } catch (err) {
@@ -453,7 +432,10 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Create plan</DialogTitle>
-          <DialogDescription>A plan is what a customer subscribes to: a base fee, usage prices, or both. You add its usage prices on the plan's page.</DialogDescription>
+          <DialogDescription>
+            A plan is what a customer subscribes to: the prices of its meters' usage, which you add on the plan's page.
+            {planCurrency && ` Its prices are in ${planCurrency.toUpperCase()}, the account's currency.`}
+          </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
           <div>
@@ -487,35 +469,6 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
               </Select>
             </div>
           </div>
-          <div>
-            <Label>{planCurrency ? `Base Price (${getCurrencySymbol(planCurrency).trim()})` : 'Base Price'}</Label>
-            <Input type="text" inputMode="decimal" value={basePrice}
-              aria-invalid={errors.basePrice ? true : undefined}
-              onChange={e => { setBasePrice(e.target.value); setErrors(x => ({ ...x, basePrice: undefined })) }} placeholder="49.00" className="mt-1" />
-            {errors.basePrice
-              ? <p className="text-xs text-destructive mt-1">{errors.basePrice}</p>
-              : <p className="text-xs text-muted-foreground mt-1">Fixed {interval} charge before usage fees. 0 for no base fee. It can't change once a subscription uses the plan.</p>}
-          </div>
-          {baseCents !== null && baseCents > 0 && (
-            <div>
-              <Label>Base fee billed</Label>
-              <Select items={BILL_TIMING_OPTIONS} value={billTiming} onValueChange={(v) => setBillTiming((v ?? 'in_arrears') as 'in_arrears' | 'in_advance')}>
-                <SelectTrigger className="w-full mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {BILL_TIMING_OPTIONS.map(o => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground mt-1">
-                {billTiming === 'in_advance'
-                  ? 'Customer is charged the base fee on day 1 of each period; usage settles at period end.'
-                  : 'Customer is charged the base fee plus any usage at the end of each period.'}
-              </p>
-            </div>
-          )}
 
           {settings.isPending && (
             <p className="text-sm text-muted-foreground">Loading the account's currency…</p>

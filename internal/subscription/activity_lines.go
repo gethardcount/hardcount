@@ -275,10 +275,11 @@ func cancelWhy(meta map[string]any) string {
 }
 
 // cancelScheduledWhen returns the meta line of a "Cancellation scheduled"
-// row, which only earlier releases wrote: when the cancellation took effect.
+// row, which only earlier releases wrote: when the cancellation was set to
+// take effect, which a later row may have cleared.
 //   - A row with cancel_at shows "On <date>": a cancel on a date.
-//   - A row with cancel_at_period_end shows "At the end of the current
-//     period", with cancel_effective_at in brackets when the row has it.
+//   - A row with cancel_at_period_end shows "At the end of its period", with
+//     cancel_effective_at in brackets when the row has it.
 //   - Any other row gets no meta line (nil).
 func cancelScheduledWhen(meta map[string]any) activity.Segment {
 	if t, ok := metaTime(meta, "cancel_at"); ok {
@@ -288,7 +289,7 @@ func cancelScheduledWhen(meta map[string]any) activity.Segment {
 	if !atPeriodEnd {
 		return nil
 	}
-	label := "At the end of the current period"
+	label := "At the end of its period"
 	if t, ok := metaTime(meta, "cancel_effective_at"); ok {
 		return activity.Segment{activity.T(label + " ("), activity.At(t), activity.T(")")}
 	}

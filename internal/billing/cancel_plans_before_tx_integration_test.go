@@ -124,7 +124,7 @@ func (p *probeErrs) check(t *testing.T) {
 // evidenced gives a prepaid rig a subscription service whose store queues
 // webhook events and whose cancels write their audit row, as router.go wires
 // them, so a test can count subscription.canceled and the cancel audit rows.
-func evidenced(r *prepaidCancelRig) {
+func evidenced(r *usageCancelRig) {
 	store := subscription.NewPostgresStore(r.db)
 	store.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))
 	svc := subscription.NewService(store, clock.NewFake(r.cancelAt))
@@ -175,12 +175,12 @@ func TestCancel_TaxCallHoldsNoLockAndNoTransaction(t *testing.T) {
 
 	for _, c := range []struct {
 		name string
-		run  func(*prepaidCancelRig, *testing.T)
+		run  func(*usageCancelRig, *testing.T)
 	}{
-		{"immediate cancel", (*prepaidCancelRig).cancelImmediately},
+		{"immediate cancel", (*usageCancelRig).cancelImmediately},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newPrepaidCancelRig(t, db, "P1-23 tax call holds nothing "+c.name, prepaidRigOpts{usageUnits: 3000})
+			r := newUsageCancelRig(t, db, "P1-23 tax call holds nothing "+c.name, cancelRigOpts{usageUnits: 3000})
 			type seen struct {
 				rowErr   error
 				idleInTx int
@@ -276,12 +276,12 @@ func TestCancel_TransactionReadsOnlyItsOwnConnection(t *testing.T) {
 		run  func(t *testing.T, db *postgres.DB)
 	}
 	cases := []tracedCase{
-		{"paid prebill", func(t *testing.T, db *postgres.DB) {
-			r := newPrepaidCancelRig(t, db, "P1-23 traced paid prebill", prepaidRigOpts{usageUnits: 3000})
+		{"last period paid", func(t *testing.T, db *postgres.DB) {
+			r := newUsageCancelRig(t, db, "P1-23 traced last period paid", cancelRigOpts{usageUnits: 3000})
 			r.cancelImmediately(t)
 		}},
-		{"in arrears", func(t *testing.T, db *postgres.DB) {
-			r := newArrearsCancelRig(t, db, "P1-23 traced in arrears", 1, 0)
+		{"nothing paid", func(t *testing.T, db *postgres.DB) {
+			r := newManySubsCancelRig(t, db, "P1-23 traced nothing paid", 1, 0)
 			if _, err := r.cancel(0); err != nil {
 				t.Fatalf("cancel: %v", err)
 			}
@@ -299,13 +299,12 @@ func TestCancel_TransactionReadsOnlyItsOwnConnection(t *testing.T) {
 	}
 }
 
-// arrearsCancelRig is one tenant with an in-arrears monthly plan (3000c base,
-// 1c a call) and n active subscriptions, each with its own customer and 1000
-// calls on 2026-06-03, in the period [2026-06-01, 2026-07-01). The cancel
-// lands on 2026-06-16: each final invoice bills 1500c of base (15 of 30
-// days) and 1000c of usage. No card is on file, so no final invoice is
-// charged.
-type arrearsCancelRig struct {
+// manySubsCancelRig is one tenant with a monthly plan (1c a call) and n active
+// subscriptions, each with its own customer and 1000 calls on 2026-06-03, in
+// the period [2026-06-01, 2026-07-01). The cancel lands on 2026-06-16: each
+// final invoice bills the 1000c of usage. No card is on file, so no final
+// invoice is charged.
+type manySubsCancelRig struct {
 	ctx      context.Context
 	db       *postgres.DB
 	tenantID string
@@ -315,15 +314,11 @@ type arrearsCancelRig struct {
 	subSvc   *subscription.Service
 }
 
-const (
-	arrearsBaseCents  = 3000
-	arrearsUsageCents = 1000
-	arrearsFinalCents = arrearsBaseCents/2 + arrearsUsageCents // 15 of 30 days, plus usage
-)
+const manySubsFinalCents = 1000
 
-// newArrearsCancelRig seeds the rig. taxRate, when above zero, is the
+// newManySubsCancelRig seeds the rig. taxRate, when above zero, is the
 // tenant's manual tax rate in percent.
-func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxRate float64) *arrearsCancelRig {
+func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxRate float64) *manySubsCancelRig {
 	t.Helper()
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, name)
@@ -349,8 +344,7 @@ func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxR
 		t.Fatalf("create meter: %v", err)
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-		Code: "arrears", Name: "Arrears", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: arrearsBaseCents, BaseBillTiming: domain.BillInArrears,
+		Code: "usage", Name: "Usage", Currency: "USD", BillingInterval: domain.BillingMonthly,
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
@@ -360,7 +354,7 @@ func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxR
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invStore},
-		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(prepaidCancelAt),
+		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(rigCancelAt),
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
@@ -370,19 +364,19 @@ func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxR
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	e.SetDunningResolver(&testDunningResolver{})
 
-	r := &arrearsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e}
-	periodStart, periodEnd := prepaidPeriodStart, prepaidPeriodEnd
-	usageAt := prepaidPeriodStart.AddDate(0, 0, 2)
+	r := &manySubsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e}
+	periodStart, periodEnd := rigPeriodStart, rigPeriodEnd
+	usageAt := rigPeriodStart.AddDate(0, 0, 2)
 	custStore := customer.NewPostgresStore(db)
 	for i := range n {
 		cust, err := custStore.Create(ctx, tenantID, domain.Customer{
-			ExternalID: fmt.Sprintf("cus_arrears_%d", i), DisplayName: fmt.Sprintf("Arrears %d", i),
+			ExternalID: fmt.Sprintf("cus_many_%d", i), DisplayName: fmt.Sprintf("Customer %d", i),
 		})
 		if err != nil {
 			t.Fatalf("create customer %d: %v", i, err)
 		}
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-			Code: fmt.Sprintf("sub-arrears-%d", i), DisplayName: "Arrears", CustomerID: cust.ID,
+			Code: fmt.Sprintf("sub-many-%d", i), DisplayName: "Many", CustomerID: cust.ID,
 			PlanID: plan.ID,
 			Status: domain.SubscriptionActive, BillingTime: domain.BillingTimeCalendar,
 			StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
@@ -392,24 +386,24 @@ func newArrearsCancelRig(t *testing.T, db *postgres.DB, name string, n int, taxR
 		}
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd, 0)
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
-			CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(arrearsUsageCents), Timestamp: &usageAt,
+			CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(manySubsFinalCents), Timestamp: &usageAt,
 		}); err != nil {
 			t.Fatalf("ingest usage %d: %v", i, err)
 		}
 		r.subIDs = append(r.subIDs, sub.ID)
 	}
-	r.subSvc = subscription.NewService(subStore, clock.NewFake(prepaidCancelAt))
+	r.subSvc = subscription.NewService(subStore, clock.NewFake(rigCancelAt))
 	r.subSvc.SetBiller(e)
 	return r
 }
 
-// cancel is the immediate cancel of subscription i at prepaidCancelAt.
-func (r *arrearsCancelRig) cancel(i int) (domain.Subscription, error) {
-	return r.subSvc.Cancel(clock.WithEffectiveNow(r.ctx, prepaidCancelAt), r.tenantID, r.subIDs[i])
+// cancel is the immediate cancel of subscription i at rigCancelAt.
+func (r *manySubsCancelRig) cancel(i int) (domain.Subscription, error) {
+	return r.subSvc.Cancel(clock.WithEffectiveNow(r.ctx, rigCancelAt), r.tenantID, r.subIDs[i])
 }
 
 // finalInvoices returns the tenant's final invoices, keyed by subscription.
-func (r *arrearsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoice {
+func (r *manySubsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoice {
 	t.Helper()
 	invs, _, err := r.invStore.List(r.ctx, invoice.ListFilter{TenantID: r.tenantID, Limit: 100})
 	if err != nil {
@@ -440,7 +434,7 @@ func (r *arrearsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoice
 func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	const cancels, poolSize = 25, 20
 	db := testutil.SetupTestDB(t)
-	r := newArrearsCancelRig(t, db, "P1-23 25 cancels, pool of 20", cancels, 0)
+	r := newManySubsCancelRig(t, db, "P1-23 25 cancels, pool of 20", cancels, 0)
 	db.Pool.SetMaxOpenConns(poolSize)
 
 	var entered atomic.Int32
@@ -465,7 +459,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(clock.WithEffectiveNow(r.ctx, prepaidCancelAt), 30*time.Second)
+			ctx, cancel := context.WithTimeout(clock.WithEffectiveNow(r.ctx, rigCancelAt), 30*time.Second)
 			defer cancel()
 			_, errs[i] = r.subSvc.Cancel(ctx, r.tenantID, r.subIDs[i])
 		}()
@@ -499,8 +493,8 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 			t.Fatalf("invoice number %q: %v", inv.InvoiceNumber, err)
 		}
 		nums = append(nums, n)
-		if inv.TotalAmountCents != arrearsFinalCents {
-			t.Errorf("final invoice %s = %dc, want %dc", inv.InvoiceNumber, inv.TotalAmountCents, arrearsFinalCents)
+		if inv.TotalAmountCents != manySubsFinalCents {
+			t.Errorf("final invoice %s = %dc, want %dc", inv.InvoiceNumber, inv.TotalAmountCents, manySubsFinalCents)
 		}
 	}
 	sort.Ints(nums)
@@ -527,7 +521,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 
 	// changeDuringFirstCall runs change, bounded by raceTimeout, inside the
 	// rig's first tax call.
-	changeDuringFirstCall := func(r *prepaidCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *calcProbe {
+	changeDuringFirstCall := func(r *usageCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *calcProbe {
 		p := newCalcProbe(func(ctx context.Context, call int) {
 			if call != 1 {
 				return
@@ -541,7 +535,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.engine.SetTaxProviderResolver(p)
 		return p
 	}
-	planOf := func(t *testing.T, r *prepaidCancelRig) string {
+	planOf := func(t *testing.T, r *usageCancelRig) string {
 		t.Helper()
 		sub, err := subscription.NewPostgresStore(r.db).Get(r.ctx, r.tenantID, r.subID)
 		if err != nil {
@@ -550,11 +544,10 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		return sub.PlanID
 	}
 	// otherPlan is a second in-advance plan the subscription can move to.
-	otherPlan := func(t *testing.T, r *prepaidCancelRig) domain.Plan {
+	otherPlan := func(t *testing.T, r *usageCancelRig) domain.Plan {
 		t.Helper()
 		plan, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
 			Code: "pro-plus", Name: "Pro Plus", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: prepaidBaseCents, BaseBillTiming: domain.BillInAdvance,
 		})
 		if err != nil {
 			t.Fatalf("create the other plan: %v", err)
@@ -566,7 +559,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	// are not the planned ones (sameIntervals). Mutation M4 drops that check
 	// → one plan.
 	t.Run("plan changed", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 replan plan", prepaidRigOpts{usageUnits: 3000})
+		r := newUsageCancelRig(t, db, "P1-23 replan plan", cancelRigOpts{usageUnits: 3000})
 		evidenced(r)
 		plus := otherPlan(t, r)
 		var pe probeErrs
@@ -594,11 +587,11 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	// compare-and-set) → the cancel commits a final invoice for the closed
 	// period and bills June's usage twice.
 	t.Run("period closed by the billing run", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 close during pricing", prepaidRigOpts{usageUnits: 3000})
+		r := newUsageCancelRig(t, db, "P1-23 close during pricing", cancelRigOpts{usageUnits: 3000})
 		evidenced(r)
 		var pe probeErrs
 		changeDuringFirstCall(r, &pe, "the period close", func(ctx context.Context) error {
-			closeCtx := clock.WithEffectiveNow(context.WithoutCancel(ctx), prepaidPeriodEnd.Add(time.Hour))
+			closeCtx := clock.WithEffectiveNow(context.WithoutCancel(ctx), rigPeriodEnd.Add(time.Hour))
 			cctx, cancel := context.WithTimeout(closeCtx, raceTimeout)
 			defer cancel()
 			if n, failures := r.engine.RunCycleForTenant(cctx, r.tenantID, 50); n != 1 || len(failures) != 0 {
@@ -606,7 +599,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 			}
 			return nil
 		})
-		beforeBoundary := clock.WithEffectiveNow(r.ctx, prepaidPeriodEnd.Add(-time.Hour))
+		beforeBoundary := clock.WithEffectiveNow(r.ctx, rigPeriodEnd.Add(-time.Hour))
 		if _, err := r.subSvc.Cancel(beforeBoundary, r.tenantID, r.subID); !errors.Is(err, subscription.ErrPeriodMoved) {
 			t.Errorf("cancel: %v, want ErrPeriodMoved: its instant is before the period the close opened", err)
 		}
@@ -615,8 +608,8 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read subscription: %v", err)
 		}
-		if sub.Status != domain.SubscriptionActive || sub.CurrentBillingPeriodStart == nil || !sub.CurrentBillingPeriodStart.Equal(prepaidPeriodEnd) {
-			t.Errorf("subscription status=%s period start=%v, want active in the period from %v", sub.Status, sub.CurrentBillingPeriodStart, prepaidPeriodEnd)
+		if sub.Status != domain.SubscriptionActive || sub.CurrentBillingPeriodStart == nil || !sub.CurrentBillingPeriodStart.Equal(rigPeriodEnd) {
+			t.Errorf("subscription status=%s period start=%v, want active in the period from %v", sub.Status, sub.CurrentBillingPeriodStart, rigPeriodEnd)
 		}
 		invs, _, err := r.invStore.List(r.ctx, invoice.ListFilter{TenantID: r.tenantID, Limit: 50})
 		if err != nil {
@@ -636,7 +629,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	// back. The plan reads the same; the billing-interval rows do not.
 	// Mutation M4 (drop sameIntervals) → one plan.
 	t.Run("plan changed and changed back", func(t *testing.T) {
-		r := newPrepaidCancelRig(t, db, "P1-23 replan plan back", prepaidRigOpts{usageUnits: 3000})
+		r := newUsageCancelRig(t, db, "P1-23 replan plan back", cancelRigOpts{usageUnits: 3000})
 		evidenced(r)
 		was, plus := planOf(t, r), otherPlan(t, r)
 		var pe probeErrs
@@ -653,18 +646,18 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
 
-	// (f) An operator credit note on the paid day-1 invoice, written while the
-	// final invoice is priced. It moves nothing the cancel's snapshot holds,
-	// so there is no second plan, and the cancel writes no note of its own:
-	// the day-1 invoice carries only the operator's.
+	// (f) An operator credit note on the last period's paid invoice, written
+	// while the final invoice is priced. It moves nothing the cancel's
+	// snapshot holds, so there is no second plan, and the cancel writes no
+	// note of its own: the paid invoice carries only the operator's.
 	t.Run("operator credit note on the period's invoice", func(t *testing.T) {
 		const noteCents = 3000
-		r := newPrepaidCancelRig(t, db, "P1-23 operator note during pricing", prepaidRigOpts{usageUnits: 3000})
+		r := newUsageCancelRig(t, db, "P1-23 operator note during pricing", cancelRigOpts{usageUnits: 3000})
 		evidenced(r)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "operator credit note", func(ctx context.Context) error {
 			_, err := r.cn.Create(ctx, r.tenantID, creditnote.CreateInput{
-				InvoiceID: r.day1ID, Reason: "goodwill",
+				InvoiceID: r.lastPaidID, Reason: "goodwill",
 				Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: noteCents}},
 			})
 			return err
@@ -674,21 +667,21 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		if n := p.count(); n != 1 {
 			t.Errorf("tax calculations = %d, want 1: a credit note moves nothing the cancel's snapshot holds", n)
 		}
-		if notes := creditNotesOn(t, r.ctx, r.db, r.tenantID, r.day1ID); len(notes) != 1 || notes[0].TotalCents != noteCents {
-			t.Errorf("credit notes on day-1 = %d, want only the operator's %dc note", len(notes), noteCents)
+		if notes := creditNotesOn(t, r.ctx, r.db, r.tenantID, r.lastPaidID); len(notes) != 1 || notes[0].TotalCents != noteCents {
+			t.Errorf("credit notes on the paid invoice = %d, want only the operator's %dc note", len(notes), noteCents)
 		}
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
 }
 
-// An immediate cancel of an in-arrears subscription on a tenant with a 10%
+// An immediate cancel of a subscription on a tenant with a 10%
 // tax rate: the final invoice's total and amount due include the tax.
 //
 // Mutation: drop `+ taxApp.TaxAmountCents` from the final invoice's total in
 // writeFinalOnCancel → the total and amount due are the subtotal.
-func TestCancel_InArrearsWithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
+func TestCancel_WithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newArrearsCancelRig(t, db, "P1-23 cancel total includes tax", 1, 10)
+	r := newManySubsCancelRig(t, db, "P1-23 cancel total includes tax", 1, 10)
 	if _, err := r.cancel(0); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -696,35 +689,13 @@ func TestCancel_InArrearsWithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
 	if !ok {
 		t.Fatal("the cancel wrote no final invoice")
 	}
-	const wantTax = arrearsFinalCents / 10
-	if final.SubtotalCents != arrearsFinalCents || final.TaxAmountCents != wantTax {
-		t.Fatalf("final invoice subtotal=%dc tax=%dc, want %dc and %dc (10%%)", final.SubtotalCents, final.TaxAmountCents, arrearsFinalCents, wantTax)
+	const wantTax = manySubsFinalCents / 10
+	if final.SubtotalCents != manySubsFinalCents || final.TaxAmountCents != wantTax {
+		t.Fatalf("final invoice subtotal=%dc tax=%dc, want %dc and %dc (10%%)", final.SubtotalCents, final.TaxAmountCents, manySubsFinalCents, wantTax)
 	}
-	if final.TotalAmountCents != arrearsFinalCents+wantTax || final.AmountDueCents != arrearsFinalCents+wantTax {
+	if final.TotalAmountCents != manySubsFinalCents+wantTax || final.AmountDueCents != manySubsFinalCents+wantTax {
 		t.Errorf("final invoice total=%dc amount_due=%dc, want both %dc: the subtotal plus its tax",
-			final.TotalAmountCents, final.AmountDueCents, arrearsFinalCents+wantTax)
-	}
-}
-
-// The same check for the day-1 in-advance invoice, on a tenant with a 10% tax
-// rate: its total and amount due include the tax. buildOnCreateInvoice builds
-// it for a create and a cross-interval swap, so this covers the swap's
-// invoice total too.
-//
-// Mutation: drop `+ taxApp.TaxAmountCents` from totalWithTax in
-// buildOnCreateInvoice → the total and amount due are the subtotal.
-func TestBillOnCreate_WithTax_InvoiceTotalIncludesTax(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	// The day-1 invoice is left unpaid, so its amount due is its total.
-	r := newPrepaidCancelRig(t, db, "P1-23 day-1 total includes tax", prepaidRigOpts{day1: day1Unpaid, taxRate: 10})
-	day1 := r.invoice(t, r.day1ID)
-	const wantTax = prepaidBaseCents / 10
-	if day1.SubtotalCents != prepaidBaseCents || day1.TaxAmountCents != wantTax {
-		t.Fatalf("day-1 invoice subtotal=%dc tax=%dc, want %dc and %dc (10%%)", day1.SubtotalCents, day1.TaxAmountCents, prepaidBaseCents, wantTax)
-	}
-	if day1.TotalAmountCents != prepaidBaseCents+wantTax || day1.AmountDueCents != prepaidBaseCents+wantTax {
-		t.Errorf("day-1 invoice total=%dc amount_due=%dc, want both %dc: the subtotal plus its tax",
-			day1.TotalAmountCents, day1.AmountDueCents, prepaidBaseCents+wantTax)
+			final.TotalAmountCents, final.AmountDueCents, manySubsFinalCents+wantTax)
 	}
 }
 
@@ -763,17 +734,16 @@ func cancelAtTheEnd() domain.DunningPolicy {
 //     dunning's instant and the cancel's read: the cancel does not plan from
 //     that row, on either attempt, and returns the error. The run is
 //     labelled action_failed and kept for a re-attempt; the subscription is
-//     still active, its prebill untouched, and no subscription.canceled is
-//     queued. The re-attempt, at an instant in the new period, cancels.
+//     still active, its last period's invoice untouched, and no
+//     subscription.canceled is queued. The re-attempt, at an instant in the new period, cancels.
 //     Mutation M8 (drop the period-start rule) → the first attempt cancels
 //     at dunning's instant with the new period unbilled.
 //     The re-anchor is a write of the period columns in a store hook.
 func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 	t.Run("plan changed while priced", func(t *testing.T) {
-		r := newPrebillRig(t, "P1-23 dunning cancel: plan", cancelAtTheEnd())
+		r := newDunningRig(t, "P1-23 dunning cancel: plan", cancelAtTheEnd())
 		plus, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
 			Code: "pro-plus", Name: "Pro Plus", Currency: "USD", BillingInterval: domain.BillingMonthly,
-			BaseAmountCents: 4900, BaseBillTiming: domain.BillInAdvance,
 		})
 		if err != nil {
 			t.Fatalf("create the other plan: %v", err)
@@ -807,7 +777,7 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 	})
 
 	t.Run("period re-anchored past dunning's instant", func(t *testing.T) {
-		r := newPrebillRig(t, "P1-23 dunning cancel: period moved", cancelAtTheEnd())
+		r := newDunningRig(t, "P1-23 dunning cancel: period moved", cancelAtTheEnd())
 		r.subStore.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))
 		store := &readHookStore{PostgresStore: r.subStore}
 		svc := subscription.NewService(store, clock.Real())
@@ -849,8 +819,8 @@ func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
 		if sub.Status != domain.SubscriptionActive {
 			t.Fatalf("subscription is %s, want still active: dunning's instant is before the period's start, and a cancel planned from that row bills nothing of it", sub.Status)
 		}
-		if day1 := r.invoice(r.day1.ID); day1.Status != domain.InvoiceFinalized {
-			t.Errorf("day-1 prebill is %s, want untouched (finalized)", day1.Status)
+		if last := r.invoice(r.unpaid.ID); last.Status != domain.InvoiceFinalized {
+			t.Errorf("the last period's invoice is %s, want untouched (finalized)", last.Status)
 		}
 		if n := countTenantRows(t, r.ctx, r.db, r.tenantID, `SELECT count(*) FROM webhook_outbox WHERE event_type = $1`, domain.EventSubscriptionCanceled); n != 0 {
 			t.Errorf("subscription.canceled events = %d, want 0", n)

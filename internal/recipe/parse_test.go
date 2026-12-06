@@ -30,8 +30,7 @@ func TestParseRecipe_RefusesRemovedMeterFields(t *testing.T) {
 }
 
 // TestParseRecipe_RejectsUnknownKey: a misspelled key must fail the load,
-// not decode to the field's zero value. Before strict decoding,
-// `base_bill_timming` parsed cleanly and the plan billed in arrears.
+// not decode to the field's zero value.
 func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
 	if _, err := parseRecipe([]byte(catalogRecipe)); err != nil {
 		t.Fatalf("control: catalog recipe should parse, got %v", err)
@@ -41,7 +40,7 @@ func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
 		name, from, to string
 	}{
 		{"top level", "name: Catalog check", "nmae: Catalog check"},
-		{"plan", "base_bill_timing: in_advance", "base_bill_timming: in_advance"},
+		{"plan", "billing_interval: monthly", "billing_intreval: monthly"},
 		{"price", "unit_amount_cents: '0.0003'", "unit_amount_cent: '0.0003'"},
 	}
 	for _, tc := range cases {

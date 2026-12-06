@@ -41,8 +41,8 @@ func TestMeterOverlapGuard(t *testing.T) {
 	newPlan := func(code string, meterIDs []string) domain.Plan {
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 			Code: code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-			BaseAmountCents: 1000, Status: domain.PlanActive,
+			BillingInterval: domain.BillingMonthly,
+			Status:          domain.PlanActive,
 		}, meterIDs...)
 	}
 	const meterTokens = "mtr_guard_tokens"
@@ -97,7 +97,7 @@ func TestMeterOverlapGuard(t *testing.T) {
 		t.Fatalf("disjoint-meter sub must be allowed: %v", err)
 	}
 
-	// Meterless plans pass the guard (base-fee-only add-on).
+	// Meterless plans pass the guard (a plan with no price).
 	if _, err := create("guard-sub-flat", planFlat.ID); err != nil {
 		t.Fatalf("meterless sub must be allowed: %v", err)
 	}

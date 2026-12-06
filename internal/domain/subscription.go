@@ -228,31 +228,6 @@ func AnchorDayFor(periodStart time.Time, billingTime SubscriptionBillingTime, in
 	return periodStart.In(loc).Day()
 }
 
-// IsPeriodStartOnAnchor reports whether t falls on the subscription's billing
-// anchor day-of-month in loc, with month-end clamping (ADR-055: a day-31 anchor
-// is on-anchor at Feb 28). It is half of CyclePeriod.CycleDays' test for a
-// period on its anchor (the other half is the end); an off-anchor start comes
-// from a seam after the org timezone changes (ADR-077, resolved live each
-// roll), or from an earlier release's swap that rewrote the anchor.
-//
-// anchorDay <= 0 is calendar billing, which snaps to a fixed grid (the 1st) and
-// whose proration denominator never collapses; it is reported on-anchor so the
-// caller's calendar path is untouched.
-func IsPeriodStartOnAnchor(t time.Time, anchorDay int, loc *time.Location) bool {
-	if anchorDay <= 0 {
-		return true
-	}
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := t.In(loc)
-	clamped := anchorDay
-	if last := lastDayOfMonthIn(local.Year(), local.Month(), loc); clamped > last {
-		clamped = last
-	}
-	return local.Day() == clamped
-}
-
 // addIntervalIn advances `t` by one billing interval (+1 month, or +1 year for
 // yearly), performing the calendar add in `loc` so the result is anchored to
 // the tenant's timezone rather than `t`'s ambient Location or the host
@@ -278,8 +253,7 @@ func addIntervalIn(t time.Time, interval BillingInterval, loc *time.Location) ti
 // AddBillingInterval returns t advanced by exactly one billing interval —
 // the anniversary advance: +1 year for yearly, otherwise +1 month, on
 // anchorDay clamped to the target month's end (plain month arithmetic when
-// anchorDay is 0). A proration does not divide by it directly: it divides by
-// CyclePeriod.CycleDays, which uses it for one interval from a period's start.
+// anchorDay is 0).
 //
 // Deliberately calendar-agnostic. For the calendar-snapping cycle-CLOSE
 // advance (which re-anchors to the 1st of the next month in tenant TZ), use

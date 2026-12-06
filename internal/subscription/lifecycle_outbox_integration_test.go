@@ -40,8 +40,8 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "lifecycle-monthly", Name: "Lifecycle", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-		BaseAmountCents: 900, Status: domain.PlanActive,
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

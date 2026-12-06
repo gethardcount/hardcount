@@ -71,7 +71,7 @@ func (r *lagRig) postLabelled(meter, key string, ts, arrival time.Time, qty int6
 	return out
 }
 
-// planPricing creates a monthly in-arrears plan with the given prices, each
+// planPricing creates a monthly plan with the given prices, each
 // {meter_id, dimension_match} at 1c per unit.
 func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 	r.t.Helper()
@@ -85,7 +85,7 @@ func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 	}
 	p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
 		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": 0, "base_bill_timing": "in_arrears", "prices": body,
+		"prices": body,
 	}, http.StatusCreated)
 	return p["id"].(string)
 }
@@ -96,7 +96,7 @@ func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 //
 // Mutation check: answer no status for Outside → the first two are absent.
 func TestBillingStatus_OutsideSubscription(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	n0 := unbilledCount(t, "outside_subscription", "api")
 
 	out := r.postLabelled("calls", "no-sub", lagP0.AddDate(0, 0, 2), lagP0.AddDate(0, 0, 2), 5, nil)
@@ -127,7 +127,7 @@ func TestBillingStatus_OutsideSubscription(t *testing.T) {
 // event that was answered outside_subscription earlier that day. The status
 // was true when the event arrived; the invoice is the final answer.
 func TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	morning := lagP0.Add(9 * time.Hour)
 	out := r.postLabelled("calls", "morning", morning, morning, 5, nil)
 	wantStatus(t, "event before any subscription", out, "outside_subscription")
@@ -150,7 +150,7 @@ func TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt(t *testing
 //
 // Mutation check: answer no status for NotOnPlan → absent.
 func TestBillingStatus_NotOnPlan(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.newMeter("seats")
 	n0 := unbilledCount(t, "not_on_plan", "api")
 
@@ -185,7 +185,7 @@ func TestBillingStatus_NotOnPlan(t *testing.T) {
 // events; compare label values with fmt.Sprint → the number event is
 // answered with no status but not billed.
 func TestBillingStatus_NoPrice(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_labels",
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}},
@@ -238,7 +238,7 @@ func TestBillingStatus_NoPrice(t *testing.T) {
 // Mutation check: read the prices at the ingest instant instead of the pin
 // → the current-period event carries no status but is not billed.
 func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_edit", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
 	started := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
@@ -282,7 +282,7 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 // Mutation check: classify against the current plan only → the April 10
 // event is answered not_on_plan and then billed.
 func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	swapAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
 	testutil.EarlierReleasePlanChange(t, uwCtx(swapAt), r.db, r.tenantID, r.subID, swapAt, r.planC)
 
@@ -306,7 +306,7 @@ func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
 // Mutation check: index the statuses by inserted row instead of by request
 // index → the statuses shift past the replayed event.
 func TestBillingStatus_BatchAnswersPerIndex(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	r.newMeter("seats")
 	plan := r.planPricing("plan_batch", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
@@ -366,7 +366,7 @@ func TestBillingStatus_BatchAnswersPerIndex(t *testing.T) {
 // answers no_price 2 (its input and output rows), and a call for a customer
 // with no subscription answers outside_subscription 2. Neither is billed.
 func TestBillingStatus_LiteLLMCounts(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_llm", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "claude-x"}})
 
@@ -403,7 +403,7 @@ func TestBillingStatus_LiteLLMCounts(t *testing.T) {
 // Mutation check: classify released rows without their labels → both rows
 // no_price.
 func TestBillingStatus_HeldReleaseCountsNoPrice(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0, WithInvoiceGrace(e2eGrace))
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_held", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
 	r.newSub("held", plan, lagP0)

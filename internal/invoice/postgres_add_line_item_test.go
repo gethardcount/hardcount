@@ -242,7 +242,6 @@ func seedDraftInvoiceWithLines(t *testing.T, db *postgres.DB, tenantID string, l
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "line-item-plan", Name: "Line Item Plan", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 0,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

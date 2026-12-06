@@ -59,7 +59,7 @@ func seedQueuedSubInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "plan-" + num, Name: num, Currency: "USD", BillingInterval: domain.BillingMonthly,
-		Status: domain.PlanActive, BaseAmountCents: 5000, BaseBillTiming: domain.BillInArrears,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

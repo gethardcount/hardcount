@@ -43,16 +43,6 @@ func (r *lagRig) newSub(code, planID string, at time.Time) string {
 	return r.subID
 }
 
-// newPlan creates a monthly plan on the rig's meter.
-func (r *lagRig) newPlan(code, timing string, base int64) string {
-	r.t.Helper()
-	p := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-		"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-		"base_amount_cents": base, "base_bill_timing": timing, "prices": centPrices([]string{r.meterID}),
-	}, http.StatusCreated)
-	return p["id"].(string)
-}
-
 // invoicesOf is invoices() for another subscription of the rig's customer.
 func (r *lagRig) invoicesOf(subID string) []lagInvoice {
 	r.t.Helper()
@@ -159,14 +149,13 @@ func wantUsageBilledOnce(t *testing.T) {
 
 // --- B4: a same-day cancel and recreate bills the day's usage once ----------
 
-// TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce: subscription A (in
-// advance) starts at 08:00 on day D and is canceled at 10:00; its final
-// invoice bills the usage to 10:00. Subscription B (in arrears) starts on the
-// same meter at 11:00, so its period starts at midnight. B bills its base for
-// the whole day (ADR-012) but its usage only from 10:00, where A's ended.
+// TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce: subscription A starts
+// at 08:00 on day D and is canceled at 10:00; its final invoice bills the
+// usage to 10:00. Subscription B starts on the same meter at 11:00, so its
+// period starts at midnight (ADR-012), but it bills usage only from 10:00,
+// where A's ended.
 func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
-	arrears := r.newPlan("plan_arrears", "in_arrears", 2000)
+	r := newLagRigBare(t, 0)
 	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 100)
 	r.cancelNow(dayAt(10, 0))
@@ -174,7 +163,7 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 		t.Errorf("A's usage = %dc, want 100c (to its cancel)", got)
 	}
 	r.ingest(dayAt(10, 30), 50)
-	subB := r.newSub("sub-b", arrears, dayAt(11, 0))
+	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	cyc := r.closePeriod(uwDay)
@@ -182,9 +171,6 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 		t.Errorf("B's usage = %dc, want 70c: the 100c before A's cancel is already on A's final invoice", got)
 	}
 	wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(10, 0))
-	if got := cyc.sum("base_fee"); got != 2000 {
-		t.Errorf("B's base = %dc, want the whole period's 2000c (the start day counts whole, ADR-012)", got)
-	}
 	if got := usageOf(r.invoicesOf(subA)) + usageOf(r.invoicesOf(subB)); got != 170 {
 		t.Errorf("usage over the customer's live invoices = %dc, want the 170c sent", got)
 	}
@@ -192,7 +178,7 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 }
 
 // TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndOnce:
-// A (in arrears) runs from 08:00 on day D and is canceled at 10:00; its final
+// A runs from 08:00 on day D and is canceled at 10:00; its final
 // invoice bills the 40 calls of 09:00. B starts on the same meter at 11:00,
 // so its period starts at midnight. B's preview bills its usage from 10:00,
 // where A's ended, and so does its close. B's plan is priced at B's start
@@ -202,7 +188,7 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 // Mutation: build the preview's windows without the coverage ends, and it
 // bills 47c; pin the plan at the edit, and the close bills 20c.
 func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndOnce(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 40)
 	r.cancelNow(dayAt(10, 0))
@@ -240,7 +226,7 @@ func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndO
 // other subscription on the meter, B started at 11:00 bills the usage of its
 // whole first day, including 09:00 (ADR-012: the start day counts whole).
 func TestUsageWindow_NoPredecessor_StartDayUsageBilled(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	r.ingest(dayAt(9, 0), 30)
 	r.newSub("sub-b", r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
@@ -255,7 +241,7 @@ func TestUsageWindow_NoPredecessor_StartDayUsageBilled(t *testing.T) {
 // TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled is a
 // control: A was canceled the day before, so nothing of day D is A's.
 func TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled(t *testing.T) {
-	r := newLagRigBare(t, "in_arrears", 0)
+	r := newLagRigBare(t, 0)
 	dayBefore := uwDay.AddDate(0, 0, -1)
 	subA := r.newSub("sub-a", r.planA, dayBefore.Add(8*time.Hour))
 	r.ingest(dayBefore.Add(9*time.Hour), 100)
@@ -282,7 +268,7 @@ func TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled(t *testing
 // subscription never moves an earlier one's window), and B bills from 10:00
 // to its cancel.
 func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *testing.T) {
-	r := newLagRig(t, "in_arrears")
+	r := newLagRig(t)
 	subA := r.subID
 	r.ingest(time.Date(2026, 4, 5, 9, 0, 0, 0, time.UTC), 100)
 	r.ingest(dayAt(9, 0), 30)

@@ -34,7 +34,7 @@ clean.
 ## Stripe
 
 - [ ] Wrong keys are refused: a made-up `sk_test_` key shows "Stripe didn't accept these keys".
-- [ ] Charge: the first invoice of a subscription whose base fee bills in advance is charged to `4242`, Hardcount shows it paid, and the Stripe dashboard shows the same amount.
+- [ ] Charge: a one-off invoice, once finalized, is charged to `4242`, Hardcount shows it paid, and the Stripe dashboard shows the same amount.
 - [ ] Webhook: `stripe listen` shows `payment_intent.succeeded` answered with 200.
 - [ ] Hosted invoice page: Pay with `4242` → "Paid" banner within seconds, and the card appears on the customer.
 - [ ] Return addresses: start a stack with `HOSTED_INVOICE_BASE_URL`, `CUSTOMER_PORTAL_URL` and `PAYMENT_UPDATE_RETURN_URL` unset. Start-up logs `… NOT SET` for each, and the hosted invoice page has no Pay button. **Add payment method** → copy link shows `return_address_not_set`. A payment-update link says adding a card isn't available, and works once the address is set and the server restarted. With all three set, Pay with `4242` lands on `<HOSTED_INVOICE_BASE_URL>/invoice/<token>?paid=1`.
@@ -75,7 +75,7 @@ A dunning run is the automatic retries after a failed payment.
 
 - [ ] Payment retries → Policy: the policy is enabled. A bootstrap creates it in both modes (ADR-123). Its form reads "3 retries, on day 3, 7 and 14". When its retries run out it changes nothing: "Leave it active" and "Leave it open and due". Running the demo first does not change this: a recipe creates no dunning policy.
 - [ ] Create a customer with an email. With `stripe listen` running, open its setup link (Add payment method) and save card `0341` in Checkout → the card is listed on the customer.
-- [ ] Subscribe the customer to a plan whose base fee is billed in advance (the dashboard's plan form starts on in arrears; the API needs `base_bill_timing`) → the first invoice is declined and a dunning run starts.
+- [ ] Create a one-off invoice for the customer and finalize it → the charge is declined and a dunning run starts.
 - [ ] Open the invoice link in the payment-failed email and pay with `4242` (Checkout offers the saved `0341` first: click **Change**) → the invoice is paid, and the dunning run shows recovered.
 - [ ] Price change: give a plan that has a subscriber a usage price, then change it on the plan's page → before you save, the page says the change applies from each subscriber's next billing period.
 

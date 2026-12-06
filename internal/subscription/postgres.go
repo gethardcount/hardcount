@@ -76,23 +76,16 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 // Subscription CRUD
 // ---------------------------------------------------------------------------
 
-// Create writes a subscription in one transaction: CreateWithBill with no
-// billFn. sub.PlanID is required.
+// Create writes a subscription in one transaction: CreateWithCheck with no
+// check. sub.PlanID is required.
 func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
-	return s.CreateWithBill(ctx, tenantID, sub, nil)
+	return s.CreateWithCheck(ctx, tenantID, sub, nil)
 }
 
-// CreateWithBill inserts the subscription and runs billFn in the same
-// transaction. billFn inserts the day-1 in_advance invoice; nil means a plain
-// create. A billing failure rolls the whole create back, so no active
-// subscription is left without its first invoice. No later run bills that
-// first period: the cycle scheduler bills the upcoming period and skips the
-// in_advance period that just elapsed, so a lost day-1 invoice is revenue
-// lost for good.
-//
-// The external steps (tax commit, auto-charge) run after the commit, in the
-// caller's FinalizeOnCreateInvoice (ADR-056).
-func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
+// CreateWithCheck inserts the subscription and runs check on the same
+// transaction, under the customer-rules lock; nil means a plain create. An
+// error from check rolls the whole create back.
+func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, sub domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	if sub.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
 	}
@@ -108,8 +101,8 @@ func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub
 		return domain.Subscription{}, err
 	}
 
-	if billFn != nil {
-		if err := billFn(tx, created); err != nil {
+	if check != nil {
+		if err := check(tx, created); err != nil {
 			return domain.Subscription{}, err
 		}
 	}
@@ -121,15 +114,15 @@ func (s *PostgresStore) CreateWithBill(ctx context.Context, tenantID string, sub
 }
 
 // createInTx inserts the subscription row and its billing interval, and
-// queues subscription.created, on tx without committing, so the day-1
-// invoice of CreateWithBill joins the same transaction.
+// queues subscription.created, on tx without committing, so the check of
+// CreateWithCheck runs on the same transaction.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
 
-	// The customer-rules lock comes before the insert, so the
-	// customer's status and every check after it (the meter check below,
-	// the currency check in billFn) read what earlier creates and customer
+	// The customer-rules lock comes before the insert, so the customer's
+	// status and every check after it (the meter check below, the currency
+	// check CreateWithCheck runs) read what earlier creates and customer
 	// updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -306,7 +299,7 @@ func (s *PostgresStore) ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, cu
 // canceled subscription would keep a partial period that is never invoiced:
 // nothing else bills it later. The external finalize (tax commit,
 // auto-charge) runs after the commit, in the caller's
-// FinalizeOnCreateInvoice (ADR-056).
+// FinalizeCancelInvoice (ADR-056).
 //
 // billFn gets the row as the cancel UPDATE left it, which is also the row
 // returned and the one subscription.canceled carries.
@@ -380,9 +373,10 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 
 // WithTenantTx runs fn inside one tenant-scoped transaction: commit when fn
 // returns nil, rollback otherwise. The period close (billing.Engine) opens
-// its transaction here. It runs ClosePeriodTx as the first statement, then passes the same *sql.Tx to the invoice and
-// settings stores. This store opens it because it owns the subscription's
-// period columns, as CancelAtomicWithBill opens its own.
+// its transaction here. It runs ClosePeriodTx as the first statement, then
+// passes the same *sql.Tx to the invoice and settings stores. This store
+// opens it because it owns the subscription's period columns, as
+// CancelAtomicWithBill opens its own.
 func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {
 	return s.db.WithTenantTx(ctx, tenantID, fn)
 }
@@ -711,8 +705,8 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 }
 
 // refuseSecondOnPlanTx refuses to put a customer on planID when another active
-// subscription of the customer has planID as its plan. Two
-// would bill the plan's base fee twice.
+// subscription of the customer has planID as its plan. Two would bill the
+// plan's usage twice.
 //
 // A create calls it holding the customer-rules lock (lockCustomerRulesTx)
 // until it commits, so it reads what another create committed.

@@ -79,8 +79,8 @@ func wantNoteWindow(t *testing.T, r auditRow, meterID string, from, to time.Time
 	}
 }
 
-// A single-rule meter whose period total is -50 bills nothing; the base fee
-// and the other meter bill as usual, and the close is recorded.
+// A single-rule meter whose period total is -50 bills nothing; the other
+// meter bills as usual, and the close is recorded.
 func TestRunCycle_NetNegativeMeter_BillsZeroAndRecordsIt(t *testing.T) {
 	engine, _, usage, pricing, invoices := setupEngine()
 	aud := &fakeEngineAudit{}
@@ -98,8 +98,8 @@ func TestRunCycle_NetNegativeMeter_BillsZeroAndRecordsIt(t *testing.T) {
 		t.Fatalf("invoices: n=%d stored=%d, want 1", n, len(invoices.invoices))
 	}
 	inv := invoices.invoices[0]
-	if want := int64(4900 + 250*2500); inv.SubtotalCents != want {
-		t.Errorf("subtotal = %d, want %d (base + storage, api calls at 0)", inv.SubtotalCents, want)
+	if want := int64(250 * 2500); inv.SubtotalCents != want {
+		t.Errorf("subtotal = %d, want %d (storage, api calls at 0)", inv.SubtotalCents, want)
 	}
 	for _, li := range invoices.lineItems {
 		if li.MeterID == "mtr_api" {
@@ -170,15 +170,12 @@ func TestRunCycle_NetNegativeBucket_MultiRuleMeter(t *testing.T) {
 	}
 }
 
-// A period whose only usage is below zero, with no base fee, builds no
-// invoice; the period still advances and the close is still recorded.
+// A period whose only usage is below zero builds no invoice. The period
+// still advances, and the close is still recorded.
 func TestRunCycle_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
-	engine, subs, usage, pricing, invoices := setupEngine()
+	engine, subs, usage, _, invoices := setupEngine()
 	aud := &fakeEngineAudit{}
 	engine.SetAuditLogger(aud)
-	plan := pricing.plans["pln_1"]
-	plan.BaseAmountCents = 0
-	pricing.plans["pln_1"] = plan
 	delete(usage.totals, "mtr_storage")
 	usage.totals["mtr_api"] = -50
 
@@ -223,7 +220,7 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_seats": {ID: "mtr_seats", EventName: "seats", Name: "Seats", Unit: "seats"},
@@ -283,7 +280,7 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
 			"pln_neg": {ID: "pln_neg", Name: "Neg", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears},
+				BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_tokens": {ID: "mtr_tokens", EventName: "tokens", Name: "Tokens", Unit: "tokens"},
@@ -351,8 +348,7 @@ func TestBillFinalOnImmediateCancel_NetNegativeRowNamesItsWindow(t *testing.T) {
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseBillTiming: domain.BillInArrears},
+			"pln_1": {ID: "pln_1", Name: "P", Currency: "USD", BillingInterval: domain.BillingMonthly},
 		},
 		meters: map[string]domain.Meter{
 			"mtr_api":     {ID: "mtr_api", EventName: "api_calls", Name: "API", Unit: "calls"},

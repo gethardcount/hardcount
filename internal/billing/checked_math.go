@@ -1,11 +1,9 @@
 package billing
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/money"
 )
 
 // The engine's money sums and products are checked against int64: a wrapped
@@ -29,15 +27,4 @@ func subCents(a, b int64) (int64, error) {
 		return a - b, nil
 	}
 	return addCents(a, -b)
-}
-
-// prorateCents is fee × days / cycleDays rounded half to even
-// (money.RoundHalfToEven's rounding), the product worked in 128 bits.
-// cycleDays > 0.
-func prorateCents(fee int64, days, cycleDays int) (int64, error) {
-	v, ok := money.MulDivRoundHalfToEvenSigned(fee, int64(days), int64(cycleDays))
-	if !ok {
-		return 0, fmt.Errorf("prorate %d cents by %d/%d days: %w", fee, days, cycleDays, domain.ErrAmountOverflow)
-	}
-	return v, nil
 }

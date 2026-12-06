@@ -24,8 +24,8 @@ import type { RecoveryWarning } from './recoveryWarning';
 
 /**
  * A bill for one customer, in one currency. The billing engine creates
- * one at the end of each subscription period (and for a subscription's
- * start when a fee is billed in advance, or a cancel); you can also
+ * one at the end of each subscription period, and one at a cancel; you
+ * can also
  * create one-off invoices with
  * `POST /v1/invoices`. The engine creates its invoices already
  * `finalized`, or as a `draft` while their tax is pending. An invoice

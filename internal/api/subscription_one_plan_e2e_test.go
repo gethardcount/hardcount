@@ -43,7 +43,7 @@ func wantPlanFields(t *testing.T, what string, sub map[string]any, planID string
 // create. The accepted create answers the subscription on its plan, with no
 // items, and opens one billing interval on that plan.
 func TestE2E_SubscriptionCreate_TakesPlanIDNotItems(t *testing.T) {
-	r := newLagRigBare(t, "in_advance", 0)
+	r := newLagRigBare(t, 0)
 	body := func(code string, extra map[string]any) map[string]any {
 		b := map[string]any{"code": code, "display_name": code, "customer_id": r.custID}
 		for k, v := range extra {
@@ -88,7 +88,7 @@ func TestE2E_SubscriptionCreate_TakesPlanIDNotItems(t *testing.T) {
 // TestE2E_SubscriptionRead_CarriesThePlanNotItems: GET of one subscription
 // and the list carry plan_id and no items.
 func TestE2E_SubscriptionRead_CarriesThePlanNotItems(t *testing.T) {
-	r := newLagRig(t, "in_advance")
+	r := newLagRig(t)
 	at := lagP0.Add(5 * 24 * time.Hour)
 	page := r.must(http.MethodGet, "/v1/subscriptions?customer_id="+r.custID, at, nil, http.StatusOK)
 	data := flowList(page, "data")

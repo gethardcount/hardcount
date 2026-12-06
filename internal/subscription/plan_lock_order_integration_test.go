@@ -70,8 +70,8 @@ func (r *lockOrderRig) meterPlans(t *testing.T, key string) (meterID string, lo,
 	for _, code := range []string{key + "-one", key + "-two"} {
 		plans = append(plans, createPlanPricing(t, r.db, r.ctx, r.tenantID, domain.Plan{
 			Code: code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-			BaseAmountCents: 1000, Status: domain.PlanActive,
+			BillingInterval: domain.BillingMonthly,
+			Status:          domain.PlanActive,
 		}, m.ID))
 	}
 	var first string

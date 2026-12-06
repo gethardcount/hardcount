@@ -159,7 +159,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		}
 		return map[string]any{
 			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": 1000, "base_bill_timing": "in_arrears", "prices": prices,
+			"prices": prices,
 		}
 	}
 	planA := call("POST", "/v1/plans", planBody("paging-a", meterA)).want(t, 201, "plan A").body
@@ -475,7 +475,7 @@ func TestPlans_ListPagesPastFiveHundred(t *testing.T) {
 	for i := range n {
 		p := call("POST", "/v1/plans", map[string]any{
 			"code": fmt.Sprintf("plan-%03d", i), "name": fmt.Sprintf("Plan %03d", i), "currency": "USD",
-			"billing_interval": "monthly", "base_amount_cents": 100, "base_bill_timing": "in_arrears",
+			"billing_interval": "monthly",
 		}).want(t, 201, "create plan")
 		if i == 0 {
 			first = flowStr(p.body, "id")

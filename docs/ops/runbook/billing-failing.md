@@ -174,8 +174,7 @@ attempt, so each period is billed once, whichever runs first.
      that is still failing once more, which only makes one more attempt.
 
 A cancel that arrives after the period end on a healthy subscription bills
-the ended period itself and needs no retry. When its plans bill a fee in
-advance, the cancel takes effect at that period's end.
+the ended period itself and needs no retry.
 
 `POST /v1/billing/run` is not a retry. It skips subscriptions that are
 waiting or parked.

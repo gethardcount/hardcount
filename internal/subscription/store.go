@@ -80,20 +80,17 @@ type Store interface {
 	// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
 	// transaction.
 	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error)
-	// CreateWithBill inserts the subscription and runs billFn in the same
-	// transaction. billFn inserts the day-1 in_advance invoice; it may be
-	// nil. A billing failure rolls the create back. No later run bills that
-	// first period's base fee: the cycle scheduler skips the in_advance
-	// period that just elapsed, so a lost day-1 invoice is revenue lost for
-	// good.
+	// CreateWithCheck inserts the subscription and runs check in the same
+	// transaction; check may be nil. An error from check rolls the create
+	// back.
 	//
 	// The transaction takes the customer-rules lock
 	// (postgres.LockCustomerRulesTx) before the insert, and refuses an
 	// archived customer (InvalidState), one RLS does not show (NotFound), or
 	// one with another active subscription on the plan (already_on_plan).
-	// billFn runs under that lock, so Service.Create runs its currency check
-	// there too.
-	CreateWithBill(ctx context.Context, tenantID string, s domain.Subscription, billFn func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
+	// check runs under that lock, so Service.Create runs its currency check
+	// there.
+	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)

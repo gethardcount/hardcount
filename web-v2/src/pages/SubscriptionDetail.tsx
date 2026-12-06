@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { CANCEL_IMMEDIATELY_SENTENCE } from '@/lib/subscriptionCopy'
 import { api, formatCents, formatDate, formatDateTime, type Plan, type Subscription } from '@/lib/api'
-import { formatCivilDate, formatCivilPeriod } from '@/lib/dates'
+import { formatCivilPeriod } from '@/lib/dates'
 import { showApiError } from '@/lib/formErrors'
 import { Callout } from '@/components/Callout'
 import { NoticeRow } from '@/components/NoticeRow'
@@ -46,9 +46,6 @@ export default function SubscriptionDetailPage() {
   const queryClient = useQueryClient()
 
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
-  // Default to the less-destructive option ("at period end") — Stripe / Linear
-  // / GitHub all default to the safer choice on destructive flows so a misclick
-  // doesn't escalate. Operator picks "immediately" deliberately.
   const [setupLinkOpen, setSetupLinkOpen] = useState(false)
 
   const { data: sub, isLoading, error: loadError, refetch } = useQuery({
@@ -197,7 +194,7 @@ export default function SubscriptionDetailPage() {
   // canceled subscription never "renews" (lib/subscriptionPeriod).
   const labels = periodLabels(
     sub,
-    { date: (iso) => formatDate(iso), lastDay: (iso) => formatCivilDate(iso, undefined) },
+    { date: (iso) => formatDate(iso) },
   )
 
   const noticeLayout = subscriptionNoticeLayout({
@@ -393,7 +390,7 @@ export default function SubscriptionDetailPage() {
                     {plan.name}
                   </Link>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+                    {plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}, {plan.currency.toUpperCase()}
                   </p>
                 </>
               ) : (
@@ -756,7 +753,7 @@ function PlanRow({ sub, plan }: { sub: Subscription; plan: Plan | undefined }) {
         {plan.name}
       </Link>
       <p className="text-xs text-muted-foreground mt-0.5">
-        {formatCents(plan.base_amount_cents, plan.currency)}/{plan.billing_interval === 'yearly' ? 'yr' : 'mo'}
+        {plan.billing_interval === 'yearly' ? 'Yearly' : 'Monthly'}, {plan.currency.toUpperCase()}
       </p>
     </div>
   ) : (

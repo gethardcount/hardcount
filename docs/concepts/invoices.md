@@ -19,10 +19,7 @@ Hardcount makes a subscription's invoice when a billing period ends:
 So by default the invoice appears 1 to 2 hours after the period ends. A
 period with nothing to bill makes no invoice.
 
-Hardcount also makes an invoice:
-
-- for the part of a period before a cancel;
-- on the first day, for a plan whose base fee is billed in advance.
+Hardcount also makes an invoice for the part of a period before a cancel.
 
 A period's usage is billed once: on the invoice at the period's end, or on
 the invoice of a cancel. To limit what a customer can owe before then, sell
@@ -85,8 +82,7 @@ Hardcount works out an invoice in this order:
 
 1. **Usage.** Each meter adds up the period's events. Each price takes its
    events ([Meters and prices](meters-and-prices.md)).
-2. **Lines.** Each price with usage becomes a line, and the base fee is a
-   line of its own. Each line is rounded to whole cents once, half to the
+2. **Lines.** Each price with usage becomes a line. Each line is rounded to whole cents once, half to the
    even cent. A price with no usage makes no line.
 3. **Subtotal.** The lines added together, in `subtotal_cents`.
 4. **Tax.** Worked out on the subtotal by your tax setup, in
@@ -112,20 +108,20 @@ shows the amount due before credit. `invoice.paid` shows the final split.
 
 ### Worked example
 
-A June invoice has a $20.00 base fee and three usage lines of $3.00, $2.62
-and $0.60. The account uses a fixed 10% tax rate. The customer holds $10.00
-of prepaid credit in USD.
+A June invoice has three usage lines of $3.00, $2.62 and $0.60. The account
+uses a fixed 10% tax rate. The customer holds $5.00 of prepaid credit in
+USD.
 
 | Field | Sum | Value |
 |---|---|---|
-| `subtotal_cents` | 2,000 + 300 + 262 + 60 | 2,622 |
-| `tax_amount_cents` | 10% of 2,622 = 262.2, rounded | 262 |
-| `total_amount_cents` | 2,622 + 262 | 2,884 |
-| `credits_applied_cents` | the $10.00 of credit | 1,000 |
-| `amount_due_cents` | 2,884 − 1,000 | 1,884 |
+| `subtotal_cents` | 300 + 262 + 60 | 622 |
+| `tax_amount_cents` | 10% of 622 = 62.2, rounded | 62 |
+| `total_amount_cents` | 622 + 62 | 684 |
+| `credits_applied_cents` | the $5.00 of credit | 500 |
+| `amount_due_cents` | 684 − 500 | 184 |
 
-The card is charged $18.84. When it succeeds, `amount_paid_cents` is 1,884
-and `amount_due_cents` is 0. The total stays $28.84.
+The card is charged $1.84. When it succeeds, `amount_paid_cents` is 184
+and `amount_due_cents` is 0. The total stays $6.84.
 
 ## Due date and number
 

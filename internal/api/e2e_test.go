@@ -20,7 +20,7 @@ import (
 //	ingest usage → trigger billing → verify invoice → download PDF → grant credits
 //
 // Key design decisions:
-//   - Billing period is set to a past window so the billing engine considers it due (arrears billing)
+//   - Billing period is set to a past window so the billing engine considers it due
 //   - Usage events are timestamped WITHIN the billing period so they're aggregated correctly
 //   - Uses the public API contract: external_customer_id + event_name for usage events
 func TestE2E_FullBillingCycle(t *testing.T) {
@@ -72,16 +72,14 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 		meterID = body["id"].(string)
 	})
 
-	// 3-4. Create plan with base fee + a $10 per call price on the meter
+	// 3-4. Create plan with a $10 per call price on the meter
 	var planID string
 	t.Run("create plan", func(t *testing.T) {
 		resp := doPost(t, ts, "/v1/plans", auth, map[string]any{
-			"code":              "starter",
-			"name":              "Starter Plan",
-			"currency":          "USD",
-			"billing_interval":  "monthly",
-			"base_amount_cents": 2900,
-			"base_bill_timing":  "in_arrears",
+			"code":             "starter",
+			"name":             "Starter Plan",
+			"currency":         "USD",
+			"billing_interval": "monthly",
 			"prices": []map[string]any{{
 				"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1000",
 			}},
@@ -168,7 +166,7 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 	})
 
 	// 10. List invoices — verify the generated invoice
-	// Expected: base fee $29 + flat $10/unit × 300 calls = $29 + $3000 = $3029
+	// Expected: flat $10/unit × 300 calls = $3000
 	var invoiceID string
 	t.Run("list invoices", func(t *testing.T) {
 		resp := doGet(t, ts, "/v1/invoices", auth)
@@ -182,8 +180,8 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 		invoiceID = inv["id"].(string)
 		total := int64(inv["total_amount_cents"].(float64))
 
-		// Base $29 + usage (300 × $10 flat = $3000) = $3029
-		expectedTotal := int64(2900 + 300*1000)
+		// Usage: 300 × $10 flat = $3000
+		expectedTotal := int64(300 * 1000)
 		if total != expectedTotal {
 			t.Errorf("total: got %d cents, want %d cents", total, expectedTotal)
 		}
@@ -201,8 +199,8 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 		if !ok {
 			t.Fatalf("line_items missing or not array: %v", body["line_items"])
 		}
-		if len(items) != 2 {
-			t.Errorf("expected 2 line items (base + usage), got %d", len(items))
+		if len(items) != 1 {
+			t.Errorf("expected 1 line item (usage), got %d", len(items))
 		}
 	})
 
@@ -238,7 +236,7 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 		}
 	})
 
-	t.Logf("E2E passed: invoice %s, 2 line items, PDF downloaded", invoiceID)
+	t.Logf("E2E passed: invoice %s, 1 line item, PDF downloaded", invoiceID)
 }
 
 // --- helpers ---

@@ -5,7 +5,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, formatCents, formatDateTime } from '@/lib/api'
+import { api, formatDateTime } from '@/lib/api'
 import type { Meter } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
 import { priceRate } from '@/lib/priceDisplay'
@@ -140,7 +140,6 @@ export default function MeterDetailPage() {
                   <TableHead>Name</TableHead>
                   <TableHead>Code</TableHead>
                   <TableHead>Prices</TableHead>
-                  <TableHead className="text-right">Base Price</TableHead>
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
@@ -171,7 +170,6 @@ export default function MeterDetailPage() {
                         ))}
                       </div>
                     </TableCell>
-                    <TableCell className="text-sm font-medium text-foreground text-right">{formatCents(plan.base_amount_cents, plan.currency)}</TableCell>
                     <TableCell><StatusBadge status={genericStatus(plan.status)} /></TableCell>
                   </TableRow>
                 ))}

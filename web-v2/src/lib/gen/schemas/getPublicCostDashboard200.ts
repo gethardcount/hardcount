@@ -36,7 +36,7 @@ export type GetPublicCostDashboard200 = {
      * The metered cost of the current billing period so far,
      * in minor units. It adds up every entry of `totals`,
      * whatever its currency, so use `totals` when there is
-     * more than one. Recurring base fees are not included.
+     * more than one.
      */
   projected_total_cents: number;
   /**
@@ -50,8 +50,8 @@ export type GetPublicCostDashboard200 = {
      * and `estimated_remaining_cents` is the balance minus
      * that, never below zero. These three are the same figures
      * `GET /v1/credits/balance/{customer_id}/live` returns.
-     * It is an estimate: tax, base fees billed at period end
-     * and unpaid invoices are not subtracted.
+     * It is an estimate: tax and unpaid invoices are not
+     * subtracted.
      */
   credits: GetPublicCostDashboard200CreditsItem[];
 };

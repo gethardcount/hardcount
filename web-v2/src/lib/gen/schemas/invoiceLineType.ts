@@ -13,8 +13,9 @@
  */
 
 /**
- * What an invoice line charges for. `base_fee`: a plan's flat fee for
- * the period. `usage`: metered usage, priced by a plan price.
+ * What an invoice line charges for. `base_fee`: a flat fee for the
+ * period, on an invoice an earlier release made, or a line you add.
+ * `usage`: metered usage, priced by a plan price.
  * `add_on`: any other charge, such as a line you add to a draft (the
  * default for those).
  */

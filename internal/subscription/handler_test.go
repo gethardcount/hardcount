@@ -64,7 +64,7 @@ func seedSub(t *testing.T, store *memStore, tenantID, custID, initialPlan string
 // clock.WithEffectiveNow.
 func seedSubAt(t *testing.T, store *memStore, tenantID, custID, initialPlan string, periodStart, periodEnd time.Time) string {
 	t.Helper()
-	sub, err := store.CreateWithBill(context.Background(), tenantID, domain.Subscription{
+	sub, err := store.CreateWithCheck(context.Background(), tenantID, domain.Subscription{
 		Code:        fmt.Sprintf("sub-%d", len(store.subs)+1),
 		DisplayName: "Test Sub", CustomerID: custID,
 		Status:                    domain.SubscriptionActive,

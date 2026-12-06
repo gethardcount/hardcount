@@ -2459,7 +2459,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		}
 		return domain.Invoice{}, err
 	}
-	// Born issued (cycle close, cancel final, day-1):
+	// Born issued (cycle close, cancel final):
 	// copy the parties in this same transaction (ADR-109).
 	if inv.Status != domain.InvoiceDraft {
 		if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {

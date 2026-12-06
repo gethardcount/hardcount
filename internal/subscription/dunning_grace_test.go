@@ -53,9 +53,8 @@ type graceFixture struct {
 }
 
 // newGraceFixture is an active subscription whose period ends at periodEnd,
-// served at now with a 1h invoice grace. Its plan bills its base fee in
-// arrears, so a cancel in the gap after the period's end closes the period
-// and cancels now.
+// served at now with a 1h invoice grace. A cancel in the gap after the
+// period's end closes the period and cancels now.
 func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	t.Helper()
 	store := newMemStore()
@@ -69,7 +68,7 @@ func newGraceFixture(t *testing.T, periodEnd, now time.Time) *graceFixture {
 	svc := NewService(store, clk)
 	svc.SetDueBiller(biller)
 	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-		"plan_a": {ID: "plan_a", BaseAmountCents: 1000, BaseBillTiming: domain.BillInArrears},
+		"plan_a": {ID: "plan_a"},
 	}})
 	svc.SetInvoiceGrace(testGrace)
 	return &graceFixture{store: store, svc: svc, biller: biller, subID: subID}

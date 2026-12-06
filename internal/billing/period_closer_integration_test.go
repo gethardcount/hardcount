@@ -30,7 +30,7 @@ import (
 // operator close at P1+1ns.
 //
 // Fixture geometry (newMeteredFixture): period [P0, P1) = [now-72h, +30d),
-// 1c/call, no base fee, 100 usage events at P0+i minutes (i < 100) × qty 10
+// 1c/call, 100 usage events at P0+i minutes (i < 100) × qty 10
 // = 1000c. tc = P0+40min: 400c before it.
 
 // periodWriter is one engine over the fixture's stores with its own

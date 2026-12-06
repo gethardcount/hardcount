@@ -397,13 +397,10 @@ func TestCycleClose_CollectsAtThePeriodBoundary(t *testing.T) {
 		},
 		cycleUpdated: make(map[string]bool),
 	}
-	pricing := &mockPricing{plans: map[string]domain.Plan{
-		"pln_1": {ID: "pln_1", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 1000},
-	}}
 	invoices := &mockInvoices{}
 	applier := &anchorCreditApplier{inv: invoices}
 	runAt := time.Date(2026, 7, 1, 0, 0, 1, 0, time.UTC) // three periods due: May 1, Jun 1, Jul 1
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, applier, &mockSettings{}, nil, nil, clock.NewFake(runAt)))
+	engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, applier, &mockSettings{}, nil, nil, clock.NewFake(runAt)))
 
 	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
 		t.Fatalf("RunCycle: %v", errs)

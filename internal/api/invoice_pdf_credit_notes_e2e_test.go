@@ -20,11 +20,11 @@ import (
 // PDF and the customer's hosted-page PDF must print all 101 issued notes and
 // no draft.
 func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
-	r := newLagRig(t, "in_advance") // first invoice: 3000c, unpaid
-	invID := r.firstInvoiceID()
+	r := newLagRig(t)
+	invID := r.closeFirstPeriod(3000)
 
 	note := func(i int, issue bool) string {
-		at := lagP0.Add(time.Hour + time.Duration(i)*time.Second)
+		at := lagB.Add(2*time.Hour + time.Duration(i)*time.Second)
 		cn := r.must(http.MethodPost, "/v1/credit-notes", at, map[string]any{
 			"invoice_id": invID, "reason": "Goodwill", "auto_issue": issue,
 			"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 10}},
@@ -50,7 +50,7 @@ func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
 		t.Fatalf("amount due = %dc, want %dc (3000c less the issued notes)", got, 3000-issuedCount*10)
 	}
 
-	code, dashboard := r.do(http.MethodGet, "/v1/invoices/"+invID+"/pdf", lagP0.Add(2*time.Hour), nil)
+	code, dashboard := r.do(http.MethodGet, "/v1/invoices/"+invID+"/pdf", lagB.Add(3*time.Hour), nil)
 	if code != http.StatusOK {
 		t.Fatalf("dashboard PDF: status %d: %s", code, dashboard)
 	}

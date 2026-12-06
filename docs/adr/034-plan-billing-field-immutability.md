@@ -1,12 +1,15 @@
 # ADR-034: Plan billing-field immutability once a live sub attaches
 
-**Status:** Accepted; superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (the `meter_ids` lock is gone, built in PR-4 #1386; the base-fee lock stays)
+**Status:** Deprecated (2026-12-06: a plan has no base fee, so nothing is left for this lock, see the [amendment](#amendment-2026-12-06-no-base-fee-to-lock)). Accepted; superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (the `meter_ids` lock is gone, built in PR-4 #1386; the base-fee lock stays)
 **Date:** 2026-05-15
 **Related**: ADR-031 (per-plan bill_timing), ADR-005 (integer cents for money), industry-reference-first workflow
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Built in PR-4 (#1386): the `meter_ids` lock is gone, because a plan's meters are the meters it has prices for, and a base fee can be set to 0. The `base_amount_cents` lock stays: PR-7, which would have made a base edit apply from each subscriber's next period, was cut on 2026-10-27 (ADR-130 section 5). The `base_bill_timing` lock stays, and holds once any subscription has ever used the plan, not only while a live one does (built in PR-4).
 
 ## Summary
+
+**Not in force since 2026-12-06:** a plan has no base fee or bill timing to
+lock. It is kept as the record of what was decided.
 
 A plan's base price (`base_amount_cents`) and `base_bill_timing` can change only while the plan is not used: no subscription is on it, was on it (canceled ones included) or is scheduled to move to it ([ADR-130](130-usage-prices-belong-to-the-plan.md) section 5). Otherwise such an edit is refused with a message to create a new plan, because subscriptions read the plan at billing time and an ended period may not be billed yet. Name, description, `tax_code` and status stay editable. Hardcount does not version plans or copy them onto each subscription. Status: active.
 
@@ -98,3 +101,9 @@ No schema change. No data migration. The guard runs at UpdatePlan call time agai
 ## Amendment 2026-11-30: the base-fee lock is ADR-130's "used"
 
 The base-fee lock uses ADR-130's definition of a used plan (section 5), as the `base_bill_timing` lock does, read under the plan's row lock. Canceled subscriptions, scheduled plan changes and plans a subscription left count too. A count of live subscriptions, read without a lock, missed them: an edit could change the bill of an ended period.
+
+## Amendment 2026-12-06: no base fee to lock
+
+A plan has no base fee and no `base_bill_timing` (migration 00271), so this
+lock has nothing left to hold. A used plan's usage prices follow ADR-130
+section 5: a change applies from each subscriber's next period.

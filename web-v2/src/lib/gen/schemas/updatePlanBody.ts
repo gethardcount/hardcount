@@ -11,7 +11,6 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { UpdatePlanBodyBaseBillTiming } from './updatePlanBodyBaseBillTiming';
 import type { UpdatePlanBodyStatus } from './updatePlanBodyStatus';
 
 export type UpdatePlanBody = {
@@ -26,13 +25,6 @@ export type UpdatePlanBody = {
      * description; an empty string clears it.
      */
   description?: string;
-  /** 0 or more. Omit to keep the current base fee. */
-  base_amount_cents?: number;
-  /**
-     * When the base fee is billed. Omit to keep the current
-     * timing. Refused while the plan is used.
-     */
-  base_bill_timing?: UpdatePlanBodyBaseBillTiming;
   /**
      * `archived` stops new subscriptions and plan changes onto
      * the plan. `active` brings it back.

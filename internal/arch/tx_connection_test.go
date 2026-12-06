@@ -13,10 +13,6 @@ import (
 	"testing"
 )
 
-// pricesTheCreate is the reason of the calls that BillOnCreateTx makes to price
-// the first invoice, tax included, before its transaction writes it.
-const pricesTheCreate = "prices the first invoice of a plan billed in advance"
-
 // A function that is given a transaction makes no call that could take a
 // second pool connection: it would wait for the pool while the transaction
 // holds a connection and its locks. As many of them at once as the pool has
@@ -30,22 +26,6 @@ const pricesTheCreate = "prices the first invoice of a plan billed in advance"
 // A function that opens its transaction itself is outside it: the pool tests
 // hold those (TestE2E_PoolConnections_*, TestPoolConnections_*).
 var txConnectionAllowed = map[string]string{
-	"internal/billing/engine.go BillOnCreateTx e.buildOnCreateInvoice":                                              pricesTheCreate,
-	"internal/billing/engine.go ApplyTaxToLineItems e.applyTax":                                                     pricesTheCreate,
-	"internal/billing/engine.go ApplyTaxToLineItems e.loadTaxSettings":                                              pricesTheCreate,
-	"internal/billing/engine.go applyTax e.profiles.GetBillingProfile":                                              pricesTheCreate,
-	"internal/billing/engine.go applyTax e.taxCalcStore.Record":                                                     pricesTheCreate,
-	"internal/billing/engine.go applyTax e.taxProviders.Resolve":                                                    pricesTheCreate,
-	"internal/billing/engine.go applyTax provider.Calculate":                                                        pricesTheCreate,
-	"internal/billing/engine.go buildOnCreateInvoice e.ApplyTaxToLineItems":                                         pricesTheCreate,
-	"internal/billing/engine.go buildOnCreateInvoice e.invoiceCurrency":                                             pricesTheCreate,
-	"internal/billing/engine.go buildOnCreateInvoice e.netPaymentTermDays":                                          pricesTheCreate,
-	"internal/billing/engine.go buildOnCreateInvoice e.tenantLocation":                                              pricesTheCreate,
-	"internal/billing/engine.go invoiceCurrency e.profiles.GetBillingProfile":                                       pricesTheCreate,
-	"internal/billing/engine.go invoiceCurrency e.settings.Get":                                                     pricesTheCreate,
-	"internal/billing/engine.go loadTaxSettings e.settings.Get":                                                     pricesTheCreate,
-	"internal/billing/engine.go netPaymentTermDays e.settings.Get":                                                  pricesTheCreate,
-	"internal/billing/engine.go tenantLocation e.settings.Get":                                                      pricesTheCreate,
 	"internal/creditnote/service.go create s.invoices.Get":                                                          "only when the caller has no transaction",
 	"internal/creditnote/service.go create s.invoices.ListLineItems":                                                "only when the caller has no transaction",
 	"internal/creditnote/service.go create s.store.CreateUnderInvoiceLockAudited":                                   "only when the caller has no transaction",

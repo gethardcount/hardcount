@@ -34,10 +34,7 @@ func tenantRunEngine(subs *mockSubs) *Engine {
 
 // tenantRunEngineWith lets a test supply the invoice mock.
 func tenantRunEngineWith(subs *mockSubs, invoices *mockInvoices) *Engine {
-	pricing := &mockPricing{plans: map[string]domain.Plan{
-		"pln_1": {ID: "pln_1", Currency: "USD", BillingInterval: domain.BillingMonthly, BaseAmountCents: 1000},
-	}}
-	return wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
+	return wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 }
 
 // TestRunCycleForTenant_BillsDueSubs: the happy path — the manual run bills the

@@ -17,8 +17,8 @@ import (
 // lines (ADR-128, PR 4): the standard's words, in the order they happened,
 // with no Recorded time.
 //
-// The story: a subscription is created and canceled. The plan bills in
-// arrears, so the story needs no payment method.
+// The story: a subscription is created and canceled. Nothing is billed, so
+// the story needs no payment method.
 func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
@@ -35,7 +35,6 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	plan := func(code, name string, cents int) string {
 		return flowStr(call("POST", "/v1/plans", flowReq{body: map[string]any{
 			"code": code, "name": name, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
 		}}).want(t, 201, "create plan "+name).body, "id")
 	}
 	starter := plan("parity-starter", "Parity Starter", 1000)

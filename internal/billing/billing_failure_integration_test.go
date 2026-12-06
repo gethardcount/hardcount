@@ -76,6 +76,7 @@ type billFailureEnv struct {
 	custID   string
 	planBad  domain.Plan
 	planOK   domain.Plan
+	meterOf  map[string]string // plan ID → the meter it prices
 	subs     *subscription.PostgresStore
 	invoices *invoice.PostgresStore
 	pricing  *faultyPricing
@@ -106,15 +107,11 @@ func newBillFailureEnv(t *testing.T, name string) *billFailureEnv {
 	}
 	env.custID = cust.ID
 	pricingStore := pricing.NewPostgresStore(db)
+	env.meterOf = map[string]string{}
 	for code, dst := range map[string]*domain.Plan{"plan-bad": &env.planBad, "plan-ok": &env.planOK} {
-		p, err := pricingStore.CreatePlan(ctx, env.tenantID, domain.Plan{
-			Code: code, Name: code, Currency: "USD",
-			BillingInterval: domain.BillingMonthly, Status: domain.PlanActive, BaseAmountCents: 4900,
-		})
-		if err != nil {
-			t.Fatalf("plan %s: %v", code, err)
-		}
+		p, m := billedPlan(t, ctx, db, env.tenantID, code)
 		*dst = p
+		env.meterOf[p.ID] = m.ID
 	}
 	env.pricing = &faultyPricing{pricingStoreAdapter: &pricingStoreAdapter{pricingStore}, badPlanID: env.planBad.ID}
 	env.pricing.failing.Store(true)
@@ -151,8 +148,13 @@ func (env *billFailureEnv) dueSub(t *testing.T, code string, plan domain.Plan, n
 	return env.subWith(t, domain.Subscription{Code: code, Status: domain.SubscriptionActive}, plan, env.periodStart, env.periodEnd, next)
 }
 
+// envPeriodCents is what each period of an env subscription bills: 4900
+// calls at 1c.
+const envPeriodCents = 4900
+
 // subWith creates a subscription from tmpl on plan, with the
-// period [start, end) and next_billing_at = next.
+// period [start, end) and next_billing_at = next, and usage in every month
+// from start, so each of its periods makes an invoice of envPeriodCents.
 func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan domain.Plan, start, end, next time.Time) domain.Subscription {
 	t.Helper()
 	tmpl.DisplayName, tmpl.CustomerID = tmpl.Code, env.custID
@@ -165,6 +167,7 @@ func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan 
 		t.Fatalf("subscription %s: %v", tmpl.Code, err)
 	}
 	subscriptiontest.SetBillingCycle(t, env.ctx, env.db, env.tenantID, sub.ID, start, end, next, 0)
+	useEveryMonth(t, env.ctx, env.db, env.tenantID, env.custID, env.meterOf[plan.ID], start, envPeriodCents)
 	return sub
 }
 

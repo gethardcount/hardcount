@@ -138,7 +138,7 @@ func (x *expiryEnv) customer(t *testing.T, name string) string {
 }
 
 // subFor creates an active subscription of custID on plan whose March period
-// ended at periodEnd and is due now.
+// ended at periodEnd and is due now, with usage of envPeriodCents a month.
 func (x *expiryEnv) subFor(t *testing.T, custID, code string, plan domain.Plan) domain.Subscription {
 	t.Helper()
 	start := x.periodStart
@@ -152,6 +152,7 @@ func (x *expiryEnv) subFor(t *testing.T, custID, code string, plan domain.Plan) 
 		t.Fatalf("subscription %s: %v", code, err)
 	}
 	subscriptiontest.SetBillingCycle(t, x.ctx, x.db, x.tenantID, sub.ID, x.periodStart, x.periodEnd, x.periodEnd, 0)
+	useEveryMonth(t, x.ctx, x.db, x.tenantID, custID, x.meterOf[plan.ID], start, envPeriodCents)
 	return sub
 }
 

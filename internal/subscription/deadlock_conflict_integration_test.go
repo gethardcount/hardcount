@@ -61,8 +61,8 @@ func (s *deadlockOnceStore) CancelAtomicWithBill(ctx context.Context, tenantID, 
 	return s.PostgresStore.CancelAtomicWithBill(ctx, tenantID, id, expected, at, billFn)
 }
 
-// subRig is one customer's active subscription on a monthly plan billed in
-// advance, for June 2026, served by the handler. The store, its
+// subRig is one customer's active subscription on a monthly plan, for June
+// 2026, served by the handler. The store, its
 // transactions and its locks are real Postgres.
 type subRig struct {
 	ctx      context.Context
@@ -85,7 +85,7 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 	}
 	plan := createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 		Code: "basic", Name: "Basic", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		BaseAmountCents: 3000, BaseBillTiming: domain.BillInAdvance, Status: domain.PlanActive,
+		Status: domain.PlanActive,
 	})
 	store := NewPostgresStore(db)
 	sub, err := store.Create(ctx, tenantID, domain.Subscription{

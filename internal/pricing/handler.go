@@ -220,8 +220,8 @@ type PlanResponse struct {
 }
 
 // PlanDetailResponse is one plan as POST, GET and PATCH /v1/plans/{id}
-// answer it. It adds whether the plan is used (ADR-130 §5): its base fee
-// and billing timing are then fixed, and a price edit waits a period.
+// answer it. It adds whether the plan is used (ADR-130 §5): a price edit
+// then waits a period.
 type PlanDetailResponse struct {
 	PlanResponse
 	Used bool `json:"used"`

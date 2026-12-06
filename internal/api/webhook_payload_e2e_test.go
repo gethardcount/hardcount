@@ -457,13 +457,12 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 	}
 	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
 
-	plan := func(code string, cents int) string {
+	plan := func(code string) string {
 		return flowStr(call("POST", "/v1/plans", flowReq{body: map[string]any{
 			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
 		}}).want(t, 201, "create plan "+code).body, "id")
 	}
-	starter := plan("wp-starter", 1000)
+	starter := plan("wp-starter")
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "wp-subs", "display_name": "Webhook Payload Subs",
 	}}).want(t, 201, "create customer").body, "id")
@@ -568,8 +567,8 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 }
 
 // TestE2E_WebhookPayloads_EngineAndDunning drives the engine's and dunning's
-// emitters: the day-1 invoice of a subscription billed in advance, its
-// dunning run exhausting into a cancel and a write-off, and a cycle close.
+// emitters: a cycle close, and the dunning run on its invoice exhausting into
+// a cancel and a write-off.
 func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	start := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -590,13 +589,13 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		"enabled": true, "retry_days": []int{1},
 		"final_subscription_action": "cancel", "final_invoice_action": "mark_uncollectible",
 	}).want(t, 200, "create dunning policy")
-	plan := func(code, timing string) string {
-		return flowStr(call("POST", "/v1/plans", map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": 1000, "base_bill_timing": timing,
-		}).want(t, 201, "create plan "+code).body, "id")
-	}
-	advancePlan, arrearsPlan := plan("wpe-advance", "in_advance"), plan("wpe-arrears", "in_arrears")
+	meterID := flowStr(call("POST", "/v1/meters", map[string]any{
+		"event_name": "wpe_calls", "name": "Calls", "unit": "calls",
+	}).want(t, 201, "create meter").body, "id")
+	planID := flowStr(call("POST", "/v1/plans", map[string]any{
+		"code": "wpe-plan", "name": "wpe-plan", "currency": "USD", "billing_interval": "monthly",
+		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
+	}).want(t, 201, "create plan").body, "id")
 	newSub := func(code, planID string) string {
 		t.Helper()
 		customerID := flowStr(call("POST", "/v1/customers", map[string]any{
@@ -625,49 +624,46 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 	}
 	events.next("setup")
 
-	// The day-1 invoice of a subscription billed in advance.
-	advanceSub := newSub("wpe-advance", advancePlan)
-	got := events.next("day-1 invoice", domain.EventSubscriptionCreated, domain.EventInvoiceFinalized, domain.EventDunningStarted)
-	dayOne := got[domain.EventInvoiceFinalized]
-	dayOneID := flowStr(dayOne.Data["invoice"].(map[string]any), "id")
-	checkEventResource(t, "invoice.finalized (day 1)", dayOne, getInvoice(dayOneID))
-	checkEventResource(t, "dunning.started (day 1)", got[domain.EventDunningStarted], getRun(dayOneID))
+	// A cycle close bills the first month's usage.
+	sub := newSub("wpe-sub", planID)
+	call("POST", "/v1/usage-events", map[string]any{
+		"external_customer_id": "wpe-sub", "event_name": "wpe_calls", "quantity": 4900, "idempotency_key": "wpe-use-1",
+	}).want(t, 201, "report usage")
+	closeAt := start.AddDate(0, 1, 0).Add(time.Hour)
+	tickAt(t, srv, wall, tenantID, closeAt)
+	got := events.next("cycle close", domain.EventSubscriptionCreated, domain.EventInvoiceFinalized, domain.EventDunningStarted)
+	cycle := got[domain.EventInvoiceFinalized]
+	cycleID := flowStr(cycle.Data["invoice"].(map[string]any), "id")
+	checkEventResource(t, "invoice.finalized (cycle)", cycle, getInvoice(cycleID))
+	checkEventResource(t, "dunning.started", got[domain.EventDunningStarted], getRun(cycleID))
 
 	// Its one retry fails: dunning cancels the subscription and writes the
 	// invoice off.
-	tickAt(t, srv, wall, tenantID, start.Add(2*24*time.Hour))
+	tickAt(t, srv, wall, tenantID, closeAt.Add(2*24*time.Hour))
 	got = events.next("dunning exhausted", domain.EventDunningEscalated, domain.EventSubscriptionCanceled, domain.EventInvoiceMarkedUncollectible)
 	esc := got[domain.EventDunningEscalated]
-	checkEventResource(t, "dunning.escalated", esc, getRun(dayOneID))
+	checkEventResource(t, "dunning.escalated", esc, getRun(cycleID))
 	if esc.Data["final_subscription_action"] != "cancel" || esc.Data["final_invoice_action"] != "mark_uncollectible" {
 		t.Errorf("dunning.escalated actions = %v / %v, want cancel / mark_uncollectible", esc.Data["final_subscription_action"], esc.Data["final_invoice_action"])
 	}
-	checkEventResource(t, "subscription.canceled (dunning)", got[domain.EventSubscriptionCanceled], getSub(advanceSub))
+	checkEventResource(t, "subscription.canceled (dunning)", got[domain.EventSubscriptionCanceled], getSub(sub))
 	// Dunning made the cancel: the event and the cancel's audit row both say
 	// dunning.
 	if by := got[domain.EventSubscriptionCanceled].Data["canceled_by"]; by != "dunning" {
 		t.Errorf("subscription.canceled (dunning) canceled_by = %v, want dunning", by)
 	}
-	if by := cancelAuditCanceledBy(t, call, advanceSub); by != "dunning" {
+	if by := cancelAuditCanceledBy(t, call, sub); by != "dunning" {
 		t.Errorf("cancel audit row canceled_by = %q, want dunning", by)
 	}
 	// The subscription's timeline says why, from that row.
-	timeline, err := json.Marshal(call("GET", "/v1/subscriptions/"+advanceSub+"/timeline", nil).want(t, 200, "get timeline").body)
+	timeline, err := json.Marshal(call("GET", "/v1/subscriptions/"+sub+"/timeline", nil).want(t, 200, "get timeline").body)
 	if err != nil {
 		t.Fatalf("encode timeline: %v", err)
 	}
 	if !strings.Contains(string(timeline), "Payment retries ran out") {
 		t.Errorf("timeline does not say the cancel was dunning's (Payment retries ran out): %s", timeline)
 	}
-	checkEventResource(t, "invoice.marked_uncollectible (dunning)", got[domain.EventInvoiceMarkedUncollectible], getInvoice(dayOneID))
-
-	// A cycle close bills a subscription in arrears.
-	newSub("wpe-arrears", arrearsPlan)
-	events.next("create arrears subscription", domain.EventSubscriptionCreated)
-	tickAt(t, srv, wall, tenantID, start.AddDate(0, 1, 0).Add(2*24*time.Hour))
-	got = events.next("cycle close", domain.EventInvoiceFinalized)
-	cycle := got[domain.EventInvoiceFinalized]
-	checkEventResource(t, "invoice.finalized (cycle)", cycle, getInvoice(flowStr(cycle.Data["invoice"].(map[string]any), "id")))
+	checkEventResource(t, "invoice.marked_uncollectible (dunning)", got[domain.EventInvoiceMarkedUncollectible], getInvoice(cycleID))
 }
 
 // cancelAuditCanceledBy reads canceled_by off the subscription's one cancel

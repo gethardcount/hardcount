@@ -47,15 +47,8 @@ func TestRunCycle_NetTermsDueDate_UsesTenantCalendarAcrossDST(t *testing.T) {
 		},
 		cycleUpdated: make(map[string]bool),
 	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_1": {ID: "pln_1", Name: "Pro", Currency: "USD",
-				BillingInterval: domain.BillingMonthly, BaseAmountCents: 4900,
-				BaseBillTiming: domain.BillInArrears},
-		},
-	}
 	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(subs, &mockUsage{}, pricing, invoices, nil,
+	engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, nil,
 		&tzNetSettings{tz: "America/New_York", netDays: 30}, nil, nil,
 		clock.NewFake(periodEnd.Add(time.Second))))
 

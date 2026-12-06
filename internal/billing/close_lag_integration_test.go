@@ -14,7 +14,7 @@ import (
 // These tests pin what the close bills when it runs late.
 //
 // They use cancelRig (cancel_after_period_end_integration_test.go): a monthly
-// plan with a 5000c in_arrears base and a 1c/call sum meter, a one-month
+// plan with a 1c/call sum meter, a one-month
 // period [P0, P1) and 100 events × qty 10 in its first hours. Time is bound per
 // call with clock.WithEffectiveNow, as the billing run binds each row's
 // instant.
@@ -45,10 +45,7 @@ func TestLateClose_BillsOnlyThePeriodsUsage(t *testing.T) {
 	}
 	invs, lines := r.liveInvoices(t)
 	inv := invoiceFor(t, invs, p0, p1)
-	usageCents, _ := sumLines(lines[inv.ID])
-	if usageCents != 1000 {
-		t.Errorf("ended period [P0, P1) bills usage %dc, want 1000c: not what was used 5h after it", usageCents)
-	}
+	requireUsageOnly(t, "ended period [P0, P1), not what was used 5h after it", inv, lines[inv.ID], 1000)
 }
 
 // TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage (D2, catch-up): the billing
@@ -69,10 +66,6 @@ func TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage(t *testing.T) {
 	first := invoiceFor(t, invs, p0, p1)
 	sub := r.sub(t)
 	second := invoiceFor(t, invs, p1, *sub.CurrentBillingPeriodStart)
-	if u, _ := sumLines(lines[first.ID]); u != 1000 {
-		t.Errorf("[P0, P1) bills usage %dc, want 1000c", u)
-	}
-	if u, _ := sumLines(lines[second.ID]); u != 40 {
-		t.Errorf("[P1, P2) bills usage %dc, want 40c", u)
-	}
+	requireUsageOnly(t, "[P0, P1)", first, lines[first.ID], 1000)
+	requireUsageOnly(t, "[P1, P2)", second, lines[second.ID], 40)
 }

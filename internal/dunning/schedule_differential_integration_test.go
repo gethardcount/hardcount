@@ -123,7 +123,7 @@ func runScheduleCase(t *testing.T, tc scheduleCase) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro", Currency: "USD", BillingInterval: domain.BillingMonthly,
-		Status: domain.PlanActive, BaseAmountCents: 4900, BaseBillTiming: domain.BillInAdvance,
+		Status: domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

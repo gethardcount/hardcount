@@ -399,8 +399,6 @@ has left, because these are not subtracted:
 - **Tax.** The invoice adds tax; the estimate does not. Credit pays the
   tax too, so with 10% tax, $30.00 of credit pays for about $27.27 of
   usage.
-- **A base fee billed at the end of the period.** It appears only when the
-  period closes, that is, when Hardcount makes and issues its invoice.
 - **Unpaid invoices.** An invoice that is issued but not yet settled can
   still draw on the credit. The gate subtracts the invoices of closed periods
   that are still to draw. So a customer with one of those unpaid, such as after a

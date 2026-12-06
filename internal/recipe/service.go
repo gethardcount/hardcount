@@ -365,8 +365,6 @@ func (s *Service) Instantiate(
 			Currency:        p.Currency,
 			BillingInterval: p.BillingInterval,
 			Status:          domain.PlanActive,
-			BaseAmountCents: p.BaseAmountCents,
-			BaseBillTiming:  p.BaseBillTiming,
 		}, planPrices)
 		if err != nil {
 			return domain.RecipeInstance{}, fmt.Errorf("plan %q: %w", code, err)

@@ -34,14 +34,6 @@ func TestWireShape_SnakeCase(t *testing.T) {
 			BillingPeriodEnd:   time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 			Lines: []PreviewLine{
 				{
-					LineType:        "base_fee",
-					Description:     "AI API Pro - base fee",
-					Currency:        "USD",
-					Quantity:        decimal.NewFromInt(1),
-					UnitAmountCents: 0,
-					AmountCents:     0,
-				},
-				{
 					LineType:        "usage",
 					Description:     "Tokens - input (cached)",
 					MeterID:         "hc_mtr_tokens",
@@ -106,33 +98,15 @@ func TestWireShape_SnakeCase(t *testing.T) {
 		if !ok {
 			t.Fatalf("lines must marshal as JSON array, got %T", raw["lines"])
 		}
-		if len(linesAny) != 2 {
-			t.Fatalf("expected 2 lines, got %d", len(linesAny))
+		if len(linesAny) != 1 {
+			t.Fatalf("expected 1 line, got %d", len(linesAny))
 		}
 
 		// Per-line snake_case checks. The cost dashboard's per-price
 		// breakdown reads every key on the usage line.
-		baseLine, ok := linesAny[0].(map[string]any)
+		usageLine, ok := linesAny[0].(map[string]any)
 		if !ok {
-			t.Fatalf("base line not an object: %T", linesAny[0])
-		}
-		for _, k := range []string{"line_type", "description", "currency", "quantity", "unit_amount_cents", "amount_cents"} {
-			if _, ok := baseLine[k]; !ok {
-				t.Errorf("base line missing %q (keys=%v)", k, mapKeys(baseLine))
-			}
-		}
-		// Optional fields on a base_fee line: meter_id, price_id,
-		// dimension_match, pricing_mode. They should be omitted (omitempty)
-		// when empty rather than marshaled as zero values.
-		for _, k := range []string{"meter_id", "price_id", "dimension_match", "pricing_mode"} {
-			if _, ok := baseLine[k]; ok {
-				t.Errorf("base_fee line should omit empty %q (got %v)", k, baseLine[k])
-			}
-		}
-
-		usageLine, ok := linesAny[1].(map[string]any)
-		if !ok {
-			t.Fatalf("usage line not an object: %T", linesAny[1])
+			t.Fatalf("usage line not an object: %T", linesAny[0])
 		}
 		for _, k := range []string{"rating_rule_version_id", "rule_key"} {
 			if _, ok := usageLine[k]; ok {

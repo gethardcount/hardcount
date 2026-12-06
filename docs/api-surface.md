@@ -185,10 +185,7 @@ A subscription puts a customer on a plan.
 
 A cancel first bills any period that has already ended, then cancels. If
 that period cannot be billed, the call returns `409` with code
-`unbilled_period`. A cancel keeps a fee
-billed in advance, including the fee that billing an ended period first
-charges for the period the cancel lands in, and changes no invoice that
-already exists.
+`unbilled_period`. A cancel changes no invoice that already exists.
 
 ### Invoices and billing
 

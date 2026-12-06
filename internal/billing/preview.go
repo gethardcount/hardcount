@@ -34,16 +34,14 @@ type PreviewLine struct {
 	UnitAmountCents int64             `json:"unit_amount_cents"`
 	AmountCents     int64             `json:"amount_cents"`
 	PricingMode     string            `json:"pricing_mode,omitempty"`
-	// PlanID is the line's plan, internal-only (json:"-"): a base_fee line's,
-	// or the plan whose prices priced a usage line's window. BaseBillTiming
-	// is a base_fee line's timing.
-	PlanID         string            `json:"-"`
-	BaseBillTiming domain.BillTiming `json:"-"`
+	// PlanID is the plan whose prices priced the line's window,
+	// internal-only (json:"-").
+	PlanID string `json:"-"`
 	// NominalUnitAmountDecimal is a per_unit price's configured rate in
 	// decimal cents, after the customer's override (nominalRate): the rate
 	// the period close stamps on the same usage line (ADR-054). It is nil on
-	// a graduated or package line, which has no single rate, and on a
-	// base_fee line. It is not in the JSON (json:"-").
+	// a graduated or package line, which has no single rate. It is not in
+	// the JSON (json:"-").
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 }
 
@@ -77,11 +75,8 @@ type PreviewResult struct {
 
 // previewCycle estimates the invoice the period close will issue for sub's
 // current period: the estimate the subscription page and create_preview
-// with no period show. It builds the lines as the close does:
-//   - base fees from closeBaseFeeLines, so a period shorter than a full
-//     cycle that ends on a calendar boundary, or a period an earlier
-//     Hardcount release's plan change split, prorates as on the invoice;
-//   - usage over the close's per-meter windows (meterUsageIntervals).
+// with no period show. It builds the lines as the close does: usage over the
+// close's per-meter windows (meterUsageIntervals).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
@@ -106,25 +101,12 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	}
 	plan := plans[sub.PlanID]
 
-	// ADR-031: a plan billed in advance moves the cycle invoice's period to
-	// the upcoming one (engine.billOnePeriod does the same), so the preview
-	// shows the period the invoice will. Totals are the same either way.
-	invoiceStart, invoiceEnd := periodStart, periodEnd
-	if plan.BaseBillTiming == domain.BillInAdvance {
-		loc, err := e.tenantLocation(ctx, sub.TenantID)
-		if err != nil {
-			return PreviewResult{}, err
-		}
-		invoiceStart = periodEnd
-		invoiceEnd = domain.NextBillingPeriodEnd(periodEnd, sub.BillingTime, plan.BillingInterval, loc, sub.BillingAnchorDay)
-	}
-
 	result := PreviewResult{
 		CustomerID:         sub.CustomerID,
 		SubscriptionID:     sub.ID,
 		PlanName:           plan.Name,
-		BillingPeriodStart: invoiceStart,
-		BillingPeriodEnd:   invoiceEnd,
+		BillingPeriodStart: periodStart,
+		BillingPeriodEnd:   periodEnd,
 		Lines:              []PreviewLine{},
 		Warnings:           []string{},
 		GeneratedAt:        e.clock.Now(ctx),
@@ -132,27 +114,6 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 
 	if asClose {
 		return e.previewAsClose(ctx, sub, plans, periodStart, periodEnd, result)
-	}
-
-	// The plan's base-fee line, quantity 1 at its whole amount. A plan billed
-	// in advance bills the full upcoming fee, unprorated: BillOnCreateTx
-	// already billed the partial first period. A plan billed in arrears
-	// bills the previewed period.
-	if plan.BaseAmountCents > 0 {
-		desc := plan.Name + " - base fee"
-		if plan.BaseBillTiming == domain.BillInAdvance {
-			desc += " (in advance for upcoming period)"
-		}
-		result.Lines = append(result.Lines, PreviewLine{
-			LineType:        "base_fee",
-			Description:     desc,
-			Currency:        plan.Currency,
-			Quantity:        decimal.NewFromInt(1),
-			UnitAmountCents: plan.BaseAmountCents,
-			AmountCents:     plan.BaseAmountCents,
-			PlanID:          plan.ID,
-			BaseBillTiming:  plan.BaseBillTiming,
-		})
 	}
 
 	// Usage lines, one per (window, price), priced by the rater (rate.go)
@@ -209,15 +170,10 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 
 // previewAsClose builds, for previewCycle, the lines the period close would
 // build for [periodStart, periodEnd] from the usage recorded so far. It
-// reads what the close reads: the plan stretches from billing_intervals, the
-// invoice currency and the tenant's time zone. It shares the base-fee math
-// (closeBaseFeeLines) and the usage windows (meterUsageIntervals) with
-// buildLineItems.
+// reads what the close reads: the plan stretches from billing_intervals and
+// the invoice currency. It shares the usage windows
+// (meterUsageIntervals) with buildLineItems.
 func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
-	loc, err := e.tenantLocation(ctx, sub.TenantID)
-	if err != nil {
-		return PreviewResult{}, err
-	}
 	currency, err := e.invoiceCurrency(ctx, sub, plans[sub.PlanID].Currency)
 	if err != nil {
 		return PreviewResult{}, err
@@ -242,23 +198,6 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 		if !known[id] {
 			result.PlanName += ", " + plans[id].Name
 		}
-	}
-
-	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, currency, loc)
-	if err != nil {
-		return PreviewResult{}, fmt.Errorf("preview: %w", err)
-	}
-	for _, bl := range baseLines {
-		result.Lines = append(result.Lines, PreviewLine{
-			LineType:        "base_fee",
-			Description:     bl.line.Description,
-			Currency:        bl.line.Currency,
-			Quantity:        decimal.NewFromInt(bl.line.Quantity),
-			UnitAmountCents: bl.line.UnitAmountCents,
-			AmountCents:     bl.line.AmountCents,
-			PlanID:          bl.plan.ID,
-			BaseBillTiming:  bl.plan.BaseBillTiming,
-		})
 	}
 
 	// Usage: each (plan, meter) over the windows the plan was on the

@@ -40,8 +40,8 @@ var inclusiveLineCases = []struct {
 	{"two lines of 0.01 at 50%", 50, []int64{1, 1}},
 }
 
-// A subscription's cycle invoice: a base fee and one usage line per further
-// price, each at 1 cent a unit. The tax provider is down at the close, so the
+// A subscription's cycle invoice: one usage line per price, each at 1 cent a
+// unit. The tax provider is down at the close, so the
 // invoice is a draft waiting for tax. Once the provider is back, the tax is
 // worked out from the stored lines, and worked out again from the lines
 // that first computation stored.
@@ -64,7 +64,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			pricingSvc := pricing.NewService(pricingStore)
 			var prices []pricing.PriceInput
 			var meterIDs []string
-			for i := range tc.prices[1:] {
+			for i := range tc.prices {
 				m, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
 					EventName: fmt.Sprintf("calls_%d", i), Name: fmt.Sprintf("Calls %d", i), Unit: "calls",
 				})
@@ -76,7 +76,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			}
 			plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 				Code: "incl", Name: "Inclusive", Currency: "USD", BillingInterval: domain.BillingMonthly,
-				BaseAmountCents: tc.prices[0], BaseBillTiming: domain.BillInArrears, Prices: prices,
+				Prices: prices,
 			})
 			if err != nil {
 				t.Fatalf("create plan: %v", err)
@@ -100,7 +100,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			usedAt := periodStart.AddDate(0, 0, 2)
 			for i, meterID := range meterIDs {
 				if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
-					CustomerID: cust.ID, MeterID: meterID, Quantity: decimal.NewFromInt(tc.prices[i+1]), Timestamp: &usedAt,
+					CustomerID: cust.ID, MeterID: meterID, Quantity: decimal.NewFromInt(tc.prices[i]), Timestamp: &usedAt,
 				}); err != nil {
 					t.Fatalf("ingest usage: %v", err)
 				}

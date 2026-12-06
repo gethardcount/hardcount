@@ -271,8 +271,8 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 // edits, then renders: a writer that skipped the stamp prints eraAfter.
 //
 // Go path → SQL site:
-//   - cycle close, BillOnCreate (non-tx), operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
-//   - final-on-cancel, day-1 in the create tx, proration/swap: CreateWithLineItemsTx → createWithLineItemsInTx
+//   - cycle close, operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
+//   - final-on-cancel: CreateWithLineItemsTx → createWithLineItemsInTx
 //   - engine draft finalize (tax-deferred cycle draft): Service.Finalize → FinalizeDraft → updateStatusInTx
 //   - operator-composed finalize: Service.Finalize → FinalizeWithDates
 //   - tax-retry auto-finalize and the profile-save flush: RetryTax / RetryCustomerDataErrors → FinalizeDraft → updateStatusInTx

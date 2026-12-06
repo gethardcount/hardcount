@@ -325,8 +325,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 		if status != "" {
 			// Archive = 409-BLOCK while any subscription still bills, never
 			// auto-cancel (ADR-067). Auto-cancel would run the immediate-cancel
-			// billing path — final prorated invoice + auto-charge of the saved
-			// card — turning "archive to stop billing" into N surprise charges.
+			// billing path — a final invoice for the usage so far + auto-charge
+			// of the saved card — turning "archive to stop billing" into N
+			// surprise charges.
 			// Archive only hides the customer + blocks NEW subscriptions;
 			// existing unpaid invoices remain collectible and dunning continues
 			// (both are invoice-driven). The operator cancels subs first, then

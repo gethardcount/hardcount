@@ -366,7 +366,7 @@ Before you upgrade, on v0.11.0:
    usage at the kept plan's price, so do not bill it again. Never bill from
    the interval's own `starts_at`: it can lie in periods already invoiced.
 4. If this database ever ran Hardcount 0.9.2 or earlier, run the check of
-   [Base fees missed at a scheduled plan change](ops/runbook/plan-change-missed-base-fees.md#check)
+   [Base fees missed at a scheduled plan change](https://github.com/gethardcount/hardcount/blob/v0.11.0/docs/ops/runbook/plan-change-missed-base-fees.md#check)
    now: it reads the items this upgrade removes.
 5. Stop every copy of v0.11.0 before the new release migrates: v0.11.0
    reads `subscription_items`, which the migration drops

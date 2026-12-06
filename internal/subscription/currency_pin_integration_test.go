@@ -35,8 +35,8 @@ func TestCurrencyPin(t *testing.T) {
 	newPlan := func(code, currency, meterID string) domain.Plan {
 		return createPlanPricing(t, db, ctx, tenantID, domain.Plan{
 			Code: code, Name: code, Currency: currency,
-			BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInArrears,
-			BaseAmountCents: 1000, Status: domain.PlanActive,
+			BillingInterval: domain.BillingMonthly,
+			Status:          domain.PlanActive,
 		}, meterID)
 	}
 	// Distinct meters so the meter-overlap guard stays out of the way.

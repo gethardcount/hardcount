@@ -90,7 +90,7 @@ func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, 
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 		PlanID: "pln_1",
 	}
-	sub, err := store.CreateWithBill(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed, nil)
+	sub, err := store.CreateWithCheck(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed, nil)
 	if err != nil {
 		t.Fatalf("seed sub: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestSubscriptionEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 }
 
 // collectEntry is a subscription entry point whose final invoice is collected
-// after its commit, through the biller's FinalizeOnCreateInvoice.
+// after its commit, through the biller's FinalizeCancelInvoice.
 type collectEntry struct {
 	name string
 	run  func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription)

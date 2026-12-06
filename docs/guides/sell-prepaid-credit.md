@@ -271,9 +271,8 @@ and no usage reported):
 - **Unused credit** is what is left of the top-up's credit now, but no more
   than the customer's balance less the usage not invoiced yet, which has
   already used credit. Credit is usable up to its expiry instant, and expired
-  after it, even before Hardcount writes the expiry off. Tax, a fee billed
-  at the end of the period and what unpaid invoices owe are not taken off:
-  an invoice bills them.
+  after it, even before Hardcount writes the expiry off. Tax and what unpaid
+  invoices owe are not taken off: an invoice bills them.
 - **Usage your gateway has not reported yet** is not known to Hardcount.
   Pause the customer's key and let reporting catch up before you refund.
 - **While an invoice is waiting to use the credit,** such as the invoice of

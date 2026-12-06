@@ -1043,11 +1043,10 @@ const reliefReason = "Unused prepaid credit refunded"
 // unusedCredit is the credit a top-up still has to refund: what is left of its
 // grant at the relief's instant, but no more than the customer's spendable
 // balance less the usage no invoice has billed yet, since that usage has used
-// credit already. It leaves out tax, a fee billed in arrears and amounts due
-// on unpaid invoices. Those are what the period's invoice bills, not credit
-// already used. An invoice already issued that has not drawn its credit yet
-// would make the figure high, so relief refuses while one is pending
-// (TopupGrant.PendingDraw) instead of subtracting it.
+// credit already. It leaves out tax and amounts due on unpaid invoices:
+// neither is credit already used. An invoice already issued that has not
+// drawn its credit yet would make the figure high, so relief refuses while
+// one is pending (TopupGrant.PendingDraw) instead of subtracting it.
 func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 	return min(g.LiveRemainingCents, max(spendableCents-unbilledCents, 0))
 }

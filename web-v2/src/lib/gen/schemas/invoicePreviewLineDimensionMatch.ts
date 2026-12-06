@@ -13,6 +13,6 @@
  */
 
 /**
- * On a usage line, the labels its price takes. Absent for a price that takes every event.
+ * The labels its price takes. Absent for a price that takes every event.
  */
 export type InvoicePreviewLineDimensionMatch = {[key: string]: string};

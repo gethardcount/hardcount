@@ -1,5 +1,5 @@
 key: openai_style
-version: 10.0.0
+version: 11.0.0
 name: OpenAI (GPT) token pricing
 summary: |
   Ready-made pricing for reselling OpenAI (GPT) API access. Bills each
@@ -45,7 +45,6 @@ plans:
     name: '{{ .plan_name }}'
     currency: '{{ .currency }}'
     billing_interval: monthly
-    base_amount_cents: 0
     prices:
       # gpt-5.1 — input $1.25 / output $10 per million; cache read $0.125 (per-token)
       - meter: tokens

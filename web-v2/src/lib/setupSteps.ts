@@ -114,8 +114,7 @@ export function isGatewayKey(key: { key_type: string; status: string }): boolean
   return key.key_type === 'ingest' && key.status === 'active'
 }
 
-// Whether any plan has a usage price. A plan's prices are its usage prices;
-// its base fee is apart from them.
+// Whether any plan has a usage price.
 export function hasPricedPlan(plans: readonly { prices?: readonly unknown[] | null }[]): boolean {
   return plans.some(p => (p.prices?.length ?? 0) > 0)
 }

@@ -120,7 +120,6 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: planCode, Name: "Transition Plan", Currency: "USD",
 		BillingInterval: domain.BillingMonthly, Status: domain.PlanActive,
-		BaseAmountCents: 0,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

@@ -117,8 +117,8 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
           <div>
             <CardTitle>Margin</CardTitle>
             <CardDescription>
-              Usage billing vs your provider costs. Excludes base fees, credits,
-              and taxes — this is usage unit economics, not accounting margin.
+              Usage billing vs your provider costs. Excludes credits and taxes —
+              this is usage unit economics, not accounting margin.
             </CardDescription>
             {marginWindow.kind === 'ready' && marginWindow.period && (
               <p className="text-xs text-muted-foreground mt-1 tabular-nums">

@@ -222,24 +222,8 @@ const (
 	PlanArchived PlanStatus = "archived"
 )
 
-// BillTiming controls when the recurring base fee is invoiced, relative to
-// the period it covers. Usage lines can only be billed in arrears, because
-// a future period's quantities are unknown. So this flag governs only the
-// base fee. See ADR-031.
-type BillTiming string
-
-const (
-	BillInArrears BillTiming = "in_arrears"
-	BillInAdvance BillTiming = "in_advance"
-)
-
-// IsValid reports whether t is a recognised bill_timing value.
-func (t BillTiming) IsValid() bool {
-	return t == BillInArrears || t == BillInAdvance
-}
-
-// Plan is what a subscription is billed on: a base fee per billing interval,
-// in one currency, plus the plan's usage prices (PlanPrice).
+// Plan is what a subscription is billed on: usage prices (PlanPrice) in one
+// currency, billed at the end of each billing interval.
 type Plan struct {
 	ID              string          `json:"id"`
 	TenantID        string          `json:"tenant_id,omitempty"`
@@ -249,15 +233,9 @@ type Plan struct {
 	Currency        string          `json:"currency"`
 	BillingInterval BillingInterval `json:"billing_interval"`
 	Status          PlanStatus      `json:"status"`
-	BaseAmountCents int64           `json:"base_amount_cents"`
-	// BaseBillTiming controls whether the base fee is billed at the
-	// start of the period (in_advance) or the end (in_arrears). It is
-	// required when the base fee is above 0, and in_arrears when it is 0
-	// (ADR-130 §14, ADR-031).
-	BaseBillTiming BillTiming `json:"base_bill_timing"`
-	// TaxCode optionally overrides the tenant's default_product_tax_code for
-	// this plan. Only consulted by the stripe_tax provider. Empty falls
-	// back to tenant_settings.default_product_tax_code.
+	// TaxCode is a Stripe product tax code the plan stores and returns. No
+	// invoice line reads it: every line uses the tenant's
+	// default_product_tax_code.
 	TaxCode   string    `json:"tax_code,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

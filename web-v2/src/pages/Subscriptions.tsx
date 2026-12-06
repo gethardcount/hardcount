@@ -41,7 +41,6 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton'
 
 import { Plus, Search, Download, ArrowUpDown, ArrowUp, ArrowDown, Repeat } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
-import { formatCivilDate } from '@/lib/dates'
 import { nextBillCell, periodLabels } from '@/lib/subscriptionPeriod'
 
 const PAGE_SIZE = 25
@@ -338,7 +337,7 @@ export default function SubscriptionsPage() {
                           // row reads "Ended …", never a renewal date.
                           const cell = nextBillCell(periodLabels(
                             sub,
-                            { date: (iso) => formatDate(iso), lastDay: (iso) => formatCivilDate(iso, undefined) },
+                            { date: (iso) => formatDate(iso) },
                           ))
                           if (!cell) return '\u2014'
                           return <span>{cell.text}</span>

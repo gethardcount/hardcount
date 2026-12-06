@@ -33,8 +33,8 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "cancel-rb-monthly-adv", Name: "Cancel RB", Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance,
-		BaseAmountCents: 5000, Status: domain.PlanActive,
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

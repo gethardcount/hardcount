@@ -46,8 +46,8 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 	}
 	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: "cancel-audit-monthly-" + suffix, Name: "Cancel Audit " + suffix, Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance,
-		BaseAmountCents: 5000, Status: domain.PlanActive,
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate)
 
 ## Status
 Accepted
@@ -334,3 +334,11 @@ of 2026-10-22, floor 1 is the start of the subscription's stretch on the
 plan, and floor 3 covers a cancel and a plan change away; item removal no
 longer occurs. Two stretches of one subscription never overlap, so a meter's
 window at one instant comes from one stretch.
+
+## Amendment 2026-12-06: no base fee to prorate
+
+A plan has no base fee (migration 00271), so nothing is prorated: a short
+first period and a cancel bill only the usage of their windows. Period
+boundaries still snap to midnight in the billing timezone, and usage keeps
+the windows of the amendment of 2026-10-22. Proration lines an earlier
+release issued still read.

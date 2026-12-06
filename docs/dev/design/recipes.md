@@ -17,9 +17,10 @@
 > 7. Re-applying a recipe already installed in the same mode (test or live) is always a no-op that returns the existing instance (`201`, same `id`, same `created_objects`). The install record is per mode (ADR-085, 2026-07-26 amendment), so a test-mode install does not count as a live-mode one.
 > 8. The dunning policy's `final_action` was removed from the recipe format (ADR-112).
 > 9. The dunning policy's schedule is one list of days, `retry_days` (2026-10-23, ADR-036 amendment). It replaced `max_retries` and `intervals_hours`, which the parser now refuses.
-> 10. A recipe meter is named by `event_name`, not `key`. Neither a meter nor a price has an aggregation: a meter sums its events ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-01-a-meter-sums-its-events)). The built-ins are now at 12.0.0 (anthropic) and 10.0.0 (openai), not the `1.0.0` shown.
+> 10. A recipe meter is named by `event_name`, not `key`. Neither a meter nor a price has an aggregation: a meter sums its events ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-01-a-meter-sums-its-events)).
 > 11. A price's rate is `unit_amount_cents` with `mode: per_unit` (not `flat`/`flat_amount_cents`), and graduated tiers are `tiers` with `up_to: null` on the last ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §3, [#1381](https://github.com/gethardcount/hardcount/pull/1381)).
 > 12. A recipe file holds only `meters` and `plans`, each plan with its `prices` (`meter`, `dimension_match` and the price shape), and an install creates nothing else ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §15, [#1389](https://github.com/gethardcount/hardcount/pull/1389)). The `rating_rules`, `pricing_rules`, `dunning` and `webhook` sections below are gone, and a file that has one fails to load. So items 8 and 9 no longer apply, and the preview lists `meters` and `plans` only.
+> 13. A plan has no base fee: a recipe's plan has no `base_amount_cents` or `base_bill_timing`, and the parser refuses both (2026-12-06). The built-ins are now at 13.0.0 (anthropic) and 11.0.0 (openai), not the `1.0.0` shown.
 
 ## Motivation
 

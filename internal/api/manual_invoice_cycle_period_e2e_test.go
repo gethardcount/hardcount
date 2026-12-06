@@ -12,33 +12,28 @@ import (
 // exactly the window its next cycle invoice will carry must not stand in for
 // that cycle invoice. The billing run still bills the period, and the manual
 // invoice is left as it was. A draft and a finalized manual invoice are both
-// covered, under both base timings: an in-arrears close's invoice carries the
-// period it closes, an in-advance close's the period it opens.
+// covered; the close's invoice carries the period it closes.
 //
 // Real server over HTTP, real Postgres; the billing run is POST
 // /v1/billing/run.
 func TestManualInvoiceWithCycleWindow_CycleStillBills(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		timing     string
-		start, end time.Time // the window the cycle invoice closed at lagB carries
-		finalize   bool
+		name     string
+		finalize bool
 	}{
-		{"in arrears, draft manual invoice", "in_arrears", lagP0, lagB, false},
-		{"in arrears, finalized manual invoice", "in_arrears", lagP0, lagB, true},
-		{"in advance, draft manual invoice", "in_advance", lagB, lagP2, false},
-		{"in advance, finalized manual invoice", "in_advance", lagB, lagP2, true},
+		{"draft manual invoice", false},
+		{"finalized manual invoice", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newLagRig(t, tc.timing)
+			r := newLagRig(t)
 			r.ingest(lagP0.AddDate(0, 0, 5), 40)
 
 			at := lagP0.AddDate(0, 0, 10)
 			manual := r.must(http.MethodPost, "/v1/invoices", at, map[string]any{
 				"customer_id":          r.custID,
 				"subscription_id":      r.subID,
-				"billing_period_start": tc.start.Format(time.RFC3339),
-				"billing_period_end":   tc.end.Format(time.RFC3339),
+				"billing_period_start": lagP0.Format(time.RFC3339),
+				"billing_period_end":   lagB.Format(time.RFC3339),
 				"line_items":           []map[string]any{{"description": "Onboarding", "quantity": 1, "unit_amount_cents": 500}},
 			}, http.StatusCreated)
 			manualID := manual["id"].(string)
@@ -51,13 +46,13 @@ func TestManualInvoiceWithCycleWindow_CycleStillBills(t *testing.T) {
 			r.run(lagB.Add(time.Hour))
 
 			invs := r.invoices()
-			cycle := r.cycleInvoice(invs, tc.start)
-			if !cycle.end.Equal(tc.end) {
-				t.Errorf("cycle invoice window [%v, %v), want [%v, %v)", cycle.start, cycle.end, tc.start, tc.end)
+			cycle := r.cycleInvoice(invs, lagP0)
+			if !cycle.end.Equal(lagB) {
+				t.Errorf("cycle invoice window [%v, %v), want [%v, %v)", cycle.start, cycle.end, lagP0, lagB)
 			}
-			if cycle.sum("base_fee") != 3000 || cycle.sum("usage") != 40 {
+			if cycle.sum("usage") != 40 {
 				r.logInvoices(invs)
-				t.Errorf("cycle invoice base=%dc usage=%dc, want 3000c and April's 40c usage", cycle.sum("base_fee"), cycle.sum("usage"))
+				t.Errorf("cycle invoice usage=%dc, want April's 40c", cycle.sum("usage"))
 			}
 			var manualRow *lagInvoice
 			for i := range invs {

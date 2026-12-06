@@ -41,8 +41,7 @@ echo "$PLAN_ID"
 **You see:** the plan ID, such as `hc_pln_…`.
 
 The recipe creates a `tokens` meter, if you have none, and a monthly plan
-named "AI API" with no base fee. The plan has one price for each model and
-kind of token, at the provider's list prices. Applying it again returns the
+named "AI API". The plan has one price for each model and kind of token, at the provider's list prices. Applying it again returns the
 same setup. The models, and how to set the plan's name and currency:
 [Ready-made recipes](../ai-pricing.md#ready-made-recipes).
 

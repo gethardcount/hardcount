@@ -1,8 +1,8 @@
 import { test, expect, type Page, type Response } from '@playwright/test'
-import { api, uniq } from './fixtures/api'
+import { api } from './fixtures/api'
 import {
-  createCustomer, createSubscription, subscribedCustomer,
-  type Plan, type Subscription,
+  createCustomer, createPlan, createSubscription, subscribedCustomer,
+  type Subscription,
 } from './fixtures/seed'
 
 // Ending a subscription through the screen: the journey does what an operator
@@ -18,19 +18,6 @@ interface Sub extends Subscription {
 }
 function getSub(id: string) {
   return api<Sub>('GET', `/subscriptions/${id}`)
-}
-
-// A monthly USD plan whose base fee is billed at the start of each period.
-function planBilledInAdvance(baseCents: number): Promise<Plan> {
-  const id = uniq()
-  return api<Plan>('POST', '/plans', {
-    code: `e2e-adv-${id}`,
-    name: `E2E Advance ${id}`,
-    currency: 'USD',
-    billing_interval: 'monthly',
-    base_amount_cents: baseCents,
-    base_bill_timing: 'in_advance',
-  })
 }
 
 // The workspace time zone: the dashboard prints every date in it.
@@ -102,8 +89,8 @@ test('cancel needs CANCEL typed and reads "Ended"', async ({ page }) => {
 // operators a paying customer had no subscription.
 test('the customer page counts the subscriptions it did not load, and says when a read failed', async ({ page }) => {
   const customer = await createCustomer()
-  const active = await createSubscription(customer.id, (await planBilledInAdvance(500)).id)
-  const canceled = await createSubscription(customer.id, (await planBilledInAdvance(500)).id)
+  const active = await createSubscription(customer.id, (await createPlan()).id)
+  const canceled = await createSubscription(customer.id, (await createPlan()).id)
   await api('POST', `/subscriptions/${canceled.id}/cancel`)
   let failing = false
   await page.route(url => url.pathname === '/v1/subscriptions' && url.searchParams.get('customer_id') === customer.id, async route => {

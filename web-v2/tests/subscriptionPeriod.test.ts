@@ -4,11 +4,8 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { nextBillCell, periodLabels } from '../src/lib/subscriptionPeriod.ts'
 
-// UTC renders: the event day, and the day before a midnight boundary.
-const fmt = {
-  date: (iso: string) => iso.slice(0, 10),
-  lastDay: (iso: string) => new Date(new Date(iso).getTime() - 1).toISOString().slice(0, 10),
-}
+// UTC renders: the event day.
+const fmt = { date: (iso: string) => iso.slice(0, 10) }
 
 const active = {
   status: 'active' as const,
@@ -17,10 +14,9 @@ const active = {
   next_billing_at: '2026-11-16T00:00:00Z',
 }
 
-test('an active subscription renews on the boundary and has access through the day before', () => {
+test('an active subscription renews on the boundary', () => {
   const l = periodLabels(active, fmt)
   assert.equal(l.renewsOn, '2026-11-16')
-  assert.equal(l.accessThrough, '2026-11-15')
   assert.deepEqual(l.next, { label: 'Renews', value: '2026-11-16', tone: 'normal' })
   assert.deepEqual(nextBillCell(l), { text: 'Renews 2026-11-16', tone: 'normal' })
 })
@@ -28,7 +24,6 @@ test('an active subscription renews on the boundary and has access through the d
 test('a canceled subscription never renews', () => {
   const l = periodLabels({ ...active, status: 'canceled' as const, canceled_at: '2026-10-16T09:00:00Z' }, fmt)
   assert.equal(l.renewsOn, null)
-  assert.equal(l.accessThrough, null)
   assert.deepEqual(l.next, { label: 'Canceled', value: '2026-10-16', tone: 'ended' })
   assert.deepEqual(nextBillCell(l), { text: 'Ended 2026-10-16', tone: 'ended' })
 })

@@ -41,8 +41,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	planID := flowStr(call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan", "name": "Removed Plan", "currency": "USD",
-		"billing_interval": "monthly", "base_amount_cents": 1000,
-		"base_bill_timing": "in_arrears",
+		"billing_interval": "monthly",
 		"prices":           []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body, "id")
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
@@ -59,8 +58,8 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	// subscription has no items, so no id names one.
 	otherPlanID := flowStr(call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan-2", "name": "Removed Plan 2", "currency": "USD",
-		"billing_interval": "monthly", "base_amount_cents": 2000,
-		"base_bill_timing": "in_arrears", "prices": []map[string]any{},
+		"billing_interval": "monthly",
+		"prices":           []map[string]any{},
 	}).want(t, 201, "create the second plan").body, "id")
 	const itemID = "hc_si_3f9c0e2a1b4d5c6e7f8a9b0c"
 	// A dunning policy, so finalizing an invoice with no card opens a run.

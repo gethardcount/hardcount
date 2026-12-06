@@ -46,9 +46,12 @@ import (
 // anthropic_style 12.0.0 and openai_style 10.0.0 on 2026-12-01: a meter sums
 // its events, so a recipe's meter has no `aggregation`, and parseRecipe
 // refuses one. Prices are unchanged.
+// anthropic_style 13.0.0 and openai_style 11.0.0 on 2026-12-06: a plan has no
+// base fee, so a recipe's plan has no `base_amount_cents`, and parseRecipe
+// refuses one. Prices are unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@12.0.0": "3f90773c6d4db90b8bee5ba155c3bd2016cf6563ff138391f4a1a92b7bf739f4",
-	"openai_style@10.0.0":    "8113a05f343711678d035fc52f5457f3cd95de4edb27699646cf0f7a0077d223",
+	"anthropic_style@13.0.0": "f171de1c8ffd0190e04cf3b709e5950e686cd12be17ef4237e1b9b33afd7f924",
+	"openai_style@11.0.0":    "afbb3cc2a4463becba6681c74cccfc6867e17a937d15cfdce5bb4239343350ca",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

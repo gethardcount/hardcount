@@ -4,9 +4,8 @@ A subscription puts a customer on a plan and bills it period after period. This 
 billing periods are dated, how to move a customer to another plan, and what
 happens when the subscription is canceled.
 
-A subscription holds one plan, set when it is created (`plan_id`). The
-plan's base fee is charged once each period, and usage is billed by the
-plan's prices. To bill a customer for two plans, create two subscriptions.
+A subscription holds one plan, set when it is created (`plan_id`). Its
+usage is billed by the plan's prices at the end of each period. To bill a customer for two plans, create two subscriptions.
 A customer has at most one active subscription on a plan, and two may not
 bill the same meter.
 
@@ -19,8 +18,7 @@ bill the same meter.
 
 A subscription starts when it is created, so there is no status for one
 that is set up now and billed later. Create the subscription when it should
-bill. A plan billed in advance is invoiced when the subscription is
-created.
+bill. Its first invoice is made when its first period ends.
 
 ## What changes a subscription
 
@@ -82,22 +80,18 @@ and create a new subscription on the other plan.
 ## Cancel
 
 `POST /v1/subscriptions/{id}/cancel` ends the subscription now. Hardcount
-makes a final invoice for the part of the period so far: usage, and a base
-fee billed in arrears for those days. It collects that invoice like any
-other.
+makes a final invoice for the usage of the part of the period so far. It
+collects that invoice like any other.
 
-- A base fee billed in advance is kept, paid or not. The cancel changes no
-  invoice that already exists: an unpaid one stays owed and its payment
-  retries go on, and a draft stays a draft until it is finalized.
+- The cancel changes no invoice that already exists: an unpaid one stays
+  owed and its payment retries go on, and a draft stays a draft until it is
+  finalized.
 - To give money back, issue a credit note on the invoice, or grant credit
   with `POST /v1/credits/grant`.
 
 A cancel first bills any period that has already ended, as the billing run
 would have. If that period cannot be billed, the cancel is refused with
-`409 unbilled_period`, and nothing changes. With plans that bill a base fee
-in advance, that bills the fee for the period the cancel lands in, and the
-fee is kept. To end a subscription without it, cancel before the period
-ends.
+`409 unbilled_period`, and nothing changes.
 
 **Next:** the invoice a period becomes: [Invoices](invoices.md).
 More: every route and field is in the [API reference](../api-surface.md).

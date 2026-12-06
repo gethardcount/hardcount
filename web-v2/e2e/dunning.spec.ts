@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { api, uniq } from './fixtures/api'
-import { createCustomer, invoicesFor, retriesOn, type Invoice } from './fixtures/seed'
+import { billedCustomer, retriesOn, type Invoice } from './fixtures/seed'
 
 // Payment retries (dunning) through the screen: closing a run by hand. A run
 // is made the way it happens for real: a customer with no card on file is
@@ -9,22 +9,11 @@ import { createCustomer, invoicesFor, retriesOn, type Invoice } from './fixtures
 
 interface DunningRun { id: string; invoice_id: string; state: string; resolution?: string }
 
-// A customer with no card, subscribed to a plan billed in advance: the first
-// invoice is due at once and goes into payment retries.
+// A customer with no card whose subscription was canceled: the final invoice
+// is due at once and goes into payment retries.
 async function unpaidRun(): Promise<{ invoice: Invoice; run: DunningRun }> {
-  const id = uniq()
   await retriesOn()
-  const customer = await createCustomer()
-  const plan = await api<{ id: string }>('POST', '/plans', {
-    code: `e2e-dun-${id}`, name: `E2E Dunning ${id}`, currency: 'USD',
-    billing_interval: 'monthly', base_amount_cents: 4900, base_bill_timing: 'in_advance',
-  })
-  await api('POST', '/subscriptions', {
-    code: `e2e-dun-${id}`, display_name: `E2E Dunning ${id}`, customer_id: customer.id,
-    plan_id: plan.id, billing_time: 'anniversary',
-  })
-  const [invoice] = await invoicesFor(customer.id)
-  expect(invoice, 'the subscription invoiced its first month').toBeTruthy()
+  const { invoice } = await billedCustomer()
   let run: DunningRun | undefined
   await expect.poll(async () => {
     run = (await api<{ data: DunningRun[] }>('GET', `/dunning/runs?invoice_id=${invoice.id}`)).data[0]

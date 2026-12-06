@@ -66,8 +66,8 @@ func ivPlan(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, code s
 	t.Helper()
 	p, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
 		Code: code, Name: code, Currency: "USD",
-		BillingInterval: domain.BillingMonthly, BaseBillTiming: domain.BillInAdvance,
-		BaseAmountCents: cents, Status: domain.PlanActive,
+		BillingInterval: domain.BillingMonthly,
+		Status:          domain.PlanActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan %s: %v", code, err)

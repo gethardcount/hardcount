@@ -11,14 +11,13 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { PlanBaseBillTiming } from './planBaseBillTiming';
 import type { PlanBillingInterval } from './planBillingInterval';
 import type { PlanPrice } from './planPrice';
 import type { PlanStatus } from './planStatus';
 
 /**
- * A plan is what a subscription buys: a recurring base fee and the
- * usage prices of its meters, in one currency and billing interval.
+ * A plan is what a subscription buys: the usage prices of its meters,
+ * in one currency and billing interval.
  * `GET /v1/plans` lists plans in this shape. Get, create and update
  * answer a `PlanDetail`, which adds two fields.
  */
@@ -51,21 +50,6 @@ export interface Plan {
      */
   status: PlanStatus;
   /**
-     * The recurring base fee per billing period, in the currency's minor
-     * unit (cents for USD). 0 for a usage-only plan.
-     */
-  base_amount_cents: number;
-  /**
-     * When the base fee is invoiced, relative to the period it
-     * covers. `in_arrears`: the base fee and the usage are billed at
-     * the period end. `in_advance`: the base fee is billed at the
-     * period start; the first invoice comes when the subscription
-     * starts, and each cycle invoice carries the next period's base
-     * fee with the past period's usage. Usage is always billed at
-     * the period end. A plan with no base fee is `in_arrears`.
-     */
-  base_bill_timing: PlanBaseBillTiming;
-  /**
      * The plan's usage prices from now on, in the order they were
      * added. A plan's meters are the meters it has a price for.
      */
@@ -73,10 +57,8 @@ export interface Plan {
   /** Your description of the plan. Absent when empty. */
   description?: string;
   /**
-     * A Stripe product tax code, such as `txcd_10103001`, read only
-     * by the Stripe Tax provider. Today only the base fee line of the
-     * invoice billed when an in-advance subscription starts carries
-     * it; cycle invoices and usage lines use the account's
+     * A Stripe product tax code, such as `txcd_10103001`. No invoice
+     * line reads it: every line uses the account's
      * `default_product_tax_code`. Absent when not set.
      */
   tax_code?: string;

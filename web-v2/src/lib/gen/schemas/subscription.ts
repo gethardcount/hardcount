@@ -23,12 +23,7 @@ import type { SubscriptionStatus } from './subscriptionStatus';
  * A subscription bills in one currency, the currency of its plan. A
  * customer who needs two plans has two subscriptions. A customer has
  * at most one `active` subscription on a plan, and two may not bill
- * the same meter. Usage, and a base fee billed in arrears, are
- * invoiced when a period
- * ends. A base fee billed in advance is invoiced when its period
- * starts: the first one in the same transaction that creates the
- * subscription, each later one on the invoice that closes the period
- * before.
+ * the same meter. Usage is invoiced when a period ends.
  */
 export interface Subscription {
   /** The subscription's ID (`hc_sub_…`). */
@@ -45,8 +40,8 @@ export interface Subscription {
   /** The customer the subscription bills (`hc_cus_…`). */
   customer_id: string;
   /**
-     * The plan the subscription bills now (`hc_pln_…`): its base fee
-     * and its usage prices. Absent only on a canceled subscription that
+     * The plan the subscription bills now (`hc_pln_…`): its usage
+     * prices. Absent only on a canceled subscription that
      * an earlier release left with no plan.
      */
   plan_id?: string;
@@ -54,9 +49,8 @@ export interface Subscription {
      * Where the subscription is in its life.
      *
      * - `active`: billing, from the start of the day it is created
-     *   (in the account's time zone). Usage and base fees billed in arrears are
-     *   invoiced when each period ends; a base fee billed in advance
-     *   when its period starts.
+     *   (in the account's time zone). Usage is invoiced when each
+     *   period ends.
      * - `canceled`: ended at `canceled_at`. It bills nothing more,
      *   and no route makes it `active` again. A subscription
      *   canceled before it started has no `started_at` and no

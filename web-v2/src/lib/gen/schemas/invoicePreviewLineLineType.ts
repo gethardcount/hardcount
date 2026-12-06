@@ -13,12 +13,11 @@
  */
 
 /**
- * `base_fee`: a plan's flat fee. `usage`: metered usage priced by a plan price.
+ * `usage`: metered usage priced by a plan price.
  */
 export type InvoicePreviewLineLineType = typeof InvoicePreviewLineLineType[keyof typeof InvoicePreviewLineLineType];
 
 
 export const InvoicePreviewLineLineType = {
-  base_fee: 'base_fee',
   usage: 'usage',
 } as const;
