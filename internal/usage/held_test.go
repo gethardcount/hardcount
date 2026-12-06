@@ -49,8 +49,6 @@ func TestCountReleased(t *testing.T) {
 	labelled.PlanID = "pln_labelled"
 	canceled := active
 	canceled.Status = domain.SubscriptionCanceled
-	ending := active
-	ending.CancelAtPeriodEnd = true
 
 	at := func(ts time.Time) ReleasedUsage { return ReleasedUsage{At: ts, MeterID: "mtr_tokens"} }
 	rows := []ReleasedUsage{
@@ -71,7 +69,6 @@ func TestCountReleased(t *testing.T) {
 		// these as "will be invoiced".
 		{"active, plan does not price the meter", []domain.Subscription{seatsOnly}, rows, ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
 		{"two subscriptions, one prices it", []domain.Subscription{seatsOnly, active}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
-		{"active, cancels at the period end", []domain.Subscription{ending}, rows, ReleaseResult{InOpenPeriod: 3, OutsideOpenPeriod: 2}},
 		// Design G9: released rows no price takes were in_open_period.
 		{"no price takes the rows", []domain.Subscription{labelled}, rows, ReleaseResult{NoPrice: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
 		{"a price takes the rows", []domain.Subscription{labelled}, func() []ReleasedUsage {

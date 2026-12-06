@@ -77,23 +77,6 @@ func subEntries() []subEntry {
 			}
 			return *out.CanceledAt
 		}},
-		{"ScheduleCancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
-			out, err := svc.ScheduleCancel(ctx, "t1", sub.ID)
-			if err != nil {
-				t.Fatalf("ScheduleCancel: %v", err)
-			}
-			return out.UpdatedAt
-		}},
-		{"ClearScheduledCancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, base time.Time) time.Time {
-			if _, err := svc.ScheduleCancel(clock.WithEffectiveNow(ctx, base.Add(-time.Hour)), "t1", sub.ID); err != nil {
-				t.Fatalf("seed the schedule: %v", err)
-			}
-			out, _, err := svc.ClearScheduledCancel(ctx, "t1", sub.ID)
-			if err != nil {
-				t.Fatalf("ClearScheduledCancel: %v", err)
-			}
-			return out.UpdatedAt
-		}},
 	}
 }
 
@@ -167,57 +150,5 @@ func TestSubscriptionCancel_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T
 				t.Errorf("final invoice collected at %v; server clock reads %d; want once at %v, none", fb.finalizedAt, server.reads, subDecidedAt)
 			}
 		})
-	}
-}
-
-// closeTimeBiller closes a subscription's ended periods on the clock it is
-// given and records the instant the ctx of each close carries.
-type closeTimeBiller struct {
-	store *memStore
-	clk   clock.Clock
-	at    []time.Time
-}
-
-func (b *closeTimeBiller) BillDue(ctx context.Context, _, id string, grace time.Duration) (int, error) {
-	at, _ := clock.EffectiveNow(ctx)
-	b.at = append(b.at, at)
-	sub := b.store.subs[id]
-	n := 0
-	for sub.NextBillingAt != nil && !sub.NextBillingAt.After(b.clk.Now(ctx).Add(-grace)) {
-		start := *sub.NextBillingAt
-		end := start.AddDate(0, 1, 0)
-		sub.CurrentBillingPeriodStart, sub.CurrentBillingPeriodEnd, sub.NextBillingAt = &start, &end, &end
-		n++
-	}
-	b.store.subs[id] = sub
-	return n, nil
-}
-
-// closeEndedSub seeds an active subscription whose period ended ten days
-// before base, and wires a due biller that closes it on server.
-func closeEndedSub(t *testing.T, base time.Time, server clock.Clock) (*Service, *closeTimeBiller, string) {
-	t.Helper()
-	svc, store, sub := newSubTimeSvc(t, base, server)
-	ended := store.subs[sub.ID]
-	ps, pe := base.Add(-40*24*time.Hour), base.Add(-10*24*time.Hour)
-	ended.CurrentBillingPeriodStart, ended.CurrentBillingPeriodEnd, ended.NextBillingAt = &ps, &pe, &pe
-	ended.BillingTime = domain.BillingTimeCalendar
-	store.subs[sub.ID] = ended
-	b := &closeTimeBiller{store: store, clk: server}
-	svc.SetDueBiller(b)
-	return svc, b, sub.ID
-}
-
-// Closing an ended period runs on the caller's one time for the whole close:
-// the period check, the close and the check after it all read the bound
-// time, and the server's clock is not read.
-func TestCloseEndedPeriodFirst_OneTimeForTheWholeClose(t *testing.T) {
-	server := &subSteppingClock{at: subDecidedAt.Add(30 * 24 * time.Hour)}
-	svc, b, id := closeEndedSub(t, subDecidedAt, server)
-	if _, err := svc.CloseEndedPeriodFirst(subAtDecidedTime(), "t1", id); err != nil {
-		t.Fatalf("CloseEndedPeriodFirst: %v", err)
-	}
-	if len(b.at) != 1 || !b.at[0].Equal(subDecidedAt) || server.reads != 0 {
-		t.Errorf("closed at %v; server clock reads %d; want once at %v, none", b.at, server.reads, subDecidedAt)
 	}
 }

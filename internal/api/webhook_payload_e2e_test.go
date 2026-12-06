@@ -502,23 +502,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 		t.Errorf("the spend threshold routes queued %v, want none", extra)
 	}
 
-	ev := step("schedule cancel", domain.EventSubscriptionCancelScheduled, "POST", base+"/schedule-cancel", nil, 200)
-	checkEventResource(t, "subscription.cancel_scheduled", ev, getSub(subID))
-	ev = step("clear scheduled cancel", domain.EventSubscriptionCancelCleared, "DELETE", base+"/scheduled-cancel", nil, 200)
-	checkEventResource(t, "subscription.cancel_cleared", ev, getSub(subID))
-	// Again, with nothing to undo: 200 with the subscription as it is, and
-	// no event, since nothing changed.
-	unchanged := getSub(subID)
-	if body := call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "clear scheduled cancel again").body; body["updated_at"] != unchanged["updated_at"] {
-		t.Errorf("clear scheduled cancel again: updated_at %v, want %v (nothing changed)", body["updated_at"], unchanged["updated_at"])
-	}
-	if extra := events.next("clear scheduled cancel again"); len(extra) != 0 {
-		t.Errorf("clear scheduled cancel again queued %v, want none", extra)
-	}
-
-	call("POST", base+"/cancel", flowReq{body: map[string]any{}}).want(t, 200, "cancel")
-	got := events.next("cancel", domain.EventSubscriptionCanceled)
-	ev = got[domain.EventSubscriptionCanceled]
+	ev := step("cancel", domain.EventSubscriptionCanceled, "POST", base+"/cancel", map[string]any{}, 200)
 	checkEventResource(t, "subscription.canceled", ev, getSub(subID))
 	if ev.Data["canceled_by"] != "operator" {
 		t.Errorf("subscription.canceled canceled_by = %v, want operator", ev.Data["canceled_by"])
@@ -581,58 +565,6 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	}).want(t, 201, "adjust to zero")
 	got = events.next("adjust to zero", domain.EventCreditBalanceDepleted)
 	checkEventResource(t, "credit.balance_depleted", got[domain.EventCreditBalanceDepleted], balance("USD"))
-}
-
-// TestE2E_WebhookPayloads_SubscriptionSchedule drives the schedule-side
-// subscription.* emitter (the billing engine at the period's end): a cancel
-// at period end.
-func TestE2E_WebhookPayloads_SubscriptionSchedule(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	start := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
-	wall := clock.NewFake(start)
-	srv := NewServer(db, wall, nil)
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	tenantID := testutil.CreateTestTenant(t, db, "Webhook Payload Schedule Co")
-	key := createAPIKeyWithMode(t, db, tenantID, false)
-	call := func(method, path string, body any) flowResp {
-		t.Helper()
-		return flowDo(t, ts, method, path, flowReq{bearer: key, body: body})
-	}
-	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
-
-	plan := func(code string, cents int) string {
-		return flowStr(call("POST", "/v1/plans", map[string]any{
-			"code": code, "name": code, "currency": "USD", "billing_interval": "monthly",
-			"base_amount_cents": cents, "base_bill_timing": "in_arrears",
-		}).want(t, 201, "create plan "+code).body, "id")
-	}
-	other := plan("wps-other", 1000)
-	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
-		"external_id": "wps-cust", "display_name": "Webhook Payload Schedule",
-	}).want(t, 201, "create customer").body, "id")
-	newSub := func(code, planID string) map[string]any {
-		return call("POST", "/v1/subscriptions", map[string]any{
-			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": planID, "billing_time": "anniversary",
-		}).want(t, 201, "create "+code).body
-	}
-	getSub := func(id string) map[string]any {
-		t.Helper()
-		return call("GET", "/v1/subscriptions/"+id, nil).want(t, 200, "get subscription").body
-	}
-	ending := newSub("wps-ending", other)
-	call("POST", "/v1/subscriptions/"+flowStr(ending, "id")+"/schedule-cancel", nil).want(t, 200, "schedule cancel")
-	events.next("setup")
-
-	// Past the first period end: the scheduled cancel fires.
-	tickAt(t, srv, wall, tenantID, start.AddDate(0, 1, 1))
-	ev := events.next("period end", domain.EventSubscriptionCanceled)[domain.EventSubscriptionCanceled]
-	checkEventResource(t, "subscription.canceled (schedule)", ev, getSub(flowStr(ending, "id")))
-	if ev.Data["canceled_by"] != "schedule" {
-		t.Errorf("subscription.canceled canceled_by = %v, want schedule", ev.Data["canceled_by"])
-	}
 }
 
 // TestE2E_WebhookPayloads_EngineAndDunning drives the engine's and dunning's

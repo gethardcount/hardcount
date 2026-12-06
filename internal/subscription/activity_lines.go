@@ -260,9 +260,10 @@ func changedFallback(what, token string) activity.Line {
 	return activity.Line{Kind: kindChanged, Title: "Subscription changed", Tone: activity.ToneNeutral}
 }
 
-// cancelWhy says why a subscription was canceled when no person did it: the
-// schedule or payment recovery. A person's or API key's cancel needs no why;
-// the actor says who.
+// cancelWhy says why a subscription was canceled when no person did it:
+// payment recovery, or, on a row an earlier release wrote, a cancel scheduled
+// for the period's end. A person's or API key's cancel needs no why; the
+// actor says who.
 func cancelWhy(meta map[string]any) string {
 	switch metaString(meta, "canceled_by") {
 	case "schedule":
@@ -274,9 +275,8 @@ func cancelWhy(meta map[string]any) string {
 }
 
 // cancelScheduledWhen returns the meta line of a "Cancellation scheduled"
-// row: when the cancellation takes effect.
-//   - A row with cancel_at shows "On <date>". Earlier releases could
-//     schedule a cancel on a date; only their rows carry cancel_at.
+// row, which only earlier releases wrote: when the cancellation took effect.
+//   - A row with cancel_at shows "On <date>": a cancel on a date.
 //   - A row with cancel_at_period_end shows "At the end of the current
 //     period", with cancel_effective_at in brackets when the row has it.
 //   - Any other row gets no meta line (nil).

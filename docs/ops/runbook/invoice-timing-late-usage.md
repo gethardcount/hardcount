@@ -282,10 +282,6 @@ billed:
   final cancel waits until that grace ends. The invoice page shows that
   time as "Final step", and the Payment retries page as "Final step in …".
   No charge is retried then: the cancel runs.
-- **A cancel scheduled for the period's end.** It takes effect when
-  Hardcount builds that period's invoice, up to one grace period after the
-  period ends. Until then the subscription is `active`. `subscription.canceled` is sent then, with `canceled_at` at the
-  period's end.
 - **The subscription's period.** During the grace the subscription still
   shows the ended period. The current credit balance does not count the
   new period's usage until the invoice is built.

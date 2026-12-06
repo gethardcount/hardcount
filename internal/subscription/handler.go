@@ -115,8 +115,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/", h.list)
 	r.Get("/{id}", h.get)
 	r.Post("/{id}/cancel", h.cancel)
-	r.Post("/{id}/schedule-cancel", h.scheduleCancel)
-	r.Delete("/{id}/scheduled-cancel", h.clearScheduledCancel)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
 	r.Get("/{id}/timeline", h.activityTimeline)
@@ -274,46 +272,6 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	h.respondSub(w, r, http.StatusOK, sub)
 }
 
-// scheduleCancel schedules the subscription to cancel at the end of the
-// current period. It takes no body. The current period is unaffected: its
-// close bills it and cancels the subscription, and the response's derived
-// cancel_effective_at states when. Calling it again on a scheduled
-// subscription keeps the schedule, and sends subscription.cancel_scheduled
-// and writes the audit row again. A 409 means the subscription is canceled,
-// or was canceled while the request ran (re-read).
-func (h *Handler) scheduleCancel(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	sub, err := h.svc.ScheduleCancel(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-
-	if h.auditLogger != nil {
-		meta := map[string]any{
-			"action":               domain.SubAuditCancelScheduled,
-			"customer_id":          sub.CustomerID,
-			"cancel_at_period_end": sub.CancelAtPeriodEnd,
-		}
-		// Record when the cancel takes effect, for the activity line to show.
-		if sub.CancelEffectiveAt != nil {
-			meta["cancel_effective_at"] = sub.CancelEffectiveAt.UTC()
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, meta)
-	}
-
-	// The store queued subscription.cancel_scheduled in the schedule's
-	// transaction (PostgresStore.ScheduleCancellation); the handler sends no
-	// event.
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
 // retryBilling bills now a subscription whose billing is failing or parked
 // (parked: the billing run has stopped retrying it) (ADR-119). The service
 // clears the saved failure and writes its audit row in one transaction, then
@@ -347,42 +305,6 @@ func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
 		"invoices_generated": res.InvoicesGenerated,
 		"still_due":          res.StillDue,
 	})
-}
-
-// clearScheduledCancel removes any prior schedule. The store queues
-// subscription.cancel_cleared in the clear's transaction. Idempotent:
-// clearing a row that has no pending cancel answers 200 with the unchanged
-// subscription, and nothing is audited or queued, since nothing changed.
-// Returns 404 only when the subscription itself doesn't exist.
-func (h *Handler) clearScheduledCancel(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	sub, cleared, err := h.svc.ClearScheduledCancel(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-	if !cleared {
-		audit.MarkSkip(r.Context())
-		h.respondSub(w, r, http.StatusOK, sub)
-		return
-	}
-
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "subscription", sub.ID, sub.Code, map[string]any{
-			"action":      domain.SubAuditCancelCleared,
-			"customer_id": sub.CustomerID,
-		})
-	}
-
-	// The store queued subscription.cancel_cleared in the clear's transaction
-	// (PostgresStore.ClearScheduledCancellation); the handler sends no event.
-
-	h.respondSub(w, r, http.StatusOK, sub)
 }
 
 // --- Activity timeline ---

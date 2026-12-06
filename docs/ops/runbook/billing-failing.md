@@ -59,8 +59,7 @@ After such an outage, retry the affected subscriptions
 
 ### Changes while billing is failing
 
-- An immediate cancel, a scheduled cancel or its removal, and a plan
-  change answer 409 `unbilled_period`. Each would otherwise act on the
+- A cancel answers 409 `unbilled_period`. It would otherwise act on the
   period that ended instead of the one that is running.
 
 ### Why the error rate falls

@@ -53,10 +53,6 @@ func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantI
 	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
 }
 
-func (a *subStoreAdapter) FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error) {
-	return a.store.FireScheduledCancellationTx(ctx, tx, tenantID, id, expected, at)
-}
-
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader
 type pricingStoreAdapter struct {
 	store *pricing.PostgresStore

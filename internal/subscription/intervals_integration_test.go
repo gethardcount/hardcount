@@ -2,7 +2,6 @@ package subscription
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -169,18 +168,11 @@ func TestIntervals_CancelSealsTheOpenInterval(t *testing.T) {
 		t.Fatalf("late cancel must cap the seal at period end %s: %+v", ivPE, ivs)
 	}
 
-	// A backdated fire (ADR-097 contracted-instant shape) predating the
-	// open zero-widths the interval instead of minting a negative range.
+	// A cancel dated before the interval's start zero-widths the interval
+	// instead of writing a negative range.
 	sub3 := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cxl3", planA.ID)
-	fresh3, err := store.Get(ctx, tenantID, sub3.ID)
-	if err != nil {
-		t.Fatalf("get sub3: %v", err)
-	}
-	if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		_, err := store.FireScheduledCancellationTx(ctx, tx, tenantID, sub3.ID, SnapshotOf(fresh3), ivPS.Add(-time.Hour))
-		return err
-	}); err != nil {
-		t.Fatalf("backdated fire: %v", err)
+	if _, err := cancelNow(clock.WithEffectiveNow(ctx, ivPS.Add(-time.Hour)), store, tenantID, sub3.ID); err != nil {
+		t.Fatalf("backdated cancel: %v", err)
 	}
 	ivs = readSubIntervals(t, db, ctx, tenantID, sub3.ID)
 	if len(ivs) != 1 || !ivEndEq(ivs[0].endsAt, ivs[0].startsAt) {

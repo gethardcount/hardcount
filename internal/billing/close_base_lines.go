@@ -25,9 +25,7 @@ type closeBaseLine struct {
 //
 // stretches is periodStretches over the period (the times sub was on each
 // plan); plans must already hold
-// sub's plan and every plan a stretch references. terminalCycleClose skips
-// the upcoming in_advance base when a scheduled cancel fires at this
-// boundary.
+// sub's plan and every plan a stretch references.
 //
 // ADR-031:
 //   - in_advance: when sub's plan (after any change applied at this
@@ -39,9 +37,9 @@ type closeBaseLine struct {
 //     mid-period.
 //     A stretch on a plan billed in advance is skipped: BillOnCreateTx or the
 //     previous cycle close already billed it.
-func closeBaseFeeLines(sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose bool) ([]closeBaseLine, error) {
+func closeBaseFeeLines(sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan, periodStart, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location) ([]closeBaseLine, error) {
 	var out []closeBaseLine
-	if line, ok, err := upcomingBaseLine(sub, plans[sub.PlanID], periodEnd, invoiceCurrency, billingLoc, terminalCycleClose); err != nil {
+	if line, ok, err := upcomingBaseLine(sub, plans[sub.PlanID], periodEnd, invoiceCurrency, billingLoc); err != nil {
 		return nil, err
 	} else if ok {
 		out = append(out, closeBaseLine{plan: plans[sub.PlanID], line: line})
@@ -66,12 +64,10 @@ func closeBaseFeeLines(sub domain.Subscription, stretches []planStretch, plans m
 
 // upcomingBaseLine is the line a cycle close bills for the period that
 // starts at periodEnd when plan bills its base fee in advance. ok is false
-// when it bills nothing: a plan billed in arrears, a zero fee, a scheduled
-// cancel firing at this boundary (the customer won't use the period; usage
-// on this invoice still captures the just-elapsed consumption), or an
+// when it bills nothing: a plan billed in arrears, a zero fee, or an
 // upcoming period under a day.
-func upcomingBaseLine(sub domain.Subscription, plan domain.Plan, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location, terminalCycleClose bool) (domain.InvoiceLineItem, bool, error) {
-	if plan.BaseBillTiming != domain.BillInAdvance || terminalCycleClose || plan.BaseAmountCents <= 0 {
+func upcomingBaseLine(sub domain.Subscription, plan domain.Plan, periodEnd time.Time, invoiceCurrency string, billingLoc *time.Location) (domain.InvoiceLineItem, bool, error) {
+	if plan.BaseBillTiming != domain.BillInAdvance || plan.BaseAmountCents <= 0 {
 		return domain.InvoiceLineItem{}, false, nil
 	}
 	baseStart := periodEnd

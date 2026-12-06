@@ -45,9 +45,12 @@ const (
 // AuditActionUpdate, AuditActionCancel or AuditActionSubscriptionPlanChange
 // row did.
 const (
+	SubAuditBillingRetried = "billing_retried"
+	// SubAuditCancelScheduled and SubAuditCancelCleared ride rows an earlier
+	// release wrote when a cancel at the period's end was scheduled or
+	// cleared. Nothing writes them now.
 	SubAuditCancelScheduled = "cancel_scheduled"
 	SubAuditCancelCleared   = "cancel_cleared"
-	SubAuditBillingRetried  = "billing_retried"
 	// SubAuditThresholdsSet and SubAuditThresholdsCleared ride rows an
 	// earlier release wrote when a spend threshold was set or removed.
 	// Nothing writes them now.

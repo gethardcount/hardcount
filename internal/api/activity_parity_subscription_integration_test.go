@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -18,11 +17,8 @@ import (
 // lines (ADR-128, PR 4): the standard's words, in the order they happened,
 // with no Recorded time.
 //
-// The story: a cancellation is scheduled and undone. The plan bills in
+// The story: a subscription is created and canceled. The plan bills in
 // arrears, so the story needs no payment method.
-//
-// Each date inside a line is checked against the instant it names: the
-// current period's end.
 func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
@@ -54,80 +50,23 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 	subID := flowStr(sub, "id")
 	base := "/v1/subscriptions/" + subID
 
-	call("POST", base+"/schedule-cancel", flowReq{}).want(t, 200, "schedule cancel")
-	call("DELETE", base+"/scheduled-cancel", flowReq{}).want(t, 200, "undo scheduled cancel")
+	call("POST", base+"/cancel", flowReq{}).want(t, 200, "cancel")
 
-	after := call("GET", base, flowReq{}).want(t, 200, "read subscription").body
-	periodEnd, err := time.Parse(time.RFC3339, flowStr(after, "current_billing_period_end"))
-	if err != nil {
-		t.Fatalf("current_billing_period_end %q: %v", flowStr(after, "current_billing_period_end"), err)
-	}
 	lines := linesOf(t, flowList(call("GET", base+"/timeline", flowReq{}).want(t, 200, "timeline").body, "events"))
-	names := map[string]time.Time{"<period end>": periodEnd}
-
-	if len(lines) < 3 {
-		t.Fatalf("%d rows, want the whole story", len(lines))
-	}
 	want := []string{
 		"Subscription created | by API key",
-		"Cancellation scheduled | At the end of the current period (<period end>) · by API key",
-		"Scheduled cancellation cleared | by API key",
+		"Subscription canceled | by API key",
 	}
-	if got := subscriptionSummaries(lines, names); !reflect.DeepEqual(got, want) {
+	if got := subscriptionSummaries(lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("subscription lines\n got: %q\nwant: %q", got, want)
 	}
 }
 
-// namedTimes replaces each time part that equals one of the named
-// instants (to the second) with that name, as a text part.
-func namedTimes(lines []map[string]any, names map[string]time.Time) []map[string]any {
-	out := make([]map[string]any, 0, len(lines))
-	for _, l := range lines {
-		c := map[string]any{}
-		for k, v := range l {
-			c[k] = v
-		}
-		detail, _ := l["detail"].([]any)
-		segs := make([]any, 0, len(detail))
-		for _, s := range detail {
-			parts, _ := s.([]any)
-			seg := make([]any, 0, len(parts))
-			for _, p := range parts {
-				pm, _ := p.(map[string]any)
-				if pm["time"] != nil {
-					if name := instantName(fmt.Sprint(pm["time"]), names); name != "" {
-						seg = append(seg, map[string]any{"text": name})
-						continue
-					}
-				}
-				seg = append(seg, p)
-			}
-			segs = append(segs, seg)
-		}
-		c["detail"] = segs
-		out = append(out, c)
-	}
-	return out
-}
-
-func instantName(v string, names map[string]time.Time) string {
-	at, err := time.Parse(time.RFC3339Nano, v)
-	if err != nil {
-		return ""
-	}
-	for name, want := range names {
-		if at.UTC().Truncate(time.Second).Equal(want.UTC().Truncate(time.Second)) {
-			return name
-		}
-	}
-	return ""
-}
-
 // subscriptionSummaries renders lines as "Title | meta · actor", with money
-// formatted, links by their label and dates by the instant they name.
-func subscriptionSummaries(lines []map[string]any, names map[string]time.Time) []string {
+// formatted and links by their label.
+func subscriptionSummaries(lines []map[string]any) []string {
 	var out []string
-	for _, l := range namedTimes(lines, names) {
+	for _, l := range lines {
 		var meta []string
 		detail, _ := l["detail"].([]any)
 		for _, s := range detail {
@@ -145,7 +84,7 @@ func subscriptionSummaries(lines []map[string]any, names map[string]time.Time) [
 					link, _ := pm["link"].(map[string]any)
 					fmt.Fprint(&b, link["label"])
 				case pm["time"] != nil:
-					b.WriteString("<unnamed time " + fmt.Sprint(pm["time"]) + ">")
+					b.WriteString("<time " + fmt.Sprint(pm["time"]) + ">")
 				default:
 					fmt.Fprint(&b, pm["text"])
 				}

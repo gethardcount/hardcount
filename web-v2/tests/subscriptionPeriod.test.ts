@@ -1,8 +1,8 @@
-// One set of subscription dates for the summary, the timeline, the list and
-// the cancel dialog (M-SUB-3, M-SUB-4, M-SUB-5).
+// One set of subscription dates for the summary, the timeline and the list
+// (M-SUB-3, M-SUB-4, M-SUB-5).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { cancelAtPeriodEndText, nextBillCell, periodLabels } from '../src/lib/subscriptionPeriod.ts'
+import { nextBillCell, periodLabels } from '../src/lib/subscriptionPeriod.ts'
 
 // UTC renders: the event day, and the day before a midnight boundary.
 const fmt = {
@@ -32,22 +32,3 @@ test('a canceled subscription never renews', () => {
   assert.deepEqual(l.next, { label: 'Canceled', value: '2026-10-16', tone: 'ended' })
   assert.deepEqual(nextBillCell(l), { text: 'Ended 2026-10-16', tone: 'ended' })
 })
-
-test('a scheduled cancel replaces the renewal and names both days', () => {
-  const l = periodLabels({ ...active, cancel_at_period_end: true, cancel_effective_at: '2026-11-16T00:00:00Z' }, fmt)
-  assert.equal(l.renewsOn, null)
-  assert.equal(l.cancelsOn, '2026-11-16')
-  assert.deepEqual(l.next, { label: 'Cancels', value: '2026-11-16', tone: 'scheduled' })
-  assert.equal(
-    cancelAtPeriodEndText(l),
-    "The customer keeps access through 2026-11-15 and the subscription doesn't renew on 2026-11-16. You can undo this until then.",
-  )
-})
-
-test('the cancel dialog on an active subscription names the renewal that stops', () => {
-  assert.equal(
-    cancelAtPeriodEndText(periodLabels(active, fmt)),
-    "The customer keeps access through 2026-11-15 and the subscription doesn't renew on 2026-11-16. You can undo this until then.",
-  )
-})
-

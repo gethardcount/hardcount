@@ -16,8 +16,7 @@ import type { SubscriptionBillingTime } from './subscriptionBillingTime';
 import type { SubscriptionStatus } from './subscriptionStatus';
 
 /**
- * A customer's subscription: the plan it bills, a plan change
- * scheduled for the end of the current period, its status and its
+ * A customer's subscription: the plan it bills, its status and its
  * current billing period. Every route under `/v1/subscriptions` that
  * returns a subscription returns this object.
  *
@@ -84,17 +83,6 @@ export interface Subscription {
   started_at?: string;
   /** When the subscription was canceled. Absent until then. */
   canceled_at?: string;
-  /**
-     * True when the subscription cancels at the end of the current
-     * period. False after the subscription is canceled.
-     */
-  cancel_at_period_end: boolean;
-  /**
-     * When a scheduled cancel takes effect: with
-     * `cancel_at_period_end`, `current_billing_period_end`. Absent
-     * when no cancel is scheduled.
-     */
-  cancel_effective_at?: string;
   /**
      * Start of the current billing period, the beginning of a day in
      * your account's billing time zone. On a canceled subscription it

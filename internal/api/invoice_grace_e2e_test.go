@@ -122,25 +122,9 @@ func TestInvoiceGrace_ImmediateCancelClosesTheEndedPeriodNow(t *testing.T) {
 	}
 }
 
-// TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow: any other
-// subscription write inside the grace closes the ended period first (#1038)
-// and does not wait for the grace.
-func TestInvoiceGrace_SubscriptionWriteClosesTheEndedPeriodNow(t *testing.T) {
-	r := newLagRigWith(t, "in_arrears", WithInvoiceGrace(e2eGrace))
-	r.ingest(lagP0.AddDate(0, 0, 19), 100)
-
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-cancel", lagB.Add(10*time.Minute), nil, http.StatusOK)
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) {
-		t.Fatalf("period start = %v, want May: the write closed April first", s.CurrentBillingPeriodStart)
-	}
-	if got := r.cycleInvoice(r.invoices(), lagP0).sum("usage"); got != 100 {
-		t.Errorf("April usage = %dc, want 100c", got)
-	}
-}
-
 // TestInvoiceGrace_RetryBillingDoesNotWait: April's close fails inside the
-// grace (a scheduled cancel tried it first and the tenant's net terms are
-// invalid), and the failure is saved. Once the cause is fixed,
+// grace (a cancel tried it first and the tenant's net terms are invalid),
+// and the failure is saved. Once the cause is fixed,
 // retry-billing closes April at once, still inside the grace.
 func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	// in_advance: the close bills May's base fee, and an invoice with
@@ -149,10 +133,10 @@ func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = -1 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
 
-	code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/schedule-cancel", lagB.Add(10*time.Minute), nil)
+	code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", lagB.Add(10*time.Minute), nil)
 	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	if s := r.sub(); s.BillingFailure == nil {
-		t.Fatalf("no billing failure saved: the write's pre-close did not attempt April inside the grace")
+		t.Fatalf("no billing failure saved: the cancel did not attempt April inside the grace")
 	}
 
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = 30 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)

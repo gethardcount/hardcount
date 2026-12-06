@@ -107,9 +107,8 @@ type AuditWriter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SetAuditLogger wires the audit logger used by the engine to record
-// background-fired lifecycle events (scheduled cancellation, engine-
-// finalized invoices), so the operator Activity feed and the audit log show
+// SetAuditLogger wires the audit logger the engine records the invoices it
+// finalizes with, so the operator Activity feed and the audit log show
 // them, not only outbound webhooks and slog. Required (see AuditWriter).
 func (e *Engine) SetAuditLogger(a AuditWriter) {
 	e.auditLogger = a
@@ -341,8 +340,8 @@ type SubscriptionReader interface {
 	// WithTenantTx runs fn in one tenant-scoped transaction, committed when
 	// fn returns nil: the period close's transaction (ADR-115). The
 	// subscription store opens it because it owns the period columns. The
-	// engine runs ClosePeriodTx or FireScheduledCancellationTx as its first
-	// statement, then the invoice-number allocation and the invoice insert.
+	// engine runs ClosePeriodTx as its first statement, then the
+	// invoice-number allocation and the invoice insert.
 	// So a period close whose PeriodSnapshot is stale (ErrPeriodMoved) rolls
 	// back before any invoice exists.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
@@ -351,17 +350,6 @@ type SubscriptionReader interface {
 	// next_billing_at), then re-stamps the period. subscription.ErrPeriodMoved
 	// when the snapshot is stale — the caller wrote nothing.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
-	// FireScheduledCancellationTx cancels a subscription flagged
-	// cancel_at_period_end, on the period close's transaction (ADR-115). One
-	// UPDATE sets status canceled and canceled_at = at (the period close's
-	// instant), only if the row is active and still matches `expected`'s
-	// period start and next_billing_at. It then closes the open billing
-	// interval and queues subscription.canceled; the caller inserts the
-	// final invoice on the same transaction. A row that no longer matches
-	// returns subscription.ErrPeriodMoved, for "period moved" and "already
-	// canceled" alike: the period close's snapshot is stale either way. A
-	// row that is gone returns errs.ErrNotFound.
-	FireScheduledCancellationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time) (domain.Subscription, error)
 }
 
 // UsageAggregator reads a customer's usage over [from, to): a window of a
@@ -806,9 +794,8 @@ func (e *Engine) SetDunningResolver(d DunningResolver) {
 // as soon as it is due.
 //
 // Other period closes do not wait. An operator acting on one subscription
-// closes the ended period now: an immediate cancel, retry-billing, and the
-// close of ended periods before any other subscription write
-// (subscription.Service.CloseEndedPeriodFirst). Dunning's final cancel does
+// closes the ended period now: an immediate cancel and retry-billing.
+// Dunning's final cancel does
 // wait: it closes through BillDue with the same grace
 // (subscription.Service.SetInvoiceGrace).
 func (e *Engine) SetInvoiceGrace(d time.Duration) {
@@ -828,15 +815,6 @@ func (e *Engine) resolveDunningRecovered(ctx context.Context, tenantID, invoiceI
 		slog.WarnContext(ctx, "failed to resolve dunning after background credit settle",
 			"invoice_id", invoiceID, "error", err)
 	}
-}
-
-// shouldFireScheduledCancel reports whether the close of the period ending at
-// periodEnd, run at now, cancels sub: it is flagged cancel_at_period_end and
-// the period has ended. That close still bills the ended period, cancels in
-// the same transaction (commitPeriodClose), and skips the next period's
-// in-advance base fee (closeBaseFeeLines).
-func shouldFireScheduledCancel(sub domain.Subscription, periodEnd, now time.Time) bool {
-	return sub.CancelAtPeriodEnd && !periodEnd.After(now)
 }
 
 // usageInterval is one [start, end) range in which a meter was on the
@@ -1011,19 +989,11 @@ func emitBaseSegmentLine(seg planStretch, plan domain.Plan, period domain.CycleP
 // to the next fetch.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
 
-// periodCloseOutcome is what commitPeriodClose committed.
-type periodCloseOutcome struct {
-	inv      domain.Invoice       // zero when no invoice was inserted (nothing to bill)
-	canceled *domain.Subscription // set when the scheduled cancel fired
-}
-
 // commitPeriodClose commits one period close in one transaction (ADR-115).
 // It is the only place a period close commits. Order inside the transaction:
 //
-//  1. Lock the row and prove the PeriodSnapshot `expected`:
-//     FireScheduledCancellationTx when this boundary ends the subscription
-//     (shouldFireScheduledCancel), ClosePeriodTx otherwise. It is the first
-//     statement, so a period close planned from a stale snapshot fails here,
+//  1. Lock the row and prove the PeriodSnapshot `expected` (ClosePeriodTx).
+//     It is the first statement, so a period close planned from a stale snapshot fails here,
 //     before any insert. One that waits on another period close's row lock
 //     re-checks against the row that one committed.
 //  2. NextInvoiceNumberTx, after step 1, so a lost race uses up no number.
@@ -1041,16 +1011,10 @@ type periodCloseOutcome struct {
 // written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
 	periodStart, periodEnd, nextStart, nextEnd, now time.Time,
-	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (periodCloseOutcome, error) {
-	var out periodCloseOutcome
+	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
+	var out domain.Invoice
 	err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
-		if shouldFireScheduledCancel(sub, periodEnd, now) {
-			canceled, err := e.subs.FireScheduledCancellationTx(ctx, tx, sub.TenantID, sub.ID, expected, now)
-			if err != nil {
-				return err
-			}
-			out.canceled = &canceled
-		} else if err := e.subs.ClosePeriodTx(ctx, tx, sub.TenantID, sub.ID, expected, nextStart, nextEnd, nextEnd); err != nil {
+		if err := e.subs.ClosePeriodTx(ctx, tx, sub.TenantID, sub.ID, expected, nextStart, nextEnd, nextEnd); err != nil {
 			return err
 		}
 
@@ -1074,38 +1038,16 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		if err := e.noteNetNegativeTx(ctx, tx, sub, belowZero, domain.BillingReasonSubscriptionCycle, periodStart, periodEnd, created); err != nil {
 			return err
 		}
-		out.inv = created
+		out = created
 		return nil
 	})
 	if errors.Is(err, subscription.ErrPeriodMoved) {
 		slog.InfoContext(ctx, "billing period moved under this close — nothing written; re-reading",
 			"subscription_id", sub.ID, "tenant_id", sub.TenantID,
 			"period_start", periodStart, "period_end", periodEnd)
-		return periodCloseOutcome{}, errPeriodMoved
+		return domain.Invoice{}, errPeriodMoved
 	}
 	return out, err
-}
-
-// afterScheduledCancel runs after a period close that fired a scheduled
-// cancel has committed: it logs the cancel and writes the AuditActionCancel
-// row with canceled_by "schedule". An operator's cancel and a portal cancel
-// write the same action, so the subscription's activity timeline shows the
-// cancel after "Cancellation scheduled" whichever way it happened.
-// canceled_by matches the field on the outbound webhook. The
-// subscription.canceled event itself was queued on the period close's
-// transaction by FireScheduledCancellationTx.
-func (e *Engine) afterScheduledCancel(ctx context.Context, sub, canceled domain.Subscription, now time.Time) {
-	slog.Info("scheduled cancel fired",
-		"subscription_id", sub.ID,
-		"tenant_id", sub.TenantID,
-		"canceled_at", now.UTC(),
-	)
-	if e.auditLogger != nil {
-		_ = e.auditLogger.Log(ctx, sub.TenantID, domain.AuditActionCancel, "subscription", canceled.ID, canceled.Code, map[string]any{
-			"canceled_by": "schedule",
-			"customer_id": canceled.CustomerID,
-		})
-	}
 }
 
 // TaxApplication is the invoice-level tax summary returned by
@@ -2025,28 +1967,14 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 
 // buildLineItems returns the invoice line items and subtotal for one billing
 // period: the base-fee lines (closeBaseFeeLines) and the usage lines (priced
-// by rateUsageWindows, rate.go). When a scheduled cancel fires at periodEnd,
-// the next period's in-advance base fee is left out.
+// by rateUsageWindows, rate.go).
 //
 // Usage left unpriced is added to unpriced, which the caller records once the
 // period close commits. Usage below zero bills 0 and is added to belowZero,
 // which the caller writes on the period close's transaction (net_negative.go).
-func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, now, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, billingLoc *time.Location, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
-
-	// At cycle close, check whether the scheduled cancel will fire at
-	// this boundary. If yes, in_advance base lines for the UPCOMING
-	// period MUST be skipped — the sub is about to terminate, the
-	// customer won't consume the upcoming period, and emitting the
-	// line would overcharge by one full prepayment. The cycle-close
-	// invoice still bills usage from the just-elapsed period
-	// (in-arrears for usage is always correct) and any in_arrears
-	// base for the just-elapsed period. commitPeriodClose then fires the
-	// scheduled cancel in the same tx as this invoice (ADR-115).
-	// (audit finding flagged during the 2026-05-18 cancel-flow walk
-	// through.)
-	terminalCycleClose := shouldFireScheduledCancel(sub, periodEnd, now)
 
 	// ADR-101: the period's plan stretches (the times in the period the
 	// subscription was on one plan) come from billing_intervals. A
@@ -2084,7 +2012,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, no
 	// preview
 	// (previewCycle) calls closeBaseFeeLines too, so the estimate and the
 	// invoice cannot differ.
-	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, invoiceCurrency, billingLoc, terminalCycleClose)
+	baseLines, err := closeBaseFeeLines(sub, stretches, plans, periodStart, periodEnd, invoiceCurrency, billingLoc)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -2165,7 +2093,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Dated at the boundary:
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
-	//   - canceled_at of a scheduled cancel;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
 	//     after them (CollectInvoice is passed now).
 	// The tax request carries no date: the provider prices it when called.
@@ -2205,7 +2132,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Build the invoice line items (base fees + usage) for this period.
 	unpriced := unpricedUsage{}
 	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildLineItems(ctx, sub, now, periodStart, periodEnd, plans, invoiceCurrency, billingLoc, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, plans, invoiceCurrency, billingLoc, unpriced, belowZero)
 	if err != nil {
 		return false, err
 	}
@@ -2221,14 +2148,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// lines add up to $0 (usage at a $0 price, say) still gets a $0 invoice,
 	// which collection marks paid. The cancel's final invoice instead skips
 	// any subtotal of zero or less. A period has no lines with:
-	//   - a plan billed in advance whose scheduled cancel fires here: the
-	//     upcoming period's base line is left out, and the ended period had
-	//     no usage;
+	//   - a plan billed in advance whose ended period had no usage: its
+	//     upcoming base line is under a day;
 	//   - a plan billed in arrears with a zero base fee and no usage.
-	// The period still advances (or the scheduled cancel fires), because it
-	// has passed. No invoice number is used.
+	// The period still advances, because it has passed. No invoice number is
+	// used.
 	if subtotal == 0 && len(lineItems) == 0 {
-		out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, domain.Invoice{}, nil, belowZero)
+		_, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, domain.Invoice{}, nil, belowZero)
 		if errors.Is(err, errPeriodMoved) {
 			return false, err
 		}
@@ -2238,9 +2164,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		// The period closed with no invoice; any unpriced usage in it is
 		// now billed nowhere, so it counts here, after the commit.
 		unpriced.record(live)
-		if out.canceled != nil {
-			e.afterScheduledCancel(ctx, sub, *out.canceled, now)
-		}
 		slog.Info("cycle close skipped — no billable lines",
 			"subscription_id", sub.ID,
 			"period_start", periodStart,
@@ -2328,7 +2251,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		NetPaymentTermDays: netDays,
 		BillingReason:      domain.BillingReasonSubscriptionCycle,
 	}
-	out, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, invoiceRow, lineItems, belowZero)
+	inv, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, now, invoiceRow, lineItems, belowZero)
 	if errors.Is(err, errPeriodMoved) {
 		return false, err
 	}
@@ -2342,19 +2265,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		// a later retry (ADR-119; see ADR-115).
 		return false, fmt.Errorf("create invoice: %w", err)
 	}
-	inv := out.inv
 	// Counted after the commit: a close that lost its CAS or rolled back
-	// counted nothing, and the retry that wins counts once.
-	unpriced.record(live)
-	// Run the scheduled cancel's follow-up (afterScheduledCancel) when the
-	// period close canceled the subscription. Everything from here runs
-	// after the commit. For a finalized invoice, the period close's
+	// counted nothing, and the retry that wins counts once. Everything from
+	// here runs after the commit. For a finalized invoice, the period close's
 	// transaction already wrote its finalize audit row (emitFinalizeAuditTx,
 	// ADR-090) and queued its invoice.finalized event (the invoice store), so
 	// a crash from here on loses neither.
-	if out.canceled != nil {
-		e.afterScheduledCancel(ctx, sub, *out.canceled, now)
-	}
+	unpriced.record(live)
 
 	// Commit the Stripe Tax calculation into a tax transaction now the
 	// invoice is committed, so Stripe reports the liability. A failed commit

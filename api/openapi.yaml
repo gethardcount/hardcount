@@ -1087,8 +1087,7 @@ components:
     Subscription:
       type: object
       description: |
-        A customer's subscription: the plan it bills, a plan change
-        scheduled for the end of the current period, its status and its
+        A customer's subscription: the plan it bills, its status and its
         current billing period. Every route under `/v1/subscriptions` that
         returns a subscription returns this object.
 
@@ -1101,7 +1100,7 @@ components:
         starts: the first one in the same transaction that creates the
         subscription, each later one on the invoice that closes the period
         before.
-      required: [id, code, display_name, customer_id, status, billing_time, cancel_at_period_end, created_at, updated_at]
+      required: [id, code, display_name, customer_id, status, billing_time, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1164,18 +1163,6 @@ components:
           type: string
           format: date-time
           description: When the subscription was canceled. Absent until then.
-        cancel_at_period_end:
-          type: boolean
-          description: |
-            True when the subscription cancels at the end of the current
-            period. False after the subscription is canceled.
-        cancel_effective_at:
-          type: string
-          format: date-time
-          description: |
-            When a scheduled cancel takes effect: with
-            `cancel_at_period_end`, `current_billing_period_end`. Absent
-            when no cancel is scheduled.
         current_billing_period_start:
           type: string
           format: date-time
@@ -1232,7 +1219,6 @@ components:
         status: active
         billing_time: calendar
         started_at: "2026-10-01T09:12:44Z"
-        cancel_at_period_end: false
         current_billing_period_start: "2026-10-01T00:00:00Z"
         current_billing_period_end: "2026-11-01T00:00:00Z"
         current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -1245,10 +1231,9 @@ components:
       required: [attempts, max_attempts, last_error, failed_at, parked]
       description: |
         Present on a subscription while the billing run is failing on the
-        work that subscription has due now: the close of its current period,
-        which also cancels it when a cancel is scheduled. Absent otherwise: a
-        subscription that bills cleanly, or whose due work changed, carries
-        no `billing_failure`.
+        work that subscription has due now: the close of its current period.
+        Absent otherwise: a subscription that bills cleanly, or whose due
+        work changed, carries no `billing_failure`.
 
         After each failed attempt the billing run waits before the next one:
         15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours three times.
@@ -1405,7 +1390,7 @@ components:
           time, but its plan has no price for this meter.
         - `outside_subscription`: no active subscription of the customer
           bills the event's time. For example, it has none, or the time is
-          before one starts, or after one ends or its scheduled cancel.
+          before one starts, or after one ends.
         - `no_price`: the plan that bills the event's time prices this
           meter, but no price of that plan takes the event's `dimensions`.
           A price takes an event whose dimensions include all of the
@@ -1417,8 +1402,8 @@ components:
         promise that the event will be billed. Hardcount checks only the
         customer's current billing periods: time after a period end whose
         invoice is not built yet is not checked. A later change can change
-        the outcome either way: a subscription created or changed, a
-        scheduled cancel undone, or a price added. The invoice is the final
+        the outcome either way: a subscription created or canceled, or a
+        price added. The invoice is the final
         answer.
 
         Two cases can make a present status wrong: a price change whose
@@ -4670,7 +4655,6 @@ components:
             status: active
             billing_time: calendar
             started_at: "2026-10-01T00:00:00Z"
-            cancel_at_period_end: false
             current_billing_period_start: "2026-11-01T00:00:00Z"
             current_billing_period_end: "2026-12-01T00:00:00Z"
             next_billing_at: "2026-12-01T00:00:00Z"
@@ -6912,9 +6896,8 @@ components:
             What happens to the subscription when retries run out. `cancel`
             cancels the subscription and sends
             `subscription.canceled` with `canceled_by: dunning`. It does
-            nothing if the subscription is already canceled. If a scheduled
-            cancel was already due, that cancel happens instead, and its
-            event says `canceled_by: schedule`. `none` leaves it alone. An
+            nothing if the subscription is already canceled. `none` leaves
+            it alone. An
             invoice with no subscription is not affected.
         final_invoice_action:
           type: string
@@ -7356,7 +7339,7 @@ components:
           type: integer
           description: |
             Released rows outside every subscription's time (before it
-            started, after it ended or after its scheduled cancel, or in
+            started, after it ended, or in
             another, ended subscription's time), and rows in a period whose
             invoice is already built. Bill them with a one-off invoice if
             they should be charged.
@@ -10351,7 +10334,6 @@ paths:
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T00:00:00Z"
-                    cancel_at_period_end: false
                     current_billing_period_start: "2026-11-01T00:00:00Z"
                     current_billing_period_end: "2026-12-01T00:00:00Z"
                     next_billing_at: "2026-12-01T00:00:00Z"
@@ -14881,7 +14863,6 @@ paths:
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15045,7 +15026,6 @@ paths:
                     status: active
                     billing_time: calendar
                     started_at: "2026-10-01T09:12:44Z"
-                    cancel_at_period_end: false
                     current_billing_period_start: "2026-10-01T00:00:00Z"
                     current_billing_period_end: "2026-11-01T00:00:00Z"
                     current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15162,7 +15142,6 @@ paths:
                   status: active
                   billing_time: calendar
                   started_at: "2026-10-01T09:12:44Z"
-                  cancel_at_period_end: false
                   current_billing_period_start: "2026-11-01T00:00:00Z"
                   current_billing_period_end: "2026-12-01T00:00:00Z"
                   current_billing_period_display: "Nov 1, 2026 – Nov 30, 2026"
@@ -15254,7 +15233,6 @@ paths:
                 status: active
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15301,10 +15279,7 @@ paths:
         billing run would bill it. With plans that bill a base fee in
         advance, that bills the fee for the period the cancel lands in,
         and the fee is kept: to end a subscription without it, cancel
-        before the period ends, or schedule the cancel at the period's end.
-        If a cancel was already scheduled at the end of that period, it
-        takes effect then, and the canceled subscription is returned. The
-        canceled subscription keeps its last `current_billing_period_*` and
+        before the period ends. The canceled subscription keeps its last `current_billing_period_*` and
         `next_billing_at`; nothing is billed at that time.
 
         Sends the `subscription.canceled` webhook event.
@@ -15334,7 +15309,6 @@ paths:
                 billing_time: calendar
                 started_at: "2026-10-01T09:12:44Z"
                 canceled_at: "2026-10-20T16:45:00Z"
-                cancel_at_period_end: false
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
@@ -15380,206 +15354,6 @@ paths:
                   type: invalid_request_error
                   code: invalid_state
                   message: cannot cancel canceled subscription (already terminated)
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "at_period_end"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: at_period_end
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/schedule-cancel:
-    post:
-      tags: [Subscriptions]
-      summary: Schedule a cancel
-      operationId: scheduleSubscriptionCancel
-      description: |
-        Schedules the subscription to cancel at the end of the current
-        period. Takes no body. If a billing period has ended and is not
-        invoiced yet, it is billed first, so "the current period" is the one
-        running. That period's invoice is the subscription's last: an
-        in-advance base fee for the next period is not billed.
-
-        Calling it on a subscription already scheduled leaves the schedule
-        as it is. The response's `cancel_effective_at` says when the cancel
-        takes effect. Sends the `subscription.cancel_scheduled` webhook
-        event.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with the schedule set.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: true
-                cancel_effective_at: "2026-11-01T00:00:00Z"
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-20T16:45:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the subscription is `canceled`, or it was
-            canceled while the request ran (read
-            it again and retry). Code `unbilled_period`: a billing period
-            ended and could not be invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: A canceled subscription can't be scheduled to cancel.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "cancel_at"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: cancel_at
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/scheduled-cancel:
-    delete:
-      tags: [Subscriptions]
-      summary: Clear a scheduled cancel
-      operationId: clearSubscriptionScheduledCancel
-      description: |
-        Removes a scheduled cancel and sends the
-        `subscription.cancel_cleared` webhook event. Calling it on a
-        subscription with no schedule returns the subscription unchanged
-        and sends no event.
-
-        If the period the cancel was scheduled for has already ended, the
-        cancel has taken effect and the request answers 409.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The subscription with no scheduled cancel.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: active
-                billing_time: calendar
-                started_at: "2026-10-01T09:12:44Z"
-                cancel_at_period_end: false
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-22T08:10:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the scheduled cancel already took effect
-            when the billing period ended. Code `unbilled_period`: a billing
-            period ended and could not be invoiced; retry billing first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: the scheduled cancel already took effect when the billing period ended; the subscription is canceled
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"

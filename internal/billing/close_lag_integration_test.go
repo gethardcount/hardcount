@@ -1,14 +1,11 @@
 package billing_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -77,60 +74,5 @@ func TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage(t *testing.T) {
 	}
 	if u, _ := sumLines(lines[second.ID]); u != 40 {
 		t.Errorf("[P1, P2) bills usage %dc, want 40c", u)
-	}
-}
-
-// wantWriteRefusedUnbilled: a subscription write was refused because a period
-// ended and could not be billed.
-func wantWriteRefusedUnbilled(t *testing.T, err error) {
-	t.Helper()
-	if err == nil {
-		t.Fatal("the write succeeded with an ended period still unbilled; want it refused with unbilled_period")
-	}
-	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "unbilled_period" {
-		t.Fatalf("write error = %v (code %q), want an invalid-state error with code unbilled_period", err, errs.Code(err))
-	}
-}
-
-// TestCloseLag_WriteWhileBillingFails_Refused: P0 ended and its close keeps
-// failing. A write in the gap must not act on the ended period: it is refused
-// with unbilled_period, the same answer an immediate cancel gives, and changes
-// nothing. Once billing works, the same write lands in the new period.
-//
-// Mutation seam: make CloseEndedPeriodFirst return the row without the
-// still-due check → the schedule is written onto the ended period and the
-// next close cancels at P1.
-func TestCloseLag_WriteWhileBillingFails_Refused(t *testing.T) {
-	r := newCancelRig(t, "close lag write refused")
-	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	r.f.invAdapter.createTxErr = errors.New("invoice insert refused (test)")
-	now := p1.Add(time.Hour)
-
-	_, err := r.f.subSvc.ScheduleCancel(r.at(now), r.f.tenantID, r.f.subID)
-	wantWriteRefusedUnbilled(t, err)
-	_, _, err = r.f.subSvc.ClearScheduledCancel(r.at(now), r.f.tenantID, r.f.subID)
-	wantWriteRefusedUnbilled(t, err)
-	sub := r.sub(t)
-	if sub.CancelAtPeriodEnd || !sub.CurrentBillingPeriodStart.Equal(p0) {
-		t.Fatalf("after the refusals: cancel_at_period_end=%v period start=%v, want nothing written and the period still [P0, P1)",
-			sub.CancelAtPeriodEnd, sub.CurrentBillingPeriodStart)
-	}
-	if sub.BillingFailure == nil || sub.BillingFailure.Attempts != 1 {
-		t.Fatalf("billing failure = %+v, want the first refused write's attempt saved (attempt 1); the second write ran inside the wait and attempted nothing", sub.BillingFailure)
-	}
-
-	// Billing works again; retry-billing closes P0, and the schedule lands in P1.
-	r.f.invAdapter.createTxErr = nil
-	now = now.Add(time.Hour)
-	if res, err := r.f.subSvc.RetryBilling(r.at(now), r.f.tenantID, r.f.subID); err != nil || res.InvoicesGenerated != 1 {
-		t.Fatalf("retry billing: %v generated=%d", err, res.InvoicesGenerated)
-	}
-	scheduled, err := r.f.subSvc.ScheduleCancel(r.at(now), r.f.tenantID, r.f.subID)
-	if err != nil || !scheduled.CancelAtPeriodEnd || !scheduled.CurrentBillingPeriodStart.Equal(p1) {
-		t.Fatalf("schedule after the retry: %v cancel_at_period_end=%v period start=%v, want scheduled in [P1, P2)", err, scheduled.CancelAtPeriodEnd, scheduled.CurrentBillingPeriodStart)
-	}
-	r.runWritesNothing(t, now.Add(time.Hour))
-	if s := r.sub(t); s.Status != domain.SubscriptionActive {
-		t.Errorf("status = %s, want active until the end of [P1, P2)", s.Status)
 	}
 }

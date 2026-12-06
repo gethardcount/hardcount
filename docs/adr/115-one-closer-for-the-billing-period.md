@@ -1,6 +1,6 @@
 # ADR-115: One closer for the billing period
 
-**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period); amended 2026-11-29: the plan swap and the item writers that changed items in the middle of a period are removed, see the [amendment](#amendment-2026-11-29-no-period-writer-changes-items); amended 2026-11-30: billing thresholds are removed, so no threshold fire writes a period and no closer re-reads a threshold watermark, see the [amendment](#amendment-2026-11-30-no-threshold-fire-and-no-watermark-re-read); amended 2026-11-30 (later): a subscription holds one plan, so the plan writers take the row first, see the [amendment](#amendment-2026-11-30-the-plan-writers-take-the-row-first); amended 2026-12-06: the close applies no scheduled plan change, see the [amendment](#amendment-2026-12-06-the-close-applies-no-plan-change))
+**Status:** Accepted (2026-08-30; amended 2026-10-23: `reset_billing_cycle` is removed, so a threshold fire never moves the period, see the [amendment](#amendment-2026-10-23-a-threshold-fire-never-moves-the-period); amended 2026-11-29: the plan swap and the item writers that changed items in the middle of a period are removed, see the [amendment](#amendment-2026-11-29-no-period-writer-changes-items); amended 2026-11-30: billing thresholds are removed, so no threshold fire writes a period and no closer re-reads a threshold watermark, see the [amendment](#amendment-2026-11-30-no-threshold-fire-and-no-watermark-re-read); amended 2026-11-30 (later): a subscription holds one plan, so the plan writers take the row first, see the [amendment](#amendment-2026-11-30-the-plan-writers-take-the-row-first); amended 2026-12-06: the close applies no scheduled plan change, see the [amendment](#amendment-2026-12-06-the-close-applies-no-plan-change); amended 2026-12-06: the close fires no scheduled cancel, see the [amendment](#amendment-2026-12-06-the-close-fires-no-scheduled-cancel))
 **Supersedes:** the watermark compare-and-swap of ADR-114 PR-B (`AdvanceBillingCycle`) and the never-shipped monotonic guard [ADR-114, "Fencing boundary"](114-leader-leases-tick-scoped-fencing.md#fencing-boundary-the-five-claim-funnels) named; extends ADR-066's fire+re-anchor atomicity to every period writer.
 **Related:** ADR-065 (threshold scan boundary / fire-once), ADR-066 (threshold watermark protocol), ADR-114 (leader leases; `POST /v1/billing/run` stays unfenced).
 
@@ -431,3 +431,10 @@ plan. The close no longer applies a due change before it reads plans, so its
 transaction holds only the compare-and-swap, the invoice number and the
 invoice. A period an earlier release split between two plans still bills part
 by part from `billing_intervals`.
+
+## Amendment 2026-12-06: the close fires no scheduled cancel
+
+A cancel scheduled for the period's end is removed (migration 00271): a
+cancel takes effect at once. `FireScheduledCancellationTx` is gone, so the
+period writers are the cycle close and the immediate cancel. Each still
+starts with the compare-and-set.

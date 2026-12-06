@@ -321,22 +321,13 @@ type Subscription struct {
 	CustomerID  string `json:"customer_id"`
 	// PlanID is the plan the subscription bills now. It is empty only on a
 	// canceled subscription that an earlier release left with no plan.
-	PlanID      string                  `json:"plan_id,omitempty"`
-	Status      SubscriptionStatus      `json:"status"`
-	BillingTime SubscriptionBillingTime `json:"billing_time"`
-	StartedAt   *time.Time              `json:"started_at,omitempty"`
-	CanceledAt  *time.Time              `json:"canceled_at,omitempty"`
-	// CancelAtPeriodEnd is the scheduled cancel: the close of the current
-	// period cancels the subscription and skips the next period's in-advance
-	// base fee. Setting it false before that close undoes the schedule.
-	CancelAtPeriodEnd bool `json:"cancel_at_period_end"`
-	// CancelEffectiveAt is the derived, read-only answer to "when does this
-	// subscription cancel?": current_billing_period_end while
-	// CancelAtPeriodEnd is set, nil otherwise. Set by DeriveCancelEffectiveAt;
-	// never persisted.
-	CancelEffectiveAt         *time.Time `json:"cancel_effective_at,omitempty"`
-	CurrentBillingPeriodStart *time.Time `json:"current_billing_period_start,omitempty"`
-	CurrentBillingPeriodEnd   *time.Time `json:"current_billing_period_end,omitempty"`
+	PlanID                    string                  `json:"plan_id,omitempty"`
+	Status                    SubscriptionStatus      `json:"status"`
+	BillingTime               SubscriptionBillingTime `json:"billing_time"`
+	StartedAt                 *time.Time              `json:"started_at,omitempty"`
+	CanceledAt                *time.Time              `json:"canceled_at,omitempty"`
+	CurrentBillingPeriodStart *time.Time              `json:"current_billing_period_start,omitempty"`
+	CurrentBillingPeriodEnd   *time.Time              `json:"current_billing_period_end,omitempty"`
 	// CurrentBillingPeriodDisplay is the human period string with the INCLUSIVE
 	// last covered day ("Jun 1, 2028 – Jun 30, 2028"), rendered date-only in the
 	// org's billing timezone (ADR-077) — the exact analogue of
@@ -361,15 +352,4 @@ type Subscription struct {
 	BillingFailure *BillingFailure `json:"billing_failure,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
-}
-
-// DeriveCancelEffectiveAt computes CancelEffectiveAt from the schedule flag
-// and the current period. Called from the subscription store's row scan — the
-// one choke point every read path flows through.
-func (s *Subscription) DeriveCancelEffectiveAt() {
-	s.CancelEffectiveAt = nil
-	if s.CancelAtPeriodEnd && s.CurrentBillingPeriodEnd != nil {
-		t := *s.CurrentBillingPeriodEnd
-		s.CancelEffectiveAt = &t
-	}
 }

@@ -168,12 +168,10 @@ const (
 	// the transaction that records it. A later change to the refund (it
 	// fails, say) sends nothing more; a recorded note's refund status follows
 	// it as for any refund.
-	EventPaymentRefundedInStripe     = "payment.refunded_in_stripe"
-	EventSubscriptionCreated         = "subscription.created"
-	EventSubscriptionCanceled        = "subscription.canceled"
-	EventSubscriptionCancelScheduled = "subscription.cancel_scheduled"
-	EventSubscriptionCancelCleared   = "subscription.cancel_cleared"
-	EventCustomerEmailBounced        = "customer.email_bounced"
+	EventPaymentRefundedInStripe = "payment.refunded_in_stripe"
+	EventSubscriptionCreated     = "subscription.created"
+	EventSubscriptionCanceled    = "subscription.canceled"
+	EventCustomerEmailBounced    = "customer.email_bounced"
 	// EventCustomerEmailComplained fires when the email provider's
 	// SpamComplaint webhook reports that the recipient marked a message as
 	// spam (ADR-098). It is its own event on purpose, not folded into
@@ -251,8 +249,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventPaymentMethodUpdated:           true,
 	EventSubscriptionCreated:            true,
 	EventSubscriptionCanceled:           true,
-	EventSubscriptionCancelScheduled:    true,
-	EventSubscriptionCancelCleared:      true,
 	EventCustomerEmailBounced:           true,
 	EventCustomerEmailComplained:        true,
 	EventDunningStarted:                 true,

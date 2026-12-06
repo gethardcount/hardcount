@@ -700,41 +700,6 @@ func graceWait(sub domain.Subscription, grace time.Duration) *InsideInvoiceGrace
 	return &InsideInvoiceGraceError{Until: domain.DueInstant(sub).Add(grace).Truncate(time.Microsecond)}
 }
 
-// errUnbilledPeriod is the refusal of a write that would act on a period that
-// ended and could not be closed. Code unbilled_period, the same answer an
-// immediate cancel gives (billing.Engine.priceFinalOnCancel).
-func errUnbilledPeriod() error {
-	return errs.InvalidState("this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then try again").
-		WithCode("unbilled_period")
-}
-
-// CloseEndedPeriodFirst bills an ended period of the subscription and returns
-// the row after it (see closeEndedPeriods). Every subscription write other
-// than Cancel runs it before it reads the subscription it plans from. A plan
-// change calls it before it reads the period it schedules for.
-//
-// When the close could not bill, the write is refused with unbilled_period
-// rather than acting on the ended period. That is when billing fails, or when
-// a saved billing failure is waiting for its next attempt or is parked (no
-// automatic retry). Retry-billing is the operator's way out.
-func (s *Service) CloseEndedPeriodFirst(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	return s.closeEndedPeriodFirstWithin(ctx, tenantID, id, 0)
-}
-
-// closeEndedPeriodFirstWithin is CloseEndedPeriodFirst waiting for grace (see
-// closeEndedPeriods). A period inside its grace answers
-// *InsideInvoiceGraceError.
-func (s *Service) closeEndedPeriodFirstWithin(ctx context.Context, tenantID, id string, grace time.Duration) (domain.Subscription, error) {
-	sub, _, err := s.closeEndedPeriods(ctx, tenantID, id, grace)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if sub.Status == domain.SubscriptionActive && domain.BillingDueAt(sub, s.clock.Now(ctx)) {
-		return domain.Subscription{}, errUnbilledPeriod()
-	}
-	return sub, nil
-}
-
 // Cancel cancels the subscription now and returns it. Its final invoice bills
 // what was used and not yet billed: usage, and a base fee billed in arrears,
 // prorated to the cancel. A base fee billed in advance is kept, and no
@@ -1051,58 +1016,4 @@ func (s *Service) RetryBilling(ctx context.Context, tenantID, id string) (RetryB
 			"subscription_id", id, "tenant_id", tenantID, "still_due", res.StillDue, "error", billErr)
 	}
 	return res, nil
-}
-
-// ScheduleCancel schedules the subscription to cancel at the end of the
-// period that is running: that period's close bills it and cancels the
-// subscription (the store's FireScheduledCancellationTx), and skips the next
-// period's in-advance base fee. Calling it again on a subscription already
-// scheduled leaves the schedule as it is; the store still moves updated_at
-// and queues subscription.cancel_scheduled again. A canceled subscription is
-// refused with InvalidState.
-func (s *Service) ScheduleCancel(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	// Close an ended period first, so the cancel lands at the end of the
-	// period that is running. In the gap after a boundary the row still holds
-	// the ended period, and a flag set there would cancel retroactively at
-	// that boundary.
-	sub, err := s.CloseEndedPeriodFirst(ctx, tenantID, id)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if sub.Status != domain.SubscriptionActive {
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf("A %s subscription can't be scheduled to cancel.", sub.Status))
-	}
-	return s.store.ScheduleCancellation(ctx, tenantID, id)
-}
-
-// ClearScheduledCancel undoes any prior schedule. The store queues
-// subscription.cancel_cleared in the clear's transaction. Idempotent: a row
-// without a schedule returns unchanged, with cleared false. Nothing was
-// written or queued then, and the caller writes no audit row.
-//
-// A schedule whose boundary has passed has already taken effect, even if the
-// billing run has not closed the period yet: the close runs first and fires
-// it, and the clear is then refused rather than reported as a clear.
-func (s *Service) ClearScheduledCancel(ctx context.Context, tenantID, id string) (domain.Subscription, bool, error) {
-	before, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	after, err := s.CloseEndedPeriodFirst(ctx, tenantID, id)
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	if before.Status == domain.SubscriptionActive && after.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, false, errs.InvalidState("the scheduled cancel already took effect when the billing period ended; the subscription is canceled")
-	}
-	sub, err := s.store.ClearScheduledCancellation(ctx, tenantID, id)
-	if errors.Is(err, ErrNoScheduledCancel) {
-		// Idempotent for the operator: nothing changed, nothing queued.
-		sub, err = s.store.Get(ctx, tenantID, id)
-		return sub, false, err
-	}
-	if err != nil {
-		return domain.Subscription{}, false, err
-	}
-	return sub, true, nil
 }

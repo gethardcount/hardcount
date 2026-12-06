@@ -31,9 +31,6 @@ All the routes are under `/v1/subscriptions`. Each change sends a
 |---|---|---|---|
 | (new) | `POST /` | `subscription.created` | `active` |
 | `active` | `POST /{id}/cancel` | `subscription.canceled` | `canceled` |
-| `active` | `POST /{id}/schedule-cancel` | `subscription.cancel_scheduled` | no change yet |
-| `active` | Hardcount, when the period a cancel is scheduled for ends | `subscription.canceled` | `canceled` |
-| `active` | `DELETE /{id}/scheduled-cancel` | `subscription.cancel_cleared` | no change |
 | `active` | Hardcount, when the payment retries for an unpaid invoice (dunning) run out and the dunning policy says cancel | `subscription.canceled` | `canceled` |
 
 A subscription bills whether or not the customer has saved a card. Its
@@ -84,34 +81,23 @@ and create a new subscription on the other plan.
 
 ## Cancel
 
-- **Now:** `POST /v1/subscriptions/{id}/cancel`. Hardcount makes a final
-  invoice for the part of the period so far: usage, and a base fee billed
-  in arrears for those days. It collects that invoice like any other.
-  - A base fee billed in advance is kept, paid or not. The cancel changes
-    no invoice that already exists: an unpaid one stays owed and its
-    payment retries go on, and a draft stays a draft until it is finalized.
-  - To give money back, issue a credit note on the invoice, or grant
-    credit with `POST /v1/credits/grant`.
-- **At the end of the period:** `POST /v1/subscriptions/{id}/schedule-cancel`,
-  with no body. Until then the subscription bills as usual. The period's
-  invoice is its last: it bills the period as usual, and a base fee billed
-  in advance is not billed for the next period. The customer gave notice,
-  and what they paid for the period is used up.
-  - `DELETE /v1/subscriptions/{id}/scheduled-cancel` undoes it, until the
-    period ends.
-  - A body is refused with `422`.
+`POST /v1/subscriptions/{id}/cancel` ends the subscription now. Hardcount
+makes a final invoice for the part of the period so far: usage, and a base
+fee billed in arrears for those days. It collects that invoice like any
+other.
 
-## Before a change: the ended period is billed first
+- A base fee billed in advance is kept, paid or not. The cancel changes no
+  invoice that already exists: an unpaid one stays owed and its payment
+  retries go on, and a draft stays a draft until it is finalized.
+- To give money back, issue a credit note on the invoice, or grant credit
+  with `POST /v1/credits/grant`.
 
-Each change above first bills any period that has already ended, then
-applies the change. If that period cannot be billed, the change is refused
-with `409 unbilled_period`, and nothing changes.
-
-A cancel now that finds an ended period not billed yet bills it first, as
-the billing run would have. With plans that bill a base fee in advance,
-that bills the fee for the period the cancel lands in, and the fee is
-kept. To end a subscription without it, cancel before the period ends, or
-schedule the cancel at the period's end.
+A cancel first bills any period that has already ended, as the billing run
+would have. If that period cannot be billed, the cancel is refused with
+`409 unbilled_period`, and nothing changes. With plans that bill a base fee
+in advance, that bills the fee for the period the cancel lands in, and the
+fee is kept. To end a subscription without it, cancel before the period
+ends.
 
 **Next:** the invoice a period becomes: [Invoices](invoices.md).
 More: every route and field is in the [API reference](../api-surface.md).

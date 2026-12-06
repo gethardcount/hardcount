@@ -195,17 +195,17 @@ func TestBillingRun_EachSubscriptionIsBilledOnItsOwnTime(t *testing.T) {
 	}
 }
 
-// A subscription write closes an ended period first, then plans from the new
-// one. A subscription's route runs on one instant, and the close and the
-// schedule both read it: one read of the server's clock, in both modes. The
-// ended period's invoice is dated at its boundary.
-func TestScheduleCancel_TheCloseAndTheScheduleShareOneInstant(t *testing.T) {
+// A cancel closes an ended period first, then cancels in the new one. A
+// subscription's route runs on one instant, and the close and the cancel both
+// read it: one read of the server's clock, in both modes. The ended period's
+// invoice is dated at its boundary.
+func TestCancel_TheCloseAndTheCancelShareOneInstant(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
-			subID := r.subscribe("sched")
+			subID := r.subscribe("cxl")
 			r.clk.stepFrom(lagB.Add(time.Hour))
-			r.must(http.MethodPost, "/v1/subscriptions/"+subID+"/schedule-cancel", time.Time{}, nil, http.StatusOK)
+			r.must(http.MethodPost, "/v1/subscriptions/"+subID+"/cancel", time.Time{}, nil, http.StatusOK)
 			_, reads := r.clk.count()
 			invs := r.cycleInvoices()
 			if reads != 1 || len(invs) != 1 || !invs[0][0].Equal(lagB) {

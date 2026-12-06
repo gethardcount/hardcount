@@ -17,7 +17,6 @@ func TestDueInstant(t *testing.T) {
 		want *time.Time
 	}{
 		{"close", Subscription{Status: SubscriptionActive, NextBillingAt: &nb}, &nb},
-		{"close that cancels", Subscription{Status: SubscriptionActive, NextBillingAt: &nb, CancelAtPeriodEnd: true}, &nb},
 		{"canceled", Subscription{Status: SubscriptionCanceled, NextBillingAt: &nb}, &nb},
 		{"nothing due", Subscription{Status: SubscriptionActive}, nil},
 	}

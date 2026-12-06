@@ -341,7 +341,7 @@ export default function SubscriptionsPage() {
                             { date: (iso) => formatDate(iso), lastDay: (iso) => formatCivilDate(iso, undefined) },
                           ))
                           if (!cell) return '\u2014'
-                          return <span className={cn(cell.tone === 'scheduled' && 'text-warning-foreground')}>{cell.text}</span>
+                          return <span>{cell.text}</span>
                         })()}
                       </TableCell>
                     </TableRow>

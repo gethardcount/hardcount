@@ -259,6 +259,19 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			method: "DELETE", path: "/v1/subscriptions/" + subID + "/items/" + itemID,
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
 		},
+		// A cancel takes effect at once: nothing replaces scheduling one for
+		// the period's end or clearing it. The kept call reads the
+		// subscription.
+		{
+			name:   "subscription schedule cancel",
+			method: "POST", path: "/v1/subscriptions/" + subID + "/schedule-cancel",
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		{
+			name:   "subscription clear scheduled cancel",
+			method: "DELETE", path: "/v1/subscriptions/" + subID + "/scheduled-cancel",
+			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
 		// Every finalized invoice is collected: nothing replaces pausing or
 		// resuming a subscription's collection. The kept call reads the
 		// subscription.

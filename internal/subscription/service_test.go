@@ -3,10 +3,8 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -170,15 +168,6 @@ func (m *memStore) ListPlanIntervalsTx(context.Context, *sql.Tx, string) ([]doma
 	return nil, nil
 }
 
-// retireLiveOnlyState mirrors the store's retireLiveOnlyStateTx: the last
-// write of every cancel writer clears the scheduled cancel.
-func (m *memStore) retireLiveOnlyState(id string) domain.Subscription {
-	s := m.subs[id]
-	s.CancelAtPeriodEnd = false
-	m.subs[id] = s
-	return s
-}
-
 func (m *memStore) CancelAtomicWithBill(_ context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	prev, existed := m.subs[id]
 	canceled, err := m.cancelAtomic(tenantID, id, expected, at)
@@ -194,38 +183,7 @@ func (m *memStore) CancelAtomicWithBill(_ context.Context, tenantID, id string, 
 			return domain.Subscription{}, err
 		}
 	}
-	return m.retireLiveOnlyState(id), nil
-}
-
-func (m *memStore) ScheduleCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	// Mirror the store's status CAS.
-	if s.Status != domain.SubscriptionActive {
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf(
-			"This subscription just changed from %s to %s. Refresh the page and try again.",
-			domain.SubscriptionActive, s.Status))
-	}
-	s.CancelAtPeriodEnd = true
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[id] = s
-	return s, nil
-}
-
-func (m *memStore) ClearScheduledCancellation(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if !s.CancelAtPeriodEnd {
-		return domain.Subscription{}, ErrNoScheduledCancel // mirrors the real store's CAS
-	}
-	s.CancelAtPeriodEnd = false
-	s.UpdatedAt = clock.Now(ctx)
-	m.subs[id] = s
-	return s, nil
+	return canceled, nil
 }
 
 // FindMeterConflicts: the in-memory fake reports no conflicts — the
@@ -694,78 +652,6 @@ func TestCancel_ActiveThenCanceled(t *testing.T) {
 		_, err := svc.Cancel(ctx, "t1", sub.ID)
 		if err == nil {
 			t.Fatal("expected error canceling already canceled")
-		}
-	})
-}
-
-// TestScheduleCancel covers the service layer of the scheduled cancel: it
-// sets the at-period-end flag, a canceled subscription is refused before
-// anything is written, and the clear undoes the schedule.
-func TestScheduleCancel(t *testing.T) {
-	now := time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)
-	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-
-	mkSvc := func() (*Service, domain.Subscription) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		sub, _ := svc.Create(context.Background(), "t1", CreateInput{
-			Code: "sub-sched", DisplayName: "Test", CustomerID: "c",
-			PlanID: "p",
-		})
-		stored, _ := svc.Get(context.Background(), "t1", sub.ID)
-		stored.CurrentBillingPeriodStart = &periodStart
-		stored.CurrentBillingPeriodEnd = &periodEnd
-		_, _ = svc.store.(*memStore).Update(context.Background(), "t1", stored)
-		return svc, stored
-	}
-
-	t.Run("at_period_end sets the flag", func(t *testing.T) {
-		svc, sub := mkSvc()
-		out, err := svc.ScheduleCancel(context.Background(), "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !out.CancelAtPeriodEnd {
-			t.Error("cancel_at_period_end should be true")
-		}
-	})
-
-	t.Run("refuses a canceled subscription", func(t *testing.T) {
-		svc, sub := mkSvc()
-		store := svc.store.(*memStore)
-		canceled := store.subs[sub.ID]
-		canceled.Status = domain.SubscriptionCanceled
-		canceled.CanceledAt = &now
-		store.subs[sub.ID] = canceled
-		_, err := svc.ScheduleCancel(context.Background(), "t1", sub.ID)
-		if !errors.Is(err, errs.ErrInvalidState) {
-			t.Fatalf("err = %v, want invalid state", err)
-		}
-		// The service's own sentence: the store's refusal says the status
-		// "just changed", which is false of a subscription canceled long ago.
-		if want := "A canceled subscription can't be scheduled to cancel."; !strings.Contains(err.Error(), want) {
-			t.Errorf("err = %q, want it to say %q", err, want)
-		}
-		if store.subs[sub.ID].CancelAtPeriodEnd {
-			t.Error("the refused schedule set cancel_at_period_end")
-		}
-	})
-
-	t.Run("clear undoes any prior schedule", func(t *testing.T) {
-		svc, sub := mkSvc()
-		_, err := svc.ScheduleCancel(context.Background(), "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("schedule: %v", err)
-		}
-		out, cleared, err := svc.ClearScheduledCancel(context.Background(), "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("clear: %v", err)
-		}
-		if !cleared {
-			t.Error("cleared = false, want true: a schedule was removed")
-		}
-		if out.CancelAtPeriodEnd {
-			t.Error("cancel_at_period_end should be false after clear")
 		}
 	})
 }

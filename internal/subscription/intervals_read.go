@@ -66,7 +66,7 @@ func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 // The source is billing_intervals of the other subscriptions that ended in
 // the window, with a plan's meters every meter it has ever priced, as in
 // FindMeterConflicts. Zero-width rows are left out (they covered nothing).
-// This covers an immediate or scheduled cancel, and a plan change away.
+// This covers a cancel, and a plan change away an earlier release made.
 func (s *PostgresStore) ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

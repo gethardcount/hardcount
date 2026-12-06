@@ -60,7 +60,7 @@ export interface HeldUsageReleaseResult {
   not_on_plan: number;
   /**
      * Released rows outside every subscription's time (before it
-     * started, after it ended or after its scheduled cancel, or in
+     * started, after it ended, or in
      * another, ended subscription's time), and rows in a period whose
      * invoice is already built. Bill them with a one-off invoice if
      * they should be charged.

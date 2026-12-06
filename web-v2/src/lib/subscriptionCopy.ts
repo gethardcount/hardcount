@@ -1,24 +1,9 @@
-// Dialog and toast words on the subscription page that depend on state.
+// Dialog words on the subscription page that depend on state.
 // Dates come in already formatted, so this stays plain data for the unit tests.
 
-export interface ToastCopy {
-  title: string
-  description?: string
-}
-
-// After "Schedule cancellation". effectiveLabel is the server's
-// cancel_effective_at, formatted: the end of the current period.
-export function scheduleCancelToast(effectiveLabel: string | undefined): ToastCopy {
-  if (effectiveLabel) {
-    return { title: 'Cancellation scheduled', description: `Cancels at the end of the current period, ${effectiveLabel}.` }
-  }
-  return { title: 'Cancellation scheduled', description: 'Cancels at the end of the current period.' }
-}
-
-// The "Immediately" choice and the typed confirm after it. Cancelling now
-// bills a final invoice for time and usage so far (billing.Engine
-// priceFinalOnCancel), and keeps a fee billed in advance and every invoice
-// already made as they are, so the words name both.
+// The typed confirm of a cancel. A cancel bills a final invoice for time and
+// usage so far (billing.Engine priceFinalOnCancel), and keeps a fee billed in
+// advance and every invoice already made as they are, so the words name both.
 export const CANCEL_IMMEDIATELY_SENTENCE =
   "Ends the subscription now. Time and usage so far go on a final invoice. Fees already billed stay billed, and unpaid invoices stay owed. This can't be undone."
 

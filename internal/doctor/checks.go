@@ -182,7 +182,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Name:   "canceled_status_iff_canceled_at",
 		Domain: "subscriptions",
 		Why:    "canceled status and canceled_at imply each other",
-		SQL:    `SELECT id, tenant_id, code, status, canceled_at, cancel_at_period_end, updated_at FROM subscriptions WHERE (status = 'canceled') <> (canceled_at IS NOT NULL);`,
+		SQL:    `SELECT id, tenant_id, code, status, canceled_at, updated_at FROM subscriptions WHERE (status = 'canceled') <> (canceled_at IS NOT NULL);`,
 	},
 	{
 		Name:   "cycle_invoice_unique_per_subscription_period",
