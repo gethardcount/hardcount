@@ -38,6 +38,7 @@ A few answers add fields beside `error`; see
 |---|---|---|---|
 | `400` | `invalid_request_error` | The request cannot be read: the body is not JSON, or a field has the wrong JSON type | No. Fix the request. |
 | `401` | `authentication_error` | No key, or a wrong, revoked or expired one | No. Fix the key. |
+| `402` | `card_error` | The card did not pay: the bank declined it, or wants the customer to confirm. Nothing was charged. | See the code |
 | `403` | `authentication_error` | The key or session may not do this | No |
 | `404` | `invalid_request_error` | The resource or the path does not exist | No |
 | `405` | `invalid_request_error` | The path does not take this method. The `Allow` header lists the ones it takes. | No |
@@ -66,6 +67,17 @@ the API has one.
 | `code` | When | What to do |
 |---|---|---|
 | `unauthorized` | No key or session, or a wrong, revoked or expired one. Also a wrong sign-in, and a bad public cost-dashboard link. | Fix the key. The messages: [When a key is refused](authentication.md#when-a-key-is-refused). |
+
+### 402 Payment Required
+
+Only `POST /v1/invoices/{id}/collect` answers `402`. The answer is stored
+under the request's `Idempotency-Key`: the same key gets it again and charges
+nothing, and a new key charges the card again.
+
+| `code` | When | What to do |
+|---|---|---|
+| `card_declined` | The bank declined the card. The message gives the reason when Stripe sent one, such as "Card was declined: Insufficient funds." | Charge again later with a new key, or ask the customer for another card. If the bank refused the card for good, Collect answers `409` `card_refused` until the customer saves another. |
+| `authentication_required` | The bank wants the customer to confirm this payment, which a charge made without them can't do | Send the customer the payment link: they pay and confirm on the hosted invoice page |
 
 ### 403 Forbidden
 
@@ -244,7 +256,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 
 | `code` | When | What to do |
 |---|---|---|
-| `provider_error` | Stripe refused the request, such as a declined card. The message says why. | Read the message; do not retry blindly |
+| `provider_error` | Stripe refused the request itself, such as a payment method it does not know. Nothing was charged. A declined card is a `402`. | Do not retry blindly. On Collect, the invoice's `last_payment_error` gives Stripe's reason. |
 | `payment_outcome_unknown` | Stripe never answered. The charge or refund may have gone through. | Check the invoice before you retry |
 | `stripe_key_unusable` | Stripe refused the account's key, or no key is connected for this mode. Nothing was charged. If Stripe refused the key on the confirm, the invoice shows `unknown` until the first scheduled run after the key works again. | Fix the Stripe key under **Settings** |
 | `stripe_error` | The hosted page could not start a Stripe Checkout session | Try again later |
@@ -277,7 +289,8 @@ Each sends a `Retry-After` header with the seconds to wait.
   `Idempotency-Key`, send the fixed request with a new key: the answer was
   stored, and the old key with a changed body answers `422`
   `idempotency_error`. A `400` `invalid JSON body` is not stored: send the
-  fixed body with the same key.
+  fixed body with the same key. A `402` needs no fix: nothing was charged,
+  and to charge again you send the same request with a new key.
 - **`429` `rate_limited` and `login_throttled`:** wait `Retry-After`
   seconds, then send the same request, with the same key. Nothing ran and
   nothing was stored. `cooldown_active` is stored: see its row above.

@@ -22,6 +22,7 @@ A money rule always wins over these. Within the list, the earlier one wins.
 3. **One of each.** One database, one path for each job, one word for each idea.
 4. **Write it for a person.** Comments are few and say why. History lives in git.
 5. **Build only what is needed.** Nothing is built ahead of a real need.
+6. **Every lock must name the harm it prevents.** Its comment says what would go wrong without it.
 
 ## Safe by default
 
@@ -56,6 +57,7 @@ Everything below backs up a rule above.
 - **Fix it where it starts.** A fix covers every place that touches the state. An extra mechanism needs a reason, written in its decision record or pull request. [Decision records](adr/README.md)
 - **One of each.** All billing data lives in Postgres. Redis only counts requests for rate limiting, so several copies of the app share one count. No queue broker, warehouse or workflow engine is added until a measurement says Postgres is not enough. [How much traffic Hardcount handles](scale.md)
 - **Build only what is needed.** Work that is not needed yet is listed with what would bring it back. [Roadmap: not building](roadmap.md#not-building)
+- **Every lock must name the harm it prevents.** Review checks it for a row lock, an advisory lock and a charge hold. Older locks do not all name theirs yet.
 
 ### Safe by default
 

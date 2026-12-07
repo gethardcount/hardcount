@@ -18,7 +18,7 @@
 export type ErrorError = {
   /**
      * One of `invalid_request_error`, `authentication_error`,
-     * `rate_limit_error` or `api_error`. Every error the API
+     * `card_error`, `rate_limit_error` or `api_error`. Every error the API
      * answers has this shape, including an unknown path (404,
      * code `route_not_found`) and a method the path does not take
      * (405, code `method_not_allowed`, with an `Allow` header).

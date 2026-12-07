@@ -82,17 +82,15 @@ func (e *PaymentError) LogLevel() slog.Level {
 	return slog.LevelWarn
 }
 
-// OperatorSafeMessage implements errs.SafeMessageError so the
-// boundary sanitizer (respond.FromError) surfaces a curated message
-// instead of falling through to "Internal error". For card declines
-// we look up the typed decline_code in a curated map sourced from
-// Stripe's docs (decline_codes.go) — gives operators readable
-// English ("The card has been reported lost…") rather than the
-// awkward title-cased SDK code ("Lost card."). Unknown codes fall
-// back to title-case so new Stripe codes don't break the path.
-// For non-decline errors we return a category-only message so raw
-// Stripe SDK strings (idempotency conflicts, validation errors)
-// never reach the operator UI verbatim. ADR-026.
+// OperatorSafeMessage is the sentence respond.FromError answers with
+// (errs.SafeMessageError, ADR-026):
+//
+//   - a decline code: "Card was declined: " and the curated sentence for it
+//     (decline_codes.go);
+//   - a card error with none: Stripe's sentence for the card, which Stripe
+//     writes to be shown to the cardholder, else "Card was declined.";
+//   - anything else: a fixed sentence, so Stripe's text about the request
+//     (idempotency conflicts, validation errors) never reaches the answer.
 func (e *PaymentError) OperatorSafeMessage() string {
 	if domain.IsAuthenticationRequired(e.DeclineCode) {
 		// Not a decline: the card works once the customer confirms the
@@ -101,6 +99,14 @@ func (e *PaymentError) OperatorSafeMessage() string {
 	}
 	if e.DeclineCode != "" {
 		return "Card was declined: " + declineCodeToOperatorMessage(string(e.DeclineCode))
+	}
+	if e.Card {
+		// A card error with no decline code, such as an expired card:
+		// Stripe's own sentence says why, when it sent one.
+		if e.CardMessage != "" {
+			return e.CardMessage
+		}
+		return "Card was declined."
 	}
 	if e.Unknown {
 		return "Stripe didn't confirm whether the charge went through. Hardcount will check with Stripe and update the invoice; don't charge again until it does."
@@ -112,16 +118,30 @@ func (e *PaymentError) OperatorSafeMessage() string {
 // returns authentication_required.
 const customerMustConfirmMessage = "The customer's bank needs them to confirm this payment. Email them the payment link; they pay and confirm it on the hosted invoice page."
 
-// OperatorErrorCode gives an unknown outcome its own wire code. Under the
-// shared provider_error a caller could not tell "Stripe refused" (nothing
-// was charged) from "no answer" (the card may have been charged), and the
-// dashboard titled both "Couldn't charge".
+// OperatorErrorCode is the wire code that replaces the default one:
+//
+//   - payment_outcome_unknown when Stripe never answered, so a caller can
+//     tell "the card may have been charged" from "Stripe refused" (nothing
+//     was charged);
+//   - authentication_required when the bank wants the customer to confirm
+//     the payment, as Stripe names it, so a caller can send the customer
+//     the payment page without reading the message;
+//   - "" otherwise: card_declined for a card error, provider_error for the
+//     rest (respond.FromError).
 func (e *PaymentError) OperatorErrorCode() string {
-	if e.Unknown {
+	switch {
+	case e.Unknown:
 		return "payment_outcome_unknown"
+	case e.Card && domain.IsAuthenticationRequired(e.DeclineCode):
+		return domain.AuthenticationRequiredCode
 	}
 	return ""
 }
+
+// CardError reports whether Stripe answered with a card error: the card did
+// not pay, because the bank declined it or wants the customer to confirm.
+// respond.FromError answers it with a 402.
+func (e *PaymentError) CardError() bool { return e.Card }
 
 // humanizeDeclineCode turns a Stripe snake_case decline code into a phrase
 // ("card_declined" → "Card declined"): underscores become spaces and the

@@ -35,15 +35,22 @@ class FakeApiError extends Error {
   }
 }
 
-test('a refused request keeps the caller title and shows the server sentence, without an ID', () => {
-  const err = new FakeApiError('a payment for this invoice is already in progress', 409, { code: 'invalid_state', requestId: 'req_1' })
-  assert.deepEqual(errorToast(err, "Couldn't charge"), {
-    show: true,
-    tone: 'error',
-    title: "Couldn't charge",
-    description: 'A payment for this invoice is already in progress.',
-    copyId: undefined,
-  })
+test('a refused request or a declined card keeps the caller title and shows the server sentence, without an ID', () => {
+  const cases: [FakeApiError, string][] = [
+    [new FakeApiError('a payment for this invoice is already in progress', 409, { code: 'invalid_state', requestId: 'req_1' }),
+      'A payment for this invoice is already in progress.'],
+    [new FakeApiError('Card was declined: Insufficient funds.', 402, { code: 'card_declined', requestId: 'req_8', method: 'POST' }),
+      'Card was declined: Insufficient funds.'],
+  ]
+  for (const [err, description] of cases) {
+    assert.deepEqual(errorToast(err, "Couldn't charge"), {
+      show: true,
+      tone: 'error',
+      title: "Couldn't charge",
+      description,
+      copyId: undefined,
+    })
+  }
 })
 
 test('email not set up: the action title over the server sentence, no Copy ID', () => {
@@ -148,7 +155,7 @@ test('Stripe never answering a charge reads as unknown, with its own sentence an
 })
 
 test('a Stripe refusal keeps the caller title: nothing was charged', () => {
-  const err = new FakeApiError('Card was declined: insufficient funds.', 502, { code: 'provider_error', requestId: 'req_8', method: 'POST' })
+  const err = new FakeApiError('Payment provider rejected the request.', 502, { code: 'provider_error', requestId: 'req_9', method: 'POST' })
   assert.equal(outcomeUnknown(err), false)
   assert.equal(errorToast(err, "Couldn't charge").title, "Couldn't charge")
 })

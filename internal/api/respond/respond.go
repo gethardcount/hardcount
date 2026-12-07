@@ -175,6 +175,8 @@ func errorType(status int) string {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return "authentication_error"
+	case status == http.StatusPaymentRequired:
+		return "card_error"
 	case status == http.StatusTooManyRequests:
 		return "rate_limit_error"
 	case status >= http.StatusInternalServerError:

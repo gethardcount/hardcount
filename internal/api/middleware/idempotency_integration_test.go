@@ -210,6 +210,7 @@ func TestIdempotency_StoresEveryAnswerExcept401_403_409_422And503(t *testing.T) 
 	}{
 		{http.StatusBadRequest, true},
 		{http.StatusUnauthorized, false},
+		{http.StatusPaymentRequired, true}, // a declined card: a new key charges again
 		{http.StatusForbidden, false},
 		{http.StatusNotFound, true},
 		{http.StatusInternalServerError, true},

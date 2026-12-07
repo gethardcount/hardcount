@@ -115,11 +115,13 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
 **You see:** the invoice, with `status` `paid`, its new `invoice_number` and
 `payment_status` `succeeded`. Other answers:
 
-- **No saved card:** `422` `validation_error`, "customer has no payment
+- **No saved card:** `409` `no_payment_method`, "customer has no payment
   method set up". Nothing was charged. Send the link instead.
-- **The card is declined:** `502` `provider_error`, with the reason. The
+- **The card is declined:** `402` `card_declined`, with the reason. The
   top-up stays an unpaid draft, and the customer gets no email. A retry with
-  the same key answers the same `502`; to charge again, use a new key.
+  the same key answers the same `402`; to charge again, use a new key. If
+  the bank wants the customer to confirm the payment, the code is
+  `authentication_required`: send the link.
 - **Stripe still confirming:** `200` with `payment_status` `processing`. The
   `invoice.paid` webhook event follows when the payment settles.
 
@@ -192,7 +194,7 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$UNPAID_ID/void" \
 
 **You see:** `{"status":"voided","invoice_number":""}`
 
-A charge on it afterwards is refused with `422`. A card payment that still
+A charge on it afterwards is refused with `409` `not_payable`. A card payment that still
 arrives is recorded as a payment on a voided invoice, which raises the
 `payment.received_on_voided_invoice` event and grants no credit. Refund that
 payment in Stripe: the customer paid for an offer you withdrew.
@@ -469,8 +471,8 @@ What it does, in order:
    is charged at most once for all its events and deliveries.
 6. **Decides from the top-up, not from the charge's answer.** Unless the
    charge answered `200` with `status` `paid`, it reads the top-up once and
-   acts on its state. The answer alone misleads: `422` has six causes, from
-   no saved card to a top-up you withdrew, and a stored `502` comes back
+   acts on its state. The answer alone misleads: `409` has many causes, from
+   no saved card to a top-up you withdrew, and a stored `402` comes back
    unchanged for 24 hours under the same key.
 
 **What it does with the top-up's state** (`GET /v1/invoices/{id}`). A
@@ -490,7 +492,7 @@ example after the customer adds a new one, collect the top-up with a new
 key: the handler's key keeps the first answer for 24 hours.
 
 **You see**, on a test server with no Stripe connected: the handler creates
-the top-up (`201`), and the charge answers `422` "customer has no payment
+the top-up (`201`), and the charge answers `409` "customer has no payment
 method set up". The top-up is a draft with `payment_status` `pending`, so
 the handler emails the payment link. That send answers `409`, because the
 payment page cannot take a card without Stripe, so the handler answers

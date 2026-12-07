@@ -1,8 +1,16 @@
 package payment
 
 import (
-	"strings"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/gethardcount/hardcount/internal/api/respond"
+	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // TestDeclineCodeToOperatorMessage_CuratedCodes asserts the high-traffic
@@ -93,19 +101,49 @@ func TestPaymentError_OperatorSafeMessage_UnknownPaymentReturnsGeneric(t *testin
 	}
 }
 
-// An unknown outcome carries its own code and never reads as a refusal; a
-// decline or a refusal keeps provider_error.
-func TestPaymentError_UnknownOutcomeHasOwnCode(t *testing.T) {
-	unknown := &PaymentError{Message: "stripe: 503", Unknown: true}
-	if got := unknown.OperatorErrorCode(); got != "payment_outcome_unknown" {
-		t.Errorf("unknown code: got %q", got)
+// Collect payment's answer when Stripe refuses the confirm: the error is
+// decoded by stripe-go and written by respond.FromError.
+func TestPaymentError_CollectAnswer(t *testing.T) {
+	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
+	cases := []struct {
+		name               string
+		stripeStatus       int
+		stripeBody         string
+		status             int
+		typ, code, message string
+	}{
+		{"declined with a decline code", 402, stripeDecline,
+			402, "card_error", "card_declined", "Card was declined: The card was declined."},
+		{"the bank asks the customer to confirm", 402,
+			`{"error":{"code":"authentication_required","decline_code":"authentication_required","message":"This payment requires authentication.","type":"card_error"}}`,
+			402, "card_error", "authentication_required", customerMustConfirmMessage},
+		{"a card error with no decline code", 402,
+			`{"error":{"code":"processing_error","message":"An error occurred while processing your card. Try again in a little bit.","type":"card_error"}}`,
+			402, "card_error", "card_declined", "An error occurred while processing your card. Try again in a little bit."},
+		{"a card error with no sentence", 402, `{"error":{"code":"processing_error","type":"card_error"}}`,
+			402, "card_error", "card_declined", "Card was declined."},
+		{"a refused request", 400, stripeAlreadyRefunded,
+			502, "api_error", "provider_error", "Payment provider rejected the request. Please retry; if the problem persists, contact support."},
+		{"no answer", 500, stripe500,
+			502, "api_error", "payment_outcome_unknown", "Stripe didn't confirm whether the charge went through. Hardcount will check with Stripe and update the invoice; don't charge again until it does."},
 	}
-	if got := unknown.OperatorSafeMessage(); !strings.Contains(got, "didn't confirm whether the charge went through") {
-		t.Errorf("unknown message: got %q", got)
-	}
-	for _, pe := range []*PaymentError{{Message: "x", DeclineCode: "card_declined"}, {Message: "x"}} {
-		if got := pe.OperatorErrorCode(); got != "" {
-			t.Errorf("decline/refusal must keep provider_error, got %q", got)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withCannedStripe(t, tc.stripeStatus, tc.stripeBody)
+			_, err := NewLiveStripeClient(NewStripeClients(fixedCreds{})).ConfirmPaymentIntent(ctx, "pi_1", PaymentIntentParams{PaymentMethodID: "pm_1", IdempotencyKey: "k"})
+			if err == nil {
+				t.Fatal("the confirm returned no error")
+			}
+			rec := httptest.NewRecorder()
+			respond.FromError(rec, httptest.NewRequest(http.MethodPost, "/", nil), fmt.Errorf("payment failed: %w", err), "payment")
+			var got respond.ErrorBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode %s: %v", rec.Body, err)
+			}
+			if rec.Code != tc.status || got.Error.Type != tc.typ || got.Error.Code != tc.code || got.Error.Message != tc.message {
+				t.Errorf("answered %d %q %q %q, want %d %q %q %q",
+					rec.Code, got.Error.Type, got.Error.Code, got.Error.Message, tc.status, tc.typ, tc.code, tc.message)
+			}
+		})
 	}
 }

@@ -261,7 +261,7 @@ func (e *fakeSafeMessageError) OperatorSafeMessage() string { return e.safe }
 // text, bare or wrapped with %w as the charge path wraps its payment error.
 func TestFromError_SafeMessageErrorAnswers502WithItsSafeMessage(t *testing.T) {
 	raw := "Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than 'hardcount_inv_xxx'"
-	safe := &fakeSafeMessageError{raw: raw, safe: "Card was declined: insufficient funds."}
+	safe := &fakeSafeMessageError{raw: raw, safe: "Payment provider rejected the request."}
 	for name, err := range map[string]error{
 		"bare":    safe,
 		"wrapped": fmt.Errorf("payment failed: %w", safe),
@@ -270,7 +270,7 @@ func TestFromError_SafeMessageErrorAnswers502WithItsSafeMessage(t *testing.T) {
 		FromError(rec, httptest.NewRequest("POST", "/", nil), err, "payment")
 
 		body := rec.Body.String()
-		if rec.Code != http.StatusBadGateway || !strings.Contains(body, "Card was declined") {
+		if rec.Code != http.StatusBadGateway || !strings.Contains(body, "Payment provider rejected the request.") {
 			t.Errorf("%s: got %d %s, want 502 with the safe message", name, rec.Code, body)
 		}
 		if strings.Contains(body, "Keys for idempotent requests") || strings.Contains(body, "hardcount_inv_") {

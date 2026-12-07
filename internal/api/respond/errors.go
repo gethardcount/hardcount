@@ -10,15 +10,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 )
 
-// operatorCodeError is an error that names its own code in place of
-// provider_error, such as payment_outcome_unknown when the provider never
-// answered and the charge may have gone through. "" keeps provider_error.
+// operatorCodeError is an error that names the code FromError answers in
+// place of its default (card_declined for a declined card, provider_error
+// for any other SafeMessageError). payment_outcome_unknown is one: the
+// provider never answered, and the charge may have gone through. An empty
+// code keeps the default.
 // In these names, "operator" means the business that runs Hardcount
 // (docs/glossary.md). It reads this answer in the dashboard or through the
 // API.
 type operatorCodeError interface {
 	error
 	OperatorErrorCode() string
+}
+
+// cardError is a provider error the customer's card caused: the bank
+// declined it, or wants the customer to confirm the payment. FromError
+// answers it 402.
+type cardError interface {
+	error
+	CardError() bool
 }
 
 // leveledError is an error that names the level it is logged at, such as a
@@ -39,17 +49,21 @@ type leveledError interface {
 //	errs.ErrInvalidState   409     invalid_state*                            err.Error()
 //	errs.ErrForbidden      403     forbidden                                 err.Error()
 //	errs.ErrValidation     422     validation_error*                         err.Error()
+//	cardError              402     card_declined, or its OperatorErrorCode   its OperatorSafeMessage()
 //	errs.SafeMessageError  502     provider_error, or its OperatorErrorCode  its OperatorSafeMessage()
 //	the request's deadline 504     timeout                                   a fixed text (Timeout)
 //	anything else          500     internal_error                            a generic message
 //
 // A 409 or 422 has the DomainError's Field as its param. A SafeMessageError
-// is 502 because the request reached a provider and the provider refused it.
-// The 504 is context.DeadlineExceeded once the request's own time is up; a
-// shorter limit's is a 500. The 503, 502, 504 and 500 answers log err; the others are the client's to fix
-// and log nothing. The level is ERROR, or WARN when the request's client went
-// away (logging.ErrorLevel). A 502's error may name its own level instead
-// (leveledError). A nil err writes nothing.
+// whose CardError is true (cardError) is 402, as Stripe answers it: the
+// request was sound and the card did not pay. Any other SafeMessageError is
+// 502 because the request reached a provider and the provider refused it or
+// did not answer. The 504 is context.DeadlineExceeded once the request's own
+// time is up; a shorter limit's is a 500. The 503, 502, 504, 500 and 402
+// answers log err; the others are the client's to fix and log nothing. The level is ERROR, or WARN
+// when the request's client went away (logging.ErrorLevel). A 402's or 502's
+// error may name its own level instead (leveledError). A nil err writes
+// nothing.
 func FromError(w http.ResponseWriter, r *http.Request, err error, resource string) {
 	if err == nil {
 		return
@@ -96,11 +110,14 @@ func FromError(w http.ResponseWriter, r *http.Request, err error, resource strin
 				"error", err,
 				"resource", resource,
 			)
-			code := "provider_error"
+			status, code := http.StatusBadGateway, "provider_error"
+			if ce, ok := sme.(cardError); ok && ce.CardError() {
+				status, code = http.StatusPaymentRequired, "card_declined"
+			}
 			if oc, ok := errors.AsType[operatorCodeError](err); ok && oc.OperatorErrorCode() != "" {
 				code = oc.OperatorErrorCode()
 			}
-			Error(w, r, http.StatusBadGateway, code, sme.OperatorSafeMessage())
+			Error(w, r, status, code, sme.OperatorSafeMessage())
 			return
 		}
 

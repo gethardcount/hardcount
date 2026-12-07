@@ -259,6 +259,8 @@ func freesKey(status int, bodyRefused bool) bool {
 	// Store every other answer:
 	//   - a 500, because the change may have committed, and a retry must not
 	//     run it again;
+	//   - a 402, a declined card, so a retry with the key does not charge the
+	//     card again;
 	//   - a 400 that is not a refused body, because the handler may have
 	//     changed something before it answered.
 	return false
