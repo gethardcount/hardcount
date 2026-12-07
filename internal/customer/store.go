@@ -9,13 +9,13 @@ import (
 
 type Store interface {
 	Create(ctx context.Context, tenantID string, c domain.Customer) (domain.Customer, error)
-	// CreateAudited runs the caller-supplied audit emission on the SAME
-	// transaction as the customer INSERT (ADR-090 in-tx emission): the
-	// customer row and its audit row commit or roll back together. The
-	// service builds the emission (it owns audit-row content); the store
-	// owns the transaction and exposes it. emit receives the persisted
-	// customer so the row can reference the store-assigned id. nil emit =
-	// unaudited write (narrow tests, internal callers).
+	// CreateAudited runs emit on the SAME transaction as the customer INSERT
+	// (ADR-090 in-tx emission): the customer row, its audit row and its plan
+	// commit or roll back together. The service builds emit (it owns the
+	// audit-row content and the plan); the store owns the transaction and
+	// exposes it. emit receives the persisted customer so the rows can
+	// reference the store-assigned id. nil emit = unaudited write (narrow
+	// tests, internal callers).
 	CreateAudited(ctx context.Context, tenantID string, c domain.Customer, emit func(tx *sql.Tx, out domain.Customer) error) (domain.Customer, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 	GetByExternalID(ctx context.Context, tenantID, externalID string) (domain.Customer, error)
@@ -80,7 +80,10 @@ type ListFilter struct {
 	// the "list-then-client-side-join" anti-pattern that surfaces
 	// "Unknown" rows when a referenced customer falls off the default
 	// 50-row page of an unrelated list. Empty = no ID filter applied.
-	IDs     []string
+	IDs []string
+	// NoPlan keeps the customers with no active subscription (?plan=none):
+	// Home's count of customers with no plan opens this list.
+	NoPlan  bool
 	Limit   int
 	Offset  int
 	Sort    string // closed allow-list (validated in store); empty defaults to created_at

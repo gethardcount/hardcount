@@ -212,6 +212,18 @@ func fingerprint(t *testing.T, db *sql.DB) string {
 	return rels.String + "|" + sm.String + "|" + goose.String
 }
 
+// addColumnsTheCodeReads adds the columns that migrations after a test's
+// stopping point add and that the current code reads, as those migrations
+// add them. A test that stops part way, before a later migration that would
+// refuse its seed, calls it before it runs the engine on that database.
+func addColumnsTheCodeReads(t *testing.T, db *sql.DB) {
+	t.Helper()
+	// 00285: every plan read selects it.
+	if _, err := db.Exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS default_for_new_customers boolean NOT NULL DEFAULT false`); err != nil {
+		t.Fatalf("add the columns the code reads: %v", err)
+	}
+}
+
 // filesBefore is the embedded migration set without version v and later.
 func filesBefore(t *testing.T, v int64) fstest.MapFS {
 	t.Helper()

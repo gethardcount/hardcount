@@ -101,3 +101,17 @@ func TestParseRecipe_PriceShapes(t *testing.T) {
 		}
 	}
 }
+
+// TestParseRecipe_OnePlan: a recipe makes one plan, so the install's "new
+// customers get this plan" names one. A file with none or two fails the load.
+func TestParseRecipe_OnePlan(t *testing.T) {
+	plan := catalogRecipe[strings.Index(catalogRecipe, "  - code: basic"):]
+	for name, yaml := range map[string]string{
+		"no plan":   strings.Replace(catalogRecipe, "plans:\n"+plan, "plans: []\n", 1),
+		"two plans": catalogRecipe + strings.Replace(plan, "code: basic", "code: pro", 1),
+	} {
+		if _, err := parseRecipe([]byte(yaml)); err == nil || !strings.Contains(err.Error(), "want one") {
+			t.Errorf("%s: parseRecipe = %v, want the load to fail with \"want one\"", name, err)
+		}
+	}
+}

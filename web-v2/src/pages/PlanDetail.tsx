@@ -8,7 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { api, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
-import { applyApiError } from '@/lib/formErrors'
+import { applyApiError, showApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
 import { genericStatus, subscriptionStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -20,6 +20,10 @@ import { Label } from '@/components/ui/label'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
@@ -169,6 +173,8 @@ export default function PlanDetailPage() {
         </CardContent>
       </Card>
 
+      <NewCustomersCard plan={plan} />
+
       <PlanPricesCard plan={plan} meters={allMeters} />
       {plan.prices.length > 0 && stepLeft('subscription') && (
         <NextStep to="/customers" className="mt-3">add a customer</NextStep>
@@ -264,6 +270,75 @@ export default function PlanDetailPage() {
   )
 }
 
+// Whether new customers start on this plan, with the one write that moves
+// that role. Taking it from another plan names that plan first.
+function NewCustomersCard({ plan }: { plan: PlanDetail }) {
+  const queryClient = useQueryClient()
+  const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans })
+  const other = plans?.data.find(p => p.default_for_new_customers && p.id !== plan.id)
+  const [confirming, setConfirming] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const save = async (on: boolean) => {
+    setSaving(true)
+    try {
+      await api.updatePlan(plan.id, { default_for_new_customers: on })
+      // Every plan page: the plan that lost the role has its own.
+      queryClient.invalidateQueries({ queryKey: ['plan'] })
+      queryClient.invalidateQueries({ queryKey: ['plans'] })
+      toast.success(on ? `New customers now start on ${plan.name}` : 'New customers now start with no plan')
+    } catch (err) {
+      showApiError(err, 'Failed to update plan')
+    } finally {
+      setSaving(false)
+      setConfirming(false)
+    }
+  }
+
+  // The card needs the plan list to name the plan that has the role.
+  if (!plans) return null
+
+  let line: string
+  if (plan.default_for_new_customers) line = 'New customers start on this plan.'
+  else if (other) line = `New customers start on ${other.name}.`
+  else line = 'No plan is set for new customers: they start with no plan.'
+
+  return (
+    <Card className="mt-6">
+      <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+        <p className="text-sm text-foreground">{line}</p>
+        {plan.default_for_new_customers ? (
+          <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false)}>
+            Stop giving new customers this plan
+          </Button>
+        ) : plan.status === 'active' && (
+          <Button variant="outline" size="sm" disabled={saving} onClick={() => (other ? setConfirming(true) : save(true))}>
+            Give new customers this plan
+          </Button>
+        )}
+      </CardContent>
+      {confirming && other && (
+        <AlertDialog open onOpenChange={(open) => { if (!open) setConfirming(false) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Give new customers {plan.name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                New customers will start on {plan.name} instead of {other.name}. Customers already on {other.name} stay on it.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => save(true)} disabled={saving}>
+                {saving ? 'Saving…' : `Give new customers ${plan.name}`}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </Card>
+  )
+}
+
 function EditPlanDialog({ plan, onClose, onSaved }: {
   plan: PlanDetail; onClose: () => void; onSaved: () => void
 }) {
@@ -277,6 +352,8 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
 
   const name = watch('name')
   const hasChanges = name !== plan.name || status !== plan.status
+  // The server refuses to archive the plan new customers start on.
+  const archivingDefault = plan.default_for_new_customers && status === 'archived'
 
   const onSubmit = handleSubmit(async (data) => {
     try {
@@ -318,11 +395,14 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground mt-1">Archived plans keep billing their existing subscriptions but can't be picked for new ones.</p>
+            {archivingDefault && (
+              <p className="text-xs text-destructive">New customers start on this plan. Give another plan that role before you archive this one.</p>
+            )}
           </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={isSubmitting || !hasChanges}>
+            <Button type="submit" disabled={isSubmitting || !hasChanges || archivingDefault}>
               {isSubmitting ? (
                 <><Loader2 size={14} className="animate-spin mr-2" />Saving...</>
               ) : hasChanges ? 'Save' : 'No changes'}

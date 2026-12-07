@@ -85,6 +85,14 @@ type Store interface {
 	// its currency check there.
 	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
+	// CreateForNewCustomerTx puts a customer created on tx on sub.PlanID, or
+	// on the default plan of tx's mode when sub.PlanID is empty. The record
+	// takes the plan's name, and its id as its code. found is false, and
+	// nothing is written, when no plan is named and the mode has no default.
+	// A named plan this account does not have in this mode is refused as
+	// invalid (plan_id), and an archived one as invalid state.
+	CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
+
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Badge } from '@/components/ui/badge'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -182,6 +183,7 @@ export default function PricingPage() {
                               <Link to={`/plans/${p.id}`} className="font-medium text-foreground hover:text-primary transition-colors">
                                 {p.name}
                               </Link>
+                              {p.default_for_new_customers && <Badge variant="info" className="ml-2">New customers</Badge>}
                             </TableCell>
                             <TableCell className="font-mono text-muted-foreground">{p.code}</TableCell>
                             <TableCell><StatusBadge status={genericStatus(p.status)} /></TableCell>

@@ -67,6 +67,13 @@ export interface Customer {
      * changes nothing else: Hardcount itself never refuses usage.
      */
   stop_when_credit_runs_out: boolean;
+  /**
+     * The plan the customer is on: the plan of their active
+     * subscription. `null` when they have none. Set it when you create
+     * the customer.
+     * @nullable
+     */
+  readonly plan_id: string | null;
   /** When the customer was created. */
   created_at: string;
   /** The account the customer belongs to. */

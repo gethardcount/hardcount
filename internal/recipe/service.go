@@ -28,6 +28,9 @@ type PricingWriter interface {
 	// PlanCodesTx returns the codes of the plans the install's own transaction
 	// sees: its account's, in its mode.
 	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
+	// MakeDefaultTx gives a plan created on tx the default role, and returns
+	// the plan that lost it, nil when none had it.
+	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 }
 
 // AuditEmitter is the narrow in-transaction audit seam (ADR-090).
@@ -241,15 +244,19 @@ func previewResultFrom(r domain.Recipe) PreviewResult {
 	return out
 }
 
-// InstantiateOptions holds the one-off options for Instantiate. CreatedBy
-// is the ID of the API key or dashboard user that installed the recipe,
-// recorded on recipe_instances.created_by.
+// InstantiateOptions holds the one-off options for Instantiate:
+//   - CreatedBy is the ID of the API key or dashboard user that installed
+//     the recipe, recorded on recipe_instances.created_by;
+//   - DefaultForNewCustomers gives the recipe's plan the default role, taken
+//     from the plan that has it.
 type InstantiateOptions struct {
-	CreatedBy string
+	CreatedBy              string
+	DefaultForNewCustomers bool
 }
 
 // Instantiate applies a recipe for tenantID in one transaction, in this
-// order: meters, each plan with its prices, the instance row, then the
+// order: meters, each plan with its prices, the default role when asked
+// (with an audit row for the plan that lost it), the instance row, then the
 // audit row. Any failure rolls back all of it, so partial state never
 // reaches the tenant. It writes only the catalog (ADR-130 §15). Apply is an
 // idempotent event (ADR-085). A second call on an installed recipe is a
@@ -336,7 +343,8 @@ func (s *Service) Instantiate(
 	// (ADR-085). The plan is created with its prices, so a silent $0 bill
 	// from an unwired price cannot happen. There is also no question of
 	// whether an existing plan matches. The operator owns the plan once it
-	// exists, and the recipe never changes or reuses one. On a code
+	// exists. The recipe never reuses one, and changes another plan only to
+	// take the default role from it (DefaultForNewCustomers). On a code
 	// collision, with an earlier recipe's plan or another plan, the new plan
 	// gets a unique code (`_2`, `_3`, …). The existing plan is never
 	// renamed. The plan's currency is the recipe's, and its prices take it.
@@ -372,6 +380,15 @@ func (s *Service) Instantiate(
 		for _, cp := range createdPrices {
 			objs.PriceIDs = append(objs.PriceIDs, cp.ID)
 		}
+		if opts.DefaultForNewCustomers {
+			lost, err := s.pricing.MakeDefaultTx(ctx, tx, created.ID)
+			if err != nil {
+				return domain.RecipeInstance{}, fmt.Errorf("plan %q: default for new customers: %w", code, err)
+			}
+			if err := s.emitLostDefault(ctx, tx, lost, created.ID); err != nil {
+				return domain.RecipeInstance{}, err
+			}
+		}
 	}
 
 	inst, err := s.store.CreateTx(ctx, tx, domain.RecipeInstance{
@@ -390,7 +407,7 @@ func (s *Service) Instantiate(
 	// installed objects and the record of what was installed commit or roll
 	// back together. Only the path that installed something writes it. The
 	// idempotent no-op above returns before here.
-	if err := s.emitInstantiated(ctx, tx, rendered, inst); err != nil {
+	if err := s.emitInstantiated(ctx, tx, rendered, inst, opts.DefaultForNewCustomers); err != nil {
 		return domain.RecipeInstance{}, err
 	}
 
@@ -415,7 +432,7 @@ func (s *Service) Instantiate(
 // (ADR-085), because apply reconnects to an existing meter instead of
 // making a copy. So metadata holds the objects this apply wired, which
 // answers the question an auditor asks.
-func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance) error {
+func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, defaultForNewCustomers bool) error {
 	if s.auditLogger == nil {
 		return nil
 	}
@@ -434,12 +451,34 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 	if len(objs.PriceIDs) > 0 {
 		meta["price_ids"] = objs.PriceIDs
 	}
+	if defaultForNewCustomers {
+		meta["default_for_new_customers"] = true
+	}
 	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCreate,
 		ResourceType:  "recipe",
 		ResourceID:    inst.RecipeKey,
 		ResourceLabel: rendered.Name,
 		Metadata:      meta,
+	}); err != nil {
+		return fmt.Errorf("audit emission: %w", err)
+	}
+	return nil
+}
+
+// emitLostDefault writes the audit line of the plan that lost the default
+// role to the recipe's plan, as PATCH /v1/plans/{id} writes it. lost is nil
+// when no plan had the role.
+func (s *Service) emitLostDefault(ctx context.Context, tx *sql.Tx, lost *domain.Plan, movedTo string) error {
+	if s.auditLogger == nil || lost == nil {
+		return nil
+	}
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionUpdate,
+		ResourceType:  "plan",
+		ResourceID:    lost.ID,
+		ResourceLabel: lost.Name,
+		Metadata:      map[string]any{"default_for_new_customers": false, "default_moved_to": movedTo},
 	}); err != nil {
 		return fmt.Errorf("audit emission: %w", err)
 	}

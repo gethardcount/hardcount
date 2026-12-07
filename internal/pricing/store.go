@@ -39,10 +39,14 @@ type Store interface {
 	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
 	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)
-	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked
-	// and whether it is used (ADR-130 §5), and writes what guard returns,
-	// all on one transaction.
-	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error)
+	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked,
+	// and writes what guard returns, all on one transaction. When guard gives
+	// the plan the default role, the plan that had it loses it on that
+	// transaction and is returned as lostDefault.
+	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (updated domain.Plan, lostDefault *domain.Plan, err error)
+	// MakeDefaultTx gives a plan created on tx the default role, and returns
+	// the plan that lost it, nil when none had it.
+	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 	// PlanUsed reports whether the plan is used (ADR-130 §5).
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
 

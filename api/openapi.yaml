@@ -506,7 +506,7 @@ components:
         the whole record. The list and create answers leave out
         `stripe_customer_id`, and the list also leaves out
         `additional_emails`.
-      required: [id, external_id, display_name, status, stop_when_credit_runs_out, created_at, updated_at]
+      required: [id, external_id, display_name, status, stop_when_credit_runs_out, plan_id, created_at, updated_at]
       properties:
         id:
           type: string
@@ -556,6 +556,14 @@ components:
             the release that added it. Turn it off for a customer you bill by
             invoice: they hold no credit, so the gate would refuse them. It
             changes nothing else: Hardcount itself never refuses usage.
+        plan_id:
+          type: string
+          nullable: true
+          readOnly: true
+          description: |
+            The plan the customer is on: the plan of their active
+            subscription. `null` when they have none. Set it when you create
+            the customer.
         created_at:
           type: string
           format: date-time
@@ -589,6 +597,7 @@ components:
         additional_emails: [finance@acme.example]
         status: active
         stop_when_credit_runs_out: true
+        plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         stripe_customer_id: cus_RkT9qW2xYz3AbC
         created_at: "2026-09-30T16:20:00Z"
         updated_at: "2026-10-15T09:12:44Z"
@@ -646,7 +655,7 @@ components:
         in one currency.
         `GET /v1/plans` lists plans in this shape. Get, create and update
         answer a `PlanDetail`, which adds two fields.
-      required: [id, code, name, currency, status, prices, created_at, updated_at]
+      required: [id, code, name, currency, status, default_for_new_customers, prices, created_at, updated_at]
       properties:
         id:
           type: string
@@ -676,6 +685,13 @@ components:
           description: |
             An archived plan takes no new subscriptions and no plan change
             onto it. Subscriptions already on it keep billing.
+        default_for_new_customers:
+          type: boolean
+          description: |
+            Whether a customer created with no `plan_id` starts on this
+            plan. At most one plan per account and mode has it, and only
+            an active one. Set it with `PATCH /v1/plans/{id}` or when you
+            install a recipe.
         prices:
           type: array
           description: |
@@ -702,6 +718,7 @@ components:
         description: Metered tokens.
         currency: USD
         status: active
+        default_for_new_customers: false
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -742,6 +759,7 @@ components:
         description: Metered tokens.
         currency: USD
         status: active
+        default_for_new_customers: false
         prices:
           - id: hc_prc_dajr672q3gpgqfoq5c20
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -8409,8 +8427,12 @@ paths:
       summary: Create a customer
       operationId: createCustomer
       description: |
-        Creates a customer in the mode of your API key. `external_id` must be
-        unique in the account and mode. The create is written to the audit
+        Creates a customer in the mode of your API key, on a plan: the one
+        `plan_id` names, else the mode's default plan. `external_id` must be
+        unique in the account and mode. The customer and their plan are one
+        transaction: a refused plan creates nothing. The plan is an active
+        subscription with the plan's name, its own ID as its `code`, and a
+        `subscription.created` event. The create is written to the audit
         log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -8457,12 +8479,24 @@ paths:
                     Whether `GET /v1/gate` refuses the customer once their
                     prepaid credit is used up. Send `false` for a customer
                     billed by invoice.
+                plan_id:
+                  type: string
+                  nullable: true
+                  description: |
+                    The plan the customer starts on. Left out or `null`, it
+                    is the default plan of the mode (the plan with
+                    `default_for_new_customers`), and no plan when the mode
+                    has none. A plan of another mode or account is not
+                    found. The plan's first period runs from 00:00 today, in
+                    the account's time zone, to the 1st of next month, as
+                    for `POST /v1/subscriptions`.
             example:
               external_id: acme-42
               display_name: Acme Inc
               email: billing@acme.example
               additional_emails:
                 - finance@acme.example
+              plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
       responses:
         "201":
           description: |
@@ -8482,6 +8516,7 @@ paths:
                   - finance@acme.example
                 status: active
                 stop_when_credit_runs_out: true
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-09-30T16:20:00Z"
         "400":
@@ -8493,7 +8528,10 @@ paths:
         "409":
           description: |
             A customer with this `external_id` already exists in this account
-            and mode (`already_exists`, `param: external_id`).
+            and mode (`already_exists`, `param: external_id`). Or `plan_id`
+            names an archived plan (`invalid_state`). Or a change to the plan
+            held it longer than the database's lock limit
+            (`concurrent_change`): send the request again.
           content:
             application/json:
               schema:
@@ -8512,7 +8550,8 @@ paths:
             A field failed validation (`validation_error`, `param` names it):
             a missing or too long `external_id` or `display_name`, an invalid
             `email` or `additional_emails` entry, an `additional_emails` entry
-            equal to `email`, or more than 10 `additional_emails`. An unknown
+            equal to `email`, more than 10 `additional_emails`, or a
+            `plan_id` that names no plan of this account and mode. An unknown
             field is refused the same way.
           content:
             application/json:
@@ -8544,6 +8583,14 @@ paths:
           schema:
             type: string
             enum: [active, archived]
+        - name: plan
+          in: query
+          description: |
+            `none`: only customers with no plan (`plan_id` is `null`). Any
+            other value is a 422 with `param: plan`.
+          schema:
+            type: string
+            enum: [none]
         - name: external_id
           in: query
           description: Only the customer with this `external_id` (exact match).
@@ -8612,6 +8659,7 @@ paths:
                     email: billing@acme.example
                     status: active
                     stop_when_credit_runs_out: true
+                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     created_at: "2026-09-30T16:20:00Z"
                     updated_at: "2026-09-30T16:20:00Z"
                 total: 1
@@ -8754,6 +8802,7 @@ paths:
                   - finance@acme.example
                 status: active
                 stop_when_credit_runs_out: true
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-10-15T09:12:44Z"
@@ -8865,6 +8914,7 @@ paths:
                   - finance@acme.example
                 status: active
                 stop_when_credit_runs_out: true
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 stripe_customer_id: cus_RkT9qW2xYz3AbC
                 created_at: "2026-09-30T16:20:00Z"
                 updated_at: "2026-10-15T09:12:44Z"
@@ -12739,6 +12789,7 @@ paths:
                 description: Metered tokens.
                 currency: USD
                 status: active
+                default_for_new_customers: false
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -12834,6 +12885,7 @@ paths:
                     description: Metered tokens.
                     currency: USD
                     status: active
+                    default_for_new_customers: false
                     prices:
                       - id: hc_prc_dajr672q3gpgqfoq5c20
                         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -12881,6 +12933,7 @@ paths:
                 description: Metered tokens.
                 currency: USD
                 status: active
+                default_for_new_customers: false
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -12921,8 +12974,13 @@ paths:
         sending one is a 422 naming it.
         The plan's usage prices change through `/v1/plans/{id}/prices`.
 
-        `name`, `description` and `status` change at once. The
-        change is written to the audit log.
+        `name`, `description`, `status` and `default_for_new_customers`
+        change at once. The change is written to the audit log.
+
+        Setting `default_for_new_customers` to `true` takes it from the plan
+        that has it, in the same transaction; that plan gets its own audit
+        log line. `false` leaves the mode with no default plan: customers
+        created with no `plan_id` then start with no plan.
       operationId: updatePlan
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -12954,7 +13012,15 @@ paths:
                   enum: [active, archived]
                   description: |
                     `archived` stops new subscriptions and plan changes onto
-                    the plan. `active` brings it back.
+                    the plan. `active` brings it back. The default plan for
+                    new customers cannot be archived: give that role to
+                    another plan first.
+                default_for_new_customers:
+                  type: boolean
+                  description: |
+                    `true` makes this the plan new customers start on, and
+                    takes the role from the plan that had it. An archived
+                    plan cannot take it.
             example:
               description: Metered tokens.
       responses:
@@ -12972,6 +13038,7 @@ paths:
                 description: Metered tokens.
                 currency: USD
                 status: active
+                default_for_new_customers: false
                 prices:
                   - id: hc_prc_dajr672q3gpgqfoq5c20
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -13013,6 +13080,23 @@ paths:
                   type: invalid_request_error
                   code: not_found
                   message: plan not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            `invalid_state`: archiving the default plan for new customers,
+            or giving that role to an archived plan.
+            `concurrent_change`: another plan took the role at the same
+            time, or another change held the plan longer than the
+            database's lock limit; send the request again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: invalid_state
+                  message: this plan is the default for new customers; give that role to another plan before archiving it
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -20859,6 +20943,13 @@ paths:
                     refused with 422, naming the price.
                     Installing an installed recipe again returns the first
                     install, also when it carries another markup.
+                default_for_new_customers:
+                  type: boolean
+                  default: false
+                  description: |
+                    `true` makes the recipe's plan the one new customers
+                    start on, taking the role from the plan that had it.
+                    Installing an installed recipe again changes no plan.
             example:
               overrides:
                 plan_name: Claude API
@@ -20915,6 +21006,11 @@ paths:
             at the same time created the meter (`param: event_name`), the plan
             code (`param: code`) or this recipe's install
             (`param: recipe_key`) first. Retry.
+
+            With `default_for_new_customers`, also `concurrent_change`:
+            another write made a plan the default at the same time, or a
+            write to the plan that had the role held it too long. Nothing is
+            installed; send the request again.
           content:
             application/json:
               schema:

@@ -1333,8 +1333,9 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
     '/v1/credits/balances balance=low': 2,
     '/v1/invoices attention=dispute_open': 1,
     '/v1/invoices attention=outside_return_unrecorded': 2,
+    '/v1/customers plan=none status=active': 4,
   }
-  await page.route(url => url.searchParams.get('limit') === '1' && ['/v1/invoices', '/v1/credits/balances'].includes(url.pathname), route => {
+  await page.route(url => url.searchParams.get('limit') === '1' && ['/v1/invoices', '/v1/credits/balances', '/v1/customers'].includes(url.pathname), route => {
     const url = new URL(route.request().url())
     const filters = [...url.searchParams].filter(([k]) => k !== 'limit').map(([k, v]) => `${k}=${v}`).join(' ')
     const n = totals[`${url.pathname} ${filters}`]
@@ -1352,11 +1353,13 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
     /^2 top-ups have a refund or lost dispute not recorded yet/,
     /^3 open invoices with a failed payment/,
     /^1 credit balance has run out/,
+    /^4 customers have no plan/,
     /^2 credit balances are low/,
     /^5 open invoices(?! with)/,
   ])
   await expect(lines.filter({ hasText: '1 credit balance has run out' })).toHaveAttribute('href', '/credits?balance=out')
   await expect(lines.filter({ hasText: '2 credit balances are low' })).toHaveAttribute('href', '/credits?balance=low')
+  await expect(lines.filter({ hasText: 'no plan' })).toHaveAttribute('href', '/customers?plan=none&status=active')
   await expect(lines.filter({ hasText: 'top-up payment is disputed' })).toHaveAttribute('href', '/invoices?attention=dispute_open')
   await expect(lines.filter({ hasText: 'not recorded yet' })).toHaveAttribute('href', '/invoices?attention=outside_return_unrecorded')
   await expect(lines.filter({ hasText: '3 open invoices with a failed payment' })).toHaveAttribute('href', '/invoices?status=finalized&payment_status=failed')

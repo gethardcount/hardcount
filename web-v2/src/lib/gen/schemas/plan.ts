@@ -47,6 +47,13 @@ export interface Plan {
      */
   status: PlanStatus;
   /**
+     * Whether a customer created with no `plan_id` starts on this
+     * plan. At most one plan per account and mode has it, and only
+     * an active one. Set it with `PATCH /v1/plans/{id}` or when you
+     * install a recipe.
+     */
+  default_for_new_customers: boolean;
+  /**
      * The plan's usage prices from now on, in the order they were
      * added. A plan's meters are the meters it has a price for.
      */

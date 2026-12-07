@@ -250,13 +250,23 @@ func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {
 	if !respond.DecodeStrict(w, r, &input) {
 		return
 	}
-	plan, err := h.svc.UpdatePlan(r.Context(), tenantID, id, input)
+	plan, lostDefault, err := h.svc.UpdatePlan(r.Context(), tenantID, id, input)
 	if err != nil {
-		respond.FromError(w, r, err, "plan")
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "plan")
 		return
 	}
 	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "plan", plan.ID, plan.Name, nil)
+		var meta map[string]any
+		if input.DefaultForNewCustomers != nil {
+			meta = map[string]any{"default_for_new_customers": plan.DefaultForNewCustomers}
+		}
+		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "plan", plan.ID, plan.Name, meta)
+		// The plan that lost the default role gets its own line, so its
+		// history says when new customers stopped starting on it.
+		if lostDefault != nil {
+			_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "plan", lostDefault.ID, lostDefault.Name,
+				map[string]any{"default_for_new_customers": false, "default_moved_to": plan.ID})
+		}
 	}
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }

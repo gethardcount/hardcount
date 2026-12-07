@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -169,12 +170,12 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id str
 // ---------------------------------------------------------------------------
 
 const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency,
-	status, created_at, updated_at`
+	status, default_for_new_customers, created_at, updated_at`
 
 func scanPlan(row rowScanner) (domain.Plan, error) {
 	var p domain.Plan
 	err := row.Scan(&p.ID, &p.TenantID, &p.Code, &p.Name, &p.Description, &p.Currency,
-		&p.Status, &p.CreatedAt, &p.UpdatedAt)
+		&p.Status, &p.DefaultForNewCustomers, &p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return domain.Plan{}, errs.ErrNotFound
 	}
@@ -304,36 +305,85 @@ func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limi
 // locked row. Without the lock, two updates at once would each read the plan,
 // and the one that commits second would put back the old value of a field
 // the first changed. Writers of plan content lock the plan first (ADR-130,
-// section 8).
-func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error) {
+// section 8). When guard gives the plan the default role, the plan that had
+// it loses it on the same transaction, and is returned; else lostDefault is
+// nil.
+func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (updated domain.Plan, lostDefault *domain.Plan, err error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
 	defer postgres.Rollback(tx)
 
 	locked, err := lockPlanTx(ctx, tx, id)
 	if err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
 	p, err := guard(locked)
 	if err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
+	}
+	if p.DefaultForNewCustomers && !locked.DefaultForNewCustomers {
+		if lostDefault, err = clearDefaultTx(ctx, tx); err != nil {
+			return domain.Plan{}, nil, err
+		}
 	}
 	out, err := scanPlan(tx.QueryRowContext(ctx, `
 		UPDATE plans SET name = $1, description = $2, status = $3,
-			updated_at = $4
-		WHERE id = $5
+			default_for_new_customers = $4, updated_at = $5
+		WHERE id = $6
 		RETURNING `+planColumns,
 		p.Name, postgres.NullableString(p.Description), p.Status,
-		time.Now().UTC(), p.ID))
+		p.DefaultForNewCustomers, time.Now().UTC(), p.ID))
 	if err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, defaultRaceAsConflict(err)
 	}
 	if err := tx.Commit(); err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
-	return out, nil
+	return out, lostDefault, nil
+}
+
+// MakeDefaultTx gives the plan, created on tx, the default role: the recipe
+// install with its default_for_new_customers flag. It returns the plan that
+// lost the role, nil when no plan had it.
+func (s *PostgresStore) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
+	lost, err := clearDefaultTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plans SET default_for_new_customers = true WHERE id = $1`, planID); err != nil {
+		return nil, defaultRaceAsConflict(err)
+	}
+	return lost, nil
+}
+
+// clearDefaultTx takes the default role from the plan that has it in the
+// transaction's mode (row-level security limits it to one tenant and mode),
+// and returns that plan; nil when none has it.
+func clearDefaultTx(ctx context.Context, tx *sql.Tx) (*domain.Plan, error) {
+	lost, err := scanPlan(tx.QueryRowContext(ctx, `
+		UPDATE plans SET default_for_new_customers = false, updated_at = $1
+		WHERE default_for_new_customers
+		RETURNING `+planColumns, time.Now().UTC()))
+	if errors.Is(err, errs.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("clear the default plan: %w", err)
+	}
+	return &lost, nil
+}
+
+// defaultRaceAsConflict answers 409 concurrent_change when two writes gave
+// the default role to two plans of one mode at once. The second one's clear
+// did not see the first one's plan, which had not committed, so the unique
+// index refuses it (migration 00286). Sent again, it moves the role.
+func defaultRaceAsConflict(err error) error {
+	if postgres.UniqueViolationConstraint(err) == "idx_plans_one_default_per_mode" {
+		return errs.InvalidState("another plan became the default for new customers at the same time; send the request again").WithCode("concurrent_change")
+	}
+	return err
 }
 
 // PlanUsed reports whether the plan is used (planUsedSQL).

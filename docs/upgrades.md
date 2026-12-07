@@ -99,6 +99,13 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migrations 00285 and 00286: the default plan for new customers
+
+A plan can be the one each new customer starts on
+([how](concepts/subscriptions.md#a-plan-from-the-customer-create)). After the
+upgrade no plan has that role, so a customer created with no `plan_id`
+starts with no plan, as before. Nothing to do before you upgrade.
+
 ### Migration 00282: a customer has one plan
 
 A customer now has one active subscription at a time, so one plan. Creating

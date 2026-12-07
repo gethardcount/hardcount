@@ -203,6 +203,11 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		}
 	}
 
+	// A recipe makes one plan, so "new customers get this plan" at install
+	// names one plan (InstantiateOptions.DefaultForNewCustomers).
+	if len(raw.Plans) != 1 {
+		return domain.Recipe{}, fmt.Errorf("recipe %q: has %d plans, want one", raw.Key, len(raw.Plans))
+	}
 	for _, p := range raw.Plans {
 		if p.Code == "" || p.Name == "" {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: plan missing code or name", raw.Key)

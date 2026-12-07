@@ -184,7 +184,7 @@ func TestUpdatePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus"})
+	updated, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestUpdatePlan_UsedPlan(t *testing.T) {
 	}
 	store.used[p.ID] = true
 	desc := "New description"
-	updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, Status: "archived"})
+	updated, _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, Status: "archived"})
 	if err != nil {
 		t.Fatalf("display-only mutation should be allowed: %v", err)
 	}

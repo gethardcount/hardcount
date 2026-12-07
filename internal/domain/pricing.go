@@ -157,8 +157,12 @@ type Plan struct {
 	Description string     `json:"description,omitempty"`
 	Currency    string     `json:"currency"`
 	Status      PlanStatus `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// DefaultForNewCustomers is true on the plan a new customer starts on
+	// when the create names none. A mode has at most one, and it is active
+	// (migrations 00285 and 00286).
+	DefaultForNewCustomers bool      `json:"default_for_new_customers"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // UsageClaim is one price's claim on a meter's events, for the usage

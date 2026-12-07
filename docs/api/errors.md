@@ -109,14 +109,16 @@ decide.
 |---|---|---|
 | `already_exists` | A value that must be unique is taken, such as a customer's `external_id`. `param` names it. | Use another value, or read the one that exists |
 | `invalid_state` | The resource is in the wrong state for this action | Read it, wait or change it, then try again |
-| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock, or, for a cancel, the subscription changed twice while the cancel priced it. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
+| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a cancel, the subscription changed twice while the cancel priced it; for a plan update or a recipe install, another plan became the default for new customers at the same time. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
 | `already_bootstrapped` | `POST /v1/bootstrap` after the first account exists | Do not retry |
 | `member_elsewhere` | `GET /v1/auth/invite/{token}` or `POST /v1/auth/accept-invite`, which the invited person's browser calls: the invited email already belongs to another account on this server, and an email can belong to only one. | Do not retry. The person who sent the invitation invites a different address. |
 
 These routes answer `concurrent_change`:
 
 - Subscriptions: create and cancel.
-- Customers: update, and write the billing profile.
+- Customers: create, update, and write the billing profile.
+- Plans: update.
+- Recipes: install, when it makes its plan the default for new customers.
 - Invoices: create, record payment, and collect when it settles the invoice
   without a card charge.
 

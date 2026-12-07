@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed); amended 2026-12-08: customer create, plan update and recipe install convert, see the [amendment](#amendment-2026-12-08-customer-create-plan-update-and-recipe-install-convert))
 
 ## Summary
 
@@ -223,3 +223,23 @@ it. Both credit-note rows of the converted table are gone, and their test,
 `TestDeadlockLoss_AnswersConflict_NotStored`, is deleted. A create that
 loses a deadlock answers the stored `500`, as the D4 writers always did.
 The other routes listed above are unchanged.
+
+## Amendment 2026-12-08: customer create, plan update and recipe install convert
+
+One-plan PR 2 gives each mode a default plan for new customers. Three more
+routes call `respond.ConcurrentChangeAsConflict`:
+
+| Route | What can wait | Why sending it again is safe |
+|---|---|---|
+| `POST /v1/customers` | Its read of the plan (`FOR KEY SHARE`) waits while a price write, a plan update or an archive holds the plan. | The customer, its audit row and its subscription are one transaction: nothing is saved. |
+| `PATCH /v1/plans/{id}` | Its lock on the plan waits behind a price write. Giving the role also writes the plan that had it. | One transaction. Its audit rows are written after it commits. |
+| `POST /v1/recipes/{key}/instantiate` | With `default_for_new_customers`, it writes the plan that had the role, which can wait behind a write to that plan. | The install is one transaction, its audit rows included. |
+
+The 2026-11-10 amendment's list of routes that keep the stored `500` named
+"the plan and meter writes". The plan update leaves that list. The meter
+writes, plan create and the price writes stay on it.
+
+Separately, two writes that give the role to two plans of one mode at once
+meet on the unique index of migration 00286. The plan update and the recipe
+install answer the second with `409` `concurrent_change`
+(`pricing.defaultRaceAsConflict`); it is not a deadlock or a lock wait.

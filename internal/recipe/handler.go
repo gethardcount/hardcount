@@ -147,8 +147,10 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 // InstantiateRequest is the POST /instantiate body. Apply is idempotent
 // (ADR-085). Posting an installed recipe again returns the existing
 // instance, so there is no force or overwrite option.
+// DefaultForNewCustomers gives the recipe's plan the default role.
 type InstantiateRequest struct {
-	Overrides map[string]jsontext.Value `json:"overrides"`
+	Overrides              map[string]jsontext.Value `json:"overrides"`
+	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
 }
 
 func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
@@ -165,10 +167,15 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, overrides, InstantiateOptions{
-		CreatedBy: installer,
+		CreatedBy:              installer,
+		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
-		respond.FromError(w, r, err, "recipe")
+		// Answers a lost deadlock or an ended lock wait with 409: taking the
+		// default role writes the plan that had it, which can wait behind a
+		// write to that plan. The install is one transaction, so nothing was
+		// saved (ADR-136).
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
 		return
 	}
 	// An install writes its audit row inside the service's coordinator

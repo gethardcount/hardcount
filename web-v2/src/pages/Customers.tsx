@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Badge } from '@/components/ui/badge'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -64,6 +65,9 @@ const createCustomerSchema = z.object({
   external_id: z.string().min(1, 'External ID is required').regex(/^[a-zA-Z0-9_-]+$/, 'Only letters, numbers, hyphens, and underscores allowed'),
   display_name: z.string().min(1, 'Display name is required'),
   email: z.string().email('Invalid email address').optional().or(z.literal('')),
+  // '' is the mode's default plan, or no plan when the mode has none: the
+  // API's answer to a create that names no plan.
+  plan_id: z.string(),
 })
 
 type CreateCustomerData = z.infer<typeof createCustomerSchema>
@@ -99,11 +103,13 @@ export default function CustomersPage() {
   const [urlState, setUrlState] = useUrlState({
     search: '',
     status: '',
+    // 'none': the customers with no plan, the list Home's count opens.
+    plan: '',
     page: '1',
     sort: 'created_at',
     dir: 'desc',
   })
-  const { search, status: filterStatus, sort: sortKey } = urlState
+  const { search, status: filterStatus, plan: filterPlan, sort: sortKey } = urlState
   const sortDir = urlState.dir as SortDir
   const page = Math.max(1, parseInt(urlState.page) || 1)
   const navigate = useNavigate()
@@ -111,8 +117,14 @@ export default function CustomersPage() {
 
   const form = useForm<CreateCustomerData>({
     resolver: zodResolver(createCustomerSchema),
-    defaultValues: { external_id: '', display_name: '', email: '' },
+    defaultValues: { external_id: '', display_name: '', email: '', plan_id: '' },
   })
+
+  // The create form's plan choice: the default plan first, then the other
+  // active plans. With no default, the first choice is no plan.
+  const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: showCreate })
+  const activePlans = (plans?.data ?? []).filter(p => p.status === 'active')
+  const defaultPlan = activePlans.find(p => p.default_for_new_customers)
 
   // Debounced server-side search: matches name / email / external ID
   // (the backend decrypts and matches the encrypted PII columns) — not
@@ -126,11 +138,12 @@ export default function CustomersPage() {
     params.set('limit', String(PAGE_SIZE))
     params.set('offset', String((page - 1) * PAGE_SIZE))
     if (filterStatus) params.set('status', filterStatus)
+    if (filterPlan) params.set('plan', filterPlan)
     if (debouncedSearch) params.set('search', debouncedSearch)
     if (sortKey) params.set('sort', sortKey)
     if (sortDir) params.set('dir', sortDir)
     return params.toString()
-  }, [page, filterStatus, debouncedSearch, sortKey, sortDir])
+  }, [page, filterStatus, filterPlan, debouncedSearch, sortKey, sortDir])
 
   const { data: customersData, isLoading: loading, error: loadErrorObj, refetch } = useQuery({
     queryKey: ['customers', queryParams],
@@ -142,17 +155,20 @@ export default function CustomersPage() {
   const total = customersData?.total ?? 0
 
   const createMutation = useMutation({
-    mutationFn: (data: CreateCustomerData) => api.createCustomer(data),
+    mutationFn: ({ plan_id, ...data }: CreateCustomerData) => api.createCustomer({ ...data, plan_id: plan_id || undefined }),
     onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] })
+      // A create on a plan also adds a subscription, and changes Home's
+      // count of customers with no plan.
+      for (const key of ['customers', 'subscriptions', 'plan-subscriptions', 'home-attention']) {
+        queryClient.invalidateQueries({ queryKey: [key] })
+      }
       toast.success(`Customer "${created.display_name}" created`)
       setShowCreate(false)
       form.reset()
-      // Their page is where they are put on a plan, the next step.
       navigate(`/customers/${created.id}`)
     },
     onError: (err) => {
-      applyApiError(form, err, ['external_id', 'display_name', 'email'])
+      applyApiError(form, err, ['external_id', 'display_name', 'email', 'plan_id'])
     },
   })
 
@@ -213,7 +229,7 @@ export default function CustomersPage() {
       {/* Filters — search is server-side across the full dataset. The
           row stays visible while a search is active so a zero-result
           query never hides its own input. */}
-      {(total > 0 || filterStatus || search) && (
+      {(total > 0 || filterStatus || filterPlan || search) && (
         <div className="flex items-center gap-3 mt-6">
           <div className="flex gap-1 bg-muted rounded-lg p-1">
             {[
@@ -235,6 +251,19 @@ export default function CustomersPage() {
               </button>
             ))}
           </div>
+          {filterPlan === 'none' && (
+            <Badge variant="secondary" className="gap-1">
+              With no plan
+              <button
+                type="button"
+                onClick={() => setUrlState({ plan: '', page: '1' })}
+                className="ml-0.5 hover:text-foreground"
+                aria-label="Clear plan filter"
+              >
+                ×
+              </button>
+            </Badge>
+          )}
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3 top-2.5 text-muted-foreground" />
             <Input
@@ -255,18 +284,20 @@ export default function CustomersPage() {
           ) : loading ? (
             <TableSkeleton columns={6} />
           ) : total === 0 ? (
-            filterStatus || debouncedSearch ? (
+            filterStatus || filterPlan || debouncedSearch ? (
               <EmptyState
                 title={
                   debouncedSearch
                     ? `No customers match “${debouncedSearch}”`
-                    : `No ${filterStatus} customers`
+                    : filterPlan
+                      ? `Every ${filterStatus ? `${filterStatus} ` : ''}customer has a plan`
+                      : `No ${filterStatus} customers`
                 }
                 description="Try a different filter to see more results."
                 action={{
                   label: 'Clear filters',
                   variant: 'outline',
-                  onClick: () => setUrlState({ status: '', search: '', page: '1' }),
+                  onClick: () => setUrlState({ status: '', plan: '', search: '', page: '1' }),
                 }}
               />
             ) : (
@@ -448,6 +479,37 @@ export default function CustomersPage() {
                     <FormControl>
                       <Input type="email" placeholder="billing@acme.com" maxLength={254} {...field} />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="plan_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Plan</FormLabel>
+                    <FormControl>
+                      <select
+                        value={field.value}
+                        onChange={field.onChange}
+                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <option value="">{!plans ? 'Loading plans…' : defaultPlan ? `${defaultPlan.name} (new customers' plan)` : 'No plan'}</option>
+                        {activePlans.filter(p => p !== defaultPlan).map(p => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                    </FormControl>
+                    {plans && (
+                      <FormDescription>
+                        {field.value || defaultPlan
+                          ? 'Billing starts today. Each month is billed on the 1st.'
+                          : activePlans.length > 0
+                            ? 'No plan is set for new customers. Choose one here, or set one on a plan\'s page.'
+                            : 'You have no active plan yet, so they start with no plan.'}
+                      </FormDescription>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}

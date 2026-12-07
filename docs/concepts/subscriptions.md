@@ -24,18 +24,36 @@ bill. Its first invoice is made when its first period ends.
 
 ## What changes a subscription
 
-All the routes are under `/v1/subscriptions`. Each change sends a
+The routes are under `/v1/subscriptions`, except the customer create,
+`POST /v1/customers`. Each change sends a
 [webhook](../api/webhook-events.md#subscriptions-datasubscription).
 
 | From | Caused by | Webhook | To |
 |---|---|---|---|
 | (new) | `POST /` | `subscription.created` | `active` |
+| (new) | `POST /v1/customers` with a plan ([below](#a-plan-from-the-customer-create)) | `subscription.created` | `active` |
 | `active` | `POST /{id}/cancel` | `subscription.canceled` | `canceled` |
 
 A subscription bills whether or not the customer has saved a card. Its
 invoices are paid from the customer's prepaid credit, never charged to a card
 ([usage invoices](payments.md#usage-invoices)). Once email is set up, the
 customer is emailed each one that credit does not cover.
+
+## A plan from the customer create
+
+`POST /v1/customers` puts the new customer on a plan in the same
+transaction: the plan `plan_id` names, or else the mode's default plan. The
+plan is a subscription named after it, with its own ID as its `code`, and its
+first period starts as any subscription's does. A plan that is archived, or
+not in the account and mode, is refused, and no customer is created. With
+no default plan and no `plan_id`, the customer starts with no plan: their
+usage is recorded and not billed, and Home counts them.
+
+Each mode has at most one default plan, and only an active one. Make a plan
+the default with **Give new customers this plan** on its page, with
+`default_for_new_customers` on `PATCH /v1/plans/{id}`, or when you install a
+recipe. It takes the role from the plan that had it. The default plan
+cannot be archived: give the role to another plan first.
 
 ## Billing periods
 

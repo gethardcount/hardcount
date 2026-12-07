@@ -29,4 +29,10 @@ export type InstantiateRecipeBody = {
      * install, also when it carries another markup.
      */
   overrides?: InstantiateRecipeBodyOverrides;
+  /**
+     * `true` makes the recipe's plan the one new customers
+     * start on, taking the role from the plan that had it.
+     * Installing an installed recipe again changes no plan.
+     */
+  default_for_new_customers?: boolean;
 };

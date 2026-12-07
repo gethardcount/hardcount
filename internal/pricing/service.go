@@ -291,24 +291,27 @@ func (s *Service) ListPlansPage(ctx context.Context, tenantID string, limit, off
 }
 
 // UpdatePlanInput is the PATCH /v1/plans/{id} body. A field left out keeps
-// its stored value. Description is a pointer because an empty string is a
-// real value for it, so "left out" has to be told apart from "set to
-// empty". code and currency cannot change, so they are not here.
+// its stored value. Description and DefaultForNewCustomers are pointers
+// because their zero values are real values, so "left out" has to be told
+// apart from them. code and currency cannot change, so they are not here.
 type UpdatePlanInput struct {
-	Name        string  `json:"name,omitempty"`
-	Description *string `json:"description,omitempty"`
-	Status      string  `json:"status,omitempty"`
+	Name                   string  `json:"name,omitempty"`
+	Description            *string `json:"description,omitempty"`
+	Status                 string  `json:"status,omitempty"`
+	DefaultForNewCustomers *bool   `json:"default_for_new_customers,omitempty"`
 }
 
-// UpdatePlan patches a plan: name, description and status change at once.
-func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
+// UpdatePlan patches a plan: name, description, status and the default role
+// change at once. Giving a plan the default role takes it from the plan that
+// had it, which is returned as lostDefault (nil when none had it).
+func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (updated domain.Plan, lostDefault *domain.Plan, err error) {
 	if input.Status != "" {
 		// Checked here, not left to plans_status_check: the constraint's
 		// error is a 500, which the idempotency middleware caches.
 		switch domain.PlanStatus(input.Status) {
 		case domain.PlanActive, domain.PlanArchived:
 		default:
-			return domain.Plan{}, errs.Invalid("status", "must be active or archived")
+			return domain.Plan{}, nil, errs.Invalid("status", "must be active or archived")
 		}
 	}
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
@@ -321,8 +324,26 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		if input.Status != "" {
 			p.Status = domain.PlanStatus(input.Status)
 		}
+		if input.DefaultForNewCustomers != nil {
+			p.DefaultForNewCustomers = *input.DefaultForNewCustomers
+		}
+		// An archived plan takes no new customers (ADR-067), so it cannot
+		// be the one they start on. Checked here, not left to
+		// plans_default_is_active, whose error is a 500.
+		if p.Status == domain.PlanArchived && p.DefaultForNewCustomers {
+			if input.DefaultForNewCustomers != nil {
+				return domain.Plan{}, errs.InvalidState("an archived plan cannot be the default for new customers; unarchive it first")
+			}
+			return domain.Plan{}, errs.InvalidState("this plan is the default for new customers; give that role to another plan before archiving it")
+		}
 		return p, nil
 	})
+}
+
+// MakeDefaultTx gives a plan created on tx the default role (the recipe
+// install), and returns the plan that lost it, nil when none had it.
+func (s *Service) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
+	return s.store.MakeDefaultTx(ctx, tx, planID)
 }
 
 // ErrNotFoundAs maps a store not-found to the named resource's 404.

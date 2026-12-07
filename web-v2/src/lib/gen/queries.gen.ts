@@ -580,8 +580,12 @@ export const getCreateCustomerUrl = () => {
 }
 
 /**
- * Creates a customer in the mode of your API key. `external_id` must be
- * unique in the account and mode. The create is written to the audit
+ * Creates a customer in the mode of your API key, on a plan: the one
+ * `plan_id` names, else the mode's default plan. `external_id` must be
+ * unique in the account and mode. The customer and their plan are one
+ * transaction: a refused plan creates nothing. The plan is an active
+ * subscription with the plan's name, its own ID as its `code`, and a
+ * `subscription.created` event. The create is written to the audit
  * log.
  * @summary Create a customer
  */
@@ -4990,8 +4994,13 @@ export const getUpdatePlanUrl = (id: string,) => {
  * sending one is a 422 naming it.
  * The plan's usage prices change through `/v1/plans/{id}/prices`.
  *
- * `name`, `description` and `status` change at once. The
- * change is written to the audit log.
+ * `name`, `description`, `status` and `default_for_new_customers`
+ * change at once. The change is written to the audit log.
+ *
+ * Setting `default_for_new_customers` to `true` takes it from the plan
+ * that has it, in the same transaction; that plan gets its own audit
+ * log line. `false` leaves the mode with no default plan: customers
+ * created with no `plan_id` then start with no plan.
  * @summary Update a plan
  */
 export const updatePlan = async (id: string,

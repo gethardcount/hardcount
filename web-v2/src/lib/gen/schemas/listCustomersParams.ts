@@ -13,6 +13,7 @@
  */
 import type { LimitParameter } from './limitParameter';
 import type { ListCustomersDir } from './listCustomersDir';
+import type { ListCustomersPlan } from './listCustomersPlan';
 import type { ListCustomersSort } from './listCustomersSort';
 import type { ListCustomersStatus } from './listCustomersStatus';
 import type { OffsetParameter } from './offsetParameter';
@@ -23,6 +24,11 @@ export type ListCustomersParams = {
  * value is a 422 with `param: status`.
  */
 status?: ListCustomersStatus;
+/**
+ * `none`: only customers with no plan (`plan_id` is `null`). Any
+ * other value is a 422 with `param: plan`.
+ */
+plan?: ListCustomersPlan;
 /**
  * Only the customer with this `external_id` (exact match).
  */

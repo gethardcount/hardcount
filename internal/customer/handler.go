@@ -152,7 +152,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 
 	customer, err := h.svc.Create(r.Context(), tenantID, input)
 	if err != nil {
-		respond.FromError(w, r, err, "customer")
+		// Answers a lost deadlock or an ended lock wait with 409: the plan
+		// read waits while a price write, a plan update or an archive holds
+		// the plan. The create is one transaction, so nothing was saved
+		// (ADR-136).
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
 		return
 	}
 
@@ -192,6 +196,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	plan, ok := respond.ParseFilter(w, r, "plan", "none")
+	if !ok {
+		return
+	}
 
 	filter := ListFilter{
 		TenantID:   tenantID,
@@ -199,6 +207,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		ExternalID: r.URL.Query().Get("external_id"),
 		Search:     strings.TrimSpace(r.URL.Query().Get("search")),
 		IDs:        ids,
+		NoPlan:     plan == "none",
 		Limit:      page.Limit,
 		Offset:     page.Offset,
 		Sort:       r.URL.Query().Get("sort"),

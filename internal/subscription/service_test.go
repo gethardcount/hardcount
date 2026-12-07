@@ -42,6 +42,12 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	return s, nil
 }
 
+// CreateForNewCustomerTx is the customer create's path, which these unit
+// tests do not take; the integration tests run it on Postgres.
+func (m *memStore) CreateForNewCustomerTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, bool, error) {
+	return domain.Subscription{}, false, fmt.Errorf("memStore: CreateForNewCustomerTx is not modelled")
+}
+
 func (m *memStore) CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	created, err := m.create(ctx, tenantID, s)
 	if err != nil {
