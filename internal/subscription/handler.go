@@ -111,6 +111,58 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
+// CustomerPlanRoutes are a customer's plan, mounted at
+// /v1/customers/{id}/plan: POST moves the customer to a plan, or gives one
+// to a customer with none, and DELETE ends it.
+func (h *Handler) CustomerPlanRoutes() chi.Router {
+	r := chi.NewRouter()
+	r.Post("/", h.movePlan)
+	r.Delete("/", h.endPlan)
+	return r
+}
+
+// MovePlanInput is the POST /v1/customers/{id}/plan body.
+type MovePlanInput struct {
+	PlanID string `json:"plan_id"`
+}
+
+// movePlan answers the customer after the move, with the final invoice of
+// the plan it ended. The service writes the audit rows and the events in
+// the move's transaction.
+func (h *Handler) movePlan(w http.ResponseWriter, r *http.Request) {
+	var input MovePlanInput
+	if !respond.DecodeStrict(w, r, &input) {
+		return
+	}
+	change, err := h.svc.MovePlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), input.PlanID)
+	h.respondPlanChange(w, r, change, err)
+}
+
+// endPlan answers the customer after the end, with its final invoice.
+func (h *Handler) endPlan(w http.ResponseWriter, r *http.Request) {
+	if !respond.NoBody(w, r) {
+		return
+	}
+	change, err := h.svc.EndPlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"))
+	h.respondPlanChange(w, r, change, err)
+}
+
+func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, change PlanChange, err error) {
+	if err != nil {
+		// 409 concurrent_change, as a cancel answers it: the plan changed on
+		// both attempts while its final bill was priced, or the request lost
+		// a deadlock or a lock wait. What commits first is at most an ended
+		// period's invoice, which a period close bills once, so the client
+		// may send it again (ADR-136).
+		if errors.Is(err, ErrPeriodMoved) {
+			err = respond.ConcurrentChange()
+		}
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, change)
+}
+
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 

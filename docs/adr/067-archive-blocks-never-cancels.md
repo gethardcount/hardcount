@@ -1,11 +1,11 @@
 # ADR-067: Archive blocks new business — it never cancels, and it never lies
 
 **Date:** 2026-07-02
-**Status:** Accepted (shipped in P2a; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26: the billing-profile currency guard; amended 2026-11-10: the archive checks run under the customer-rules lock, and an archived customer's draft cannot be activated)
+**Status:** Accepted (shipped in P2a; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26: the billing-profile currency guard; amended 2026-11-10: the archive checks run under the customer-rules lock, and an archived customer's draft cannot be activated; [amended 2026-12-08](#amendment-2026-12-08-archiving-ends-the-plan): archiving ends the plan)
 
 ## Summary
 
-Archiving a customer is refused with 409 while any of their subscriptions still bills (active or trialing, including one with a scheduled cancel); archive never cancels anything. Auto-cancel would run the immediate-cancel path, which issues a final invoice and charges the saved card, so "archive to stop billing" would itself charge cards. Archived customers accept no new subscriptions and no draft activation, and archived plans accept no new subscriptions, while existing unpaid invoices stay collectible and dunning continues. Since 2026-10-18 an archived plan also cannot be added as a new item to an existing subscription (#1194); items already on it keep billing. The checker that finds billing subscriptions also refuses a billing-profile currency that differs from their plan currency, and since [ADR-100](100-currency-coherence-guard-ring.md) that currency check counts draft subscriptions too. Status: active, amended 2026-07-26 by ADR-100.
+**Since 2026-12-08 archiving ends the customer's plan instead ([amendment](#amendment-2026-12-08-archiving-ends-the-plan)); the refusal below is history.** Archiving a customer is refused with 409 while any of their subscriptions still bills (active or trialing, including one with a scheduled cancel); archive never cancels anything. Auto-cancel would run the immediate-cancel path, which issues a final invoice and charges the saved card, so "archive to stop billing" would itself charge cards. Archived customers accept no new subscriptions and no draft activation, and archived plans accept no new subscriptions, while existing unpaid invoices stay collectible and dunning continues. Since 2026-10-18 an archived plan also cannot be added as a new item to an existing subscription (#1194); items already on it keep billing. The checker that finds billing subscriptions also refuses a billing-profile currency that differs from their plan currency, and since [ADR-100](100-currency-coherence-guard-ring.md) that currency check counts draft subscriptions too. Status: active, amended 2026-07-26 by ADR-100.
 
 ## Context
 
@@ -93,3 +93,32 @@ draft started billing a customer the operator had retired.
 - **The check reads `trialing` before `active`.** A trial end takes no
   customer lock. Read in this order, a trial that ends between the two
   reads is in the second one. An id already found is not listed twice.
+
+## Amendment 2026-12-08: archiving ends the plan
+
+A customer has one plan at a time, and a usage invoice is paid from credit,
+never charged to a card ([usage invoices](../concepts/payments.md#usage-invoices)).
+So the reason archive never cancelled is gone: ending the plan charges no
+card. The refusal only made the operator end the plan first, by hand.
+
+- **Archive ends the plan** in the archive's transaction, under the
+  customer-rules lock, as `DELETE /v1/customers/{id}/plan` does: the usage
+  so far is billed on a final invoice, paid from credit, and what credit
+  does not cover stays owed. The 409 that named the subscriptions is gone.
+- **The final invoice is priced before the transaction**, as a cancel's is
+  ([ADR-139](139-cancel-prices-before-its-transaction.md)). When the plan
+  changes in between, the archive writes nothing and prices once more; a
+  second change answers 409 `concurrent_change`.
+- **Unarchive gives no plan back.** `POST /v1/customers/{id}/plan` puts the
+  customer on one again.
+- **Fails closed** when the plan ender is not wired, as the checker did.
+
+Lock order: the customer-rules lock, then the subscription row, then the
+invoice-number row, then the customer row. A period close takes the
+subscription row, then the number row, and never the customer-rules lock,
+so the two cannot deadlock (`TestE2E_ArchiveRacesPeriodClose`).
+
+Tests: `TestArchive_EndsThePlan`, `TestUnarchive_EndsNothing`,
+`TestArchive_FailsClosedWithoutPlanEnder` in `internal/customer`;
+`TestE2E_Archive_EndsThePlan`, `TestE2E_ArchiveRacesPeriodClose` and the
+amended `TestE2E_CustomerLock_ArchiveRacesCreate` in `internal/api`.

@@ -93,6 +93,24 @@ type Store interface {
 	// invalid (plan_id), and an archived one as invalid state.
 	CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
 
+	// CreateTx inserts the subscription and opens its billing interval on
+	// tx, and queues subscription.created. It takes the customer-rules lock
+	// first (taken again, it does not wait), and refuses as CreateWithCheck
+	// does. A record with no code takes its id as its code.
+	CreateTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error)
+
+	// WithCustomerRulesLock opens a tenant transaction, takes the
+	// customer-rules lock (postgres.LockCustomerRulesTx), reads the
+	// customer's status on it and calls fn. It commits when fn returns nil.
+	// NotFound (customer) when row-level security shows no such customer.
+	WithCustomerRulesLock(ctx context.Context, tenantID, customerID string, fn func(tx *sql.Tx, status domain.CustomerStatus) error) error
+
+	// ActiveByCustomer returns the customer's active subscription; found is
+	// false when they have none. ActiveByCustomerTx reads it on the
+	// caller's transaction.
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
+	ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (sub domain.Subscription, found bool, err error)
+
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
 
@@ -124,6 +142,9 @@ type Store interface {
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before
 	// billFn runs.
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
+	// CancelTx is CancelAtomicWithBill on the caller's transaction, which it
+	// does not commit.
+	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListPlanIntervals reads the subscription's full billing-interval
 	// history in a transaction of its own; ListPlanIntervalsTx reads it on

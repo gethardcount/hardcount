@@ -172,15 +172,18 @@ A subscription puts a customer on a plan.
 | `GET` | `/v1/customers/{id}` | Read a customer, with their `plan_id` |
 | `GET` | `/v1/customers?plan=none` | List the customers with no plan |
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
+| `POST` | `/v1/customers/{id}/plan` | Move a customer to the plan `plan_id` names now, or give one to a customer with none |
+| `DELETE` | `/v1/customers/{id}/plan` | End a customer's plan now |
 | `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |
 | `POST` | `/v1/subscriptions/{id}/cancel` | Cancel now |
 | `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |
 
-A cancel first bills any period that has already ended, then cancels. If
-that period cannot be billed, the call returns `409` with code
-`unbilled_period`. A cancel changes no invoice that already exists.
+A cancel, a move or end of a customer's plan, and archiving a customer
+first bill any period that has already ended, then bill the usage so far
+on a final invoice. If that period cannot be billed, the call returns `409`
+with code `unbilled_period`. None changes an invoice that already exists.
 
 ### Invoices and billing
 

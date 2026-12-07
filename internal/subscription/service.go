@@ -143,7 +143,7 @@ func (s *Service) SetSettingsReader(r SettingsReader) {
 // SetCustomerReader wires the customer fetcher used at sub-create time
 // to refuse a customer outside the caller's tenant and mode (live or test),
 // or an archived one. When unwired (narrow unit tests), neither of the
-// service's checks runs; the store's createInTx still refuses both.
+// service's checks runs; the store's CreateTx still refuses both.
 // Production wires the real customer store via wire.go.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customers = r
@@ -292,7 +292,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			// Not found in the caller's tenant and mode (live or test) is not
 			// found. The foreign key on customer_id would not refuse it:
 			// foreign-key checks skip row-level security. The store's
-			// createInTx reads the customer again under row-level security.
+			// CreateTx reads the customer again under row-level security.
 			return domain.Subscription{}, errs.NotFound("customer")
 		}
 		if err != nil {
@@ -301,7 +301,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			return domain.Subscription{}, fmt.Errorf("get customer: %w", err)
 		}
 		// Archived customer = no new subscriptions (ADR-067). The store
-		// refuses it again under the customer-rules lock (createInTx), which
+		// refuses it again under the customer-rules lock (CreateTx), which
 		// closes the race with an archive; this check answers first, before
 		// the plan read.
 		if cust.Status == domain.CustomerStatusArchived {
@@ -390,18 +390,8 @@ func (s *Service) NewCustomerPlan(ctx context.Context, tenantID string) (start f
 		if err != nil || !found {
 			return "", err
 		}
-		// The same audit line POST /v1/subscriptions writes, on the
-		// create's transaction.
-		if s.audit != nil {
-			if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionCreate,
-				ResourceType:  "subscription",
-				ResourceID:    sub.ID,
-				ResourceLabel: sub.Code,
-				Metadata:      map[string]any{"customer_id": sub.CustomerID, "plan_id": sub.PlanID},
-			}); err != nil {
-				return "", fmt.Errorf("audit emission: %w", err)
-			}
+		if err := s.auditCreatedTx(ctx, tx, sub); err != nil {
+			return "", err
 		}
 		return sub.PlanID, nil
 	}, nil
@@ -649,46 +639,63 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string) (domain.S
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	var finalInv domain.Invoice
-	afterBillCommit := func() {}
+	var w cancelWrites
 	canceled, err := s.store.CancelAtomicWithBill(ctx, tenantID, id, SnapshotOf(sub), at, func(tx *sql.Tx, c domain.Subscription) error {
-		// Any failure rolls the whole cancel back.
-		inv, afterCommit, billErr := plan.writeTx(ctx, tx, s.store, c)
-		if billErr != nil {
-			return billErr
-		}
-		finalInv, afterBillCommit = inv, afterCommit
-		// Write the cancel's audit row on this transaction (ADR-090),
-		// whether or not a biller is wired: a cancel with no biller still
-		// cancels, and still gets its row. Skipped when no audit logger is
-		// wired.
-		if s.audit == nil {
-			return nil
-		}
-		if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionCancel,
-			ResourceType:  "subscription",
-			ResourceID:    c.ID,
-			ResourceLabel: c.Code,
-			Metadata: map[string]any{
-				"customer_id": c.CustomerID,
-				"plan_id":     c.PlanID,
-				"canceled_by": cancelActorLabel(ctx),
-			},
-		}); auditErr != nil {
-			return fmt.Errorf("audit emission: %w", auditErr)
-		}
-		return nil
+		return w.write(ctx, s, tx, plan, c)
 	})
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	afterBillCommit()
-
-	// Collect the final invoice after commit: Stripe calls never run inside
-	// a database transaction. The invoice committed with the cancel.
-	s.collectFinalInvoice(ctx, canceled, finalInv)
+	w.afterCommit(ctx, s, canceled)
 	return canceled, nil
+}
+
+// cancelWrites is what a cancel writes on its transaction after its
+// compare-and-set: the final invoice it planned, and its audit row. A plain
+// cancel, a plan's end and a move share it.
+type cancelWrites struct {
+	finalInv  domain.Invoice
+	afterBill func()
+}
+
+// write writes plan's final invoice and the cancel's audit row on tx, for c
+// as the cancel left it. Any error rolls the whole cancel back.
+func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, plan plannedCancel, c domain.Subscription) error {
+	inv, afterBill, err := plan.writeTx(ctx, tx, s.store, c)
+	if err != nil {
+		return err
+	}
+	w.finalInv, w.afterBill = inv, afterBill
+	// The audit row is written whether or not a biller is wired: a cancel
+	// with no biller still cancels, and still gets its row (ADR-090).
+	// Skipped when no audit logger is wired.
+	if s.audit == nil {
+		return nil
+	}
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionCancel,
+		ResourceType:  "subscription",
+		ResourceID:    c.ID,
+		ResourceLabel: c.Code,
+		Metadata: map[string]any{
+			"customer_id": c.CustomerID,
+			"plan_id":     c.PlanID,
+			"canceled_by": cancelActorLabel(ctx),
+		},
+	}); err != nil {
+		return fmt.Errorf("audit emission: %w", err)
+	}
+	return nil
+}
+
+// afterCommit runs the bill's after-commit step, then collects the final
+// invoice: Stripe calls never run inside a database transaction. The
+// invoice committed with the cancel.
+func (w *cancelWrites) afterCommit(ctx context.Context, s *Service, canceled domain.Subscription) {
+	if w.afterBill != nil {
+		w.afterBill()
+	}
+	s.collectFinalInvoice(ctx, canceled, w.finalInv)
 }
 
 // RetryBillingResult is what one retry-billing call did.

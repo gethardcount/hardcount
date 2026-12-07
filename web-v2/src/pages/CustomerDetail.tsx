@@ -25,7 +25,7 @@ import { MarginCard } from '@/components/MarginCard'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
 import { CostDashboard } from '@/components/CostDashboard'
 import { Callout } from '@/components/Callout'
-import { CreateSubscriptionDialog } from '@/components/CreateSubscriptionDialog'
+import { CustomerPlanDialog } from '@/components/CustomerPlanDialog'
 import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
 import { NO_CARD_SENTENCE, NO_CARD_TITLE } from '@/lib/subscriptionNotices'
 import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
@@ -145,7 +145,7 @@ export default function CustomerDetailPage() {
 
   const [showEditCustomer, setShowEditCustomer] = useState(false)
   const [showEditBilling, setShowEditBilling] = useState(false)
-  const [showCreateSub, setShowCreateSub] = useState(false)
+  const [showPlanDialog, setShowPlanDialog] = useState(false)
   const [showNewInvoice, setShowNewInvoice] = useState(false)
   // Collapse-by-default for the "Sent emails" card — show 5 latest
   // rows inline; "Show all" expands into a scroll-constrained list.
@@ -211,6 +211,12 @@ export default function CustomerDetailPage() {
   const activeRead = useCustomerSubscriptions(id, 'active')
   const canceledRead = useCustomerSubscriptions(id, 'canceled')
   const activeSubs = activeRead.data?.data ?? []
+  // A customer has one plan at a time: the active record's, named as the
+  // plan is, or as the record is when the plan is archived.
+  const currentPlan = activeSubs[0] && {
+    id: activeSubs[0].plan_id,
+    name: plans?.find(p => p.id === activeSubs[0].plan_id)?.name ?? activeSubs[0].display_name,
+  }
   const canceledSubs = canceledRead.data?.data ?? []
   const canceledTotal = canceledRead.data?.total ?? canceledSubs.length
   const subsLoaded = !!activeRead.data && !!canceledRead.data
@@ -360,7 +366,9 @@ export default function CustomerDetailPage() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Archive {customer.display_name}?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    Hides the customer and blocks new subscriptions. Cancel any subscription that still bills first; unpaid invoices are still collected.
+                    {currentPlan
+                      ? `Hides the customer and ends ${currentPlan.name}: its usage so far is billed now on a final invoice, paid from credit. Unpaid invoices are still collected. Restoring the customer gives no plan back.`
+                      : 'Hides the customer. Unpaid invoices are still collected.'}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -376,13 +384,7 @@ export default function CustomerDetailPage() {
                         // archived customer kept appearing on the
                         // /customers list until a hard refresh.
                         invalidateAll()
-                      }).catch((err: Error) => {
-                        // The backend 409s while any subscription still
-                        // bills (ADR-067); its sentence names those
-                        // subscriptions as this page lists them, so it is
-                        // the toast body as sent.
-                        showApiError(err, "Couldn't archive customer")
-                      })
+                      }).catch((err: Error) => showApiError(err, "Couldn't archive customer"))
                     }}
                   >
                     Archive customer
@@ -593,10 +595,10 @@ export default function CustomerDetailPage() {
                 <div className="flex items-center justify-between">
                   {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
                   <CardTitle className="text-sm">Subscriptions{subsLoaded ? ` (${subsTotal})` : ''}</CardTitle>
-                  {/* A customer has one plan at a time, so this shows only
-                      once the list says none is active. With no subscription
-                      at all, "Put on a plan" below is the one button. */}
-                  {!isArchived && subsLoaded && activeSubs.length === 0 && subsTotal > 0 && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
+                  {/* Move with a plan, Put on a plan without one. With no
+                      subscription at all, "Put on a plan" below is the one
+                      button. */}
+                  {!isArchived && subsLoaded && subsTotal > 0 && <Button size="sm" variant={currentPlan ? 'outline' : 'default'} onClick={() => setShowPlanDialog(true)}>{currentPlan ? 'Move' : 'Put on a plan'}</Button>}
                 </div>
               </CardHeader>
               <CardContent className="p-0">
@@ -655,7 +657,7 @@ export default function CustomerDetailPage() {
                     // A new customer's first action: a plan is what bills them.
                     <div className="flex flex-col items-center gap-3 px-6 py-6 text-center">
                       <p className="text-sm text-muted-foreground">Not on a plan yet.</p>
-                      <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>
+                      <Button size="sm" onClick={() => setShowPlanDialog(true)}>Put on a plan</Button>
                     </div>
                   ))}
                   {subsLoaded && subsTotal > subsShown && (
@@ -996,19 +998,20 @@ export default function CustomerDetailPage() {
         />
       )}
 
-      {/* Put on a plan dialog — shared with the Subscriptions
-          page; locked to this customer so the picker is hidden and
-          the customer_id is pre-filled. */}
       {plans && customer && (
-        <CreateSubscriptionDialog
-          open={showCreateSub}
-          onOpenChange={setShowCreateSub}
-          lockedCustomer={customer}
+        <CustomerPlanDialog
+          open={showPlanDialog}
+          onOpenChange={setShowPlanDialog}
+          customer={customer}
           plans={plans}
-          onCreated={(sub) => {
-            setShowCreateSub(false)
-            toast.success(`Subscription "${sub.display_name}" created`)
+          current={currentPlan}
+          onChanged={(change) => {
+            setShowPlanDialog(false)
+            toast.success(change.final_invoice_id ? 'Customer moved; the old plan is billed on a final invoice' : 'Customer put on the plan')
             invalidateAll()
+            for (const key of ['subscriptions', 'plan-subscriptions', 'home-attention']) {
+              queryClient.invalidateQueries({ queryKey: [key] })
+            }
           }}
         />
       )}

@@ -141,46 +141,47 @@ test('create a customer: it opens on their page, which offers a plan first', asy
   await expect(page.getByRole('button', { name: 'Put on a plan' })).toBeVisible()
 })
 
-test('create a subscription for a customer', async ({ page }) => {
+test('put a customer on a plan', async ({ page }) => {
   const plan = await createPlan()
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'Put on a plan' }).click()
   const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
-  // It asks for the plan, not a name or a code: it takes the plan's name, and
-  // its code is the customer's external ID and the plan's code.
+  // It asks for the plan only: the record takes the plan's name.
   await expect(dialog.getByLabel('Code')).toHaveCount(0)
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
   await dialog.getByRole('button', { name: 'Put on a plan' }).click()
   await expect(dialog).toBeHidden()
 
   const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
-  expect(subs.data.map(s => [s.code, s.display_name, s.status])).toEqual([[`${customer.external_id}-${plan.code}`, plan.name, 'active']])
+  expect(subs.data.map(s => [s.display_name, s.status])).toEqual([[plan.name, 'active']])
   await expect(page.getByRole('link', { name: plan.name })).toBeVisible()
 })
 
-// A customer has one plan at a time: their page offers "Put on a plan" only
-// while no subscription of theirs is active, so after a cancel it is back.
-test('a customer is offered a plan only while none is active', async ({ page }) => {
-  const plan = await createPlan()
+// A customer has one plan at a time: on a plan, their page offers Move, which
+// ends it and starts the new one; with none, it offers "Put on a plan".
+test('a customer on a plan is offered Move', async ({ page }) => {
+  const first = await createPlan()
+  const second = await createPlan()
   const customer = await createCustomer()
-  const sub = await api<Subscription>('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id })
+  await api('POST', `/customers/${customer.id}/plan`, { plan_id: first.id })
   await page.goto(`/customers/${customer.id}`)
-  await expect(page.getByRole('link', { name: 'Own name' })).toBeVisible()
+  await expect(page.getByRole('link', { name: first.name })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(0)
 
-  await api('POST', `/subscriptions/${sub.id}/cancel`)
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to another plan' })
+  await expect(dialog.getByRole('option', { name: first.name })).toHaveCount(0)
+  await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: second.name })
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}&status=active`)
+  expect(subs.data.map(s => s.display_name)).toEqual([second.name])
 
-  // The page still offers a plan after one is made elsewhere: the dialog
-  // shows the server's refusal.
-  await api('POST', '/subscriptions', { code: `again-${uniq()}`, display_name: 'Again', customer_id: customer.id, plan_id: plan.id })
-  await page.getByRole('button', { name: 'Put on a plan' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
-  await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
-  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
-  await expect(page.getByText('this customer already has an active subscription')).toBeVisible()
+  await api('DELETE', `/customers/${customer.id}/plan`)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Move', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
 })
 
 // A subscription bills nothing when it starts: its first invoice is its first

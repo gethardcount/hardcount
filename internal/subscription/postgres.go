@@ -94,7 +94,7 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 	}
 	defer postgres.Rollback(tx)
 
-	created, err := s.createInTx(ctx, tx, tenantID, sub)
+	created, err := s.CreateTx(ctx, tx, tenantID, sub)
 	if err != nil {
 		return domain.Subscription{}, err
 	}
@@ -112,7 +112,7 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 }
 
 // CreateForNewCustomerTx: see the Store interface. It reads the plan after
-// the customer-rules lock, as createInTx orders its locks, and FOR KEY SHARE,
+// the customer-rules lock, as CreateTx orders its locks, and FOR KEY SHARE,
 // so an archive of the plan (which locks it FOR UPDATE) waits for this
 // transaction.
 func (s *PostgresStore) CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
@@ -136,15 +136,14 @@ func (s *PostgresStore) CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, 
 	case status == domain.PlanArchived:
 		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
 	}
-	created, err := s.createInTx(ctx, tx, tenantID, sub)
+	created, err := s.CreateTx(ctx, tx, tenantID, sub)
 	return created, err == nil, err
 }
 
-// createInTx inserts the subscription row and its billing interval, and
-// queues subscription.created, on tx without committing, so the check of
-// CreateWithCheck runs on the same transaction. A record with no code takes
-// its id as its code: a plan set by a customer create names none.
-func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
+// CreateTx: see the Store interface. It runs on tx without committing, so
+// the check of CreateWithCheck, and a move's other writes, share its
+// transaction.
+func (s *PostgresStore) CreateTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
 	if sub.Code == "" {
@@ -331,9 +330,22 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 		return domain.Subscription{}, err
 	}
 	defer postgres.Rollback(tx)
+	canceled, err := s.CancelTx(ctx, tx, id, expected, at, billFn)
+	if err != nil {
+		return domain.Subscription{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Subscription{}, err
+	}
+	return canceled, nil
+}
 
+// CancelTx is CancelAtomicWithBill on the caller's transaction, which it
+// does not commit: a plan's end and a move run it under the customer-rules
+// lock, before their other writes.
+func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	var canceled domain.Subscription
-	err = scanSubRow(tx.QueryRowContext(ctx, `
+	err := scanSubRow(tx.QueryRowContext(ctx, `
 		UPDATE subscriptions
 		SET status = 'canceled', canceled_at = $1, updated_at = $1
 		WHERE id = $2
@@ -378,10 +390,21 @@ func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id s
 	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCanceled, canceled, map[string]any{"canceled_by": cancelActorLabel(ctx)}); err != nil {
 		return domain.Subscription{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
 	return canceled, nil
+}
+
+// WithCustomerRulesLock: see the Store interface.
+func (s *PostgresStore) WithCustomerRulesLock(ctx context.Context, tenantID, customerID string, fn func(tx *sql.Tx, status domain.CustomerStatus) error) error {
+	return s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
+		status, err := lockCustomerRulesTx(ctx, tx, tenantID, customerID)
+		if errors.Is(err, errs.ErrNotFound) {
+			return errs.NotFound("customer")
+		}
+		if err != nil {
+			return err
+		}
+		return fn(tx, status)
+	})
 }
 
 // WithTenantTx runs fn inside one tenant-scoped transaction: commit when fn

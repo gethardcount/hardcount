@@ -288,6 +288,7 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/members", s.membersH.Routes())
 			r.Mount("/customers", s.customerH.Routes())
 			r.Mount("/customers/{id}/usage", s.customerUsageH.CustomerUsageRoutes())
+			r.Mount("/customers/{id}/plan", s.subH.CustomerPlanRoutes())
 			r.Get("/customers/{id}/margin", s.providerCostH.Margin)
 			r.Mount("/provider-costs", s.providerCostH.Routes())
 			r.Mount("/customers/{customer_id}/payment-methods", s.paymentMethodsH.OperatorRoutes())

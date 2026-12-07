@@ -75,6 +75,7 @@ import type {
   CustomerBillingProfile,
   CustomerBillingProfileInput,
   CustomerOverview,
+  CustomerPlanChange,
   CustomerUsage,
   DeleteWebhookEndpoint200,
   DiscardHeldUsage200,
@@ -177,6 +178,7 @@ import type {
   MarginReport,
   MemberInvitation,
   Meter,
+  MoveCustomerPlanBody,
   PayloadTooLargeResponse,
   PaymentMethod,
   PlanDetail,
@@ -954,9 +956,11 @@ export const getUpdateCustomerUrl = (id: string,) => {
  * Changes only the fields you send. An empty `display_name` or `email`
  * is ignored, so you cannot clear the email here.
  *
- * - `status: archived` is refused with 409 `invalid_state` while the
- *   customer has an active subscription, which still bills.
- *   Cancel those subscriptions first.
+ * - `status: archived` ends the customer's plan in the same
+ *   transaction, as `DELETE /v1/customers/{id}/plan` does: the usage
+ *   so far is billed on a final invoice, paid from credit, and
+ *   `subscription.canceled` is sent. Unpaid invoices stay owed.
+ *   `status: active` gives no plan back.
  * - `additional_emails` replaces the whole CC list; `[]` clears it.
  *   Entries are lowercased and deduplicated, and may not equal the
  *   primary email. More than 10 after deduplication is refused with
@@ -1031,6 +1035,168 @@ export const useUpdateCustomer = <TError = Error | UnauthorizedResponse | Forbid
         TContext
       > => {
       return useMutation(getUpdateCustomerMutationOptions(options), queryClient);
+    }
+
+export const getMoveCustomerPlanUrl = (id: string,) => {
+
+
+
+
+  return `/v1/customers/${id}/plan`
+}
+
+/**
+ * Puts the customer on `plan_id` now, or gives a plan to a customer
+ * with none. A customer already on the plan is left as they are.
+ *
+ * A customer on another plan has it ended first, in the same
+ * transaction: the usage so far is billed on a final invoice at the
+ * old plan's prices, paid from credit, as when a plan ends. The new
+ * plan's first month runs from 00:00 today, in the account's time
+ * zone, to the 1st, and bills usage from the move. A meter only the
+ * new plan prices is billed from 00:00 today.
+ *
+ * Sends `subscription.canceled` for the old plan, then
+ * `subscription.created` for the new one.
+ * @summary Move a customer to a plan
+ */
+export const moveCustomerPlan = async (id: string,
+    moveCustomerPlanBody: MoveCustomerPlanBody, options?: RequestInit): Promise<CustomerPlanChange> => {
+
+  return orvalClient<CustomerPlanChange>(getMoveCustomerPlanUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(moveCustomerPlanBody)
+  }
+);}
+
+
+
+
+
+export const getMoveCustomerPlanMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveCustomerPlan>>, TError,{id: string;data: MoveCustomerPlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof moveCustomerPlan>>, TError,{id: string;data: MoveCustomerPlanBody}, TContext> => {
+
+const mutationKey = ['moveCustomerPlan'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof moveCustomerPlan>>, {id: string;data: MoveCustomerPlanBody}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  moveCustomerPlan(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MoveCustomerPlanMutationResult = NonNullable<Awaited<ReturnType<typeof moveCustomerPlan>>>
+    export type MoveCustomerPlanMutationBody = MoveCustomerPlanBody
+    export type MoveCustomerPlanMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary Move a customer to a plan
+ */
+export const useMoveCustomerPlan = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveCustomerPlan>>, TError,{id: string;data: MoveCustomerPlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof moveCustomerPlan>>,
+        TError,
+        {id: string;data: MoveCustomerPlanBody},
+        TContext
+      > => {
+      return useMutation(getMoveCustomerPlanMutationOptions(options), queryClient);
+    }
+
+export const getEndCustomerPlanUrl = (id: string,) => {
+
+
+
+
+  return `/v1/customers/${id}/plan`
+}
+
+/**
+ * Ends the customer's plan now and keeps the customer. The usage so
+ * far is billed on a final invoice at the plan's prices, paid from
+ * credit; what credit does not cover stays owed. A customer with no
+ * plan is left as they are. Takes no body.
+ *
+ * Sends `subscription.canceled`. The customer's usage after this is
+ * recorded and not billed, and the gate refuses them.
+ * @summary End a customer's plan
+ */
+export const endCustomerPlan = async (id: string, options?: RequestInit): Promise<CustomerPlanChange> => {
+
+  return orvalClient<CustomerPlanChange>(getEndCustomerPlanUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getEndCustomerPlanMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endCustomerPlan>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof endCustomerPlan>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['endCustomerPlan'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof endCustomerPlan>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  endCustomerPlan(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EndCustomerPlanMutationResult = NonNullable<Awaited<ReturnType<typeof endCustomerPlan>>>
+
+    export type EndCustomerPlanMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary End a customer's plan
+ */
+export const useEndCustomerPlan = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endCustomerPlan>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof endCustomerPlan>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getEndCustomerPlanMutationOptions(options), queryClient);
     }
 
 export const getUpsertCustomerBillingProfileUrl = (id: string,) => {

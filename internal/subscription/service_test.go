@@ -48,6 +48,28 @@ func (m *memStore) CreateForNewCustomerTx(context.Context, *sql.Tx, string, doma
 	return domain.Subscription{}, false, fmt.Errorf("memStore: CreateForNewCustomerTx is not modelled")
 }
 
+// The plan change's store methods (a move, a plan's end, the archive) are
+// not modelled either: the integration tests run them on Postgres.
+func (m *memStore) CreateTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, error) {
+	return domain.Subscription{}, fmt.Errorf("memStore: CreateTx is not modelled")
+}
+
+func (m *memStore) CancelTx(context.Context, *sql.Tx, string, PeriodSnapshot, time.Time, func(*sql.Tx, domain.Subscription) error) (domain.Subscription, error) {
+	return domain.Subscription{}, fmt.Errorf("memStore: CancelTx is not modelled")
+}
+
+func (m *memStore) WithCustomerRulesLock(context.Context, string, string, func(*sql.Tx, domain.CustomerStatus) error) error {
+	return fmt.Errorf("memStore: WithCustomerRulesLock is not modelled")
+}
+
+func (m *memStore) ActiveByCustomer(context.Context, string, string) (domain.Subscription, bool, error) {
+	return domain.Subscription{}, false, fmt.Errorf("memStore: ActiveByCustomer is not modelled")
+}
+
+func (m *memStore) ActiveByCustomerTx(context.Context, *sql.Tx, string) (domain.Subscription, bool, error) {
+	return domain.Subscription{}, false, fmt.Errorf("memStore: ActiveByCustomerTx is not modelled")
+}
+
 func (m *memStore) CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	created, err := m.create(ctx, tenantID, s)
 	if err != nil {

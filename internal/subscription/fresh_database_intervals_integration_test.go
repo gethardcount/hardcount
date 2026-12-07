@@ -22,7 +22,7 @@ import (
 // the table: every subscription has an interval, every active one has
 // exactly one open one, and a canceled one has none.
 //
-// Mutation check: drop the intervalOpen call in createInTx and this fails.
+// Mutation check: drop the intervalOpen call in CreateTx and this fails.
 func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
