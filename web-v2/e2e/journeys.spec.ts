@@ -172,6 +172,15 @@ test('a customer is offered a plan only while none is active', async ({ page }) 
   await api('POST', `/subscriptions/${sub.id}/cancel`)
   await page.reload()
   await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
+
+  // The page still offers a plan after one is made elsewhere: the dialog
+  // shows the server's refusal.
+  await api('POST', '/subscriptions', { code: `again-${uniq()}`, display_name: 'Again', customer_id: customer.id, plan_id: plan.id })
+  await page.getByRole('button', { name: 'Put on a plan' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
+  await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
+  await expect(page.getByText('this customer already has an active subscription')).toBeVisible()
 })
 
 // A subscription bills nothing when it starts: its first invoice is its first

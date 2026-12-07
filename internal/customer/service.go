@@ -86,12 +86,11 @@ type SubscriptionCurrency struct {
 // holds it (Store.WithCustomerRulesLock). Subscription creates hold the same
 // lock, so the answer counts every one that committed first.
 type SubscriptionChecker interface {
-	// NonTerminalForCustomer returns the subscriptions that still bill: the
-	// active ones.
+	// NonTerminalForCustomer returns the subscription that still bills, the
+	// active one; empty when there is none.
 	NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]NonTerminalSubscription, error)
-	// PlanCurrencies returns the plan currencies of every active
-	// subscription of the customer, however many, a pending plan
-	// change's plan included (ADR-100).
+	// PlanCurrencies returns the plan currency of the customer's active
+	// subscription; empty when there is none (ADR-100).
 	PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]SubscriptionCurrency, error)
 }
 
@@ -558,11 +557,11 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 }
 
 // checkProfileCurrency refuses a profile currency that differs from the plan
-// currency of the customer's active subscription (InvalidState). The profile currency replaces the plan currency on every
-// invoice, so a mismatch would relabel plan prices without conversion
-// ($100 invoiced as €100). An empty currency checks nothing, and a currency
-// with no checker wired is refused. UpsertBillingProfile calls it under the
-// customer-rules lock.
+// currency of the customer's active subscription (InvalidState). The profile
+// currency replaces the plan currency on every invoice, so a mismatch would
+// relabel plan prices without conversion ($100 invoiced as €100). An empty
+// currency checks nothing, and a currency with no checker wired is refused.
+// UpsertBillingProfile calls it under the customer-rules lock.
 func (s *Service) checkProfileCurrency(ctx context.Context, tx *sql.Tx, bp domain.CustomerBillingProfile) error {
 	if bp.Currency == "" {
 		return nil

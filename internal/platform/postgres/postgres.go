@@ -201,9 +201,8 @@ func IsLockTimeout(err error) bool {
 // UniqueViolationConstraint returns the constraint name if err is a Postgres
 // unique violation (SQLSTATE 23505), and "" otherwise. Use it to tell apart
 // several unique constraints on one table. For example, subscriptions has
-// both (tenant_id, code) and a partial unique (tenant_id, customer_id,
-// plan_id) for live statuses, and the callers need to return distinct
-// errors.
+// both (tenant_id, livemode, code) and a partial unique (customer_id) on
+// active rows, and the create answers a distinct error for each.
 func UniqueViolationConstraint(err error) string {
 	if err == nil {
 		return ""

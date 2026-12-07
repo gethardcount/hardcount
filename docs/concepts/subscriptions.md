@@ -7,8 +7,9 @@ happens when the subscription is canceled.
 A subscription holds one plan, set when it is created (`plan_id`). Its
 usage is billed by the plan's prices at the end of each period. A customer
 has one active subscription at a time: a second create answers
-`409 customer_has_plan`. To bill a customer for more meters, price them on
-their plan.
+`409 customer_has_plan`. To bill a customer for more meters, put them on a
+plan that prices them: cancel the subscription, then create one on that
+plan.
 
 ## Statuses
 

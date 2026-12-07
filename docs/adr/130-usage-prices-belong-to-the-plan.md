@@ -856,8 +856,8 @@ The breaks that concerned moving 0.8.x data went with the clean break.
   section 7). It takes its clock
   row first, which orders it against price writes, override writes and
   subscription creates on the clock (section 8).
-- *Resolved 2026-12-07 (amendment below): a customer has one plan, so a
-  price write runs no overlap check and this race is gone.*
+- *The item below no longer holds (2026-12-07 amendment below): a customer
+  has one plan, so a price write runs no overlap check.*
 - **Price add against a concurrent subscription create is check-then-act.**
   A price for a meter new to a used plan runs the overlap check for every
   customer on the plan (409 `meter_overlap`). A writer that puts a plan on

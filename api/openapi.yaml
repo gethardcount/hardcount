@@ -909,9 +909,8 @@ components:
         returns a subscription returns this object.
 
         A subscription bills in one currency, the currency of its plan. A
-        customer who needs two plans has two subscriptions. A customer has
-        at most one `active` subscription on a plan, and two may not bill
-        the same meter. Usage is invoiced when a period ends.
+        customer has one `active` subscription at a time, so one plan.
+        Usage is invoiced when a period ends.
       required: [id, code, display_name, customer_id, status, created_at, updated_at]
       properties:
         id:
@@ -4010,11 +4009,8 @@ components:
           type: object
           description: |
             The window the response covers. With no `from` and `to`
-            (`current_billing_cycle`), each subscription is rated over its
-            own current billing period, and the period runs from the
-            earliest start to the latest end of those periods. A meter's
-            totals and daily `buckets` cover its own subscription's whole
-            period.
+            (`current_billing_cycle`), it is the current billing period of
+            the customer's active subscription.
           required: [from, to, source]
           properties:
             from:
@@ -14611,9 +14607,10 @@ paths:
         bill it; bill it with a one-off invoice if needed. Its 201 carries
         the `billing_status` Hardcount found (see the `billing_status`
         field): `after_close` while the subscription that invoiced the
-        period is active, and `outside_subscription` once it has ended. If another subscription has a billing period that holds the
-        event's time and is not invoiced yet, that period decides the status
-        instead.
+        period is active, and `outside_subscription` once it has ended. If
+        the customer's active subscription has a billing period that holds
+        the event's time and is not invoiced yet, that period decides the
+        status instead.
 
         Uses the same idempotency keys as `POST /v1/usage-events` and the
         batch route: a repeated `idempotency_key` returns 200 with the

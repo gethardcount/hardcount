@@ -1,12 +1,12 @@
 -- +goose Up
--- A customer now has one active subscription at a time, and 00283 builds the
--- unique index that holds it. The DO block stops the migration, which then
--- changes nothing, while any customer has two or more, and names each
--- customer and subscription. Which one to keep is the operator's choice, so
--- the upgrade does not pick: they cancel one on v0.12.0 (which bills its
--- usage so far), or move its prices onto the other plan first. The table
--- forces row-level security, so the bypass is turned on to read every
--- account's rows.
+-- Stops the upgrade, changing nothing, while any customer has two or more
+-- active subscriptions, and names each customer and subscription: a customer
+-- now has one at a time, and 00283 builds the unique index that holds it.
+-- Which one to keep is the operator's choice, so the upgrade does not pick:
+-- on v0.12.0 they cancel the others (each cancel bills its usage so far), or
+-- put the customer on a new plan that holds every price (docs/upgrades.md).
+-- The table forces row-level security, so the bypass is turned on to read
+-- every account's rows.
 SET LOCAL app.bypass_rls = 'on';
 
 -- +goose StatementBegin

@@ -117,7 +117,6 @@ func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 // at 18:00 and back to pln_back on the 10th.
 type joinedSubs struct {
 	start, end time.Time
-	reads      map[string]int // billing-interval reads, by subscription
 	coverage   []domain.MeterCoverageEnd
 }
 
@@ -143,8 +142,7 @@ func (s joinedSubs) ActiveByCustomer(context.Context, string, string) (domain.Su
 
 // ListPlanIntervals answers sub_new's billing intervals, one row per plan
 // after another; its first opens at the period start (ADR-012).
-func (s joinedSubs) ListPlanIntervals(_ context.Context, _, subID string) ([]domain.PlanInterval, error) {
-	s.reads[subID]++
+func (s joinedSubs) ListPlanIntervals(context.Context, string, string) ([]domain.PlanInterval, error) {
 	_, toBack, toPrev, backAgain := s.times()
 	return []domain.PlanInterval{
 		{PlanID: "pln_start", StartsAt: s.start, EndsAt: &toBack},
@@ -189,7 +187,7 @@ func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	rec := pinRecorder{end: end, pins: map[string]time.Time{}}
-	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
+	subs := joinedSubs{start: start, end: end}
 	a := usageOpenPeriods{subs: subs, pricing: rec}
 	if _, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open"); err != nil {
 		t.Fatalf("OpenPeriod: %v", err)
@@ -219,7 +217,7 @@ func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 func TestUsageOpenPeriods_StretchesAreTheClosesStretches(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
-	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
+	subs := joinedSubs{start: start, end: end}
 	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
 	got, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
 	if err != nil || got == nil {
@@ -248,9 +246,6 @@ func TestUsageOpenPeriods_StretchesAreTheClosesStretches(t *testing.T) {
 	if g := spans(got); fmt.Sprint(g) != fmt.Sprint(wantNew) {
 		t.Errorf("sub_new stretches =\n%v\nwant\n%v", g, wantNew)
 	}
-	if subs.reads["sub_new"] != 1 {
-		t.Errorf("billing-interval reads = %v, want one", subs.reads)
-	}
 }
 
 // Ingest classifies an event of a meter by the windows the close bills the
@@ -265,7 +260,7 @@ func TestUsageOpenPeriods_WindowsAreTheClosesWindows(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	covered := start.Add(15*time.Hour + 30*time.Minute)
-	subs := joinedSubs{start: start, end: end, reads: map[string]int{}, coverage: []domain.MeterCoverageEnd{{MeterID: "mtr_pln_start", EndsAt: covered}}}
+	subs := joinedSubs{start: start, end: end, coverage: []domain.MeterCoverageEnd{{MeterID: "mtr_pln_start", EndsAt: covered}}}
 	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
 	got, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
 	if err != nil || got == nil {

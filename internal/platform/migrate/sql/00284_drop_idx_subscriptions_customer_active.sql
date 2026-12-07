@@ -1,5 +1,5 @@
--- 00263's plain index on the same rows: 00283's unique index serves its
--- reads.
+-- Drops 00263's plain index on the same rows: 00283's unique index serves
+-- its reads.
 -- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = 0;

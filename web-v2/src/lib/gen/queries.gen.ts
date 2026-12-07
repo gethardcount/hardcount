@@ -6307,9 +6307,10 @@ export const getBackfillUsageEventUrl = () => {
  * bill it; bill it with a one-off invoice if needed. Its 201 carries
  * the `billing_status` Hardcount found (see the `billing_status`
  * field): `after_close` while the subscription that invoiced the
- * period is active, and `outside_subscription` once it has ended. If another subscription has a billing period that holds the
- * event's time and is not invoiced yet, that period decides the status
- * instead.
+ * period is active, and `outside_subscription` once it has ended. If
+ * the customer's active subscription has a billing period that holds
+ * the event's time and is not invoiced yet, that period decides the
+ * status instead.
  *
  * Uses the same idempotency keys as `POST /v1/usage-events` and the
  * batch route: a repeated `idempotency_key` returns 200 with the

@@ -10,10 +10,9 @@ import { rollingWindow, type EffectiveNow } from './effectiveNow'
 // that show per-customer usage anchor it to the billing period too (Orb's
 // customer costs, Lago's current usage). The rolling presets stay as options.
 //
-// With several subscriptions on different anchors there is no single
-// customer period: "current period" is the cycle of the subscription whose
-// cycle started last (the server's GET /v1/customers/{id}/usage default), and
-// the cards print that window so the figure is never unlabelled.
+// "Current period" is the cycle of the customer's active subscription (the
+// server's GET /v1/customers/{id}/usage default), and the cards print that
+// window so the figure is never unlabelled.
 
 // InvoicePeriodRow is the slice of an invoice these helpers read.
 export interface InvoicePeriodRow {

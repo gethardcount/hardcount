@@ -58,9 +58,9 @@ type Engine struct {
 	profiles      BillingProfileReader
 	// creditBalances and customerSubs are the two reads LiveCreditBalance
 	// composes (live_balance.go): the customer's spendable credit per
-	// currency, and the customer's subscriptions.
+	// currency, and the customer's active subscription.
 	creditBalances CreditBalanceReader
-	customerSubs   CustomerSubscriptionLister
+	customerSubs   ActiveSubscriptionReader
 	taxProviders   TaxProviderResolver
 	taxCalcStore   TaxCalculationWriter
 	clock          clock.Clock

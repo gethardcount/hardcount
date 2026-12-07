@@ -135,7 +135,7 @@ active subscription. For each one, on v0.12.0, do one of these:
   them on the new plan. The final invoices bill the usage up to the
   cancels, and the new plan bills it from then on.
 
-When the query shows no rows, upgrade.
+When the query shows no rows, stop every copy of v0.12.0 and upgrade.
 
 **There is no statement to fix this by hand.** A subscription canceled in
 SQL gets no final invoice, so its usage since its period began is never
@@ -146,10 +146,7 @@ one active subscription, and these customers have more`, it changed
 nothing, and the migrations before it stay applied. v0.12.0 does not run on
 this database. Restore the backup you took before the upgrade, start
 v0.12.0, do one of the steps above for each customer the error names, and
-upgrade again. A customer who gets a second active subscription while the
-upgrade runs stops the next migration, 00283, with `could not create unique
-index "idx_subscriptions_one_active_per_customer"` and their customer ID.
-The same steps apply.
+upgrade again.
 
 ### Migration 00281: credit notes only record refunds
 

@@ -109,24 +109,6 @@ func (f *customerUsageFixture) seedCustomerWithSubIn(
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	planID, subID = f.seedSubIn(t, ctx, cust.ID, planCode, prices, currency, cycleStart, cycleEnd)
-	return cust.ID, planID, subID
-}
-
-// seedSubIn creates a plan with prices in currency and an active
-// subscription of custID on it with a current billing cycle of
-// [cycleStart, cycleEnd). The subscription and its billing interval are
-// written directly.
-func (f *customerUsageFixture) seedSubIn(
-	t *testing.T,
-	ctx context.Context,
-	custID string,
-	planCode string,
-	prices []pricing.PriceInput,
-	currency string,
-	cycleStart, cycleEnd time.Time,
-) (planID, subID string) {
-	t.Helper()
 	plan, _, err := f.pricingSvc.CreatePlan(ctx, f.tenantID, pricing.CreatePlanInput{
 		Code:     planCode,
 		Name:     planCode,
@@ -151,7 +133,7 @@ func (f *customerUsageFixture) seedSubIn(
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $8, $9, $9)
-	`, subID, f.tenantID, "code-"+planCode, planCode+"-sub", custID, plan.ID,
+	`, subID, f.tenantID, "code-"+planCode, planCode+"-sub", cust.ID, plan.ID,
 		cycleStart, cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)
@@ -166,7 +148,7 @@ func (f *customerUsageFixture) seedSubIn(
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit sub: %v", err)
 	}
-	return plan.ID, subID
+	return cust.ID, plan.ID, subID
 }
 
 func TestCustomerUsage_SingleMeterFlatParity(t *testing.T) {
@@ -398,4 +380,3 @@ func TestCustomerUsage_ExplicitWindowLeavesOutACanceledSubscription(t *testing.T
 			res.Period.Source, res.Totals, len(res.Meters), len(res.Subscriptions), res.Warnings)
 	}
 }
-

@@ -1,9 +1,9 @@
--- One active subscription per customer: a customer has one plan at a time.
--- The index makes a second active subscription fail in its own transaction,
--- whatever wrote it (subscription.createInTx answers 409 customer_has_plan).
--- 00282 refused any customer who already had two, so the build finds none
--- unless one is created while the upgrade runs; it then fails, naming the
--- customer, and running the upgrade again after the fix builds it.
+-- Builds the unique index that gives a customer one active subscription, so
+-- a second fails in its own transaction, whatever wrote it
+-- (subscription.createInTx answers 409 customer_has_plan). 00282 refused any
+-- customer who already had two. If a copy of v0.12.0 left running makes one
+-- during the upgrade, the build fails naming the customer, and the next run,
+-- after a cancel, builds it.
 -- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = 0;

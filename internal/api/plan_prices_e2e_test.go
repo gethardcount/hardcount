@@ -445,22 +445,6 @@ func (r *ppRig) count(query string, args ...any) int {
 	return n
 }
 
-func (r *ppRig) exec(query string, args ...any) {
-	r.t.Helper()
-	ctx := context.Background()
-	tx, err := r.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		r.t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-		r.t.Fatalf("%s: %v", query, err)
-	}
-	if err := tx.Commit(); err != nil {
-		r.t.Fatalf("commit: %v", err)
-	}
-}
-
 // priceOf is the content GET /v1/plans/{id} shows for the price.
 func (r *ppRig) priceOf(planID, priceID string) map[string]any {
 	r.t.Helper()

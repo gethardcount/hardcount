@@ -223,18 +223,18 @@ func TestPreviewService_ResolveSubscription(t *testing.T) {
 		}
 	})
 
-	t.Run("implicit with zero subs returns coded error", func(t *testing.T) {
-		svc := &PreviewService{
-			subscriptions: &stubSubscriptions{
-				byCustomerID: map[string]domain.Subscription{},
-			},
-		}
-		_, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
-		if err == nil {
-			t.Fatal("expected error")
-		}
-		if errs.Code(err) != "customer_has_no_subscription" {
-			t.Errorf("code: got %q want customer_has_no_subscription", errs.Code(err))
+	t.Run("implicit with no active sub, or one with no period, returns coded error", func(t *testing.T) {
+		noPeriod := subActive
+		noPeriod.CurrentBillingPeriodStart, noPeriod.CurrentBillingPeriodEnd = nil, nil
+		for name, active := range map[string]map[string]domain.Subscription{
+			"none":      {},
+			"no period": {"hc_cus_abc": noPeriod},
+		} {
+			svc := &PreviewService{subscriptions: &stubSubscriptions{byCustomerID: active}}
+			_, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
+			if errs.Code(err) != "customer_has_no_subscription" {
+				t.Errorf("%s: code %q (err %v), want customer_has_no_subscription", name, errs.Code(err), err)
+			}
 		}
 	})
 }

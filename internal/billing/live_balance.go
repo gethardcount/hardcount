@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // CreditBalanceReader reads the credit a customer can spend right now, per
@@ -23,15 +22,15 @@ type CreditBalanceReader interface {
 	BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
-// CustomerSubscriptionLister lists a customer's subscriptions. Implemented by
-// *subscription.PostgresStore.
-type CustomerSubscriptionLister interface {
-	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
+// ActiveSubscriptionReader reads a customer's active subscription; found is
+// false when there is none. Implemented by *subscription.PostgresStore.
+type ActiveSubscriptionReader interface {
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
 }
 
 // SetLiveBalanceReaders wires the two reads LiveCreditBalance composes.
 // Required by the boot wiring check.
-func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs CustomerSubscriptionLister) {
+func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveSubscriptionReader) {
 	e.creditBalances = credits
 	e.customerSubs = subs
 }
@@ -148,19 +147,13 @@ func (u unbilledUsage) in(currency string) int64 {
 // unbilled reads the customer's active subscription and its unbilled usage.
 // A customer has at most one (migration 00283's unique index).
 func (e *Engine) unbilled(ctx context.Context, tenantID, customerID string) (unbilledUsage, error) {
-	subs, _, err := e.customerSubs.List(ctx, subscription.ListFilter{
-		TenantID:   tenantID,
-		CustomerID: customerID,
-		Status:     string(domain.SubscriptionActive),
-		Limit:      1,
-	})
+	sub, found, err := e.customerSubs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
 		return unbilledUsage{}, fmt.Errorf("live credit balance: read the active subscription: %w", err)
 	}
-	if len(subs) == 0 {
+	if !found {
 		return unbilledUsage{}, nil
 	}
-	sub := subs[0]
 	cents, planCurrency, err := e.unbilledUsageCents(ctx, sub)
 	if err != nil {
 		return unbilledUsage{}, fmt.Errorf("live credit balance: subscription %s: %w", sub.ID, err)

@@ -303,7 +303,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		// Archived customer = no new subscriptions (ADR-067). The store
 		// refuses it again under the customer-rules lock (createInTx), which
 		// closes the race with an archive; this check answers first, before
-		// the plan reads and the meter check.
+		// the plan read.
 		if cust.Status == domain.CustomerStatusArchived {
 			return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive the customer before creating a subscription")
 		}

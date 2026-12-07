@@ -1051,12 +1051,11 @@ type usagePriceReader interface {
 //   - where the customer's earlier subscriptions stopped covering a meter in
 //     the period.
 //
-// Then, in one more transaction, it reads each plan's prices at the plan's
-// pin of the period (ADR-130 §4). Each set of prices records whether its pin
-// had passed. From the meters the plans price at their pins, it builds the
-// period's usage windows, the same ones the close uses
-// (billing.PeriodPlan.UsageWindows). nil: no active subscription with a
-// current period.
+// Then it reads each plan's prices at the plan's pin of the period (ADR-130
+// §4). Each set of prices records whether its pin had passed. From the
+// meters the plans price at their pins, it builds the period's usage
+// windows, the same ones the close uses (billing.PeriodPlan.UsageWindows).
+// nil: no active subscription with a current period.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {

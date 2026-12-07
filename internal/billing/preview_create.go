@@ -64,9 +64,8 @@ type CreatePreviewPeriod struct {
 //
 //   - CustomerID: required. The customer to preview against. Cross-tenant
 //     IDs surface as 404 via the RLS-safe customer lookup.
-//   - SubscriptionID: optional. When omitted, the service picks the
-//     customer's primary active subscription (most recent
-//     cycle start wins). When passed, the service verifies the sub
+//   - SubscriptionID: optional. When omitted, the service uses the
+//     customer's active subscription. When passed, the service verifies the sub
 //     belongs to the customer (defensive against the rare double-typo
 //     case).
 //   - Period: optional. Defaults to the resolved subscription's current
@@ -81,7 +80,7 @@ type CreatePreviewRequest struct {
 // CreatePreview produces a dry-run invoice preview for the customer's
 // next billing event. Composition order:
 //  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. Subscription resolution (explicit ID, or pick primary active sub).
+//  2. Subscription resolution (explicit ID, or the active subscription).
 //  3. Period resolution (explicit window, or sub's current cycle).
 //  4. Defer to the engine: previewCycle (mirrors the cycle close) for the
 //     default window, previewWithWindow for an explicit one.
@@ -147,7 +146,9 @@ func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, cust
 	if err != nil {
 		return domain.Subscription{}, fmt.Errorf("read the active subscription: %w", err)
 	}
-	if !found {
+	// An active subscription with no current period (old data) has nothing
+	// to preview either: the same answer customer usage gives.
+	if !found || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return domain.Subscription{}, errs.Invalid(
 			"customer_id",
 			"customer has no active subscription; pass subscription_id explicitly to preview a non-active sub",
