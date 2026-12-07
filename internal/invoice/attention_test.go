@@ -1370,8 +1370,8 @@ func lostDispute(closedAt time.Time) *domain.InvoiceDispute {
 // TestClassifyDisputeLost: a lost dispute raises dispute_lost on the paid
 // invoice, through the terminal-status early return that hides every other
 // payment notice there. Critical, no action button (the decision is the
-// operator's), the amount in the sentence and the Stripe dispute id in
-// Detail. Without a lost dispute a paid invoice stays quiet. (An anomaly on
+// operator's, in their own books), the amount in the sentence and the
+// Stripe dispute id in Detail. Without a lost dispute a paid invoice stays quiet. (An anomaly on
 // the same invoice, and an invoice that bought prepaid credit, have their own
 // tests below.)
 func TestClassifyDisputeLost(t *testing.T) {
@@ -1395,8 +1395,8 @@ func TestClassifyDisputeLost(t *testing.T) {
 		if !strings.Contains(att.Message, domain.FormatMoneyMinor(4500, "USD")) {
 			t.Errorf("message %q does not state the amount taken back", att.Message)
 		}
-		if !strings.Contains(att.Detail, "du_lost_1") || !strings.Contains(att.Detail, "not as a card refund") {
-			t.Errorf("detail %q must name the Stripe dispute and warn against a card refund", att.Detail)
+		if !strings.Contains(att.Message, "record the loss in your own books") || !strings.Contains(att.Detail, "du_lost_1") {
+			t.Errorf("message %q must say to record the loss in the operator's own books, and detail %q name the Stripe dispute", att.Message, att.Detail)
 		}
 		if att.Since == nil || !att.Since.Equal(closedAt) {
 			t.Errorf("since = %v, want the close %s", att.Since, closedAt)

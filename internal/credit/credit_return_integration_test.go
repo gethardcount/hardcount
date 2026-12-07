@@ -92,8 +92,11 @@ func (r *returnRig) void(ctx context.Context, cust, inv string) domain.CreditRet
 	return res
 }
 
-// creditNote runs the credit-note grant on its own transaction. A paid note
-// needs invoiceTotal, the base of its pro-rata split; pass 0 for an unpaid one.
+// creditNote writes a credit note's return on its own transaction, as a
+// note's issue did before credit notes stopped adding to the balance. The
+// store still reads and refuses such returns, which earlier releases wrote.
+// A paid note needs invoiceTotal, the base of its pro-rata split; pass 0 for
+// an unpaid one.
 func (r *returnRig) creditNote(cust, inv, cnID string, cents int64, paid bool, invoiceTotal int64) (domain.CreditReturn, error) {
 	r.t.Helper()
 	return r.creditNoteAt(r.ctx, cust, inv, cnID, cents, paid, invoiceTotal)
@@ -106,9 +109,9 @@ func (r *returnRig) creditNoteAt(ctx context.Context, cust, inv, cnID string, ce
 		r.t.Fatalf("begin: %v", err)
 	}
 	defer postgres.Rollback(tx)
-	res, err := r.svc.GrantForCreditNoteTx(ctx, tx, r.tenantID, cnID, credit.CreditNoteReturnInput{
+	_, res, err := r.store.ReturnCreditTx(ctx, tx, r.tenantID, credit.ReturnEntry{
 		CustomerID: cust, Currency: "USD", AmountCents: cents, Description: "Credit note " + cnID, InvoiceID: inv,
-		InvoicePaid: paid, InvoiceTotalCents: invoiceTotal,
+		SourceCreditNoteID: cnID, PaidInvoice: paid, InvoiceTotalCents: invoiceTotal,
 	})
 	if err != nil {
 		return domain.CreditReturn{}, err

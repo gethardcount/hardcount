@@ -872,7 +872,7 @@ func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 		r := newOutsideRig(t, "Failed Read Linked")
 		inv, pi := r.topup(t, 9000, 10000, 0)
 		row := r.lateRefund(t, inv.ID, pi, 4500)
-		r.svc = flakySvc(r, 3) // Create's checks read the invoice twice first
+		r.svc = flakySvc(r, 2) // Create's check reads the invoice once first
 		if cn, err := r.link(inv.ID, pi, row); err == nil {
 			t.Errorf("linked create with the invoice unread: %+v, want an error", cn)
 		}

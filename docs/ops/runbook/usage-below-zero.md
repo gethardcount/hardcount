@@ -82,20 +82,16 @@ which bill the stored usage less what the invoices billed. Without that
 event, they would bill it wrong by the amount of this fix.
 
 - **The corrected usage was billed on an earlier invoice:**
-  1. Create a credit note on that invoice (`POST /v1/credit-notes` with
-     `invoice_id`, a `reason` and `lines`), then issue it
-     (`POST /v1/credit-notes/{id}/issue`).
+  1. Give the customer what that usage cost as credit: **Grant credit** on
+     the customer's page, or `POST /v1/credits/grant` in the invoice's
+     currency, with a `description` that names the invoice.
      - Credit the row's `quantity` (the part below zero, per price),
        priced as the earlier invoice priced it. The rest of the correction
        already cancelled out this period's usage.
      - For example: usage 100, a correction of -150, and the row shows
        -50. Credit 50 units.
-     - With no `refund_amount_cents`, no money moves. On a paid invoice
-       the credit goes to the customer's balance. On an unpaid one it
-       lowers what is due ([Credit notes](../../concepts/invoices.md#credit-notes)).
-       Before you set a refund, check the payment in Stripe: a refund made
-       there already is recorded instead
-       ([A refund made in Stripe](refund-made-in-stripe.md)).
+     - If the invoice is still unpaid, the next billing run pays it from
+       that credit.
   2. For each price you credited, [send an event](#send-the-matching-event)
      of the quantity you credited. The period's stored usage for that
      price is then what its invoice billed.
@@ -132,8 +128,8 @@ time.
 
 ## Verify
 
-The credit note is issued on the earlier invoice, and the customer's
-balance or refund shows it. For a correction sent by mistake, the
+The grant, with a description that names the earlier invoice, is in the
+customer's credit balance. For a correction sent by mistake, the
 late-usage one-off invoice is `finalized` or `paid`. Either way, the
 event from [Send the matching event](#send-the-matching-event) is in the
 Check's event list.

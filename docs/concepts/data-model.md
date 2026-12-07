@@ -57,7 +57,7 @@ stores the IDs they point to.
 | Subscription | Puts a customer on one plan. A customer can have several, on plans that share no meter. | You | `hc_sub_` |
 | Usage event | One "this customer used this much" record, sent by your app or a LiteLLM proxy. | You | `hc_evt_` |
 | Invoice | A bill for one customer. Its lines say what each part costs. | Hardcount, at each period end and at a cancel. You, for a one-off invoice. | `hc_inv_` |
-| Credit note | A document that lowers what a customer owes on an invoice, or refunds a paid one. | You. Hardcount, for a refund made in Stripe. | `hc_cn_` |
+| Credit note | A document that records money given back on a paid invoice. | Hardcount, for a refund made in Stripe or a dispute lost on a top-up. You, for a top-up's unused credit refunded or a refund made in Stripe that Hardcount flagged. | `hc_cn_` |
 | Credit ledger entry | One change to a customer's prepaid credit: a grant (credit added), a use, an expiry or an adjustment. | You, for grants and adjustments. Hardcount, for uses, expiries and prepaid commits (credit the customer pays for up front). | `hc_ccl_` |
 | Payment method | A card the customer saved through Stripe. | The customer, on a Stripe page | `hc_pm_` |
 

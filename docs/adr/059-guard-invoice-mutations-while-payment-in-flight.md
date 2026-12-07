@@ -1,7 +1,7 @@
 # ADR-059: Guard invoice mutations while a payment is in flight
 
 **Date:** 2026-06-22
-**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits)
+**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard))
 
 ## Summary
 
@@ -167,3 +167,11 @@ payment stand. A credit note an operator drafted before a charge started
 is held the same way: `Issue` leaves it a draft while the payment is in
 flight, and the operator issues it again once the payment settles. The
 stale-deferred-draft alarm under the follow-ups has nothing left to watch.
+
+## Amendment 2026-12-07: no credit note issue to guard
+
+Migration 00281 ends the hand-made credit note and its issue step, so the
+in-flight check on a credit note's issue is removed with it. The notes that
+remain need a paid invoice: a top-up's relief keeps its own in-flight and
+dispute checks, and a refund made in Stripe is recorded as Stripe reports
+it.

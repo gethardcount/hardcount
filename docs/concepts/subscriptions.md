@@ -61,8 +61,9 @@ collects that invoice like any other.
 - The cancel changes no invoice that already exists: an unpaid one stays
   owed, and a draft stays a draft until it is
   finalized.
-- To give money back, issue a credit note on the invoice, or grant credit
-  with `POST /v1/credits/grant`.
+- To give money back, grant credit with `POST /v1/credits/grant`: a
+  subscription's invoices are paid from credit
+  ([Usage invoices](payments.md#usage-invoices)).
 
 A cancel first bills any period that has already ended, as the billing run
 would have. If that period cannot be billed, the cancel is refused with

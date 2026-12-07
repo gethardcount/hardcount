@@ -16,8 +16,10 @@ import (
 )
 
 // A credit return hands back credit an invoice drew from the customer's
-// balance (ADR-132): a void (ReverseForInvoiceTx), or a credit note on the
-// invoice (GrantForCreditNoteTx). The part the invoice drew from credit
+// balance (ADR-132): a void (ReverseForInvoiceTx). A credit note on the
+// invoice wrote one too, until credit notes stopped adding to the balance;
+// the credit-note source and the paid-invoice share below are for that kind,
+// which no caller writes now. The part the invoice drew from credit
 // blocks goes back to those blocks, so it keeps their expiry and their kind.
 // The whole amount is still one grant row on the ledger, with the source id
 // the dedup indexes key on; that row is written with consumed_cents = the

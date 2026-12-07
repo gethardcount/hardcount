@@ -93,8 +93,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/stats", h.stats)
 	r.Get("/{id}", h.get)
 	r.Get("/{id}/pdf", h.downloadPDF)
-	r.Post("/{id}/issue", h.issue)
-	r.Post("/{id}/void", h.void)
 	r.Post("/{id}/retry-refund", h.retryRefund)
 	r.Post("/{id}/mark-returned-another-way", h.markReturnedAnotherWay)
 	r.Post("/{id}/attach-stripe-refund", h.attachStripeRefund)
@@ -103,9 +101,9 @@ func (h *Handler) Routes() chi.Router {
 }
 
 // CreateRequest is CreateInput plus the ADR-080 commit-relief block. The
-// two shapes are mutually exclusive: commit_relief routes to the dedicated
-// single-tx relief coordinator (lines are server-built there); everything
-// else is the ordinary line-based create.
+// two shapes are mutually exclusive: commit_relief refunds a top-up's unused
+// credit (its line is built by the server); stripe_refund_id records a refund
+// made in Stripe.
 type CreateRequest struct {
 	CreateInput
 	CommitRelief *CommitReliefInput `json:"commit_relief,omitempty"`
@@ -164,63 +162,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	input := req.CreateInput
-	// With auto_issue, the create and the issue run on a ctx the client
-	// cannot cancel (stepsBudget, as CreateRefund), so a disconnect cannot
-	// leave a draft half-way; the void after a failed issue takes its own
-	// (settleFailedIssue). A server stop between the create and the issue
-	// still leaves a draft and logs nothing; it shows as a draft in the
-	// credit notes list. A plain create is one transaction on the request.
-	// The create and the issue run on the request's instant; the detached
-	// context below (for auto_issue) carries it with it.
-	ctx := r.Context()
-	if input.AutoIssue {
-		var cancel context.CancelFunc
-		ctx, cancel = run.Detach(ctx, stepsBudget)
-		defer cancel()
-	}
-	cn, err := h.svc.Create(ctx, tenantID, input)
+	// A note that records a refund made in Stripe, issued in the transaction
+	// that creates it. The tax reversal after that commit runs on a ctx the
+	// client cannot cancel, so a disconnect cannot cut it short.
+	ctx, cancel := run.Detach(r.Context(), stepsBudget)
+	defer cancel()
+	cn, err := h.svc.Create(ctx, tenantID, req.CreateInput)
 	if err != nil {
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-
-	// Auto-issue if requested (create + issue in one call). A note linked to
-	// a refund made in Stripe comes back already issued: Create issues it on
-	// the transaction that creates it.
-	if input.AutoIssue && cn.Status == domain.CreditNoteDraft {
-		issued, err := h.svc.Issue(ctx, tenantID, cn.ID)
-		if err != nil {
-			// CN was created but issue failed: void the draft (settleFailedIssue,
-			// the same gate and remedy as CreateRefund). The void is itself a
-			// CAS-gated audited flip (svc.Void), so the created-then-voided pair
-			// leaves a truthful two-row trail.
-			note, out := h.svc.settleFailedIssue(ctx, tenantID, cn, err)
-			switch out {
-			case noteIssued:
-				// Issue committed and then failed: the note is issued, so
-				// answer with it, not with an error a client would retry.
-				respond.JSON(w, r, http.StatusCreated, note)
-			case draftStays:
-				// The draft stays (logged at ERROR), so a resend would make a
-				// second note: a lost deadlock or lock wait keeps the error
-				// the idempotency layer stores.
-				respond.FromError(w, r, err, "credit_note")
-			default:
-				// The draft is voided, so an issue that lost a deadlock or a
-				// lock wait may be sent again; the resend makes and issues a
-				// new note (ADR-136).
-				respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "credit_note")
-			}
-			return
-		}
-		// Issue() adds its own `credit_note.issued` row on its coordinator tx
-		// (or, when it defers, no row at all — the create row above is then the
-		// whole and accurate story).
-		respond.JSON(w, r, http.StatusCreated, issued)
-		return
-	}
-
 	respond.JSON(w, r, http.StatusCreated, cn)
 }
 
@@ -326,38 +277,6 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, cn)
 }
 
-func (h *Handler) issue(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	cn, err := h.svc.Issue(r.Context(), tenantID, id)
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "credit note")
-		return
-	}
-	if err != nil {
-		// An issue that lost a deadlock or a lock wait may be sent again:
-		// nothing commits before its transaction, and once that commits the
-		// draft→issued CAS refuses a second issue (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "credit_note")
-		return
-	}
-
-	// Outcome-conditional (ADR-090): the issued and orphan-voided outcomes each
-	// carried an in-tx row, which self-accounts for the request. A DEFERRED
-	// outcome (in-flight source invoice) mutated nothing and emits nothing —
-	// declare that, or the coverage detector reports a 200 that changed no state
-	// as an uncovered mutation forever.
-	if cn.Status != domain.CreditNoteIssued && cn.Status != domain.CreditNoteVoided {
-		audit.MarkSkip(r.Context())
-	}
-
-	respond.JSON(w, r, http.StatusOK, cn)
-}
-
 // markReturnedAnotherWay ends a failed card refund: the customer has the money
 // by another way than Stripe. The audit row rides the service's transaction.
 func (h *Handler) markReturnedAnotherWay(w http.ResponseWriter, r *http.Request) {
@@ -404,30 +323,6 @@ func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 	// the customer's payment), not the state transition, so a converged re-drive
 	// records a row carrying status_changed=false rather than staying silent.
 	// The emission self-accounts for the request.
-
-	respond.JSON(w, r, http.StatusOK, cn)
-}
-
-func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	cn, err := h.svc.Void(r.Context(), tenantID, id)
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "credit note")
-		return
-	}
-	if err != nil {
-		respond.FromError(w, r, err, "credit_note")
-		return
-	}
-
-	// ADR-090: the draft→voided CAS carried its `void` row on the flip's own tx
-	// (svc.Void → store TransitionStatusAudited) — a 200 here means the CAS won,
-	// so the row exists and self-accounts for the request.
 
 	respond.JSON(w, r, http.StatusOK, cn)
 }
@@ -602,9 +497,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	switch cn.Status {
 	case domain.CreditNoteIssued:
 		// sendable
-	case domain.CreditNoteDraft:
-		respond.Validation(w, r, "issue the credit note before sending — drafts are not final documents")
-		return
 	default:
 		respond.Validation(w, r, "a voided credit note cannot be sent")
 		return

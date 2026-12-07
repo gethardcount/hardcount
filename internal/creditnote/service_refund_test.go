@@ -136,6 +136,44 @@ func setupRefundSvc(t *testing.T) (*Service, *memStore, *memInvoiceReader, *fake
 	return svc, store, invoices, refunder
 }
 
+// issueNote stores cn as issued on inv, as the transaction of commit relief
+// or of a note recording a refund made in Stripe leaves it, then runs the
+// legs after that commit (runPostIssueExternalLegs): the card refund, when it
+// has not run, and the tax reversal. It returns the note as the legs leave it.
+func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditNote) domain.CreditNote {
+	t.Helper()
+	ctx := context.Background()
+	store := svc.store.(*memStore)
+	cn.InvoiceID, cn.CustomerID, cn.Currency, cn.Status = inv.ID, inv.CustomerID, inv.Currency, domain.CreditNoteDraft
+	if cn.CreditNoteNumber == "" {
+		cn.CreditNoteNumber = fmt.Sprintf("CN-TEST-%04d", len(store.notes)+1)
+	}
+	if cn.RefundStatus == "" {
+		cn.RefundStatus = domain.RefundNone
+	}
+	created, err := store.Create(ctx, inv.TenantID, cn)
+	if err != nil {
+		t.Fatalf("store note: %v", err)
+	}
+	if _, err := store.TransitionStatus(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
+		t.Fatalf("issue note: %v", err)
+	}
+	out, err := svc.runPostIssueExternalLegs(ctx, inv.TenantID, created.ID, store.notes[created.ID], inv)
+	if err != nil {
+		t.Fatalf("legs after the issue: %v", err)
+	}
+	return out
+}
+
+// issueFullRefund issues a note on inv_paid that refunds the whole 100.00 to
+// the card, as commit relief does, and returns it after its card refund.
+func issueFullRefund(t *testing.T, svc *Service) domain.CreditNote {
+	t.Helper()
+	return issueNote(t, svc, svc.invoices.(*memInvoiceReader).invoices["inv_paid"], domain.CreditNote{
+		Reason: "refund", SubtotalCents: 10000, TotalCents: 10000, RefundAmountCents: 10000,
+	})
+}
+
 // TestRetryRefund_RefusesWithoutTheRefundStore: the guard against refunding
 // twice reads the refunds made in Stripe; a service built without their store
 // refuses Retry refund instead of sending it unguarded.
@@ -168,210 +206,9 @@ func (noStripeRefunds) ListStripeRefundsByInvoiceTx(context.Context, *sql.Tx, st
 	return nil, nil
 }
 
-func TestCreateRefund_FullRefund_DefaultAmount(t *testing.T) {
-	t.Parallel()
-	svc, _, _, refunder := setupRefundSvc(t)
-
-	cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_paid",
-		Reason:    "requested_by_customer",
-	})
-	if err != nil {
-		t.Fatalf("CreateRefund: %v", err)
-	}
-	if cn.Status != domain.CreditNoteIssued {
-		t.Errorf("status: got %q, want issued", cn.Status)
-	}
-	if cn.RefundAmountCents != 10000 {
-		t.Errorf("refund_amount: got %d, want 10000 (full)", cn.RefundAmountCents)
-	}
-	if cn.RefundStatus != domain.RefundSucceeded {
-		t.Errorf("refund_status: got %q, want succeeded", cn.RefundStatus)
-	}
-	if cn.StripeRefundID == "" {
-		t.Error("stripe_refund_id should be set")
-	}
-	if len(refunder.calls) != 1 {
-		t.Fatalf("refund calls: got %d, want 1", len(refunder.calls))
-	}
-	if refunder.calls[0].amountCents != 10000 {
-		t.Errorf("stripe refund amount: got %d, want 10000", refunder.calls[0].amountCents)
-	}
-}
-
-func TestCreateRefund_PartialRefund(t *testing.T) {
-	t.Parallel()
-	svc, _, _, refunder := setupRefundSvc(t)
-
-	cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID:   "inv_paid",
-		AmountCents: 2500,
-		Reason:      "duplicate",
-	})
-	if err != nil {
-		t.Fatalf("CreateRefund: %v", err)
-	}
-	if cn.RefundAmountCents != 2500 {
-		t.Errorf("refund_amount: got %d, want 2500", cn.RefundAmountCents)
-	}
-	if refunder.calls[0].amountCents != 2500 {
-		t.Errorf("stripe refund amount: got %d, want 2500", refunder.calls[0].amountCents)
-	}
-}
-
-func TestCreateRefund_DefaultAmountAccountsForPriorRefunds(t *testing.T) {
-	t.Parallel()
-	svc, _, _, refunder := setupRefundSvc(t)
-	ctx := context.Background()
-
-	// First partial refund of 3000
-	if _, err := svc.CreateRefund(ctx, "t1", RefundInput{
-		InvoiceID: "inv_paid", AmountCents: 3000, Reason: "duplicate",
-	}); err != nil {
-		t.Fatalf("first refund: %v", err)
-	}
-
-	// Second call with default amount should refund the remaining 7000
-	cn, err := svc.CreateRefund(ctx, "t1", RefundInput{
-		InvoiceID: "inv_paid", Reason: "requested_by_customer",
-	})
-	if err != nil {
-		t.Fatalf("second refund: %v", err)
-	}
-	if cn.RefundAmountCents != 7000 {
-		t.Errorf("refund_amount: got %d, want 7000 (10000 - 3000 prior)", cn.RefundAmountCents)
-	}
-	if len(refunder.calls) != 2 {
-		t.Fatalf("refund calls: got %d, want 2", len(refunder.calls))
-	}
-	if refunder.calls[1].amountCents != 7000 {
-		t.Errorf("second stripe call: got %d, want 7000", refunder.calls[1].amountCents)
-	}
-}
-
-func TestCreateRefund_AlreadyFullyRefunded(t *testing.T) {
-	t.Parallel()
-	svc, _, _, _ := setupRefundSvc(t)
-	ctx := context.Background()
-
-	if _, err := svc.CreateRefund(ctx, "t1", RefundInput{
-		InvoiceID: "inv_paid", Reason: "requested_by_customer",
-	}); err != nil {
-		t.Fatalf("first refund: %v", err)
-	}
-
-	_, err := svc.CreateRefund(ctx, "t1", RefundInput{
-		InvoiceID: "inv_paid", Reason: "other",
-	})
-	if err == nil {
-		t.Fatal("expected error after full refund")
-	}
-}
-
-func TestCreateRefund_UnpaidInvoiceRejected(t *testing.T) {
-	t.Parallel()
-	svc, _, invoices, _ := setupRefundSvc(t)
-
-	invoices.invoices["inv_unpaid"] = domain.Invoice{
-		ID: "inv_unpaid", TenantID: "t1", CustomerID: "cus_1",
-		Status: domain.InvoiceFinalized, Currency: "USD",
-		TotalAmountCents: 5000, AmountDueCents: 5000,
-	}
-
-	_, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_unpaid", Reason: "duplicate",
-	})
-	if err == nil {
-		t.Fatal("expected error for unpaid invoice")
-	}
-}
-
-func TestCreateRefund_NoPaymentIntentRejected(t *testing.T) {
-	t.Parallel()
-	svc, _, invoices, _ := setupRefundSvc(t)
-
-	invoices.invoices["inv_no_pi"] = domain.Invoice{
-		ID: "inv_no_pi", TenantID: "t1", CustomerID: "cus_1",
-		Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
-		Currency: "USD", TotalAmountCents: 5000, AmountPaidCents: 5000,
-	}
-
-	_, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_no_pi", Reason: "duplicate",
-	})
-	if err == nil {
-		t.Fatal("expected error when no payment intent present")
-	}
-}
-
-func TestCreateRefund_OverRefundRejected(t *testing.T) {
-	t.Parallel()
-	svc, _, _, _ := setupRefundSvc(t)
-
-	_, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID:   "inv_paid",
-		AmountCents: 15000, // exceeds amount_paid of 10000
-		Reason:      "duplicate",
-	})
-	if err == nil {
-		t.Fatal("expected error refunding more than paid")
-	}
-}
-
-func TestCreateRefund_MissingInvoiceID(t *testing.T) {
-	t.Parallel()
-	svc, _, _, _ := setupRefundSvc(t)
-
-	_, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		Reason: "duplicate",
-	})
-	if err == nil {
-		t.Fatal("expected error for missing invoice_id")
-	}
-}
-
-func TestCreateRefund_MissingReason(t *testing.T) {
-	t.Parallel()
-	svc, _, _, _ := setupRefundSvc(t)
-
-	_, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_paid",
-	})
-	if err == nil {
-		t.Fatal("expected error for missing reason")
-	}
-}
-
-// When Stripe refuses the refund at Issue time, the service records
-// RefundFailed on the credit note but still issues it (the CN is an
-// accounting doc — the operator can resolve the Stripe side manually). An
-// unclear answer, such as an unreachable network, is "unknown" instead:
-// TestIssue_RefundResultUnknownOrFailed (#965).
-func TestCreateRefund_StripeFailure_IssuesWithFailedStatus(t *testing.T) {
-	t.Parallel()
-	svc, _, _, refunder := setupRefundSvc(t)
-	refunder.failWith = errRefundRefused
-
-	cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_paid", Reason: "fraudulent",
-	})
-	if err != nil {
-		t.Fatalf("CreateRefund should not bubble Stripe failure: %v", err)
-	}
-	if cn.Status != domain.CreditNoteIssued {
-		t.Errorf("status: got %q, want issued (CN still issued on Stripe failure)", cn.Status)
-	}
-	if cn.RefundStatus != domain.RefundFailed {
-		t.Errorf("refund_status: got %q, want failed", cn.RefundStatus)
-	}
-	if cn.StripeRefundID != "" {
-		t.Errorf("stripe_refund_id: got %q, want empty on failure", cn.StripeRefundID)
-	}
-}
-
-// TestIssue_PassesIdempotencyKeyToStripe locks in the contract that
-// Issue() always passes a deterministic idempotency key to the
-// refunder. Without this, a retry after a partial-failure (e.g.
+// TestIssue_PassesIdempotencyKeyToStripe locks in the contract that the
+// card refund after an issue always passes a deterministic idempotency key
+// to the refunder. Without this, a retry after a partial-failure (e.g.
 // post-refund credit-grant DB error) would call Stripe again with no
 // dedup and create a DUPLICATE refund — customer over-refunded.
 //
@@ -379,14 +216,7 @@ func TestCreateRefund_StripeFailure_IssuesWithFailedStatus(t *testing.T) {
 // cached response from Stripe.
 func TestIssue_PassesIdempotencyKeyToStripe(t *testing.T) {
 	svc, _, _, refunder := setupRefundSvc(t)
-
-	cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{
-		InvoiceID: "inv_paid",
-		Reason:    "test",
-	})
-	if err != nil {
-		t.Fatalf("CreateRefund: %v", err)
-	}
+	cn := issueFullRefund(t, svc)
 
 	if len(refunder.calls) != 1 {
 		t.Fatalf("expected 1 refund call, got %d", len(refunder.calls))
@@ -398,12 +228,12 @@ func TestIssue_PassesIdempotencyKeyToStripe(t *testing.T) {
 }
 
 // TestRetryRefund exercises the operator-driven retry of a Stripe
-// refund leg that failed/was-pending at Issue() time. The CN itself
+// refund leg that failed or was pending after its issue. The CN itself
 // stays issued; only the cash-back leg is re-driven.
 //
 // The retry converges via reconcile-then-create (ADR-063 amendment,
 // 2026-08-04), NOT via key reuse: an earlier version of this test pinned
-// the retry to Issue()'s eternal `hardcount_cn_<id>` key, encoding the exact
+// the retry to the issue's eternal `hardcount_cn_<id>` key, encoding the exact
 // broken premise the amendment removes — Stripe v1 keys expire after ~24h
 // (a late retry of a stuck partial refund minted a second live refund) and
 // within the horizon a key replay returns the SAVED first response, stale
@@ -428,7 +258,7 @@ func TestRetryRefund(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		// Manually transition to issued (bypass Issue() flow so we
+		// Manually transition to issued (bypass the issue so we
 		// land at status=issued + refund_status=failed for the retry
 		// test).
 		stale := store.notes[cn.ID]
@@ -457,7 +287,7 @@ func TestRetryRefund(t *testing.T) {
 			t.Errorf("search: got %+v, want cn=%s", refunder.findCalls[0], cn.ID)
 		}
 		// The key scopes to the CN's state generation — deliberately NOT
-		// Issue()'s eternal key (expired keys can't dedup; a replayed saved
+		// the issue's eternal key (expired keys can't dedup; a replayed saved
 		// response would be stale) — and the create must stamp the CN id as
 		// metadata, which is what future adoption converges on.
 		key := refunder.calls[0].idempotencyKey
@@ -654,40 +484,16 @@ func TestRetryRefund(t *testing.T) {
 	})
 }
 
-// TestIssue_SkipsStripeRefundIfAlreadyRefunded locks in the retry-
-// safety guard: when a CN already has a StripeRefundID stamped on it
-// (i.e. a prior Issue() attempt persisted it before failing on a
-// downstream step), the retry's Issue() MUST NOT call Stripe again.
-// The guard is `cn.StripeRefundID == ""`.
+// TestIssue_SkipsStripeRefundIfAlreadyRefunded: a note that records a refund
+// made in Stripe carries that refund's id, and the legs after its issue send
+// no second refund. The guard is `cn.StripeRefundID == ""`.
 func TestIssue_SkipsStripeRefundIfAlreadyRefunded(t *testing.T) {
-	svc, store, invoices, refunder := setupRefundSvc(t)
-	_ = invoices
-
-	// Create a draft CN manually with a pre-stamped StripeRefundID,
-	// simulating "Stripe refund succeeded on first attempt, persisted,
-	// then a downstream step failed and operator is retrying Issue()".
-	created, err := store.Create(context.Background(), "t1", domain.CreditNote{
-		TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
-		CreditNoteNumber:  "CN-RETRY",
-		Status:            domain.CreditNoteDraft,
-		Reason:            "retry",
-		SubtotalCents:     5000,
-		TotalCents:        5000,
-		RefundAmountCents: 5000,
-		CreditAmountCents: 0,
-		Currency:          "USD",
-		RefundStatus:      domain.RefundSucceeded,
-		StripeRefundID:    "re_prior_attempt",
+	svc, _, invoices, refunder := setupRefundSvc(t)
+	issueNote(t, svc, invoices.invoices["inv_paid"], domain.CreditNote{
+		Reason: "refund", SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000,
+		RefundStatus: domain.RefundSucceeded, StripeRefundID: "re_made_in_stripe", RecordedFromStripe: true,
 	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	if _, err := svc.Issue(context.Background(), "t1", created.ID); err != nil {
-		t.Fatalf("Issue: %v", err)
-	}
-
 	if len(refunder.calls) != 0 {
-		t.Errorf("expected 0 refund calls on retry-with-pre-existing-refund_id, got %d (would have been duplicate Stripe charge)", len(refunder.calls))
+		t.Errorf("refund calls = %d, want 0: the refund is already made", len(refunder.calls))
 	}
 }

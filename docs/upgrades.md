@@ -99,6 +99,70 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00281: credit notes only record refunds
+
+A credit note no longer lowers what an invoice asks for or adds credit to a
+customer's balance, and you can no longer make one that refunds the card of
+an invoice that is not a top-up. **Each of those has another way now:**
+
+- **A usage invoice that billed too much:** give the customer the amount as
+  credit, with **Grant credit** on the customer's page or
+  `POST /v1/credits/grant`. If the invoice is still open, the next billing
+  run pays it from that credit.
+- **An invoice you made by hand that is wrong and not paid:** void it and
+  make a new one.
+- **An invoice you made by hand that was paid by card:** refund the payment
+  in Stripe. Hardcount records the refund as a credit note on the invoice,
+  or flags it for you to link (`POST /v1/credit-notes` with its
+  `stripe_refund_id`).
+- **Money you paid back for an invoice paid outside Stripe:** record it in
+  your own books. A top-up paid that way still refunds its unused credit.
+- **A lost dispute on an invoice that is not a top-up:** record the loss in
+  your own books. Hardcount leaves the invoice paid.
+
+`POST /v1/credit-notes` makes two kinds of note: a top-up's refund of unused
+credit (`commit_relief`) and a refund made in Stripe (`stripe_refund_id`). A
+body with neither answers `422`. `POST /v1/credit-notes/{id}/issue`,
+`POST /v1/credit-notes/{id}/void` and `POST /v1/invoices/{id}/refund` answer
+`404`. The dashboard's credit notes list stays, and the invoice page has no
+**Issue credit note**.
+
+Credit notes issued before keep their documents. A card refund of one that
+failed can still be retried or marked as returned another way.
+
+**The upgrade stops while any credit note is a draft:** this release cannot
+issue or void one, and a draft is your decision to finish.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database
+owner. It lists each draft:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT cn.tenant_id, cn.livemode, cn.credit_note_number, i.invoice_number,
+       cn.total_cents, cn.currency, cn.stripe_refund_id, cn.refund_status
+FROM credit_notes cn
+LEFT JOIN invoices i ON i.id = cn.invoice_id
+WHERE cn.status = 'draft'
+ORDER BY cn.tenant_id, cn.livemode DESC, cn.credit_note_number;
+```
+
+**You see:** no rows, or one row for each draft. For each one, open it on
+v0.12.0 under **Credit notes** and issue it or void it. A draft with a
+`stripe_refund_id`, or a `refund_status` of `succeeded`, already refunded the
+card: issue it, which sends no second refund. Void refuses it. When the query
+shows no rows, upgrade.
+
+**There is no statement to fix a draft by hand.** A status changed in SQL
+skips what issuing or voiding does: the credit or lower amount due a draft
+gives, its tax reversal, and the refund limit that a draft with a refund
+already made still counts.
+
+**If the upgrade stopped here,** with `migration 00281 ends draft credit
+notes, and these are drafts`, it changed nothing, and the migrations before
+it stay applied. v0.12.0 does not run on this database. Restore the backup
+you took before the upgrade, start v0.12.0, issue or void each draft the
+error names, and upgrade again.
+
 ### Migration 00280: invoices are no longer written off
 
 Hardcount no longer marks an invoice uncollectible. **To stop collecting an

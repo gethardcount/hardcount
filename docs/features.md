@@ -48,7 +48,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Usage paid from credit | A subscription's usage invoice is paid from the customer's prepaid credit, never charged to a card. What credit does not cover is taken from their next credit purchase, and counts against their credit until then. | [Payments](concepts/payments.md#usage-invoices) |
 | Credit balance | Give customers credit and see every change to it. Each grant, use, expiry and adjustment is its own record; a grant also keeps a running count of how much of it is used. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Live balance | The credit left after usage not yet invoiced, so your gateway can stop serving a customer whose credit has run out. A usage-only API key can read it. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md) |
-| Credit notes and refunds | A credit note lowers what a customer owes on an invoice, as a balance credit or a refund to the card. | [The Hardcount API](api-surface.md#credits-and-refunds) |
+| Credit notes and refunds | A credit note records money given back on a paid invoice: a refund made in Stripe, or a top-up's unused credit refunded. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Refund of unused credit | Take back the credit a customer has not used on a paid top-up, and refund what they paid for it, at the price they paid. | [Sell prepaid credit](guides/sell-prepaid-credit.md#refund-unused-credit) |
 | Money returned in Stripe | A refund of a top-up's payment made in Stripe, or a dispute the customer's bank wins, takes back the unused credit that money paid for. | [Sell prepaid credit](guides/sell-prepaid-credit.md#money-returned-in-stripe-takes-the-credit-back) |
 

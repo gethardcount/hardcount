@@ -12,8 +12,7 @@ import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
 import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
-import { canIssueCreditNote, canRefundUnusedCredit } from '@/lib/creditNoteCeilings'
-import { IssueCreditDialog } from '@/components/IssueCreditDialog'
+import { canRefundUnusedCredit } from '@/lib/topupRelief'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
 import { RecordLossAction } from '@/components/RecordLossAction'
 import { CardRefundActions } from '@/components/CardRefundActions'
@@ -73,7 +72,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 
-import { Loader2, Mail, CreditCard, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
+import { Loader2, Mail, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -184,13 +183,10 @@ export default function InvoiceDetailPage() {
   const [showCollectConfirm, setShowCollectConfirm] = useState(false)
   const [showRotatePublicTokenConfirm, setShowRotatePublicTokenConfirm] = useState(false)
   const [showEmailModal, setShowEmailModal] = useState(false)
-  const [showCreditModal, setShowCreditModal] = useState(false)
   const [showRefundCredit, setShowRefundCredit] = useState(false)
-  // Issue credit note's Idempotency-Keys. They live here, not in the dialog,
-  // so closing and reopening it after a result unknown keeps the key.
-  const [creditNoteKeys] = useState(newRetryKeys)
-  // The refund's keys, kept as Issue credit note's are: a try after a result
-  // unknown, from the dialog opened again, sends the same key.
+  // The refund's Idempotency-Keys. They live here, not in the dialog, so a
+  // try after a result unknown, from the dialog opened again, sends the same
+  // key.
   const [refundCreditKeys] = useState(newRetryKeys)
   const [showAddLineItem, setShowAddLineItem] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
@@ -293,21 +289,14 @@ export default function InvoiceDetailPage() {
     queryFn: async () => {
       // Every note of the invoice, all pages.
       const cn = await api.listInvoiceCreditNotes(id!)
-      // Fetch unfiltered: the money SUMMARY wants issued-only (a draft has
-      // reduced nothing yet), but the allocation CAPS must count every
-      // non-voided note, because that is what the server counts. Filtering
-      // to issued here made the dialog's ceilings disagree with the API —
-      // a draft holding a card refund was invisible to `max` while the
-      // server was already subtracting it.
       return cn.data || []
     },
     enabled: !!id,
   })
   const allCreditNotes = creditNotesData ?? []
-  // Money summary: only notes that actually took effect.
+  // Money summary: only notes that took effect (an earlier release's voided
+  // note did not).
   const creditNotes = allCreditNotes.filter(n => n.status === 'issued')
-  // Allocation ceilings: mirrors the server, which skips only voided.
-  const capCreditNotes = allCreditNotes.filter(n => n.status !== 'voided')
 
   // Timeline shares the invoice's polling cadence — both surfaces
   // change in lock-step (webhook lands → invoice state flips +
@@ -432,8 +421,9 @@ export default function InvoiceDetailPage() {
     if (invoice?.subscription_id) {
       queryClient.invalidateQueries({ queryKey: ['subscription-invoices', invoice.subscription_id] })
     }
-    // Credits issued from this page land on the customer's balance —
-    // refresh every balance-bearing family too (2026-07-21 audit).
+    // A void or a refund of unused credit from this page moves the
+    // customer's balance, so every balance-bearing family is refreshed too
+    // (2026-07-21 audit).
     invalidateMoneySurfaces(queryClient, { customerId: invoice?.customer_id, invoiceId: id })
   }
 
@@ -736,8 +726,9 @@ export default function InvoiceDetailPage() {
                    drives the invoice toward a terminal state.
                 2. Customer-facing (Email, Copy Link, Rotate) —
                    surfaces or sends to the customer.
-                3. Document (Preview PDF, Download PDF, Issue Credit) —
-                   reference + bookkeeping actions.
+                3. Document (Preview PDF, Download PDF, Refund unused
+                   credit on a paid top-up) — reference + bookkeeping
+                   actions.
                 4. Destructive (Void) — last, separated.
 
               The menu always renders (even on draft where most rows
@@ -815,16 +806,7 @@ export default function InvoiceDetailPage() {
                 Download PDF
               </DropdownMenuItem>
               </>)}
-              {/* The server's rule: finalized or paid, and refused while the
-                  payment is unresolved — crediting could refund money that
-                  was never collected. */}
-              {canIssueCreditNote(invoice) && (
-                <DropdownMenuItem onClick={() => setShowCreditModal(true)} disabled={acting}>
-                  <CreditCard size={14} className="mr-2" />
-                  Issue credit note
-                </DropdownMenuItem>
-              )}
-              {/* A paid top-up refunds its unused credit instead. */}
+              {/* A paid top-up refunds its unused credit. */}
               {canRefundUnusedCredit(invoice) && (
                 <DropdownMenuItem onClick={() => setShowRefundCredit(true)} disabled={acting}>
                   <RotateCcw size={14} className="mr-2" />
@@ -1759,17 +1741,6 @@ export default function InvoiceDetailPage() {
           onClose={() => setShowEmailModal(false)}
           title={words.emailLink}
           onSent={() => { setShowEmailModal(false); showOutcome(invoicePageOutcome('email_sent', invoice)) }}
-        />
-      )}
-
-      {/* Credit Modal */}
-      {showCreditModal && (
-        <IssueCreditDialog
-          invoice={invoice}
-          existingCreditNotes={capCreditNotes}
-          retryKeys={creditNoteKeys}
-          onClose={() => setShowCreditModal(false)}
-          onCreated={() => { setShowCreditModal(false); toast.success('Credit note issued'); invalidateAll() }}
         />
       )}
 

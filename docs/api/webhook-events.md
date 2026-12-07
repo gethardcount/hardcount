@@ -104,9 +104,9 @@ Under Stripe Tax, `tax_transaction_id` can be recorded after this event;
 
 ### `invoice.paid`
 
-An invoice is fully paid, by card, credit or an offline payment, or a credit
-note left nothing due. Its `amount_paid_cents` is what was paid at that
-moment: 0 when credit or a credit note covered the rest.
+An invoice is fully paid, by card, credit or an offline payment. Its
+`amount_paid_cents` is what was paid at that moment: 0 when credit covered
+the rest.
 
 **Also in `data`:** nothing.
 

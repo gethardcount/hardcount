@@ -21,12 +21,13 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Number Gap")
-	_, inv := seedInvoiceForCN(t, db, tenantID, "number-gap", domain.InvoiceFinalized, domain.PaymentPending, "")
+	_, inv := seedInvoiceForCN(t, db, tenantID, "number-gap", domain.InvoicePaid, domain.PaymentSucceeded, "pi_number_gap")
 
 	store := creditnote.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
 	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
 	svc.SetNumberGenerator(settings)
+	linkRefund(svc, db, "re_number_gap", "pi_number_gap", 100)
 
 	tx, err := store.BeginTx(ctx, tenantID)
 	if err != nil {
@@ -47,9 +48,8 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	postgres.Rollback(tx)
 
 	kept, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-		InvoiceID: inv.ID,
-		Reason:    "order_change",
-		Lines:     []creditnote.CreditLineInput{{Description: "over-billed seat", Quantity: 1, UnitAmountCents: 100}},
+		InvoiceID: inv.ID, Reason: "order_change", AutoIssue: true, RefundAmountCents: 100, StripeRefundID: "re_number_gap",
+		Lines: []creditnote.CreditLineInput{{Description: "over-billed seat", Quantity: 1, UnitAmountCents: 100}},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

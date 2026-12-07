@@ -71,9 +71,8 @@ The status tells you where the dispute is:
 
 1. **While it is open, respond in Stripe before `evidence_due_by`.** Open
    the dispute in Stripe and submit evidence, or accept it. Hardcount cannot do
-   this for you. Do not refund the payment through a credit note meanwhile:
-   Stripe refuses refunds on a payment under a chargeback, so the card
-   refund fails. An inquiry can be resolved with a full refund.
+   this for you. Do not refund the payment meanwhile: Stripe refuses
+   refunds on a payment under a chargeback. An inquiry can be resolved with a full refund.
 
    **On a top-up**, the notice "The customer's bank is disputing this
    top-up's payment" says what Stripe took, the date to respond by and the
@@ -97,14 +96,11 @@ The status tells you where the dispute is:
      it.
 2. **If it is won, do nothing.** The invoice is still paid and Stripe
    returns the money.
-3. **If it is lost, decide what the invoice should say.** The bank already
-   gave the money back to the customer. Choose one:
-   - Record the loss with a credit note on the invoice. Put the amount
-     under money returned outside Hardcount (`out_of_band_amount_cents`), never
-     as a card refund: the customer already has the money.
-   - Bill the customer again on a new invoice, if they still owe it.
-   - Write it off in your own accounting. Hardcount cannot mark a paid invoice
-     uncollectible.
+3. **If it is lost, record the loss in your own books.** The bank already
+   gave the money back to the customer. Hardcount leaves the invoice paid
+   and writes no credit note for it, and it cannot mark a paid invoice
+   uncollectible. If the customer still owes the money, bill them again on
+   a new invoice.
 
    **On a top-up, Hardcount records the loss itself,** in the same step that
    records the dispute as lost, once per dispute:
@@ -173,22 +169,17 @@ The status tells you where the dispute is:
    record its payment as paid outside Hardcount
    (`POST /v1/invoices/{id}/record-payment`), since that money is back in
    your Stripe balance. A grant would give the credit with no price, so a
-   later refund could not work out its cash. If you already acted on the
-   loss, undo it: a credit note you issued for the loss is final, so record
-   the money again on a new invoice. Create a manual invoice for the amount
-   (`POST /v1/invoices` with its line), finalize it
-   (`POST /v1/invoices/{id}/finalize`), then mark it paid outside Hardcount
-   (`POST /v1/invoices/{id}/record-payment`). If you billed the customer
-   again and they paid, they have now paid twice: refund that invoice with
-   a credit note.
+   later refund could not work out its cash. On an invoice that is not a
+   top-up, undo the loss in your own books. If you billed the customer again and they paid,
+   they have now paid twice: refund that invoice in Stripe, which Hardcount
+   records as a credit note.
 
 ## Verify
 
-The disputes list shows the final status. For a lost dispute, the invoice
-has the credit note or the new invoice you chose; on a top-up, the dispute's
-`credit_note_id` names the note Hardcount wrote. The lost-dispute notice
-stays on the invoice as a record that the dispute was lost, even after you
-act. Only a late win removes it.
+The disputes list shows the final status. For a lost dispute on a top-up,
+the dispute's `credit_note_id` names the note Hardcount wrote. The
+lost-dispute notice stays on the invoice as a record that the dispute was
+lost, even after you act. Only a late win removes it.
 
 Two log lines matter:
 

@@ -1,7 +1,7 @@
 # ADR-134: Refunds made in Stripe are recorded as credit notes, or flagged
 
 **Date:** 2026-10-30
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund))
 
 ## Summary
 
@@ -119,3 +119,14 @@ Decision 12 changes for a top-up: its note takes back credit, so the credit
 ledger is written, in the note's transaction (an adjustment entry naming the
 note, and `credit.commit_retired`). On every other invoice decision 12
 holds: the credit ledger is never written.
+
+## Amendment 2026-12-07: the operator's create only links a refund
+
+Migration 00281 ends the hand-made credit note. `POST /v1/credit-notes` makes
+two kinds of note: a top-up's relief (`commit_relief`) and the link to a
+refund made in Stripe (`stripe_refund_id`), which this ADR added. A linked
+note is issued in the transaction that makes it, with `auto_issue` true;
+its card part is the Stripe refund, and the rest of its total may go out of
+band. A body with neither answers `422`, naming what to do instead: grant
+credit, void and remake an unpaid invoice, or refund in Stripe. A linked
+create that loses a deadlock answers `500`.

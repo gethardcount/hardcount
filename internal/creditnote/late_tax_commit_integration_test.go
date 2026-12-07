@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/creditnote"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -30,7 +28,8 @@ func (c *storingCommitter) CheckTaxCalculationUsable(context.Context, string, st
 }
 
 // An invoice's tax commit fails for days (a Stripe key that cannot write tax
-// transactions). On day 1 a credit note is issued on it: the note owes a tax
+// transactions). On day 1 a refund of it made in Stripe is recorded as a
+// credit note: the note owes a tax
 // reversal, but there is no tax transaction to reverse yet, so the note waits,
 // marked and unlisted. On day 3 the key is fixed.
 //
@@ -53,23 +52,11 @@ func TestCreditNoteOnAnInvoiceCommittedLate_ItsReversalIsMade(t *testing.T) {
 		       now() - interval '3 days'
 		  FROM invoices WHERE id = $1`, inv.ID)
 
-	// Day 1: the credit note is issued while the commit is still owed.
-	draft, err := f.notes.Create(f.ctx, f.tenantID, domain.CreditNote{
-		InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: "CN-LATE-COMMIT",
-		Status: domain.CreditNoteDraft, Reason: "fraudulent",
-		SubtotalCents: 5000, TaxAmountCents: 500, TotalCents: 5500,
-		CreditAmountCents: 5500,
-		Currency:          "USD", RefundStatus: domain.RefundNone,
-	})
-	if err != nil {
-		t.Fatalf("create draft: %v", err)
-	}
-	notes := creditnote.NewService(f.notes, f.invoices, nil, okGranterTx{})
+	// Day 1: a refund made in Stripe is recorded as a credit note while the
+	// commit is still owed.
 	noReversalYet := &recordingReverser{id: "tx_must_not_be_made"}
-	notes.SetTaxReverser(noReversalYet)
-	if _, err := notes.Issue(f.ctx, f.tenantID, draft.ID); err != nil {
-		t.Fatalf("Issue: %v", err)
-	}
+	notes := f.recorder(noReversalYet)
+	draft := f.recordRefund(notes, inv, 5500)
 	execBypassCN(t, f.db, `UPDATE credit_notes SET issued_at = now() - interval '2 days', updated_at = now() - interval '2 days' WHERE id = $1`, draft.ID)
 	if got := f.note(draft.ID); !got.TaxReversalPending || got.TaxTransactionID != "" {
 		t.Fatalf("day 1: pending=%v tx=%q, want the reversal marked owed and none made", got.TaxReversalPending, got.TaxTransactionID)

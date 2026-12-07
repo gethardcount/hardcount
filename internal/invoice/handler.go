@@ -174,32 +174,6 @@ type EmailEventRow struct {
 	CreditNoteNumber string
 }
 
-// RefundIssuer issues a direct refund on a paid invoice. Concretely this
-// creates + issues a refund credit note atomically; the handler doesn't need
-// to know about credit notes as a data model. Backed by creditnote.Service.
-type RefundIssuer interface {
-	IssueRefund(ctx context.Context, tenantID string, input RefundInput) (domain.CreditNote, error)
-}
-
-// RefundInput is the handler-facing refund request. AmountCents=0 means
-// "refund the full remaining refundable amount".
-type RefundInput struct {
-	InvoiceID   string
-	AmountCents int64
-	Reason      string
-	Description string
-}
-
-// validRefundReasons matches Stripe's refund reason enum plus "other" as the
-// catch-all. Constrained at the edge so the UI can render a dropdown and the
-// audit log has a stable vocabulary.
-var validRefundReasons = map[string]bool{
-	"duplicate":             true,
-	"fraudulent":            true,
-	"requested_by_customer": true,
-	"other":                 true,
-}
-
 type Handler struct {
 	svc            *Service
 	customers      CustomerGetter
@@ -211,7 +185,6 @@ type Handler struct {
 	emailEvents    EmailEventLister
 	topupGrants    TopupGrantReader
 	emailSender    EmailSender
-	refundIssuer   RefundIssuer
 	auditLogger    auditWriter
 	auditStamps    AuditStampFetcher
 	subscriptions  SubscriptionLabeler
@@ -238,7 +211,6 @@ type HandlerDeps struct {
 	IssuedCreditNotes IssuedCreditNoteLister
 	Charger           PaymentCharger
 	PaymentSetups     PaymentSetupGetter
-	RefundIssuer      RefundIssuer
 }
 
 func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsReader, deps HandlerDeps) *Handler {
@@ -250,7 +222,6 @@ func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsR
 		pdfCreditNotes: deps.IssuedCreditNotes,
 		charger:        deps.Charger,
 		paymentSetups:  deps.PaymentSetups,
-		refundIssuer:   deps.RefundIssuer,
 	}
 }
 
@@ -303,7 +274,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/line-items", h.addLineItem)
 	r.Post("/{id}/send", h.sendEmail)
 	r.Post("/{id}/collect", h.collectPayment)
-	r.Post("/{id}/refund", h.refund)
 	r.Post("/{id}/retry-tax", h.retryTax)
 	r.Post("/{id}/rotate-public-token", h.rotatePublicToken)
 	// Stripe-parity offline-payment recovery. Lets the operator mark
@@ -1101,90 +1071,6 @@ func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID st
 	}
 }
 
-// RefundRequest is the POST /v1/invoices/{id}/refund body. The handler turns
-// it into a RefundInput for the RefundIssuer.
-type RefundRequest struct {
-	AmountCents int64  `json:"amount_cents"`
-	Reason      string `json:"reason"`
-	Description string `json:"description"`
-}
-
-// refund issues a direct refund on a paid invoice. Convenience wrapper around
-// creditnote.Service.CreateRefund — the caller passes a reason + optional
-// amount and gets back the issued credit note (which carries the Stripe
-// refund ID and status). For partial refunds, amount_cents < amount_paid;
-// default (amount_cents=0) refunds the full remaining refundable balance.
-func (h *Handler) refund(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	if h.refundIssuer == nil {
-		respond.Validation(w, r, "refund provider not configured")
-		return
-	}
-
-	var body RefundRequest
-	// Strict: amount_cents=0 means "refund everything still refundable", so a
-	// dropped `amount` key would be a full card refund.
-	if !respond.DecodeStrict(w, r, &body) {
-		return
-	}
-
-	if body.AmountCents < 0 {
-		respond.Validation(w, r, "amount_cents must be non-negative")
-		return
-	}
-	if body.Reason == "" {
-		respond.Validation(w, r, "reason is required")
-		return
-	}
-	if !validRefundReasons[body.Reason] {
-		respond.Validation(w, r, "reason must be one of: duplicate, fraudulent, requested_by_customer, other")
-		return
-	}
-
-	cn, err := h.refundIssuer.IssueRefund(r.Context(), tenantID, RefundInput{
-		InvoiceID:   id,
-		AmountCents: body.AmountCents,
-		Reason:      body.Reason,
-		Description: body.Description,
-	})
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "invoice")
-		return
-	}
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-
-	if h.auditLogger != nil {
-		// Label the row with the invoice number so it reads "Refunded
-		// INV-NNN" (a money-out action), matching finalize/void rows.
-		refundLabel := ""
-		if refInv, gErr := h.svc.Get(r.Context(), tenantID, id); gErr == nil {
-			refundLabel = refInv.InvoiceNumber
-		} else {
-			// The refund ALREADY happened — money moved — so the row is written
-			// either way, unlabelled; dropping it would be worse.
-			slog.WarnContext(r.Context(), "refund audit row will be unlabelled: invoice re-read failed",
-				"invoice_id", id, "credit_note_id", cn.ID, "error", gErr)
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRefund, "invoice", id, refundLabel, map[string]any{
-			"invoice_id":          id,
-			"credit_note_id":      cn.ID,
-			"credit_note_number":  cn.CreditNoteNumber,
-			"refund_amount_cents": cn.RefundAmountCents,
-			"stripe_refund_id":    cn.StripeRefundID,
-			"refund_status":       string(cn.RefundStatus),
-			"reason":              cn.Reason,
-			"currency":            cn.Currency,
-		})
-	}
-
-	respond.JSON(w, r, http.StatusOK, cn)
-}
-
 // retryTax re-runs tax calculation against a draft invoice in
 // tax_status pending. Backs the "Retry tax" action surfaced
 // by the unified Attention shape. Idempotent — each call increments
@@ -1717,7 +1603,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	if inv.PaidAt != nil {
 		// A credit note that left nothing due marked the invoice paid when
 		// its issue row says so (ADR-061 amendment 2026-10-19): the paid row
-		// names it, and whoever issued it.
+		// names it, and whoever issued it. Only a note from before migration
+		// 00281 could.
 		var byNote *activity.Part
 		var byNoteActor *activity.Actor
 		for _, cn := range cns {
@@ -1762,7 +1649,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		if cn.Status != domain.CreditNoteIssued || cn.IssuedAt == nil {
 			continue
 		}
-		// The issue row is written in the Issue transaction (ADR-090), so
+		// The issue row is written in the note's issuing transaction (ADR-090), so
 		// every issued note has one: it names who issued it. A failed card
 		// refund's provider reason is on its refund_status_changed row.
 		var issuedBy, markedBy *activity.Actor

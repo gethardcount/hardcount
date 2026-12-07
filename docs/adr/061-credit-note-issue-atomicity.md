@@ -2,6 +2,10 @@
 
 ## Status
 
+**Amended 2026-12-07:** `Issue()` and the issue and void routes are removed
+(migration 00281); see the
+[amendment](#amendment-2026-12-07-a-note-is-issued-where-it-is-made).
+
 **Built — PR2 (2026-06-25).** See the **Amendment (2026-06-25)** at the end of
 this ADR, which records where the implementation diverged from this blueprint.
 Original status: Accepted (design-only) — 2026-06-24, build deferred to a named
@@ -389,3 +393,15 @@ held on a draft). Two things follow here.
 - **The `FOR KEY SHARE` of 2026-11-09 stays.** The relief void it ordered
   against is gone. The lock still gives a note's writers one order: the
   invoice row, then the tenant's number row.
+
+## Amendment 2026-12-07: a note is issued where it is made
+
+Migration 00281 ends draft credit notes. `Issue()`, its grant on a paid
+invoice and its `amount_due` reduction on an unpaid one are removed, and
+`POST /v1/credit-notes/{id}/issue` and `POST /v1/credit-notes/{id}/void`
+answer `404`. Every note that remains is written issued, in the transaction
+that makes it: a top-up's relief, a refund made in Stripe that Hardcount
+records or the operator links, and a dispute lost on a top-up's payment.
+The external effects still run after the commit as this ADR decided: a
+relief's Stripe refund with its idempotency key, and each note's tax
+reversal through the sweep.

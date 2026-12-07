@@ -1,10 +1,9 @@
-import { useState, useMemo, useEffect } from 'react'
-import { genericStatus, invoiceStatus } from '@/lib/statusLabels'
+import { useState, useMemo } from 'react'
+import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { useNowResolver } from '@/hooks/useNow'
 import { Link, useNavigate } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { api, downloadCreditNotePDF, formatCents, formatDate, formatDateTime } from '@/lib/api'
@@ -18,12 +17,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { downloadCSV } from '@/lib/csv'
 import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow } from '@/lib/creditNoteCsv'
 import { creditNoteStatFigures, creditNotesListView } from '@/lib/creditNoteStats'
-import { canIssueCreditNote } from '@/lib/creditNoteCeilings'
-import { ScrollPane } from '@/components/ui/scroll-pane'
-import { CustomerCombobox } from '@/components/CustomerCombobox'
-import { IssueCreditDialog } from '@/components/IssueCreditDialog'
-import { newRetryKeys, type RetryKeys } from '@/lib/retryKeys'
-import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useSortable, type SortDir } from '@/hooks/useSortable'
 import { useUrlState } from '@/hooks/useUrlState'
 import { cn } from '@/lib/utils'
@@ -32,7 +25,6 @@ import { creditNoteReasonLabel } from '@/lib/status'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -43,17 +35,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
 import {
   Table,
   TableBody,
@@ -72,7 +53,7 @@ import {
 } from '@/components/ui/pagination'
 import { TableSkeleton } from '@/components/ui/TableSkeleton'
 
-import { Plus, Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, FileMinus, Mail, MoreHorizontal, RotateCw, HandCoins } from 'lucide-react'
+import { Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, FileMinus, Mail, MoreHorizontal, RotateCw, HandCoins } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 
 const PAGE_SIZE = 25
@@ -102,15 +83,6 @@ function SortableHead({
 
 export default function CreditNotesPage() {
   usePageTitle('Credit notes')
-  const [showCreate, setShowCreate] = useState(false)
-  // The invoice picked in the chooser; its own dialog then issues the note.
-  const [creditInvoice, setCreditInvoice] = useState<Invoice | null>(null)
-  // Issue credit note's Idempotency-Keys, one per invoice. They live here, not
-  // in the dialog, so choosing the same invoice again after a result unknown
-  // keeps the key.
-  const [creditNoteKeys] = useState(newRetryKeys)
-  const [confirmIssue, setConfirmIssue] = useState<string | null>(null)
-  const [confirmVoid, setConfirmVoid] = useState<string | null>(null)
   const [sendTarget, setSendTarget] = useState<CreditNote | null>(null)
   const [urlState, setUrlState] = useUrlState({
     search: '',
@@ -187,24 +159,6 @@ export default function CreditNotesPage() {
   // unknown only once the names arrived without it (W-17).
   const unknownCustomer = customersData ? 'Unknown customer' : '…'
 
-  const issueMutation = useMutation({
-    mutationFn: (id: string) => api.issueCreditNote(id),
-    onSuccess: () => {
-      invalidateMoneySurfaces(queryClient)
-      toast.success('Credit note issued')
-    },
-    onError: (err) => showApiError(err, 'Failed to issue'),
-  })
-
-  const voidMutation = useMutation({
-    mutationFn: (id: string) => api.voidCreditNote(id),
-    onSuccess: () => {
-      invalidateMoneySurfaces(queryClient)
-      toast.success('Credit note voided')
-    },
-    onError: (err) => showApiError(err, 'Failed to void'),
-  })
-
   const navigate = useNavigate()
 
   // Header, tabs and stat cards come from the server, which counts every note
@@ -266,7 +220,7 @@ export default function CreditNotesPage() {
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold text-foreground">Credit notes</h1>
-          <p className="text-sm text-muted-foreground mt-1">A credit note takes money off an invoice. If the invoice is unpaid, the customer owes less; if it's paid, the money goes back as a refund or as credit on their balance{counts && counts.all > 0 ? ` · ${counts.all} total` : ''}</p>
+          <p className="text-sm text-muted-foreground mt-1">A credit note records money given back on a paid invoice: a refund made in Stripe, or a top-up's unused credit refunded{counts && counts.all > 0 ? ` · ${counts.all} total` : ''}</p>
         </div>
         <div className="flex items-center gap-2">
           {notes.length > 0 && (
@@ -274,9 +228,6 @@ export default function CreditNotesPage() {
               <Download size={16} className="mr-2" /> Export
             </Button>
           )}
-          <Button size="sm" onClick={() => setShowCreate(true)}>
-            <Plus size={16} className="mr-2" /> Issue credit note
-          </Button>
         </div>
       </div>
 
@@ -287,6 +238,7 @@ export default function CreditNotesPage() {
             <CardContent className="px-5 py-4">
               <p className="text-xs font-medium text-muted-foreground">Total credited</p>
               <p className="text-xl font-semibold text-foreground mt-1 tabular-nums">{stats.total}</p>
+              {stats.credited && <p className="text-xs mt-0.5 text-muted-foreground">{stats.credited} added to balances</p>}
             </CardContent>
           </Card>
           <Card>
@@ -304,15 +256,14 @@ export default function CreditNotesPage() {
           </Card>
           <Card>
             <CardContent className="px-5 py-4">
-              <p className="text-xs font-medium text-muted-foreground">Applied to Balance</p>
-              <p className="text-xl font-semibold text-success-foreground mt-1 tabular-nums">{stats.credited}</p>
+              <p className="text-xs font-medium text-muted-foreground">Returned another way</p>
+              <p className="text-xl font-semibold text-foreground mt-1 tabular-nums">{stats.returnedAnotherWay}</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="px-5 py-4">
               <p className="text-xs font-medium text-muted-foreground">Issued</p>
               <p className="text-xl font-semibold text-foreground mt-1">{stats.counts.issued}</p>
-              {stats.counts.draft > 0 && <p className="text-xs text-warning-foreground mt-0.5">{stats.counts.draft} draft</p>}
             </CardContent>
           </Card>
         </div>
@@ -324,7 +275,6 @@ export default function CreditNotesPage() {
           <div className="flex gap-1 bg-muted rounded-lg p-1">
             {[
               { value: '', label: 'All', count: tabCounts?.all ?? 0 },
-              { value: 'draft', label: 'Draft', count: tabCounts?.draft ?? 0 },
               { value: 'issued', label: 'Issued', count: tabCounts?.issued ?? 0 },
               { value: 'voided', label: 'Voided', count: tabCounts?.voided ?? 0 },
             ].map(f => (
@@ -392,12 +342,7 @@ export default function CreditNotesPage() {
               <EmptyState
                 icon={FileMinus}
                 title="No credit notes yet"
-                description="Open an invoice and issue a credit note to lower what it charges."
-                action={{
-                  label: 'Issue credit note',
-                  icon: Plus,
-                  onClick: () => setShowCreate(true),
-                }}
+                description="Hardcount writes one when a paid invoice is refunded in Stripe, or a top-up's unused credit is refunded."
               />
             )
           ) : filtered.length === 0 ? (
@@ -490,8 +435,6 @@ export default function CreditNotesPage() {
                             </span>
                             <CreditNoteRowMenu
                               note={note}
-                              onIssue={() => setConfirmIssue(note.id)}
-                              onVoid={() => setConfirmVoid(note.id)}
                               onSend={() => setSendTarget(note)}
                               onChanged={() => invalidateMoneySurfaces(queryClient)}
                               onOpenInvoice={() => navigate(`/invoices/${note.invoice_id}`)}
@@ -563,56 +506,6 @@ export default function CreditNotesPage() {
         </CardContent>
       </Card>
 
-      {/* Issue a credit note: choose the invoice, then its own dialog opens */}
-      {showCreate && (
-        <ChooseInvoiceDialog
-          onClose={() => setShowCreate(false)}
-          onChoose={(inv) => { setShowCreate(false); setCreditInvoice(inv) }}
-        />
-      )}
-      {creditInvoice && (
-        <IssueCreditForInvoice
-          invoice={creditInvoice}
-          retryKeys={creditNoteKeys}
-          onClose={() => setCreditInvoice(null)}
-          onCreated={() => {
-            setCreditInvoice(null)
-            invalidateMoneySurfaces(queryClient, { invoiceId: creditInvoice.id, customerId: creditInvoice.customer_id })
-            toast.success('Credit note issued')
-          }}
-        />
-      )}
-
-      {/* Issue Confirm */}
-      <AlertDialog open={confirmIssue !== null} onOpenChange={(open) => { if (!open) setConfirmIssue(null) }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Issue credit note</AlertDialogTitle>
-            <AlertDialogDescription>
-              Issue this credit note? This will apply the credit or initiate the refund. Once issued, it cannot be reversed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (confirmIssue) issueMutation.mutate(confirmIssue); setConfirmIssue(null) }}>
-              Issue credit note
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Void Confirm */}
-      <TypedConfirmDialog
-        open={confirmVoid !== null}
-        onOpenChange={(open) => { if (!open) setConfirmVoid(null) }}
-        title="Void credit note"
-        description="Voiding this credit note reverses its effect permanently. This action cannot be undone."
-        confirmWord="VOID"
-        confirmLabel="Void credit note"
-        onConfirm={() => { if (confirmVoid) voidMutation.mutate(confirmVoid); setConfirmVoid(null) }}
-        loading={voidMutation.isPending}
-      />
-
       {/* Send credit-note email */}
       {sendTarget && (
         <SendCreditNoteDialog
@@ -628,20 +521,17 @@ export default function CreditNotesPage() {
 // --- Send Credit Note Email Dialog (ADR-082) ---
 
 // CreditNoteRowMenu is a credit note row's actions in one "⋯" menu, so the
-// table fits the page: Issue and Void on a draft; Retry refund and "Mark as
-// returned another way" while its card refund has not succeeded, Download
-// PDF and Send on an issued note. The row's badges keep a failed refund
-// visible.
-function CreditNoteRowMenu({ note, onIssue, onVoid, onSend, onChanged, onOpenInvoice }: {
+// table fits the page: Retry refund and "Mark as returned another way" while
+// its card refund has not succeeded, Download PDF and Send, on an issued
+// note. The row's badges keep a failed refund visible.
+function CreditNoteRowMenu({ note, onSend, onChanged, onOpenInvoice }: {
   note: CreditNote
-  onIssue: () => void
-  onVoid: () => void
   onSend: () => void
   onChanged: () => void
   onOpenInvoice: () => void
 }) {
   const refund = useCardRefundActions(note, { onChanged, onOpenInvoice })
-  if (note.status !== 'draft' && note.status !== 'issued') return null
+  if (note.status !== 'issued') return null
   const downloadPDF = async () => {
     try {
       await downloadCreditNotePDF(note.id, note.credit_note_number)
@@ -656,35 +546,26 @@ function CreditNoteRowMenu({ note, onIssue, onVoid, onSend, onChanged, onOpenInv
           <MoreHorizontal size={16} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
-          {note.status === 'draft' ? (
-            <>
-              <DropdownMenuItem onClick={onIssue}>Issue</DropdownMenuItem>
-              <DropdownMenuItem onClick={onVoid} className="text-destructive focus:text-destructive">Void</DropdownMenuItem>
-            </>
-          ) : (
-            <>
-              {refund.showRetry && (
-                <DropdownMenuItem onClick={refund.retry} disabled={refund.retrying}>
-                  <RotateCw size={14} className="mr-2" />
-                  Retry refund
-                </DropdownMenuItem>
-              )}
-              {refund.showMark && (
-                <DropdownMenuItem onClick={refund.openMark}>
-                  <HandCoins size={14} className="mr-2" />
-                  Mark as returned another way
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={downloadPDF}>
-                <Download size={14} className="mr-2" />
-                Download PDF
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onSend}>
-                <Mail size={14} className="mr-2" />
-                Send
-              </DropdownMenuItem>
-            </>
+          {refund.showRetry && (
+            <DropdownMenuItem onClick={refund.retry} disabled={refund.retrying}>
+              <RotateCw size={14} className="mr-2" />
+              Retry refund
+            </DropdownMenuItem>
           )}
+          {refund.showMark && (
+            <DropdownMenuItem onClick={refund.openMark}>
+              <HandCoins size={14} className="mr-2" />
+              Mark as returned another way
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={downloadPDF}>
+            <Download size={14} className="mr-2" />
+            Download PDF
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onSend}>
+            <Mail size={14} className="mr-2" />
+            Send
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {refund.dialog}
@@ -759,145 +640,5 @@ function SendCreditNoteDialog({ note, onClose, onSent }: {
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-// --- Issue a credit note from this page ---
-
-// ChooseInvoiceDialog picks the invoice to credit: the customer first, then
-// one of their invoices that can take a credit note. The note itself is made
-// in the invoice page's dialog (IssueCreditDialog), so both places apply the
-// same ceilings and channels. This page used to have its own form, which
-// listed only the newest 50 finalized and 50 paid invoices of the whole
-// account, labelled amounts in the workspace currency, capped the amount at
-// the invoice's due or paid figure while ignoring earlier notes, and offered a
-// refund the server always refused (E8 / D-13).
-// Mounted only while open, so each opening starts with no customer picked.
-function ChooseInvoiceDialog({ onClose, onChoose }: {
-  onClose: () => void
-  onChoose: (invoice: Invoice) => void
-}) {
-  const [customerId, setCustomerId] = useState('')
-  const [numberSearch, setNumberSearch] = useState('')
-  const search = useDebouncedValue(numberSearch.trim(), 300)
-  // Each invoice's now, for Past due.
-  const resolveNow = useNowResolver()
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['credit-notes', 'choose-invoice', customerId, search],
-    queryFn: () => {
-      const params = new URLSearchParams({ customer_id: customerId, limit: '100' })
-      if (search) params.set('search', search)
-      return api.listInvoices(params.toString())
-    },
-    enabled: !!customerId,
-  })
-  const rows = data?.data ?? []
-  const creditable = rows.filter(canIssueCreditNote)
-  const truncated = rows.length >= 100
-
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Choose an invoice to credit</DialogTitle>
-          <DialogDescription>
-            A credit note takes money off one invoice. Pick the customer, then the invoice.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label>Customer</Label>
-            <CustomerCombobox value={customerId} onChange={setCustomerId} />
-          </div>
-
-          {customerId && (
-            <div className="space-y-2">
-              <Label htmlFor="cn-invoice-search">Invoice</Label>
-              <Input
-                id="cn-invoice-search"
-                value={numberSearch}
-                onChange={(e) => setNumberSearch(e.target.value)}
-                placeholder="Filter by invoice number"
-              />
-              {error ? (
-                <LoadError what="invoices" error={error} onRetry={() => refetch()} />
-              ) : isLoading ? (
-                <div className="py-6 flex justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                </div>
-              ) : creditable.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-3">
-                  {search
-                    ? 'No invoice of this customer with that number can take a credit note.'
-                    : "This customer has no invoice that can take a credit note. Only finalized or paid invoices can, and not while a payment is in progress. A top-up's unused credit is refunded from the top-up's own page."}
-                </p>
-              ) : (
-                <ScrollPane as="ul" className="max-h-72 rounded-md border divide-y">
-                  {creditable.map(inv => (
-                    <li key={inv.id}>
-                      <button
-                        type="button"
-                        onClick={() => onChoose(inv)}
-                        className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono truncate">{inv.invoice_number}</span>
-                          <StatusBadge status={invoiceStatus(inv, resolveNow(inv))} />
-                        </span>
-                        <span className="tabular-nums text-muted-foreground whitespace-nowrap">
-                          {formatCents(inv.total_amount_cents, inv.currency)}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ScrollPane>
-              )}
-              {truncated && (
-                <p className="text-xs text-muted-foreground">
-                  Showing this customer&apos;s newest 100 invoices. Type a number to find an older one.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// IssueCreditForInvoice opens the invoice page's dialog for the chosen
-// invoice, once its existing credit notes are loaded: the dialog's ceilings
-// count every non-voided note, as the server does.
-function IssueCreditForInvoice({ invoice, retryKeys, onClose, onCreated }: {
-  invoice: Invoice
-  retryKeys: RetryKeys
-  onClose: () => void
-  onCreated: () => void
-}) {
-  const { data: existing, error } = useQuery({
-    queryKey: ['credit-notes', 'for-invoice', invoice.id],
-    queryFn: async () => (await api.listInvoiceCreditNotes(invoice.id)).data,
-  })
-  useEffect(() => {
-    if (error) {
-      showApiError(error, "Couldn't load this invoice's credit notes")
-      onClose()
-    }
-  }, [error, onClose])
-  if (!existing) return null
-  return (
-    <IssueCreditDialog
-      invoice={invoice}
-      existingCreditNotes={existing}
-      retryKeys={retryKeys}
-      onClose={onClose}
-      onCreated={onCreated}
-    />
   )
 }

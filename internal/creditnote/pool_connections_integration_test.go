@@ -28,13 +28,9 @@ func TestPoolConnections_OneRefundMarkedManyTimesAtOnce(t *testing.T) {
 	_, inv := seedInvoiceForCN(t, db, tenantID, "pool-marks", domain.InvoicePaid, domain.PaymentSucceeded, "pi_pool_marks")
 	store := creditnote.NewPostgresStore(db)
 	invStore := invoice.NewPostgresStore(db)
-	svc := creditnote.NewService(store, invStore, &keyRecordingRefunder{err: outcomeRefundErr{}})
+	svc := creditnote.NewService(store, invStore, nil)
 	svc.SetStripeRefundRecording(store, invStore, nil)
-	svc.SetNumberGenerator(&seqNumbers{prefix: "POOLMARKS"})
-	cn, err := svc.CreateRefund(ctx, tenantID, creditnote.RefundInput{InvoiceID: inv.ID, Reason: "requested_by_customer"})
-	if err != nil || cn.RefundStatus != domain.RefundFailed {
-		t.Fatalf("refund: %s, %v; want a failed one", cn.RefundStatus, err)
-	}
+	cnID := testutil.EarlierReleaseRefundNote(t, ctx, db, tenantID, inv.ID, "CN-POOL-MARKS", 10000, domain.RefundFailed, "")
 
 	held, err := admin.BeginTx(ctx, nil)
 	if err != nil {
@@ -47,7 +43,7 @@ func TestPoolConnections_OneRefundMarkedManyTimesAtOnce(t *testing.T) {
 	answers := make(chan error, marks)
 	for range marks {
 		go func() {
-			_, err := svc.MarkRefundReturnedAnotherWay(ctx, tenantID, cn.ID)
+			_, err := svc.MarkRefundReturnedAnotherWay(ctx, tenantID, cnID)
 			answers <- err
 		}()
 	}

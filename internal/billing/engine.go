@@ -2705,8 +2705,8 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		inv = refreshed
 	}
 	if inv.AmountDueCents <= 0 {
-		// Nothing owed: born $0, fully covered by credits, or reduced to
-		// $0 by a credit note. Settle with no card charge (Stripe parity:
+		// Nothing owed: born $0, or fully covered by credits. Settle with
+		// no card charge (Stripe parity:
 		// zero-amount invoices are marked paid with no payment attempt).
 		// The claim admitted only a finalized, pending row, and MarkPaid
 		// re-checks status and tax_status under FOR UPDATE, so a draft

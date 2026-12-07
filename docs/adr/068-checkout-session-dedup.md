@@ -1,7 +1,7 @@
 # ADR-068: Checkout session dedup — claim-first ledger, choke-point closes, loud anomaly settlement
 
 **Date:** 2026-07-02
-**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09 and on 2026-11-12)
+**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09, on 2026-11-12 and on 2026-12-07: no credit note expires the page, see the [amendment](#amendment-2026-12-07-no-credit-note-expires-the-page))
 
 ## Summary
 
@@ -218,3 +218,10 @@ because Stripe takes the customer's payment without asking Hardcount. What
 removes it is replacing the hosted Checkout page with a payment form whose
 PaymentIntent Hardcount's server confirms, so every payment passes the same
 database check as Hardcount's own charges.
+
+## Amendment 2026-12-07: no credit note expires the page
+
+Migration 00281 ends the credit note that lowered an open invoice, so a
+credit note no longer expires its open Checkout session. An offline payment
+and a void still do. The notes that remain are on paid invoices, which have
+no open session.

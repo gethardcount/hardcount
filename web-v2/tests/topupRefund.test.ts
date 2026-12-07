@@ -25,6 +25,7 @@ import {
 } from '../src/lib/topupRefund.ts'
 import type { TopupRefundPreview } from '../src/lib/gen/schemas/topupRefundPreview.ts'
 import { newRetryKeys } from '../src/lib/retryKeys.ts'
+import { errorSentence } from '../src/lib/errorCopy.ts'
 
 // $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
 const preview = (over: Partial<TopupRefundPreview> = {}): TopupRefundPreview => ({
@@ -137,17 +138,96 @@ test('the toast says what relief did, read from its credit note', () => {
   })
 })
 
-test('a lost answer reads as a result unknown, and a refusal as the server’s sentence', () => {
-  const lost = Object.assign(new Error('Failed to fetch'), { status: 0, method: 'POST' })
-  assert.deepEqual(refundFailure(lost, false), { unknown: true, settles: false, message: REFUND_UNKNOWN })
+// An API error as lib/api throws it, for the relief's request. replayed: the
+// answer is the stored answer of an earlier try under the same key (the
+// server's Idempotent-Replayed header).
+function apiError(message: string, status: number, code?: string, replayed?: boolean): Error {
+  return Object.assign(new Error(message), { status, code, method: 'POST', replayed })
+}
+
+// A relief can start a card refund. A try whose answer does not settle it
+// may have made the refund, so the dialog says the result is unknown and the
+// next try sends the same Idempotency-Key: the server then returns that
+// refund instead of making a second one.
+test('a try that may have made the refund reads as unknown, so the next try keeps its key', () => {
+  const unknown: [string, unknown][] = [
+    ['no answer', apiError('Failed to fetch', 0, 'network')],
+    ['no answer in 40 seconds', apiError('No response from the server within 40 seconds.', 0, 'timeout')],
+    ['a proxy 502 with no body', apiError('Bad Gateway', 502)],
+    ['a server fault', apiError('an internal error occurred', 500, 'internal_error')],
+    ['an error from the page, not the API', new TypeError('network error')],
+  ]
+  for (const [name, err] of unknown) {
+    for (const earlierUnknown of [false, true]) {
+      assert.deepEqual(refundFailure(err, earlierUnknown), { unknown: true, settles: false, message: REFUND_UNKNOWN }, name)
+    }
+  }
   assert.equal(REFUND_UNKNOWN, "We didn't hear back. Check the credit notes before trying again: the refund may have gone through.")
-  const refused = Object.assign(new Error('This top-up has no unused credit: it is used, expired or already refunded.'), { status: 409, method: 'POST', code: 'invalid_state' })
-  assert.deepEqual(refundFailure(refused, false), { unknown: false, settles: true, message: 'This top-up has no unused credit: it is used, expired or already refunded.' })
 })
 
-// The page keeps the refund's key per invoice (lib/retryKeys), as Issue credit
-// note does: a try after a result unknown, also after closing and reopening the
-// dialog, sends the same key; an answer that settles drops it.
+// The server gives these answers before it reads the key: the session check
+// (401), the cross-site check (403), the rate limit (429), and a service
+// that is unavailable (503), such as a failed reservation of the key. They
+// say nothing about an earlier try under the key, so the key is kept.
+// Dropping it would let the next try refund twice.
+test('a refusal before the server reads the key keeps the key, and says unknown only after an unknown try', () => {
+  const beforeTheKey: [string, Error][] = [
+    ['the session check', apiError('missing credentials — sign in at /login or send Authorization: Bearer hc_secret_...', 401, 'unauthorized')],
+    ['the cross-site check', apiError('cross-site request blocked', 403, 'forbidden')],
+    ['the rate limit', apiError('too many requests — please retry after the rate limit resets', 429, 'rate_limited')],
+    ['a failed reservation of the key', apiError('could not record the idempotency key — retry the request with the same key', 503, 'idempotency_unavailable')],
+  ]
+  for (const [name, err] of beforeTheKey) {
+    assert.deepEqual(refundFailure(err, true), { unknown: true, settles: false, message: REFUND_UNKNOWN }, `${name}, after an unknown try`)
+    assert.deepEqual(refundFailure(err, false), { unknown: false, settles: false, message: errorSentence(err) }, `${name}, on a first try`)
+  }
+})
+
+test('a refusal is a known failure in the server’s sentence, and the next try is a new refund', () => {
+  const refusals: [Error, string][] = [
+    [apiError('This top-up has no unused credit: it is used, expired or already refunded.', 409, 'invalid_state'), 'This top-up has no unused credit: it is used, expired or already refunded.'],
+    [apiError('reason is required', 422, 'validation_error'), 'Reason is required.'],
+    [apiError('unknown field "refund"', 400, 'invalid_request'), 'Unknown field "refund".'],
+    [apiError('invoice could not be found', 404, 'invoice_not_found'), 'Invoice could not be found.'],
+    [apiError('Stripe refused the refund: charge already refunded', 502, 'provider_error'), 'Stripe refused the refund: charge already refunded.'],
+  ]
+  for (const [err, message] of refusals) {
+    for (const earlierUnknown of [false, true]) {
+      assert.deepEqual(refundFailure(err, earlierUnknown), { unknown: false, settles: true, message }, message)
+    }
+  }
+})
+
+test('other values under a kept key: the figures changed, and the next try is a new refund', () => {
+  const differ = apiError('Keys are for one request.', 422, 'idempotency_error')
+  assert.deepEqual(refundFailure(differ, true), { unknown: false, settles: true, message: REFUND_VALUES_DIFFER })
+  assert.equal(REFUND_VALUES_DIFFER, 'The figures changed since the first try. Check the credit notes: if the first refund is there, close this; if not, refund again.')
+})
+
+// The server stores a 5xx under the key and answers every later try with
+// that key with it, marked Idempotent-Replayed. The try that got it first has
+// ended, so keeping the key would only replay the 5xx for 24 hours. A try the
+// server never recorded an answer for (it died during the try) has ended too.
+test('a try that ended without saying whether it refunded settles the key, and says to check the credit notes', () => {
+  const ended: [string, Error][] = [
+    ['a stored server fault', apiError('an internal error occurred', 500, 'internal_error', true)],
+    ['a stored timeout', apiError('the request ran past its time limit', 504, 'timeout', true)],
+    ['a try the server never finished', apiError('A request with this idempotency key started 6m ago and never recorded an outcome', 409, 'conflict_idempotency_unresolved')],
+  ]
+  for (const [name, err] of ended) {
+    assert.deepEqual(refundFailure(err, true), { unknown: true, settles: true, message: REFUND_ENDED }, name)
+  }
+  // A stored refusal says what happened, in the server's sentence.
+  assert.deepEqual(
+    refundFailure(apiError('Stripe refused the refund: charge already refunded', 502, 'provider_error', true), true),
+    { unknown: false, settles: true, message: 'Stripe refused the refund: charge already refunded.' },
+  )
+  assert.match(REFUND_ENDED, /the next try is a new refund/)
+})
+
+// The page keeps the refund's key per invoice (lib/retryKeys): a try after a
+// result unknown, also after closing and reopening the dialog, sends the same
+// key; an answer that settles drops it.
 test('the refund key outlives the dialog after a result unknown, and an answer that settles drops it', () => {
   const keys = newRetryKeys()
   const first = keys.keyFor('hc_inv_1')
@@ -159,15 +239,6 @@ test('the refund key outlives the dialog after a result unknown, and an answer t
   const refused = Object.assign(new Error('This top-up has no unused credit.'), { status: 409, method: 'POST', code: 'invalid_state' })
   keepRefundKey(keys, 'hc_inv_1', refundFailure(refused, keys.unknown('hc_inv_1')))
   assert.notEqual(keys.keyFor('hc_inv_1'), first)
-})
-
-test('what a kept key\'s other answers say about a refund', () => {
-  const differ = Object.assign(new Error('Keys are for one request.'), { status: 422, method: 'POST', code: 'idempotency_error' })
-  assert.deepEqual(refundFailure(differ, true), { unknown: false, settles: true, message: REFUND_VALUES_DIFFER })
-  assert.equal(REFUND_VALUES_DIFFER, 'The figures changed since the first try. Check the credit notes: if the first refund is there, close this; if not, refund again.')
-  const ended = Object.assign(new Error('the first try has not ended'), { status: 409, method: 'POST', code: 'conflict_idempotency_unresolved' })
-  assert.deepEqual(refundFailure(ended, true), { unknown: true, settles: true, message: REFUND_ENDED })
-  assert.match(REFUND_ENDED, /the next try is a new refund/)
 })
 
 // While the first try under the kept key still runs, the server answers 409

@@ -97,27 +97,12 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, cn domain.C
 // invoice's existing credit notes inside the same transaction, hands them to
 // `build` (which runs the over-credit / over-refund cap checks and returns the
 // credit note to insert), and inserts the note PLUS its line items — all in
-// the one transaction. A concurrent Create for the same invoice blocks on the
+// the one transaction. A concurrent create for the same invoice blocks on the
 // lock until this transaction commits, then sees this credit note in its own
 // list, so the caps can't be bypassed by a time-of-check/time-of-use race.
-// The lock releases automatically on commit.
-//
-// Lines commit with the header or not at all. Pre-fix the header committed
-// here and each line was inserted afterwards in its own transaction — a crash
-// or failure between them left an orphan credit note with a non-zero total
-// and zero lines, which Issue() would still act on.
+// The lock releases automatically on commit. Lines commit with the header or
+// not at all.
 func (s *PostgresStore) CreateUnderInvoiceLock(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	return s.CreateUnderInvoiceLockAudited(ctx, tenantID, invoiceID, lines, build, nil)
-}
-
-// CreateUnderInvoiceLockAudited is CreateUnderInvoiceLock with an in-tx audit
-// emission (ADR-090): emit runs on the SAME transaction as the header+lines
-// insert and receives the CREATED row (so it can stamp the generated id and
-// number). An emission failure aborts the create — a credit note never commits
-// without its evidence, and evidence never commits without the note. It fires
-// exactly once, and only on the path that actually inserted a row (a build
-// rejection returns before it).
-func (s *PostgresStore) CreateUnderInvoiceLockAudited(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.CreditNote{}, err
@@ -127,11 +112,6 @@ func (s *PostgresStore) CreateUnderInvoiceLockAudited(ctx context.Context, tenan
 	created, err := s.createUnderInvoiceLockInTx(ctx, tx, tenantID, invoiceID, lines, build)
 	if err != nil {
 		return domain.CreditNote{}, err
-	}
-	if emit != nil {
-		if err := emit(tx, created); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.CreditNote{}, err
@@ -184,8 +164,8 @@ func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 // insert's foreign-key check takes that row lock anyway, but only after the
 // tenant's number row; taking it here keeps one order for a note's writers:
 // the invoice row before the number row. FOR KEY SHARE does not conflict
-// with the FOR NO KEY UPDATE that Issue, the refund paths and the dispute
-// recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
+// with the FOR NO KEY UPDATE that a note's issue, the refund paths and the
+// dispute recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
 // insert's foreign-key check.
 func lockInvoiceForNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
 	if err := lockInvoiceTx(ctx, tx, tenantID, invoiceID); err != nil {
@@ -429,9 +409,9 @@ func (s *PostgresStore) ListIssuedByInvoice(ctx context.Context, tenantID, invoi
 	return notes, rows.Err()
 }
 
-// InvoiceSums adds up every credit note on the invoice in one RLS-scoped
-// query (tenant and mode). No LIMIT: a sum over a page of notes is short.
-// A sum past int64 fails the cast instead of wrapping.
+// InvoiceSums adds up the issued credit notes on the invoice in one
+// RLS-scoped query (tenant and mode). No LIMIT: a sum over a page of notes
+// is short. A sum past int64 fails the cast instead of wrapping.
 func (s *PostgresStore) InvoiceSums(ctx context.Context, tenantID, invoiceID string) (InvoiceSums, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -441,12 +421,10 @@ func (s *PostgresStore) InvoiceSums(ctx context.Context, tenantID, invoiceID str
 
 	var sums InvoiceSums
 	if err := tx.QueryRowContext(ctx, `
-		SELECT
-		    COALESCE(SUM(total_cents) FILTER (WHERE status <> 'voided'), 0)::bigint,
-		    COALESCE(SUM(total_cents) FILTER (WHERE status = 'issued'), 0)::bigint
+		SELECT COALESCE(SUM(total_cents), 0)::bigint
 		FROM credit_notes
-		WHERE invoice_id = $1
-	`, invoiceID).Scan(&sums.CreditedCents, &sums.IssuedCents); err != nil {
+		WHERE invoice_id = $1 AND status = 'issued'
+	`, invoiceID).Scan(&sums.IssuedCents); err != nil {
 		return InvoiceSums{}, fmt.Errorf("sum the credit notes on invoice %s: %w", invoiceID, err)
 	}
 	return sums, nil
@@ -567,9 +545,9 @@ func (s *PostgresStore) Stats(ctx context.Context, tenantID string) (Stats, erro
 }
 
 // BeginTx opens an RLS-scoped (TxTenant) coordinator transaction the
-// creditnote Service owns for Issue(): the draft→issued CAS and the internal
-// money effect (amount_due reduction or credit grant) run on this one tx and
-// commit/roll back together (ADR-056 / ADR-061). The caller owns
+// creditnote Service owns for a note's create-and-issue: the note, its issue
+// and its money effect run on this one tx and commit/roll back together
+// (ADR-056 / ADR-061). The caller owns
 // Commit/Rollback. Cross-domain stores (invoice, credit) run their *Tx methods
 // on this same handle — one Postgres, one transaction, one RLS context.
 func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, error) {
@@ -577,19 +555,9 @@ func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, 
 }
 
 // TransitionStatus atomically flips a credit note from `from` to `to` only if
-// it is currently in `from`, returning whether this call won the transition.
-// The conditional UPDATE ... WHERE status=$from is the compare-and-swap that
-// serializes concurrent/retried Issue() calls: exactly one caller gets won=true
-// and proceeds to the (non-idempotent) amount_due reduction; the losers get
-// won=false and must not re-apply.
+// it is currently in `from`, on its own transaction, returning whether this
+// call won the transition.
 func (s *PostgresStore) TransitionStatus(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
-	return s.TransitionStatusAudited(ctx, tenantID, id, from, to, nil)
-}
-
-// TransitionStatusAudited runs the caller-supplied audit emission on the
-// same tx as the CAS flip (ADR-090); emit fires only when the CAS won —
-// a lost transition mutates nothing and records nothing.
-func (s *PostgresStore) TransitionStatusAudited(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus, emit func(tx *sql.Tx) error) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
@@ -600,11 +568,6 @@ func (s *PostgresStore) TransitionStatusAudited(ctx context.Context, tenantID, i
 	if err != nil {
 		return false, err
 	}
-	if won && emit != nil {
-		if err := emit(tx); err != nil {
-			return false, fmt.Errorf("audit emission: %w", err)
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
@@ -612,10 +575,9 @@ func (s *PostgresStore) TransitionStatusAudited(ctx context.Context, tenantID, i
 }
 
 // TransitionStatusTx is TransitionStatus on the caller's coordinator tx: the
-// compare-and-swap runs but is NOT committed here, so Issue() can fold the
-// status flip and the internal money effect into one atomic commit. The CAS
-// (UPDATE ... WHERE status=$from) still serializes concurrent/retried Issue()
-// calls — exactly one caller gets won=true.
+// compare-and-swap runs but is NOT committed here, so the caller folds the
+// status flip and its other writes into one atomic commit. Exactly one
+// caller gets won=true.
 func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
 	now := clock.Now(ctx)
 	var issuedAt, voidedAt *time.Time
@@ -727,7 +689,7 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 // tx_xxx) returned by the tax provider, and clears tax_reversal_pending in the
 // same write: the reversal is recorded and no longer owed. Idempotency guard:
 // the credit note service checks for a non-empty value before calling
-// Provider.Reverse so a retried Issue does not create duplicate reversals.
+// Provider.Reverse so a retried reversal does not create duplicate reversals.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -995,37 +957,6 @@ func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, ten
 		}
 	}
 	return tx.Commit()
-}
-
-// UpdateAllocation persists the three-channel allocation. Issue() calls
-// this when a CN created against a then-unpaid invoice is issued after
-// the invoice became paid — the allocation frozen at Create was all
-// zeros, so Issue re-derives it (default: full credit to balance) and
-// persists the result here so the dashboard and any retry observe the
-// same split Issue acted on.
-func (s *PostgresStore) UpdateAllocation(ctx context.Context, tenantID, id string, refundCents, creditCents, outOfBandCents int64) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	if err := s.UpdateAllocationTx(ctx, tx, tenantID, id, refundCents, creditCents, outOfBandCents); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// UpdateAllocationTx is UpdateAllocation on the caller's coordinator tx, so the
-// re-derived allocation commits atomically with the draft→issued CAS and the
-// credit grant during Issue().
-func (s *PostgresStore) UpdateAllocationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, refundCents, creditCents, outOfBandCents int64) error {
-	_, err := tx.ExecContext(ctx, `
-		UPDATE credit_notes SET refund_amount_cents=$1, credit_amount_cents=$2,
-			out_of_band_amount_cents=$3, updated_at=$4
-		WHERE id=$5`,
-		refundCents, creditCents, outOfBandCents, clock.Now(ctx), id)
-	return err
 }
 
 // SetTaxReversalPending writes the marker for a credit note's upstream tax

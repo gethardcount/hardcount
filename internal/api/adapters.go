@@ -219,26 +219,6 @@ type creditGrantAdapter struct {
 	svc *credit.Service
 }
 
-// GrantForCreditNoteTx calls credit.Service.GrantForCreditNoteTx on the
-// coordinator transaction of the credit note's Issue() (ADR-061). On that
-// transaction, the credit ledger entry commits atomically with the
-// draft-to-issued compare-and-set (CAS). The credit goes back to the blocks
-// the invoice drew it from (ADR-132).
-func (a *creditGrantAdapter) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, creditNoteID string, input creditnote.CreditGrantInput) error {
-	_, err := a.svc.GrantForCreditNoteTx(ctx, tx, tenantID, creditNoteID, credit.CreditNoteReturnInput{
-		CustomerID:        input.CustomerID,
-		Currency:          input.Currency,
-		AmountCents:       input.AmountCents,
-		Description:       input.Description,
-		InvoiceID:         input.InvoiceID,
-		InvoicePaid:       input.InvoicePaid,
-		InvoiceTotalCents: input.InvoiceTotalCents,
-	})
-	// The split is not returned: whatever it is, the balance rises by the
-	// note's credit amount, which is what the note's documents state.
-	return err
-}
-
 // LockTopupGrantAndBalanceTx and RetireForTopupNoteTx (below) pass
 // a note on a top-up to credit.Service, on the credit note's transaction: the
 // note reads the grant and the customer's balance, then takes back the credit
@@ -299,23 +279,6 @@ func (a *creditNoteListerAdapter) List(ctx context.Context, tenantID, invoiceID 
 // invoice PDF (dashboard download, email and hosted page).
 func (a *creditNoteListerAdapter) ListIssued(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error) {
 	return a.svc.ListIssuedForInvoice(ctx, tenantID, invoiceID)
-}
-
-// refundIssuerAdapter adapts creditnote.Service to invoice.RefundIssuer. It
-// translates the handler's invoice.RefundInput to the creditnote form. The
-// two types are nearly the same on purpose, so the handler does not have to
-// import creditnote just to issue a refund.
-type refundIssuerAdapter struct {
-	svc *creditnote.Service
-}
-
-func (a *refundIssuerAdapter) IssueRefund(ctx context.Context, tenantID string, input invoice.RefundInput) (domain.CreditNote, error) {
-	return a.svc.CreateRefund(ctx, tenantID, creditnote.RefundInput{
-		InvoiceID:   input.InvoiceID,
-		AmountCents: input.AmountCents,
-		Reason:      input.Reason,
-		Description: input.Description,
-	})
 }
 
 // invoiceAuditStampsAdapter implements invoice.AuditStampFetcher over

@@ -5,9 +5,10 @@
 // credit note relief answers with. Nothing here computes money.
 import type { CreateCreditNoteBody } from './gen/schemas/createCreditNoteBody'
 import type { TopupRefundPreview } from './gen/schemas/topupRefundPreview'
-import { issueCreditFailure, type IssueCreditFailure, type Outcome } from './actionOutcomes'
+import type { Outcome } from './actionOutcomes'
 import { cardRefundWords } from './creditNoteRefunds'
 import { formatCents } from './money'
+import { errorSentence, outcomeUnknown } from './errorCopy'
 import type { RetryKeys } from './retryKeys'
 
 export type RefundChoice = 'all' | 'part'
@@ -166,22 +167,77 @@ export const REFUND_VALUES_DIFFER = 'The figures changed since the first try. Ch
 // conflict_idempotency), and the key is kept.
 export const REFUND_UNANSWERED = "The first try hasn't answered yet. Refund again in a moment: that can't refund twice."
 
-// refundFailure reads a failed relief with Issue credit note's key rules
-// (issueCreditFailure), in a refund's words: a result unknown, or a try still
-// running, keeps the invoice's key, so a later try gets the first try's note
-// back; a refusal is the server's sentence.
-export function refundFailure(err: unknown, earlierUnknown: boolean): IssueCreditFailure {
-  const f = issueCreditFailure(err, earlierUnknown)
-  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined
-  if (code === 'conflict_idempotency') return { ...f, message: REFUND_UNANSWERED }
-  if (f.unknown) return { ...f, message: f.settles ? REFUND_ENDED : REFUND_UNKNOWN }
-  return code === 'idempotency_error' ? { ...f, message: REFUND_VALUES_DIFFER } : f
-}
-
-// keepRefundKey applies a failed try to the invoice's kept key, as Issue
-// credit note does: an answer that settles drops it, and a result unknown
-// marks it, so a later try still reads as unknown.
-export function keepRefundKey(keys: RetryKeys, invoiceId: string, f: IssueCreditFailure): void {
+// keepRefundKey applies a failed try to the invoice's kept key: an answer
+// that settles drops it, and a result unknown marks it, so a later try still
+// reads as unknown.
+export function keepRefundKey(keys: RetryKeys, invoiceId: string, f: RefundFailure): void {
   if (f.settles) keys.settle(invoiceId)
   else if (f.unknown) keys.markUnknown(invoiceId)
+}
+
+export interface RefundFailure {
+  // true: the refund may have been made, by this try or an earlier one under
+  // the invoice's key. Drawn as uncertain, not as an error.
+  unknown: boolean
+  // true: the answer says what became of the tries under the key. The key
+  // is dropped, and the next try is a new refund.
+  settles: boolean
+  message: string
+}
+
+// refundFailure says what a failed relief means: whether the refund may have
+// been made, whether the invoice's Idempotency-Key (lib/retryKeys) is kept
+// for the next try, and the words for it. While a try under the key may have
+// made the refund, the key is kept, so the next try gets that refund back
+// from the server instead of making a second one. A refusal is the server's
+// sentence.
+export function refundFailure(err: unknown, earlierUnknown: boolean): RefundFailure {
+  const { code } = typeof err === 'object' && err !== null ? (err as { code?: unknown }) : {}
+  const { unknown, settles } = refundTryOutcome(err, earlierUnknown)
+  let message: string
+  if (code === 'conflict_idempotency') message = REFUND_UNANSWERED
+  else if (unknown) message = settles ? REFUND_ENDED : REFUND_UNKNOWN
+  else if (code === 'idempotency_error') message = REFUND_VALUES_DIFFER
+  else message = errorSentence(err)
+  return { unknown, settles, message }
+}
+
+// The statuses the credit-note handler refuses a request with. A 409 or 422
+// from the idempotency layer has its own code, read before these.
+const HANDLER_REFUSALS = new Set([400, 404, 409, 412, 422])
+
+// refundTryOutcome reads the answer to a try, in this order:
+//   - No answer from the API: status 0, or an error that is not the API's.
+//     The request may have been sent. Unknown; keep the key.
+//   - conflict_idempotency_unresolved (the try under the key died without an
+//     answer), or a stored answer sent again (Idempotent-Replayed) that is a
+//     bare 5xx (lib/errorCopy outcomeUnknown): the earlier try has ended
+//     without saying what it did. Unknown; settle.
+//   - Any other stored answer says what happened. Settle.
+//   - A bare 5xx. Unknown; keep the key.
+//   - conflict_idempotency: a try under the key has not answered. Unknown
+//     until it ends; keep the key.
+//   - idempotency_error: other values under a key the server has seen.
+//     Nothing was made; settle.
+//   - A refusal from the handler (HANDLER_REFUSALS), or a 5xx with its own
+//     code such as provider_error: settle. The handler runs only for a key
+//     with no stored answer, so no earlier try under the key made a refund.
+//   - Anything else: an answer given before the server reads the key: the
+//     session check (401), the cross-site check (403), the rate limit (429)
+//     or a service that is unavailable (503). It says nothing about an
+//     earlier try under the key, so the key is kept, and after an earlier try
+//     whose result is unknown it still reads as unknown.
+function refundTryOutcome(err: unknown, earlierUnknown: boolean): { unknown: boolean; settles: boolean } {
+  const { status, code, replayed } = typeof err === 'object' && err !== null
+    ? (err as { status?: unknown; code?: unknown; replayed?: unknown })
+    : {}
+  const keep = { unknown: true, settles: false }
+  if (typeof status !== 'number' || status === 0) return keep
+  if (code === 'conflict_idempotency_unresolved' || (replayed === true && outcomeUnknown(err))) return { unknown: true, settles: true }
+  if (replayed === true) return { unknown: false, settles: true }
+  if (outcomeUnknown(err)) return keep
+  if (code === 'conflict_idempotency') return keep
+  if (code === 'idempotency_error') return { unknown: false, settles: true }
+  if (HANDLER_REFUSALS.has(status) || (status >= 500 && status !== 503)) return { unknown: false, settles: true }
+  return earlierUnknown ? keep : { unknown: false, settles: false }
 }

@@ -32,12 +32,13 @@ test('amounts in two currencies are shown side by side, never added together', (
     draft_count: 0, issued_count: 2, voided_count: 0,
     by_currency: [
       usd({ total_cents: 1000, refunded_cents: 1000 }),
-      usd({ currency: 'EUR', total_cents: 700, credited_cents: 700 }),
+      usd({ currency: 'EUR', total_cents: 700, out_of_band_cents: 500, credited_cents: 200 }),
     ],
   })
   assert.equal(f.total, '$10.00 + €7.00')
   assert.equal(f.refunded, '$10.00')
-  assert.equal(f.credited, '€7.00')
+  assert.equal(f.returnedAnotherWay, '€5.00')
+  assert.equal(f.credited, '€2.00')
 })
 
 // A zero has no currency of its own, so it is shown bare, never in a guessed
@@ -46,7 +47,8 @@ test('with no issued notes the money figures read a bare zero', () => {
   const f = creditNoteStatFigures({ draft_count: 1, issued_count: 0, voided_count: 0, by_currency: [] })
   assert.equal(f.total, '0.00')
   assert.equal(f.refunded, '0.00')
-  assert.equal(f.credited, '0.00')
+  assert.equal(f.returnedAnotherWay, '0.00')
+  assert.equal(f.credited, null)
   assert.equal(f.refundPending, null)
   assert.equal(f.refundFailed, null)
 })

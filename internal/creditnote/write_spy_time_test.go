@@ -70,24 +70,24 @@ func spiedWrites() []spiedWrite {
 			}
 			return store.at
 		}},
-		{"an issue that pays the invoice: its tax reversal", 1, func(t *testing.T, ctx context.Context) []time.Time {
+		{"an issued note's tax reversal", 1, func(t *testing.T, ctx context.Context) []time.Time {
+			// A note recording a refund made in Stripe, on a paid invoice
+			// with a tax transaction: the legs after its issue send no
+			// refund and reverse its share of the tax.
 			store := newMemStore()
-			store.notes["hc_cn_settles"] = domain.CreditNote{
-				ID: "hc_cn_settles", TenantID: "t1", InvoiceID: "inv_card", CustomerID: "cus_1",
-				Status: domain.CreditNoteDraft, Currency: "USD", TotalCents: 5362, RefundStatus: domain.RefundNone,
+			store.notes["hc_cn_recorded"] = domain.CreditNote{
+				ID: "hc_cn_recorded", TenantID: "t1", InvoiceID: "inv_card", CustomerID: "cus_1",
+				Status: domain.CreditNoteIssued, Currency: "USD", TotalCents: 5362, RefundAmountCents: 5362,
+				RefundStatus: domain.RefundSucceeded, StripeRefundID: "re_made_in_stripe", RecordedFromStripe: true,
 			}
-			// The invoice is unpaid and owes exactly the note, so the issue
-			// marks it paid and reverses its tax.
 			inv := cardInvoice()
-			inv.Status, inv.PaymentStatus, inv.AmountPaidCents, inv.AmountDueCents = domain.InvoiceFinalized, domain.PaymentPending, 0, 5362
 			inv.TaxStatus = domain.InvoiceTaxOK
 			inv.TaxTransactionID = "tax_inv_card"
 			svc := cnService(store, inv, nil)
 			rev := &instantReverser{}
 			svc.SetTaxReverser(rev)
-			got, err := svc.Issue(ctx, "t1", "hc_cn_settles")
-			if err != nil || got.Status != domain.CreditNoteIssued {
-				t.Fatalf("Issue: status %s, err %v; want issued", got.Status, err)
+			if _, err := svc.runPostIssueExternalLegs(ctx, "t1", "hc_cn_recorded", store.notes["hc_cn_recorded"], inv); err != nil {
+				t.Fatalf("legs after the issue: %v", err)
 			}
 			return rev.at
 		}},

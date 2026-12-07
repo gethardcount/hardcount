@@ -14,7 +14,7 @@ Each customer's credit is a ledger: a list of entries, one for each change.
 
 | Entry | What it is | Who writes it |
 |---|---|---|
-| `grant` | Credit added: a block that invoices can spend. | You, or Hardcount for a prepaid commit or a credit note (a document that lowers what a customer owes on an invoice) |
+| `grant` | Credit added: a block that invoices can spend. | You, or Hardcount for a prepaid commit. Before migration 00281, also a credit note that gave credit |
 | `usage` | Credit an invoice spent. | Hardcount |
 | `expiry` | The unspent part of a block that passed its expiry date. | Hardcount |
 | `adjustment` | A correction, up or down. | You, or Hardcount when it takes back prepaid-commit credit |
@@ -47,8 +47,7 @@ There are three ways:
   `amount_cents`. An adjustment down that is larger than the balance is
   refused with `422`.
 
-Hardcount also adds credit itself, for a credit note that gives credit to
-the balance.
+Hardcount also adds credit itself, for a paid prepaid commit.
 
 ## The order credit is spent
 
@@ -95,11 +94,11 @@ ledger balance until then. No later invoice draws from it
 
 ## Credit given back
 
-When a void, or a credit note on an unpaid invoice, gives back credit the
-invoice spent, the credit goes back to the blocks it came from, with their
-expiry and kind. A share whose block has already expired expires at once.
-A credit note on a paid invoice always raises the balance by its full
-credit amount.
+When a void gives back credit the invoice spent, the credit goes back to
+the blocks it came from, with their expiry and kind. A share whose block
+has already expired expires at once. Before migration 00281, a credit note
+on an unpaid invoice gave credit back the same way, and one on a paid
+invoice raised the balance by its credit amount.
 
 ## Prepaid commits
 

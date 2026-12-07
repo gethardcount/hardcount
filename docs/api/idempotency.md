@@ -51,7 +51,8 @@ check.
 
 Send the header on every `POST`, `PUT` and `PATCH` you may retry, except on
 [the routes that ignore it](#routes-that-ignore-the-header), such as
-creating a customer, granting credit or issuing a credit note. Make the key
+creating a customer, granting credit or recording a refund as a credit
+note. Make the key
 once, before the first try, and keep it with the job:
 
 ```bash

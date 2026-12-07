@@ -290,7 +290,7 @@ func (s *PostgresStore) RecordDisputeLoss(ctx context.Context, tenantID, invoice
 		return domain.InvoiceDispute{}, errs.ErrNotFound
 	}
 	if pre.BillingReason != domain.BillingReasonTopup {
-		return domain.InvoiceDispute{}, errs.InvalidState("This invoice is not a top-up, so its lost dispute takes back no credit; record the loss with an ordinary credit note.")
+		return domain.InvoiceDispute{}, errs.InvalidState("This invoice is not a top-up, so its lost dispute takes back no credit; record the loss in your own books: Hardcount leaves the invoice paid.")
 	}
 	unbilled, err := s.disputeLoss.UnbilledUsageCents(ctx, tenantID, pre)
 	if err != nil {

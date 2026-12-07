@@ -1383,7 +1383,7 @@ test('a promotional grant explains commit and promotional credit', async ({ page
 
 test('list pages say what each one is for', async ({ page }) => {
   const pages: [string, string][] = [
-    ['/credit-notes', 'A credit note takes money off an invoice.'],
+    ['/credit-notes', 'A credit note records money given back on a paid invoice'],
     ['/webhooks', 'Hardcount calls a URL in your app when something happens'],
     ['/api-keys', 'Keys your server uses to call the Hardcount API'],
     ['/settings', 'Your business details, invoice defaults, tax and payment setup'],

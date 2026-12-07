@@ -1575,7 +1575,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 
 // refundWebhookRaceWindow bounds redelivery for a refund webhook that arrives
 // before its credit note's stripe_refund_id row commits. The create→persist is
-// synchronous (Issue/RetryRefund) and beats the async webhook, so this is rare;
+// synchronous (the first refund leg, RetryRefund) and beats the async webhook, so this is rare;
 // the window just has to comfortably exceed Stripe's first redelivery backoff
 // while keeping a genuinely-foreign refund from looping for days.
 const refundWebhookRaceWindow = 15 * time.Minute

@@ -22,18 +22,19 @@ import (
 
 // TestCreateCreditNote_UnknownFieldRefused: `refund_amount` (a typo for
 // refund_amount_cents) on a paid invoice was dropped by the decoder, so the
-// operator who meant to refund got a credit-only note, a used-up number and a
-// 201. POST /v1/credit-notes now refuses the unknown key with a 422 naming it
-// before anything is written, and the number sequence does not move. The
-// corrected body under the same Idempotency-Key then creates the note.
+// operator got a note other than the one meant, a used-up number and a 201.
+// POST /v1/credit-notes refuses the unknown key with a 422 naming it before
+// anything is written, and the number sequence does not move. The corrected
+// body under the same Idempotency-Key then creates the note.
 func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Strict Create")
-	_, inv := seedInvoiceForCN(t, db, tenantID, "strict", domain.InvoicePaid, domain.PaymentSucceeded, "")
+	_, inv := seedInvoiceForCN(t, db, tenantID, "strict", domain.InvoicePaid, domain.PaymentSucceeded, "pi_strict")
 
 	svc := creditnote.NewService(creditnote.NewPostgresStore(db), invoice.NewPostgresStore(db), nil)
 	svc.SetNumberGenerator(tenant.NewSettingsStore(db))
+	linkRefund(svc, db, "re_strict", "pi_strict", 3000)
 	srv := middleware.Idempotency(db, nil)(creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes())
 
 	post := func(body, key string) *httptest.ResponseRecorder {
@@ -64,7 +65,8 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	_, seqBefore := state()
 
 	lines := `"lines":[{"description":"over-billed seat","quantity":1,"unit_amount_cents":3000}]`
-	rr := post(`{"invoice_id":"`+inv.ID+`","reason":"order_change","refund_amount":3000,`+lines+`}`, "idem-cn-strict")
+	link := `"auto_issue":true,"stripe_refund_id":"re_strict",`
+	rr := post(`{"invoice_id":"`+inv.ID+`","reason":"order_change",`+link+`"refund_amount":3000,`+lines+`}`, "idem-cn-strict")
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("refund_amount: status %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
@@ -81,9 +83,8 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 		t.Fatalf("refused create left notes=%d next_seq=%d, want 0 and %d (no row, no number used)", notes, seq, seqBefore)
 	}
 
-	// Control: the corrected body (credit allocation, the channel that needs
-	// no payment provider) under the same key creates the note.
-	rr = post(`{"invoice_id":"`+inv.ID+`","reason":"order_change","credit_amount_cents":3000,`+lines+`}`, "idem-cn-strict")
+	// Control: the corrected body under the same key creates the note.
+	rr = post(`{"invoice_id":"`+inv.ID+`","reason":"order_change",`+link+`"refund_amount_cents":3000,`+lines+`}`, "idem-cn-strict")
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("corrected create: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}

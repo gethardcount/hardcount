@@ -10,9 +10,8 @@
 // whether it moved (observed live 2026-08-03: $30.00 of failed legs shown as
 // money returned to cards).
 //
-// Contrast creditNoteCeilings.ts, which counts failed legs on purpose: the
-// over-refund ceiling mirrors the server cap and errs toward counting; a
-// "money returned" figure must be true.
+// The server's over-refund cap counts failed legs on purpose: it errs toward
+// counting. A "money returned" figure must be true.
 
 import { amountsByCurrencyText, formatCentsBare } from './money'
 import type { CreditNoteStats } from './gen/schemas/creditNoteStats'
@@ -32,7 +31,11 @@ export interface CreditNoteStatFigures {
   refundPending: string | null
   /** Refund legs that failed, or null when there are none. */
   refundFailed: string | null
-  credited: string
+  /** Money returned another way (outside Stripe). */
+  returnedAnotherWay: string
+  /** Credit added to balances, which only notes from before migration 00281
+   * did, or null when there is none. */
+  credited: string | null
 }
 
 // creditNoteStatFigures words the server's totals for the page. Amounts in
@@ -54,7 +57,8 @@ export function creditNoteStatFigures(stats: CreditNoteStats): CreditNoteStatFig
     refunded: money('refunded_cents'),
     refundPending: text('refund_pending_cents'),
     refundFailed: text('refund_failed_cents'),
-    credited: money('credited_cents'),
+    returnedAnotherWay: money('out_of_band_cents'),
+    credited: text('credited_cents'),
   }
 }
 

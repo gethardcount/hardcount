@@ -118,13 +118,8 @@ func TestE2E_Gate(t *testing.T) {
 	expect("an invoice draws the balance", "credit_used_up", 0)
 	do(200, "POST", "/v1/invoices/"+big+"/void", nil)
 	expect("a void's returned credit", "credit_left", 6000)
-	small := invoice(1000)
+	invoice(1000)
 	expect("an invoice paid by credit", "credit_left", 5000)
-	do(201, "POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": small, "reason": "order_change", "auto_issue": true, "credit_amount_cents": 1000,
-		"lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}},
-	})
-	expect("a credit note to the balance", "credit_left", 6000)
 
 	// A card pays a top-up, and the bank takes the money back.
 	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
@@ -148,18 +143,18 @@ func TestE2E_Gate(t *testing.T) {
 		"id": "pi_gate", "object": "payment_intent", "status": "succeeded", "amount": 3000, "currency": "usd",
 		"metadata": map[string]any{"hardcount_tenant_id": tenantID, "hardcount_invoice_id": card, "hardcount_customer_id": cust},
 	})
-	expect("a top-up paid by card", "credit_left", 9000)
+	expect("a top-up paid by card", "credit_left", 8000)
 	deliver("charge.dispute.closed", map[string]any{
 		"id": "du_gate", "object": "dispute", "amount": 3000, "currency": "usd", "charge": "ch_gate", "payment_intent": "pi_gate",
 		"reason": "fraudulent", "status": "lost", "created": time.Now().Add(-time.Hour).Unix(), "livemode": false, "metadata": map[string]any{},
 		"is_charge_refundable": false, "balance_transactions": []any{},
 		"evidence_details": map[string]any{"due_by": time.Now().Unix(), "has_evidence": false, "past_due": false, "submission_count": 0},
 	})
-	expect("a lost dispute", "credit_left", 6000)
+	expect("a lost dispute", "credit_left", 5000)
 
 	// Usage changes no mark. It shows once the figure's read is due.
 	do(201, "POST", "/v1/usage-events", map[string]any{"external_customer_id": ext, "event_name": "calls", "quantity": 7000, "idempotency_key": "gate-1"})
-	expect("usage past the credit, at once", "credit_left", 6000)
+	expect("usage past the credit, at once", "credit_left", 5000)
 	until := time.Now().Add(20 * time.Second)
 	for flowStr(gate(ts, ingest, "?external_customer_id="+url.QueryEscape(ext)).body, "reason") != "credit_used_up" {
 		if time.Now().After(until) {
@@ -215,9 +210,9 @@ func gateMarks(r *lagRig) gate.Marks {
 	return m
 }
 
-// A period's invoice that waits to draw the credit changes with no other mark: a
-// credit note lowers its amount due, and a void takes it away. The customer had
-// no credit at the close, so the invoice is queued, and is granted some after it.
+// A period's invoice that waits to draw the credit changes with no other mark
+// when a void takes it away. The customer had no credit at the close, so the
+// invoice is queued, and is granted some after it.
 func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	r := newLagRig(t)
 	expect := gateOnTwoServers(r)
@@ -235,7 +230,6 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 		status     int
 		left       int64
 	}{
-		{"a credit note of 1000 on it", "/v1/credit-notes", map[string]any{"invoice_id": inv, "reason": "order_change", "auto_issue": true, "lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": 1000}}}, http.StatusCreated, 19000},
 		{"its void", "/v1/invoices/" + inv + "/void", nil, http.StatusOK, 20000},
 	} {
 		before := gateMarks(r)

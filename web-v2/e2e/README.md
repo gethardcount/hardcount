@@ -40,16 +40,15 @@ the screen, and that the main things an operator does work end to end.
   invoice from draft to finalized, through the Finalize confirmation (and
   Save & send), the Finalize confirmation's email line with Stripe connected
   (the Stripe connection and the server's email setting are set in the
-  browser), a credit note before and
-  after an offline payment, a void, and the credit notes page.
+  browser), an offline payment, and a void.
   Each journey checks the dashboard and the customer's payment page against
   the API. The customer's page must wait for the account settings, and New
   invoice must then start at their payment terms: the browser holds the
   settings read, then answers it with Net 15.
-  When the browser loses the answer to a Save draft, Add line item or Issue
-  credit note, a second click must make one invoice, line or note. For an
-  invoice and a line, both clicks must send the same Idempotency-Key, and
-  the page must show what landed before the second click. New invoice must
+  When the browser loses the answer to a Save draft or Add line item, a
+  second click must make one invoice or line. Both clicks must send the
+  same Idempotency-Key, and the page must show what landed before the
+  second click. New invoice must
   say the result is unknown, and Add line item must not close while its
   request is out. The next opening of either dialog must send a new key and
   make a second invoice or line.
@@ -59,19 +58,6 @@ the screen, and that the main things an operator does work end to end.
   recorded. CI connects no Stripe, so the refund and the server's answers to
   those buttons are stubbed in the browser; each test checks what the
   buttons send.
-  When the browser loses the answer to Issue credit note, the dialog must
-  say the result is unknown and count the note that landed. A try after
-  closing and reopening it, on the invoice page and the credit notes page,
-  must send the same Idempotency-Key and make no second note. Other values
-  under that key are refused, and the next try must make a new note. After
-  a lost answer, a 503 that the server gives before it reads the key must
-  not drop the key, and the dialog must still say the result is unknown. A
-  409 `conflict_idempotency`, which says the lost try is still running, must
-  not drop the key either, and the dialog must say to issue again in a
-  moment. A server error that the server sends again for the key
-  (Idempotent-Replayed) means the try has ended: the dialog must say to check
-  the amounts, and the next try must make a new note. The browser gives these
-  three answers.
 - `topup-refund.spec.ts` refunds a top-up's unused credit on screen. A
   top-up paid by a recorded payment refunds all of its credit as money
   returned another way: the note shows on the invoice, the balance drops to

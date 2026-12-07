@@ -119,8 +119,6 @@ These routes answer `concurrent_change`:
 - Customers: update, and write the billing profile.
 - Invoices: create, record payment, and collect when it settles the invoice
   without a card charge.
-- Credit notes: issue, and the issue step of create with `auto_issue`. The
-  create step itself answers `500`.
 
 Postgres ends a wait for a lock only when a `lock_timeout` is set, for
 example on the database user Hardcount runs as. On any other route or step,
@@ -143,8 +141,6 @@ first:
 - **Collect:** the customer's credit that the request applied to the invoice
   before the settle that Postgres stopped. Sent again, Collect finds nothing
   left due, so it applies no credit and marks the invoice paid.
-- **Create with `auto_issue`:** the note it made, which is voided. The
-  request sent again makes and issues a new note.
 
 **Idempotency** ([how idempotency keys work](idempotency.md))
 
@@ -173,7 +169,7 @@ first:
 
 | `code` | When | What to do |
 |---|---|---|
-| `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, credit note, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
+| `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, refund of unused credit, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
 | `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
@@ -187,7 +183,6 @@ first:
 | `no_email_on_file` | You asked to resend a payment link to a customer with no email | Add an email to the customer |
 | `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
 | `invoice_not_manual` | You tried to add a line to a draft invoice that billing made for a subscription. That invoice keeps the lines and tax that billing gave it. | Bill the charge on its own one-off invoice |
-| `credit_note_exceeds_invoice`, `invoice_not_open_receivable` | A credit note no longer fits the invoice, which changed while the request ran | Read the invoice, then retry with the right amount |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `tax_calculation_expired` | Stripe Tax's calculation for the invoice is too old to finalize | Retry the tax, then finalize |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit (commit relief), or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |

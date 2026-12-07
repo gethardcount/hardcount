@@ -243,7 +243,7 @@ func TestDescribeSubscriptionAction_NetNegativeUsage(t *testing.T) {
 	if got := activity.MetaText(l); got != "API calls -50 · tokens -12.5" {
 		t.Errorf("meta %q", got)
 	}
-	if !strings.Contains(l.Problem, "credit note") {
+	if !strings.Contains(l.Problem, "grant the customer that amount as credit") {
 		t.Errorf("problem %q does not say what to do", l.Problem)
 	}
 }

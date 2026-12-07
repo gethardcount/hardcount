@@ -82,18 +82,37 @@ func creditNotesOn(t *testing.T, ctx context.Context, db *postgres.DB, tenantID,
 	return notes
 }
 
-// operatorCreditNote is the operator's credit note of 100c on invoiceID.
-func operatorCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, invoiceID string) (string, error) {
+// stripeRefund is what Stripe answers for the refund an operator links.
+type stripeRefund struct{ facts domain.StripeRefundFacts }
+
+func (r stripeRefund) ReadRefund(context.Context, string) (domain.StripeRefundFacts, error) {
+	return r.facts, nil
+}
+
+// linkRefund wires r's credit-note service to record refunds made in Stripe
+// and to read refundID from Stripe: a refund of cents of the last period's
+// payment, pi_last_paid.
+func linkRefund(r *usageCancelRig, refundID string, cents int64) {
+	r.cn.SetStripeRefundRecording(creditnote.NewPostgresStore(r.db), r.invStore, discardOutbox{})
+	r.cn.SetRefundReader(stripeRefund{domain.StripeRefundFacts{
+		ID: refundID, PaymentIntentID: "pi_last_paid", AmountCents: cents, Currency: "usd", Status: domain.StripeRefundSucceeded,
+	}})
+}
+
+// linkedCreditNote is the operator's credit note of cents on invoiceID that
+// records refundID, a refund made in Stripe (linkRefund wires it).
+func linkedCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, invoiceID, refundID string, cents int64) (string, error) {
 	note, err := cn.Create(ctx, tenantID, creditnote.CreateInput{
-		InvoiceID: invoiceID, Reason: "goodwill",
-		Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: lockOrderNoteCents}},
+		InvoiceID: invoiceID, Reason: "goodwill", AutoIssue: true, RefundAmountCents: cents, StripeRefundID: refundID,
+		Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: cents}},
 	})
 	return note.ID, err
 }
 
 // A cancel that bills a final invoice, against a credit note on the last
-// period's paid invoice at the same moment: the operator's, or one recording
-// a refund made in Stripe. The cancel bills 3000c of usage (it numbers an
+// period's paid invoice at the same moment, recording a refund made in
+// Stripe: one the operator links, or one Hardcount records from Stripe's
+// event. The cancel bills 3000c of usage (it numbers an
 // invoice); the note takes the paid invoice's credit-note lock and numbers a
 // note. Both commit, and the cancel leaves the paid invoice with only that
 // note.
@@ -116,8 +135,11 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 		// returns the id of the credit note it made.
 		prepare func(*usageCancelRig) func() (string, error)
 	}{
-		{"operator credit note", func(r *usageCancelRig) func() (string, error) {
-			return func() (string, error) { return operatorCreditNote(r.ctx, r.cn, r.tenantID, r.lastPaidID) }
+		{"refund made in Stripe linked by the operator", func(r *usageCancelRig) func() (string, error) {
+			linkRefund(r, "re_linked_lock_order", lockOrderNoteCents)
+			return func() (string, error) {
+				return linkedCreditNote(r.ctx, r.cn, r.tenantID, r.lastPaidID, "re_linked_lock_order", lockOrderNoteCents)
+			}
 		}},
 		{"Stripe refund recorded", func(r *usageCancelRig) func() (string, error) {
 			r.cn.SetStripeRefundRecording(creditnote.NewPostgresStore(r.db), r.invStore, discardOutbox{})

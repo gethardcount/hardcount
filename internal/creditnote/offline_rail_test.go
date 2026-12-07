@@ -43,15 +43,6 @@ func cardInvoice() domain.Invoice {
 	return inv
 }
 
-func mkRailSvc(inv domain.Invoice) (*Service, *fakeRefunder) {
-	store := newMemStore()
-	invoices := &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}
-	refunder := &fakeRefunder{}
-	svc := NewService(store, invoices, refunder)
-	svc.SetNumberGenerator(&fakeCNNumbers{})
-	return svc, refunder
-}
-
 func TestDomain_HasCardPayment(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -95,96 +86,6 @@ func TestDomain_HasCardPayment(t *testing.T) {
 		}
 		if got := inv.CardRefundableCents(1000); got != 5260 {
 			t.Errorf("partial: got %d, want 5260", got)
-		}
-	})
-}
-
-func TestCreate_RefundAllocation_RequiresCardPayment(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	mkInput := func(invID string) CreateInput {
-		return CreateInput{
-			InvoiceID:         invID,
-			Reason:            "Service credit",
-			RefundAmountCents: 1000,
-			CreditAmountCents: 0,
-			Lines:             []CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 1000}},
-		}
-	}
-
-	t.Run("CONTROL card-paid — identical allocation is accepted", func(t *testing.T) {
-		svc, _ := mkRailSvc(cardInvoice())
-		cn, err := svc.Create(ctx, "t1", mkInput("inv_card"))
-		if err != nil {
-			t.Fatalf("card-paid refund allocation must be accepted: %v", err)
-		}
-		if cn.RefundAmountCents != 1000 {
-			t.Errorf("refund_amount_cents: got %d want 1000", cn.RefundAmountCents)
-		}
-	})
-
-	t.Run("TREATMENT offline-paid — refused, naming the rail", func(t *testing.T) {
-		svc, _ := mkRailSvc(offlineInvoice())
-		_, err := svc.Create(ctx, "t1", mkInput("inv_offline"))
-		if err == nil {
-			t.Fatal("a card refund on an offline-paid invoice must be refused")
-		}
-		// The operator's fix is to RE-ROUTE the money, not lower it, so the
-		// message must name the rail rather than read "exceeds 0.00".
-		if !strings.Contains(err.Error(), "not paid by card") {
-			t.Errorf("error should name the rail: %q", err.Error())
-		}
-		if strings.Contains(err.Error(), "exceeds payment-method refundable") {
-			t.Errorf("over-cap wording misdescribes the offline cause: %q", err.Error())
-		}
-	})
-
-	t.Run("offline-paid still credits and out-of-bands freely", func(t *testing.T) {
-		svc, _ := mkRailSvc(offlineInvoice())
-		cn, err := svc.Create(ctx, "t1", CreateInput{
-			InvoiceID:            "inv_offline",
-			Reason:               "Service credit",
-			CreditAmountCents:    600,
-			OutOfBandAmountCents: 400,
-			Lines:                []CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 1000}},
-		})
-		if err != nil {
-			t.Fatalf("non-card channels must stay available on an offline invoice: %v", err)
-		}
-		if cn.CreditAmountCents != 600 || cn.OutOfBandAmountCents != 400 {
-			t.Errorf("allocation: credit=%d oob=%d, want 600/400", cn.CreditAmountCents, cn.OutOfBandAmountCents)
-		}
-	})
-}
-
-func TestCreateRefund_InvoiceEndpoint_RequiresCardPayment(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("CONTROL card-paid refunds", func(t *testing.T) {
-		svc, refunder := mkRailSvc(cardInvoice())
-		if _, err := svc.CreateRefund(ctx, "t1", RefundInput{InvoiceID: "inv_card", Reason: "requested_by_customer"}); err != nil {
-			t.Fatalf("card-paid full refund must work: %v", err)
-		}
-		if len(refunder.calls) != 1 {
-			t.Fatalf("expected exactly one Stripe call, got %d", len(refunder.calls))
-		}
-	})
-
-	t.Run("TREATMENT offline-paid refused and Stripe never called", func(t *testing.T) {
-		svc, refunder := mkRailSvc(offlineInvoice())
-		_, err := svc.CreateRefund(ctx, "t1", RefundInput{InvoiceID: "inv_offline", Reason: "requested_by_customer"})
-		if err == nil {
-			t.Fatal("refund endpoint must refuse an offline-paid invoice")
-		}
-		if !strings.Contains(err.Error(), "outside Stripe") {
-			t.Errorf("error should explain the rail: %q", err.Error())
-		}
-		// Mutation-verify: an offline payment never reaches the provider.
-		if len(refunder.calls) != 0 {
-			t.Fatalf("Stripe must not be called; got %d call(s) with pi=%q",
-				len(refunder.calls), refunder.calls[0].paymentIntentID)
 		}
 	})
 }

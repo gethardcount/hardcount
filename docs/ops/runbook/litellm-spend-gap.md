@@ -349,6 +349,6 @@ such customer:
    Give it its own memo and idempotency key there, with `N` counting only
    such invoices: `MEMO="Replayed calls that belong to $NUMBER ($N)"` and
    `IDEMPOTENCY_KEY="replayed-$INVOICE-$N"`.
-2. Once the invoice of the replay's period is built, issue a credit note on
-   it for what those calls added
-   ([Credit notes](../../concepts/invoices.md#credit-notes)).
+2. Once the invoice of the replay's period is built, give the customer what
+   those calls added on it as credit (`POST /v1/credits/grant`, in the
+   invoice's currency) ([Adding credit](../../concepts/credits.md#adding-credit)).

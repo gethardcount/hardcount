@@ -176,9 +176,9 @@ async function openRefund(page: Page, invoiceId: string) {
   return openedDialog(page, 'Refund unused credit')
 }
 
-// The page keeps the refund's key, as it does Issue credit note's: after an
-// answer is lost, a try from the dialog opened again sends the same key, so
-// the server answers it with the first try's note instead of a second refund.
+// The page keeps the refund's key: after an answer is lost, a try from the
+// dialog opened again sends the same key, so the server answers it with the
+// first try's note instead of a second refund.
 test('a refund whose answer was lost sends the same key from the dialog opened again', async ({ page }) => {
   const { customer, invoice } = await paidTopup()
   const keys: (string | undefined)[] = []

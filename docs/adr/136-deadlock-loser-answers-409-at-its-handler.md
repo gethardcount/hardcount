@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed))
 
 ## Summary
 
@@ -212,3 +212,14 @@ A cancel scheduled for the period's end is removed (migration 00271), so
 `DELETE /v1/subscriptions/{id}/scheduled-cancel` answer `404`, and no job
 fires a scheduled cancel. The other routes and jobs listed above are
 unchanged.
+
+## Amendment 2026-12-07: credit note issue is removed
+
+Migration 00281 ends draft credit notes, so
+`POST /v1/credit-notes/{id}/issue`, `POST /v1/credit-notes/{id}/void` and
+`POST /v1/invoices/{id}/refund` answer `404`, and `POST /v1/credit-notes`
+has no `auto_issue` step: a note is issued in the transaction that makes
+it. Both credit-note rows of the converted table are gone, and their test,
+`TestDeadlockLoss_AnswersConflict_NotStored`, is deleted. A create that
+loses a deadlock answers the stored `500`, as the D4 writers always did.
+The other routes listed above are unchanged.

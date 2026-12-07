@@ -136,8 +136,7 @@ already names the payment, so Hardcount can look it up.
   the first billing run at least 15 minutes after the charge began.
 
 While a payment is `processing` or `unknown`, Hardcount refuses to charge
-the invoice again or to issue a credit note on it, and the hosted invoice
-page offers no **Pay**. It refuses to void the invoice or record a payment
+the invoice again, and the hosted invoice page offers no **Pay**. It refuses to void the invoice or record a payment
 on it while the payment is `processing`, or while a charge holds the
 invoice. So the customer cannot pay twice, and money cannot arrive on an
 invoice that no longer asks for it. That includes the moment a charge is

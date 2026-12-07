@@ -118,9 +118,8 @@ const (
 	// AttentionReasonDisputeLost: the customer disputed a payment on this
 	// invoice with their bank and the dispute closed as lost, so the bank
 	// took the money back (#979). Hardcount leaves the invoice paid and moves no
-	// money; the operator decides what the loss means for the invoice (a
-	// credit note for money returned outside Hardcount, or a write-off in their
-	// own books). Critical, and surfaced on paid invoices, which is where
+	// money; the operator records the loss in their own books, since no credit
+	// note records it. Critical, and surfaced on paid invoices, which is where
 	// every dispute lands. Lago parity.
 	AttentionReasonDisputeLost AttentionReason = "dispute_lost"
 

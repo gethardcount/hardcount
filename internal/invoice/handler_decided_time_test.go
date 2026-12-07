@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -62,12 +61,6 @@ type simAudit struct{ rows map[string]time.Time }
 func (a *simAudit) Log(ctx context.Context, _, action, _, _, _ string, _ map[string]any) error {
 	a.rows[action] = instantOn(ctx)
 	return nil
-}
-
-type cnRefundIssuer struct{}
-
-func (cnRefundIssuer) IssueRefund(_ context.Context, _ string, in RefundInput) (domain.CreditNote, error) {
-	return domain.CreditNote{ID: "hc_cn_1", InvoiceID: in.InvoiceID, CreditNoteNumber: "CN-1", RefundAmountCents: in.AmountCents}, nil
 }
 
 func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
@@ -128,22 +121,6 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 		}
 		if got, ok := aud.rows[domain.AuditActionCollect]; !ok || !got.Equal(entryDecidedAt) {
 			t.Errorf("collect audit row on %+v (written %v); want %+v", got, ok, entryDecidedAt)
-		}
-	})
-
-	t.Run("a refund's audit row is on the request's time", func(t *testing.T) {
-		store := newMemStore()
-		inv := seed(t, store, domain.Invoice{InvoiceNumber: "INV-R", Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, TotalAmountCents: 5000})
-		aud := &simAudit{rows: map[string]time.Time{}}
-		h := &Handler{svc: NewService(store, clock.Real(), newMemNumberer()), refundIssuer: cnRefundIssuer{}, auditLogger: aud}
-		rr := httptest.NewRecorder()
-		h.refund(rr, requestAtDecidedTime(http.MethodPost, "/v1/invoices/"+inv.ID+"/refund", inv.ID,
-			strings.NewReader(`{"amount_cents": 1000, "reason": "requested_by_customer"}`)))
-		if rr.Code/100 != 2 {
-			t.Fatalf("refund: %d %s", rr.Code, rr.Body.String())
-		}
-		if got, ok := aud.rows[domain.AuditActionRefund]; !ok || !got.Equal(entryDecidedAt) {
-			t.Errorf("refund audit row on %+v (written %v); want %+v", got, ok, entryDecidedAt)
 		}
 	})
 }

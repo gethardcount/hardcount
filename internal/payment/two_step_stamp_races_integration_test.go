@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/creditnote"
+	ledger "github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
@@ -169,35 +169,31 @@ func (c *afterCreateHook) CreateUnconfirmedPaymentIntent(ctx context.Context, p 
 	return res, err
 }
 
-// A credit note is issued between the charge's read of the invoice and its
-// stamp (a credit note does not read the charge hold). The PaymentIntent was
-// created for the old amount, so the stamp must not apply and nothing may be
-// confirmed: the stamp's amount predicate is the only thing that stops a
-// charge of the amount before the credit note.
+// The customer's credit is applied to the invoice between the charge's read
+// of the invoice and its stamp (applying credit does not read the charge
+// hold). The PaymentIntent was created for the old amount, so the stamp must
+// not apply and nothing may be confirmed: the stamp's amount predicate is the
+// only thing that stops a charge of the amount before the credit.
 //
 // The attempt ends there: the hold is cleared and the counter moved, so the
 // next charge creates a new PaymentIntent for the reduced amount under a new
 // key. Under the old key Stripe answers "same key, other parameters", which
 // reads as an unclear charge: the hold was kept, the invoice waited for the
 // stale-hold sweep, and the breaker every tenant shares counted a failure.
-func TestTwoStep_CreditNoteBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce(t *testing.T) {
-	r := newTwoStepRig(t, "CN Before Stamp")
-	inv := r.seed("INV-CN-STAMP")
+func TestTwoStep_CreditBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce(t *testing.T) {
+	r := newTwoStepRig(t, "Credit Before Stamp")
+	inv := r.seed("INV-CREDIT-STAMP")
 	const credit = 4000
-	notes := creditnote.NewPostgresStore(r.db)
-	issuer := creditnote.NewService(notes, r.invoices, nil)
+	credits := ledger.NewPostgresStore(r.db)
+	if _, err := ledger.NewService(credits).Grant(r.ctx, r.tenantID, ledger.GrantInput{
+		CustomerID: inv.CustomerID, Currency: "USD", AmountCents: credit, Description: "prepaid",
+	}); err != nil {
+		t.Fatalf("grant credit: %v", err)
+	}
 	hooked := &afterCreateHook{fakeStripe: r.fake}
 	hooked.hook = func() {
-		cn, err := notes.Create(r.ctx, r.tenantID, domain.CreditNote{
-			InvoiceID: inv.ID, CustomerID: inv.CustomerID, CreditNoteNumber: "CN-STAMP-1",
-			Status: domain.CreditNoteDraft, Reason: "fraudulent",
-			SubtotalCents: credit, TotalCents: credit, Currency: "USD", RefundStatus: domain.RefundNone,
-		})
-		if err != nil {
-			t.Fatalf("create credit note: %v", err)
-		}
-		if _, err := issuer.Issue(r.ctx, r.tenantID, cn.ID); err != nil {
-			t.Fatalf("issue credit note inside the create: %v", err)
+		if applied, err := credits.ApplyToInvoiceAtomic(r.ctx, r.tenantID, inv.CustomerID, inv.ID, "Applied to "+inv.InvoiceNumber, inv.AmountDueCents, time.Now().UTC()); err != nil || applied != credit {
+			t.Fatalf("apply credit inside the create: %d applied, err %v; want %d", applied, err, credit)
 		}
 	}
 	r.rewire(hooked)

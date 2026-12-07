@@ -193,7 +193,6 @@ import type {
   RecipeInstance,
   RecipePreviewResult,
   RecordInvoicePaymentBody,
-  RefundInvoiceBody,
   ReleaseHeldUsageBody,
   RequestPasswordReset200,
   RequestPasswordResetBody,
@@ -2806,25 +2805,17 @@ export const getCreateCreditNoteUrl = () => {
 }
 
 /**
- * Creates a credit note against a `finalized` or `paid` invoice. A
- * credit note is a document that reduces what the customer owes, or
- * gives money back after payment. There are two shapes.
+ * Creates and issues a credit note on a `paid` invoice. A credit note
+ * records money given back after payment. There are two shapes.
  *
- * Lines, for most invoices. Send `lines`; their amounts include tax,
- * and the note's tax is its share of the invoice's tax.
- * - On an unpaid invoice, leave the three `*_amount_cents` fields out:
- *   the note lowers the amount due when it is issued. It can be at
- *   most the amount due plus the customer credit applied.
- * - On a paid invoice, split the note's total across
- *   `refund_amount_cents` (back to the card), `credit_amount_cents` (to
- *   the customer's credit balance) and `out_of_band_amount_cents`
- *   (returned another way, outside Stripe). The three must add up to the total. With
- *   all three 0, the whole note goes to the credit balance, or to the
- *   channel `refund_type` names. The refund part can be at most what
- *   was paid by card less the refunds on earlier notes.
- * - All notes on an invoice together can be at most its total.
- * - The note is a `draft` until you issue it, unless `auto_issue` is
- *   true. Issuing applies it (see `POST /v1/credit-notes/{id}/issue`).
+ * A refund made in Stripe. Send `stripe_refund_id`, `auto_issue` true,
+ * `refund_amount_cents` (that refund's amount) and `lines`; their
+ * amounts include tax, and the note's tax is its share of the
+ * invoice's tax. Any rest of the lines' total goes in
+ * `out_of_band_amount_cents` (returned another way, outside Stripe).
+ * All notes on an invoice together can be at most its total. Hardcount
+ * records a refund made in Stripe as a note by itself; link one here
+ * when Hardcount flagged it on the invoice (`refunded_in_stripe`).
  *
  * Commit relief, for paid top-ups only (`billing_reason` `topup`).
  * Commit relief takes back the credit a customer has not used and gives
@@ -2834,20 +2825,22 @@ export const getCreateCreditNoteUrl = () => {
  * less the usage not invoiced yet. Hardcount retires the credit and
  * works out the cash to give back at the price the customer paid for
  * it, so a discounted top-up is refunded at the discounted rate, never
- * at face value. The note is created and issued in one step. Its cash
- * goes to the card or out of band, never to the credit balance; the
- * card gets at most what it paid less every refund of that payment,
- * refunds made in Stripe included. Relief is refused while the
- * customer's bank holds a chargeback on the payment (an appeal
- * included). After the bank won it, nothing more goes to the card:
- * send the cash as `out_of_band_amount_cents`, once the loss's own
- * credit note is written. An unpaid top-up granted no credit: void it
- * to withdraw it.
+ * at face value. Its cash goes to the card or out of band, never to
+ * the credit balance; the card gets at most what it paid less every
+ * refund of that payment, refunds made in Stripe included. Relief is
+ * refused while the customer's bank holds a chargeback on the payment
+ * (an appeal included). After the bank won it, nothing more goes to
+ * the card: send the cash as `out_of_band_amount_cents`, once the
+ * loss's own credit note is written. An unpaid top-up granted no
+ * credit: void it to withdraw it.
  *
- * A note with `stripe_refund_id` records a refund already made in
- * Stripe; see that field. On a top-up it also takes back the unused
- * credit the refund paid for (`commit_retired_cents`). Nothing is
- * emailed; send the note with `POST /v1/credit-notes/{id}/send`.
+ * A body with neither is refused (`422`, `param` `stripe_refund_id`).
+ * To give credit for usage billed too high, grant it
+ * (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
+ * and make a new one. To refund a paid invoice, refund it in Stripe,
+ * which Hardcount records as a credit note.
+ * Nothing is emailed; send the note with
+ * `POST /v1/credit-notes/{id}/send`.
  * @summary Create a credit note
  */
 export const createCreditNote = async (createCreditNoteBody: CreateCreditNoteBody, options?: RequestInit): Promise<CreditNote> => {
@@ -5834,8 +5827,9 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * invoice for the usage in the part of the current period that has
  * been used. After the transaction commits, the final invoice is
  * collected. No invoice that already exists changes: an unpaid one
- * stays owed. To give money back,
- * issue a credit note.
+ * stays owed. To give money back, grant credit
+ * (`POST /v1/credits/grant`): a subscription's invoices are paid from
+ * credit.
  *
  * If a billing period has already ended, it is billed first, as the
  * billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and
@@ -7478,8 +7472,9 @@ export const getVoidInvoiceUrl = (id: string,) => {
  * it), sends the `invoice.voided` webhook event, and reverses the tax
  * with the tax provider.
  *
- * A paid invoice cannot be voided: issue a credit note instead. The
- * route takes no body.
+ * A paid invoice cannot be voided: refund it in Stripe, which Hardcount
+ * records as a credit note, or grant the customer credit. The route
+ * takes no body.
  *
  * An invoice whose payment is `unknown` (a card charge Stripe has not
  * answered), other than an unpaid top-up, can be voided once that
@@ -7828,99 +7823,6 @@ export const useCollectInvoicePayment = <TError = InvalidBodyResponse | Unauthor
         TContext
       > => {
       return useMutation(getCollectInvoicePaymentMutationOptions(options), queryClient);
-    }
-
-export const getRefundInvoiceUrl = (id: string,) => {
-
-
-
-
-  return `/v1/invoices/${id}/refund`
-}
-
-/**
- * Refunds a `paid` invoice to the customer's card. Hardcount creates and
- * issues a credit note (a document that reduces what the customer
- * owes) for the refund, and sends the refund to Stripe.
- *
- * Leave out `amount_cents`, or send 0, to refund what was paid by card
- * less the refunds on the invoice's credit notes that are not voided. A
- * refund that failed or is not finished counts too: retry it with
- * `POST /v1/credit-notes/{id}/retry-refund`. If other credit notes
- * already cover part of the invoice, the refund stops at what is left of
- * the invoice total. The response is the credit note. Check its
- * `refund_status`: if Stripe refused the refund, it is `failed`. If
- * Stripe gave no clear answer, it is `unknown`: the customer may
- * already be refunded, so don't refund again in the Stripe Dashboard.
- * Retry either with `POST /v1/credit-notes/{id}/retry-refund`.
- *
- * Only invoices paid by card through Stripe can be refunded here. For
- * an invoice paid outside Stripe, create a credit note with
- * `out_of_band_amount_cents`. For an invoice that bought prepaid
- * credit, use commit relief (`commit_relief` on
- * `POST /v1/credit-notes`). Nothing is emailed; send the credit note
- * with `POST /v1/credit-notes/{id}/send`.
- * @summary Refund a paid invoice
- */
-export const refundInvoice = async (id: string,
-    refundInvoiceBody: RefundInvoiceBody, options?: RequestInit): Promise<CreditNote> => {
-
-  return orvalClient<CreditNote>(getRefundInvoiceUrl(id),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(refundInvoiceBody)
-  }
-);}
-
-
-
-
-
-export const getRefundInvoiceMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundInvoice>>, TError,{id: string;data: RefundInvoiceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof refundInvoice>>, TError,{id: string;data: RefundInvoiceBody}, TContext> => {
-
-const mutationKey = ['refundInvoice'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refundInvoice>>, {id: string;data: RefundInvoiceBody}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  refundInvoice(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RefundInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof refundInvoice>>>
-    export type RefundInvoiceMutationBody = RefundInvoiceBody
-    export type RefundInvoiceMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Refund a paid invoice
- */
-export const useRefundInvoice = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundInvoice>>, TError,{id: string;data: RefundInvoiceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof refundInvoice>>,
-        TError,
-        {id: string;data: RefundInvoiceBody},
-        TContext
-      > => {
-      return useMutation(getRefundInvoiceMutationOptions(options), queryClient);
     }
 
 export const getGetInvoicePaymentTimelineUrl = (id: string,) => {
@@ -8869,99 +8771,6 @@ export function useGetCreditNote<TData = Awaited<ReturnType<typeof getCreditNote
 
 
 
-export const getIssueCreditNoteUrl = (id: string,) => {
-
-
-
-
-  return `/v1/credit-notes/${id}/issue`
-}
-
-/**
- * Moves a `draft` credit note to `issued` and applies it. The route
- * takes no body.
- * - Unpaid invoice (`finalized` or `uncollectible`): the invoice's
- *   amount due goes down, and customer credit the note displaces goes
- *   back to the customer's balance. If nothing is left due, the
- *   invoice is marked `paid` and `invoice.paid` is sent.
- * - Paid invoice: the refund part is sent to Stripe, the credit part is
- *   added to the customer's credit balance, and the out-of-band part
- *   is recorded. A note created while the invoice was unpaid, with no
- *   split, puts its whole total in the credit balance.
- * - Either way, the note's share of the tax is reversed with the tax
- *   provider when the provider recorded the invoice's tax.
- *
- * Check the returned `status` and `refund_status`:
- * - A refund Stripe refused still returns 200, with `refund_status`
- *   `failed`. A refund with no clear answer from Stripe returns 200
- *   with `unknown`: the customer may already be refunded. Retry either
- *   with `POST /v1/credit-notes/{id}/retry-refund`.
- * - If the invoice's charge is still running, nothing changes and the
- *   note stays `draft`. Issue it again once the charge has settled.
- * - If the invoice was voided, the draft is voided instead and
- *   returned with `status` `voided`.
- * @summary Issue a draft credit note
- */
-export const issueCreditNote = async (id: string, options?: RequestInit): Promise<CreditNote> => {
-
-  return orvalClient<CreditNote>(getIssueCreditNoteUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getIssueCreditNoteMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueCreditNote>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof issueCreditNote>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['issueCreditNote'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof issueCreditNote>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  issueCreditNote(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type IssueCreditNoteMutationResult = NonNullable<Awaited<ReturnType<typeof issueCreditNote>>>
-
-    export type IssueCreditNoteMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Issue a draft credit note
- */
-export const useIssueCreditNote = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueCreditNote>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof issueCreditNote>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getIssueCreditNoteMutationOptions(options), queryClient);
-    }
-
 export const getAttachStripeRefundToCreditNoteUrl = (id: string,) => {
 
 
@@ -9211,80 +9020,6 @@ export const useMarkCreditNoteReturnedAnotherWay = <TError = InvalidBodyResponse
       return useMutation(getMarkCreditNoteReturnedAnotherWayMutationOptions(options), queryClient);
     }
 
-export const getVoidCreditNoteUrl = (id: string,) => {
-
-
-
-
-  return `/v1/credit-notes/${id}/void`
-}
-
-/**
- * Cancels a `draft` credit note. Nothing is applied or refunded. Issued
- * credit notes are final and cannot be voided. The route takes no
- * body.
- * @summary Void a draft credit note
- */
-export const voidCreditNote = async (id: string, options?: RequestInit): Promise<CreditNote> => {
-
-  return orvalClient<CreditNote>(getVoidCreditNoteUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getVoidCreditNoteMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof voidCreditNote>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof voidCreditNote>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['voidCreditNote'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof voidCreditNote>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  voidCreditNote(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type VoidCreditNoteMutationResult = NonNullable<Awaited<ReturnType<typeof voidCreditNote>>>
-
-    export type VoidCreditNoteMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Void a draft credit note
- */
-export const useVoidCreditNote = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof voidCreditNote>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof voidCreditNote>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getVoidCreditNoteMutationOptions(options), queryClient);
-    }
-
 export const getGetCreditNotePdfUrl = (id: string,) => {
 
 
@@ -9414,9 +9149,8 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  *   issues it.
  * - Moves the invoice to `finalized`, copies the customer and company
  *   details onto it (`bill_to_snapshot`, `supplier_snapshot`,
- *   `footer`), issues any credit note held on the draft, creates the
- *   hosted-page `public_token`, and records the tax with Stripe Tax
- *   when that is the provider.
+ *   `footer`), creates the hosted-page `public_token`, and records
+ *   the tax with Stripe Tax when that is the provider.
  * - Sends the `invoice.finalized` webhook event. Its
  *   `amount_due_cents` is before customer credit is applied.
  *

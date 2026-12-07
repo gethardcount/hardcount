@@ -2,6 +2,7 @@ package creditnote_test
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,24 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
+
+// ledgerGranter is the production bridge from relief to the real credit
+// ledger (api.creditGrantAdapter), restated here because that adapter is
+// unexported.
+type ledgerGranter struct{ svc *credit.Service }
+
+func (g ledgerGranter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+	grant, spendable, found, err := g.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
+	return creditnote.TopupGrant(grant), spendable, found, err
+}
+func (g ledgerGranter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+	grant, spendable, found, err := g.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
+	return creditnote.TopupGrant(grant), spendable, found, err
+}
+func (g ledgerGranter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
+	res, err := g.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
+	return res.RemainingAfterCents, err
+}
 
 // TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent: a refund
 // of a top-up's unused credit commits its credit note, with the credit taken

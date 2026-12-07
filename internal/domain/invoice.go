@@ -221,16 +221,6 @@ func CardRefundsSQL(inv, except string) string {
 		  AND NOT EXISTS (SELECT 1 FROM credit_notes h WHERE h.tenant_id = sr.tenant_id AND h.stripe_refund_id = sr.stripe_refund_id)) AS stripe_cents`
 }
 
-// UnpaidRelievableCents is the most a credit note can relieve on an invoice
-// that has not been paid: what is still due, plus the customer credits
-// applied to it. A note first reduces the amount due. The rest of it
-// displaces applied credits, which go back to the customer's balance when
-// the note is issued (creditnote.Issue, ADR-061 amendment 2026-10-12).
-// Sizing a note against the amount due alone would drop those credits.
-func (i Invoice) UnpaidRelievableCents() int64 {
-	return max(0, i.AmountDueCents) + max(0, i.CreditsAppliedCents)
-}
-
 // Provider PaymentIntent statuses, verbatim from Stripe: the status a read of
 // a PaymentIntent returns (payment.PaymentIntentResult.Status), and the value
 // stored in Invoice.ProviderPaymentStatus. The payment reconciler decides

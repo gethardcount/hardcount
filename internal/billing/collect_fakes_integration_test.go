@@ -82,18 +82,9 @@ func (m *testInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string
 }
 
 // cnGrantAdapter bridges credit.Service → creditnote.CreditGranter so a
-// credit note's Issue() grants to the customer's balance (mirrors the
+// commit relief takes back a top-up's credit (mirrors the
 // production creditGrantAdapter in internal/api/adapters.go).
 type cnGrantAdapter struct{ svc *credit.Service }
-
-func (a *cnGrantAdapter) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, creditNoteID string, in creditnote.CreditGrantInput) error {
-	_, err := a.svc.GrantForCreditNoteTx(ctx, tx, tenantID, creditNoteID, credit.CreditNoteReturnInput{
-		Currency:   in.Currency,
-		CustomerID: in.CustomerID, AmountCents: in.AmountCents, Description: in.Description, InvoiceID: in.InvoiceID,
-		InvoicePaid: in.InvoicePaid, InvoiceTotalCents: in.InvoiceTotalCents,
-	})
-	return err
-}
 
 func (a *cnGrantAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)

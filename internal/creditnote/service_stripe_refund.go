@@ -424,7 +424,7 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
-		cn, err := buildCreditNote(input, inv, amount, existingTotal, existingTax, card, false)
+		cn, err := buildCreditNote(input, inv, amount, existingTotal, existingTax, card)
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
@@ -635,14 +635,13 @@ type linkedStripeRefund struct {
 // refund of this invoice's own payment, Hardcount did not make it, it moved
 // money, and the note sends exactly its amount to the card and none to the
 // credit balance. The checks that read Hardcount's own records (no note holds
-// it yet, its row allows it) run under the credit-note lock in create.
+// it yet, its row allows it) run under the credit-note lock in createLinkedTx.
 func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, input CreateInput) (*linkedStripeRefund, error) {
 	if s.refundReader == nil || s.refunds == nil {
 		return nil, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be linked")
 	}
-	// The refund is already made, so its note is issued at once: a draft
-	// holding a refund id could never be voided (Void keeps an executed
-	// refund in the cap).
+	// The refund is already made, so its note is issued at once, and the
+	// request says so: no credit note is ever a draft now.
 	if !input.AutoIssue {
 		return nil, errs.Invalid("auto_issue", "must be true with stripe_refund_id: the refund is already made, so its credit note is issued at once")
 	}
@@ -667,7 +666,7 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 		return nil, errs.Invalid("refund_amount_cents", fmt.Sprintf(
 			"must be the refund's amount, %s: the card part of this note is that refund", moneyText(facts.AmountCents, inv.Currency)))
 	case input.CreditAmountCents != 0:
-		return nil, errs.Invalid("credit_amount_cents", "a note that records a refund made in Stripe sends nothing to the credit balance; issue a separate credit note for credit")
+		return nil, errs.Invalid("credit_amount_cents", "a note that records a refund made in Stripe sends nothing to the credit balance; to give the customer credit, grant it (POST /v1/credits/grant)")
 	}
 	return &linkedStripeRefund{facts: facts}, nil
 }
@@ -692,7 +691,7 @@ func checkStripeRefundFacts(facts domain.StripeRefundFacts, inv domain.Invoice) 
 	return nil
 }
 
-// linkUnderLockTx runs in create's build, under the credit-note lock: no note
+// linkUnderLockTx runs in createLinkedTx's build, under the credit-note lock: no note
 // on the invoice holds the refund yet, and its row, if any, is one the
 // operator may still record. It returns the row to link once the note is
 // inserted, nil when there is none.
@@ -731,7 +730,7 @@ func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID str
 // and a failed issue would leave the refund hidden in it while its flagged
 // row read recorded. Here the note, its issue, the row's link and the audit
 // rows commit together or not at all. Locks: the invoice row, then the
-// credit-note lock (in create), then the refund's row, as RecordStripeRefund
+// credit-note lock (in createLinkedTx), then the refund's row, as RecordStripeRefund
 // takes them. After the commit the shared external legs run: no refund call
 // (the note holds the refund id), and the tax reversal.
 func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, input CreateInput) (domain.CreditNote, error) {
@@ -760,17 +759,21 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 		return domain.CreditNote{}, errs.Invalid("stripe_refund_id", "a refund made in Stripe can be linked only on a paid invoice")
 	}
 	input.linked.unbilledCents = unbilled
-	cn, err := s.create(ctx, tenantID, input, tx)
+	cn, err := s.createLinkedTx(ctx, tx, tenantID, inv, input)
 	if err == nil {
 		cn, err = s.issueCreatedTx(ctx, tx, tenantID, inv, cn)
 	}
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	// The note sends nothing to the credit balance (checkLinkedStripeRefund),
-	// so issuing it grants nothing and changes no amount due; on a top-up it
+	// The issued audit row, on the note's transaction (ADR-090). The note
+	// sends nothing to the credit balance (checkLinkedStripeRefund), so
+	// issuing it grants nothing and changes no amount due; on a top-up it
 	// took its credit back on this transaction (issueCreatedTx).
-	if err := s.emitIssuedTx(ctx, tx, cn, 0, 0, false); err != nil {
+	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
+		"refund_amount_cents": cn.RefundAmountCents,
+		"credit_amount_cents": cn.CreditAmountCents,
+	}); err != nil {
 		return domain.CreditNote{}, err
 	}
 	if err := tx.Commit(); err != nil {

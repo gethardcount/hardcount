@@ -491,8 +491,7 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 
 // ExpireCheckoutSessions is StopCollection's first leg on its own: it expires
 // at Stripe the Checkout sessions still open for the invoice, so a customer
-// cannot pay it twice. Recording a payment and issuing a credit note run it
-// after their commit. Best-effort, as for a void: ExpiresAt (at most an hour)
+// cannot pay it twice. Recording a payment runs it after its commit. Best-effort, as for a void: ExpiresAt (at most an hour)
 // bounds a session whose expire call fails, and a payment that still lands
 // raises the duplicate-charge alarm. It does not cancel the PaymentIntent.
 func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice) {

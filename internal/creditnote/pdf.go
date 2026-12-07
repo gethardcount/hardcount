@@ -574,7 +574,9 @@ func RenderPDF(
 
 		// ── Refund destination ──
 		// Tells the reader where the money went. Three cases map to the three
-		// ways Hardcount settles a CN (see service.go Issue()):
+		// ways a CN settled (a note issued before credit notes stopped
+		// adding to the balance or lowering an unpaid invoice may show the
+		// last two):
 		//   - refund_amount > 0:  Stripe refund back to the original payment
 		//   - credit_amount > 0:  Added to the customer's prepaid balance
 		//   - both zero:          Applied to an unpaid invoice's amount_due

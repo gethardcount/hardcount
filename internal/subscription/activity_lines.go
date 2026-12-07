@@ -138,7 +138,7 @@ func describeSubscriptionAction(action string, meta map[string]any, lb lineLabel
 		for _, m := range belowZeroMeters(meta) {
 			l.Detail = append(l.Detail, activity.Text(m))
 		}
-		l.Problem = "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it."
+		l.Problem = "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit."
 	default:
 		return changedFallback("action", action)
 	}
@@ -303,7 +303,7 @@ func prorationNotAppliedProblem(ct domain.ItemChangeType) string {
 	case domain.ItemChangeTypeAdd:
 		return "The item was added, but its prorated charge was not billed. Hardcount will not retry it; bill it with a one-off invoice."
 	case domain.ItemChangeTypeRemove:
-		return "The item was removed, but its prorated credit was not issued. Issue a credit note by hand."
+		return "The item was removed, but its prorated credit was not issued. Grant it to the customer as credit by hand."
 	case domain.ItemChangeTypePlan:
 		return "The plan changed, but the prorated difference was not billed or credited."
 	case domain.ItemChangeTypeQuantity:

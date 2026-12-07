@@ -50,11 +50,10 @@ type CreditLedgerEntry struct {
 	// (restored_blocks).
 	ConsumedCents int64 `json:"consumed_cents,omitempty"`
 
-	// SourceCreditNoteID deduplicates the grants that credit-note Issue()
-	// creates. The credit-note refund-routing path sets it on every grant it
-	// appends. The partial unique index idx_credit_ledger_credit_note_dedup
-	// allows one grant per (tenant, credit note). A second grant for the same
-	// note hits the index, and the store returns ErrAlreadyExists.
+	// SourceCreditNoteID is the credit note whose issue wrote this grant,
+	// before credit notes stopped adding to the balance. The partial unique
+	// index idx_credit_ledger_credit_note_dedup allows one grant per (tenant,
+	// credit note).
 	SourceCreditNoteID string `json:"source_credit_note_id,omitempty"`
 
 	// SourceInvoiceReversalID deduplicates the credit reversals of an invoice

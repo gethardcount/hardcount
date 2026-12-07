@@ -1,9 +1,9 @@
 // Pins the stale-closure double-fire guard behind useSingleFlight. The bug it
 // prevents: two clicks dispatched in one event-loop tick (a fast double-click,
 // before React re-renders and `disabled` takes effect) both begin the same
-// async mutation. On money paths that legally repeat — issue credit note,
-// replay a webhook, create a one-off invoice — that is a real second refund /
-// second fan-out / second invoice, because the backend does not dedup.
+// async mutation. On paths that legally repeat — replay a webhook, create a
+// one-off invoice — that is a real second fan-out / second invoice, because
+// the backend does not dedup.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { singleFlight } from '../src/hooks/useSingleFlight.ts'

@@ -129,9 +129,9 @@ export function recordStripeRefundRequest(invoiceId: string, refund: StripeRefun
     invoice_id: invoiceId,
     reason: stripeRefundNoteReason(refund.reason),
     refund_amount_cents: refund.amount_cents,
-    credit_amount_cents: 0,
+    credit_amount_cents: 0 as const,
     out_of_band_amount_cents: 0,
-    auto_issue: true,
+    auto_issue: true as const,
     stripe_refund_id: refund.stripe_refund_id,
     lines: [{
       description: `Refund made in Stripe (${refund.stripe_refund_id})`,

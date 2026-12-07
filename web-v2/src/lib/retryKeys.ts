@@ -1,5 +1,5 @@
 // RetryKeys holds the Idempotency-Key of a money action, one per target, such
-// as Issue credit note per invoice. The page that opens the action's dialog
+// as Refund unused credit per invoice. The page that opens the action's dialog
 // keeps it, so the key outlives the dialog. A try after closing and reopening
 // the dialog then sends the same key, and the server returns what the first
 // try did instead of doing it again. The server keeps a key's answer for 24

@@ -1,11 +1,16 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -16,33 +21,21 @@ import (
 // rows stopped adding up to Amount Due (found in #1404's review).
 //
 // Over the real server and Postgres: 101 issued notes, the most a store page
-// returns plus one, then 3 drafts as the newest notes. Both the dashboard's
-// PDF and the customer's hosted-page PDF must print all 101 issued notes and
-// no draft.
+// returns plus one, each an earlier release's note that lowered the unpaid
+// invoice. Both the dashboard's PDF and the customer's hosted-page PDF must
+// print all 101.
 func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
 	r := newLagRig(t)
 	invID := r.closeFirstPeriod(3000)
 
-	note := func(i int, issue bool) string {
-		at := lagB.Add(2*time.Hour + time.Duration(i)*time.Second)
-		cn := r.must(http.MethodPost, "/v1/credit-notes", at, map[string]any{
-			"invoice_id": invID, "reason": "Goodwill", "auto_issue": issue,
-			"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 10}},
-		}, http.StatusCreated)
-		num := flowStr(cn, "credit_note_number")
-		if num == "" {
-			t.Fatalf("credit note %d: no number in %v", i, cn)
-		}
-		return num
-	}
 	const issuedCount = 101
 	issued := make([]string, 0, issuedCount)
 	for i := range issuedCount {
-		issued = append(issued, note(i, true))
-	}
-	var drafts []string
-	for i := range 3 {
-		drafts = append(drafts, note(issuedCount+i, false))
+		at := lagB.Add(2*time.Hour + time.Duration(i)*time.Second)
+		ctx := clock.WithEffectiveNow(postgres.WithLivemode(t.Context(), true), at) // the rig's key is live
+		num := fmt.Sprintf("CN-PDF-%04d", i+1)
+		testutil.EarlierReleaseCreditNote(t, ctx, r.db, r.tenantID, invID, num, 10)
+		issued = append(issued, num)
 	}
 
 	inv := r.invoice(invID)
@@ -54,7 +47,7 @@ func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("dashboard PDF: status %d: %s", code, dashboard)
 	}
-	wantCreditNoteRows(t, "dashboard PDF", dashboard, issued, drafts)
+	wantCreditNoteRows(t, "dashboard PDF", dashboard, issued)
 
 	token := flowStr(inv, "public_token")
 	if token == "" {
@@ -66,18 +59,20 @@ func TestE2E_InvoicePDF_PrintsEveryIssuedCreditNote(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("hosted PDF: status %d: %s", rec.Code, rec.Body.String())
 	}
-	wantCreditNoteRows(t, "hosted PDF", rec.Body.Bytes(), issued, drafts)
+	wantCreditNoteRows(t, "hosted PDF", rec.Body.Bytes(), issued)
 }
 
-// wantCreditNoteRows checks that the PDF prints a row for each issued note
-// and none for a draft. A row's label is "<number> - <reason>".
-func wantCreditNoteRows(t *testing.T, what string, pdfBytes []byte, issued, drafts []string) {
+// wantCreditNoteRows checks that the PDF prints a row for each issued note. A
+// row's label is "<number> - <reason>", cut short to fit its column.
+func wantCreditNoteRows(t *testing.T, what string, pdfBytes []byte, issued []string) {
 	t.Helper()
 	pages := pdftest.Read(t, pdfBytes)
 	printed := func(num string) bool {
 		for _, p := range pages {
-			if p.Has(num + " - Goodwill") {
-				return true
+			for _, r := range p.Runs {
+				if strings.HasPrefix(r.Text, num+" - ") {
+					return true
+				}
 			}
 		}
 		return false
@@ -90,11 +85,6 @@ func wantCreditNoteRows(t *testing.T, what string, pdfBytes []byte, issued, draf
 	}
 	if len(missing) > 0 {
 		t.Errorf("%s: %d of %d issued credit notes are not printed, e.g. %v", what, len(missing), len(issued), missing[:min(3, len(missing))])
-	}
-	for _, num := range drafts {
-		if printed(num) {
-			t.Errorf("%s: draft credit note %s is printed", what, num)
-		}
 	}
 	if t.Failed() {
 		t.Logf("%s: %d pages", what, len(pages))

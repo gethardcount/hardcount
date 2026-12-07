@@ -259,7 +259,7 @@ list, with examples:
 `credit.balance_recovered` follow the settled balance: the credit a customer
 holds after every invoice issued so far. They fire when an invoice, a grant,
 an adjustment or an expiry moves that balance. They do not follow usage.
-A void or a credit note can give credit back. That moves the balance once.
+A void can give credit back. That moves the balance once.
 If part of the returned credit expires at once, because its grant is
 already past its expiry date, the events follow the net change.
 

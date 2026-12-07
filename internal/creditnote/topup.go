@@ -225,8 +225,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // credit-note lock: the one figure every credit note's card refund fits
 // (domain.CardRefundsSQL). It checks that a refund fits, one already made in
 // Stripe included. lost says the bank won a dispute on the payment: a path
-// that sends a refund (relief's card leg, an ordinary note's, the refund
-// route, Retry refund) sends none then; a path that records one already made
+// that sends a refund (relief's card leg, Retry refund) sends none then; a path that records one already made
 // (the Stripe-refund recorder, the linked create) does.
 type cardRoom struct {
 	CardRefunds
@@ -268,17 +267,6 @@ func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice
 		return cardRoom{}, fmt.Errorf("card refunds of invoice %s: %w", inv.ID, err)
 	}
 	return cardRoom{CardRefunds: refunds, lost: lost, refundable: inv.CardRefundableCents(committed)}, nil
-}
-
-// cardRoom reads the invoice's cardRoom on a transaction of its own, for a
-// figure checked again under the lock.
-func (s *Service) cardRoom(ctx context.Context, tenantID string, inv domain.Invoice) (cardRoom, error) {
-	tx, err := s.store.BeginTx(ctx, tenantID)
-	if err != nil {
-		return cardRoom{}, err
-	}
-	defer postgres.Rollback(tx)
-	return s.cardRoomTx(ctx, tx, inv, "")
 }
 
 // disputeLossReason is the reason of the note that records a lost dispute.

@@ -205,7 +205,8 @@ func readWriterTokens(t *testing.T) writerTokens {
 	for _, v := range grepSource(t, filepath.Join(root, "internal", "creditnote"), regexp.MustCompile(`reason = "(\w+)"`)) {
 		reasons[v] = true
 	}
-	for r := range validRefundReasons {
+	// The invoice refund route that wrote these is gone; old notes carry them.
+	for _, r := range []string{"duplicate", "fraudulent", "requested_by_customer", "other"} {
 		reasons[r] = true
 	}
 	for r := range reasons {

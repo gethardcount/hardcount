@@ -430,7 +430,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/invoices/{id}/unused-credit"}:                              needs(invoiceRead).withQuery("credit_cents"),
 	{"GET", "/v1/invoices/{id}/pdf"}:                                        needs(invoiceRead),
 	{"POST", "/v1/invoices/{id}/record-payment"}:                            needs(invoiceWrite).withAudit(explicit("invoice.Service.RecordOfflinePayment (Log)")),
-	{"POST", "/v1/invoices/{id}/refund"}:                                    needs(invoiceWrite).withAudit(explicit("invoice.Handler.refund (Log)")),
 	{"POST", "/v1/invoices/{id}/retry-tax"}:                                 needs(invoiceWrite).withAudit(explicit("invoice.Handler.retryTax (Log)")),
 	{"POST", "/v1/invoices/{id}/rotate-public-token"}:                       needs(invoiceWrite).withAudit(explicit("invoice.Handler.rotatePublicToken (Log)")),
 	{"POST", "/v1/invoices/{id}/send"}:                                      needs(invoiceWrite).withAudit(explicit("invoice.Handler.sendEmail (Log)")),
@@ -444,12 +443,10 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/credit-notes"}:                                needs(invoiceWrite).withAudit(explicit("creditnote.Service.Create (LogInTx)")),
 	{"GET", "/v1/credit-notes/{id}"}:                            needs(invoiceWrite),
 	{"POST", "/v1/credit-notes/{id}/attach-stripe-refund"}:      needs(invoiceWrite).withAudit(explicit("creditnote.Service.AttachStripeRefund (LogInTx)")),
-	{"POST", "/v1/credit-notes/{id}/issue"}:                     needs(invoiceWrite).withAudit(explicit("creditnote.Service.Issue (LogInTx)")),
 	{"POST", "/v1/credit-notes/{id}/mark-returned-another-way"}: needs(invoiceWrite).withAudit(explicit("creditnote.Service.MarkRefundReturnedAnotherWay (LogInTx)")),
 	{"GET", "/v1/credit-notes/{id}/pdf"}:                        needs(invoiceWrite),
 	{"POST", "/v1/credit-notes/{id}/retry-refund"}:              needs(invoiceWrite).withAudit(explicit("creditnote.Service.RetryRefund (LogInTx)")),
 	{"POST", "/v1/credit-notes/{id}/send"}:                      needs(invoiceWrite).withAudit(explicit("creditnote.Handler.sendEmail (Log)")),
-	{"POST", "/v1/credit-notes/{id}/void"}:                      needs(invoiceWrite).withAudit(explicit("creditnote.Service.Void (LogInTx)")),
 
 	// --- credits ------------------------------------------------------------
 	// The live balance is a gateway's read, so it needs only usage:ingest
