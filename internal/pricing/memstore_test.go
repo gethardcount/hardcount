@@ -16,10 +16,9 @@ import (
 // and the version rules live in SQL and are tested against Postgres
 // (internal/api/plan_prices_*_e2e_test.go, price_store_integration_test.go).
 type memStore struct {
-	meters    map[string]domain.Meter
-	plans     map[string]domain.Plan
-	prices    map[string]domain.PlanPrice // by price id
-	overrides map[string]domain.CustomerPriceOverride
+	meters map[string]domain.Meter
+	plans  map[string]domain.Plan
+	prices map[string]domain.PlanPrice // by price id
 	// used is what PlanUsed answers per plan id.
 	used map[string]bool
 	// writes records every price change WritePrice was handed.
@@ -28,11 +27,10 @@ type memStore struct {
 
 func newMemStore() *memStore {
 	return &memStore{
-		meters:    map[string]domain.Meter{},
-		plans:     map[string]domain.Plan{},
-		prices:    map[string]domain.PlanPrice{},
-		overrides: map[string]domain.CustomerPriceOverride{},
-		used:      map[string]bool{},
+		meters: map[string]domain.Meter{},
+		plans:  map[string]domain.Plan{},
+		prices: map[string]domain.PlanPrice{},
+		used:   map[string]bool{},
 	}
 }
 
@@ -294,58 +292,6 @@ func (m *memStore) PlanMeterIDs(_ context.Context, _, planID string) ([]string, 
 		}
 	}
 	return out, nil
-}
-
-func (m *memStore) WriteOverride(_ context.Context, tenantID string, o domain.CustomerPriceOverride) (domain.CustomerPriceOverride, error) {
-	if _, ok := m.prices[o.PriceID]; !ok {
-		return domain.CustomerPriceOverride{}, errs.Invalid("price_id", fmt.Sprintf("price %q not found", o.PriceID))
-	}
-	for id, existing := range m.overrides {
-		if existing.TenantID == tenantID && existing.CustomerID == o.CustomerID && existing.PriceID == o.PriceID && existing.Active {
-			existing.Active = false
-			m.overrides[id] = existing
-		}
-	}
-	o.ID = fmt.Sprintf("hc_cpo_%d", len(m.overrides)+1)
-	o.TenantID = tenantID
-	o.Active = true
-	o.CreatedAt = time.Now().UTC()
-	o.UpdatedAt = o.CreatedAt
-	m.overrides[o.ID] = o
-	return o, nil
-}
-
-func (m *memStore) DeactivateOverride(_ context.Context, tenantID, id string) (domain.CustomerPriceOverride, error) {
-	o, ok := m.overrides[id]
-	if !ok || o.TenantID != tenantID || !o.Active {
-		return domain.CustomerPriceOverride{}, errs.ErrNotFound
-	}
-	o.Active = false
-	m.overrides[id] = o
-	return o, nil
-}
-
-func (m *memStore) GetOverrideAt(_ context.Context, tenantID, customerID, priceID string, _ time.Time) (domain.CustomerPriceOverride, error) {
-	for _, o := range m.overrides {
-		if o.TenantID == tenantID && o.CustomerID == customerID && o.PriceID == priceID && o.Active {
-			return o, nil
-		}
-	}
-	return domain.CustomerPriceOverride{}, errs.ErrNotFound
-}
-
-func (m *memStore) ListOverrides(_ context.Context, tenantID, customerID, priceID string, limit, offset int) ([]domain.CustomerPriceOverride, int, error) {
-	var out []domain.CustomerPriceOverride
-	for _, o := range m.overrides {
-		if o.TenantID != tenantID || !o.Active {
-			continue
-		}
-		if (customerID != "" && o.CustomerID != customerID) || (priceID != "" && o.PriceID != priceID) {
-			continue
-		}
-		out = append(out, o)
-	}
-	return window(out, limit, offset), len(out), nil
 }
 
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the

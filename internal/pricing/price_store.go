@@ -345,8 +345,8 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	defer postgres.Rollback(tx)
 
 	// Lock order (ADR-130 §8): the plan, FOR UPDATE as a writer of plan
-	// content; the meter, FOR KEY SHARE through the new price's foreign key;
-	// then the override rows a removal ends.
+	// content; then the meter, FOR KEY SHARE through the new price's foreign
+	// key.
 	if _, err := lockPlanTx(ctx, tx, planID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return PriceWrite{}, errs.NotFound("plan")
@@ -401,12 +401,6 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	out.Price = target.price
 	out.Price.PriceShape = shape
 	out.Price.UpdatedAt = v.createdAt
-	if ch.Op == PriceRemove {
-		out.EndedOverrides, err = endOverridesTx(ctx, tx, target.price.ID, used, v)
-		if err != nil {
-			return PriceWrite{}, err
-		}
-	}
 	if emit != nil {
 		if err := emit(tx, out); err != nil {
 			return PriceWrite{}, fmt.Errorf("audit emission: %w", err)
@@ -603,42 +597,6 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, planID, priceID s
 		return writtenVersion{}, fmt.Errorf("write a version of price %s: %w", priceID, err)
 	}
 	return v, nil
-}
-
-// endOverridesTx ends every open override of a removed price (ADR-130 §6),
-// at the instant the removal takes effect: the tombstone's valid_from. So at
-// every pin an override is open exactly while its price takes part, and the
-// open period keeps the negotiated rate. On a plan never used the removal
-// applies at once, so each window becomes empty.
-func endOverridesTx(ctx context.Context, tx *sql.Tx, priceID string, used bool, v writtenVersion) ([]EndedOverride, error) {
-	var rows *sql.Rows
-	var err error
-	if used {
-		rows, err = tx.QueryContext(ctx, `
-			UPDATE customer_price_overrides o
-			SET active = false, updated_at = now(), deactivated_at = GREATEST(o.created_at, $2::timestamptz)
-			WHERE o.price_id = $1 AND o.active
-			RETURNING o.id, o.customer_id`, priceID, v.validFrom)
-	} else {
-		rows, err = tx.QueryContext(ctx, `
-			UPDATE customer_price_overrides o
-			SET active = false, updated_at = now(), deactivated_at = o.created_at
-			WHERE o.price_id = $1 AND o.active
-			RETURNING o.id, o.customer_id`, priceID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("end the overrides of price %s: %w", priceID, err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := []EndedOverride{}
-	for rows.Next() {
-		var e EndedOverride
-		if err := rows.Scan(&e.ID, &e.CustomerID); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
 }
 
 // refuseMeterOverlapTx refuses a price that would add meterID to a used plan

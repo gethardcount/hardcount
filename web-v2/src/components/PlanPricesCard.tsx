@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api, type Meter, type PlanDetail, type PlanPrice, type PriceWrite } from '@/lib/api'
@@ -375,12 +375,6 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
 
 function RemovePriceDialog({ plan, price, meter, onClose, onRemoved }: { plan: PlanDetail; price: PlanPrice; meter?: Meter; onClose: () => void; onRemoved: (w: PriceWrite) => void }) {
   const [removing, setRemoving] = useState(false)
-  // The overrides the removal ends, named before the operator confirms.
-  const { data: overrides, isError } = useQuery({
-    queryKey: ['price-overrides', 'price', price.id],
-    queryFn: () => api.listPriceOverrides({ priceId: price.id }),
-    select: (r) => r.data.filter(o => o.active),
-  })
 
   const confirm = async () => {
     setRemoving(true)
@@ -402,10 +396,10 @@ function RemovePriceDialog({ plan, price, meter, onClose, onRemoved }: { plan: P
           </DialogDescription>
         </DialogHeader>
         <Labels match={price.dimension_match} />
-        <p className="text-sm text-muted-foreground">{priceRemoveSentence(plan.used, isError ? null : overrides?.length ?? 0)}</p>
+        <p className="text-sm text-muted-foreground">{priceRemoveSentence(plan.used)}</p>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-          <Button type="button" variant="destructive" onClick={confirm} disabled={removing || (overrides === undefined && !isError)}>
+          <Button type="button" variant="destructive" onClick={confirm} disabled={removing}>
             {removing ? <><Loader2 size={14} className="animate-spin mr-2" /> Removing...</> : 'Remove price'}
           </Button>
         </DialogFooter>

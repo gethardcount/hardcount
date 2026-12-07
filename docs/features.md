@@ -36,7 +36,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Feature | What it does for you | Learn more |
 |---|---|---|
 | Subscriptions | One plan per subscription, billed by its usage at the end of each calendar month. Cancelling now bills the usage so far. | [The Hardcount API](api-surface.md#customers-and-subscriptions) |
-| Discounts | A different price for one customer (a price override), or credit. There are no coupons: they were cut before launch, and credit and price overrides do the job. | [The Hardcount API](api-surface.md#credits-and-refunds) |
+| Discounts | Credit, or a plan of the customer's own with lower prices. There are no coupons or per-customer prices: credit and plans do the job. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Invoices | PDF invoices, a hosted invoice page the customer opens from a secure link, and emails with your branding. | [How Hardcount works](how-hardcount-works.md) |
 | Invoice preview | See the next invoice before it is made. The preview shows the subtotal only, without tax or credits. | [The Hardcount API](api-surface.md#invoices-and-billing) |
 | Dunning | When a card payment fails, Hardcount retries it on a schedule and, once email is set up, emails the customer. If every retry fails, it does what your policy says. | [How Hardcount works](how-hardcount-works.md) |

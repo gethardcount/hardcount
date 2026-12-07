@@ -40,7 +40,7 @@ func TestEffectiveUnitAmountDecimal(t *testing.T) {
 }
 
 // DisplayUnitAmountDecimal shows the stamped NOMINAL configured rate on flat
-// usage lines (clean, override-safe rate-card figure) and falls back to the
+// usage lines (clean rate-card figure) and falls back to the
 // effective amount÷quantity rate everywhere else (ADR-054 re-examination).
 func TestDisplayUnitAmountDecimal(t *testing.T) {
 	dec := func(s string) *decimal.Decimal { d := decimal.RequireFromString(s); return &d }

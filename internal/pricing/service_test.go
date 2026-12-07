@@ -227,36 +227,3 @@ func TestUpdatePlan_UsedPlan(t *testing.T) {
 		t.Errorf("got %+v", updated)
 	}
 }
-
-// TestCreateOverride_Checked: an override names a customer and a price and
-// takes a price's shape, checked as a price's is (ADR-130 §6).
-func TestCreateOverride_Checked(t *testing.T) {
-	ctx := context.Background()
-	store := newMemStore()
-	_, price := seedPlanWithPrice(store, "t1")
-	svc := NewService(store)
-	shape := domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(5)}
-
-	if _, err := svc.CreateOverride(ctx, "t1", CreateOverrideInput{PriceID: price.ID, PriceShape: shape}); errs.Field(err) != "customer_id" {
-		t.Errorf("no customer: %v, want a refusal on customer_id", err)
-	}
-	if _, err := svc.CreateOverride(ctx, "t1", CreateOverrideInput{CustomerID: "cus_1", PriceShape: shape}); errs.Field(err) != "price_id" {
-		t.Errorf("no price: %v, want a refusal on price_id", err)
-	}
-	a, b := int64(100), int64(50)
-	if _, err := svc.CreateOverride(ctx, "t1", CreateOverrideInput{CustomerID: "cus_1", PriceID: price.ID, PriceShape: domain.PriceShape{
-		Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{{UpTo: &a, UnitAmountCents: decimal.NewFromInt(10)}, {UpTo: &b, UnitAmountCents: decimal.NewFromInt(5)}},
-	}}); errs.Field(err) != "tiers" {
-		t.Errorf("tiers that do not increase: %v, want a refusal on tiers", err)
-	}
-	if len(store.overrides) != 0 {
-		t.Fatal("a refused override was stored")
-	}
-	o, err := svc.CreateOverride(ctx, "t1", CreateOverrideInput{CustomerID: "cus_1", PriceID: price.ID, PriceShape: shape, Reason: "  negotiated "})
-	if err != nil {
-		t.Fatalf("create override: %v", err)
-	}
-	if o.PriceID != price.ID || !o.UnitAmountCents.Equal(decimal.NewFromInt(5)) || o.Reason != "negotiated" {
-		t.Errorf("override = %+v", o)
-	}
-}

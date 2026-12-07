@@ -119,12 +119,12 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 	}
 }
 
-// TestPriceAndOverrideCreate_RefuseUnknownField: the rate lives on the plan
-// price and the price override, and validation accepts 0 as a free rate. So
+// TestPriceCreate_RefuseUnknownField: the rate lives on the plan price, and
+// validation accepts 0 as a free rate. So
 // a misspelt rate key (`flat_amount`, a tier's `unit_amount`,
 // `unit_amount_decimal`) would make a $0 price with a 201. The unknown key is
 // a 422 naming it and nothing is written.
-func TestPriceAndOverrideCreate_RefuseUnknownField(t *testing.T) {
+func TestPriceCreate_RefuseUnknownField(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Rate Strict Create")
@@ -132,23 +132,23 @@ func TestPriceAndOverrideCreate_RefuseUnknownField(t *testing.T) {
 	store := pricing.NewPostgresStore(db)
 	svc := pricing.NewService(store)
 	h := pricing.NewHandler(svc)
-	plans, overrides := h.PlanRoutes(), h.OverrideRoutes()
+	plans := h.PlanRoutes()
 	meter, err := svc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{EventName: "calls", Name: "Calls"})
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}
-	plan, prices, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
+	plan, _, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "strict", Name: "Strict", Currency: "USD",
 		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	do := func(srv http.Handler, path, body string) *httptest.ResponseRecorder {
+	do := func(path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rr := httptest.NewRecorder()
-		srv.ServeHTTP(rr, req.WithContext(auth.WithTenantID(ctx, tenantID)))
+		plans.ServeHTTP(rr, req.WithContext(auth.WithTenantID(ctx, tenantID)))
 		return rr
 	}
 	param := func(rr *httptest.ResponseRecorder) string {
@@ -162,16 +162,13 @@ func TestPriceAndOverrideCreate_RefuseUnknownField(t *testing.T) {
 	}
 	pricePath := "/" + plan.ID + "/prices"
 
-	refusals := []struct {
-		name, path, body, param string
-		srv                     http.Handler
-	}{
-		{"price flat_amount", pricePath, `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"a"},"mode":"per_unit","flat_amount":2}`, "flat_amount", plans},
-		{"price tier unit_amount", pricePath, `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"b"},"mode":"graduated","tiers":[{"up_to":null,"unit_amount":"5"}]}`, "unit_amount", plans},
-		{"override unit_amount_decimal", "/", `{"customer_id":"hc_cus_x","price_id":"` + prices[0].ID + `","mode":"per_unit","unit_amount_decimal":"1.5"}`, "unit_amount_decimal", overrides},
+	refusals := []struct{ name, body, param string }{
+		{"price flat_amount", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"a"},"mode":"per_unit","flat_amount":2}`, "flat_amount"},
+		{"price tier unit_amount", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"b"},"mode":"graduated","tiers":[{"up_to":null,"unit_amount":"5"}]}`, "unit_amount"},
+		{"price unit_amount_decimal", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"c"},"mode":"per_unit","unit_amount_decimal":"1.5"}`, "unit_amount_decimal"},
 	}
 	for _, tc := range refusals {
-		rr := do(tc.srv, tc.path, tc.body)
+		rr := do(pricePath, tc.body)
 		if rr.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("%s: status %d, want 422; body %s", tc.name, rr.Code, rr.Body.String())
 		}
@@ -182,16 +179,9 @@ func TestPriceAndOverrideCreate_RefuseUnknownField(t *testing.T) {
 	if listed, err := svc.ListPlanPrices(ctx, tenantID, plan.ID); err != nil || len(listed) != 1 {
 		t.Fatalf("refused creates left %d prices (%v), want the 1 the plan was made with", len(listed), err)
 	}
-	overrideList, _, err := svc.ListOverrides(ctx, tenantID, "", "", 100, 0)
-	if err != nil {
-		t.Fatalf("list overrides: %v", err)
-	}
-	if len(overrideList) != 0 {
-		t.Fatalf("refused create wrote %d overrides", len(overrideList))
-	}
 
 	// Control: the known body is created at the price sent.
-	rr := do(plans, pricePath, `{"meter_id":"`+meter.ID+`","dimension_match":{"m":"a"},"mode":"per_unit","unit_amount_cents":"2"}`)
+	rr := do(pricePath, `{"meter_id":"`+meter.ID+`","dimension_match":{"m":"a"},"mode":"per_unit","unit_amount_cents":"2"}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("known body: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}

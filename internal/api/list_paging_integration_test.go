@@ -163,7 +163,6 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	}
 	planA := call("POST", "/v1/plans", planBody("paging-a", meterA)).want(t, 201, "plan A").body
 	planB := id(call("POST", "/v1/plans", planBody("paging-b", meterA, meterB)).want(t, 201, "plan B"))
-	priceA := flowStr(flowList(planA, "prices")[0], "id")
 	customer := func(ext string) string {
 		body := map[string]any{"external_id": ext, "display_name": ext, "email": ext + "@paging.test"}
 		return id(call("POST", "/v1/customers", body).want(t, 201, "customer "+ext))
@@ -199,11 +198,6 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 			"invoice_id": finalInvoice, "reason": "paging",
 			"lines": []map[string]any{{"description": "x", "quantity": 1, "unit_amount_cents": 100}},
 		}).want(t, 201, "credit note")
-	}
-	for _, c := range []string{cusA, cusB} {
-		call("POST", "/v1/price-overrides", map[string]any{
-			"customer_id": c, "price_id": priceA, "mode": "per_unit", "unit_amount_cents": "5",
-		}).want(t, 201, "price override")
 	}
 	for _, c := range []string{cusA, cusA, cusB} {
 		call("POST", "/v1/credits/grant", map[string]any{
@@ -252,7 +246,6 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		"/v1/meters":                                      "/v1/meters",
 		"/v1/plans":                                       "/v1/plans",
 		"/v1/plans/{id}/prices":                           "/v1/plans/" + planB + "/prices",
-		"/v1/price-overrides":                             "/v1/price-overrides",
 		"/v1/provider-costs":                              "/v1/provider-costs",
 		"/v1/recipes":                                     "/v1/recipes",
 		"/v1/recipes/instances":                           "/v1/recipes/instances",

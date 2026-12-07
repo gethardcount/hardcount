@@ -2,7 +2,6 @@ package billing
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +19,8 @@ import (
 // one.
 func TestCloser_FailureNamesTheSameMeterEveryRun(t *testing.T) {
 	engine, subs, _, pricing, _ := setupEngine()
-	pricing.overrideErr = fmt.Errorf("connection reset by peer")
+	// A negative rate fails ComputeAmountCents on every meter.
+	pricing.prices["pln_1"] = []domain.PlanPrice{perUnit("prc_api", "mtr_api", -1), perUnit("prc_storage", "mtr_storage", -1)}
 	sub := subs.subs["sub_1"]
 	ps, pe := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 	for i := 0; i < 16; i++ {

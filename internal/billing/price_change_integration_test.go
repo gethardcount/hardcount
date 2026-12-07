@@ -12,44 +12,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 )
 
-// Price edits against real Postgres (ADR-070, ADR-130 §5-§6). The decisions
-// under test: (a) an override is keyed by its price and follows it across
-// content edits; (b) the version (and override) in force at the period
-// start prices the whole period: the cycle close and the preview agree
-// across an edit saved mid-period. The fixture's plan is
+// Price edits against real Postgres (ADR-070, ADR-130 §5). The decision
+// under test: the version in force at the period start prices the whole
+// period, so the cycle close and the preview agree across an edit saved
+// mid-period. The fixture's plan is
 // made before its subscription, so its price is in force from the beginning
 // of time; the subscription makes the plan used, so an edit in the test
 // appends a version from now on.
-
-// createBackdatedOverride sets a negotiated per_unit price for the fixture
-// customer on a price, effective BEFORE the period opened (an override
-// created mid-period prices from the next period by design — these tests
-// model a deal already in place).
-func createBackdatedOverride(t *testing.T, f *meteredFixture, ctx context.Context, priceID string, cents int64) domain.CustomerPriceOverride {
-	t.Helper()
-	o, err := f.pricingSvc.CreateOverride(ctx, f.tenantID, pricing.CreateOverrideInput{
-		CustomerID: f.customerID,
-		PriceID:    priceID,
-		PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(cents)},
-		Reason:     "negotiated",
-	})
-	if err != nil {
-		t.Fatalf("create override: %v", err)
-	}
-	tx, err := f.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		t.Fatalf("begin bypass: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.Exec(`UPDATE customer_price_overrides SET created_at = $1 WHERE id = $2`,
-		f.cycleStart.Add(-time.Hour), o.ID); err != nil {
-		t.Fatalf("backdate override: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit backdate: %v", err)
-	}
-	return o
-}
 
 // closeCycle rewinds the sub's period end to the past and runs the
 // cycle scan (the standard close-drive pattern in this suite).
@@ -119,80 +88,6 @@ func usageLineTotal(t *testing.T, f *meteredFixture, ctx context.Context, invoic
 	return total, usageLines
 }
 
-// TestPriceChange_OverrideFollowsAnEdit is the audit-High detach regression:
-// a negotiated override must keep applying after its price is edited. Before
-// ADR-070 the close resolved the latest version and looked the override up
-// by that version's id, so a publish made the override unfindable and the
-// customer silently reverted to list price for the whole period. An
-// override now keys on the price id, which an edit keeps.
-//
-// Mutation-verify: look the override up by anything that changes on an edit
-// (rate.go planPrices.Price) — this test fails.
-func TestPriceChange_OverrideFollowsAnEdit(t *testing.T) {
-	f := newMeteredFixture(t, "P4 Detach")
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	createBackdatedOverride(t, f, ctx, f.priceID, 5) // negotiated 5c/call (list 1c)
-	editFixturePrice(t, f, ctx, 2)                   // mid-period edit to 2c/call
-
-	f.ingestUsage(t, ctx, 100, 10) // 1000 calls
-	closeCycle(t, f, ctx)
-
-	invoices := f.listInvoices(t, ctx)
-	if len(invoices) != 1 {
-		t.Fatalf("invoices: got %d, want 1", len(invoices))
-	}
-	total, usageLines := usageLineTotal(t, f, ctx, invoices[0].ID)
-	// 1000 calls × 5c override = 5000c. List would be 1000c; the edit 2000c
-	// — either means the override detached or the edit repriced the period.
-	if total != 5000 {
-		t.Errorf("usage total: got %d cents, want 5000 (the override follows the edit; 1000=list, 2000=the edited list)", total)
-	}
-	if len(usageLines) == 1 && usageLines[0].PriceID != f.priceID {
-		t.Errorf("line price: got %s, want %s", usageLines[0].PriceID, f.priceID)
-	}
-	// ADR-054 re-examination — the override trap: the stamped nominal rate is
-	// the OVERRIDE-applied rate (5c/call), NOT the list price of the price id
-	// (1c). The override keeps the price id, so a derive-on-read from the
-	// price would misdisplay list price on this negotiated line — which is
-	// exactly why the rate is stamped at build from the resolved
-	// (override-applied) price. Mutation-verify: stamp the list rate instead
-	// and this fails with got 1.
-	if len(usageLines) == 1 {
-		nom := usageLines[0].NominalUnitAmountDecimal
-		if nom == nil {
-			t.Errorf("nominal rate: got nil, want 5 (a per_unit line must stamp its configured rate)")
-		} else if !nom.Equal(decimal.NewFromInt(5)) {
-			t.Errorf("nominal rate: got %s, want 5 (the negotiated override, not the 1c list)", nom.String())
-		}
-	}
-}
-
-// TestPriceChange_OverrideFollowsAnEdit_ClaimedRead: the same on a meter read
-// per price (AggregateClaims), which a meter with more than one price is. A
-// second price for model=x is in place before the period opened.
-func TestPriceChange_OverrideFollowsAnEdit_ClaimedRead(t *testing.T) {
-	f := newMeteredFixture(t, "P4 Detach Claimed")
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	other := addPrice(t, f.db, ctx, f.tenantID, f.planID, priceOn{meterID: f.meterID, match: map[string]string{"model": "x"}, shape: perUnitShape("9")})
-	backdatePriceVersions(t, f.db, ctx, other.ID, f.cycleStart.Add(-2*time.Hour))
-	createBackdatedOverride(t, f, ctx, f.priceID, 5)
-	editFixturePrice(t, f, ctx, 2)
-
-	f.ingestUsage(t, ctx, 100, 10)
-	closeCycle(t, f, ctx)
-
-	invoices := f.listInvoices(t, ctx)
-	if len(invoices) != 1 {
-		t.Fatalf("invoices: got %d, want 1", len(invoices))
-	}
-	total, _ := usageLineTotal(t, f, ctx, invoices[0].ID)
-	if total != 5000 {
-		t.Errorf("usage total (claimed read): got %d cents, want 5000 (the override follows the edit)", total)
-	}
-}
-
 // TestPriceChange_EditThenClose: one period, one price. An edit lands
 // mid-period; the cycle close bills the whole period at the version in force
 // at the period start, never the edit (before ADR-070 the close resolved the
@@ -242,19 +137,18 @@ func TestPriceChange_EditThenClose(t *testing.T) {
 
 // TestPriceChange_PreviewMatchesCloseAcrossAnEdit CI-locks that the preview
 // prices a period the way its close will after a mid-period edit: both read
-// the version and override in force at the period start, through one rater.
+// the version in force at the period start, through one rater.
 func TestPriceChange_PreviewMatchesCloseAcrossAnEdit(t *testing.T) {
 	f := newMeteredFixture(t, "P4 PreviewParity")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	createBackdatedOverride(t, f, ctx, f.priceID, 3)
 	editFixturePrice(t, f, ctx, 7)
 
 	f.ingestUsage(t, ctx, 100, 10) // 1000 calls
 
 	preview := f.createPreview(t, ctx, f.customerID, f.subID)
 	if len(preview.Totals) != 1 {
-		t.Fatalf("preview totals: got %d entries (%v), want 1 — overridden lines must carry the plan's currency", len(preview.Totals), preview.Totals)
+		t.Fatalf("preview totals: got %d entries (%v), want 1 — every line carries the plan's currency", len(preview.Totals), preview.Totals)
 	}
 	previewTotal := preview.Totals[0].AmountCents
 
@@ -268,7 +162,7 @@ func TestPriceChange_PreviewMatchesCloseAcrossAnEdit(t *testing.T) {
 	if previewTotal != closeTotal {
 		t.Errorf("preview total %d != close usage total %d (must agree across an edit)", previewTotal, closeTotal)
 	}
-	if closeTotal != 3000 {
-		t.Errorf("close total: got %d, want 3000 (1000 calls × 3c override)", closeTotal)
+	if closeTotal != 1000 {
+		t.Errorf("close total: got %d, want 1000 (1000 calls × 1c, the version at the period start)", closeTotal)
 	}
 }

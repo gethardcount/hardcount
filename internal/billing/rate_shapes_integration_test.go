@@ -11,7 +11,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -21,7 +20,7 @@ import (
 // amount. Each case is a pricing shape the other fixtures do not reach on
 // every path: package prices, decimal rates with fractional quantities, a
 // multi-dimension meter that mixes package, graduated and a catch-all price,
-// a graduated customer override, and a tax-inclusive tenant on graduated
+// graduated tiers at decimal rates, and a tax-inclusive tenant on graduated
 // tiers. Each case previews the open period (close mirror), reads the live
 // balance, sends the events again, previews again, and ends the period or
 // cancels: the close-mirror preview just before the end must equal the final
@@ -67,24 +66,12 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 			},
 		},
 		{
-			name: "graduated customer override",
+			name: "graduated at decimal rates",
 			price: func(t *testing.T, lf *liveFixture) {
-				v2 := publishCallsRule(t, lf, gradRule("calls_flat", []domain.RatingTier{
-					{UpTo: new(int64(500)), UnitAmountCents: decimal.NewFromInt(4)},
-					{UpTo: nil, UnitAmountCents: decimal.NewFromInt(1)},
+				publishCallsRule(t, lf, gradRule("calls_flat", []domain.RatingTier{
+					{UpTo: new(int64(300)), UnitAmountCents: decimal.RequireFromString("3.25")},
+					{UpTo: nil, UnitAmountCents: decimal.RequireFromString("0.75")},
 				}))
-				o, err := lf.pricingSvc.CreateOverride(lf.ctx, lf.tenantID, pricing.CreateOverrideInput{
-					CustomerID: lf.customerID, PriceID: v2.ID,
-					PriceShape: domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-						{UpTo: new(int64(300)), UnitAmountCents: decimal.RequireFromString("3.25")},
-						{UpTo: nil, UnitAmountCents: decimal.RequireFromString("0.75")},
-					}},
-					Reason: "negotiated",
-				})
-				if err != nil {
-					t.Fatalf("create override: %v", err)
-				}
-				bypassExec(t, lf, `UPDATE customer_price_overrides SET created_at = $1 WHERE id = $2`, lf.cycleStart.Add(-time.Hour), o.ID)
 			},
 			events: []event{{qty: "120"}, {qty: "260"}},
 			cancel: true,

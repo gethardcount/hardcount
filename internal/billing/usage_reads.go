@@ -73,9 +73,8 @@ func (w *windowUsage) claimBuckets(ctx context.Context, meterID string, prices [
 	return b, nil
 }
 
-// closeMeters is a PriceSource that reads plan prices and customer overrides
-// through the embedded PriceSource, and answers each meter from meters, read once
-// before rating. The period close and the cancel pass windowUsage.meters;
+// closeMeters is a PriceSource that reads plan prices through the embedded
+// PriceSource, and answers each meter from meters, read once before rating. The period close and the cancel pass windowUsage.meters;
 // rateCurrentPeriod passes its own read (readMeters).
 type closeMeters struct {
 	PriceSource

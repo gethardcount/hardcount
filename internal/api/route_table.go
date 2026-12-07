@@ -117,11 +117,11 @@ func sessionOnly(task string) auth.Access { return auth.Access{Session: task} }
 
 // The access values an entry names, one per permission and kind of caller.
 //
-// Seven areas take one permission for reads and writes alike, so their GET
+// Six areas take one permission for reads and writes alike, so their GET
 // entries name a write permission on purpose:
 //   - API keys, settings (Stripe and email included), webhook endpoints:
 //     apikeyWrite;
-//   - price overrides, recipes: pricingWrite;
+//   - recipes: pricingWrite;
 //   - credit notes: invoiceWrite;
 //   - credits: customerWrite, but for the live balance (usageIngest, as the
 //     gate).
@@ -331,13 +331,10 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/plans/{id}/prices"}:              needs(pricingWrite).withAudit(explicit("pricing.Service.AddPrice (LogInTx)")),
 	{"PATCH", "/v1/plans/{id}/prices/{price_id}"}:  needs(pricingWrite).withAudit(explicit("pricing.Service.EditPrice (LogInTx)")),
 	{"DELETE", "/v1/plans/{id}/prices/{price_id}"}: needs(pricingWrite).withAudit(explicit("pricing.Service.RemovePrice (LogInTx)")),
-	// Price overrides and provider costs.
-	{"GET", "/v1/price-overrides"}:         needs(pricingWrite).withPaging().withQuery("customer_id", "price_id"),
-	{"POST", "/v1/price-overrides"}:        needs(pricingWrite).withAudit(explicit("pricing.Handler.createOverride (Log)")),
-	{"DELETE", "/v1/price-overrides/{id}"}: needs(pricingWrite).withAudit(explicit("pricing.Handler.deleteOverride (Log)")),
-	{"GET", "/v1/provider-costs"}:          needs(usageRead).withPaging(),
-	{"PUT", "/v1/provider-costs"}:          needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.upsert (LogInTx)")),
-	{"DELETE", "/v1/provider-costs/{id}"}:  needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.delete (LogInTx)")),
+	// Provider costs.
+	{"GET", "/v1/provider-costs"}:         needs(usageRead).withPaging(),
+	{"PUT", "/v1/provider-costs"}:         needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.upsert (LogInTx)")),
+	{"DELETE", "/v1/provider-costs/{id}"}: needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.delete (LogInTx)")),
 	// Recipes.
 	{"GET", "/v1/recipes"}:                    needs(pricingWrite).withPaging(),
 	{"GET", "/v1/recipes/instances"}:          needs(pricingWrite).withPaging(),

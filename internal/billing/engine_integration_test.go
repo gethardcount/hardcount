@@ -74,10 +74,6 @@ func (a *pricingStoreAdapter) PlanPricesAt(ctx context.Context, tenantID, planID
 	return a.store.PlanPricesAt(ctx, tenantID, planID, at)
 }
 
-func (a *pricingStoreAdapter) GetOverrideAt(ctx context.Context, tenantID, customerID, priceID string, at time.Time) (domain.CustomerPriceOverride, error) {
-	return a.store.GetOverrideAt(ctx, tenantID, customerID, priceID, at)
-}
-
 // usageStoreAdapter wraps usage.PostgresStore to implement billing.UsageAggregator
 type usageStoreAdapter struct {
 	store *usage.PostgresStore

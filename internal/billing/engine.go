@@ -348,7 +348,7 @@ type UsageAggregator interface {
 	AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
 }
 
-// PricingReader reads plans, meters, plan prices and overrides.
+// PricingReader reads plans, meters and plan prices.
 type PricingReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 	// GetPlanTx is GetPlan on the caller's transaction (TxTenant).
@@ -362,12 +362,6 @@ type PricingReader interface {
 	// previews and the live balance agree, and a price edit saved during a
 	// period close cannot mix versions inside one invoice.
 	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
-	// GetOverrideAt returns the customer's negotiated price for priceID in
-	// force at `at`, the plan's pin (the instant the plan's prices are read at
-	// for the period). errs.ErrNotFound means no override: bill the list
-	// price. Any other error fails the rating, so a transient database failure
-	// never bills the list price.
-	GetOverrideAt(ctx context.Context, tenantID, customerID, priceID string, at time.Time) (domain.CustomerPriceOverride, error)
 }
 
 // InvoiceWriter creates invoices and line items.
@@ -1877,10 +1871,6 @@ func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscripti
 // figure (0.0003 cents, printed $0.000003). The effective rate, amount ÷
 // quantity, would show a slightly higher repeating decimal
 // ($0.00000333333333) once the line's amount is rounded to cents (ADR-054).
-//
-// price is the override-applied price (PriceSource.Price applies any
-// CustomerPriceOverride), so this is the negotiated rate. Reading the price
-// again by its id would give the list price: an override keeps the price id.
 //
 // Returns nil for graduated and package prices, which have no single rate;
 // their lines show the effective rate (EffectiveUnitAmountDecimalFor).

@@ -594,10 +594,9 @@ type InvoiceLineItem struct {
 	// (amount÷quantity) differs by the cent rounding of the line total: 6,000
 	// tokens billed 2¢ give an effective 0.00033¢ and a nominal 0.0003¢.
 	//
-	// It is stamped at build from the override-applied rule.UnitAmountCents,
-	// not derived on read. A CustomerPriceOverride keeps the price ID while
-	// it swaps the rate, so re-reading the price gives the list price, not
-	// the negotiated price billed (ADR-054).
+	// It is stamped at build from the price version the line was rated at,
+	// not derived on read. An edit keeps the price ID, so re-reading the
+	// price gives its latest rate, not the rate billed (ADR-054).
 	//
 	// It is nil on every line with no single configured rate, and those
 	// lines fall back to the effective rate:

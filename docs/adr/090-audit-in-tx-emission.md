@@ -345,8 +345,9 @@ not a rounding error; it is a row the clock filter cannot see):
   layer. **Closure trigger: fix the CN clock binding; the sim axis then
   follows from the ctx with NO further audit change.** Clock-DRIVEN CN
   paths (the catchup clawback issuer) ARE stamped today.
-- **Operator-driven price-override routes** (create / delete a customer price
-  override) emit NO sim axis. Same root cause as the CN routes: `internal/
+- **Operator-driven price-override routes** (gone since 2026-12-07, when
+  customer price overrides were removed; kept as the record) (create /
+  delete a customer price override) emit NO sim axis. Same root cause as the CN routes: `internal/
   pricing` has no `clock.Resolver` at all, so the handler emits on an unbound
   `r.Context()` and the row lands with NULL sim columns. Do NOT mistake this
   for the "not in the clock domain" case below — `customer_price_overrides`

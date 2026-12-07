@@ -13,7 +13,6 @@
  */
 import type { PlanPrice } from './planPrice';
 import type { PriceWriteEffective } from './priceWriteEffective';
-import type { PriceWriteEndedOverridesItem } from './priceWriteEndedOverridesItem';
 
 /**
  * The answer to a price write (add, change or remove): the price, and
@@ -33,11 +32,4 @@ export type PriceWrite = PlanPrice & {
   effective: PriceWriteEffective;
   /** True on the answer to a removal. Absent otherwise. */
   removed?: boolean;
-  /**
-     * On a removal, the customer overrides of the price it ended
-     * (`[]` when there were none). Each ends when the removal
-     * takes effect for its customer. Absent on an add or a
-     * change.
-     */
-  ended_overrides?: PriceWriteEndedOverridesItem[];
 };

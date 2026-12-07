@@ -14,7 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// The three amounts of a plan price and a price override (unit_amount_cents,
+// The three amounts of a plan price (unit_amount_cents,
 // tiers[].unit_amount_cents, package_amount_cents) are request
 // decimals with documented limits: a JSON number or a string holding one, at
 // most 100 characters, 0 or more, under 10^18 cents, at most 12 decimal
@@ -34,7 +34,7 @@ type rateField struct {
 	pick  func(r rates) decimal.Decimal
 }
 
-// rates is the three rates of a stored price or override, or of a response.
+// rates is the three rates of a stored price, or of a response.
 type rates struct {
 	UnitAmountCents    decimal.Decimal     `json:"unit_amount_cents"`
 	Tiers              []domain.RatingTier `json:"tiers"`
@@ -92,21 +92,6 @@ var rateDoors = []rateDoor{
 				}
 				return rr, func(f rateField) decimal.Decimal {
 					return f.pick(rates{p.UnitAmountCents, p.Tiers, p.PackageAmountCents})
-				}, true
-			}
-			return rr, nil, false
-		},
-	},
-	{
-		name: "price override",
-		send: func(t *testing.T, frag string) (*httptest.ResponseRecorder, func(rateField) decimal.Decimal, bool) {
-			store := newMemStore()
-			_, price := seedPlanWithPrice(store, "tnt_test")
-			h := NewHandler(NewService(store))
-			rr := doJSON(t, h.createOverride, http.MethodPost, "/", `{"customer_id":"hc_cus_1","price_id":"`+price.ID+`",`+frag+`}`, nil)
-			for _, o := range store.overrides {
-				return rr, func(f rateField) decimal.Decimal {
-					return f.pick(rates{o.UnitAmountCents, o.Tiers, o.PackageAmountCents})
 				}, true
 			}
 			return rr, nil, false

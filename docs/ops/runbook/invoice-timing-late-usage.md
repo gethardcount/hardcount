@@ -138,9 +138,10 @@ rows of `PLAN`, this subscription's plan.
      v0.12.0, use those of the invoice built one period earlier instead:
      they are this period's.
 
-   The usage call prices the window at the plan's prices and the
-   customer's overrides as they are now, not as they were then. So first
-   list what changed since `FROM`:
+   The usage call prices the window at the plan's prices as they are now,
+   not as they were then, and without a customer price override: those
+   were removed in the upgrade from v0.12.0. So first list the plan's price
+   changes since `FROM`, and the customer's overrides before that upgrade:
 
    ```bash
    FROM=<earliest billing_period_start>; TO=<latest billing_period_end>

@@ -137,13 +137,13 @@ type scopeRefs struct {
 	cus, ext, price, meter, meterKey, plan, plan2, plan3 string
 	sub, activeSub                                       string
 	draftInv, finalInv, creditNote                       string
-	override, hook, rate, apiKey                         string
+	hook, rate, apiKey                                   string
 }
 
 func (r scopeRefs) ids() []string {
 	return []string{
 		r.cus, r.ext, r.price, r.meter, r.meterKey, r.plan, r.plan2, r.plan3, r.sub, r.activeSub,
-		r.draftInv, r.finalInv, r.creditNote, r.override, r.hook, r.rate, r.apiKey,
+		r.draftInv, r.finalInv, r.creditNote, r.hook, r.rate, r.apiKey,
 	}
 }
 
@@ -260,9 +260,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		r.creditNote = id(create("POST", "/v1/credit-notes", map[string]any{
 			"invoice_id": r.finalInv, "reason": "seed", "lines": []map[string]any{{"description": "x", "quantity": 1, "unit_amount_cents": 100}},
 		}))
-		r.override = id(create("POST", "/v1/price-overrides", map[string]any{
-			"customer_id": cus2, "price_id": r.price, "mode": "per_unit", "unit_amount_cents": "50",
-		}))
 		r.hook = id(create("POST", "/v1/webhook-endpoints/endpoints", map[string]any{"url": "http://localhost:9001/" + tag})["endpoint"].(map[string]any))
 		r.rate = id(create("PUT", "/v1/provider-costs", map[string]any{
 			"provider": "openai", "model": "model-" + tag, "token_type": "input", "unit_cost_cents": "0.0001",
@@ -282,7 +279,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			plan: "hc_pln_missing", plan2: "hc_pln_missing2", plan3: "hc_pln_missing3",
 			sub: "hc_sub_missing", activeSub: "hc_sub_missing2",
 			draftInv: "hc_inv_missing", finalInv: "hc_inv_missing2", creditNote: "hc_cn_missing",
-			override: "hc_cpo_missing", hook: "hc_whe_missing", rate: "hc_pcr_missing", apiKey: "hc_key_missing",
+			hook: "hc_whe_missing", rate: "hc_pcr_missing", apiKey: "hc_key_missing",
 		}},
 	}
 
@@ -355,9 +352,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"fixed: invoice create [customer_id]", "POST", fixed("/v1/invoices"), func(_, f scopeRefs) any {
 			return map[string]any{"customer_id": f.cus, "line_items": line}
 		}, 404, "customer not found", 201},
-		{"fixed: price override create [customer_id]", "POST", fixed("/v1/price-overrides"), func(o, f scopeRefs) any {
-			return map[string]any{"customer_id": f.cus, "price_id": o.price, "mode": "per_unit", "unit_amount_cents": "50"}
-		}, 404, "customer not found", 201},
 		{"fixed: billing profile upsert [path customer]", "PUT", at("/v1/customers/%s/billing-profile", cus), func(_, _ scopeRefs) any {
 			return map[string]any{"legal_name": "Legal", "country": "US"}
 		}, 404, "customer not found", 200},
@@ -411,10 +405,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"meter update [path meter]", "PATCH", at("/v1/meters/%s", func(f scopeRefs) string { return f.meter }), func(_, _ scopeRefs) any {
 			return map[string]any{"name": "renamed"}
 		}, 404, "", 200},
-		{"price override create [price_id]", "POST", fixed("/v1/price-overrides"), func(o, f scopeRefs) any {
-			return map[string]any{"customer_id": o.cus, "price_id": f.price, "mode": "per_unit", "unit_amount_cents": "50"}
-		}, 422, "not found", 201},
-		{"price override delete [path override]", "DELETE", at("/v1/price-overrides/%s", func(f scopeRefs) string { return f.override }), none, 404, "", 200},
 		{"usage ingest [event_name]", "POST", fixed("/v1/usage-events"), func(o, f scopeRefs) any {
 			return map[string]any{"external_customer_id": o.ext, "event_name": f.meterKey, "quantity": 1, "idempotency_key": "scope-ingest-meter-" + f.meterKey}
 		}, 422, "", 201},

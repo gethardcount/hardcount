@@ -61,7 +61,6 @@ import type {
   CreateInvoicePreviewBody,
   CreateMeterBody,
   CreatePlanBody,
-  CreatePriceOverrideBody,
   CreateSubscriptionBody,
   CreateUsageEventBatch422,
   CreateUsageEventBatchBodyItem,
@@ -76,7 +75,6 @@ import type {
   CustomerBillingProfile,
   CustomerBillingProfileInput,
   CustomerOverview,
-  CustomerPriceOverride,
   CustomerUsage,
   DeleteWebhookEndpoint200,
   DiscardHeldUsage200,
@@ -161,8 +159,6 @@ import type {
   ListPlanPricesParams,
   ListPlans200,
   ListPlansParams,
-  ListPriceOverrides200,
-  ListPriceOverridesParams,
   ListProviderCosts200,
   ListProviderCostsParams,
   ListRecipeInstances200,
@@ -5207,8 +5203,7 @@ export const getAddPlanPriceUrl = (id: string,) => {
  * join (see `effective` in the answer).
  *
  * A price that names a removed price's meter and `dimension_match` adds
- * that price back under its id. Its old customer overrides do not come
- * back. The write is recorded in the audit log.
+ * that price back under its id. The write is recorded in the audit log.
  * @summary Add a price to a plan
  */
 export const addPlanPrice = async (id: string,
@@ -5288,9 +5283,7 @@ export const getUpdatePlanPriceUrl = (id: string,
  * plan, from each subscriber's next billing period. The current period
  * keeps the price it started with. A subscriber who first joins the plan
  * in a period after the change pays it from the moment they join (see
- * `effective` in the answer).
- * Customer overrides of the price keep applying. The write is recorded
- * in the audit log.
+ * `effective` in the answer). The write is recorded in the audit log.
  * @summary Change a price's rate
  */
 export const updatePlanPrice = async (id: string,
@@ -5369,11 +5362,8 @@ export const getRemovePlanPriceUrl = (id: string,
  * used plan, it stops billing from each subscriber's next billing
  * period; the current period keeps it. A subscriber who first joins the
  * plan in a period after the removal does not pay it (see `effective`
- * in the answer). The
- * removal ends every customer override of the price, each when the
- * removal takes effect for its customer, and the answer names them
- * (`ended_overrides`). Adding the price back later keeps its id but not
- * the overrides. The write is recorded in the audit log. Send no body.
+ * in the answer). Adding the price back later keeps its id. The write is
+ * recorded in the audit log. Send no body.
  * @summary Remove a price from a plan
  */
 export const removePlanPrice = async (id: string,
@@ -13750,277 +13740,6 @@ export const usePutDunningPolicy = <TError = InvalidBodyResponse | UnauthorizedR
         TContext
       > => {
       return useMutation(getPutDunningPolicyMutationOptions(options), queryClient);
-    }
-
-export const getCreatePriceOverrideUrl = () => {
-
-
-
-
-  return `/v1/price-overrides`
-}
-
-/**
- * Gives one customer its own rate for one plan price. The override is
- * keyed by the price, so it keeps applying when the price's rate
- * changes; removing the price ends it. If the customer already has an
- * active override for that price, it is closed and replaced by this one.
- * The override takes the plan's currency. A plan change does not carry
- * it: the new plan's price is another price.
- *
- * A new or replaced rate applies from the customer's next billing
- * period; the current period keeps the rate it started with. It applies from the
- * join when a subscription of the customer first joins the plan in a
- * period after it is created: an override created before a subscription
- * starts, even on the same day, applies from its first period. The create is written to the audit
- * log.
- * @summary Create a customer price override
- */
-export const createPriceOverride = async (createPriceOverrideBody: CreatePriceOverrideBody, options?: RequestInit): Promise<CustomerPriceOverride> => {
-
-  return orvalClient<CustomerPriceOverride>(getCreatePriceOverrideUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(createPriceOverrideBody)
-  }
-);}
-
-
-
-
-
-export const getCreatePriceOverrideMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPriceOverride>>, TError,{data: CreatePriceOverrideBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof createPriceOverride>>, TError,{data: CreatePriceOverrideBody}, TContext> => {
-
-const mutationKey = ['createPriceOverride'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPriceOverride>>, {data: CreatePriceOverrideBody}> = (props) => {
-          const {data} = props ?? {};
-
-          return  createPriceOverride(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreatePriceOverrideMutationResult = NonNullable<Awaited<ReturnType<typeof createPriceOverride>>>
-    export type CreatePriceOverrideMutationBody = CreatePriceOverrideBody
-    export type CreatePriceOverrideMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Create a customer price override
- */
-export const useCreatePriceOverride = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPriceOverride>>, TError,{data: CreatePriceOverrideBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createPriceOverride>>,
-        TError,
-        {data: CreatePriceOverrideBody},
-        TContext
-      > => {
-      return useMutation(getCreatePriceOverrideMutationOptions(options), queryClient);
-    }
-
-export const getListPriceOverridesUrl = (params?: ListPriceOverridesParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/price-overrides?${stringifiedParams}` : `/v1/price-overrides`
-}
-
-/**
- * Active overrides only, newest first. Ended overrides are not listed.
- * @summary List active price overrides
- */
-export const listPriceOverrides = async (params?: ListPriceOverridesParams, options?: RequestInit): Promise<ListPriceOverrides200> => {
-
-  return orvalClient<ListPriceOverrides200>(getListPriceOverridesUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListPriceOverridesQueryKey = (params?: ListPriceOverridesParams,) => {
-    return [
-    `/v1/price-overrides`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListPriceOverridesQueryOptions = <TData = Awaited<ReturnType<typeof listPriceOverrides>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(params?: ListPriceOverridesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListPriceOverridesQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPriceOverrides>>> = () => listPriceOverrides(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListPriceOverridesQueryResult = NonNullable<Awaited<ReturnType<typeof listPriceOverrides>>>
-export type ListPriceOverridesQueryError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse
-
-
-export function useListPriceOverrides<TData = Awaited<ReturnType<typeof listPriceOverrides>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params: undefined |  ListPriceOverridesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listPriceOverrides>>,
-          TError,
-          Awaited<ReturnType<typeof listPriceOverrides>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPriceOverrides<TData = Awaited<ReturnType<typeof listPriceOverrides>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListPriceOverridesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listPriceOverrides>>,
-          TError,
-          Awaited<ReturnType<typeof listPriceOverrides>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPriceOverrides<TData = Awaited<ReturnType<typeof listPriceOverrides>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListPriceOverridesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List active price overrides
- */
-
-export function useListPriceOverrides<TData = Awaited<ReturnType<typeof listPriceOverrides>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListPriceOverridesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceOverrides>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListPriceOverridesQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getDeletePriceOverrideUrl = (id: string,) => {
-
-
-
-
-  return `/v1/price-overrides/${id}`
-}
-
-/**
- * Marks the override inactive. The row is kept. The customer goes back
- * to the price's rate from its next billing period, in the customer's
- * time; the current period keeps the rate it started with. A
- * subscription of the customer that first joins the plan in a period
- * after the override ends (a new subscription, or a plan change onto
- * the plan) pays the price's rate from the join. The end is written
- * to the audit log. Send no body.
- * @summary End a customer price override
- */
-export const deletePriceOverride = async (id: string, options?: RequestInit): Promise<CustomerPriceOverride> => {
-
-  return orvalClient<CustomerPriceOverride>(getDeletePriceOverrideUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getDeletePriceOverrideMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePriceOverride>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof deletePriceOverride>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['deletePriceOverride'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deletePriceOverride>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  deletePriceOverride(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type DeletePriceOverrideMutationResult = NonNullable<Awaited<ReturnType<typeof deletePriceOverride>>>
-
-    export type DeletePriceOverrideMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary End a customer price override
- */
-export const useDeletePriceOverride = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePriceOverride>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deletePriceOverride>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getDeletePriceOverrideMutationOptions(options), queryClient);
     }
 
 export const getIngestLitellmSpendUrl = () => {

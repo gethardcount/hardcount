@@ -3,7 +3,6 @@ package billing
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -14,7 +13,6 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // rateUsageWindows prices a subscription period's usage for every caller
@@ -33,9 +31,9 @@ import (
 // window (ADR-130 §9). So a period that an earlier Hardcount release's plan
 // change split between two plans pricing one meter bills two lines.
 
-// PriceSource reads the meters, plan prices and customer overrides that
-// rateUsageWindows prices usage with. It is declared here, where it is used.
-// planPrices implements it over the pricing store.
+// PriceSource reads the meters and plan prices that rateUsageWindows prices
+// usage with. It is declared here, where it is used. planPrices implements
+// it over the pricing store.
 type PriceSource interface {
 	// Meter is the meter whose usage is priced.
 	Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error)
@@ -43,16 +41,12 @@ type PriceSource interface {
 	// plan's prices are read at for the period), each at its version in
 	// force then, in claim order (domain.ClaimOrder) per meter (ADR-130 §4).
 	PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) ([]domain.PlanPrice, error)
-	// Price returns price with the customer's override in force at pin
-	// applied.
-	Price(ctx context.Context, tenantID, customerID string, price domain.PlanPrice, pin ratePin) (domain.PlanPrice, error)
 }
 
 // ratePin is a plan's pin: the instant a plan's prices are read at for one
 // billing period of a subscription. periodPins says how it is chosen. Every
 // window of the plan in the period, and every caller that prices the period,
-// reads the plan's prices and the customer's overrides at this one instant,
-// so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
+// reads the plan's prices at this one instant, so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
 // 2026-11-30).
 type ratePin struct {
 	at time.Time
@@ -289,24 +283,6 @@ func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pi
 	return got, nil
 }
 
-// Price applies the customer's override in force at pin, the instant the
-// plan's prices are read at for the period (ADR-130 §4 step 8):
-//   - an override: price with it applied;
-//   - none (errs.ErrNotFound): the list price;
-//   - any other error: returned, so the rating fails and the caller's
-//     failure handling decides the retry. Read as "no override", it would
-//     bill a negotiated customer at list price on a transient DB error.
-func (p *planPrices) Price(ctx context.Context, tenantID, customerID string, price domain.PlanPrice, pin ratePin) (domain.PlanPrice, error) {
-	o, err := p.pricing.GetOverrideAt(ctx, tenantID, customerID, price.ID, pin.at)
-	if err == nil {
-		return o.ApplyTo(price), nil
-	}
-	if errors.Is(err, errs.ErrNotFound) {
-		return price, nil
-	}
-	return domain.PlanPrice{}, fmt.Errorf("resolve override for price %s: %w", price.ID, err)
-}
-
 // pricesOn is the prices of meterID among prices, in their order.
 func pricesOn(prices []domain.PlanPrice, meterID string) []domain.PlanPrice {
 	var out []domain.PlanPrice
@@ -454,11 +430,11 @@ func (s rateSite) on() string {
 // its plan's pin in pins: the instant the plan's prices are read at for the
 // period.
 type rater struct {
-	prices               PriceSource
-	reads                usageReads
-	site                 rateSite
-	pins                 periodPins
-	tenantID, customerID string
+	prices   PriceSource
+	reads    usageReads
+	site     rateSite
+	pins     periodPins
+	tenantID string
 }
 
 // ratedBucket is one usage bucket of one window: the usage one price of the
@@ -471,7 +447,7 @@ type ratedBucket struct {
 	meter  domain.Meter
 	agg    domain.ClaimedUsage
 	priced bool
-	price  domain.PlanPrice // in force at the plan's pin, override applied
+	price  domain.PlanPrice // in force at the plan's pin
 	amount int64
 }
 
@@ -515,7 +491,7 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 			byID[p.ID] = p
 		}
 		for _, agg := range aggs {
-			b, ok, err := r.rateBucket(ctx, w, meter, byID, agg, pin)
+			b, ok, err := r.rateBucket(w, meter, byID, agg)
 			if err != nil {
 				return out, r.site.fail(w, err)
 			}
@@ -527,8 +503,9 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 	return out, nil
 }
 
-// rateBucket prices one bucket of window w. ok is false for an empty bucket.
-func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage, pin ratePin) (ratedBucket, bool, error) {
+// rateBucket prices one bucket of window w with prices, the prices of w's
+// plan at its pin. ok is false for an empty bucket.
+func (r rater) rateBucket(w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
 	qty := agg.Quantity
 	if qty.IsZero() {
 		return ratedBucket{}, false, nil
@@ -545,22 +522,9 @@ func (r rater) rateBucket(ctx context.Context, w rateWindow, meter domain.Meter,
 	if agg.PriceID == "" {
 		return b, true, nil
 	}
-	listed, ok := prices[agg.PriceID]
+	price, ok := prices[agg.PriceID]
 	if !ok {
 		return ratedBucket{}, false, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have at its pin", w.meterID, agg.PriceID, w.planID)
-	}
-	// Read the price in force at the plan's pin (the instant its prices are
-	// read at for the period), with the customer's override. Every window of
-	// the plan and every caller use that one instant, so a preview equals the
-	// invoice even when the price is edited mid-period. A failure fails the
-	// rating: if the period close or the cancel skipped the bucket, no
-	// invoice would ever bill it.
-	price, err := r.prices.Price(ctx, r.tenantID, r.customerID, listed, pin)
-	if err != nil {
-		if r.site.preview != nil {
-			return ratedBucket{}, false, fmt.Errorf("resolve pricing for meter %q price %s: %w", meter.EventName, listed.ID, err)
-		}
-		return ratedBucket{}, false, fmt.Errorf("resolve pricing for meter %s price %s%s: %w", w.meterID, listed.ID, r.site.on(), err)
 	}
 	amount, err := domain.ComputeAmountCents(price.PriceShape, qty)
 	if err != nil {
@@ -707,7 +671,7 @@ func rateWindows(windows map[planMeter][]usageInterval) []rateWindow {
 //   - Each bucket left out is logged under logPrefix and added to unpriced or
 //     belowZero (noteLeftOut).
 func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows map[planMeter][]usageInterval, pins periodPins, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pins: pins, tenantID: sub.TenantID, customerID: sub.CustomerID}
+	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pins: pins, tenantID: sub.TenantID}
 	buckets, err := r.rateUsageWindows(ctx, rateWindows(windows))
 	var lines []domain.InvoiceLineItem
 	var subtotal int64
@@ -737,7 +701,7 @@ func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, 
 	site := rateSite{preview: func(w rateWindow, err error) error {
 		return fmt.Errorf("preview meter %q: %w", w.meterID, err)
 	}}
-	r := rater{prices: src, reads: claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID}, site: site, pins: pins, tenantID: sub.TenantID, customerID: sub.CustomerID}
+	r := rater{prices: src, reads: claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID}, site: site, pins: pins, tenantID: sub.TenantID}
 	buckets, err := r.rateUsageWindows(ctx, rateWindows(windows))
 	if err != nil {
 		return nil, nil, err

@@ -23,7 +23,6 @@ import { billingProfileCard, profileOrAbsent } from '@/lib/billingProfileLoad'
 import { startOfDayInTZ } from '@/lib/dates'
 import { MarginCard } from '@/components/MarginCard'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
-import { PriceOverridesCard } from '@/components/PriceOverridesCard'
 import { CostDashboard } from '@/components/CostDashboard'
 import { Callout } from '@/components/Callout'
 import { CreateSubscriptionDialog } from '@/components/CreateSubscriptionDialog'
@@ -708,14 +707,6 @@ export default function CustomerDetailPage() {
               Operator-only; never rendered on customer-facing surfaces. */}
           <div>
             <MarginCard customer={customer} currency={customerCurrency?.currency} />
-          </div>
-
-          {/* Price overrides — negotiated per-customer prices (ADR-070). The
-              card is the deal's only operator-visible home: without it an
-              override exists purely as unexplained math on the usage card
-              and the invoice. */}
-          <div>
-            <PriceOverridesCard customerId={id!} readOnly={isArchived} />
           </div>
 
           {/* Sent emails — anchored on Stripe's customer-page email log

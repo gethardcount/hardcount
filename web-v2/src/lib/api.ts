@@ -267,21 +267,6 @@ export const api = {
   removePlanPrice: (planId: string, priceId: string) =>
     apiRequest<PriceWrite>('DELETE', `/plans/${planId}/prices/${priceId}`),
 
-  // Price overrides: a customer's negotiated rate for one plan price. Create
-  // replaces an active override on the same (customer, price). A change
-  // applies from the customer's next billing period, or from the join when a
-  // subscription first joins the plan in a period after it (ADR-130 §4).
-  listPriceOverrides: (filter?: { customerId?: string; priceId?: string }) => {
-    const query: Record<string, string> = {}
-    if (filter?.customerId) query.customer_id = filter.customerId
-    if (filter?.priceId) query.price_id = filter.priceId
-    return listAll<PriceOverride>('/price-overrides', query)
-  },
-  createPriceOverride: (data: { customer_id: string; price_id: string; reason?: string } & PriceShape) =>
-    apiRequest<PriceOverride>('POST', '/price-overrides', data),
-  deletePriceOverride: (id: string) =>
-    apiRequest<void>('DELETE', `/price-overrides/${id}`),
-
   // Invoices
   listInvoices: (params?: string) =>
     apiRequest<{ data: Invoice[]; total: number }>('GET', `/invoices${params ? '?' + params : ''}`),
@@ -1025,29 +1010,12 @@ export interface PlanPrice {
 export interface PriceWrite extends PlanPrice {
   effective: 'now' | 'next_period'
   removed?: boolean
-  ended_overrides?: { id: string; customer_id: string }[]
 }
 
 // One graduated tier. up_to is null on the open last tier, and only there.
 export interface PriceTier {
   up_to: number | null
   unit_amount_cents: string
-}
-
-// A customer's negotiated rate for one plan price. It keeps applying when the
-// price's rate changes and ends when the price is removed.
-export interface PriceOverride {
-  id: string
-  customer_id: string
-  price_id: string
-  mode: string
-  unit_amount_cents: string
-  tiers?: PriceTier[]
-  package_size: number
-  package_amount_cents: string
-  reason?: string
-  active: boolean
-  created_at: string
 }
 
 export interface UsageEvent {

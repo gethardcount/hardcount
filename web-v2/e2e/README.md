@@ -39,8 +39,9 @@ the screen, and that the main things an operator does work end to end.
   labels with one name and a blank plan name, each under its box, and send
   nothing. It previews and installs a
   recipe, which creates only a meter, a plan and its prices, then installs it
-  again. It adds and ends a customer's price override and checks the
-  upcoming invoice each time: each change applies from the next period. It fills in the account's retry
+  again. It checks that a plan with a subscriber says price changes wait for
+  the next period, and that the upcoming invoice shows what the API
+  previews. It fills in the account's retry
   policy on the Payment retries page's Policy tab, first with no policy and
   then over the saved one. The policy is shared by every spec running at
   once, so the browser answers its route itself.
