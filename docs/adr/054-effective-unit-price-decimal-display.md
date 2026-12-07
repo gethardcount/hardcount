@@ -1,7 +1,7 @@
 # ADR-054: Display the per-unit price at full precision — derive it on read, don't store it
 
 **Date:** 2026-06-17
-**Status:** Accepted
+**Status:** Accepted (amended). Since 2026-12-07 a customer has no price override ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-customer-price-overrides-are-removed)), so the stamped rate is the plan price's rate at the line's pin. The stamp stays: an edit keeps the price's id, so reading the price back gives its latest rate, not the rate billed.
 
 ## Summary
 
@@ -61,7 +61,7 @@ A sub-cent usage line rendered `$0.00000333333333` (6,000 tokens billed 2¢ at a
 
 Stamp the actually-billed **nominal** per-unit rate on **flat-mode usage lines** and display it; keep the effective rate everywhere else.
 
-1. **Stamped at build, not derived on read.** The override trap: `domain.CustomerPriceOverride.ApplyTo` swaps the price but **preserves the `rating_rule_versions` id** the line stores, so reading that row back yields *list* price, not the negotiated price billed. The engine stamps `rule.FlatAmountCents` from the *override-applied* rule (`resolveRatedRule`), so `invoice_line_items.nominal_unit_amount_decimal` (migration 0142, nullable NUMERIC) holds the real billed rate. Helper `nominalRate(rule)` returns nil for non-flat modes; the 4 usage writers + the preview/overage copy-through are the complete writer set. Overrides are removed since 2026-12-07; the stamp stays, because a price edit keeps the price's id, so reading the price back gives its latest rate, not the rate billed.
+1. **Stamped at build, not derived on read.** The override trap: `domain.CustomerPriceOverride.ApplyTo` swaps the price but **preserves the `rating_rule_versions` id** the line stores, so reading that row back yields *list* price, not the negotiated price billed. The engine stamps `rule.FlatAmountCents` from the *override-applied* rule (`resolveRatedRule`), so `invoice_line_items.nominal_unit_amount_decimal` (migration 0142, nullable NUMERIC) holds the real billed rate. Helper `nominalRate(rule)` returns nil for non-flat modes; the 4 usage writers + the preview/overage copy-through are the complete writer set.
 2. **Flat only; effective is the fallback.** Graduated/package usage (blended rate, no single nominal), base_fee/proration (the effective per-seat amount is the honest figure — the full plan price would misrepresent a prorated line), and add_on/discount/tax (whole-cent unit already equals nominal, `qty × unit` is an exact product) all leave the column NULL and fall back to `EffectiveUnitAmountDecimal` — today's behavior. Verified by a per-line-type audit (2026-07-07).
 3. **One display value, all surfaces.** `DisplayUnitAmountDecimal()` returns nominal when stamped, else effective; `MarshalJSON` (dashboard), the hosted DTO, and the PDF all call it — no FE change (the wire's `unit_amount_decimal` just gets cleaner). The nominal field is internal-only (`json:"-"`) — the wire already carries the display value.
 4. **No backfill.** Historical lines keep the effective rate (NULL nominal); only newly-built lines stamp it. Consistent with this ADR's no-backfill posture.

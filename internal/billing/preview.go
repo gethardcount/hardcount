@@ -39,9 +39,8 @@ type PreviewLine struct {
 	PlanID string `json:"-"`
 	// NominalUnitAmountDecimal is a per_unit price's configured rate in
 	// decimal cents (nominalRate): the rate the period close stamps on the
-	// same usage line (ADR-054). It is nil on
-	// a graduated or package line, which has no single rate. It is not in
-	// the JSON (json:"-").
+	// same usage line (ADR-054). It is nil on a graduated or package line,
+	// which has no single rate. It is not in the JSON (json:"-").
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 }
 

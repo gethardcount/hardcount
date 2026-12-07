@@ -22,14 +22,14 @@ import (
 // of it, and the period close or an immediate cancel. Each records the money
 // of those paths as text.
 //
-//   - TestPriceShapes_ExpressibleBeforeBillUnchanged: every price that could
-//     be written before and can still be written bills exactly what it
+//   - TestPriceShapes_ExpressibleBeforeBillUnchanged: every price that
+//     could be written before and can still be written bills exactly what it
 //     billed before. Its expected text was recorded on main (7b110a6c), when
 //     prices were rating rules on the meter: the same test passing before and
-//     after ADR-130 PR-4 moved prices to the plan is the proof. A line names its price by the name the case gave it, as it
-//     named its rating rule's key before. Its prices are written by the
-//     helpers at the bottom, the only part of this file that changes with
-//     the build.
+//     after ADR-130 PR-4 moved prices to the plan is the proof. A line names
+//     its price by the name the case gave it, as it named its rating rule's
+//     key before. Its prices are written by the helpers at the bottom, the
+//     only part of this file that changes with the build.
 //   - TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the
 //     API's words, bills the amounts worked out by hand in its comments. Red
 //     on main, which has none of these words.

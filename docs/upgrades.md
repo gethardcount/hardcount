@@ -107,9 +107,9 @@ a plan of their own, or grant them credit.
 **Before you upgrade, run this query,** on v0.12.0 and as the database owner.
 It lists each customer price override that can still price usage not billed
 yet, with each active subscription it prices. That is an override with no
-end, or one that ends after the start of the subscription's period not
-billed yet, whose price is on the subscription's plan or on an earlier plan
-with time not billed yet.
+end, or one that ends after its own start and after the start of the
+subscription's period not billed yet, whose price is on the subscription's
+plan or on an earlier plan with time not billed yet.
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -121,7 +121,7 @@ JOIN customers c ON c.id = o.customer_id
 JOIN plan_prices pp ON pp.id = o.price_id
 JOIN plans p ON p.id = pp.plan_id
 JOIN subscriptions s ON s.customer_id = o.customer_id AND s.status = 'active'
-WHERE (o.deactivated_at IS NULL OR o.deactivated_at > s.current_billing_period_start)
+WHERE (o.deactivated_at IS NULL OR o.deactivated_at > greatest(o.created_at, s.current_billing_period_start))
   AND (p.id = s.plan_id OR p.id IN (
     SELECT b.plan_id FROM billing_intervals b
     WHERE b.subscription_id = s.id AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)))
@@ -140,7 +140,7 @@ JOIN customers c ON c.id = o.customer_id
 JOIN plan_prices pp ON pp.id = o.price_id
 JOIN plans p ON p.id = pp.plan_id
 JOIN subscriptions s ON s.customer_id = o.customer_id AND s.status = 'active'
-WHERE (o.deactivated_at IS NULL OR o.deactivated_at > s.current_billing_period_start)
+WHERE (o.deactivated_at IS NULL OR o.deactivated_at > greatest(o.created_at, s.current_billing_period_start))
   AND p.id IN (
     SELECT i.plan_id FROM subscription_items i WHERE i.subscription_id = s.id AND i.deleted_at IS NULL
     UNION
@@ -152,7 +152,8 @@ ORDER BY o.tenant_id, mode, customer, override_id, s.code;
 - **No row:** there is nothing to do. The upgrade deletes the overrides
   left: they price no usage not billed yet. A customer whose override is
   deleted that way pays the plan's prices if they subscribe to its plan
-  again.
+  again. Customer usage and the cost dashboard over an earlier window are
+  estimates, and after the upgrade they price it without overrides.
 - **A row:** the migration stops and names the override and the
   subscription. After the upgrade, that usage would bill at the plan's
   price, the period in progress included, and `GET /v1/gate` would count it
@@ -161,14 +162,26 @@ ORDER BY o.tenant_id, mode, customer, override_id, s.code;
     override now, with `DELETE /v1/price-overrides/{id}` or **End override**
     in the customer's **Price overrides** card. The period in progress still
     bills the rate. Upgrade once that period has ended and is billed: the
-    query lists the override until then.
-  - **Keep a lower price after the upgrade:** create a plan with the
-    customer's prices, cancel the subscription now, which bills its usage so
-    far at the override's rate, and create a subscription for the customer
-    on the new plan. Or grant the customer credit for the difference, each
-    period, with `POST /v1/credits/grant`, and charge the plan's price.
-  - **Charge the plan's price from now:** run the statement below. It works
-    on v0.12.0 too.
+    query lists the override until then. An override whose
+    `deactivated_at` is in the future was ended by the removal of its
+    price, and the route and the card no longer show it. It stops at that
+    time on its own: wait the same way, or delete it as below.
+  - **Keep a lower price after the upgrade:** end the override as above,
+    and after the upgrade give the customer a plan of their own, or grant
+    them credit for the difference each period with
+    `POST /v1/credits/grant`. To move them without waiting, create a plan
+    with the customer's prices, cancel the subscription now, which bills its
+    usage so far at the override's rate, and create a subscription for the
+    customer on the new plan. The query then no longer lists the override.
+  - **Charge the plan's price for the period in progress too:** delete the
+    override, once for each `override_id` the query lists. The period in
+    progress, and an ended period not billed yet, then bill at the plan's
+    price.
+
+    ```sql
+    SET app.bypass_rls = 'on';
+    DELETE FROM customer_price_overrides WHERE id = '<override_id>';
+    ```
 
   On v0.11.0, a plan on a subscription's second item becomes a subscription
   of its own when you upgrade (migration 00260). The refusal names it by its

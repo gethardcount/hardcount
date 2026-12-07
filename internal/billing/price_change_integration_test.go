@@ -130,8 +130,16 @@ func TestPriceChange_EditThenClose(t *testing.T) {
 	if len(invoices) != 1 {
 		t.Fatalf("invoices: got %d, want 1", len(invoices))
 	}
-	if total, _ := usageLineTotal(t, f, ctx, invoices[0].ID); total != 1000 {
+	total, usageLines := usageLineTotal(t, f, ctx, invoices[0].ID)
+	if total != 1000 {
 		t.Errorf("close usage total: got %d, want 1000 — 5000 means the edit repriced the period", total)
+	}
+	// The line stamps the rate it was billed at, the price at the period's
+	// pin: the edit keeps the price id, so the price read back says 5c.
+	if len(usageLines) == 1 {
+		if nom := usageLines[0].NominalUnitAmountDecimal; nom == nil || !nom.Equal(decimal.NewFromInt(1)) {
+			t.Errorf("nominal rate: got %v, want 1 (the rate billed, not the edited 5c)", nom)
+		}
 	}
 }
 

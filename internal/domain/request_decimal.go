@@ -71,10 +71,10 @@ func CheckDecimal(field string, d decimal.Decimal, lim DecimalLimits) (decimal.D
 	return d, nil
 }
 
-// CheckRate checks a price amount in cents (a plan price's
-// unit_amount_cents, tier unit_amount_cents and package_amount_cents): inside rateLimits and 0 or more. A negative
-// rate is a discount written the wrong way. Credits are the discount
-// primitive (ADR-039).
+// CheckRate checks a price amount in cents (a plan price's unit_amount_cents,
+// tier unit_amount_cents and package_amount_cents): inside rateLimits and 0
+// or more. A negative rate is a discount written the wrong way. Credits are
+// the discount primitive (ADR-039).
 func CheckRate(field string, d decimal.Decimal) (decimal.Decimal, error) {
 	d, err := CheckDecimal(field, d, rateLimits)
 	if err != nil {

@@ -6,14 +6,15 @@ SET LOCAL app.bypass_rls = 'on';
 
 -- The DO block stops the migration, which then changes nothing, while an
 -- override can still price usage not billed yet. It names each override with
--- each active subscription it could price. An override prices the usage of
--- a period whose start, or the time its plan joined the subscription in the
--- period, falls in [created_at, deactivated_at). A period not billed yet
--- starts at current_billing_period_start or later. So an override counts
--- when it ends after that instant, or has no end, and its price is on the
--- subscription's plan or on an earlier plan with time not billed yet
--- (billing_intervals). Without the block, that usage would bill at the plan's
--- price, for the period in progress too, and the gate's balance would move.
+-- each active subscription it could price. An override prices a period's
+-- usage when the period's start, or the time the subscription joined the
+-- plan in the period, falls in [created_at, deactivated_at). A period not
+-- billed yet starts at current_billing_period_start or later. So an override
+-- counts when it has no end, or ends after both that instant and its own
+-- start, and its price is on the subscription's plan or on an earlier plan
+-- with time not billed yet (billing_intervals). Without the block, that
+-- usage would bill at the plan's price, for the period in progress too, and
+-- GET /v1/gate would count it at that price.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -32,7 +33,7 @@ BEGIN
               JOIN plan_prices pp ON pp.id = o.price_id
               JOIN plans p ON p.id = pp.plan_id
               JOIN subscriptions s ON s.customer_id = o.customer_id AND s.status = 'active'
-             WHERE (o.deactivated_at IS NULL OR o.deactivated_at > s.current_billing_period_start)
+             WHERE (o.deactivated_at IS NULL OR o.deactivated_at > greatest(o.created_at, s.current_billing_period_start))
                AND (p.id = s.plan_id OR p.id IN (
                      SELECT b.plan_id FROM billing_intervals b
                       WHERE b.subscription_id = s.id

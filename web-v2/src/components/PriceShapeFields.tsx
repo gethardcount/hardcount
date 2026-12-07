@@ -10,10 +10,10 @@ import {
 } from '@/components/ui/select'
 
 // The price-shape form of a plan's prices: a mode and the fields that mode
-// uses. Rates are typed in
-// currency units and sent as decimal cents (lib/priceShapeForm), so sub-cent
-// rates stay exact. Rate boxes are text boxes, not number boxes: a number
-// box hands the page "" for "9,50", so the form could not say what was wrong.
+// uses. Rates are typed in currency units and sent as decimal cents
+// (lib/priceShapeForm), so sub-cent rates stay exact. Rate boxes are text
+// boxes, not number boxes: a number box hands the page "" for "9,50", so the
+// form could not say what was wrong.
 
 const MODE_OPTIONS = PRICING_MODES.map(value => ({ value, label: pricingModeLabel(value) }))
 

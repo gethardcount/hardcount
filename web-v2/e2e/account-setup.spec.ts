@@ -4,10 +4,10 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, createSubscription, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; a ready-made recipe; and dunning policies. Each journey makes its own data, does the job on
-// screen, then reads the API and checks that the page shows what the API
-// holds. One test per kind of setup. The arithmetic behind the amounts is
-// tested in Go.
+// a plan and the plan's price; a ready-made recipe; and dunning policies.
+// Each journey makes its own data, does the job on screen, then reads the API
+// and checks that the page shows what the API holds. One test per kind of
+// setup. The arithmetic behind the amounts is tested in Go.
 
 // The API fields these journeys read, beyond the shared fixture's.
 interface PlanPrice {
@@ -315,10 +315,10 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
 test('a plan with a subscriber says price changes wait for the next period, and the upcoming invoice shows what the API previews', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', {
-    event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call',
+    event_name: `e2e_notice_${id}`, name: `E2E Notice calls ${id}`, unit: 'call',
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD',
+    code: `e2e-notice-${id}`, name: `E2E Notice plan ${id}`, currency: 'USD',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '2' }],
   })
   const customer = await createCustomer()

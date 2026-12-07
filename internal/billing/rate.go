@@ -46,8 +46,8 @@ type PriceSource interface {
 // ratePin is a plan's pin: the instant a plan's prices are read at for one
 // billing period of a subscription. periodPins says how it is chosen. Every
 // window of the plan in the period, and every caller that prices the period,
-// reads the plan's prices at this one instant, so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
-// 2026-11-30).
+// reads the plan's prices at this one instant, so they all agree (ADR-130 §4
+// step 3, as amended 2026-10-26 and 2026-11-30).
 type ratePin struct {
 	at time.Time
 }

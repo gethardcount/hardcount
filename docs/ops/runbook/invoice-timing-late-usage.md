@@ -139,9 +139,10 @@ rows of `PLAN`, this subscription's plan.
      they are this period's.
 
    The usage call prices the window at the plan's prices as they are now,
-   not as they were then, and without a customer price override: those
-   were removed in the upgrade from v0.12.0. So first list the plan's price
-   changes since `FROM`, and the customer's overrides before that upgrade:
+   not as they were then, and with no customer price override: overrides
+   were removed in the upgrade from v0.12.0, and a period before it may
+   have billed one. So first list the plan's price changes since `FROM`,
+   and every override the customer had:
 
    ```bash
    FROM=<earliest billing_period_start>; TO=<latest billing_period_end>
@@ -150,17 +151,18 @@ rows of `PLAN`, this subscription's plan.
    curl -sS -G "$API/v1/audit-log" -H "Authorization: Bearer $KEY" --data-urlencode "date_from=$FROM" \
      --data-urlencode "resource_type=plan_price" --data-urlencode "limit=100" \
      | jq -c --arg p "$PLAN" '.data[] | select(.metadata.plan_id == $p) | {created_at, action, meter_id: .metadata.meter_id}'
-   curl -sS -G "$API/v1/audit-log" -H "Authorization: Bearer $KEY" --data-urlencode "date_from=$FROM" \
+   curl -sS -G "$API/v1/audit-log" -H "Authorization: Bearer $KEY" \
      --data-urlencode "resource_type=price_override" --data-urlencode "limit=100" \
      | jq -c --arg c "$CUSTOMER" '.data[] | select(.metadata.customer_id == $c) | {created_at, action, price_id: .metadata.price_id}'
    ```
 
-   **You see:** nothing, when no price of the plan and no override of the
-   customer changed. Otherwise, leave out of the total below every row of
-   each meter a price line names, and the row of each price an override
-   line names. These steps cannot price that usage at the period's
-   prices. Add it to the total only if you can work out its amount at
-   those prices; otherwise leave it unbilled.
+   **You see:** nothing, when no price of the plan changed since `FROM`
+   and the customer never had an override. Otherwise, leave out of the
+   total below every row of each meter a price line names, and the row of
+   each price an override line names, whatever its date. These steps
+   cannot price that usage at the period's prices. Add it to the total only
+   if you can work out its amount at those prices; otherwise leave it
+   unbilled.
 
    Then compare. `INCLUSIVE` is `true` when your prices include tax
    (tax-inclusive pricing, in **Settings → Tax**). An invoice line then

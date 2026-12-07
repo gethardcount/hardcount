@@ -350,9 +350,6 @@ before any code, so the base-fee row above is ADR-034's lock, as before.
 
 ### 6. Overrides (PR-4)
 
-Removed on 2026-12-07 ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). The section is kept as the
-record of what was built.
-
 - An override is keyed by (customer, price) and takes the price's shape
   plus a `reason`. Usage prices only; a negotiated base fee is a new plan.
 - It follows its price across content edits.
@@ -704,7 +701,7 @@ in_arrears.
   meter and `dimension_match` are the identity) and DELETE `/{id}`. A POST
   that names a removed price's meter and `dimension_match` adds it back
   under the same id.
-- `/v1/price-overrides` keys on `price_id` (removed 2026-12-07).
+- `/v1/price-overrides` keys on `price_id`.
 - Invoice and preview lines carry `price_id` and `dimension_match`.
   `pricing_mode` is `per_unit`, `graduated` or `package`.
 - Removed: `/v1/rating-rules`, `/v1/meters/{meter_id}/pricing-rules`,

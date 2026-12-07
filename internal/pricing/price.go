@@ -105,10 +105,11 @@ func prefixField(prefix string, err error) error {
 	return err
 }
 
-// checkRates checks every amount of a price against domain.CheckRate and returns the amounts to store. It runs in every mode,
-// on the amounts the mode does not use too (validatePricingShape then
-// refuses any of those that is not 0), and before anything prices them, so
-// no arithmetic sees an amount outside the limits.
+// checkRates checks every amount of a price against domain.CheckRate and
+// returns the amounts to store. It runs in every mode, on the amounts the
+// mode does not use too (validatePricingShape then refuses any of those that
+// is not 0), and before anything prices them, so no arithmetic sees an amount
+// outside the limits.
 func checkRates(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal) (decimal.Decimal, []domain.RatingTier, decimal.Decimal, error) {
 	var err error
 	if unit, err = domain.CheckRate("unit_amount_cents", unit); err != nil {
@@ -130,11 +131,10 @@ func checkRates(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Dec
 	return unit, tiers, pkg, nil
 }
 
-// validatePricingShape enforces the shape of a price at authoring time. It
-// is domain.CheckPriceShape: the
-// mode's fields and only those (a field the mode does not use must be zero,
-// tiers empty). Its tier rules are the check ComputeAmountCents runs, so a
-// table authoring accepts always rates.
+// validatePricingShape enforces the shape of a price at authoring time. It is
+// domain.CheckPriceShape: the mode's fields and only those (a field the mode
+// does not use must be zero, tiers empty). Its tier rules are the check
+// ComputeAmountCents runs, so a table authoring accepts always rates.
 //
 // Zero is a legal amount: "this dimension is free", and a zero-price tier
 // expresses an included allowance, "first 1M tokens free, then $2/M".
