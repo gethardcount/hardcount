@@ -137,16 +137,17 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	}
 	mustExec(`SELECT set_config('app.livemode', 'off', true)`)
 	mustExec(`INSERT INTO tenants (id, name, status) VALUES ($1, 'BillingGauges', 'active')`, tenantID)
-	mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
-		VALUES ('cus_bfgauge', $1, 'g', 'BillingGauges', '', $2, $2)`, tenantID, now)
 	mustExec(`INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ('pln_bfgauge', $1, 'g', 'BillingGauges', false)`, tenantID)
+	// Each subscription has its own customer: a customer has one plan.
 	seed := func(id, status string, nextBilling time.Time, failedFor, nextAttempt *time.Time) {
+		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
+			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, now)
 		mustExec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end, next_billing_at,
 			livemode, billing_failed_for, billing_failure_count, billing_next_attempt_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_bfgauge', 'pln_bfgauge', $3, $4, $5, $5, false, $6, $7, $8, $4, $4)`,
+		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, $5, false, $6, $7, $8, $4, $4)`,
 			id, tenantID, status, nextBilling.Add(-30*24*time.Hour), nextBilling,
 			postgres.NullableTime(failedFor), map[bool]int{true: 3, false: 0}[failedFor != nil], postgres.NullableTime(nextAttempt))
 	}

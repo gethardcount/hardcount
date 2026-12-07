@@ -67,10 +67,6 @@ type PriceStore interface {
 	// with its version in force then, in claim order (domain.ClaimOrder) per
 	// meter.
 	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
-	// PlanMeterIDs returns every meter the plan has ever had a price for,
-	// removed prices included (ADR-130 §16 of the design: the overlap guard
-	// reads the conservative set).
-	PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error)
 }
 
 // PriceOp is the kind of a price change.

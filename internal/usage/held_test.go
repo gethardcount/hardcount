@@ -60,18 +60,17 @@ func TestCountReleased(t *testing.T) {
 	}
 	cases := []struct {
 		name string
-		subs []domain.Subscription
+		sub  *domain.Subscription
 		rows []ReleasedUsage
 		want ReleaseResult
 	}{
-		{"active, plan prices the meter", []domain.Subscription{active}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
+		{"active, plan prices the meter", &active, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
 		// Review finding (#1151): a plan without the meter used to count
 		// these as "will be invoiced".
-		{"active, plan does not price the meter", []domain.Subscription{seatsOnly}, rows, ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
-		{"two subscriptions, one prices it", []domain.Subscription{seatsOnly, active}, rows, ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
+		{"active, plan does not price the meter", &seatsOnly, rows, ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
 		// Design G9: released rows no price takes were in_open_period.
-		{"no price takes the rows", []domain.Subscription{labelled}, rows, ReleaseResult{NoPrice: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
-		{"a price takes the rows", []domain.Subscription{labelled}, func() []ReleasedUsage {
+		{"no price takes the rows", &labelled, rows, ReleaseResult{NoPrice: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}},
+		{"a price takes the rows", &labelled, func() []ReleasedUsage {
 			out := slices.Clone(rows)
 			for i := range out {
 				out[i].Labels = map[string]any{"model": "a"}
@@ -79,23 +78,23 @@ func TestCountReleased(t *testing.T) {
 			return out
 		}(), ReleaseResult{InOpenPeriod: 4, OutsideOpenPeriod: 1}},
 		{"no subscription", nil, rows, ReleaseResult{OutsideOpenPeriod: 5}},
-		{"canceled only", []domain.Subscription{canceled}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
-		{"no period", []domain.Subscription{{Status: domain.SubscriptionActive, PlanID: active.PlanID}}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
+		{"canceled only", &canceled, rows, ReleaseResult{OutsideOpenPeriod: 5}},
+		{"no period", &domain.Subscription{Status: domain.SubscriptionActive, PlanID: active.PlanID}, rows, ReleaseResult{OutsideOpenPeriod: 5}},
 	}
 	for _, tc := range cases {
-		var periods []OpenPeriod
-		for _, s := range tc.subs {
+		var period *OpenPeriod
+		if s := tc.sub; s != nil {
 			stretches := []Stretch{{PlanID: s.PlanID, From: start, To: end}}
 			windows := map[string][]Window{}
 			for m := range plans[s.PlanID].ByMeter {
 				windows[m] = append(windows[m], Window{PlanID: s.PlanID, From: start, To: end})
 			}
-			if p, ok := OpenPeriodOf(s, stretches, windows, plans, &started); ok {
-				periods = append(periods, p)
+			if p, ok := OpenPeriodOf(*s, stretches, windows, plans, &started); ok {
+				period = &p
 			}
 		}
 		var got ReleaseResult
-		countReleased(&got, tc.rows, periods)
+		countReleased(&got, tc.rows, period)
 		if got != tc.want {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
@@ -103,7 +102,7 @@ func TestCountReleased(t *testing.T) {
 	// A plan the caller could not supply prices nothing.
 	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, &started)
 	var got ReleaseResult
-	countReleased(&got, rows, []OpenPeriod{p})
+	countReleased(&got, rows, &p)
 	if got != (ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
 		t.Errorf("no plans: %+v, want not_on_plan 3, the row after the end not checked, the invoiced row outside", got)
 	}

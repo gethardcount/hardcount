@@ -282,18 +282,6 @@ func (m *memStore) PlanPricesAt(ctx context.Context, tenantID, planID string, _ 
 	return byPlan[planID], nil
 }
 
-func (m *memStore) PlanMeterIDs(_ context.Context, _, planID string) ([]string, error) {
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range m.prices {
-		if p.PlanID == planID && !seen[p.MeterID] {
-			seen[p.MeterID] = true
-			out = append(out, p.MeterID)
-		}
-	}
-	return out, nil
-}
-
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {

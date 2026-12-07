@@ -135,6 +135,7 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 // set the caller must not be able to reference.
 type scopeRefs struct {
 	cus, ext, price, meter, meterKey, plan, plan2, plan3 string
+	cusNoPlan                                            string // a customer with no subscription
 	sub, activeSub                                       string
 	draftInv, finalInv, creditNote                       string
 	hook, rate, apiKey                                   string
@@ -142,7 +143,7 @@ type scopeRefs struct {
 
 func (r scopeRefs) ids() []string {
 	return []string{
-		r.cus, r.ext, r.price, r.meter, r.meterKey, r.plan, r.plan2, r.plan3, r.sub, r.activeSub,
+		r.cus, r.ext, r.price, r.meter, r.meterKey, r.plan, r.plan2, r.plan3, r.cusNoPlan, r.sub, r.activeSub,
 		r.draftInv, r.finalInv, r.creditNote, r.hook, r.rate, r.apiKey,
 	}
 }
@@ -251,6 +252,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			"code": tag + "-active", "display_name": "sub", "customer_id": cus2, "plan_id": r.plan,
 		})
 		r.activeSub = id(sub)
+		r.cusNoPlan = id(create("POST", "/v1/customers", map[string]any{"external_id": tag + "_cus3", "display_name": tag}))
 		r.draftInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": r.cus, "line_items": line}))
 		r.finalInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": cus2, "line_items": line}))
 		create("POST", "/v1/invoices/"+r.finalInv+"/finalize", nil)
@@ -281,7 +283,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"unknown id", scopeRefs{
 			cus: "hc_cus_missing", ext: "missing_cus", price: "hc_prc_missing", meter: "hc_mtr_missing", meterKey: "missing_meter",
 			plan: "hc_pln_missing", plan2: "hc_pln_missing2", plan3: "hc_pln_missing3",
-			sub: "hc_sub_missing", activeSub: "hc_sub_missing2",
+			cusNoPlan: "hc_cus_missing2", sub: "hc_sub_missing", activeSub: "hc_sub_missing2",
 			draftInv: "hc_inv_missing", finalInv: "hc_inv_missing2", creditNote: "hc_cn_missing",
 			hook: "hc_whe_missing", rate: "hc_pcr_missing", apiKey: "hc_key_missing",
 		}},
@@ -416,7 +418,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 
 		// --- plan id ---
 		{"subscription create [plan_id]", "POST", fixed("/v1/subscriptions"), func(o, f scopeRefs) any {
-			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cus, "plan_id": f.plan2}
+			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cusNoPlan, "plan_id": f.plan2}
 		}, 422, "", 201},
 
 		// --- subscription ids ---

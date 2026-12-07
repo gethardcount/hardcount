@@ -557,9 +557,8 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 	return result, nil
 }
 
-// checkProfileCurrency refuses a profile currency that differs from a plan
-// currency of the customer's active subscriptions
-// (InvalidState). The profile currency replaces the plan currency on every
+// checkProfileCurrency refuses a profile currency that differs from the plan
+// currency of the customer's active subscription (InvalidState). The profile currency replaces the plan currency on every
 // invoice, so a mismatch would relabel plan prices without conversion
 // ($100 invoiced as €100). An empty currency checks nothing, and a currency
 // with no checker wired is refused. UpsertBillingProfile calls it under the

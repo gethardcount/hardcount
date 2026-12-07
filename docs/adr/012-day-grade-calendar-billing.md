@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan)
 
 ## Status
 Accepted
@@ -246,8 +246,9 @@ scan (ADR-120 amendment 2026-11-10) and the floor is the same
 `usageFloors` start taken over the whole period up to the scan. The fire's usage lines are stamped with
 the floored start. Rules stay pinned at the period start (ADR-070).
 
-**Why "strictly inside" is enough.** `rejectMeterOverlap` keeps two
-live subscriptions of one customer off the same meter. So another
+**Why "strictly inside" is enough.** A customer has one active
+subscription at a time (amendment of 2026-12-07), so two live
+subscriptions of one customer never share a meter. So another
 subscription's coverage of the meter that ends inside this window
 ended before this subscription took the meter. The only overlap is
 the day-grade backdating, and the floor removes exactly that. The
@@ -299,7 +300,7 @@ customer's subscriptions inside one period; revisit if one is seen.
   within one period, with a threshold fire after.
 - **Current plan meters.** The coverage read
   (`ListCustomerMeterCoverageEnds`) takes each plan's meters as they
-  are now, as `FindMeterConflicts` and the closers do. A plan's meters
+  are now, as the closers do. A plan's meters
   can change once no live subscription uses it. Say an operator
   cancels a subscription, edits its plan's meters, and creates another
   subscription for the customer the same day. The floor then uses the
@@ -350,3 +351,14 @@ subscription bills calendar months: its first period runs from 00:00 on the
 day it is created to the next first, and each period after it is a month.
 A period an earlier release opened on another day is followed by a short
 period to the next first.
+
+## Amendment 2026-12-07: a customer has one plan
+
+A customer has one active subscription at a time: migration 00283's unique
+index on active subscriptions refuses a second, in the create's transaction,
+with `409 customer_has_plan`. It replaces the meter-overlap check and the
+one-subscription-per-plan check, which are removed. The floors of the
+amendment of 2026-10-22 stay: a customer canceled and put on a new plan the
+same day has a new subscription whose period starts at 00:00 that day, and
+floor 3 keeps the old subscription's usage before the cancel off the new
+one's invoice.

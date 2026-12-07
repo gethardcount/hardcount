@@ -201,13 +201,10 @@ const CodeOnlinePaymentUnavailable = "online_payment_unavailable"
 // The 409 codes of a plan price write (ADR-130 §4, §16). price_exists: the
 // plan already has a price on the meter with the same dimension_match.
 // price_conflict: another price on the plan and meter could take the same
-// events with the same number of labels, so neither would win. meter_overlap:
-// the price would add a meter to a plan whose subscriber already has that
-// meter on another subscription.
+// events with the same number of labels, so neither would win.
 const (
 	CodePriceExists   = "price_exists"
 	CodePriceConflict = "price_conflict"
-	CodeMeterOverlap  = "meter_overlap"
 )
 
 // The kinds. A store or service returns one, usually through a constructor

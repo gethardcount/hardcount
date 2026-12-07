@@ -132,7 +132,7 @@ follows.
 ## Subscriptions and invoices
 
 - **subscription**: A customer's agreement to pay for one plan, period
-  after period. A customer who needs two plans has two subscriptions. Its
+  after period. A customer has one active subscription at a time. Its
   status is active or canceled.
   [More](concepts/subscriptions.md)
 - **billing period**: The dates one subscription invoice covers. The start

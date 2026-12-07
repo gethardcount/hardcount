@@ -34,14 +34,14 @@ func TestIntervals_FreshDatabaseNeedsNoBackfill(t *testing.T) {
 	at := func(d time.Duration) context.Context { return clock.WithEffectiveNow(ctx, ivPS.Add(d)) }
 	day := 24 * time.Hour
 
-	// An active subscription: a create is its only plan writer.
-	ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-active", planA.ID)
-
 	// An active subscription canceled mid-period.
 	canceled := ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-canceled", planC.ID)
 	if _, err := cancelNow(at(12*day), store, tenantID, canceled.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
+
+	// An active subscription: a create is its only plan writer.
+	ivActiveSub(t, store, ctx, tenantID, cust, "sub-fresh-active", planA.ID)
 
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

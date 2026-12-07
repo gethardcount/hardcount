@@ -160,10 +160,10 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	if err != nil {
 		return CallResult{}, err
 	}
-	// Read the open periods before the write. A period the read shows as
+	// Read the open period before the write. A period the read shows as
 	// already invoiced was invoiced before this event existed, so no invoice
 	// counted it: that is what makes after_close true (open_period.go).
-	periods, err := s.openPeriodsFor(ctx, tenantID, in.CustomerID, periodCacheFrom(ctx))
+	period, err := s.openPeriodFor(ctx, tenantID, in.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return CallResult{}, err
 	}
@@ -185,7 +185,7 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	// was flagged, or not, when that write happened.
 	for _, i := range res.Written {
 		ev := written[i]
-		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, periods))
+		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, period))
 		res.Unbilled.Add(status)
 		recordUnbilled(ctx, ev, status)
 	}

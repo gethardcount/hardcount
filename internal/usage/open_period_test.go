@@ -62,8 +62,6 @@ func TestClassify(t *testing.T) {
 	firstDay := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
 	noFloor := may
 	noFloor.Floor = nil
-	// Another subscription whose open period (a year) still holds April.
-	yearly := whole(opApr.AddDate(0, -1, 0), opApr.AddDate(1, -1, 0), opAt(opApr.AddDate(0, -1, 0)), "other")
 	// m is priced for model a only, now and from the period end on.
 	modelA := PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
 	labelled := onPlans(opMay, opJun, may.Floor, map[string]PriceSet{"pln": modelA}, []Stretch{{PlanID: "pln", From: opMay, To: opJun}})
@@ -84,57 +82,48 @@ func TestClassify(t *testing.T) {
 
 	a := map[string]any{"model": "a"}
 	cases := []struct {
-		name    string
-		at      time.Time
-		meter   string
-		labels  map[string]any
-		periods []OpenPeriod
-		want    Class
+		name   string
+		at     time.Time
+		meter  string
+		labels map[string]any
+		period *OpenPeriod
+		want   Class
 	}{
-		{"open period", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{may}, InOpen},
-		{"open period, meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{may}, NotOnPlan},
-		{"open period, a price takes the labels", opMay.AddDate(0, 0, 3), "m", a, []OpenPeriod{labelled}, InOpen},
-		{"open period, no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, NoPrice},
-		{"open period, no labels", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled}, NoPrice},
-		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{swapped}, InOpen},
-		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, []OpenPeriod{swapped}, NotOnPlan},
-		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, []OpenPeriod{swapped}, NotOnPlan},
-		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{covered}, Outside},
-		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, []OpenPeriod{covered}, NotOnPlan},
-		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, []OpenPeriod{covered}, InOpen},
-		{"pin ahead: no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, InOpen},
-		{"pin ahead: meter not priced", opMay.AddDate(0, 0, 3), "x", nil, []OpenPeriod{ahead}, InOpen},
-		{"grace, next pin ahead: no price takes the labels", opJun.Add(time.Minute), "m", map[string]any{"model": "b"}, []OpenPeriod{ahead}, Later},
-		{"invoiced period", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may}, AfterClose},
-		{"invoiced period, labels no price takes", opApr.AddDate(0, 0, 20), "m", map[string]any{"model": "b"}, []OpenPeriod{labelled}, AfterClose},
-		{"invoiced period, one instant before the start", opMay.Add(-time.Nanosecond), "m", nil, []OpenPeriod{may}, AfterClose},
-		{"the start itself is open", opMay, "m", nil, []OpenPeriod{may}, InOpen},
+		{"open period", opMay.AddDate(0, 0, 3), "m", nil, &may, InOpen},
+		{"open period, meter not priced", opMay.AddDate(0, 0, 3), "x", nil, &may, NotOnPlan},
+		{"open period, a price takes the labels", opMay.AddDate(0, 0, 3), "m", a, &labelled, InOpen},
+		{"open period, no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, &labelled, NoPrice},
+		{"open period, no labels", opMay.AddDate(0, 0, 3), "m", nil, &labelled, NoPrice},
+		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, &swapped, InOpen},
+		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, &swapped, NotOnPlan},
+		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, &swapped, NotOnPlan},
+		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, &covered, Outside},
+		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, &covered, NotOnPlan},
+		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, &covered, InOpen},
+		{"pin ahead: no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, &ahead, InOpen},
+		{"pin ahead: meter not priced", opMay.AddDate(0, 0, 3), "x", nil, &ahead, InOpen},
+		{"grace, next pin ahead: no price takes the labels", opJun.Add(time.Minute), "m", map[string]any{"model": "b"}, &ahead, Later},
+		{"invoiced period", opApr.AddDate(0, 0, 20), "m", nil, &may, AfterClose},
+		{"invoiced period, labels no price takes", opApr.AddDate(0, 0, 20), "m", map[string]any{"model": "b"}, &labelled, AfterClose},
+		{"invoiced period, one instant before the start", opMay.Add(-time.Nanosecond), "m", nil, &may, AfterClose},
+		{"the start itself is open", opMay, "m", nil, &may, InOpen},
 		// Review round 2 on #1390: an invoiced period is answered as such,
 		// whatever the current plans price. Adding a price never bills it.
-		{"invoiced period, meter not priced now", opApr.AddDate(0, 0, 20), "x", nil, []OpenPeriod{may}, AfterClose},
-		{"before the subscription started", opApr.AddDate(0, -2, 0), "m", nil, []OpenPeriod{may}, Outside},
-		{"before a mid-month start", opApr.AddDate(0, 0, 3), "m", nil, []OpenPeriod{midApril}, Outside},
-		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{midApril}, AfterClose},
-		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{noFloor}, Outside},
-		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may}, Later},
-		{"grace: not checked, open in another subscription", opJun.Add(10 * time.Minute), "m", nil, []OpenPeriod{may, whole(opJun, opJun.AddDate(0, 1, 0), opAt(opApr), "m")}, InOpen},
-		// Review round 4 on #1390: an event one subscription does not check
-		// carries no status, even when another subscription would flag it
-		// (yearly does not price x). This is the stated rule, not a gap.
-		{"grace: not checked, not priced by another subscription", opJun.Add(10 * time.Minute), "x", nil, []OpenPeriod{may, yearly}, Later},
+		{"invoiced period, meter not priced now", opApr.AddDate(0, 0, 20), "x", nil, &may, AfterClose},
+		{"before the subscription started", opApr.AddDate(0, -2, 0), "m", nil, &may, Outside},
+		{"before a mid-month start", opApr.AddDate(0, 0, 3), "m", nil, &midApril, Outside},
+		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, &midApril, AfterClose},
+		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, &noFloor, Outside},
+		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, &may, Later},
 		// Review round 3 on #1390: the first period starts at midnight of
 		// the first day, before the start instant, and the close bills from
 		// there.
-		{"first day, before the start instant", opMay.Add(9 * time.Hour), "m", nil, []OpenPeriod{firstDay}, InOpen},
-		// The subscription that prices the meter invoiced April; another one
-		// holds April but does not price it.
-		{"invoiced here, another subscription holds it unpriced", opApr.AddDate(0, 0, 20), "m", nil, []OpenPeriod{may, yearly}, AfterClose},
-		{"no price here, unpriced in another subscription", opMay.AddDate(0, 0, 3), "m", nil, []OpenPeriod{labelled, yearly}, NoPrice},
+		{"first day, before the start instant", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
 		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := classify(c.at, c.meter, c.labels, c.periods); got != c.want {
+			if got := classify(c.at, c.meter, c.labels, c.period); got != c.want {
 				t.Errorf("classify = %v; want %v", got, c.want)
 			}
 		})
@@ -161,7 +150,7 @@ func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 		{"a later period, a price of the period takes the labels", opJun.AddDate(0, 1, 9), "m", map[string]any{"model": "a"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := classify(c.at, c.meter, c.labels, []OpenPeriod{labelled}); got.BillingStatus() != "" || got != Later {
+			if got := classify(c.at, c.meter, c.labels, &labelled); got.BillingStatus() != "" || got != Later {
 				t.Errorf("classify = %v (%q); want Later, no status", got, got.BillingStatus())
 			}
 		})
@@ -254,12 +243,13 @@ type orderReader struct {
 	err error
 }
 
-func (r *orderReader) OpenPeriods(context.Context, string, string) ([]OpenPeriod, error) {
+func (r *orderReader) OpenPeriod(context.Context, string, string) (*OpenPeriod, error) {
 	r.log.steps = append(r.log.steps, "read")
 	if r.err != nil {
 		return nil, r.err
 	}
-	return []OpenPeriod{whole(opMay, opJun, opAt(opApr), "mtr_1")}, nil
+	p := whole(opMay, opJun, opAt(opApr), "mtr_1")
+	return &p, nil
 }
 
 // orderStore logs its writes.

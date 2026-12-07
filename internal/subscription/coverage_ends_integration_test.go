@@ -34,7 +34,6 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	}
 	planM := plan("cov-m", "mtr_m")
 	planN := plan("cov-n", "mtr_n")
-	planO := plan("cov-o", "mtr_o")
 	planNone := plan("cov-none")
 	store := NewPostgresStore(db)
 	day := func(n int) time.Time { return ivPS.Add(time.Duration(n) * 24 * time.Hour) }
@@ -50,21 +49,20 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	self := ivActiveSub(t, store, ctx, tenantID, cust, "cov-self", planM)
 	cancel(self.ID, 5)
 
-	// Counted: a cancel (days 3 and 7), an earlier release's plan change
-	// away from the meter (day 9).
+	// Counted: a cancel (days 3 and 7), and, last below, an earlier release's
+	// plan change away from the meter (day 9).
 	fired := ivActiveSub(t, store, ctx, tenantID, cust, "cov-fired", planM)
 	cancel(fired.ID, 3)
 	cxl := ivActiveSub(t, store, ctx, tenantID, cust, "cov-cxl", planM)
 	cancel(cxl.ID, 7)
-	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", planM)
-	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, moved.ID, day(9), planN)
 
-	// Not counted: a still-open interval; a subscription canceled before it
-	// ever started (it covered nothing); another customer's cancel; a cancel past
-	// the period end (sealed AT the period end, the window's bound); a
-	// zero-width row (an earlier release's plan change onto the meter on day
-	// 10, under a cancel backdated to day 8).
-	ivActiveSub(t, store, ctx, tenantID, cust, "cov-open", planO)
+	// Not counted: a subscription canceled before it ever started (it
+	// covered nothing); another customer's cancel; a cancel past the period
+	// end (sealed AT the period end, the window's bound); a zero-width row
+	// (an earlier release's plan change onto the meter on day 10, under a
+	// cancel backdated to day 8); and the still-open interval the plan change
+	// below leaves on planN.
+	//
 	// A subscription canceled before it ever started (a draft in earlier
 	// releases, or canceled by migration 00235) has no start, no period and
 	// no billing interval. No writer makes one, so it is set by hand.
@@ -89,6 +87,9 @@ func TestListCustomerMeterCoverageEnds(t *testing.T) {
 	zw := ivActiveSub(t, store, ctx, tenantID, cust, "cov-zw", planNone)
 	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, zw.ID, day(10), planM)
 	cancel(zw.ID, 8)
+	// Last, as a customer has one active subscription: it stays active.
+	moved := ivActiveSub(t, store, ctx, tenantID, cust, "cov-moved", planM)
+	testutil.EarlierReleasePlanChange(t, ctx, db, tenantID, moved.ID, day(9), planN)
 
 	read := func(from, to time.Time) []string {
 		t.Helper()

@@ -13,29 +13,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// openPeriodsSubs answers two active subscriptions: sub_open on pln_a and
-// sub_c on pln_c.
+// openPeriodsSubs answers one active subscription, sub_open, which started
+// at 15:00 on pln_a and moved to pln_c on the 10th.
 type openPeriodsSubs struct{ start, end time.Time }
 
-func (s openPeriodsSubs) ListLiveByCustomer(context.Context, string, string) ([]domain.Subscription, error) {
+func (s openPeriodsSubs) ActiveByCustomer(context.Context, string, string) (domain.Subscription, bool, error) {
 	started := s.start.Add(15 * time.Hour)
-	return []domain.Subscription{{
-		ID: "sub_open", Status: domain.SubscriptionActive, PlanID: "pln_a",
+	return domain.Subscription{
+		ID: "sub_open", Status: domain.SubscriptionActive, PlanID: "pln_c",
 		CurrentBillingPeriodStart: &s.start, CurrentBillingPeriodEnd: &s.end, StartedAt: &started,
-	}, {
-		ID: "sub_c", Status: domain.SubscriptionActive, PlanID: "pln_c",
-		CurrentBillingPeriodStart: &s.start, CurrentBillingPeriodEnd: &s.end, StartedAt: &started,
-	}}, nil
+	}, true, nil
 }
 
-// ListPlanIntervals answers each subscription on its plan since the period
-// start.
-func (s openPeriodsSubs) ListPlanIntervals(_ context.Context, _, subID string) ([]domain.PlanInterval, error) {
-	plan := "pln_a"
-	if subID == "sub_c" {
-		plan = "pln_c"
-	}
-	return []domain.PlanInterval{{PlanID: plan, StartsAt: s.start}}, nil
+// ListPlanIntervals answers pln_a from the period start, then pln_c from
+// the 10th.
+func (s openPeriodsSubs) ListPlanIntervals(context.Context, string, string) ([]domain.PlanInterval, error) {
+	moved := s.start.AddDate(0, 0, 9)
+	return []domain.PlanInterval{{PlanID: "pln_a", StartsAt: s.start, EndsAt: &moved}, {PlanID: "pln_c", StartsAt: moved}}, nil
 }
 
 // ListCustomerMeterCoverageEnds answers no other subscription.
@@ -52,7 +46,7 @@ type countingPricing struct {
 }
 
 func (p countingPricing) GetMeterTx(context.Context, *sql.Tx, string) (domain.Meter, error) {
-	panic("not read by OpenPeriods")
+	panic("not read by OpenPeriod")
 }
 
 func (p countingPricing) priceAt(planID string, at time.Time) pricing.PriceMatch {
@@ -76,14 +70,13 @@ func (p countingPricing) PriceMatchesAt(_ context.Context, _ string, pins []pric
 	return out, nil
 }
 
-// Ingest reads a customer's open periods on every event. The prices each
-// plan has at each pin are one read, however many subscriptions and pins the
-// customer has. Only the period's plans are read, at their pins: not
-// the plans from the period end on. And the floor is the first billing
-// interval's start.
+// Ingest reads a customer's open period on every event. The prices each plan
+// has at its pin are one read, however many plans the period has. Only the
+// period's plans are read, at their pins: not the plans from the period end
+// on. And the floor is the first billing interval's start.
 //
-// Mutation: read each (plan, pin) on its own, and the subscriptions below
-// cost two reads.
+// Mutation: read each (plan, pin) on its own, and the two plans below cost
+// two reads.
 func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
@@ -93,30 +86,24 @@ func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 		subs:    openPeriodsSubs{start: start, end: end},
 		pricing: countingPricing{end: end, reads: &reads, pins: &pins},
 	}
-	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
-	if err != nil {
-		t.Fatalf("OpenPeriods: %v", err)
+	p, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
+	if err != nil || p == nil {
+		t.Fatalf("OpenPeriod = %v, %v", p, err)
 	}
 	if reads != 1 {
 		t.Errorf("plan price reads = %d, want 1", reads)
 	}
-	if len(got) != 2 {
-		t.Fatalf("open periods = %d, want 2", len(got))
-	}
-	p := got[0]
 	atPin := map[string]string{}
-	for _, op := range got {
-		for planID, ps := range op.Plans {
-			for m := range ps.ByMeter {
-				atPin[planID] += m
-			}
+	for planID, ps := range p.Plans {
+		for m := range ps.ByMeter {
+			atPin[planID] += m
 		}
 	}
 	if want := map[string]string{"pln_a": "mtr_a", "pln_c": "mtr_c"}; fmt.Sprint(atPin) != fmt.Sprint(want) {
 		t.Errorf("prices at the period start = %v, want %v", atPin, want)
 	}
 	slices.Sort(pins)
-	if want := []string{"pln_a@01 15:00", "pln_c@01 15:00"}; fmt.Sprint(pins) != fmt.Sprint(want) {
+	if want := []string{"pln_a@01 15:00", "pln_c@10 00:00"}; fmt.Sprint(pins) != fmt.Sprint(want) {
 		t.Errorf("pins read = %v, want %v", pins, want)
 	}
 	if p.Floor == nil || !p.Floor.Equal(start) {
@@ -124,11 +111,10 @@ func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 	}
 }
 
-// joinedSubs answers two active subscriptions. sub_new is in its first
-// period, which started at midnight; the subscription started at 15:00, on
+// joinedSubs answers one active subscription, sub_new, in its first period,
+// which started at midnight; the subscription started at 15:00, on
 // pln_start. An earlier release moved it to pln_back at 16:00, to pln_prev
-// at 18:00 and back to pln_back on the 10th. sub_old is in a later period,
-// on pln_old since before that period started.
+// at 18:00 and back to pln_back on the 10th.
 type joinedSubs struct {
 	start, end time.Time
 	reads      map[string]int // billing-interval reads, by subscription
@@ -147,25 +133,18 @@ func (s joinedSubs) times() (started, toBack, toPrev, backAgain time.Time) {
 	return s.start.Add(15 * time.Hour), s.start.Add(16 * time.Hour), s.start.Add(18 * time.Hour), s.start.AddDate(0, 0, 9).Add(12 * time.Hour)
 }
 
-func (s joinedSubs) ListLiveByCustomer(context.Context, string, string) ([]domain.Subscription, error) {
+func (s joinedSubs) ActiveByCustomer(context.Context, string, string) (domain.Subscription, bool, error) {
 	started, _, _, _ := s.times()
-	earlier := s.start.AddDate(0, -2, 0)
-	return []domain.Subscription{{
+	return domain.Subscription{
 		ID: "sub_new", Status: domain.SubscriptionActive, CreatedAt: started, PlanID: "pln_back",
 		CurrentBillingPeriodStart: &s.start, CurrentBillingPeriodEnd: &s.end, StartedAt: &started,
-	}, {
-		ID: "sub_old", Status: domain.SubscriptionActive, CreatedAt: earlier, PlanID: "pln_old",
-		CurrentBillingPeriodStart: &s.start, CurrentBillingPeriodEnd: &s.end, StartedAt: &earlier,
-	}}, nil
+	}, true, nil
 }
 
 // ListPlanIntervals answers sub_new's billing intervals, one row per plan
 // after another; its first opens at the period start (ADR-012).
 func (s joinedSubs) ListPlanIntervals(_ context.Context, _, subID string) ([]domain.PlanInterval, error) {
 	s.reads[subID]++
-	if subID != "sub_new" {
-		return []domain.PlanInterval{{PlanID: "pln_old", StartsAt: s.start.AddDate(0, -2, 0)}}, nil
-	}
 	_, toBack, toPrev, backAgain := s.times()
 	return []domain.PlanInterval{
 		{PlanID: "pln_start", StartsAt: s.start, EndsAt: &toBack},
@@ -182,7 +161,7 @@ type pinRecorder struct {
 }
 
 func (p pinRecorder) GetMeterTx(context.Context, *sql.Tx, string) (domain.Meter, error) {
-	panic("not read by OpenPeriods")
+	panic("not read by OpenPeriod")
 }
 
 func (p pinRecorder) PriceMatchesAt(_ context.Context, _ string, pins []pricing.PlanPin) ([]pricing.PinPrices, error) {
@@ -201,11 +180,10 @@ func (p pinRecorder) PriceMatchesAt(_ context.Context, _ string, pins []pricing.
 // 2026-10-26): the first instant in the period the subscription was on the
 // plan, the subscription's start, or a plan change an earlier release made.
 // A plan left and joined again in the period keeps the first join, and a
-// plan changed away from is read too. A plan joined before the period is
-// read at the period start.
+// plan changed away from is read too.
 //
-// Mutation: read every plan at the period start, and the plans of sub_new
-// are read at midnight. Pin a plan at its last join, and pln_back is read at
+// Mutation: read every plan at the period start, and the plans are read at
+// midnight. Pin a plan at its last join, and pln_back is read at
 // the 10th.
 func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -213,15 +191,14 @@ func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 	rec := pinRecorder{end: end, pins: map[string]time.Time{}}
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
 	a := usageOpenPeriods{subs: subs, pricing: rec}
-	if _, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open"); err != nil {
-		t.Fatalf("OpenPeriods: %v", err)
+	if _, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open"); err != nil {
+		t.Fatalf("OpenPeriod: %v", err)
 	}
 	started, toBack, toPrev, _ := subs.times()
 	want := map[string]time.Time{
 		"pln_start": started,
 		"pln_back":  toBack,
 		"pln_prev":  toPrev,
-		"pln_old":   start,
 	}
 	for plan, at := range want {
 		if got, ok := rec.pins[plan]; !ok || !got.Equal(at) {
@@ -234,27 +211,22 @@ func TestUsageOpenPeriods_PinsEachPlanWhereItWasFirstJoined(t *testing.T) {
 }
 
 // Ingest classifies an event by the plan stretches the close bills the
-// period by, read from the billing intervals of every active subscription:
-// a plan changed away from in the period keeps its stretch.
+// period by, read from the subscription's billing intervals: a plan changed
+// away from in the period keeps its stretch.
 //
-// Mutation: read billing intervals only when the subscription joined its
-// plan in the period → sub_old's stretch is missing; build stretches from
-// the current plan → pln_start, pln_prev and the first pln_back stretch are
-// missing.
+// Mutation: build stretches from the current plan → pln_start, pln_prev and
+// the first pln_back stretch are missing.
 func TestUsageOpenPeriods_StretchesAreTheClosesStretches(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}}
 	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
-	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
-	if err != nil {
-		t.Fatalf("OpenPeriods: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("open periods = %d, want 2", len(got))
+	got, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
+	if err != nil || got == nil {
+		t.Fatalf("OpenPeriod = %v, %v", got, err)
 	}
 	_, toBack, toPrev, backAgain := subs.times()
-	spans := func(p usage.OpenPeriod) []string {
+	spans := func(p *usage.OpenPeriod) []string {
 		var out []string
 		for _, sp := range p.Stretches {
 			var meters []string
@@ -273,21 +245,17 @@ func TestUsageOpenPeriods_StretchesAreTheClosesStretches(t *testing.T) {
 		fmt.Sprintf("pln_prev [%s, %s) [mtr_pln_prev]", f(toPrev), f(backAgain)),
 		fmt.Sprintf("pln_back [%s, %s) [mtr_pln_back]", f(backAgain), f(end)),
 	}
-	if g := spans(got[0]); fmt.Sprint(g) != fmt.Sprint(wantNew) {
+	if g := spans(got); fmt.Sprint(g) != fmt.Sprint(wantNew) {
 		t.Errorf("sub_new stretches =\n%v\nwant\n%v", g, wantNew)
 	}
-	wantOld := []string{fmt.Sprintf("pln_old [%s, %s) [mtr_pln_old]", f(start), f(end))}
-	if g := spans(got[1]); fmt.Sprint(g) != fmt.Sprint(wantOld) {
-		t.Errorf("sub_old stretches = %v, want %v", g, wantOld)
-	}
-	if subs.reads["sub_new"] != 1 || subs.reads["sub_old"] != 1 {
-		t.Errorf("billing-interval reads = %v, want each subscription once", subs.reads)
+	if subs.reads["sub_new"] != 1 {
+		t.Errorf("billing-interval reads = %v, want one", subs.reads)
 	}
 }
 
 // Ingest classifies an event of a meter by the windows the close bills the
 // meter's usage over (billing.PeriodPlan.UsageWindows): pln_back's two
-// stretches give mtr_pln_back two windows, and another subscription that
+// stretches give mtr_pln_back two windows, and an earlier subscription that
 // stopped covering mtr_pln_start at 15:30 moves that meter's window start
 // there.
 //
@@ -299,15 +267,15 @@ func TestUsageOpenPeriods_WindowsAreTheClosesWindows(t *testing.T) {
 	covered := start.Add(15*time.Hour + 30*time.Minute)
 	subs := joinedSubs{start: start, end: end, reads: map[string]int{}, coverage: []domain.MeterCoverageEnd{{MeterID: "mtr_pln_start", EndsAt: covered}}}
 	a := usageOpenPeriods{subs: subs, pricing: pinRecorder{end: end, pins: map[string]time.Time{}}}
-	got, err := a.OpenPeriods(context.Background(), "ten_open", "cus_open")
-	if err != nil {
-		t.Fatalf("OpenPeriods: %v", err)
+	got, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
+	if err != nil || got == nil {
+		t.Fatalf("OpenPeriod = %v, %v", got, err)
 	}
 	_, toBack, toPrev, backAgain := subs.times()
 	f := func(t time.Time) string { return t.Format("02 15:04") }
 	windows := func(meterID string) string {
 		var out []string
-		for _, w := range got[0].Windows[meterID] {
+		for _, w := range got.Windows[meterID] {
 			out = append(out, fmt.Sprintf("[%s, %s)", f(w.From), f(w.To)))
 		}
 		return fmt.Sprint(out)
@@ -316,6 +284,6 @@ func TestUsageOpenPeriods_WindowsAreTheClosesWindows(t *testing.T) {
 		t.Errorf("mtr_pln_back windows = %s, want %s: one window per stretch", g, w)
 	}
 	if g, w := windows("mtr_pln_start"), fmt.Sprint([]string{fmt.Sprintf("[%s, %s)", f(covered), f(toBack))}); g != w {
-		t.Errorf("mtr_pln_start windows = %s, want %s: from the other subscription's coverage end", g, w)
+		t.Errorf("mtr_pln_start windows = %s, want %s: from the earlier subscription's coverage end", g, w)
 	}
 }

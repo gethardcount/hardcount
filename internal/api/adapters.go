@@ -929,36 +929,30 @@ type subscriptionCheckerAdapter struct {
 // guards need, on the guard's transaction. Satisfied by
 // *subscription.PostgresStore.
 type subscriptionReader interface {
-	ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) ([]domain.Subscription, error)
-	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]subscription.SubPlanCurrency, error)
+	ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.Subscription, bool, error)
+	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID string) ([]subscription.SubPlanCurrency, error)
 }
 
-// NonTerminalForCustomer reads the customer's active subscriptions, newest
-// first. The customer service calls it under the customer-rules lock, which
-// creates also take, so those cannot move a subscription into the set during
-// the read.
+// NonTerminalForCustomer reads the customer's active subscription, one at
+// most. The customer service calls it under the customer-rules lock, which
+// creates also take, so a create cannot add one during the read.
 func (a *subscriptionCheckerAdapter) NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.NonTerminalSubscription, error) {
-	subs, err := a.subs.ListLiveByCustomerTx(ctx, tx, customerID)
-	if err != nil {
+	sub, found, err := a.subs.ActiveByCustomerTx(ctx, tx, customerID)
+	if err != nil || !found {
 		return nil, err
 	}
-	slices.Reverse(subs)
-	var out []customer.NonTerminalSubscription
-	for _, sub := range subs {
-		name := sub.DisplayName
-		if name == "" {
-			name = sub.Code
-		}
-		out = append(out, customer.NonTerminalSubscription{ID: sub.ID, Status: string(sub.Status), Name: name})
+	name := sub.DisplayName
+	if name == "" {
+		name = sub.Code
 	}
-	return out, nil
+	return []customer.NonTerminalSubscription{{ID: sub.ID, Status: string(sub.Status), Name: name}}, nil
 }
 
-// PlanCurrencies is the currency pin's own query (ADR-100 G3): one read of
-// every active subscription of the customer, with no page, so the profile
-// guard and the pin judge the same set.
+// PlanCurrencies is the currency pin's own query (ADR-100 G3): the plan
+// currency of the customer's active subscription, read on the guard's
+// transaction.
 func (a *subscriptionCheckerAdapter) PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.SubscriptionCurrency, error) {
-	pairs, err := a.subs.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, "")
+	pairs, err := a.subs.CustomerSubPlanCurrenciesTx(ctx, tx, customerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1031,16 +1025,16 @@ func (a costDashboardCredits) CreditSummary(ctx context.Context, tenantID, custo
 
 // usageOpenPeriods implements usage.OpenPeriodReader. Usage ingest and the
 // held-usage release read it, before the write, to answer an event with its
-// billing_status (ADR-120, ADR-130): the open periods with their plans'
-// prices. The rule itself lives in usage (usage.OpenPeriodOf), and this type
-// only reads.
+// billing_status (ADR-120, ADR-130): the open period with its plans' prices.
+// The rule itself lives in usage (usage.OpenPeriodOf), and this type only
+// reads.
 type usageOpenPeriods struct {
 	subs    usageLiveSubscriptions
 	pricing usagePriceReader
 }
 
 type usageLiveSubscriptions interface {
-	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
 	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
 }
@@ -1049,92 +1043,72 @@ type usagePriceReader interface {
 	PriceMatchesAt(ctx context.Context, tenantID string, pins []pricing.PlanPin) ([]pricing.PinPrices, error)
 }
 
-// OpenPeriods reads, in one transaction, every active subscription of the
-// customer. For each one it reads:
+// OpenPeriod reads the customer's active subscription and, for its current
+// period:
 //   - how the close bills the period (billing.PeriodPlans): the plan
 //     stretches, from its billing intervals, and each plan's pin, the
 //     instant its prices are read for the period;
-//   - where the customer's other subscriptions stopped covering a meter in
+//   - where the customer's earlier subscriptions stopped covering a meter in
 //     the period.
 //
 // Then, in one more transaction, it reads each plan's prices at the plan's
 // pin of the period (ADR-130 §4). Each set of prices records whether its pin
-// had passed. From the meters the
-// plans price at their pins, it builds the period's usage windows, the same
-// ones the close uses (billing.PeriodPlan.UsageWindows).
-func (a usageOpenPeriods) OpenPeriods(ctx context.Context, tenantID, customerID string) ([]usage.OpenPeriod, error) {
-	subs, err := a.subs.ListLiveByCustomer(ctx, tenantID, customerID)
+// had passed. From the meters the plans price at their pins, it builds the
+// period's usage windows, the same ones the close uses
+// (billing.PeriodPlan.UsageWindows). nil: no active subscription with a
+// current period.
+func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
+	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, fmt.Errorf("list live subscriptions: %w", err)
+		return nil, fmt.Errorf("read the active subscription: %w", err)
 	}
-	type subPins struct {
-		sub      domain.Subscription
-		period   billing.PeriodPlan
-		coverage []domain.MeterCoverageEnd
-		atPin    map[string]int // plan id → index in pins, at its pin of the period
+	if !found || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
+		return nil, nil
 	}
-	var (
-		pins []pricing.PlanPin
-		read []subPins
-	)
-	for _, sub := range subs {
-		if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-			continue
-		}
-		start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
-		sp := subPins{sub: sub, atPin: map[string]int{}}
-		intervals, err := a.subs.ListPlanIntervals(ctx, tenantID, sub.ID)
-		if err != nil {
-			return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
-		}
-		sp.period = billing.PeriodPlans(sub, start, end, intervals)
-		sp.coverage, err = a.subs.ListCustomerMeterCoverageEnds(ctx, tenantID, sub.CustomerID, sub.ID, start, end)
-		if err != nil {
-			return nil, fmt.Errorf("other subscriptions' meter coverage of %s: %w", sub.ID, err)
-		}
-		for _, planID := range slices.Sorted(maps.Keys(sp.period.Pins)) {
-			sp.atPin[planID] = len(pins)
-			pins = append(pins, pricing.PlanPin{PlanID: planID, At: sp.period.Pins[planID]})
-		}
-		read = append(read, sp)
+	start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
+	intervals, err := a.subs.ListPlanIntervals(ctx, tenantID, sub.ID)
+	if err != nil {
+		return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 	}
-	out := make([]usage.OpenPeriod, 0, len(read))
-	if len(read) == 0 {
-		return out, nil
+	period := billing.PeriodPlans(sub, start, end, intervals)
+	coverage, err := a.subs.ListCustomerMeterCoverageEnds(ctx, tenantID, sub.CustomerID, sub.ID, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("other subscriptions' meter coverage of %s: %w", sub.ID, err)
+	}
+	planIDs := slices.Sorted(maps.Keys(period.Pins))
+	pins := make([]pricing.PlanPin, len(planIDs))
+	for i, planID := range planIDs {
+		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID]}
 	}
 	prices, err := a.pricing.PriceMatchesAt(ctx, tenantID, pins)
 	if err != nil {
 		return nil, fmt.Errorf("prices of the plans: %w", err)
 	}
-	priceSet := func(i int) usage.PriceSet {
+	atPin := map[string]usage.PriceSet{}
+	planMeters := map[string][]string{}
+	for i, planID := range planIDs {
 		ps := usage.PriceSet{Ahead: !prices[i].Passed, ByMeter: map[string][]map[string]string{}}
 		for _, pm := range prices[i].Matches {
 			ps.ByMeter[pm.MeterID] = append(ps.ByMeter[pm.MeterID], pm.Match)
 		}
-		return ps
+		atPin[planID] = ps
+		planMeters[planID] = slices.Sorted(maps.Keys(ps.ByMeter))
 	}
-	for _, sp := range read {
-		atPin := map[string]usage.PriceSet{}
-		planMeters := map[string][]string{}
-		for planID, i := range sp.atPin {
-			atPin[planID] = priceSet(i)
-			planMeters[planID] = slices.Sorted(maps.Keys(atPin[planID].ByMeter))
-		}
-		var stretches []usage.Stretch
-		for _, st := range sp.period.Stretches() {
-			stretches = append(stretches, usage.Stretch{PlanID: st.PlanID, From: st.From, To: st.To})
-		}
-		windows := map[string][]usage.Window{}
-		for meterID, ws := range sp.period.UsageWindows(planMeters, sp.coverage) {
-			for _, w := range ws {
-				windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
-			}
-		}
-		if p, ok := usage.OpenPeriodOf(sp.sub, stretches, windows, atPin, sp.period.BilledFrom); ok {
-			out = append(out, p)
+	var stretches []usage.Stretch
+	for _, st := range period.Stretches() {
+		stretches = append(stretches, usage.Stretch{PlanID: st.PlanID, From: st.From, To: st.To})
+	}
+	windows := map[string][]usage.Window{}
+	for meterID, ws := range period.UsageWindows(planMeters, coverage) {
+		for _, w := range ws {
+			windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
 		}
 	}
-	return out, nil
+	p, ok := usage.OpenPeriodOf(sub, stretches, windows, atPin, period.BilledFrom)
+	if !ok {
+		return nil, nil
+	}
+	return &p, nil
 }
 
 // customerCurrencyFactsAdapter is invoice.CustomerCurrencyFacts: the stored
@@ -1145,13 +1119,13 @@ type customerCurrencyFactsAdapter struct {
 		GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 	}
 	subs interface {
-		CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]subscription.SubPlanCurrency, error)
+		CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID string) ([]subscription.SubPlanCurrency, error)
 	}
 }
 
 // CustomerCurrencyFacts returns the billing profile's currency ("" when there
-// is no profile) and the plan currencies of the customer's non-terminal
-// subscriptions, pending plan swaps included. A read error is returned.
+// is no profile) and the plan currency of the customer's active
+// subscription, if any. A read error is returned.
 func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (string, []string, error) {
 	profile := ""
 	bp, err := a.profiles.GetBillingProfile(ctx, tenantID, customerID)
@@ -1161,7 +1135,7 @@ func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context,
 	case !errors.Is(err, errs.ErrNotFound):
 		return "", nil, fmt.Errorf("read billing profile: %w", err)
 	}
-	subs, err := a.subs.CustomerSubPlanCurrencies(ctx, tenantID, customerID, "")
+	subs, err := a.subs.CustomerSubPlanCurrencies(ctx, tenantID, customerID)
 	if err != nil {
 		return "", nil, fmt.Errorf("read subscription plan currencies: %w", err)
 	}

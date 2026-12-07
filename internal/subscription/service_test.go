@@ -186,13 +186,6 @@ func (m *memStore) CancelAtomicWithBill(_ context.Context, tenantID, id string, 
 	return canceled, nil
 }
 
-// FindMeterConflicts: the in-memory fake reports no conflicts — the
-// double-billing guard's SQL is proven against real Postgres in
-// meter_overlap_guard_integration_test.go.
-func (m *memStore) FindMeterConflicts(context.Context, string, string, string, []string) ([]MeterConflict, error) {
-	return nil, nil
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -697,15 +690,4 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 			t.Errorf("updated_at: got %v, want %v (frozen)", out.UpdatedAt, frozen)
 		}
 	})
-}
-
-// CustomerSubPlanCurrencies (ADR-100 pin) — the fake has no plan table, so
-// it reports no cross-sub currencies; the pin's cross-sub clause is covered
-// by the real-Postgres integration tests.
-func (m *memStore) CustomerSubPlanCurrencies(_ context.Context, _, _, _ string) ([]SubPlanCurrency, error) {
-	return nil, nil
-}
-
-func (m *memStore) CustomerSubPlanCurrenciesTx(_ context.Context, _ *sql.Tx, _, _ string) ([]SubPlanCurrency, error) {
-	return nil, nil
 }

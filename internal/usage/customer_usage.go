@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,11 +20,10 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister returns every active subscription of a customer, oldest
-// first. A page of all of them would lose an active one behind newer canceled
-// ones.
+// SubscriptionLister reads a customer's active subscription; found is false
+// when they have none.
 type SubscriptionLister interface {
-	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
 }
 
 // PricingReader reads the plans and meters the response names.
@@ -189,19 +187,15 @@ type CustomerUsageBucket struct {
 
 // Get composes the customer-usage view (ADR-130 §10). Order:
 //  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. Active subscriptions for the customer. A canceled one is not part of
+//  2. The customer's active subscription. A canceled one is not part of
 //     what the customer uses now; its events are under /v1/usage-events.
-//  3. Period resolution (current cycle from primary sub, or explicit
-//     ?from=&to= validated for partial bounds, ordering, 1-year cap).
-//  4. Each subscription through billing's rater: with no window, its own
-//     current period as its close would bill it now (windows, floors); with
-//     an explicit window, an estimate at its current-period prices.
-//  5. With no window, the period becomes the earliest start to the latest
-//     end of the rated subscriptions' current periods, and each meter's
-//     daily buckets are read over its own subscription's period, so the
-//     chart shows the usage the totals rated.
-//  6. Per-currency totals roll-up, warnings collection, subscription
-//     summary.
+//  3. Period resolution (its current cycle, or explicit ?from=&to=
+//     validated for partial bounds, ordering, 1-year cap).
+//  4. The subscription through billing's rater: with no window, its
+//     current period as its close would bill it now (windows, floors);
+//     with an explicit window, an estimate at its current-period prices.
+//  5. Per-currency totals roll-up, warnings collection, subscription
+//     summary, and each meter's daily buckets over the period.
 func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID string, period CustomerUsagePeriod) (CustomerUsageResult, error) {
 	customerID = strings.TrimSpace(customerID)
 	if customerID == "" {
@@ -214,40 +208,34 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		return CustomerUsageResult{}, err
 	}
 
-	activeSubs, err := s.subscriptions.ListLiveByCustomer(ctx, tenantID, customerID)
+	sub, found, err := s.subscriptions.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
-		return CustomerUsageResult{}, fmt.Errorf("list subscriptions: %w", err)
+		return CustomerUsageResult{}, fmt.Errorf("read the active subscription: %w", err)
 	}
-	// Newest first: the response's order, and resolvePeriod's pick of two
-	// periods that started together.
-	slices.Reverse(activeSubs)
-
-	from, to, source, err := resolvePeriod(period, activeSubs)
-	if err != nil {
-		return CustomerUsageResult{}, err
+	var active *domain.Subscription
+	if found {
+		active = &sub
 	}
 
-	plansByID, err := s.readPlans(ctx, tenantID, activeSubs)
+	from, to, source, err := resolvePeriod(period, active)
 	if err != nil {
 		return CustomerUsageResult{}, err
 	}
 
 	var (
-		warnings []string
-		rows     []domain.RatedUsage
-		meterIDs []string
-		seen     = map[string]bool{}
-		// rowPlans are the plans the rated rows name: the subscriptions'
-		// plans and every plan the rater read, such as one a subscription
-		// changed away from this period, whose usage the close still bills.
-		rowPlans = maps.Clone(plansByID)
-		// reads are the windows the chart reads: the explicit window for
-		// every meter, or each subscription's current period for its own
-		// meters, the window its totals were rated over.
-		reads []bucketRead
+		warnings     []string
+		rated        domain.RatedSubscription
+		subSummaries = []CustomerUsageSubscription{}
+		// rowPlans are the plans the rated rows name: the subscription's
+		// plan and every plan the rater read, such as one it changed away
+		// from this period, whose usage the close still bills.
+		rowPlans = map[string]domain.Plan{}
 	)
-	for _, sub := range activeSubs {
-		var rated domain.RatedSubscription
+	if active != nil {
+		plan, err := s.pricing.GetPlan(ctx, tenantID, sub.PlanID)
+		if err != nil {
+			return CustomerUsageResult{}, fmt.Errorf("get plan %q: %w", sub.PlanID, err)
+		}
 		if source == "explicit" {
 			rated, err = s.rater.RateWindow(ctx, sub, from, to)
 		} else {
@@ -256,42 +244,17 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		if err != nil {
 			return CustomerUsageResult{}, fmt.Errorf("rate subscription %s: %w", sub.ID, err)
 		}
-		rows = append(rows, rated.Usage...)
+		rowPlans[plan.ID] = plan
 		maps.Copy(rowPlans, rated.Plans)
-		for _, id := range rated.MeterIDs {
-			if !seen[id] {
-				seen[id] = true
-				meterIDs = append(meterIDs, id)
-			}
-		}
-		if source != "explicit" && len(rated.MeterIDs) > 0 && sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
-			reads = append(reads, bucketRead{meterIDs: rated.MeterIDs, from: *sub.CurrentBillingPeriodStart, to: *sub.CurrentBillingPeriodEnd})
-		}
+		subSummaries = append(subSummaries, summaryOf(sub, plan))
 	}
-	switch {
-	case source == "explicit":
-		reads = []bucketRead{{meterIDs: meterIDs, from: from, to: to}}
-	case len(reads) > 0:
-		// Each subscription is rated over its own current period, so the
-		// response covers all of them: from the earliest start to the
-		// latest end.
-		from, to = reads[0].from, reads[0].to
-		for _, rd := range reads[1:] {
-			if rd.from.Before(from) {
-				from = rd.from
-			}
-			if rd.to.After(to) {
-				to = rd.to
-			}
-		}
-	}
-	meters, w, err := s.composeMeters(ctx, tenantID, meterIDs, rows, rowPlans)
+	meterIDs := rated.MeterIDs
+	meters, w, err := s.composeMeters(ctx, tenantID, meterIDs, rated.Usage, rowPlans)
 	if err != nil {
 		return CustomerUsageResult{}, err
 	}
 	warnings = append(warnings, w...)
 
-	subSummaries := buildSubscriptionSummaries(activeSubs, plansByID)
 	totals, err := computeTotals(meters)
 	if err != nil {
 		return CustomerUsageResult{}, err
@@ -303,7 +266,7 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 	// vanishes, the rest stays.
 	buckets := []CustomerUsageBucket{}
 	if len(meterIDs) > 0 {
-		dailyRows, err := s.readBuckets(ctx, tenantID, customerID, reads)
+		dailyRows, err := s.usage.AggregateDailyBuckets(ctx, tenantID, customerID, meterIDs, from, to)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("daily bucket aggregation failed: %v", err))
 		} else {
@@ -320,25 +283,6 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		Warnings:      nilToEmptyStrings(warnings),
 		Buckets:       buckets,
 	}, nil
-}
-
-// bucketRead is one window of the chart's read: meterIDs over [from, to).
-type bucketRead struct {
-	meterIDs []string
-	from, to time.Time
-}
-
-// readBuckets reads the daily rows of each window.
-func (s *CustomerUsageService) readBuckets(ctx context.Context, tenantID, customerID string, reads []bucketRead) ([]DailyBucketRow, error) {
-	var out []DailyBucketRow
-	for _, rd := range reads {
-		got, err := s.usage.AggregateDailyBuckets(ctx, tenantID, customerID, rd.meterIDs, rd.from, rd.to)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, got...)
-	}
-	return out, nil
 }
 
 // composeDailyBuckets fills missing UTC-day buckets in [from, to) with
@@ -375,12 +319,11 @@ func composeDailyBuckets(rows []DailyBucketRow, from, to time.Time) []CustomerUs
 }
 
 // resolvePeriod decides the [from, to) window to query. Default is the
-// primary active subscription's current cycle; Get widens it to every rated
-// subscription's current period. Explicit ?from=&to= must
-// have from < to and span at most one calendar year (to ≤ from + 1y).
+// active subscription's current cycle. Explicit ?from=&to= must have
+// from < to and span at most one calendar year (to ≤ from + 1y).
 //
 // Returns a DomainError so the handler maps to 422 with the right code.
-func resolvePeriod(period CustomerUsagePeriod, subs []domain.Subscription) (time.Time, time.Time, string, error) {
+func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.Time, time.Time, string, error) {
 	hasFrom := !period.From.IsZero()
 	hasTo := !period.To.IsZero()
 
@@ -402,41 +345,13 @@ func resolvePeriod(period CustomerUsagePeriod, subs []domain.Subscription) (time
 		return period.From, period.To, "explicit", nil
 	}
 
-	// Default: pick the primary subscription — the one whose cycle started
-	// last.
-	var primary *domain.Subscription
-	for i := range subs {
-		sub := &subs[i]
-		if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-			continue
-		}
-		if primary == nil || sub.CurrentBillingPeriodStart.After(*primary.CurrentBillingPeriodStart) {
-			primary = sub
-		}
-	}
-	if primary == nil {
+	if sub == nil || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return time.Time{}, time.Time{}, "", errs.Invalid(
 			"period",
 			"customer has no active subscription with a current billing cycle; pass ?from= and ?to= to query usage outside a billing cycle",
 		).WithCode("customer_has_no_subscription")
 	}
-	return *primary.CurrentBillingPeriodStart, *primary.CurrentBillingPeriodEnd, "current_billing_cycle", nil
-}
-
-// readPlans reads each distinct plan of the subscriptions once.
-func (s *CustomerUsageService) readPlans(ctx context.Context, tenantID string, subs []domain.Subscription) (map[string]domain.Plan, error) {
-	plans := map[string]domain.Plan{}
-	for _, sub := range subs {
-		if _, ok := plans[sub.PlanID]; ok {
-			continue
-		}
-		plan, err := s.pricing.GetPlan(ctx, tenantID, sub.PlanID)
-		if err != nil {
-			return nil, fmt.Errorf("get plan %q: %w", sub.PlanID, err)
-		}
-		plans[plan.ID] = plan
-	}
-	return plans, nil
+	return *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, "current_billing_cycle", nil
 }
 
 // composeMeters groups the rated rows by meter, in meterIDs order, one row
@@ -537,30 +452,14 @@ func unitAmountOf(rows []domain.RatedUsage, planID, priceID string, amount int64
 	return rate.String()
 }
 
-// buildSubscriptionSummaries is one summary entry per subscription, with
-// its plan.
-func buildSubscriptionSummaries(subs []domain.Subscription, plansByID map[string]domain.Plan) []CustomerUsageSubscription {
-	out := make([]CustomerUsageSubscription, 0, len(subs))
-	for _, sub := range subs {
-		plan, ok := plansByID[sub.PlanID]
-		if !ok {
-			continue
-		}
-		start, end := time.Time{}, time.Time{}
-		if sub.CurrentBillingPeriodStart != nil {
-			start = *sub.CurrentBillingPeriodStart
-		}
-		if sub.CurrentBillingPeriodEnd != nil {
-			end = *sub.CurrentBillingPeriodEnd
-		}
-		out = append(out, CustomerUsageSubscription{
-			ID:                 sub.ID,
-			PlanID:             plan.ID,
-			PlanName:           plan.Name,
-			Currency:           plan.Currency,
-			CurrentPeriodStart: start,
-			CurrentPeriodEnd:   end,
-		})
+// summaryOf is the response's entry for sub on plan.
+func summaryOf(sub domain.Subscription, plan domain.Plan) CustomerUsageSubscription {
+	out := CustomerUsageSubscription{ID: sub.ID, PlanID: plan.ID, PlanName: plan.Name, Currency: plan.Currency}
+	if sub.CurrentBillingPeriodStart != nil {
+		out.CurrentPeriodStart = *sub.CurrentBillingPeriodStart
+	}
+	if sub.CurrentBillingPeriodEnd != nil {
+		out.CurrentPeriodEnd = *sub.CurrentBillingPeriodEnd
 	}
 	return out
 }

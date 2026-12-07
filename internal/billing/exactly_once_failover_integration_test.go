@@ -66,8 +66,8 @@ const (
 // to bill the same tenant at the same fixed instant.
 type exactlyOnceSeed struct {
 	tenantID    string
-	customerID  string
 	subIDs      []string
+	customerIDs []string // subIDs[i]'s customer
 	periodStart time.Time
 	periodEnd   time.Time
 	// runAt is the fake clock's time both sides use. Passed to the subprocess
@@ -77,8 +77,8 @@ type exactlyOnceSeed struct {
 	runAt time.Time
 }
 
-// seedDueSubscriptions creates one tenant, one customer, and n subscriptions,
-// each on its own plan, whose period has already closed — so a billing run has
+// seedDueSubscriptions creates one tenant and n subscriptions, each on its own
+// plan and for its own customer, whose period has already closed — so a billing run has
 // exactly n invoices to generate and the expected end state is unambiguous.
 func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed {
 	t.Helper()
@@ -92,15 +92,15 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 	periodStart := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2027, 7, 1, 0, 0, 0, 0, time.UTC)
 
-	cust, err := customerStore.Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_failover", DisplayName: "Failover",
-	})
-	if err != nil {
-		t.Fatalf("create customer: %v", err)
-	}
-
 	subIDs := make([]string, 0, n)
+	customerIDs := make([]string, 0, n)
 	for i := 0; i < n; i++ {
+		cust, err := customerStore.Create(ctx, tenantID, domain.Customer{
+			ExternalID: fmt.Sprintf("cus_failover_%03d", i), DisplayName: "Failover",
+		})
+		if err != nil {
+			t.Fatalf("create customer %d: %v", i, err)
+		}
 		plan, meter := failoverPlan(t, db, tenantID, fmt.Sprintf("failover-flat-%03d", i))
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 			Code:                      fmt.Sprintf("sub-failover-%03d", i),
@@ -120,12 +120,13 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
 		useEveryMonth(t, ctx, db, tenantID, cust.ID, meter, periodStart, billedCents)
 		subIDs = append(subIDs, sub.ID)
+		customerIDs = append(customerIDs, cust.ID)
 	}
 
 	return exactlyOnceSeed{
 		tenantID:    tenantID,
-		customerID:  cust.ID,
 		subIDs:      subIDs,
+		customerIDs: customerIDs,
 		periodStart: periodStart,
 		periodEnd:   periodEnd,
 		// One hour past close: every seeded sub is due for exactly one period.
@@ -135,9 +136,7 @@ func seedDueSubscriptions(t *testing.T, db *postgres.DB, n int) exactlyOnceSeed 
 	}
 }
 
-// failoverPlan makes a plan and returns its id and its meter's. Each
-// subscription has its own: a customer has at most one active subscription on
-// a plan.
+// failoverPlan makes a plan and returns its id and its meter's.
 func failoverPlan(t *testing.T, db *postgres.DB, tenantID, code string) (planID, meterID string) {
 	t.Helper()
 	plan, meter := billedPlan(t, postgres.WithLivemode(context.Background(), false), db, tenantID, code)
@@ -252,10 +251,10 @@ func runKilledLeaderTrial(t *testing.T, killAfter int) {
 		return total >= killAfter
 	})
 
-	// Hold the customer, then let the held subscriptions go: the leader's
-	// next close takes its subscription row and its invoice number, then
-	// waits at the invoice insert's customer key.
-	customerHold := beginHolding(t, db, seed.tenantID, `SELECT id FROM customers WHERE id = $1 FOR UPDATE`, seed.customerID)
+	// Hold the customers of the held subscriptions, then let those go: the
+	// leader's next close takes its subscription row and its invoice number,
+	// then waits at the invoice insert's customer key.
+	customerHold := beginHolding(t, db, seed.tenantID, `SELECT id FROM customers WHERE id = ANY($1) FOR UPDATE`, seed.customerIDs[killAfter:])
 	var holder int
 	if err := customerHold.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holder); err != nil {
 		t.Fatalf("read the holder's backend: %v", err)
@@ -369,15 +368,17 @@ func seedFailingHeadSubscription(t *testing.T, db *postgres.DB, seed exactlyOnce
 	t.Helper()
 	ctx := postgres.WithLivemode(context.Background(), false)
 	subStore := subscription.NewPostgresStore(db)
-	healthy, err := subStore.Get(ctx, seed.tenantID, seed.subIDs[0])
+	cust, err := customer.NewPostgresStore(db).Create(ctx, seed.tenantID, domain.Customer{
+		ExternalID: "cus_failover_failing", DisplayName: "Failover failing",
+	})
 	if err != nil {
-		t.Fatalf("read a seeded subscription: %v", err)
+		t.Fatalf("create customer: %v", err)
 	}
 	start, end := seed.periodStart.AddDate(0, -1, 0), seed.periodStart
 	planID, _ := failoverPlan(t, db, seed.tenantID, "failover-failing")
 	sub, err := subStore.Create(ctx, seed.tenantID, domain.Subscription{
 		Code: "sub-failover-failing", DisplayName: "Failover failing",
-		CustomerID:                healthy.CustomerID,
+		CustomerID:                cust.ID,
 		PlanID:                    planID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &start,

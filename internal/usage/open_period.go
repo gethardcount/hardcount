@@ -51,20 +51,18 @@ import (
 // than one period.
 //
 // If such an event's plan prices the meter but no price takes it, the close
-// logs its unpriced-usage WARN. One subscription's unchecked time wins over
-// another's flag (Later ranks above every flag): that subscription may bill
-// the event, so Hardcount found no reason for the customer as a whole.
+// logs its unpriced-usage WARN.
 //
 // The rule is one function, classify, shared by ingest and the held-usage
-// release. Ingest reads the open periods, with each plan's prices at its pin,
+// release. Ingest reads the open period, with each plan's prices at its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
 // Every writer of a period start (the cycle close, BillDueNow) commits in the
 // transaction that froze that window, after reading its usage. So when the
 // read shows the window frozen, it was frozen before this event existed, and
 // nothing counted it.
 //
-// The read is not a lock. A new subscription committed between the read and
-// the write can make a flag wrong: the stretch it opens can bill the event. The
+// The read is not a lock. A subscription created or canceled between the read
+// and the write can make a flag wrong: a new one can bill the event. The
 // LiteLLM door reads once per /spend request, so for it the gap is the
 // whole request.
 //
@@ -91,10 +89,7 @@ const (
 	BillingStatusOutsideSubscription = "outside_subscription"
 )
 
-// Class is where one usage row falls against a customer's open periods.
-// Higher wins when subscriptions disagree: a subscription that bills the row,
-// or still may, wins, then one that prices its meter, then one that held its
-// time.
+// Class is where one usage row falls against a customer's open period.
 type Class int
 
 const (
@@ -209,8 +204,8 @@ type Window struct {
 func (w Window) holds(at time.Time) bool  { return !at.Before(w.From) && at.Before(w.To) }
 func (s Stretch) holds(at time.Time) bool { return !at.Before(s.From) && at.Before(s.To) }
 
-// OpenPeriod is what classify needs from one active subscription. Build it
-// with OpenPeriodOf.
+// OpenPeriod is what classify needs from the customer's active subscription.
+// Build it with OpenPeriodOf.
 type OpenPeriod struct {
 	// Start and End are the current billing period [Start, End).
 	Start, End time.Time
@@ -256,9 +251,8 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 }
 
 // classify places one row of meter meterID at time at, with labels, against
-// periods.
-//
-// For each period:
+// p, the customer's open period:
+//   - no open period (p nil): Outside.
 //   - at >= End (the grace before End's invoice, or a close running late):
 //     Later, not checked. Never AfterClose: a later close bills it.
 //   - Start <= at < End: inPeriod.
@@ -266,24 +260,19 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 //     invoiced; what the current plans price does not change that.
 //   - else Outside.
 //
-// A price set whose pin is ahead answers InOpen (classOf). The highest class
-// over all periods wins, so another subscription whose open period bills
-// the row keeps it out of AfterClose.
-func classify(at time.Time, meterID string, labels map[string]any, periods []OpenPeriod) Class {
-	best := Outside
-	for _, p := range periods {
-		c := Outside
-		switch {
-		case !at.Before(p.End):
-			c = Later
-		case !at.Before(p.Start):
-			c = p.inPeriod(at, meterID, labels)
-		case p.Floor != nil && !at.Before(*p.Floor):
-			c = AfterClose
-		}
-		best = max(best, c)
+// A price set whose pin is ahead answers InOpen (classOf).
+func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod) Class {
+	switch {
+	case p == nil:
+		return Outside
+	case !at.Before(p.End):
+		return Later
+	case !at.Before(p.Start):
+		return p.inPeriod(at, meterID, labels)
+	case p.Floor != nil && !at.Before(*p.Floor):
+		return AfterClose
 	}
-	return best
+	return Outside
 }
 
 // inPeriod places a row Start <= at < End as the close bills the period:
@@ -320,16 +309,17 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 // against. Implemented in internal/api from the subscription store and the
 // pricing store.
 type OpenPeriodReader interface {
-	// OpenPeriods returns the OpenPeriod of every active subscription of the
-	// customer, with each plan's prices at its pins.
-	OpenPeriods(ctx context.Context, tenantID, customerID string) ([]OpenPeriod, error)
+	// OpenPeriod returns the OpenPeriod of the customer's active
+	// subscription, with each plan's prices at its pins; nil when they have
+	// none.
+	OpenPeriod(ctx context.Context, tenantID, customerID string) (*OpenPeriod, error)
 }
 
 // periodCache holds one request's open-period reads, so a batch reads each
-// customer's periods, and the prices they name, once. Every read still
+// customer's period, and the prices it names, once. Every read still
 // happens before the writes it classifies. Not for concurrent use.
 type periodCache struct {
-	periods map[string][]OpenPeriod
+	periods map[string]*OpenPeriod // by customer id; nil: read, and none
 }
 
 type periodCacheKey struct{}
@@ -338,34 +328,34 @@ type periodCacheKey struct{}
 // the ingest calls made with it. A door that ingests many rows one call at a
 // time (the LiteLLM callback) uses it for its request.
 func WithPeriodCache(ctx context.Context) context.Context {
-	return context.WithValue(ctx, periodCacheKey{}, &periodCache{periods: map[string][]OpenPeriod{}})
+	return context.WithValue(ctx, periodCacheKey{}, &periodCache{periods: map[string]*OpenPeriod{}})
 }
 
 func periodCacheFrom(ctx context.Context) *periodCache {
 	if c, ok := ctx.Value(periodCacheKey{}).(*periodCache); ok {
 		return c
 	}
-	return &periodCache{periods: map[string][]OpenPeriod{}}
+	return &periodCache{periods: map[string]*OpenPeriod{}}
 }
 
-// openPeriodsFor reads the customer's open periods before the write. With
-// no reader wired it reads nothing, and every row is Outside, answered with
-// no billing_status (markWritten). A failed read is returned as
+// openPeriodFor reads the customer's open period before the write. With no
+// reader wired it reads nothing, and every row is Outside, answered with no
+// billing_status (markWritten). A failed read is returned as
 // storeUnavailable: the doors answer 503 and nothing is written, the same
 // contract as a failed customer or meter lookup.
-func (s *Service) openPeriodsFor(ctx context.Context, tenantID, customerID string, cache *periodCache) ([]OpenPeriod, error) {
+func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string, cache *periodCache) (*OpenPeriod, error) {
 	if s.periods == nil {
 		return nil, nil
 	}
-	if periods, ok := cache.periods[customerID]; ok {
-		return periods, nil
+	if p, ok := cache.periods[customerID]; ok {
+		return p, nil
 	}
-	periods, err := s.periods.OpenPeriods(ctx, tenantID, customerID)
+	p, err := s.periods.OpenPeriod(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, storeUnavailable("open periods", err)
+		return nil, storeUnavailable("open period", err)
 	}
-	cache.periods[customerID] = periods
-	return periods, nil
+	cache.periods[customerID] = p
+	return p, nil
 }
 
 var unbilledEvents *prometheus.CounterVec

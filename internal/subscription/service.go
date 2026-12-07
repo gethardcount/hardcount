@@ -96,11 +96,8 @@ type Service struct {
 	customers CustomerReader
 	profiles  ProfileCurrencyReader
 	plans     PlanReader
-	// planMeters reads each plan's meters for the overlap guard
-	// (rejectMeterOverlap). Unwired (narrow unit tests), the guard is off.
-	planMeters PlanMeterReader
-	biller     Biller
-	dueBiller  DueBiller
+	biller    Biller
+	dueBiller DueBiller
 	// audit writes the audit rows of a cancel and a billing retry; the
 	// handler writes those of the operator's other writes. Every subscription
 	// event is queued in its write's transaction by the store
@@ -158,8 +155,6 @@ func (s *Service) SetCustomerReader(r CustomerReader) {
 // profile's currency. Nil-safe like the other readers here; production wires
 // the customer store via wire.go.
 type ProfileCurrencyReader interface {
-	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
-	// GetBillingProfileTx is GetBillingProfile on the caller's transaction.
 	GetBillingProfileTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.CustomerBillingProfile, error)
 }
 
@@ -168,16 +163,10 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 }
 
 // SetPlanReader wires the plan reader. With it, Create refuses an archived
-// plan and runs the meter-overlap check, and the timeline names plans.
-// Unwired (narrow unit tests), the service skips those; the store's own
-// meter check still runs. Production wires the pricing store via wire.go.
+// plan, and the timeline names plans. Unwired (narrow unit tests), the
+// service skips those. Production wires the pricing store via wire.go.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r
-}
-
-// SetPlanMeterReader wires the plan meter read the overlap guard uses.
-func (s *Service) SetPlanMeterReader(r PlanMeterReader) {
-	s.planMeters = r
 }
 
 // SetBiller wires the billing engine that writes a cancel's final invoice.
@@ -243,86 +232,26 @@ func (s *Service) readNewPlan(ctx context.Context, tenantID, planID string) (dom
 }
 
 // refuseOtherCurrency refuses target, a plan's currency, when the customer's
-// billing profile or another active subscription of the customer is in another
-// one. tx is the caller's transaction, and the reads are on it; nil reads on
-// connections of their own.
-func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, tenantID, customerID, excludeSubID, target string) error {
-	if target == "" {
+// billing profile is in another one. It reads the profile on tx, the
+// create's transaction.
+func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, customerID, target string) error {
+	if target == "" || s.profiles == nil {
 		return nil
 	}
-	if s.profiles != nil {
-		var bp domain.CustomerBillingProfile
-		var err error
-		if tx != nil {
-			bp, err = s.profiles.GetBillingProfileTx(ctx, tx, customerID)
-		} else {
-			bp, err = s.profiles.GetBillingProfile(ctx, tenantID, customerID)
-		}
-		switch {
-		case errors.Is(err, errs.ErrNotFound):
-			// No billing profile: no profile currency to agree with.
-		case err != nil:
-			return fmt.Errorf("currency pin: billing profile: %w", err)
-		default:
-			pc := strings.ToUpper(strings.TrimSpace(bp.Currency))
-			if pc != "" && pc != target {
-				return errs.InvalidState(fmt.Sprintf(
-					"the customer's billing profile is set to %s but this plan bills in %s — invoices would relabel amounts without conversion; change the profile currency or pick a %s plan",
-					pc, target, pc))
-			}
-		}
+	bp, err := s.profiles.GetBillingProfileTx(ctx, tx, customerID)
+	switch {
+	case errors.Is(err, errs.ErrNotFound):
+		// No billing profile: no profile currency to agree with.
+		return nil
+	case err != nil:
+		return fmt.Errorf("currency pin: billing profile: %w", err)
 	}
-	var others []SubPlanCurrency
-	var err error
-	if tx != nil {
-		others, err = s.store.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, excludeSubID)
-	} else {
-		others, err = s.store.CustomerSubPlanCurrencies(ctx, tenantID, customerID, excludeSubID)
-	}
-	if err != nil {
-		return fmt.Errorf("currency pin: customer subs: %w", err)
-	}
-	for _, o := range others {
-		oc := strings.ToUpper(strings.TrimSpace(o.Currency))
-		if oc != "" && oc != target {
-			return errs.InvalidState(fmt.Sprintf(
-				"this customer already has subscription %q billing in %s — a customer's subscriptions share one currency; use a %s plan or a separate customer",
-				o.SubCode, oc, oc))
-		}
+	if pc := strings.ToUpper(strings.TrimSpace(bp.Currency)); pc != "" && pc != target {
+		return errs.InvalidState(fmt.Sprintf(
+			"the customer's billing profile is set to %s but this plan bills in %s — invoices would relabel amounts without conversion; change the profile currency or pick a %s plan",
+			pc, target, pc))
 	}
 	return nil
-}
-
-// rejectMeterOverlap refuses a write that would let two live (active)
-// subscriptions of a customer bill the same meter. Usage is aggregated per
-// customer and meter, with no subscription filter (billing's engine.go,
-// AggregateForBillingPeriod). Overlapping meter sets would invoice the
-// same usage once per subscription, with no error.
-//
-// No database index limits a customer to one live subscription, so this check
-// is the rule. It refuses only the overlap that bills twice: subscriptions on
-// disjoint meters stay allowed.
-//
-// planID is the plan the create binds, already read by the caller. A
-// subscription that has planID is left out: the write answers
-// already_on_plan for it. Skipped when PlanReader
-// or PlanMeterReader isn't wired (narrow unit tests), like every guard here.
-func (s *Service) rejectMeterOverlap(ctx context.Context, tenantID, customerID, planID string) error {
-	if s.plans == nil || s.planMeters == nil {
-		return nil
-	}
-	meters, err := s.planMeters.PlanMeterIDs(ctx, tenantID, planID)
-	if err != nil {
-		return fmt.Errorf("read the meters of plan %s: %w", planID, err)
-	}
-	conflicts, err := s.store.FindMeterConflicts(ctx, tenantID, customerID, planID, meters)
-	if err != nil {
-		return err
-	}
-	if len(conflicts) == 0 {
-		return nil
-	}
-	return errMeterOverlap(conflicts[0].SubscriptionCode, conflicts[0].MeterID)
 }
 
 type CreateInput struct {
@@ -389,14 +318,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			return domain.Subscription{}, err
 		}
 		currency = strings.ToUpper(strings.TrimSpace(plan.Currency)) // a plan's currency never changes
-
-		// Double-billing guard: the plan's meters must be disjoint from those
-		// of the customer's other active subscriptions. The store checks
-		// again on the create's transaction, under the customer-rules lock
-		// (postgres.LockCustomerRulesTx).
-		if err := s.rejectMeterOverlap(ctx, tenantID, input.CustomerID, input.PlanID); err != nil {
-			return domain.Subscription{}, err
-		}
 	}
 
 	now := s.clock.Now(ctx)
@@ -431,12 +352,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		PlanID:                    input.PlanID,
 	}, func(tx *sql.Tx, created domain.Subscription) error {
 		// Currency pin (ADR-100): the plan must agree with the profile
-		// currency and the customer's other active subscriptions. It runs
-		// on the create's transaction, after the store took the
-		// customer-rules lock. Every writer of those inputs (a create, a
-		// billing-profile write) holds that lock until it commits, so these
-		// reads see every such write.
-		return s.refuseOtherCurrency(ctx, tx, tenantID, created.CustomerID, created.ID, currency)
+		// currency. It runs on the create's transaction, after the store
+		// took the customer-rules lock. A billing-profile write holds that
+		// lock until it commits, so this read sees every such write.
+		return s.refuseOtherCurrency(ctx, tx, created.CustomerID, currency)
 	})
 	if err != nil {
 		return domain.Subscription{}, err

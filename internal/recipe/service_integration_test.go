@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -285,8 +286,8 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	if recipePlan.Code != "ai_api_pro_2" {
 		t.Errorf("generated plan code: got %q, want ai_api_pro_2 (uniquified, incumbent never renamed)", recipePlan.Code)
 	}
-	if meters, err := f.pricingSvc.PlanMeterIDs(ctx, tenantID, recipePlan.ID); err != nil || len(meters) == 0 {
-		t.Errorf("generated plan must price the tokens meter — else usage silently bills $0 (meters %v, %v)", meters, err)
+	if prices, err := f.pricingSvc.PlanPricesAt(ctx, tenantID, recipePlan.ID, time.Now()); err != nil || len(prices) == 0 {
+		t.Errorf("generated plan must price the tokens meter — else usage silently bills $0 (prices %v, %v)", prices, err)
 	}
 
 	// The operator's plan is untouched.
@@ -297,8 +298,8 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	if got.Code != "ai_api_pro" || got.Name != "Operator Pro" {
 		t.Errorf("operator's plan was mutated: code=%s name=%s, want ai_api_pro/Operator Pro (never touched)", got.Code, got.Name)
 	}
-	if meters, err := f.pricingSvc.PlanMeterIDs(ctx, tenantID, pre.ID); err != nil || len(meters) != 0 {
-		t.Errorf("operator's plan gained prices: meters %v, %v", meters, err)
+	if prices, err := f.pricingSvc.PlanPricesAt(ctx, tenantID, pre.ID, time.Now()); err != nil || len(prices) != 0 {
+		t.Errorf("operator's plan gained prices: %v, %v", prices, err)
 	}
 }
 

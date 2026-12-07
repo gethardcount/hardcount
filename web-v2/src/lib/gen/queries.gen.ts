@@ -1368,16 +1368,15 @@ export const getGetCustomerUsageUrl = (id: string,
 }
 
 /**
- * Usage per meter on the customer's active subscriptions, priced the
+ * Usage per meter on the customer's active subscription, priced the
  * same way the invoice prices it. Send both `from` and `to`,
  * or neither.
  *
- * With neither, each subscription is rated over its own current billing
- * period, and `period` runs from the earliest start to the latest end of
- * those periods.
+ * With neither, the subscription is rated over its current billing
+ * period, and `period` is that period.
  *
  * With both, the window is `[from, to)`, at most one year long, and the
- * amounts are an estimate at each subscription's current prices.
+ * amounts are an estimate at the subscription's current prices.
  *
  * Decimal quantities are returned as strings. If the daily series fails
  * to load, `buckets` is empty and `warnings` says so.
@@ -5425,15 +5424,12 @@ export const getCreateSubscriptionUrl = () => {
 /**
  * Creates a subscription that bills a customer for one plan. It starts
  * now, `active` from today: its first period starts today in the
- * account's billing time zone. A customer who needs two plans gets two
- * subscriptions.
+ * account's billing time zone.
  *
- * The plan's currency must match the customer's billing profile and
- * the customer's other `active` subscriptions; canceled ones do not
- * count. The customer may have no other `active` subscription on the
- * plan, and the plan may not bill a meter
- * that another `active` subscription of the customer bills. The
- * customer and the plan must not be archived.
+ * A customer has one plan at a time: while they have an `active`
+ * subscription, a create answers `409` `customer_has_plan`. Canceled
+ * ones do not count. The plan's currency must match the customer's
+ * billing profile. The customer and the plan must not be archived.
  *
  * A subscription bills nothing when it is created: its first invoice
  * comes when its first period ends.

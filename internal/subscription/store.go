@@ -73,13 +73,6 @@ type Store interface {
 	// no live record; inTx is then not called.
 	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
 
-	// CustomerSubPlanCurrencies returns the distinct plan currencies of the
-	// customer's active subscriptions, leaving out excludeSubID ("" leaves out none). The customer currency pin
-	// (ADR-100) uses it to keep one customer's billing in one currency.
-	CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error)
-	// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
-	// transaction.
-	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error)
 	// CreateWithCheck inserts the subscription and runs check in the same
 	// transaction; check may be nil. An error from check rolls the create
 	// back.
@@ -87,9 +80,9 @@ type Store interface {
 	// The transaction takes the customer-rules lock
 	// (postgres.LockCustomerRulesTx) before the insert, and refuses an
 	// archived customer (InvalidState), one RLS does not show (NotFound), or
-	// one with another active subscription on the plan (already_on_plan).
-	// check runs under that lock, so Service.Create runs its currency check
-	// there.
+	// one with an active subscription already (AlreadyExists, code
+	// customer_has_plan). check runs under that lock, so Service.Create runs
+	// its currency check there.
 	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
@@ -130,22 +123,6 @@ type Store interface {
 	// transaction, and requires the same rows (ADR-139).
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
 	ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error)
-
-	// FindMeterConflicts returns, for each meter in meterIDs, the active
-	// subscriptions of the customer whose plan_id bills that meter. It backs the
-	// double-billing guard: usage is summed per customer and meter with no
-	// subscription filter, so two active subscriptions on one meter would
-	// each invoice the same usage. It leaves out a subscription that has
-	// planID as its plan.
-	FindMeterConflicts(ctx context.Context, tenantID, customerID, planID string, meterIDs []string) ([]MeterConflict, error)
-}
-
-// MeterConflict names one meter that a live subscription of the customer
-// already bills. Returned by FindMeterConflicts for the double-billing guard.
-type MeterConflict struct {
-	MeterID          string
-	SubscriptionID   string
-	SubscriptionCode string
 }
 
 // ListBillingFailing is the one value of ListFilter.Billing and of the

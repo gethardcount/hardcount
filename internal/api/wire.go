@@ -168,7 +168,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	subSvc.SetCustomerReader(customerStore)
 	subSvc.SetProfileReader(customerStore)
 	subSvc.SetPlanReader(pricingStore)
-	subSvc.SetPlanMeterReader(pricingStore)
 	creditStore := credit.NewPostgresStore(db)
 	creditSvc := credit.NewService(creditStore)
 	creditSvc.SetCustomerReader(customerStore)
