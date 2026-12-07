@@ -120,6 +120,11 @@ const PayUnavailableOnline = errs.CodeOnlinePaymentUnavailable
 // (domain.ErrBelowMinimumCharge): no card can pay it online.
 const PayUnavailableBelowMinimum = domain.BelowMinimumCode
 
+// PayUnavailablePaidFromCredit is pay_unavailable_reason for a usage invoice
+// that is owed (domain.Invoice.PaidFromCreditOnly): no card is charged for
+// it, and the customer's next credit purchase pays it.
+const PayUnavailablePaidFromCredit = domain.PaidFromCreditCode
+
 type Handler struct {
 	invoices    InvoiceResolver
 	customers   CustomerGetter
@@ -506,6 +511,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	belowMinimum := inv.BelowStripeMinimum()
+	fromCredit := inv.PaidFromCreditOnly() && inv.OpenForPayment() && inv.AmountDueCents > 0
 	respond.JSON(w, r, http.StatusOK, HostedInvoicePayload{
 		Invoice:              toViewInvoice(inv),
 		LineItems:            toViewLineItems(items),
@@ -514,7 +520,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		CreditNotes:          toViewCreditNotes(notes),
 		PayEnabled:           owed && online && !belowMinimum,
 		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
-		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum),
+		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum, fromCredit),
 		// resolveToken pinned the row's livemode onto the request ctx.
 		Livemode: live,
 	})
@@ -679,7 +685,8 @@ func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string
 // payable. Paid invoices aren't (already settled). Voided invoices aren't
 // (no longer owed).
 // amount_due=0 isn't payable either — that's a credit-fully-covered
-// invoice, not a Pay action.
+// invoice, not a Pay action. Nor is a usage invoice: no card is charged for
+// it (PaidFromCreditOnly).
 func payEnabled(inv domain.Invoice) bool {
 	// PaymentInFlight is load-bearing here, not decorative. An invoice whose
 	// payment is 'processing' or 'unknown' may have a live PaymentIntent, so the
@@ -689,7 +696,8 @@ func payEnabled(inv domain.Invoice) bool {
 	// one page a paying customer sees.
 	return inv.OpenForPayment() &&
 		inv.AmountDueCents > 0 &&
-		!inv.PaymentInFlight()
+		!inv.PaymentInFlight() &&
+		!inv.PaidFromCreditOnly()
 }
 
 // onlinePaymentReady reports whether the seller can take this invoice's
@@ -718,10 +726,13 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 }
 
 // payUnavailableReason is set only when money is owed but can't be paid
-// online, so the page can say "contact the seller" instead of nothing: the
-// amount is below Stripe's minimum charge, or onlinePaymentReady is false.
-func payUnavailableReason(owed, online, belowMinimum bool) string {
+// online, so the page says why instead of nothing: a usage invoice is paid
+// from credit (fromCredit), the amount is below Stripe's minimum charge, or
+// onlinePaymentReady is false.
+func payUnavailableReason(owed, online, belowMinimum, fromCredit bool) string {
 	switch {
+	case fromCredit:
+		return PayUnavailablePaidFromCredit
 	case owed && belowMinimum:
 		return PayUnavailableBelowMinimum
 	case owed && !online:

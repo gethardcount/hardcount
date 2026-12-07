@@ -36,8 +36,8 @@ test.describe('signed out', () => {
     await expect(page.getByRole('term').filter({ hasText: /^Amount due$/i }).locator('..')).toContainText(usd(invoice.amount_due_cents))
     // No tax, discount, credit or payment: one amount line, not three equal ones.
     await expect(page.getByRole('term').filter({ hasText: /^(Subtotal|Total)$/ })).toHaveCount(0)
-    // The e2e tenant has no Stripe keys: no Pay button, and the page says who to contact.
-    await expect(page.getByText(/Online payment isn.t set up for this invoice\. Contact /)).toBeVisible()
+    // A usage invoice: no Pay button, and the page says credit pays it.
+    await expect(page.getByText('The amount due is paid from your prepaid credit, and is taken from your next credit purchase.')).toBeVisible()
     await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
   })
 

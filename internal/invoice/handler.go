@@ -118,7 +118,7 @@ type PaymentCanceler interface {
 // (set by auth middleware) so the underlying enqueue / brand lookup
 // stamps the right tenant_settings + email_outbox row.
 type EmailSender interface {
-	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff bool) error
+	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error
 	// SendTopupOffer sends an unpaid top-up's link: "Buy prepaid credit".
 	// payCents is what the customer pays, credit what they get.
 	SendTopupOffer(ctx context.Context, tenantID, invoiceID, to string, cc []string, customerName string, payCents int64, credit domain.TopupCredit, currency, publicToken string) error
@@ -546,16 +546,16 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	// wrote the finalize audit row (finalizeHook). The tax retry finalizes a
 	// draft through the same hook, inside its tax write's transaction.
 
-	// Finalize emails nothing itself. A customer with a card is charged and
-	// gets the payment receipt (from the Stripe webhook), as in Stripe's
-	// charge_automatically model; one with no card is emailed the invoice,
-	// once, by the collector below. Operators can still send it explicitly
-	// via POST /{id}/send.
+	// Finalize emails nothing itself. The collector below emails the invoice
+	// once when no card pays it: a usage invoice, which credit pays, or a
+	// customer with no card. A customer whose card is charged gets the payment
+	// receipt (from the Stripe webhook), as in Stripe's charge_automatically
+	// model. Operators can still send it explicitly via POST /{id}/send.
 
 	// Collect now through the billing engine's one collector (credits, then
-	// the card, or the invoice email). The finalize write already queued
-	// the invoice, so if this is unwired or the process dies mid-call the
-	// auto-charge sweep collects it on its next tick. It runs on the
+	// the card for an operator's invoice, or the invoice email). The finalize
+	// write already queued the invoice, so if this is unwired or the process
+	// dies mid-call the auto-charge sweep collects it on its next tick. It runs on the
 	// request's instant, so the invoice email it may enqueue carries the
 	// invoice's billing anchor (ADR-104).
 	if h.collector != nil {
@@ -889,6 +889,17 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 			h.auditNoChargeCollect(r.Context(), tenantID, settled, "credit")
 		}
 		respond.JSON(w, r, http.StatusOK, settled)
+		return
+	}
+
+	// A usage invoice is paid from the customer's credit only: no card is
+	// charged for it. The credit applied above stays applied, and the rest
+	// is taken from their next credit purchase. Nothing was sent to Stripe,
+	// so the hold is released.
+	if inv.PaidFromCreditOnly() {
+		h.releaseCollectHold(r.Context(), tenantID, id, hold)
+		respond.ConflictCoded(w, r, "", domain.PaidFromCreditCode,
+			"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
 		return
 	}
 

@@ -50,13 +50,16 @@ export interface HostedInvoice {
   /**
      * True when the customer can pay online now: the invoice is
      * finalized, something is owed, no payment is in progress, the
-     * seller has Stripe connected for the invoice's mode, and Stripe's
+     * seller has Stripe connected for the invoice's mode, Stripe's
      * latest answer for the amount was not that it is below its
-     * minimum charge.
+     * minimum charge, and it is not a usage invoice.
      */
   pay_enabled: boolean;
   /**
      * Sent only when money is owed but can't be paid online:
+     * `paid_from_credit` for a usage invoice (one a subscription's
+     * billing made), which the customer's prepaid credit pays: what is
+     * due is taken from their next credit purchase;
      * `online_payment_unavailable` when the seller has no payment
      * provider connected for this mode, or the server has no
      * `HOSTED_INVOICE_BASE_URL` for Stripe to send the customer back

@@ -42,7 +42,7 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 // Both cases compare with `<=`, because a block is live at t when
 // t <= expires_at, which is the rule the drain uses. With `<`, a sweep that
 // runs before the close would retire a grant that expires at the due
-// instant, and the close would charge the card in full.
+// instant, and the close would leave the invoice owed in full.
 //
 // The hand-off between the two cases has no gap. The close moves the due
 // instant and inserts the invoice (a draft, or queued) in one transaction.
@@ -107,11 +107,16 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 }
 
 // CustomerDrawsPendingSQL is a FROM list of the invoices, aliased i, that are
-// still to draw on credit of the customer, given as SQL expressions: case (ii) of
-// CreditDrawOwedSQL for a grant with no expiry.
+// still to draw on credit of the customer, given as SQL expressions: each
+// usage invoice that is a draft or queued for collection. Only credit pays a
+// usage invoice (Invoice.PaidFromCreditOnly), so the gate and the live balance
+// count every one, a cancel's included. The expiry hold (case (ii) of
+// CreditDrawOwedSQL) keeps to the period invoices that draw as of issue.
 func CustomerDrawsPendingSQL(tenantID, customerID string) string {
-	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id, NULL::timestamptz AS expires_at) g
-		   JOIN invoices i ON ` + creditDrawPendingWhereSQL("g", "")
+	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id) g
+		   JOIN invoices i ON i.tenant_id = g.tenant_id AND i.customer_id = g.customer_id
+			   AND ` + PaidFromCreditOnlySQL("i") + `
+			   AND (i.status = 'draft' OR i.auto_charge_pending)`
 }
 
 // creditDrawPendingWhereSQL is the rule every form reads: an invoice row

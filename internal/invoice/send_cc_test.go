@@ -16,13 +16,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// ccCapturingSender records the cc list and written-off flag handed to
-// SendInvoice.
+// ccCapturingSender records the cc list and the flags handed to SendInvoice.
 type ccCapturingSender struct {
-	called     bool
-	to         string
-	cc         []string
-	writtenOff bool
+	called         bool
+	to             string
+	cc             []string
+	writtenOff     bool
+	paidFromCredit bool
 }
 
 func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, string, []string, string, int64, domain.TopupCredit, string, string) error {
@@ -30,11 +30,12 @@ func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, stri
 	return nil
 }
 
-func (c *ccCapturingSender) SendInvoice(_ context.Context, _, to string, cc []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff bool) error {
+func (c *ccCapturingSender) SendInvoice(_ context.Context, _, to string, cc []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit bool) error {
 	c.called = true
 	c.to = to
 	c.cc = cc
 	c.writtenOff = writtenOff
+	c.paidFromCredit = paidFromCredit
 	return nil
 }
 
@@ -143,21 +144,26 @@ func TestSendEmail_CCTriState(t *testing.T) {
 	}
 }
 
-// TestSendEmail_WrittenOffInvoiceSaysSo: an uncollectible invoice has no Pay
-// button on its hosted page (ADR-110), so its email must not offer "View &
-// pay". The handler tells the sender which invoice is written off.
-func TestSendEmail_WrittenOffInvoiceSaysSo(t *testing.T) {
+// TestSendEmail_SaysWhyThePageHasNoPay: the email must not offer "View & pay"
+// when the invoice's hosted page has no Pay button: a written-off invoice
+// (ADR-110), and a usage invoice, which is paid from credit (ADR-088). The
+// handler tells the sender which applies, for the operator's send and the
+// collector's email alike (both go through emailInvoice).
+func TestSendEmail_SaysWhyThePageHasNoPay(t *testing.T) {
 	for _, tc := range []struct {
-		status domain.InvoiceStatus
-		want   bool
+		name               string
+		status             domain.InvoiceStatus
+		reason             domain.InvoiceBillingReason
+		writtenOff, credit bool
 	}{
-		{domain.InvoiceUncollectible, true},
-		{domain.InvoiceFinalized, false},
+		{"written off", domain.InvoiceUncollectible, domain.BillingReasonManual, true, false},
+		{"made by hand", domain.InvoiceFinalized, domain.BillingReasonManual, false, false},
+		{"usage", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle, false, true},
 	} {
-		t.Run(string(tc.status), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
 			inv, err := store.Create(context.Background(), "t1", domain.Invoice{
-				InvoiceNumber: "INV-WO-" + string(tc.status), Status: tc.status,
+				InvoiceNumber: "INV-WO-" + tc.name, Status: tc.status, BillingReason: tc.reason,
 				PaymentStatus: domain.PaymentPending, CustomerID: "cus_cc", Currency: "USD",
 				TotalAmountCents: 10000, AmountDueCents: 10000,
 			})
@@ -170,8 +176,9 @@ func TestSendEmail_WrittenOffInvoiceSaysSo(t *testing.T) {
 			if rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`); rr.Code != http.StatusOK {
 				t.Fatalf("status %d; body=%s", rr.Code, rr.Body.String())
 			}
-			if !sender.called || sender.writtenOff != tc.want {
-				t.Errorf("sent %v with writtenOff %v, want %v", sender.called, sender.writtenOff, tc.want)
+			if !sender.called || sender.writtenOff != tc.writtenOff || sender.paidFromCredit != tc.credit {
+				t.Errorf("sent %v, writtenOff %v, paidFromCredit %v; want writtenOff %v, paidFromCredit %v",
+					sender.called, sender.writtenOff, sender.paidFromCredit, tc.writtenOff, tc.credit)
 			}
 		})
 	}

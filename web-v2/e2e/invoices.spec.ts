@@ -739,16 +739,29 @@ test('Add line item: adding again after a lost answer adds the line once, and th
 })
 
 // Collect payment charges the customer's card at once, so it asks first,
-// naming the amount and the card (C-01). The card list is stubbed in the
-// browser (CI connects no Stripe); Cancel sends nothing. A card the bank
-// refused for good gets no Collect button: the server refuses that charge
-// (#966) and the notice offers Update payment method instead.
-test('Collect payment asks first, naming the amount and the card, and is not offered on a card refused for good', async ({ page }) => {
-  const { customer, invoice } = await billedCustomer()
-  expect(invoice.status).toBe('finalized')
-  await page.route(url => url.pathname === `/v1/customers/${customer.id}/payment-methods`, route => route.fulfill({
-    json: { data: [{ id: 'pm_e2e', customer_id: customer.id, stripe_payment_method_id: 'pm_e2e', card_brand: 'visa', card_last4: '4242', is_default: true, created_at: new Date().toISOString() }], has_more: false },
+// naming the amount and the card (C-01). It is offered on an invoice you
+// made: a usage invoice is paid from credit, and no card is charged for it.
+// The card list is stubbed in the browser (CI connects no Stripe); Cancel
+// sends nothing. A card the bank refused for good gets no Collect button: the
+// server refuses that charge (#966) and the notice offers Update payment
+// method instead.
+test('Collect payment asks first, naming the amount and the card, and is not offered on a usage invoice or a card refused for good', async ({ page }) => {
+  const stubCard = (customerId: string) => page.route(url => url.pathname === `/v1/customers/${customerId}/payment-methods`, route => route.fulfill({
+    json: { data: [{ id: 'pm_e2e', customer_id: customerId, stripe_payment_method_id: 'pm_e2e', card_brand: 'visa', card_last4: '4242', is_default: true, created_at: new Date().toISOString() }], has_more: false },
   }))
+
+  // A usage invoice, card on file: the notice says credit pays it, and there
+  // is no Collect button.
+  const usage = await billedCustomer()
+  await stubCard(usage.customer.id)
+  await page.goto(`/invoices/${usage.invoice.id}`)
+  await expect(page.getByRole('heading', { level: 1, name: usage.invoice.invoice_number, exact: true })).toBeVisible()
+  await expect(page.getByText("Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.")).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Collect payment' })).toHaveCount(0)
+
+  const { customer, invoice } = await finalizedOneOff()
+  expect(invoice.status).toBe('finalized')
+  await stubCard(customer.id)
   const collects: string[] = []
   page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/collect')) collects.push(r.url()) })
 

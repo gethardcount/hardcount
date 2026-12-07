@@ -83,8 +83,8 @@ You create the setup and send the usage:
 Hardcount does the rest on its own:
 
 - At the end of each billing period it makes the invoice and its lines.
-- It uses any credit the customer holds, then charges the saved card
-  through Stripe.
+- It pays the invoice from the customer's credit. No card is charged for
+  it: what credit does not cover is taken from their next credit purchase.
 - It writes the credit ledger entries for credit used and credit expired.
 - It sends a webhook for each step that changes an invoice, a payment or a
   subscription. Credit used or expired sends no webhook of

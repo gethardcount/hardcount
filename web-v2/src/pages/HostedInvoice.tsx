@@ -96,9 +96,10 @@ interface HostedInvoicePayload {
     support_url?: string
   }
   pay_enabled: boolean
-  // "online_payment_unavailable" when the invoice is owed but can't be paid
-  // online: no payment provider connected, or no hosted invoice address on
-  // the server.
+  // Why an owed invoice can't be paid online: "paid_from_credit" (a usage
+  // invoice, which prepaid credit pays), "amount_below_minimum", or
+  // "online_payment_unavailable" (no payment provider connected, or no
+  // hosted invoice address on the server).
   pay_unavailable_reason?: string
   // Sent only for a top-up (an invoice that sells prepaid credit).
   topup?: HostedInvoiceTopup
@@ -732,9 +733,10 @@ export default function HostedInvoicePage() {
                 </div>
               )}
 
-            {/* Owed, but it can't be paid online: the seller has no payment
-                provider connected, or the amount is below the card minimum.
-                Say so instead of offering a Pay button that can only fail. */}
+            {/* Owed, but it can't be paid online: a usage invoice, which
+                prepaid credit pays; the seller has no payment provider
+                connected; or the amount is below the card minimum. Say so
+                instead of offering a Pay button that can only fail. */}
             {data.pay_unavailable_reason && (
               <div role="status" className="rounded-lg bg-muted px-4 py-3 text-sm text-foreground">
                 {payUnavailableCopy(seller, data.pay_unavailable_reason, subject)}

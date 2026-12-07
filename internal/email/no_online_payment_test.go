@@ -64,8 +64,8 @@ func assertNoPayWording(t *testing.T, part, body string) {
 // unchanged.
 func TestInvoiceEmail_NoOnlinePaymentOffersViewNotPay(t *testing.T) {
 	const hosted = "https://pay.example.com/invoice/tok"
-	subject, rawHTML, ctaURL, ctaLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, false)
-	text := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, false, false)
+	subject, rawHTML, ctaURL, ctaLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, false, false)
+	text := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, false, false, false)
 
 	if ctaURL != hosted || ctaLabel != "View invoice" {
 		t.Errorf("CTA %q %q, want View invoice on the hosted page", ctaLabel, ctaURL)
@@ -88,11 +88,11 @@ func TestInvoiceEmail_NoOnlinePaymentOffersViewNotPay(t *testing.T) {
 	}
 
 	// Control: with Stripe connected the email is unchanged.
-	_, rawPay, _, payLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, true)
+	_, rawPay, _, payLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, false, true)
 	if payLabel != "View & pay invoice" || !strings.Contains(rawPay, "Tap the button below to view or pay your invoice.") || strings.Contains(rawPay, escape(payAsArranged)) {
 		t.Errorf("CONTROL: with Stripe the CTA is %q and the body:\n%s", payLabel, rawPay)
 	}
-	if payText := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, false, true); !strings.Contains(payText, "View or pay online: "+hosted) || strings.Contains(payText, payAsArranged) {
+	if payText := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, false, false, true); !strings.Contains(payText, "View or pay online: "+hosted) || strings.Contains(payText, payAsArranged) {
 		t.Errorf("CONTROL: with Stripe the text part is:\n%s", payText)
 	}
 }
@@ -110,13 +110,13 @@ func TestInvoiceEmail_SettledAndWrittenOffIgnoreTheStripeConnection(t *testing.T
 		{"settled and written off", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s1, h1, u1, l1 := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, tc.zeroDue, tc.writtenOff, true)
-			s2, h2, u2, l2 := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, tc.zeroDue, tc.writtenOff, false)
+			s1, h1, u1, l1 := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, tc.zeroDue, tc.writtenOff, false, true)
+			s2, h2, u2, l2 := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, tc.zeroDue, tc.writtenOff, false, false)
 			if s1 != s2 || h1 != h2 || u1 != u2 || l1 != l2 {
 				t.Errorf("HTML part changes with the Stripe connection:\nwith:    %q %q\n%s\nwithout: %q %q\n%s", l1, u1, h1, l2, u2, h2)
 			}
-			t1 := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, tc.zeroDue, tc.writtenOff, true)
-			t2 := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, tc.zeroDue, tc.writtenOff, false)
+			t1 := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, tc.zeroDue, tc.writtenOff, false, true)
+			t2 := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, tc.zeroDue, tc.writtenOff, false, false)
 			if t1 != t2 {
 				t.Errorf("text part changes with the Stripe connection:\nwith:\n%s\nwithout:\n%s", t1, t2)
 			}
@@ -226,7 +226,7 @@ func TestSendInvoice_StripeCheckFailureSendsNothing(t *testing.T) {
 			if tc.check != nil {
 				s.SetStripeReadiness(tc.check)
 			}
-			err := s.SendInvoice(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", nil, "tok_abc", false)
+			err := s.SendInvoice(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", nil, "tok_abc", false, false)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("invoice send error %v, want %v", err, tc.want)
 			}
@@ -258,7 +258,7 @@ func TestSendInvoice_AsksTheStripeCheckOnlyWhenItWouldOfferToPay(t *testing.T) {
 			s.hostedInvoiceBaseURL = "https://pay.example.com"
 			check := &stripeCheck{err: errors.New("db down")}
 			s.SetStripeReadiness(check)
-			if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", tc.dueCents, "usd", nil, tc.token, tc.writtenOff); err != nil {
+			if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", tc.dueCents, "usd", nil, tc.token, tc.writtenOff, false); err != nil {
 				t.Fatalf("send: %v", err)
 			}
 			if n := len(check.askedModes()); n != 0 {

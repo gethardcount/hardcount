@@ -1625,7 +1625,7 @@ func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID,
 // TestRetryTax_AutoFinalize_QueuesForCollection pins the handoff between the
 // tax reconciler and the auto-charge sweep. RetryTax auto-finalizes an engine
 // invoice the moment tax resolves — but finalizing is not collecting: nothing
-// charges the card or emails the customer. The ONLY thing
+// applies credit or emails the customer. The ONLY thing
 // that re-drives collection afterwards is auto_charge_pending, which is what
 // the sweep lists on (ListAutoChargePending).
 //

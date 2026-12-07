@@ -1450,6 +1450,7 @@ components:
         - dispute_won_after_loss
         - refunded_in_stripe
         - amount_below_minimum
+        - paid_from_credit
       description: |
         Why an invoice needs your attention, as a closed code. A code is never
         reused for another meaning; a retired code stays reserved
@@ -1552,6 +1553,11 @@ components:
           otherwise asks Stripe again. Stripe's answer can change (for a
           converted charge the minimum is the settlement currency's), and a
           different answer ends this reason.
+        - `paid_from_credit`: a usage invoice (one a subscription's billing
+          made) that the customer's credit does not cover yet. No card is
+          charged for it: each billing run applies the customer's credit, and
+          what is left is taken from their next credit purchase. Record a
+          payment made another way, or void it.
 
     RecoveryWarning:
       type: object
@@ -2184,15 +2190,19 @@ components:
           type: boolean
           description: |
             True while the invoice is queued for the automatic charge, which
-            applies credit and charges the saved card. Absent when false.
+            applies credit and then charges the saved card. A usage invoice
+            (one a subscription's billing made) is never charged to a card:
+            it stays queued until credit pays it. Absent when false.
         invoice_emailed_at:
           type: string
           format: date-time
           description: |
             When Hardcount itself emailed the customer this invoice, because
-            no card could pay it: none was on file, or Stripe is not
-            connected for the invoice's mode. The email is sent once. An invoice you email with `POST /v1/invoices/{id}/send`
-            does not set it. Absent until then. On an invoice whose
+            no card pays it. That is so for a usage invoice, which credit
+            pays, and for an invoice whose customer had no card on file or
+            whose mode has no Stripe connected. The email is sent once. An
+            invoice you email with `POST /v1/invoices/{id}/send` does not
+            set it. Absent until then. On an invoice whose
             card-update email went out before the upgrade that removed it,
             it is when that email was sent.
         provider_payment_status:
@@ -7745,14 +7755,17 @@ components:
           description: |
             True when the customer can pay online now: the invoice is
             finalized, something is owed, no payment is in progress, the
-            seller has Stripe connected for the invoice's mode, and Stripe's
+            seller has Stripe connected for the invoice's mode, Stripe's
             latest answer for the amount was not that it is below its
-            minimum charge.
+            minimum charge, and it is not a usage invoice.
         pay_unavailable_reason:
           type: string
-          enum: [online_payment_unavailable, amount_below_minimum]
+          enum: [online_payment_unavailable, amount_below_minimum, paid_from_credit]
           description: |
             Sent only when money is owed but can't be paid online:
+            `paid_from_credit` for a usage invoice (one a subscription's
+            billing made), which the customer's prepaid credit pays: what is
+            due is taken from their next credit purchase;
             `online_payment_unavailable` when the seller has no payment
             provider connected for this mode, or the server has no
             `HOSTED_INVOICE_BASE_URL` for Stripe to send the customer back
@@ -10496,8 +10509,9 @@ paths:
         "409":
           description: |
             The invoice cannot be paid now. The code says why:
-            `not_payable` when it is not finalized, nothing is owed, or its
-            payment status is `processing` or `unknown`.
+            `not_payable` when it is not finalized, nothing is owed, its
+            payment status is `processing` or `unknown`, or it is a usage
+            invoice, which the customer's prepaid credit pays.
             `payment_in_progress` when another payment for it has started.
             `online_payment_unavailable` when the seller has no Stripe keys
             for the invoice's mode, or the server has no
@@ -16610,7 +16624,10 @@ paths:
            nothing left due, is marked paid the same way, and no credit is
            applied again.
         2. Otherwise Hardcount charges the remaining amount to the customer's
-           saved payment method with a Stripe PaymentIntent.
+           saved payment method with a Stripe PaymentIntent. A usage invoice
+           (one a subscription's billing made) is never charged to a card:
+           Collect answers `409` `paid_from_credit`, and what is left is
+           taken from the customer's next credit purchase.
 
         A paid invoice sends the `invoice.paid` webhook event (and
         `payment.succeeded` for a card payment). A payment Stripe is still
@@ -16731,7 +16748,10 @@ paths:
             it answers the same, read the invoice.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
-            Stripe (within about an hour). Code `amount_below_minimum`: the amount is below Stripe's minimum
+            Stripe (within about an hour). Code `paid_from_credit`: a usage
+            invoice, which no card is charged for; the credit applied first
+            stays applied, and what is left is taken from the customer's next
+            credit purchase. Code `amount_below_minimum`: the amount is below Stripe's minimum
             charge, so nothing was charged; the invoice stays open with
             `payment_status` `pending`. Collect
             applies the credit balance first and asks Stripe each time
@@ -18511,16 +18531,20 @@ paths:
         automatic charge):
         1. The customer's credit balance is applied. If it covers the amount
            due, the invoice is marked paid and no card is charged.
-        2. Otherwise the saved card is charged with a Stripe PaymentIntent.
+        2. A usage invoice, one the billing engine made for a subscription,
+           is paid from credit only: no card is charged for it. What is left
+           stays due and queued, and the customer's next credit purchase
+           pays it.
+        3. Otherwise the saved card is charged with a Stripe PaymentIntent.
            A successful charge marks the invoice paid, sends `invoice.paid`
            and `payment.succeeded`, and queues a receipt email to the
            customer when they have an email address. A declined charge sets
            `payment_status` to `failed`, sends `payment.failed`, and emails
            the customer.
-        3. When no card can pay it (none is on file, or Stripe is not
-           connected for the invoice's mode), the customer is emailed the
-           invoice, once, when they have an email address and the server can
-           send email. `invoice_emailed_at` records it.
+        4. When no card pays it (a usage invoice, no card on file, or Stripe
+           not connected for the invoice's mode), the customer is emailed
+           the invoice, once, when they have an email address and the server
+           can send email. `invoice_emailed_at` records it.
 
         The response is the invoice after collection: paid, failed, or still
         queued. A collection step that does not finish is not an error

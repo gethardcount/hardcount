@@ -99,6 +99,86 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00279: usage invoices are paid from credit only
+
+**No card is charged for an invoice a subscription's billing makes.** The
+customer's prepaid credit pays it: each billing run applies their credit to
+it, and what credit does not cover is taken from their next credit purchase.
+Until then the invoice stays open, and its page has no **Pay** button. You
+can still record a payment made another way, or void it. Invoices you make
+by hand, and top-ups, are charged to a card as before. A Stripe payment page
+a customer opened on v0.12.0 closes an hour after it opened; a payment made
+on it before then pays the invoice, once.
+
+**The upgrade puts each open usage invoice back in line for credit:** one a
+bank declined, and one taken out of collection. The first billing run after
+the upgrade, within the hour, applies the customer's credit to it:
+
+- Acme has a declined invoice for $40.00 and $100.00 of credit. After the
+  run, the invoice is paid and Acme has $60.00 of credit. Acme's live
+  balance shows $60.00 from the upgrade on.
+- Bolt has a declined invoice for $40.00 and $10.00 of credit. After the
+  run, Bolt has $0.00 and the invoice has $30.00 due. Bolt's next purchase
+  of $50.00 of credit pays it, and leaves Bolt $20.00.
+
+No customer's access changes on the day: on v0.12.0 no customer has **Stop
+when credit runs out** on (migration 00264 adds it, off for every customer
+there is). Once you switch it on for Bolt, the gate counts the $30.00
+against Bolt's credit, and refuses Bolt until a purchase leaves more than
+$30.00.
+
+That first run also emails the invoice once to the customer of each one
+that credit does not pay in full and that was never emailed: "The amount due
+is paid from your prepaid credit, and is taken from your next credit
+purchase." An invoice credit pays in full is marked paid, with no email.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database
+owner. It lists each invoice the upgrade puts back in line, with its
+customer's credit today in the invoice's currency. An empty
+`invoice_emailed_at` means the customer is emailed if credit does not pay
+it all:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT i.tenant_id, i.livemode, c.external_id AS customer, i.invoice_number,
+       i.amount_due_cents, i.currency, i.payment_status, i.invoice_emailed_at,
+       (SELECT COALESCE(sum(l.amount_cents), 0) FROM customer_credit_ledger l
+         WHERE l.tenant_id = i.tenant_id AND l.customer_id = i.customer_id
+           AND l.currency = i.currency) AS credit_cents
+FROM invoices i
+JOIN customers c ON c.id = i.customer_id
+WHERE i.status = 'finalized'
+  AND COALESCE(i.billing_reason, '') NOT IN ('', 'manual', 'topup')
+  AND (i.payment_status = 'failed' OR (i.payment_status = 'pending' AND NOT i.auto_charge_pending))
+ORDER BY i.tenant_id, i.livemode DESC, c.external_id, i.invoice_number;
+```
+
+For an invoice you do not want paid from credit, void it or record its
+payment on v0.12.0 before you upgrade.
+
+**Check too that no card payment on a usage invoice waits for Stripe's
+answer,** on v0.12.0. The upgrade stops while one does: after it, a decline
+would leave the invoice failed, where no credit pays it.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT count(*) FROM invoices
+WHERE status = 'finalized'
+  AND COALESCE(billing_reason, '') NOT IN ('', 'manual', 'topup')
+  AND payment_status IN ('processing', 'unknown');
+```
+
+**You see:** a `count` column with one number. Above 0, leave v0.12.0
+running and count again later: a card payment is answered within about an
+hour, and a bank debit can take days. At 0, upgrade.
+
+**If the upgrade stopped here,** with `migration 00279 stops charging cards
+for usage invoices, and these wait for a card payment's answer`, it changed
+nothing, and the migrations before it stay applied. v0.12.0 does not run on
+this database, and no statement can stand in for Stripe's answer. Restore
+the backup you took before the upgrade, start v0.12.0, and upgrade again
+once the count is 0.
+
 ### Migration 00278: automatic payment retries are removed
 
 Hardcount no longer retries a declined payment on a schedule, sends payment
@@ -109,6 +189,9 @@ payment** records money received another way, and **Void invoice** cancels
 it. Home shows a line for the open invoices with a failed payment, which
 opens the list. The customer still gets one payment-failed email for each declined
 charge, with a **Pay invoice** button when `HOSTED_INVOICE_BASE_URL` is set.
+This is for an invoice you made by hand: a declined usage invoice is paid
+from the customer's credit after this upgrade
+([Migration 00279](#migration-00279-usage-invoices-are-paid-from-credit-only)).
 
 **Before you upgrade, list the invoices still being retried,** on v0.12.0
 and as the database owner. After the upgrade nothing charges them again on

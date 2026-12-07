@@ -7819,7 +7819,10 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  *    nothing left due, is marked paid the same way, and no credit is
  *    applied again.
  * 2. Otherwise Hardcount charges the remaining amount to the customer's
- *    saved payment method with a Stripe PaymentIntent.
+ *    saved payment method with a Stripe PaymentIntent. A usage invoice
+ *    (one a subscription's billing made) is never charged to a card:
+ *    Collect answers `409` `paid_from_credit`, and what is left is
+ *    taken from the customer's next credit purchase.
  *
  * A paid invoice sends the `invoice.paid` webhook event (and
  * `payment.succeeded` for a card payment). A payment Stripe is still
@@ -9497,16 +9500,20 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  * automatic charge):
  * 1. The customer's credit balance is applied. If it covers the amount
  *    due, the invoice is marked paid and no card is charged.
- * 2. Otherwise the saved card is charged with a Stripe PaymentIntent.
+ * 2. A usage invoice, one the billing engine made for a subscription,
+ *    is paid from credit only: no card is charged for it. What is left
+ *    stays due and queued, and the customer's next credit purchase
+ *    pays it.
+ * 3. Otherwise the saved card is charged with a Stripe PaymentIntent.
  *    A successful charge marks the invoice paid, sends `invoice.paid`
  *    and `payment.succeeded`, and queues a receipt email to the
  *    customer when they have an email address. A declined charge sets
  *    `payment_status` to `failed`, sends `payment.failed`, and emails
  *    the customer.
- * 3. When no card can pay it (none is on file, or Stripe is not
- *    connected for the invoice's mode), the customer is emailed the
- *    invoice, once, when they have an email address and the server can
- *    send email. `invoice_emailed_at` records it.
+ * 4. When no card pays it (a usage invoice, no card on file, or Stripe
+ *    not connected for the invoice's mode), the customer is emailed
+ *    the invoice, once, when they have an email address and the server
+ *    can send email. `invoice_emailed_at` records it.
  *
  * The response is the invoice after collection: paid, failed, or still
  * queued. A collection step that does not finish is not an error

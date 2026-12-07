@@ -317,8 +317,8 @@ variable into the JSON for you.
    output tokens at $15.00 per million, the same as the preview. Each line
    says "canceled mid-period" because the cancel ended the month early; an
    invoice issued at the end of a month has no such words. "Finalized"
-   means issued and no longer a draft. Nothing is charged: no Stripe
-   account is connected, and ACME Corp has no card.
+   means issued and no longer a draft. Nothing is charged: an invoice for
+   usage is paid from the customer's prepaid credit, and ACME Corp has none.
 
 8. **Open the invoice in the dashboard.** Sign in first.
 
@@ -336,11 +336,11 @@ variable into the JSON for you.
 
    Open it, and you see the invoice for ACME Corp, with the two token lines
    and $6.00 due. The dashboard marks an invoice that is finalized and not
-   paid as **Open**. A yellow **No payment method** notice says Stripe isn't
-   connected in this mode, so no card can be added online. Its second line
-   says the server can't send email. Without Stripe, Hardcount emails the
-   customer the invoice itself, with a link to view it, but the quick start
-   sets up no email server, so nothing was sent. To see
+   paid as **Open**. A **Paid from credit** notice says the amount due is
+   taken from the customer's next credit purchase: no card is charged for an
+   invoice for usage. Hardcount emails the customer the invoice once, with a
+   link to view it, but the quick start sets up no email server, so nothing
+   was sent. To see
    the PDF, open the **⋯** menu next to **Audit log** and choose **Preview
    PDF**.
 
@@ -358,7 +358,7 @@ variable into the JSON for you.
 
 **Next:**
 
-- Charge this invoice to a test card:
+- Take card payments for credit:
   [Connect Stripe and take card payments](guides/connect-stripe.md).
 - Sell a customer credit they pay for up front, which their invoices draw down:
   [Sell prepaid credit](guides/sell-prepaid-credit.md).

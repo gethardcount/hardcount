@@ -263,11 +263,12 @@ func (r *usageCancelRig) emailed(invoiceID string) int {
 }
 
 // A mid-period cancel bills the usage so far on a final invoice and collects
-// it in full: with a card, one charge of 3000c; with none, the invoice email
-// once.
+// it: a usage invoice is paid from credit only, so with a card on file or
+// not, nothing is charged, the customer is emailed the invoice once, and it
+// stays queued for their next credit.
 //
 // Mutation seam: in subscription.Service.cancelOnce, drop the
-// collectFinalInvoice call → no charge and no email.
+// collectFinalInvoice call → no email.
 func TestCancel_FinalInvoiceBillsTheUsageAndIsCollected(t *testing.T) {
 	const usageCents = 3000
 	db := testutil.SetupTestDB(t)
@@ -282,17 +283,8 @@ func TestCancel_FinalInvoiceBillsTheUsageAndIsCollected(t *testing.T) {
 					final.TotalAmountCents, final.CreditsAppliedCents, final.AmountDueCents, usageCents)
 			}
 			charges, emailed := r.charger.charges(final.ID), r.emailed(final.ID)
-			if card {
-				if len(charges) != 1 || charges[0] != usageCents {
-					t.Errorf("card on file: final invoice charges = %v, want one charge of %dc", charges, usageCents)
-				}
-			} else {
-				if len(charges) != 0 {
-					t.Errorf("no card: final invoice charges = %v, want none", charges)
-				}
-				if emailed != 1 {
-					t.Errorf("no card: final invoice emailed %d times, want once", emailed)
-				}
+			if len(charges) != 0 || emailed != 1 || !final.AutoChargePending {
+				t.Errorf("final invoice charges = %v, emailed %d times, queued %v; want none, once, queued", charges, emailed, final.AutoChargePending)
 			}
 		})
 	}

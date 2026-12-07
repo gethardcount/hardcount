@@ -2,19 +2,20 @@
 
 Hardcount turns what your customers use into a paid invoice. Your app tells
 Hardcount what each customer used. Hardcount counts it, prices it, makes the
-invoice, and charges the card through Stripe. When a payment fails, Hardcount
-emails the customer and lists the invoice for you on Home.
+invoice, and pays it from the credit the customer bought in advance. They buy
+that credit by card, through Stripe. What their credit does not cover is
+taken from their next purchase.
 
-Think of a taxi meter. It counts the distance, the fare card says what each
-kilometre costs, and at the end you get a receipt and pay by card. Hardcount
-does the same for usage, such as AI tokens or API calls.
+Think of a taxi with a prepaid account. The meter counts the distance, the
+rate card says what each kilometre costs, and at the end the fare comes off
+your prepaid balance. Hardcount does the same for usage, such as AI tokens or API calls.
 
 ```mermaid
 flowchart TB
     A["Your app"] -->|"usage event"| B["Meter<br/>counts it"]
     B -->|"quantity"| C["Price<br/>turns it into money"]
     C -->|"period ends"| D["Invoice"]
-    D -->|"saved card"| E["Stripe charge"]
+    D -->|"amount due"| E["Prepaid credit<br/>pays it"]
 ```
 
 ## Prepaid credit comes first
@@ -72,27 +73,27 @@ usage and never refuses it
    **You see:** the invoice under **Invoices**. Its page shows each line,
    and its **⋯** menu has the PDF.
 
-5. **Credit pays first, then Stripe charges the card.** Right after the
-   invoice is finalized, Hardcount uses any credit the customer holds, such as
-   credit the customer paid for in advance (a top-up), to lower the
-   amount due. So the
-   `invoice.finalized` webhook shows the amount before credit. If credit
-   covers it all, the invoice is marked paid with no charge. Otherwise, if
-   the customer has a saved card and your Stripe account is connected,
-   Hardcount asks Stripe to charge that card for what is left. With no saved
-   card, the invoice waits for one: once email is set up, Hardcount emails the
-   customer the invoice, and once they add a card, the next billing run
-   charges it.
+5. **Credit pays the invoice.** Right after the invoice is finalized,
+   Hardcount uses the credit the customer paid for in advance (a top-up) to
+   lower the amount due. So the `invoice.finalized` webhook shows the amount
+   before credit. If credit covers it all, the invoice is marked paid. No card
+   is charged for it: what credit does not cover stays due, each billing run
+   applies the customer's credit again, and their next credit purchase pays
+   it. Once email is set up, Hardcount emails the customer the invoice once,
+   saying so.
 
-   **You see:** the invoice reads **Paid**, with a "Credits applied" line
-   if credit paid part of it. The payment shows in your Stripe dashboard.
+   **You see:** the invoice reads **Paid**, with a "Credits applied" line.
+   One that credit does not cover yet stays open, with the notice **Paid from
+   credit**. Until it is paid, Hardcount's gate counts its amount due against
+   the customer's credit.
 
-6. **A failed payment waits for you.** When a charge fails, Hardcount sends a
-   `payment.failed` webhook and, once email is set up, emails the customer.
-   Nothing charges the invoice again on its own. **Collect payment** on the
-   invoice's page charges the card again, first using any credit the
-   customer got since; you can also record a payment made another way, or
-   void the invoice.
+6. **A failed card payment waits for you.** An invoice you make by hand is
+   charged to the customer's saved card, after their credit. When that charge
+   fails, Hardcount sends a `payment.failed` webhook and, once email is set
+   up, emails the customer. Nothing charges the invoice again on its own.
+   **Collect payment** on the invoice's page charges the card again, first
+   using any credit the customer got since; you can also record a payment
+   made another way, or void the invoice.
 
    **You see:** a line on **Home** for the open invoices with a failed
    payment. The invoice's page says what failed and what to do.

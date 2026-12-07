@@ -223,6 +223,15 @@ func (x *expiryEnv) invoiceByID(t *testing.T, id string) domain.Invoice {
 	return inv
 }
 
+// leftDue checks a usage invoice after its collection: no card was charged
+// for it, and want, what credit did not cover, is still due.
+func (x *expiryEnv) leftDue(t *testing.T, label string, inv domain.Invoice, want int64) {
+	t.Helper()
+	if got := x.charger.charges(inv.ID); len(got) != 0 || inv.AmountDueCents != want {
+		t.Errorf("%s: card charges = %v, amount due = %d; want none, and %d due", label, got, inv.AmountDueCents, want)
+	}
+}
+
 func equalCharges(got []int64, want ...int64) bool {
 	if len(got) != len(want) {
 		return false
@@ -240,14 +249,14 @@ func equalCharges(got []int64, want ...int64) bool {
 // as a failure while the tick still goes on to its expiry step). The
 // customer's $30.00 commit expires six hours into the retry ladder, and the
 // hourly expiry sweep runs. Then the cause is fixed and the operator retries
-// billing. The $49.00 period invoice draws the whole grant, the card is
-// charged $19.00, and nothing is left to expire.
+// billing. The $49.00 period invoice draws the whole grant, $19.00 is left
+// due, and nothing is left to expire.
 //
 // A grant that expires exactly at the period end (a dashboard grant valid
 // through the period's last day) is held and drawn the same way.
 //
 // Fails before the fix: the sweep retired the grant, the close drew nothing,
-// and the card was charged $49.00. The at-the-period-end case also fails
+// and $49.00 was left. The at-the-period-end case also fails
 // before the 2026-10-22 amendment (the hold and the drain were strict).
 func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 	for _, tc := range []struct {
@@ -295,9 +304,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 			if inv.TotalAmountCents != 4900 || inv.CreditsAppliedCents != 3000 {
 				t.Errorf("invoice total/credits applied = %d/%d, want 4900/3000 (the grant was live at the period end)", inv.TotalAmountCents, inv.CreditsAppliedCents)
 			}
-			if got := x.charger.charges(inv.ID); !equalCharges(got, 1900) {
-				t.Errorf("card charges = %v, want [1900] (total less the grant)", got)
-			}
+			x.leftDue(t, "the period invoice", inv, 1900)
 			x.expire(t)
 			if sum, n, expired := x.ledger(t, x.custID); sum != 0 || n != 0 || expired != 0 {
 				t.Errorf("ledger after the close: sum=%d expiry entries=%d expired=%d, want 0/0/0 (the grant paid the period; nothing was left to expire)", sum, n, expired)
@@ -316,7 +323,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 // at the same instant tests expiry when it is collected, and so does nothing
 // differently; nor does a cycle invoice issued after the grant expired.
 //
-// Fails before the fix: the sweep drew nothing and charged $50.00 each.
+// Fails before the fix: the sweep drew nothing, and $50.00 was left each.
 // Mutation: pass `at` instead of issued_at to the drain.
 func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 	x := newExpiryEnv(t, "Expiry Sweep Collect", nil)
@@ -362,8 +369,13 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		if inv.CreditsAppliedCents != tc.drawn {
 			t.Errorf("%s: credits applied = %d, want %d", tc.name, inv.CreditsAppliedCents, tc.drawn)
 		}
-		if got := x.charger.charges(inv.ID); !equalCharges(got, 5000-tc.drawn) {
-			t.Errorf("%s: card charges = %v, want [%d]", tc.name, got, 5000-tc.drawn)
+		if tc.reason == domain.BillingReasonManual {
+			// An operator's invoice is charged to the card for the rest.
+			if got := x.charger.charges(inv.ID); !equalCharges(got, 5000) {
+				t.Errorf("%s: card charges = %v, want [5000]", tc.name, got)
+			}
+		} else {
+			x.leftDue(t, tc.name, inv, 5000-tc.drawn)
 		}
 		if tc.drawn == 0 {
 			continue
@@ -389,8 +401,8 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 // the grant.
 //
 // Fails before the fix. Needs both halves: the hold (the draft, then the
-// queued invoice) and the draw at issued_at; remove either and the card is
-// charged $49.00.
+// queued invoice) and the draw at issued_at; remove either and $49.00 is
+// left due.
 func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
 	taxp := &outageTax{Provider: tax.NewNoneProvider()}
 	taxp.down.Store(true)
@@ -430,9 +442,7 @@ func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
 	if inv.CreditsAppliedCents != 3000 {
 		t.Errorf("credits applied = %d, want 3000 (the grant was live at the period end)", inv.CreditsAppliedCents)
 	}
-	if got := x.charger.charges(inv.ID); !equalCharges(got, 1900) {
-		t.Errorf("card charges = %v, want [1900]", got)
-	}
+	x.leftDue(t, "the period invoice", inv, 1900)
 }
 
 // TestExpiryVsCloseCollect_NoGapInTheHandoff: the expiry sweep runs while a
@@ -443,7 +453,7 @@ func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
 //
 // Fails before the fix. Mutation: drop `auto_charge_pending` from the hold;
 // a sweep between the close commit and the draw then retires the grant and
-// the card is charged in full.
+// the whole amount is left due.
 func TestExpiryVsCloseCollect_NoGapInTheHandoff(t *testing.T) {
 	x := newExpiryEnv(t, "Expiry Close Handoff", nil)
 	const total = int64(4900)
@@ -499,15 +509,9 @@ func TestExpiryVsCloseCollect_NoGapInTheHandoff(t *testing.T) {
 		if inv.CreditsAppliedCents != want {
 			t.Errorf("%s: credits applied = %d, want %d", label, inv.CreditsAppliedCents, want)
 		}
-		var wantCharges []int64
-		if total > want {
-			wantCharges = []int64{total - want}
-		}
-		if got := x.charger.charges(inv.ID); !equalCharges(got, wantCharges...) {
-			t.Errorf("%s: card charges = %v, want %v", label, got, wantCharges)
-		}
+		x.leftDue(t, label, inv, total-want)
 
-		// The period is paid; a later sweep retires only what is left.
+		// The credit is drawn; a later sweep retires only what is left of it.
 		x.expire(t)
 		sum, n, expired := x.ledger(t, cust)
 		if sum != 0 {
@@ -524,16 +528,16 @@ func TestExpiryVsCloseCollect_NoGapInTheHandoff(t *testing.T) {
 // tenant, which sends Dec 1 00:00 New York, the instant the November period
 // ends and its invoice is issued. On billing day the hourly expiry sweep runs
 // before the close (an independent goroutine can win that race). The grant is
-// held, and the close draws it: the card pays the rest.
+// held, and the close draws it: the rest is left due.
 //
 // Control: a grant at Nov 30 23:59:59.999 New York, the shape the dashboard
 // sent before the fix, expired before the period ended. It is retired and the
-// card pays the whole invoice. That 1 ms is why the dashboard now sends the
+// whole invoice is left due. That 1 ms is why the dashboard now sends the
 // next midnight.
 //
 // Fails before the fix: the hold (`due < expires_at`) and the drain
 // (`expires_at > issued_at`) were both strict, so the sweep retired the grant
-// and the card was charged $49.00.
+// and $49.00 was left due.
 func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.T) {
 	x := newExpiryEnv(t, "Expiry Valid Through", nil)
 	ny, err := time.LoadLocation("America/New_York")
@@ -579,9 +583,7 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 	if inv.CreditsAppliedCents != 2000 {
 		t.Errorf("credits applied = %d, want 2000 (the grant is valid through the period's last day)", inv.CreditsAppliedCents)
 	}
-	if got := x.charger.charges(inv.ID); !equalCharges(got, 2900) {
-		t.Errorf("card charges = %v, want [2900]", got)
-	}
+	x.leftDue(t, "the period invoice", inv, 2900)
 	var drawnAt time.Time
 	if err := x.admin.QueryRowContext(x.ctx,
 		`SELECT created_at FROM customer_credit_ledger WHERE invoice_id = $1 AND entry_type = 'usage'`, inv.ID).Scan(&drawnAt); err != nil {
@@ -598,7 +600,5 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 	if oldInv.CreditsAppliedCents != 0 {
 		t.Errorf("control: credits applied = %d, want 0", oldInv.CreditsAppliedCents)
 	}
-	if got := x.charger.charges(oldInv.ID); !equalCharges(got, 4900) {
-		t.Errorf("control: card charges = %v, want [4900]", got)
-	}
+	x.leftDue(t, "control", oldInv, 4900)
 }

@@ -40,8 +40,8 @@ func (c *ccyCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoi
 // R2 (ADR-129): a customer billed in USD earns USD credit, then moves to EUR
 // (billing profile EUR, a EUR subscription). The EUR invoice of the period's
 // close is collected through the auto-charge path (processAutoCharge): no USD
-// credit is applied, the card is charged the full EUR amount, and the USD
-// balance stays.
+// credit is applied, the full EUR amount stays due (no card is charged for a
+// usage invoice), and the USD balance stays.
 func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -124,12 +124,8 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	if got.CreditsAppliedCents != 0 || got.AmountDueCents != 4900 {
 		t.Errorf("credits_applied %d, amount_due %d; want 0 and 4900 (USD credit never pays EUR)", got.CreditsAppliedCents, got.AmountDueCents)
 	}
-	if len(charger.got) != 1 || charger.got[0].AmountDueCents != 4900 {
-		var amounts []int64
-		for _, c := range charger.got {
-			amounts = append(amounts, c.AmountDueCents)
-		}
-		t.Errorf("charges sent for %v, want one for the full 4900", amounts)
+	if len(charger.got) != 0 {
+		t.Errorf("%d charges sent, want none", len(charger.got))
 	}
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

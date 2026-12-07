@@ -147,6 +147,16 @@ export function openForPayment(inv: { status?: string | null; billing_reason?: s
   return inv.status === 'finalized' || (inv.status === 'draft' && inv.billing_reason === 'topup')
 }
 
+/**
+ * Whether the invoice is a usage invoice, paid from credit only, the server's
+ * rule (domain.Invoice.PaidFromCreditOnly): a subscription's billing made it,
+ * not an operator (manual, or none from before the stamp) and not a top-up.
+ * For a draft, before the server's notice says so.
+ */
+export function paidFromCredit(inv: { billing_reason?: string | null }): boolean {
+  return !!inv.billing_reason && inv.billing_reason !== 'manual' && inv.billing_reason !== 'topup'
+}
+
 /** Open, something due, and no payment succeeded or unresolved: a charge can start. */
 export function invoiceCanCollect(inv: InvoiceMoneyInput): boolean {
   return openForPayment(inv) &&
@@ -156,14 +166,17 @@ export function invoiceCanCollect(inv: InvoiceMoneyInput): boolean {
 }
 
 /**
- * Whether the invoice page offers Collect payment. A charge needs a card, so
+ * Whether the invoice page offers Collect payment. Never on a usage invoice,
+ * which the server marks paid_from_credit: no card is charged for it, and
+ * each billing run applies the customer's credit. A charge needs a card, so
  * with none it is hidden; except on an invoice Stripe refused as below its
  * minimum charge. Collect applies the customer's credit balance there first
  * and pays the invoice when that covers it, which needs no card (with a card
  * it then asks Stripe again).
  */
 export function invoiceShowsCollect(inv: InvoiceMoneyInput, hasPaymentMethod: boolean, attentionReason?: string): boolean {
-  return invoiceCanCollect(inv) && (hasPaymentMethod || attentionReason === 'amount_below_minimum')
+  return invoiceCanCollect(inv) && attentionReason !== 'paid_from_credit' &&
+    (hasPaymentMethod || attentionReason === 'amount_below_minimum')
 }
 
 /**

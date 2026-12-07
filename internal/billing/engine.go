@@ -170,9 +170,9 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 // Implemented by *payment.StripeClients (HasFor). A read error is an error,
 // never "not connected" (no silent fallbacks).
 //
-// The collection (processAutoCharge) reads it for every owed invoice whose
-// payment method could be read, card or no card (ADR-060 amendment
-// 2026-10-30):
+// The collection (processAutoCharge) reads it for every owed invoice that a
+// card may pay (not a usage invoice) and whose payment method could be read,
+// card or no card (ADR-060 amendment 2026-10-30):
 //   - not connected: nothing is charged, not even a saved card; the customer
 //     is emailed the invoice itself (InvoiceEmailer);
 //   - connected, no card: the same email;
@@ -187,7 +187,8 @@ type StripeReadiness interface {
 // hosted invoice page link, the same email as the operator's "Email
 // invoice", to the customer's email address and stored CC list. The
 // collection (processAutoCharge) sends it once for an owed invoice no card
-// can pay: none is saved, or Stripe is not connected for the invoice's mode.
+// pays: a usage invoice, paid from credit only, or one with no card saved or
+// no Stripe connected for its mode.
 // The outcomes:
 //   - NotifySent: sent; the collection stamps invoice_emailed_at.
 //   - NotifySkippedNoEmail: the customer has no email address; nothing sent.
@@ -649,17 +650,17 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 }
 
 // SetStripeReadiness wires the Stripe-connected check. The collection
-// (processAutoCharge) reads it for every owed invoice whose payment method
-// could be read. Not connected, it charges nothing, not even a saved card:
-// it emails the invoice. Connected with no card, it emails the invoice too.
-// See StripeReadiness.
+// (processAutoCharge) reads it for every owed invoice a card may pay whose
+// payment method could be read. Not connected, it charges nothing, not even
+// a saved card: it emails the invoice. Connected with no card, it emails the
+// invoice too. See StripeReadiness.
 func (e *Engine) SetStripeReadiness(r StripeReadiness) {
 	e.stripeReady = r
 }
 
 // SetInvoiceEmailer wires the invoice email the collection
-// (processAutoCharge) sends for an owed invoice when Stripe is not
-// connected, whether or not a card is saved. See InvoiceEmailer.
+// (processAutoCharge) sends once for an owed invoice no card pays. See
+// InvoiceEmailer.
 func (e *Engine) SetInvoiceEmailer(m InvoiceEmailer) {
 	e.invoiceEmailer = m
 }
@@ -2070,8 +2071,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	}
 
 	// Collect the invoice now (processAutoCharge): apply credits, mark it
-	// paid if nothing is owed, else charge the card; with no card, or no
-	// Stripe, email the customer. The finalize write
+	// paid if nothing is owed, else email the customer once and leave it
+	// queued for later credit: no card is charged for a period invoice
+	// (PaidFromCreditOnly). The finalize write
 	// already queued the invoice for the auto-charge sweep
 	// (RetryPendingCharges), so a crash here leaves it to the next sweep. Credits apply at now, the
 	// period's boundary: the credits valid then are the ones used. A draft
@@ -2102,8 +2104,8 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 // FinalizeCancelInvoice runs the steps after the commit for the final
 // invoice a cancel wrote:
 //   - the Stripe Tax commit (CommitTax);
-//   - collection (CollectInvoice): credits, then the charge, or with no card
-//     or no Stripe an email to the customer.
+//   - collection (CollectInvoice): credits, then, if anything is left, the
+//     invoice email. It is a usage invoice, so no card is charged for it.
 //
 // The invoice may be finalized or a draft (tax pending). A draft is left
 // alone: it has no calculation to commit, and CollectInvoice skips it.
@@ -2559,10 +2561,10 @@ func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, er
 }
 
 // emailInvoiceOnce emails the customer an owed invoice (PDF and hosted page
-// link) that no card can pay: none is saved, or Stripe is not connected for
-// its mode. It then stamps invoice_emailed_at so later sweeps send nothing
-// more. The caller holds the invoice's charge hold, so two runs cannot both
-// send.
+// link) that no card is charged for: a usage invoice, paid from credit only,
+// or one with no card saved or no Stripe connected for its mode. It then
+// stamps invoice_emailed_at so later sweeps send nothing more. The caller
+// holds the invoice's charge hold, so two runs cannot both send.
 //
 // The invoice is left unstamped, and the next sweep tries again, when:
 //   - the customer has no email address;
@@ -2573,23 +2575,25 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	outcome, err := e.invoiceEmailer.EmailInvoice(ctx, inv.TenantID, inv.ID)
 	switch {
 	case err != nil:
-		slog.Warn("auto-charge: no card can pay the invoice and its email was not sent; the next visit tries again",
+		slog.Warn("auto-charge: the invoice's email was not sent; the next visit tries again",
 			"invoice_id", inv.ID, "error", err)
 	case outcome == domain.NotifySkippedNoEmail:
-		slog.Info("auto-charge: no card can pay the invoice; its email skipped: customer has no email on file", "invoice_id", inv.ID)
+		slog.Info("auto-charge: the invoice's email skipped: customer has no email on file", "invoice_id", inv.ID)
 	default:
 		if serr := e.invoices.SetInvoiceEmailedAt(ctx, inv.TenantID, inv.ID, e.clock.Now(ctx)); serr != nil {
 			slog.Warn("auto-charge: failed to stamp the invoice-emailed marker; the next visit may email it again", "invoice_id", inv.ID, "error", serr)
 		}
-		slog.Info("auto-charge: no card can pay the invoice; its email queued", "invoice_id", inv.ID)
+		slog.Info("auto-charge: the invoice's email queued", "invoice_id", inv.ID)
 	}
 }
 
-// processAutoCharge collects one finalized invoice: it applies credits, then
-// charges the saved card, settles a zero amount due, or, with no card or no
-// Stripe connected, emails the customer the invoice once. The sweep
-// (RetryPendingCharges) calls it for each queued invoice, and CollectInvoice
-// once right after a finalize, so collection has one implementation.
+// processAutoCharge collects one finalized invoice: it applies credits and
+// settles a zero amount due. Then a usage invoice (PaidFromCreditOnly) is
+// emailed once and left queued for later credit; any other invoice is
+// charged to the saved card, or, with no card or no Stripe connected, emailed
+// once. The sweep (RetryPendingCharges) calls it for each queued invoice, and
+// CollectInvoice once right after a finalize, so collection has one
+// implementation.
 //
 // Until ChargeInvoice returns, ctx carries one instant for every write about
 // this invoice; after it, AtArrival re-dates what this function writes.
@@ -2716,6 +2720,17 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 		charged++
 		slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
+		return charged, errs
+	}
+
+	// A usage invoice is paid from the customer's credit only: no card is
+	// charged for it. It stays queued, so a later visit applies the credit
+	// of their next purchase, and they are emailed the invoice once.
+	if inv.PaidFromCreditOnly() {
+		if inv.InvoiceEmailedAt == nil {
+			e.emailInvoiceOnce(ctx, inv)
+		}
+		release()
 		return charged, errs
 	}
 

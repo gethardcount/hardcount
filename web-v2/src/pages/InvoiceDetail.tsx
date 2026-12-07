@@ -47,7 +47,7 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { cn } from '@/lib/utils'
 import { creditNoteReasonLabel } from '@/lib/status'
 import { cardLabel } from '@/lib/paymentMethodCopy'
-import { invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment } from '@/lib/invoiceTerminal'
+import { invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
 
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
@@ -337,8 +337,8 @@ export default function InvoiceDetailPage() {
   //      ready, charging will fail, so the button gates on
   //      paymentSetup.setup_status === 'ready'. Mirrors the disable-
   //      with-tooltip pattern Hardcount uses for Finalize-on-tax-failure.
-  //   3. The Finalize confirmation on a draft, which says whether the
-  //      card on file is charged or the customer is emailed for one.
+  //   3. The Finalize confirmation on a draft you made, which says
+  //      whether the card on file is charged or the customer is emailed.
   //
   // Fetched whenever the invoice exists so the button and the
   // confirmation have data before render. v1 caveat on the success card: uses
@@ -946,9 +946,10 @@ export default function InvoiceDetailPage() {
           in "Payment details" below the invoice. */}
       {notice === 'written_off' && (() => {
         const subLine = writtenOffSubscriptionLine(subscription)
-        // A card serves new invoices only (ADR-113: a written-off invoice is
-        // never charged), so this line exists to set up future collection.
-        const showCardLine = invoiceDueCents(invoice) > 0 && !hasPaymentMethod
+        // Shown on an invoice you made: a card serves your new invoices only
+        // (ADR-113: a written-off invoice is never charged), so this line sets
+        // up their collection. Usage invoices are never charged to a card.
+        const showCardLine = invoiceDueCents(invoice) > 0 && !hasPaymentMethod && !paidFromCredit(invoice)
         return (
           <Callout
             tone="neutral"
@@ -989,7 +990,7 @@ export default function InvoiceDetailPage() {
             {showCardLine && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
                 <span>
-                  No card on file. A card the customer adds is used for new invoices, never this one.
+                  No card on file. A card the customer adds is used for invoices you make, never this one.
                   To send them a link to add one, open the customer page.
                 </span>
                 <Button size="sm" variant="outline" render={<Link to={`/customers/${invoice.customer_id}`} />}>
@@ -1606,6 +1607,7 @@ export default function InvoiceDetailPage() {
               hasEmail: !!customer?.email,
               canSendEmail: whoami?.smtp_configured,
               taxAtFinalize: !invoice.billing_reason || invoice.billing_reason === 'manual',
+              paidFromCredit: paidFromCredit(invoice),
             }).map(line => <p key={line}>{line}</p>)}
           </div>
           <AlertDialogFooter>

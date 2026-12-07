@@ -1,6 +1,6 @@
 # ADR-116: Finalize records the collection intent; one collector does the work
 
-**Status:** Accepted (2026-10-08; amended 2026-10-08, 2026-10-10; amended 2026-11-30: no threshold fire finalizes an invoice, see the [amendment](#amendment-2026-11-30-no-threshold-fire))
+**Status:** Accepted (2026-10-08; amended 2026-10-08, 2026-10-10; amended 2026-11-30: no threshold fire finalizes an invoice, see the [amendment](#amendment-2026-11-30-no-threshold-fire); amended 2026-12-07: the collector charges no card for a usage invoice, see the [amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only))
 **Supersedes:** [ADR-087](087-collect-after-finalize-pipeline.md)'s per-site collection (the shared pipeline, the per-site gates, and §3's flag-on-decline analysis).
 **Closes:** [ADR-115](115-one-closer-for-the-billing-period.md)'s "named crash-point loss" (the born-$0 / fully-credited `MarkPaid` window).
 
@@ -84,3 +84,13 @@ Billing thresholds are removed (migration 00259), so the threshold fire is
 no longer a finalize site, and no nudge follows it. In decision 3, the cycle
 close is the closer that passes its period instant to the collector. A
 `threshold` invoice still in your records is collected like any other.
+
+## Amendment 2026-12-07: a usage invoice is paid from credit only
+
+The collector stops after the credit for a usage invoice
+(`domain.Invoice.PaidFromCreditOnly`): it settles one credit covers, and
+emails any other once and leaves it queued, with no card charge. Staying
+queued is what makes the next visit apply the customer's later credit, and
+what makes the gate count the invoice (`domain.CustomerDrawsPendingSQL`).
+The rest of this ADR stands for an invoice the operator makes
+([ADR-088](088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)).

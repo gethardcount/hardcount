@@ -31,13 +31,13 @@ type chargeNotMade struct {
 func (e *chargeNotMade) OperatorSafeMessage() string {
 	switch {
 	case e.held && e.keyRefused:
-		return fmt.Sprintf("Invoice %s: Stripe refused this account's API key while charging it, so the result of that charge is not known, and the invoice is not charged again until it is: it cannot be charged twice. Fix the key under Settings → Payments; Hardcount then reads the result on a billing run, within the hour, and a later run charges what is left.", e.invoice)
+		return fmt.Sprintf("Invoice %s: Stripe refused this account's API key while charging it, so the result of that charge is not known, and the invoice is not charged again until it is: it cannot be charged twice. Fix the key under Settings → Payments; Hardcount then reads the result on a billing run, within the hour, and a later run collects what is left.", e.invoice)
 	case e.held:
-		return fmt.Sprintf("Invoice %s: an earlier charge attempt has not finished, so it was not charged again: it cannot be charged twice. Hardcount checks that attempt on a billing run, within the hour, and a later run charges what is left.", e.invoice)
+		return fmt.Sprintf("Invoice %s: an earlier charge attempt has not finished, so it was not charged again: it cannot be charged twice. Hardcount checks that attempt on a billing run, within the hour, and a later run collects what is left.", e.invoice)
 	case e.keyRefused:
-		return fmt.Sprintf("Invoice %s was not charged: Stripe refused this account's API key, or none is connected. Nothing was charged. Fix the key under Settings → Payments, and a later run charges it.", e.invoice)
+		return fmt.Sprintf("Invoice %s was not charged: Stripe refused this account's API key, or none is connected. Nothing was charged. Fix the key under Settings → Payments, and a later run collects it.", e.invoice)
 	default:
-		return fmt.Sprintf("Invoice %s was not charged: %s. Nothing was charged. A later run charges it.", e.invoice, e.why)
+		return fmt.Sprintf("Invoice %s was not charged: %s. Nothing was charged. A later run collects it.", e.invoice, e.why)
 	}
 }
 

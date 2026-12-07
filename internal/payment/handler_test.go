@@ -641,8 +641,9 @@ func (m *mockInvoiceUpdaterHandler) MarkPaymentFailedReportingTransition(_ conte
 		status = domain.InvoiceFinalized
 	}
 	// This fake does not model the seq (see the mockInvoice comment): the
-	// webhook reports it handles never carry ChargedAtSeq.
-	if !report.MovesInvoice(status, domain.InvoicePaymentStatus(inv.paymentStatus), inv.stripePI, 0, domain.AttemptNotHardcount) {
+	// webhook reports it handles never carry ChargedAtSeq. Nor the billing
+	// reason: its invoices are an operator's, which a card pays.
+	if !report.MovesInvoice(status, domain.InvoicePaymentStatus(inv.paymentStatus), false, inv.stripePI, 0, domain.AttemptNotHardcount) {
 		return domain.Invoice{ID: id, TenantID: inv.tenantID, Status: status,
 			PaymentStatus: domain.InvoicePaymentStatus(inv.paymentStatus), StripePaymentIntentID: inv.stripePI}, domain.PaymentFailureResult{}, nil
 	}

@@ -12,7 +12,8 @@ import (
 )
 
 // collectBudget bounds one collect: credits, the charge (chargeLimit) and the
-// settle or decline after it, or the email to a customer with no card.
+// settle or decline after it, or the invoice email of a usage invoice or a
+// customer with no card.
 const collectBudget = 5 * time.Minute
 
 // CollectInvoice collects one just-finalized invoice now, in the caller's

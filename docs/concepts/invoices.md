@@ -59,7 +59,7 @@ Each route is under `/v1/invoices/{id}`.
 |---|---|---|---|
 | `draft` | `POST …/finalize` | `finalized` | `invoice.finalized` |
 | `draft`, a top-up | Its payment: `POST …/collect`, the customer paying on its page, or `POST …/record-payment` | `paid` | `invoice.paid` when the payment settles |
-| `finalized` | Hardcount collects it: credit, then the card | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
+| `finalized` | Hardcount collects it: credit, then, for an invoice you made, the card. A usage invoice is paid from credit only | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
 | `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
 | `finalized` | `POST …/mark-uncollectible` | `uncollectible` | `invoice.marked_uncollectible` |
@@ -100,8 +100,10 @@ Then, right after the invoice is finalized, Hardcount collects it:
 6. **Credit.** Any credit the customer holds in the invoice's currency
    lowers `amount_due_cents`, and `credits_applied_cents` shows by how
    much. The total does not change, and credit pays the tax too.
-7. **Card.** What is still due is charged to the customer's saved card
-   ([Payments](payments.md)).
+7. **The rest.** A usage invoice, one a subscription's billing made, is
+   paid from credit only: what is still due waits, and the customer's next
+   credit purchase pays it. On an invoice you make, it is charged to the
+   customer's saved card ([Payments](payments.md#usage-invoices)).
 
 Because credit comes after finalizing, the `invoice.finalized` webhook
 shows the amount due before credit. `invoice.paid` shows the final split.
@@ -120,8 +122,9 @@ USD.
 | `credits_applied_cents` | the $5.00 of credit | 500 |
 | `amount_due_cents` | 684 − 500 | 184 |
 
-The card is charged $1.84. When it succeeds, `amount_paid_cents` is 184
-and `amount_due_cents` is 0. The total stays $6.84.
+$1.84 is still due. When the customer next buys $10.00 of credit, the next
+billing run applies $1.84 of it: `credits_applied_cents` is 684,
+`amount_due_cents` is 0, and the invoice is paid. The total stays $6.84.
 
 ## Due date and number
 
@@ -145,6 +148,8 @@ and `amount_due_cents` is 0. The total stays $6.84.
   it. Invoice emails link to the page. The page has a **Pay**
   button, which opens Stripe Checkout, when all of these hold:
   - the invoice is `finalized`, so not paid, voided or written off;
+  - it is an invoice you made, or a top-up: a usage invoice is paid from
+    credit, and its page says so instead;
   - money is due;
   - no payment is in flight;
   - Stripe is connected in the invoice's mode;

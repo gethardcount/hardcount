@@ -142,6 +142,23 @@ func TestHostedInvoice_BelowMinimum_NoPay(t *testing.T) {
 	}
 }
 
+// A usage invoice is paid from credit only: its page has no Pay button and
+// says why, and a direct POST is refused without asking Stripe for a session.
+func TestHostedInvoice_UsageInvoice_NoPay(t *testing.T) {
+	usage := func(inv *domain.Invoice) { inv.BillingReason = domain.BillingReasonSubscriptionCycle }
+	h, stripe, _ := readyHandler(t, "hc_pinv_usage", true, usage)
+	resp := viewPayload(t, h, "hc_pinv_usage")
+	if resp.PayEnabled || resp.PayUnavailableReason != PayUnavailablePaidFromCredit {
+		t.Errorf("pay_enabled=%v reason=%q, want false and %q", resp.PayEnabled, resp.PayUnavailableReason, PayUnavailablePaidFromCredit)
+	}
+
+	w := httptest.NewRecorder()
+	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hc_pinv_usage/checkout", nil))
+	if w.Code != http.StatusConflict || stripe.lastTenant != "" {
+		t.Errorf("POST checkout: %d, Stripe asked for %q; want 409 and no session; body=%s", w.Code, stripe.lastTenant, w.Body.String())
+	}
+}
+
 // Stripe was disconnected after the readiness check: the session create
 // answers stripe_not_connected. The customer gets the same 409 as the check
 // gives, not the operator's code or its "Connect it under Settings" sentence.

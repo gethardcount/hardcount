@@ -31,8 +31,9 @@ All the routes are under `/v1/subscriptions`. Each change sends a
 | `active` | `POST /{id}/cancel` | `subscription.canceled` | `canceled` |
 
 A subscription bills whether or not the customer has saved a card. Its
-first invoice is collected like any other. Once email is set up, a customer
-with no card is emailed the invoice.
+invoices are paid from the customer's prepaid credit, never charged to a card
+([usage invoices](payments.md#usage-invoices)). Once email is set up, the
+customer is emailed each one that credit does not cover.
 
 ## Billing periods
 

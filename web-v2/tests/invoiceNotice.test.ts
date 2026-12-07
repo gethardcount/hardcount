@@ -99,6 +99,19 @@ test('the finalize confirmation says what finalizing does', () => {
   assert.match(manual[1], /Tax is worked out now/)
 })
 
+// A usage invoice is paid from credit only: the confirmation promises no card
+// charge, and the invoice email only when it can be sent.
+test('the finalize confirmation of a usage invoice promises no card charge', () => {
+  for (const hasCard of [true, false, undefined]) {
+    const lines = finalizeConfirmLines({ stripeConnected: true, hasCard, hasEmail: true, canSendEmail: true, taxAtFinalize: false, paidFromCredit: true })
+    assert.equal(lines.length, 2)
+    assert.match(lines[1], /No card is charged for a usage invoice/)
+    assert.match(lines[1], /taken from their next credit purchase, and Hardcount emails them the invoice\./)
+  }
+  const noSmtp = finalizeConfirmLines({ stripeConnected: true, hasCard: true, hasEmail: true, canSendEmail: false, taxAtFinalize: false, paidFromCredit: true })
+  assert.doesNotMatch(noSmtp[1], /emails/)
+})
+
 // A server without SMTP sends no invoice email, so the confirmation must not
 // promise one (whoami.smtp_configured).
 test('the finalize confirmation does not promise an email the server cannot send', () => {

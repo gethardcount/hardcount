@@ -164,12 +164,19 @@ follows.
   Finalized: issued and owed. Paid. Void: canceled, as if the debt never
   existed (the API calls it `voided`). Uncollectible: written off as bad
   debt, but kept for the records. [More](concepts/invoices.md#statuses)
+- **usage invoice**: An invoice a subscription's billing makes, for a
+  period's usage or at a cancel. It is paid from the customer's prepaid
+  credit only: no card is charged for it, and what credit does not cover is
+  taken from their next credit purchase. An invoice you make by hand, and a
+  top-up, can be charged to a card.
+  [More](concepts/payments.md#usage-invoices)
 - **hosted invoice page**: A public web page for one issued invoice, or
   for a top-up waiting to be paid. It opens from a secret link, so the customer needs no login. It
   shows the invoice and its PDF. While money is due, the invoice is not
   written off, no payment is in flight and Stripe is connected in the
-  invoice's mode, it has a Pay button that opens Stripe Checkout. An
-  amount Stripe refused as below its minimum charge gets no Pay button.
+  invoice's mode, it has a Pay button that opens Stripe Checkout. A usage
+  invoice gets no Pay button: its page says credit pays it. Nor does an
+  amount Stripe refused as below its minimum charge.
   [More](concepts/invoices.md#pdf-and-the-hosted-invoice-page), and
   [the decision](adr/021-hosted-invoice-pay-flow-saves-pm.md)
 - **outbound webhook**: A message Hardcount sends to a URL in your app when
@@ -210,7 +217,9 @@ follows.
   customer, and why (`GET /v1/gate`).
   [More](stop-usage-when-credit-runs-out.md#ask-the-gate)
 - **drawdown**: Using a customer's credit balance to pay part of an invoice
-  right after it is issued, so less is charged. Free promotional credit is
+  right after it is issued, so less is charged. A usage invoice is paid by
+  drawdown only: each billing run draws on the customer's credit again until
+  it is paid. Free promotional credit is
   used before other credit. Within each, the credit that expires soonest
   goes first. A commit's own purchase invoice can never be paid with credit.
   [More](concepts/credits.md#the-order-credit-is-spent)

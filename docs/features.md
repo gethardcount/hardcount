@@ -39,12 +39,13 @@ full access ([Roadmap](roadmap.md#later)).
 | Discounts | Credit, or a plan of the customer's own with lower prices. There are no coupons or per-customer prices: credit and plans do the job. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Invoices | PDF invoices, a hosted invoice page the customer opens from a secure link, and emails with your branding. | [How Hardcount works](how-hardcount-works.md) |
 | Invoice preview | See the next invoice before it is made. The preview shows the subtotal only, without tax or credits. | [The Hardcount API](api-surface.md#invoices-and-billing) |
-| Failed payments | When a card payment fails, Hardcount sends `payment.failed` and, once email is set up, emails the customer. The invoice stays open until you collect it again, record a payment or void it; Home lists the ones with a failed payment. | [How Hardcount works](how-hardcount-works.md) |
+| Failed payments | When a card payment for a top-up or an invoice you made fails, Hardcount sends `payment.failed` and, once email is set up, emails the customer. The invoice stays open until you collect it again, record a payment or void it; Home lists the ones with a failed payment. | [How Hardcount works](how-hardcount-works.md) |
 
 ## Credits and refunds
 
 | Feature | What it does for you | Learn more |
 |---|---|---|
+| Usage paid from credit | A subscription's usage invoice is paid from the customer's prepaid credit, never charged to a card. What credit does not cover is taken from their next credit purchase, and counts against their credit until then. | [Payments](concepts/payments.md#usage-invoices) |
 | Credit balance | Give customers credit and see every change to it. Each grant, use, expiry and adjustment is its own record; a grant also keeps a running count of how much of it is used. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Live balance | The credit left after usage not yet invoiced, so your gateway can stop serving a customer whose credit has run out. A usage-only API key can read it. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md) |
 | Credit notes and refunds | A credit note lowers what a customer owes on an invoice, as a balance credit or a refund to the card. | [The Hardcount API](api-surface.md#credits-and-refunds) |

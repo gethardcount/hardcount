@@ -267,7 +267,12 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyPaymentUnconfirmed(inv)
 	case inv.PaymentStatus == domain.PaymentProcessing:
 		return classifyPaymentProcessing(inv, atc)
-	// Before every pending state: Stripe refused this amount, so the
+	// Before every pending state that offers a card: no card is charged for
+	// a usage invoice, so the below-minimum, no-card, scheduled and awaiting
+	// notices would each ask for or promise a charge that does not happen.
+	case inv.PaidFromCreditOnly() && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
+		return classifyPaidFromCredit(inv)
+	// Before every other pending state: Stripe refused this amount, so the
 	// no-card, scheduled and awaiting notices would each promise a charge
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
@@ -700,6 +705,26 @@ func classifyPaymentPageOpen() *domain.Attention {
 		Code:     "payment.page_open",
 		Message:  "The customer has the payment page open or just paid on it, so Hardcount holds charges until that finishes, usually within an hour.",
 		DocURL:   docURL("payment-processing"),
+	}
+}
+
+// classifyPaidFromCredit is the notice on a usage invoice that credit does not
+// cover yet (PaidFromCreditOnly). Info, with no action: nothing is failing and
+// nothing waits on the operator. Each billing run applies the customer's
+// credit, so their next credit purchase settles it. Record a payment and
+// Void stay in the page's menu for one settled another way.
+func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
+	since := inv.UpdatedAt
+	return &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonPaidFromCredit,
+		Code:     "payment." + domain.PaidFromCreditCode,
+		Message:  "Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.",
+		Detail: "No card is charged for a usage invoice. Each billing run applies the customer's credit to it, and it is marked paid once credit covers it. " +
+			"Until then, the amount due counts against their credit. If they paid another way, record the payment from the ⋯ menu.",
+		DocURL: docURL(domain.PaidFromCreditCode),
+		Since:  &since,
+		DueBy:  inv.DueAt,
 	}
 }
 

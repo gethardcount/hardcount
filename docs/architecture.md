@@ -10,7 +10,7 @@ CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to wor
 2. **The billing scheduler** closes a billing period on its first run after the period's end plus `INVOICE_GRACE_PERIOD` (1 hour by default).
 3. **`billing`** gets the period's usage totals from `usage` and the prices from `pricing`, and builds the invoice through `invoice`.
 4. **`invoice`** finalizes it with tax from the tenant's [tax provider](#tax-providers). If tax cannot be worked out yet, the invoice stays a draft until a retry succeeds ([details](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
-5. **`payment`** charges what credit did not cover, with a Stripe PaymentIntent on the saved card.
+5. **`billing`** applies the customer's credit to it. A usage invoice is paid from credit only: what is left waits for the customer's next credit purchase. On an invoice an operator makes, **`payment`** charges what credit did not cover, with a Stripe PaymentIntent on the saved card.
 
 Each step queues its webhook events and emails for the [background jobs](#background-work). Every invoice status is in [Invoices](concepts/invoices.md#statuses).
 
