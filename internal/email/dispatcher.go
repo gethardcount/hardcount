@@ -130,9 +130,8 @@ type InvoiceSettledChecker interface {
 func (d *Dispatcher) SetSettledChecker(c InvoiceSettledChecker) { d.settled = c }
 
 // actionRequiredTypes are the email types whose ENTIRE purpose collapses
-// once the invoice settles: "update your payment method", "payment
-// failed", "we'll retry on <date>", "action taken — balance due". The
-// informational types (invoice document, receipt, credit note) stay
+// once the invoice settles: the payment-failed email and a top-up's offer.
+// The informational types (invoice document, receipt, credit note) stay
 // deliverable regardless — a paid invoice's document is still the
 // customer's record.
 var actionRequiredTypes = map[string]bool{

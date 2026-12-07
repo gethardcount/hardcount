@@ -43,7 +43,8 @@ var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state"
 
 // ErrChargeInFlight is the in-flight guard: a PaymentIntent is processing
 // (the auto-charge sweep or Collect racing the customer's Pay click), or a
-// drifted session the customer just completed is settling. Parity with the void/uncollectible/offline guards.
+// drifted session the customer just completed is settling. Parity with the
+// void/uncollectible/offline guards.
 var ErrChargeInFlight = errs.InvalidState("a payment for this invoice is already in progress").WithCode("payment_in_progress")
 
 // CheckoutSessionStore persists checkout-session claims. All methods are

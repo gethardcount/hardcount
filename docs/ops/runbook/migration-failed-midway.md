@@ -241,7 +241,8 @@ migration 00206_dunning_retry_days.sql failed: ERROR: migration 00206 writes eac
   dunning policy hc_dpol_...: retry_schedule entry 1 (36h) is not a whole number of days from 1 to 30
 ```
 
-**Why:** a dunning policy says when Hardcount retries a failed payment.
+**Why:** a dunning policy said when Hardcount retried a failed payment
+(migration 00278 removes them).
 Migration 206 rewrites each dunning policy's schedule as `retry_days`, a
 list of whole days from 1 to 30. Some waits have no exact value in days: a
 wait such as `"36h"`, or a wait over 30 days. The error also lists values

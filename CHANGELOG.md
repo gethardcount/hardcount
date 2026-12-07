@@ -51,6 +51,7 @@ original text.
 
   A field sent twice or invalid UTF-8 is answered before any other fault in the body. Otherwise the first fault in the body is answered, so a body with two can get another status or `param` than before. A body over the size limit answers `413` also when it is malformed early on; that was `400`. A server-set field sent in another case, such as `ID`, is refused as an unknown field.
 - **`PUT /v1/settings` refuses `null` for a setting that holds a value,** such as `tax_rate` or `net_payment_terms`: `422` naming it. Only the low-balance threshold and the top-up validity take `null`, which turns them off. It kept the stored value.
+- **A charge with no clear answer that ends with no payment leaves the invoice `failed` when only you charge it:** a bank declined it before, or it is out of the automatic charge's queue. Home lists it. It went back to `pending` before.
 
 ### Removed
 

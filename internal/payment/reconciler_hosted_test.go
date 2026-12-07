@@ -188,7 +188,8 @@ func TestHostedSweep_NothingToDoTouchesNothing(t *testing.T) {
 // A paid hosted session whose webhooks were all lost: the sweep records the
 // payment AND the card the session saved (ADR-021), for the invoice's
 // customer and the session's Stripe customer. Without the card, the next
-// invoice found no card and asked for one the customer had just given. A failed card record keeps the session unresolved for the next tick.
+// invoice found no card and asked for one the customer had just given. A
+// failed card record keeps the session unresolved for the next tick.
 func TestHostedSweep_RecordsTheSessionsCard(t *testing.T) {
 	newSweep := func(rec *recordingCardRecorder) (*Reconciler, *fakeHostedLedger) {
 		store := newMockReconcileStore(domain.Invoice{ID: "inv_1", TenantID: "t1", CustomerID: "cus_hardcount", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed})

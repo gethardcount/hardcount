@@ -3,7 +3,7 @@
 Hardcount turns what your customers use into a paid invoice. Your app tells
 Hardcount what each customer used. Hardcount counts it, prices it, makes the
 invoice, and charges the card through Stripe. When a payment fails, Hardcount
-tries again.
+emails the customer and lists the invoice for you on Home.
 
 Think of a taxi meter. It counts the distance, the fare card says what each
 kilometre costs, and at the end you get a receipt and pay by card. Hardcount

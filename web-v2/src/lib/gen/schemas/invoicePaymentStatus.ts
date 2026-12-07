@@ -31,7 +31,9 @@
  *   tell whether Stripe took the money. A few minutes later it reads
  *   that payment from Stripe and records what happened: paid,
  *   declined, or nothing charged. After "nothing charged" the invoice
- *   goes back to `pending` and is charged again as usual.
+ *   goes back to `pending` and is charged again as usual, or to
+ *   `failed` when a bank declined it before or it is out of the
+ *   automatic charge's queue.
  */
 export type InvoicePaymentStatus = typeof InvoicePaymentStatus[keyof typeof InvoicePaymentStatus];
 

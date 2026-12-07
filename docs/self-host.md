@@ -57,7 +57,7 @@ Measured load, and what to do when you need more: [How much traffic Hardcount ha
 
 Hardcount serves Prometheus metrics at `/metrics` and writes structured logs to standard output. With `APP_ENV=production`, set `METRICS_TOKEN` and have Prometheus send it as a bearer token; without it, `/metrics` answers 401.
 
-Hardcount ships one Grafana dashboard, [`ops/grafana-dashboard.json`](ops/grafana-dashboard.json). Import it into Grafana and point it at the Prometheus that scrapes `/metrics`. It shows HTTP traffic, billing runs, payments, payment retries, the email and webhook queues, and tax.
+Hardcount ships one Grafana dashboard, [`ops/grafana-dashboard.json`](ops/grafana-dashboard.json). Import it into Grafana and point it at the Prometheus that scrapes `/metrics`. It shows HTTP traffic, billing runs, payments, the email and webhook queues, and tax.
 
 What to alert on, and what to do when an alert fires: [Monitoring](ops/runbook/monitoring.md).
 

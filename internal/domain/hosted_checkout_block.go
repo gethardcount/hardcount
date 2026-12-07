@@ -5,8 +5,8 @@ package domain
 // take the customer's money, or a hosted payment Hardcount has not recorded
 // yet. While it holds, no Hardcount charge may start (the charge claims in
 // invoice/postgres.go). The claims share this one fragment, so they cannot
-// disagree about when a charge is allowed. invoiceID is the SQL expression that names the invoice, such as
-// "invoices.id" or "i.id".
+// disagree about when a charge is allowed. invoiceID is the SQL expression
+// that names the invoice, such as "invoices.id" or "i.id".
 //
 // A row blocks in three cases:
 //   - It is an unfilled claim (no Stripe session recorded yet). Its link may

@@ -2651,8 +2651,8 @@ func chargeClaimWhere(eligibility string) string {
 //     its expiry are measured on one clock.
 //
 // Deliberately per-invoice, not stamped at list time — a batch-wide hold
-// cannot cover a serial 50-invoice loop. The list stays claim-blind: a held row is listed and skipped
-// here when its claim fails.
+// cannot cover a serial 50-invoice loop. The list stays claim-blind: a held
+// row is listed and skipped here when its claim fails.
 func (s *PostgresStore) ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, autoChargeClaim.where())
 }
@@ -3041,11 +3041,13 @@ func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id s
 // unknown invoice once its hold has ended, and credit note drafts waiting on
 // the payment are released by this write).
 //
-// The invoice goes back where a charge picks it up: 'failed' when the
-// attempt was an automatic retry made before migration 00278 (the invoice
-// had failed before it), 'pending' otherwise. The status shown differs, who
-// may charge does not. No payment-failed email: that is for a bank's answer.
-// The hold and last_payment_error are cleared. The counter is left: it moved
+// The invoice goes back where a charge picks it up. 'pending' while the
+// automatic charge will take it: it is still queued and no bank declined it.
+// 'failed' when only the operator will: a bank declined it before
+// (failure_notified_pi), or it is open and out of the queue, as after Stripe
+// refused a charge outright. Home lists a failed open invoice; a pending one
+// that nothing charges would sit unseen. No payment-failed email: that is for
+// a bank's answer. The hold and last_payment_error are cleared. The counter is left: it moved
 // when this PaymentIntent was stamped on the invoice (ADR-105), so the next
 // charge already sends a new key.
 //
@@ -3066,11 +3068,10 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 			auto_charge_claimed_until = NULL,
 			last_payment_error = NULL,
 			updated_at = now(),
-			payment_status = CASE WHEN (
-				SELECT a.trigger_source FROM invoice_charge_attempts a
-				WHERE a.invoice_id = invoices.id AND a.stripe_payment_intent_id = $2
-				ORDER BY a.created_at DESC, a.id DESC LIMIT 1) = 'dunning_retry'
-			THEN 'failed' ELSE 'pending' END
+			payment_status = CASE
+				WHEN failure_notified_pi IS NOT NULL
+				  OR (status = 'finalized' AND NOT auto_charge_pending)
+				THEN 'failed' ELSE 'pending' END
 		WHERE id = $1 AND payment_status = 'unknown' AND stripe_payment_intent_id = $2
 		  AND (`+openForPaymentSQL+` OR status = 'uncollectible')
 		RETURNING payment_status

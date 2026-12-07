@@ -262,8 +262,9 @@ func renderReceiptHTML(customerName, invoiceNumber, amount, hostedURL string, cr
 
 // renderConfirmPaymentHTML is the email for a payment the customer's bank
 // wants them to confirm (domain.DeclineAskConfirm: Stripe's
-// authentication_required, usually 3-D Secure). Nothing was declined, so it says nothing about a decline, and no retry
-// date: a charge made without the customer cannot pass the bank's check.
+// authentication_required, usually 3-D Secure). Nothing was declined, so it
+// says nothing about a decline, and no retry date: a charge made without the
+// customer cannot pass the bank's check.
 // The hosted invoice page runs the confirmation when the customer pays.
 func renderConfirmPaymentHTML(customerName, invoiceNumber, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
 	subject = "Action required — confirm your payment for invoice " + invoiceNumber

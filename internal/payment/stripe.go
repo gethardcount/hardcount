@@ -1072,8 +1072,9 @@ func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv do
 // Checkout Session because the amount is below its minimum charge. For a
 // customer with no card it is the first time Hardcount learns this, so it is
 // recorded as a charge's refusal is: the invoice is stamped (no Pay button,
-// the operator's notice, out of the auto-charge queue). No charge attempt row: no charge was made. inv is the
-// invoice as read for the Pay click; its charge_attempt_seq is the CAS.
+// the operator's notice, out of the auto-charge queue). No charge attempt row:
+// no charge was made. inv is the invoice as read for the Pay click; its
+// charge_attempt_seq is the CAS.
 func (s *Stripe) RecordCheckoutBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
 	s.markBelowMinimum(ctx, tenantID, inv, bm)
 }

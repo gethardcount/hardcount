@@ -157,8 +157,9 @@ func TestChargeInvoice_ProcessingStaysProcessing(t *testing.T) {
 
 // TestChargeAttemptFacts_RecordedAtChokepoint locks the ADR-102/103
 // writer split: the CHOKEPOINT records the attempt when it asks Stripe
-// for money — a definite decline is a failed fact even with no webhook yet, and a synchronous success is inserted `pending`
-// before the settle resolves it. The OUTCOME half now lands inside the
+// for money — a definite decline is a failed fact even with no webhook yet,
+// and a synchronous success is inserted `pending` before the settle resolves
+// it. The OUTCOME half now lands inside the
 // settle transaction (store-side, ADR-103), so it is proven by
 // TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically rather
 // than by a post-commit write here.

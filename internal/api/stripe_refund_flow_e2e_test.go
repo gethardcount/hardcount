@@ -326,7 +326,8 @@ func (f *refundFlow) timeline(invID string) []map[string]any {
 // made in the Stripe dashboard becomes one issued credit note whose card
 // refund is that refund. Hardcount calls nothing at Stripe for the refund,
 // reverses the tax once, queues payment.refunded_in_stripe once, writes the
-// audit rows, and leaves the invoice paid with no credit ledger entry. A Hardcount refund after it is refused up front.
+// audit rows, and leaves the invoice paid with no credit ledger entry. A
+// Hardcount refund after it is refused up front.
 func TestE2E_StripeRefund_RecordedAsCreditNote(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund recorded Co")

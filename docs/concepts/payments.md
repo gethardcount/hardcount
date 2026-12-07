@@ -1,8 +1,9 @@
 # Payments
 
 Hardcount charges a customer's saved card through your own Stripe account,
-right after an invoice is issued. When a charge fails, it tries again on a
-schedule and emails the customer. Credit the customer holds pays an invoice
+right after an invoice is issued. When a charge fails, it emails the
+customer, and the invoice waits for you
+([After a failed payment](#after-a-failed-payment)). Credit the customer holds pays an invoice
 before the card is charged. A customer can also pay on an invoice's hosted
 page, which is how a top-up, the invoice that sells credit, is usually paid
 ([Sell prepaid credit](../guides/sell-prepaid-credit.md)). This page explains

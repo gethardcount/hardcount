@@ -307,7 +307,7 @@ func classifyAmountBelowMinimum(inv domain.Invoice) *domain.Attention {
 		Message:  "This amount is below Stripe's minimum charge, so Hardcount won't charge it; void the invoice or record a payment made another way.",
 		Detail: "Stripe won't charge this amount because it is below Stripe's minimum, which depends on the currency your Stripe account settles in; " +
 			"Stripe's reply under Provider response names it. Nothing was charged. " +
-			"Hardcount doesn't retry it on its own, ends any payment recovery on it, and doesn't email the customer about it. " +
+			"Hardcount doesn't retry it on its own and doesn't email the customer about it. " +
 			"Collect payment applies the customer's credit balance and pays the invoice if that covers it; otherwise it asks Stripe again. " +
 			"To collect it later, add the amount to the customer's next invoice by hand, then void this one. Record offline payment is in the ⋯ menu.",
 		DocURL:           docURL("amount-below-minimum"),

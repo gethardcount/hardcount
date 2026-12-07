@@ -398,8 +398,9 @@ func classifyStripeError(err error) *PaymentError {
 		//
 		// Classifying it as a definite failure stamped payment_status='failed',
 		// told the customer their card had failed, and freed the next charge
-		// to mint a SECOND PaymentIntent alongside the first. Unknown routes it to the reconciler instead, which is the
-		// component whose entire job is "an attempt may exist at Stripe — go
+		// to mint a SECOND PaymentIntent alongside the first. Unknown routes
+		// it to the reconciler instead, which is the component whose entire
+		// job is "an attempt may exist at Stripe — go
 		// find out". Found 2026-07-30 auditing the idempotency-key seed (#678).
 		//
 		// The key is logged at the call site precisely for this case: Stripe's

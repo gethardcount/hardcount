@@ -98,11 +98,12 @@ after the charge began, and until the invoice's last change is a minute old.
 | `requires_payment_method` (declined), or `canceled` after a charge or a payment error | Records a failed payment, as for any declined charge. |
 
 **An attempt that ends with no payment.** A canceled PI is final: Stripe
-refuses a confirm that arrives later. The invoice goes back to `pending`
-(`failed` after an automatic retry made before migration 00278), with no
-payment-failed email. It is
-charged again as usual, under a new idempotency key. An automatic charge can
-go out in the same billing run.
+refuses a confirm that arrives later. The invoice goes back to `pending`,
+with no payment-failed email, and is charged again as usual, under a new
+idempotency key. An automatic charge can go out in the same billing run. If
+a bank declined the invoice before, or it was out of the automatic charge's
+queue, it goes back to `failed`: Home lists it, and **Collect payment**
+charges it.
 
 **A payment refunded at Stripe before Hardcount read it** is still that
 payment: the invoice is marked paid, and the refund shows on it as

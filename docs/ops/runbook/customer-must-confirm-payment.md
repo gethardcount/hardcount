@@ -1,8 +1,8 @@
 # The customer's bank wants them to confirm a payment
 
 Some banks ask the cardholder to confirm a card payment, usually with 3-D
-Secure: a code or an app prompt. A charge Hardcount makes on its own (at
-finalize, or **Collect payment**) has no customer present to
+Secure: a code or an app prompt. A charge Hardcount makes at finalize, or
+when you press **Collect payment**, has no customer present to
 confirm it, so Stripe refuses it with `authentication_required`. This page
 says what Hardcount does then, and what you can do. Back to the
 [runbook index](index.md).

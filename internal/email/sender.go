@@ -169,7 +169,7 @@ func (s *Sender) SendTestEmail(ctx context.Context, tenantID, to string) error {
 	subject := "Hardcount test email"
 	body := `This is a test email from Hardcount.
 
-If you can read it, invoices, receipts, payment reminders, password resets
+If you can read it, invoices, receipts, payment-failed emails, password resets
 and team invites can be delivered from this server.
 
 — Hardcount

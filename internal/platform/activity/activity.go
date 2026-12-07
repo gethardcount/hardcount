@@ -2,8 +2,9 @@
 // more than one activity surface shares (ADR-128).
 //
 // An activity line is one row on an activity card. The cards are the invoice
-// and subscription Activity cards and the customer's Sent emails card. The backend builds every word of a line.
-// The dashboard formats money and times, turns a link into a route, maps the
+// and subscription Activity cards and the customer's Sent emails card. The
+// backend builds every word of a line. The dashboard formats money and times,
+// turns a link into a route, maps the
 // tone to a colour and lays the row out.
 //
 // Each domain keeps its own describe functions and returns a Line. This

@@ -20,7 +20,7 @@ this page is the reference behind it.
 A recipe creates, in one call, a monthly plan and its
 prices: one for each model and kind of token. The prices bill the meter in the
 table below. If you have a meter with that event name, the recipe uses it.
-If not, the recipe creates it. It creates nothing else: set payment retries under **Payment retries → Policy** and webhook
+If not, the recipe creates it. It creates nothing else: set webhook
 endpoints under **Webhooks**. Each price is the provider's public list
 price plus the markup you set, if any. You can change any price later.
 

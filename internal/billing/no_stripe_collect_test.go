@@ -195,8 +195,9 @@ func TestCollector_NoStripe_UnsentInvoiceEmailIsRetried(t *testing.T) {
 // A card saved before Stripe was disconnected cannot be charged: the charge
 // would come back "Stripe not configured", a skip the sweep repeated on every
 // visit with no email. Without Stripe the collector takes the no-Stripe path
-// whatever is on file: no charge, and the invoice email once. Mutation: check readiness only for the no-card case
-// (the card is charged and nothing else happens).
+// whatever is on file: no charge, and the invoice email once. Mutation: check
+// readiness only for the no-card case (the card is charged and nothing else
+// happens).
 func TestCollector_NoStripe_CardOnFileIsNotCharged(t *testing.T) {
 	h := newNoStripeHarness(t)
 	charger := &recordingCharger{}

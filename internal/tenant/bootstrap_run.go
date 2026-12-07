@@ -71,8 +71,9 @@ type BootstrapResult struct {
 }
 
 // RunBootstrap provisions an account: the tenant, its settings, a test and a
-// live secret key, the owner user and the audit rows. It is the one path that provisions an account (ADR-073); the HTTP
-// handler and cmd/hardcount-bootstrap call it. It checks every input before
+// live secret key, the owner user and the audit rows. It is the one path that
+// provisions an account (ADR-073); the HTTP handler and
+// cmd/hardcount-bootstrap call it. It checks every input before
 // the first write and runs in one transaction under the bootstrap advisory
 // lock, so a failure leaves no rows and a retry can succeed.
 func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts BootstrapOpts) (BootstrapResult, error) {

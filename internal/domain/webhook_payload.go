@@ -37,7 +37,7 @@ const (
 // carries the invoice the payment was for: Hardcount has no payment object.
 // Nothing sends a customer.* event since migration 00275, nor a dunning.*
 // event since 00278; the families stay so the events list still names the
-// customer of one stored before.
+// resource of one stored before.
 var webhookFamilyResource = map[string]string{
 	"invoice":        WebhookResourceInvoice,
 	"payment":        WebhookResourceInvoice,

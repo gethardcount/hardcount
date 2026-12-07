@@ -167,8 +167,9 @@ func paidLine(inv domain.Invoice, note string, actor *activity.Actor, byNote *ac
 
 // attemptActor names who made a charge attempt, from the attempt's trigger:
 // a payment retry, made before migration 00278, is always Hardcount's own.
-// Since migration 00189 the attempt row records its actor and Charge now has its own trigger (charge_now), but
-// this line does not read them yet: rows written before then have no actor,
+// Since migration 00189 the attempt row records its actor and Charge now has
+// its own trigger (charge_now), but this line does not read them yet: rows
+// written before then have no actor,
 // and naming one changes what the dashboard shows, which waits for the
 // invoice page's own PR (ADR-128 §5). Until then the other triggers name no
 // one.

@@ -660,8 +660,9 @@ func (s *Service) cancelOnce(ctx context.Context, tenantID, id string) (domain.S
 	}
 
 	// Refuse with ErrPeriodMoved a row whose period starts after the cancel
-	// instant. clock.Now(ctx) is the instant the request bound on ctx. Priced from such a row, the final invoice
-	// would bill nothing for a period the subscription is already in, and the
+	// instant. clock.Now(ctx) is the instant the request bound on ctx. Priced
+	// from such a row, the final invoice would bill nothing for a period the
+	// subscription is already in, and the
 	// compare-and-set would still pass. The next attempt, on the same
 	// instant, refuses it again, so the cancel answers ErrPeriodMoved (a
 	// 409). A new request takes a new instant.

@@ -4,7 +4,7 @@ This page compares Hardcount with four open-source billing engines: Lago, OpenMe
 
 **Checked on 2026-10-12.** Projects change. Re-check any cell you plan to rely on.
 
-**Re-checked on 2026-10-23:** the licence, prepaid-credit, retry, webhook, tenant-isolation and payment-provider cells changed that day. They were read in OpenMeter [`f04b561f`](https://github.com/openmeterio/openmeter/tree/f04b561f8dd2dafd1e77a02fb4258fab0edbef8f), Flexprice [`1c23b81`](https://github.com/flexprice/flexprice/tree/1c23b81dabe900e86c0694da10598ecd6f8d3521) and lago-api [`2e52dfc`](https://github.com/getlago/lago-api/tree/2e52dfc13ad00a2d108a6ab964263dbe24b6bb77), all from 2026-10-22. Other cells are from the commits linked under [Sources](#sources).
+**Re-checked on 2026-10-23:** the licence, prepaid-credit, webhook, tenant-isolation and payment-provider cells changed that day. They were read in OpenMeter [`f04b561f`](https://github.com/openmeterio/openmeter/tree/f04b561f8dd2dafd1e77a02fb4258fab0edbef8f), Flexprice [`1c23b81`](https://github.com/flexprice/flexprice/tree/1c23b81dabe900e86c0694da10598ecd6f8d3521) and lago-api [`2e52dfc`](https://github.com/getlago/lago-api/tree/2e52dfc13ad00a2d108a6ab964263dbe24b6bb77), all from 2026-10-22. Other cells are from the commits linked under [Sources](#sources).
 
 Hardcount is pre-1.0 and has no production users yet. The other four are in production use at other companies. Weigh everything below with that in mind.
 

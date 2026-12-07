@@ -2088,8 +2088,8 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	now := s.clock.Now(ctx)
 	// MarkPaidOffline atomically flips status='paid',
 	// payment_status='succeeded', amount_paid=amount_due, amount_due=0 — the
-	// same end state as a successful engine charge, so reports, the customer
-	// balance and its scans treat the recovery identically — and records
+	// same end state as a successful engine charge, so reports and the
+	// customer balance treat the recovery identically — and records
 	// how the money came: paid_out_of_band, with no PaymentIntent (Stripe's
 	// paid_out_of_band). Nothing was charged at Stripe, so there is no
 	// PaymentIntent to record, and no card to refund.

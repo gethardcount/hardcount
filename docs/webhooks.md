@@ -238,7 +238,7 @@ the card for what is left. So in this event's invoice:
 - `credits_applied_cents` is 0: credit is used after this event.
 
 Credit is used again each time Hardcount tries to collect an unpaid invoice,
-such as a payment retry. So credit the customer gets later can pay an older
+such as when you press **Collect payment**. So credit the customer gets later can pay an older
 invoice.
 
 No invoice event is sent when credit pays only part of an invoice. When

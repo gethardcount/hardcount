@@ -76,8 +76,9 @@ type outboxMessage struct {
 	// be Hardcount's own "reconciled: requires_payment_method"); the dispatcher
 	// never read that for payment_failed, and still doesn't.
 	Reason string `json:"reason,omitempty"`
-	// DeclineAsk selects the copy of a payment-failed email: "new_card" for a card the bank refused for good (#966),
-	// "confirm" for a payment the bank wants the customer to confirm
+	// DeclineAsk selects the copy of a payment-failed email: "new_card" for a
+	// card the bank refused for good (#966), "confirm" for a payment the bank
+	// wants the customer to confirm
 	// (authentication_required). Empty is the ordinary copy.
 	DeclineAsk domain.DeclineAsk `json:"decline_ask,omitempty"`
 	// SetupURL + OperatorNote carry the operator-initiated

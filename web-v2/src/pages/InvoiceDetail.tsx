@@ -1701,7 +1701,7 @@ export default function InvoiceDetailPage() {
         open={showMarkUncollectibleConfirm}
         onOpenChange={setShowMarkUncollectibleConfirm}
         title="Mark invoice uncollectible"
-        description="Records this invoice as bad debt. The invoice stays on the books for audit, but payment retries stop and no further collection is attempted. If the payment provider later confirms the charge did go through, the invoice still settles as paid on its own."
+        description="Records this invoice as bad debt. The invoice stays on the books for audit, and no further collection is attempted. If the payment provider later confirms the charge did go through, the invoice still settles as paid on its own."
         confirmWord="WRITE OFF"
         confirmLabel="Mark uncollectible"
         onConfirm={() => markUncollectibleMutation.mutate()}

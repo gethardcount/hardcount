@@ -1,0 +1,100 @@
+package invoice_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil"
+)
+
+// An operator's Collect payment that ends with no payment, on an invoice only
+// the operator charges, leaves it failed: Home lists it, and the automatic
+// charge does not take it. Only the operator charges an invoice a bank
+// declined before, or one out of the automatic charge's queue. A queued
+// invoice no bank declined goes back to pending instead
+// (TestSettle_FreesTheChargeHoldOfTheAttemptItEnds).
+func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "End Attempt Failed")
+	store := invoice.NewPostgresStore(db)
+
+	// stamp records a charge outcome at the invoice's current counter.
+	stamp := func(t *testing.T, id string, status domain.InvoicePaymentStatus, pi, msg string) {
+		t.Helper()
+		inv, err := store.Get(ctx, tenantID, id)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if _, applied, err := store.StampChargeOutcome(ctx, tenantID, id, inv.ChargeAttemptSeq, status, pi, msg); err != nil || !applied {
+			t.Fatalf("stamp %s on %q: applied=%v err=%v", status, pi, applied, err)
+		}
+	}
+	setUnknown := func(t *testing.T, id string) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer postgres.Rollback(tx)
+		if _, err := tx.ExecContext(ctx, `UPDATE invoices SET payment_status = 'unknown' WHERE id = $1`, id); err != nil {
+			t.Fatalf("set unknown: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, num string
+		fail      func(t *testing.T, id string, hold domain.ChargeHold) // ends the first charge
+	}{
+		{"a bank declined it", "INV-EAF-DECLINED", func(t *testing.T, id string, _ domain.ChargeHold) {
+			stamp(t, id, domain.PaymentProcessing, "pi_first", "")
+			// The webhook's decline leaves auto_charge_pending set.
+			_, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+				domain.PaymentFailureReport{PaymentIntentID: "pi_first", Message: "Your card has insufficient funds.", DeclineCode: "insufficient_funds"}, nil)
+			if err != nil || !res.Recorded {
+				t.Fatalf("decline: recorded=%v err=%v", res.Recorded, err)
+			}
+		}},
+		{"Stripe refused the charge outright", "INV-EAF-REFUSED", func(t *testing.T, id string, hold domain.ChargeHold) {
+			// As the engine does: stamp the refusal, free its hold, and
+			// take the invoice out of the queue.
+			stamp(t, id, domain.PaymentFailed, "", "No such customer")
+			if err := store.ReleaseChargeHold(ctx, tenantID, id, hold); err != nil {
+				t.Fatalf("release the hold: %v", err)
+			}
+			if err := store.SetAutoChargePending(ctx, tenantID, id, false); err != nil {
+				t.Fatalf("leave the queue: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := seedClaimableInvoice(t, db, ctx, tenantID, tc.num)
+			hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+			if err != nil || !hold.Held() {
+				t.Fatalf("first claim: held=%v err=%v", hold.Held(), err)
+			}
+			tc.fail(t, inv.ID, hold)
+
+			// Collect payment gets no answer, and the reconciler finds its
+			// PaymentIntent took no payment.
+			if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+				t.Fatalf("collect claim: held=%v err=%v", hold.Held(), err)
+			}
+			stamp(t, inv.ID, domain.PaymentProcessing, "pi_collect", "")
+			setUnknown(t, inv.ID)
+			status, ended, err := store.EndAttemptWithoutPayment(ctx, tenantID, inv.ID, "pi_collect", domain.AttemptReasonNeverConfirmed)
+			if err != nil || !ended || status != domain.PaymentFailed {
+				t.Fatalf("end the attempt: status %q ended %v err %v, want failed, ended", status, ended, err)
+			}
+			if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || hold.Held() {
+				t.Errorf("the automatic charge claimed it: held=%v err=%v", hold.Held(), err)
+			}
+		})
+	}
+}
