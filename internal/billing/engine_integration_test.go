@@ -188,16 +188,13 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 		t.Fatalf("create storage meter: %v", err)
 	}
 
-	// 4. Create the plan with its prices: API calls graduated, $0.10 per
-	// call up to 1000 then $0.05; storage $25 per GB.
+	// 4. Create the plan with its prices: API calls $0.10 per call; storage
+	// $25 per GB.
 	plan, _ := createPlanWithPrices(t, db, ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro Plan", Currency: "USD",
 		Status: domain.PlanActive,
 	},
-		priceOn{meterID: apiMeter.ID, shape: domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-			{UpTo: new(int64(1000)), UnitAmountCents: decimal.NewFromInt(10)},
-			{UpTo: nil, UnitAmountCents: decimal.NewFromInt(5)},
-		}}},
+		catchAll(apiMeter.ID, "10"),
 		catchAll(storageMeter.ID, "2500"),
 	)
 
@@ -281,10 +278,10 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	}
 
 	// Expected totals:
-	// API: graduated — 1000 × $0.10 + 500 × $0.05 = 12500 cents = $125.00
-	// Storage: flat $25/unit × 50 GB = 125000 cents = $1250.00
-	// Total: 12500 + 125000 = 137500 cents = $1375.00
-	expectedTotal := int64(12500 + 125000)
+	// API: 1500 × $0.10 = 15000 cents = $150.00
+	// Storage: $25/unit × 50 GB = 125000 cents = $1250.00
+	// Total: 15000 + 125000 = 140000 cents = $1400.00
+	expectedTotal := int64(15000 + 125000)
 	if inv.TotalAmountCents != expectedTotal {
 		t.Errorf("total: got %d cents ($%.2f), want %d cents ($%.2f)",
 			inv.TotalAmountCents, float64(inv.TotalAmountCents)/100,
@@ -308,8 +305,8 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 			if item.Quantity != 1500 {
 				t.Errorf("API quantity: got %d, want 1500", item.Quantity)
 			}
-			if item.AmountCents != 12500 {
-				t.Errorf("API amount: got %d, want 12500", item.AmountCents)
+			if item.AmountCents != 15000 {
+				t.Errorf("API amount: got %d, want 15000", item.AmountCents)
 			}
 		}
 		if item.MeterID == storageMeter.ID {

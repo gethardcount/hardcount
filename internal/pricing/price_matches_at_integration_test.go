@@ -37,7 +37,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 		meters = append(meters, m.ID)
 	}
 	m1, m2, m3 := meters[0], meters[1], meters[2]
-	perUnit := domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}
+	perUnit := domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{
 		Code: "mpa", Name: "mpa", Currency: "USD", Status: domain.PlanActive,
 	}, []pricing.PriceChange{
@@ -64,7 +64,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 	}
 	exec(`INSERT INTO plan_prices (id, tenant_id, plan_id, meter_id, dimension_match) VALUES ('hc_prc_mpa3', $1, $2, $3, '{}')`, tenantID, plan.ID, m3)
 	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed) VALUES ('hc_ppv_mpa2', $1, $2, $3, true)`, tenantID, prices[2].ID, t1)
-	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, mode, unit_amount_cents) VALUES ('hc_ppv_mpa3', $1, 'hc_prc_mpa3', $2, 'per_unit', 1)`, tenantID, t1)
+	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, unit_amount_cents) VALUES ('hc_ppv_mpa3', $1, 'hc_prc_mpa3', $2, 1)`, tenantID, t1)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}

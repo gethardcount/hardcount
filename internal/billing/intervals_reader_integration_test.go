@@ -90,7 +90,7 @@ func (f *parityFixture) plan(t *testing.T, code string, centsPerCall int64) doma
 	t.Helper()
 	p, _, err := f.pricing.CreatePlan(f.ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: code, Name: code, Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(centsPerCall)}}},
+		Prices: []pricing.PriceInput{{MeterID: f.meterID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(centsPerCall)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan %s: %v", code, err)

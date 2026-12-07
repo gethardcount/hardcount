@@ -12,7 +12,7 @@ this page is the reference behind it.
 | Word | Meaning |
 |---|---|
 | Dimensions | Labels on a usage event, such as `model` and `token_type`. |
-| Price | One usage rate of a plan: a meter, the labels an event must carry (`dimension_match`), and an amount per unit, tiers, or packages. |
+| Price | One usage rate of a plan: a meter, the labels an event must carry (`dimension_match`), and an amount per unit. |
 | Used plan | A plan a subscription has used. A price change on it applies from each subscriber's next billing period. A subscriber who joins the plan after the change pays it from the join, unless the same subscription was on the plan earlier in that period. |
 
 ## Ready-made recipes
@@ -115,7 +115,7 @@ The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
 ## Price a model a recipe does not cover
 
 Add a price to the plan. It names the meter, the labels an event must carry
-(`dimension_match`), and the rate. `mode: "per_unit"` bills each unit at
+(`dimension_match`), and the rate. It bills each unit at
 `unit_amount_cents`, the price of one unit in cents, which can be a
 fraction: `0.0002` cents per token is $2.00 per million tokens. The price
 takes the plan's currency.
@@ -140,7 +140,7 @@ takes the plan's currency.
    ```bash
    jq -n --arg meter "$METER_ID" \
        '{meter_id: $meter, dimension_match: {model: "my-model", token_type: "input"},
-         mode: "per_unit", unit_amount_cents: "0.0002"}' \
+         unit_amount_cents: "0.0002"}' \
      | curl -s -X POST "$HARDCOUNT/v1/plans/$PLAN_ID/prices" \
        -H "Authorization: Bearer $HARDCOUNT_KEY" \
        -H "Content-Type: application/json" \
@@ -240,7 +240,7 @@ CLAUDE_PLAN_ID=$(curl -s "$HARDCOUNT/v1/plans?limit=100" -H "Authorization: Bear
   | jq -r '.data[] | select(.name == "AI API") | .id')
 jq -n --arg meter "$METER_ID" \
     '{meter_id: $meter, dimension_match: {model: "anthropic/claude-opus-4-9", token_type: "input"},
-      mode: "per_unit", unit_amount_cents: "0.0015"}' \
+      unit_amount_cents: "0.0015"}' \
   | curl -s -X POST "$HARDCOUNT/v1/plans/$CLAUDE_PLAN_ID/prices" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \
     -H "Content-Type: application/json" \
@@ -272,7 +272,7 @@ CLAUDE_PLAN_ID=$(curl -s "$HARDCOUNT/v1/plans?limit=100" -H "Authorization: Bear
 jq -n --arg meter "$METER_ID" \
     '{meter_id: $meter,
       dimension_match: {model: "claude-opus-4.6", model_raw: "vertex_ai/claude-opus-4-6@default", token_type: "input"},
-      mode: "per_unit", unit_amount_cents: "0.00055"}' \
+      unit_amount_cents: "0.00055"}' \
   | curl -s -X POST "$HARDCOUNT/v1/plans/$CLAUDE_PLAN_ID/prices" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \
     -H "Content-Type: application/json" \

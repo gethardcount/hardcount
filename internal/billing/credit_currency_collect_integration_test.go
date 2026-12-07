@@ -76,7 +76,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pro-eur", Name: "Pro EUR", Currency: "EUR",
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

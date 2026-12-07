@@ -86,7 +86,7 @@ func ratedRows(buckets []ratedBucket) []domain.RatedUsage {
 			row.PriceID = b.price.ID
 			row.DimensionMatch = lineMatch(b.price)
 			row.AmountCents = b.amount
-			row.UnitAmountDecimal = domain.DisplayUnitAmountDecimalFor(b.price.PriceShape, b.amount, b.agg.Quantity)
+			row.UnitAmountDecimal = b.price.UnitAmountCents
 		}
 		out = append(out, row)
 	}

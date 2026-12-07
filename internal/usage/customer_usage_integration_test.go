@@ -71,7 +71,7 @@ func (f *customerUsageFixture) meter(t *testing.T, ctx context.Context, eventNam
 
 // price is a per_unit price input.
 func price(meterID string, cents int64, match map[string]string) pricing.PriceInput {
-	return pricing.PriceInput{MeterID: meterID, DimensionMatch: match, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(cents)}}
+	return pricing.PriceInput{MeterID: meterID, DimensionMatch: match, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}}
 }
 
 // seedCustomerWithSub creates a customer, a USD plan with prices, and an

@@ -9,10 +9,9 @@
 // seen. A
 // label that would put two prices in one cell, or leave one cell per row,
 // can't be the columns. With none left there is no card, and the caller lists
-// the prices one per row. So does a meter with a graduated or package price
-// (a tier table does not fit in a cell) or one that would give a single row
-// (two or three prices read fine as a list). Orders follow the prices' own
-// order, so a recipe's model order is kept.
+// the prices one per row. So does a meter that would give a single row (two
+// or three prices read fine as a list). Orders follow the prices' own order,
+// so a recipe's model order is kept.
 
 export interface RateCardRow<P> {
   labels: Record<string, string>
@@ -29,9 +28,8 @@ export interface RateCard<P> {
 const MIN_COLUMNS = 2
 const MAX_COLUMNS = 8
 
-export function buildRateCard<P extends { dimension_match?: Record<string, string> | null; mode?: string }>(prices: P[]): RateCard<P> | null {
+export function buildRateCard<P extends { dimension_match?: Record<string, string> | null }>(prices: P[]): RateCard<P> | null {
   if (prices.length < 3) return null
-  if (prices.some(p => p.mode !== undefined && p.mode !== 'per_unit')) return null
   const keyOrder: string[] = []
   const values = new Map<string, string[]>()
   for (const p of prices) {

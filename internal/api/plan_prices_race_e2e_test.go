@@ -90,9 +90,9 @@ func TestE2E_PlanPrices_ValidFromReadAfterThePlanLock(t *testing.T) {
 	r.subscribe(time.Time{}, r.customer("pp-vf"), plan)
 
 	h := hold(t, admin, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, plan)
-	first := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "2"})
+	first := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"unit_amount_cents": "2"})
 	testutil.WaitForLockWaiter(t, context.Background(), admin, planLockSQL)
-	second := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "3"})
+	second := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"unit_amount_cents": "3"})
 	testutil.WaitForLockWaiters(t, context.Background(), admin, planLockSQL, 2)
 	time.Sleep(50 * time.Millisecond)
 	var released time.Time
@@ -189,7 +189,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		// The price row held, so the write waits at its version insert (the
 		// foreign key's KEY SHARE) after its plan lock.
 		h := hold(t, admin, `SELECT 1 FROM plan_prices WHERE id = $1 FOR UPDATE`, ids[0])
-		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})
+		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO plan_price_versions")
 		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
 			"code": "pp-c3w", "display_name": "C3", "customer_id": cust,
@@ -231,7 +231,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 			"plan_id": plan,
 		})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, intervalOpenSQL)
-		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"mode": "per_unit", "unit_amount_cents": "5"})
+		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, planLockSQL)
 		h.release()
 		s := wait(t, "subscribe", sub)

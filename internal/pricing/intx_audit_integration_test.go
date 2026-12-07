@@ -94,7 +94,7 @@ func (f pricingFixture) seedPlan(t *testing.T, code string) (domain.Plan, domain
 	m := f.seedMeter(t, code+"_meter")
 	plan, prices, err := pricing.NewService(f.store).CreatePlan(f.ctx, f.tenantID, pricing.CreatePlanInput{
 		Code: code, Name: code, Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: m.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}}},
+		Prices: []pricing.PriceInput{{MeterID: m.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)}}},
 	})
 	if err != nil {
 		t.Fatalf("seed plan: %v", err)
@@ -232,7 +232,7 @@ func TestPriceWriteAudit_SharedFate(t *testing.T) {
 	t.Run("an edit and a removal are each recorded", func(t *testing.T) {
 		plan, price := f.seedPlan(t, "audited")
 		svc := f.auditedSvc()
-		if _, err := svc.EditPrice(f.ctx, f.tenantID, plan.ID, price.ID, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(5)}); err != nil {
+		if _, err := svc.EditPrice(f.ctx, f.tenantID, plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)}); err != nil {
 			t.Fatalf("edit: %v", err)
 		}
 		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, price.ID); err != nil {
@@ -310,7 +310,7 @@ func TestMeterRoutes_AreAccountedFor(t *testing.T) {
 		want                     int
 	}{
 		{"PATCH /meters/{id}", http.MethodPatch, "/" + m.ID, `{"name":"Renamed"}`, h.MeterRoutes(), http.StatusOK},
-		{"PATCH /plans/{id}/prices/{price_id}", http.MethodPatch, "/" + plan.ID + "/prices/" + price.ID, `{"mode":"per_unit","unit_amount_cents":"3"}`, h.PlanRoutes(), http.StatusOK},
+		{"PATCH /plans/{id}/prices/{price_id}", http.MethodPatch, "/" + plan.ID + "/prices/" + price.ID, `{"unit_amount_cents":"3"}`, h.PlanRoutes(), http.StatusOK},
 		{"DELETE /plans/{id}/prices/{price_id}", http.MethodDelete, "/" + plan.ID + "/prices/" + price.ID, "", h.PlanRoutes(), http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

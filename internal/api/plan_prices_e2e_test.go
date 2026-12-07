@@ -109,7 +109,7 @@ func perUnit(meterID, cents string, match map[string]string) map[string]any {
 	for k, v := range match {
 		m[k] = v
 	}
-	return map[string]any{"meter_id": meterID, "dimension_match": m, "mode": "per_unit", "unit_amount_cents": cents}
+	return map[string]any{"meter_id": meterID, "dimension_match": m, "unit_amount_cents": cents}
 }
 
 // plan creates a monthly plan with prices, and
@@ -141,7 +141,7 @@ func (r *ppRig) customer(ext string) string {
 // editTo sets the per_unit price's rate and wants effective.
 func (r *ppRig) editTo(planID, priceID, cents, effective string) {
 	r.t.Helper()
-	out := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+planID+"/prices/"+priceID, map[string]any{"mode": "per_unit", "unit_amount_cents": cents}, http.StatusOK)
+	out := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+planID+"/prices/"+priceID, map[string]any{"unit_amount_cents": cents}, http.StatusOK)
 	if got := flowStr(out, "effective"); got != effective {
 		r.t.Fatalf("edit to %s: effective %q, want %s", cents, got, effective)
 	}
@@ -423,7 +423,7 @@ func TestE2E_PlanPrices_TiesRefusedWhenSaved(t *testing.T) {
 
 	// A label value is a string; a number is refused by name.
 	code, out, raw = r.do(time.Time{}, http.MethodPost, path, map[string]any{
-		"meter_id": tokens, "dimension_match": map[string]any{"tier": 2}, "mode": "per_unit", "unit_amount_cents": "1",
+		"meter_id": tokens, "dimension_match": map[string]any{"tier": 2}, "unit_amount_cents": "1",
 	})
 	if code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "dimension_match" {
 		t.Errorf("numeric label value: %d %s, want 422 on dimension_match", code, raw)
@@ -485,7 +485,7 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 	plan, ids := r.plan("basic", perUnit(calls, "1", nil))
 	path := "/v1/plans/" + plan + "/prices/" + ids[0]
 
-	edit := r.must(time.Time{}, http.MethodPatch, path, map[string]any{"mode": "per_unit", "unit_amount_cents": "4"}, http.StatusOK)
+	edit := r.must(time.Time{}, http.MethodPatch, path, map[string]any{"unit_amount_cents": "4"}, http.StatusOK)
 	if flowStr(edit, "effective") != "now" {
 		t.Errorf("edit on a never-used plan: effective %q, want now", flowStr(edit, "effective"))
 	}
@@ -593,7 +593,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	p2 := monthAfter(p1)
 	r.ingest(time.Time{}, "pp-used", "tokens", 10, recent(p0), map[string]string{"model": "a"})
 
-	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"mode": "per_unit", "unit_amount_cents": "2"}, http.StatusOK)
+	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "2"}, http.StatusOK)
 	if flowStr(edit, "effective") != "next_period" {
 		t.Errorf("edit on a used plan: effective %q, want next_period", flowStr(edit, "effective"))
 	}
@@ -655,7 +655,7 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 	}
 	plan, ids := r.plan("pro", perUnit(calls, "1", nil))
 	if code, out, raw := r.do(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{
-		"dimension_match": map[string]any{"model": "a"}, "mode": "per_unit", "unit_amount_cents": "1",
+		"dimension_match": map[string]any{"model": "a"}, "unit_amount_cents": "1",
 	}); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "dimension_match" {
 		t.Errorf("PATCH a price's dimension_match: %d %s, want 422: it is the identity", code, raw)
 	}

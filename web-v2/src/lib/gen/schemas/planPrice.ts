@@ -12,16 +12,12 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { PlanPriceDimensionMatch } from './planPriceDimensionMatch';
-import type { PlanPriceMode } from './planPriceMode';
-import type { PriceTier } from './priceTier';
 
 /**
  * One usage price of a plan: a meter, the events it takes
  * (`dimension_match`) and its rate. The price takes the plan's
  * currency. Its id stays the same when its rate changes; its meter
- * and `dimension_match` are its identity and never change. Every
- * shape field is always sent: the ones the mode does not use are
- * `"0"`, `0` or `[]`.
+ * and `dimension_match` are its identity and never change.
  */
 export interface PlanPrice {
   /** The price's ID, `hc_prc_` and 20 characters. */
@@ -39,22 +35,8 @@ export interface PlanPrice {
      * an event carries, the one with the most labels takes it.
      */
   dimension_match: PlanPriceDimensionMatch;
-  /** How the price bills a quantity; see PriceShape. */
-  mode: PlanPriceMode;
-  /**
-     * Price per unit, as a decimal string of cents. `"0"` unless `mode`
-     * is `per_unit`.
-     */
+  /** Price per unit, as a decimal string of cents. */
   unit_amount_cents: string;
-  /** Empty (`[]`) unless `mode` is `graduated`. */
-  tiers: PriceTier[];
-  /** The units in one package. 0 unless `mode` is `package`. */
-  package_size: number;
-  /**
-     * Price of one package, as a decimal string of cents. `"0"` unless
-     * `mode` is `package`.
-     */
-  package_amount_cents: string;
   /** When the price was first added to the plan. */
   created_at: string;
   /** When the content shown was saved. */

@@ -68,26 +68,14 @@ type rawPlan struct {
 type rawPrice struct {
 	Meter          string         `yaml:"meter"`
 	DimensionMatch map[string]any `yaml:"dimension_match"`
-	Mode           string         `yaml:"mode"`
-	// UnitAmountCents and PackageAmountCents are amounts in cents read as
-	// strings (see rawTier) and converted to decimal in parseRecipe.
-	UnitAmountCents    string    `yaml:"unit_amount_cents"`
-	Tiers              []rawTier `yaml:"tiers"`
-	PackageSize        int64     `yaml:"package_size"`
-	PackageAmountCents string    `yaml:"package_amount_cents"`
+	// UnitAmountCents is the per-unit rate in cents. It is read as a
+	// string, so a sub-cent rate (for example 0.0003, which is $3.00 per 1M
+	// tokens) parses into decimal.Decimal without loss.
+	UnitAmountCents string `yaml:"unit_amount_cents"`
 
 	// Priority and Currency are decoded only to refuse them by name.
 	Priority any `yaml:"priority"`
 	Currency any `yaml:"currency"`
-}
-
-type rawTier struct {
-	// UpTo is null (or absent) on the open last tier.
-	UpTo *int64 `yaml:"up_to"`
-	// UnitAmountCents is the per-unit rate. It is read as a string, so a
-	// fractional sub-cent rate (for example 0.0003, which is $3.00 per 1M
-	// tokens) parses into decimal.Decimal without loss.
-	UnitAmountCents string `yaml:"unit_amount_cents"`
 }
 
 // removedSections names each section a recipe no longer has and what
@@ -106,16 +94,15 @@ var removedSections = []struct {
 // URLs (`/v1/recipes/{key}`) without escaping.
 var recipeKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// parseRate converts a recipe's amount in cents, written as a string, into
-// a decimal. An empty value is read as zero. A mode that does not use the
-// field leaves it empty. A malformed value, or one outside the limits that
-// a rate sent to the prices API takes (domain.CheckRate), fails the recipe
+// parseRate converts a recipe's rate in cents, written as a string, into a
+// decimal. An empty value, a malformed one, or one outside the limits that a
+// rate sent to the prices API takes (domain.CheckRate), fails the recipe
 // load loudly, instead of pricing at zero without a word or failing at
 // install.
 func parseRate(where, field, raw string) (decimal.Decimal, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return decimal.Zero, nil
+		return decimal.Zero, fmt.Errorf("%s: %s is required", where, field)
 	}
 	d, err := domain.ParseDecimalString(field, s)
 	if err == nil {
@@ -292,27 +279,5 @@ func parsePrice(where string, rp rawPrice, meters map[string]struct{}) (domain.R
 	if err != nil {
 		return domain.RecipePrice{}, err
 	}
-	pkg, err := parseRate(where, "package_amount_cents", rp.PackageAmountCents)
-	if err != nil {
-		return domain.RecipePrice{}, err
-	}
-	shape := domain.PriceShape{
-		Mode:               domain.PricingMode(rp.Mode),
-		UnitAmountCents:    unit,
-		PackageSize:        rp.PackageSize,
-		PackageAmountCents: pkg,
-	}
-	for _, t := range rp.Tiers {
-		ua, err := parseRate(where, "tiers.unit_amount_cents", t.UnitAmountCents)
-		if err != nil {
-			return domain.RecipePrice{}, err
-		}
-		shape.Tiers = append(shape.Tiers, domain.RatingTier{UpTo: t.UpTo, UnitAmountCents: ua})
-	}
-	// Run the prices API's shape check: the mode's fields and only those,
-	// and a tier table that rates.
-	if err := domain.CheckPriceShape(shape.Mode, shape.UnitAmountCents, shape.Tiers, shape.PackageSize, shape.PackageAmountCents); err != nil {
-		return domain.RecipePrice{}, fmt.Errorf("%s: %w", where, err)
-	}
-	return domain.RecipePrice{Meter: rp.Meter, DimensionMatch: match, PriceShape: shape}, nil
+	return domain.RecipePrice{Meter: rp.Meter, DimensionMatch: match, PriceShape: domain.PriceShape{UnitAmountCents: unit}}, nil
 }

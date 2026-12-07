@@ -40,7 +40,7 @@ func TestE2E_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 	meterID := readJSON(t, resp)["id"].(string)
 	resp = doPost(t, ts, "/v1/plans", auth, map[string]any{
 		"code": "mid-month", "name": "Mid Month", "currency": "USD",
-		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "100"}},
+		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "100"}},
 	})
 	assertStatus(t, resp, 201)
 	planID := readJSON(t, resp)["id"].(string)

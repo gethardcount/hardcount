@@ -397,7 +397,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 		t.Fatalf("pre-create meter: %v", err)
 	}
 	custom := pricing.PriceInput{MeterID: tokens.ID, DimensionMatch: map[string]string{"model": "gpt-4o", "token_type": "input"},
-		PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0004")}}
+		PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0004")}}
 	operator, _, err := f.pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "operator_usd", Name: "Operator USD", Currency: "USD",
 		Prices: []pricing.PriceInput{custom},
@@ -406,7 +406,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 		t.Fatalf("pre-create plan: %v", err)
 	}
 	if _, err := f.pricingSvc.AddPrice(ctx, tenantID, operator.ID, pricing.PriceInput{
-		MeterID: tokens.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0001")},
+		MeterID: tokens.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0001")},
 	}); err != nil {
 		t.Fatalf("pre-create catch-all: %v", err)
 	}

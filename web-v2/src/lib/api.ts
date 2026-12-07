@@ -977,13 +977,10 @@ export interface PlanDetail extends Plan {
   used: boolean
 }
 
-// How a price bills a quantity. Rates are decimal cents as strings.
+// How a price bills a quantity: quantity × unit_amount_cents, a decimal
+// string of cents.
 export interface PriceShape {
-  mode: string
-  unit_amount_cents?: string
-  tiers?: PriceTier[]
-  package_size?: number
-  package_amount_cents?: string
+  unit_amount_cents: string
 }
 
 export interface PriceInput extends PriceShape {
@@ -998,11 +995,7 @@ export interface PlanPrice {
   plan_id: string
   meter_id: string
   dimension_match: Record<string, string>
-  mode: string
   unit_amount_cents: string
-  tiers: PriceTier[]
-  package_size: number
-  package_amount_cents: string
   created_at: string
   updated_at: string
 }
@@ -1010,12 +1003,6 @@ export interface PlanPrice {
 export interface PriceWrite extends PlanPrice {
   effective: 'now' | 'next_period'
   removed?: boolean
-}
-
-// One graduated tier. up_to is null on the open last tier, and only there.
-export interface PriceTier {
-  up_to: number | null
-  unit_amount_cents: string
 }
 
 export interface UsageEvent {

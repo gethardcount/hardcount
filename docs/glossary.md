@@ -64,10 +64,8 @@ follows.
   object. [More](concepts/meters-and-prices.md#how-hardcount-picks-the-price-for-an-event)
 - **price**: One usage rate of a plan. It names a meter and the labels an
   event must carry for the price to take it (`dimension_match`; none takes
-  every event). Its rate is a price per unit (`per_unit`), graduated tiers
-  (`graduated`), or fixed-size packages (`package`; a part package bills as
-  a whole one). It
-  takes the plan's currency. When an event fits more than one price of the
+  every event). Its rate is a price per unit, `unit_amount_cents`. It takes
+  the plan's currency. When an event fits more than one price of the
   plan, the price with the most labels takes it, so nothing counts twice. A
   billing period is priced as the plan's prices were when it started. A new
   subscription's first period is priced as the plan was when it started.

@@ -295,7 +295,7 @@ func (h *Handler) listPrices(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
-	// Strict: 0 is a valid free rate, so a dropped rate key would be a $0 price.
+	// Strict: a removed or misspelled field is refused by name, not ignored.
 	var req priceRequest
 	if !respond.DecodeStrict(w, r, &req) {
 		return

@@ -134,8 +134,8 @@ func TestRunCycle_NetNegativeBucket_MultiRuleMeter(t *testing.T) {
 	engine.SetAuditLogger(aud)
 	pricing.meters["mtr_api"] = domain.Meter{ID: "mtr_api", EventName: "tokens", Name: "Tokens", Unit: "tokens"}
 	pricing.prices["pln_1"] = []domain.PlanPrice{
-		priceWith("prc_in", "mtr_api", map[string]string{"type": "in"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}),
-		priceWith("prc_out", "mtr_api", map[string]string{"type": "out"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}),
+		priceWith("prc_in", "mtr_api", map[string]string{"type": "in"}, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}),
+		priceWith("prc_out", "mtr_api", map[string]string{"type": "out"}, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)}),
 		pricing.prices["pln_1"][1], // storage
 	}
 	usage.priceAggs = map[string][]domain.ClaimedUsage{
@@ -225,7 +225,7 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 			"mtr_seats": {ID: "mtr_seats", EventName: "seats", Name: "Seats", Unit: "seats"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_neg": {priceOf("prc_seat", "mtr_seats", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(5)})},
+			"pln_neg": {priceOf("prc_seat", "mtr_seats", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)})},
 		},
 	}
 	usage := &mockUsage{totals: map[string]int64{"mtr_seats": -7}}
@@ -285,9 +285,9 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 			"mtr_seats":  {ID: "mtr_seats", EventName: "seats", Name: "Seats", Unit: "seats"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_neg": {priceWith("prc_in", "mtr_tokens", map[string]string{"type": "in"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}),
-				priceWith("prc_out", "mtr_tokens", map[string]string{"type": "out"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)}),
-				priceOf("prc_seat", "mtr_seats", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(5)})},
+			"pln_neg": {priceWith("prc_in", "mtr_tokens", map[string]string{"type": "in"}, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}),
+				priceWith("prc_out", "mtr_tokens", map[string]string{"type": "out"}, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)}),
+				priceOf("prc_seat", "mtr_seats", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)})},
 		},
 	}
 	usage := &mockUsage{
@@ -353,8 +353,8 @@ func TestBillFinalOnImmediateCancel_NetNegativeRowNamesItsWindow(t *testing.T) {
 			"mtr_storage": {ID: "mtr_storage", EventName: "storage", Name: "Storage", Unit: "GB"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}),
-				priceOf("prc_storage", "mtr_storage", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(100)})},
+			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}),
+				priceOf("prc_storage", "mtr_storage", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(100)})},
 		},
 	}
 	usage := &mockUsage{

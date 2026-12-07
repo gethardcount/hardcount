@@ -41,7 +41,7 @@ export interface InvoiceLineItem {
   description: string;
   /** The line's exact quantity as a decimal string, for example "3" or "1.5". Line amounts stay whole cents. */
   quantity: string;
-  /** The unit price, a decimal string of cents at full precision, for example "0.3" for $0.003. On a usage line priced `per_unit` it is that rate; on any other line it is `amount_cents` ÷ `quantity`. Line amounts and totals stay whole cents. */
+  /** The unit price, a decimal string of cents at full precision, for example "0.3" for $0.003. On a usage line it is the price's rate; on any other line, and on a usage line billed before the rate was stamped, it is `amount_cents` ÷ `quantity`. Line amounts and totals stay whole cents. */
   unit_amount_decimal: string;
   /**
      * The line's amount before tax, in the currency's minor unit (cents
@@ -72,7 +72,7 @@ export interface InvoiceLineItem {
   total_amount_cents: number;
   /** The line's currency, the same as the invoice's. */
   currency: string;
-  /** On a usage line, the shape of its price: `per_unit`, `graduated` or `package`. Absent on other lines. */
+  /** On a usage line, the shape of its price: `per_unit`. A line billed before graduated and package prices were removed can say `graduated` or `package`. Absent on other lines. */
   pricing_mode?: string;
   /** On a usage line, the plan price that billed it. Absent on other lines. */
   price_id?: string;

@@ -56,7 +56,7 @@ func newDatesRigOn(t *testing.T, name string, clk clock.Clock) *datesRig {
 	}}).want(t, 201, "create meter").body, "id")
 	r.planID = flowStr(r.call("POST", "/v1/plans", flowReq{body: map[string]any{
 		"code": "dates-pro", "name": "Dates Pro", "currency": "USD",
-		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
+		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "1"}},
 	}}).want(t, 201, "create plan").body, "id")
 	return r
 }

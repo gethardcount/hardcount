@@ -196,7 +196,7 @@ func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndO
 	plan := r.must(http.MethodGet, "/v1/plans/"+r.planB, dayAt(18, 30), nil, http.StatusOK)
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	edit := r.must(http.MethodPatch, "/v1/plans/"+r.planB+"/prices/"+priceID, dayAt(18, 30), map[string]any{
-		"mode": "per_unit", "unit_amount_cents": "2",
+		"unit_amount_cents": "2",
 	}, http.StatusOK)
 	if flowStr(edit, "effective") != "next_period" {
 		t.Fatalf("edit of B's plan: effective %q, want next_period (the plan is used)", flowStr(edit, "effective"))

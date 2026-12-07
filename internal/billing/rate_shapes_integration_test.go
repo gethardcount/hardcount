@@ -17,11 +17,9 @@ import (
 // TestRateShapes_PreviewEqualsTheInvoice: every path that prices a period's
 // usage prices it through one rater (ADR-130 §4, PR-1), so the preview of a
 // period equals what its invoice bills, and the live balance counts the same
-// amount. Each case is a pricing shape the other fixtures do not reach on
-// every path: package prices, decimal rates with fractional quantities, a
-// multi-dimension meter that mixes package, graduated and a catch-all price,
-// graduated tiers at decimal rates, and a tax-inclusive tenant on graduated
-// tiers. Each case previews the open period (close mirror), reads the live
+// amount. Each case is a price the other fixtures do not reach on every
+// path: a decimal rate with fractional quantities, a multi-dimension meter
+// with labelled prices and a catch-all, and a tax-inclusive tenant. Each case previews the open period (close mirror), reads the live
 // balance, sends the events again, previews again, and ends the period or
 // cancels: the close-mirror preview just before the end must equal the final
 // invoice's usage, and the live balance must equal that preview.
@@ -38,26 +36,16 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 		cancel       bool // end with an immediate cancel instead of the period close
 	}{
 		{
-			name: "package",
-			price: func(t *testing.T, lf *liveFixture) {
-				publishCallsRule(t, lf, packageRule("calls_flat", 100, "250"))
-			},
-			events: []event{{qty: "130"}, {qty: "75"}, {qty: "260"}},
-		},
-		{
 			name:   "decimal per-unit rate, fractional quantities",
 			price:  func(t *testing.T, lf *liveFixture) { publishCallsRule(t, lf, flatRule("calls_flat", "0.0035")) },
 			events: []event{{qty: "1234.5"}, {qty: "0.25"}, {qty: "999999.125"}},
 			cancel: true,
 		},
 		{
-			name: "multi-dimension: package, graduated and a catch-all price",
+			name: "multi-dimension: two labelled prices and a catch-all",
 			price: func(t *testing.T, lf *liveFixture) {
-				createRule(t, lf, map[string]string{"model": "a"}, packageRule("model_a_pkg", 50, "120.5"))
-				createRule(t, lf, map[string]string{"model": "b"}, gradRule("model_b_grad", []domain.RatingTier{
-					{UpTo: new(int64(200)), UnitAmountCents: decimal.RequireFromString("2.5")},
-					{UpTo: nil, UnitAmountCents: decimal.RequireFromString("0.5")},
-				}))
+				createRule(t, lf, map[string]string{"model": "a"}, flatRule("model_a", "1.205"))
+				createRule(t, lf, map[string]string{"model": "b"}, flatRule("model_b", "2.5"))
 			},
 			events: []event{
 				{qty: "70", dims: map[string]any{"model": "a"}},
@@ -66,24 +54,8 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 			},
 		},
 		{
-			name: "graduated at decimal rates",
-			price: func(t *testing.T, lf *liveFixture) {
-				publishCallsRule(t, lf, gradRule("calls_flat", []domain.RatingTier{
-					{UpTo: new(int64(300)), UnitAmountCents: decimal.RequireFromString("3.25")},
-					{UpTo: nil, UnitAmountCents: decimal.RequireFromString("0.75")},
-				}))
-			},
-			events: []event{{qty: "120"}, {qty: "260"}},
-			cancel: true,
-		},
-		{
-			name: "tax-inclusive tenant, graduated tiers",
-			price: func(t *testing.T, lf *liveFixture) {
-				publishCallsRule(t, lf, gradRule("calls_flat", []domain.RatingTier{
-					{UpTo: new(int64(400)), UnitAmountCents: decimal.NewFromInt(7)},
-					{UpTo: nil, UnitAmountCents: decimal.RequireFromString("2.5")},
-				}))
-			},
+			name:         "tax-inclusive tenant",
+			price:        func(t *testing.T, lf *liveFixture) { publishCallsRule(t, lf, flatRule("calls_flat", "2.5")) },
 			events:       []event{{qty: "150"}, {qty: "180"}},
 			taxInclusive: true,
 		},

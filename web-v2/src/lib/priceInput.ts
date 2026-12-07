@@ -42,8 +42,8 @@ export function dollarsToWholeCents(input: string): number | null {
   return Number(whole) * 100 + Number((m[2] || '').padEnd(2, '0'))
 }
 
-// wholeUnits reads a unit count typed in a box (a tier's "up to", a package
-// size): digits only and greater than 0, or null. parseInt read "" as 0,
+// wholeUnits reads a unit count typed in a box (an invoice line's quantity):
+// digits only and greater than 0, or null. parseInt read "" as 0,
 // "1000.5" as 1000 and "1e3" as 1, and the form then saved those.
 export function wholeUnits(input: string): number | null {
   const t = input.trim()

@@ -47,16 +47,9 @@ test('no card when nothing fits a grid', () => {
   assert.equal(buildRateCard(many), null)
 })
 
-test('a short list or a tiered price stays a list', () => {
-  // One model priced for input and output: two rows of a list read fine.
+test('a short list stays a list', () => {
+  // One model priced for input, output and cache reads: one row of a list reads fine.
   assert.equal(buildRateCard([p({ token_type: 'input' }), p({ token_type: 'output' }), p({ token_type: 'cache_read' })]), null)
-  // A tier table does not fit in a cell.
-  const tiered = [
-    { dimension_match: { model: 'a', t: 'in' }, mode: 'graduated' }, { dimension_match: { model: 'a', t: 'out' }, mode: 'per_unit' },
-    { dimension_match: { model: 'b', t: 'in' }, mode: 'per_unit' }, { dimension_match: { model: 'b', t: 'out' }, mode: 'per_unit' },
-  ]
-  assert.equal(buildRateCard(tiered), null)
-  assert.notEqual(buildRateCard(tiered.map(x => ({ ...x, mode: 'per_unit' }))), null, 'control: all per unit')
 })
 
 test('search matches every word in the labels or the meter name', () => {

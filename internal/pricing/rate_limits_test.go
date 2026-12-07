@@ -11,16 +11,13 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// The three amounts of a plan price (unit_amount_cents,
-// tiers[].unit_amount_cents, package_amount_cents) are request
-// decimals with documented limits: a JSON number or a string holding one, at
-// most 100 characters, 0 or more, under 10^18 cents, at most 12 decimal
-// places. A value outside them is a 422 that names the field and nothing is
-// stored. A rate the mode does not use must be 0
-// (TestPriceShapes_UnusedFieldsRefused). A zero is stored as plain 0.
+// A plan price's rate, unit_amount_cents, is a request decimal with
+// documented limits: a JSON number or a string holding one, at most 100
+// characters, 0 or more, under 10^18 cents, at most 12 decimal places. A
+// value outside them is a 422 that names the field and nothing is stored. A
+// zero is stored as plain 0.
 //
 // Mutation-verify: drop the domain.CheckDecimal call in checkRate → the
 // size, scale and zero cases go red; parse the rates with shopspring's
@@ -34,43 +31,20 @@ type rateField struct {
 	pick  func(r rates) decimal.Decimal
 }
 
-// rates is the three rates of a stored price, or of a response.
+// rates is the rate of a stored price, or of a response.
 type rates struct {
-	UnitAmountCents    decimal.Decimal     `json:"unit_amount_cents"`
-	Tiers              []domain.RatingTier `json:"tiers"`
-	PackageAmountCents decimal.Decimal     `json:"package_amount_cents"`
+	UnitAmountCents decimal.Decimal `json:"unit_amount_cents"`
 }
 
 var rateFields = []rateField{
 	{
 		param: "unit_amount_cents",
-		frag:  func(raw string) string { return `"mode":"per_unit","unit_amount_cents":` + raw },
+		frag:  func(raw string) string { return `"unit_amount_cents":` + raw },
 		pick:  func(r rates) decimal.Decimal { return r.UnitAmountCents },
-	},
-	{
-		param: "tiers[0].unit_amount_cents",
-		frag: func(raw string) string {
-			return `"mode":"graduated","tiers":[{"up_to":100,"unit_amount_cents":` + raw + `},{"up_to":null,"unit_amount_cents":"1"}]`
-		},
-		pick: func(r rates) decimal.Decimal { return r.Tiers[0].UnitAmountCents },
-	},
-	{
-		param: "tiers[1].unit_amount_cents",
-		frag: func(raw string) string {
-			return `"mode":"graduated","tiers":[{"up_to":100,"unit_amount_cents":"1"},{"up_to":null,"unit_amount_cents":` + raw + `}]`
-		},
-		pick: func(r rates) decimal.Decimal { return r.Tiers[1].UnitAmountCents },
-	},
-	{
-		param: "package_amount_cents",
-		frag: func(raw string) string {
-			return `"mode":"package","package_size":100,"package_amount_cents":` + raw
-		},
-		pick: func(r rates) decimal.Decimal { return r.PackageAmountCents },
 	},
 }
 
-// rateDoor is one of the two create routes that take rates. send posts a body
+// rateDoor is a create route that takes a rate. send posts a body
 // with frag in it to a fresh store and returns the response and the rates
 // stored (ok=false when nothing was stored).
 type rateDoor struct {
@@ -91,7 +65,7 @@ var rateDoors = []rateDoor{
 					continue
 				}
 				return rr, func(f rateField) decimal.Decimal {
-					return f.pick(rates{p.UnitAmountCents, p.Tiers, p.PackageAmountCents})
+					return f.pick(rates{p.UnitAmountCents})
 				}, true
 			}
 			return rr, nil, false
@@ -269,9 +243,9 @@ func TestCreatePlanWithPricesTx_RatesTakeTheLimits(t *testing.T) {
 		name  string
 		shape domain.PriceShape
 	}{
-		{"per_unit 13 places", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0000000000001")}},
-		{"tier 10^18", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{{UpTo: nil, UnitAmountCents: decimal.RequireFromString("1e18")}}}},
-		{"negative package amount", domain.PriceShape{Mode: domain.PricingPackage, PackageSize: 10, PackageAmountCents: decimal.NewFromInt(-1)}},
+		{"per_unit 13 places", domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0000000000001")}},
+		{"per_unit 10^18", domain.PriceShape{UnitAmountCents: decimal.RequireFromString("1e18")}},
+		{"negative", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}},
 	} {
 		store := newMemStore()
 		if _, _, err := NewService(store).CreatePlanWithPricesTx(context.Background(), nil, "tnt_test", recipePlan(), []domain.PlanPrice{{MeterID: "m", PriceShape: tc.shape}}); err == nil {
@@ -283,7 +257,7 @@ func TestCreatePlanWithPricesTx_RatesTakeTheLimits(t *testing.T) {
 	}
 	// A zero is stored as plain 0 here too.
 	_, got, err := NewService(newMemStore()).CreatePlanWithPricesTx(context.Background(), nil, "tnt_test", recipePlan(), []domain.PlanPrice{{
-		MeterID: "m", PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0e99999")},
+		MeterID: "m", PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0e99999")},
 	}})
 	if err != nil || len(got) != 1 || got[0].UnitAmountCents.Exponent() != 0 {
 		t.Errorf("zero: got %+v, err %v; want plain 0", got, err)
@@ -292,39 +266,4 @@ func TestCreatePlanWithPricesTx_RatesTakeTheLimits(t *testing.T) {
 
 func recipePlan() domain.Plan {
 	return domain.Plan{Code: "r", Name: "r", Currency: "USD", Status: domain.PlanActive}
-}
-
-// The recipe installer's save entrypoint takes the public route's shape
-// check too, so a price it saves always rates and carries only its mode's
-// fields. The recipe parser checks the same before an install, but the
-// save path does not rely on it.
-//
-// Mutation-verify: drop the checkShape call in priceAdd → red.
-func TestCreatePlanWithPricesTx_ShapeChecked(t *testing.T) {
-	upTo := func(n int64) *int64 { return &n }
-	one := decimal.NewFromInt(1)
-	open := []domain.RatingTier{{UpTo: upTo(100), UnitAmountCents: one}, {UpTo: nil, UnitAmountCents: one}}
-	for _, tc := range []struct {
-		name, param string
-		shape       domain.PriceShape
-	}{
-		{"a bounded last tier", "prices[0].tiers", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{{UpTo: upTo(100), UnitAmountCents: one}, {UpTo: upTo(1000), UnitAmountCents: one}}}},
-		{"an open tier before the last", "prices[0].tiers", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{{UpTo: nil, UnitAmountCents: one}, {UpTo: upTo(100), UnitAmountCents: one}}}},
-		{"graduated with no tiers", "prices[0].tiers", domain.PriceShape{Mode: domain.PricingGraduated}},
-		{"a package of size 0", "prices[0].package_size", domain.PriceShape{Mode: domain.PricingPackage, PackageAmountCents: one}},
-		{"per_unit with tiers", "prices[0].tiers", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: one, Tiers: open}},
-		{"package with a unit amount", "prices[0].unit_amount_cents", domain.PriceShape{Mode: domain.PricingPackage, PackageSize: 10, PackageAmountCents: one, UnitAmountCents: one}},
-		{"an unknown mode", "prices[0].mode", domain.PriceShape{Mode: "flat", UnitAmountCents: one}},
-	} {
-		store := newMemStore()
-		_, _, err := NewService(store).CreatePlanWithPricesTx(context.Background(), nil, "tnt_test", recipePlan(), []domain.PlanPrice{{MeterID: "m", PriceShape: tc.shape}})
-		if err == nil {
-			t.Errorf("%s: accepted", tc.name)
-		} else if field := errs.Field(err); field != tc.param {
-			t.Errorf("%s: refused naming %q (%v), want %q", tc.name, field, err, tc.param)
-		}
-		if len(store.plans) != 0 || len(store.prices) != 0 {
-			t.Errorf("%s: something was stored", tc.name)
-		}
-	}
 }

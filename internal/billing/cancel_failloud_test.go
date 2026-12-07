@@ -37,7 +37,7 @@ func cancelFailLoudFixture() (domain.Subscription, *mockPricing, *mockUsage, *mo
 				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},
+			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)})},
 		},
 	}
 	return sub, pricing, &mockUsage{totals: map[string]int64{"mtr_api": 500}}, &mockInvoices{}

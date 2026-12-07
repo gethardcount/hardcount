@@ -154,7 +154,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	planBody := func(code string, meters ...string) map[string]any {
 		prices := []map[string]any{}
 		for _, m := range meters {
-			prices = append(prices, map[string]any{"meter_id": m, "mode": "per_unit", "unit_amount_cents": "10"})
+			prices = append(prices, map[string]any{"meter_id": m, "unit_amount_cents": "10"})
 		}
 		return map[string]any{
 			"code": code, "name": code, "currency": "USD",

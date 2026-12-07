@@ -139,7 +139,7 @@ func TestPriceCreate_RefuseUnknownField(t *testing.T) {
 	}
 	plan, _, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "strict", Name: "Strict", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("plan: %v", err)
@@ -163,9 +163,8 @@ func TestPriceCreate_RefuseUnknownField(t *testing.T) {
 	pricePath := "/" + plan.ID + "/prices"
 
 	refusals := []struct{ name, body, param string }{
-		{"price flat_amount", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"a"},"mode":"per_unit","flat_amount":2}`, "flat_amount"},
-		{"price tier unit_amount", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"b"},"mode":"graduated","tiers":[{"up_to":null,"unit_amount":"5"}]}`, "unit_amount"},
-		{"price unit_amount_decimal", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"c"},"mode":"per_unit","unit_amount_decimal":"1.5"}`, "unit_amount_decimal"},
+		{"price flat_amount", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"a"},"flat_amount":2}`, "flat_amount"},
+		{"price unit_amount_decimal", `{"meter_id":"` + meter.ID + `","dimension_match":{"m":"c"},"unit_amount_decimal":"1.5"}`, "unit_amount_decimal"},
 	}
 	for _, tc := range refusals {
 		rr := do(pricePath, tc.body)
@@ -181,7 +180,7 @@ func TestPriceCreate_RefuseUnknownField(t *testing.T) {
 	}
 
 	// Control: the known body is created at the price sent.
-	rr := do(pricePath, `{"meter_id":"`+meter.ID+`","dimension_match":{"m":"a"},"mode":"per_unit","unit_amount_cents":"2"}`)
+	rr := do(pricePath, `{"meter_id":"`+meter.ID+`","dimension_match":{"m":"a"},"unit_amount_cents":"2"}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("known body: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}

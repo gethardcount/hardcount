@@ -18,25 +18,8 @@ import { getCurrencySymbol } from './api'
 // PricedRule is the structural shape a plan price and a recipe price both
 // satisfy.
 export interface PricedRule {
-  mode: string
   currency?: string
   unit_amount_cents?: string
-  tiers?: { up_to?: number | null; unit_amount_cents?: string }[]
-  package_size?: number
-  package_amount_cents?: string
-}
-
-// PRICING_MODES are the price shapes, in the order a form offers them.
-export const PRICING_MODES = ['per_unit', 'graduated', 'package'] as const
-
-// pricingModeLabel names a price shape for display.
-export function pricingModeLabel(mode: string): string {
-  switch (mode) {
-    case 'per_unit': return 'Per unit'
-    case 'graduated': return 'Graduated tiers'
-    case 'package': return 'Per package'
-    default: return mode
-  }
 }
 
 // shiftDecimal moves a decimal string's point right by `places` without
@@ -85,29 +68,12 @@ export function unitScale(unit: string): { scale: number; per: string } {
   }
 }
 
-// priceRate renders one rule's money in operator units, across all three
-// pricing modes, in the rule's own currency. `unit` is the meter's unit
-// when known ('' falls back to "per unit").
+// priceRate renders one rule's rate in operator units, in the rule's own
+// currency. `unit` is the meter's unit when known ('' falls back to "per
+// unit").
 export function priceRate(r: PricedRule, unit: string): string {
   const { scale, per } = unitScale(unit)
-  const cur = r.currency
-  switch (r.mode) {
-    case 'graduated': {
-      const tiers = r.tiers ?? []
-      if (tiers.length === 0) return `tiered / ${per}`
-      const parts = tiers.map(t =>
-        t.up_to != null
-          ? `up to ${t.up_to.toLocaleString()} @ ${money(t.unit_amount_cents ?? '0', scale, cur)}`
-          : `beyond @ ${money(t.unit_amount_cents ?? '0', scale, cur)}`,
-      )
-      return `tiered / ${per}: ${parts.join(', ')}`
-    }
-    case 'package':
-      // A part package bills as a whole one, so there is nothing after it.
-      return `${money(r.package_amount_cents ?? '0', 0, cur)} per ${(r.package_size ?? 0).toLocaleString()} ${unit || 'units'}`
-    default:
-      return `${money(r.unit_amount_cents ?? '0', scale, cur)} / ${per}`
-  }
+  return `${money(r.unit_amount_cents ?? '0', scale, r.currency)} / ${per}`
 }
 
 // invoiceLineRate renders an invoice line's unit price in operator units:

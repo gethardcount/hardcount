@@ -43,6 +43,6 @@ export interface InvoicePreviewLine {
   unit_amount_cents: number;
   /** The line's amount, in the currency's minor unit (cents for USD). */
   amount_cents: number;
-  /** The shape of the line's price. */
+  /** The shape of the line's price. Every price bills per unit. */
   pricing_mode?: InvoicePreviewLinePricingMode;
 }

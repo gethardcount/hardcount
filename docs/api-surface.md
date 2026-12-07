@@ -148,17 +148,10 @@ labels takes it. A price change applies:
 - from the moment they join, for a subscriber who first joins the plan in a
   period after the change.
 
-**A price has one `mode`:**
-
-- `per_unit` bills quantity × `unit_amount_cents`.
-- `graduated` bills by `tiers`, each `{up_to, unit_amount_cents}`. A tier
-  prices the units above the tier before it, up to its `up_to`. The last
-  tier has `up_to: null` (no upper limit), and only the last.
-- `package` bills ceil(quantity ÷ `package_size`) × `package_amount_cents`.
-  A part package bills as a whole one.
-
-A price takes only its mode's fields. A field the mode does not use must be
-0 or left out, or the request is refused with 422.
+**A price bills quantity × `unit_amount_cents`,** which every price must
+send. A request that sends `mode`, `tiers`, `package_size` or
+`package_amount_cents`, the fields of graduated and package prices, which
+are removed, is refused with 422 naming the field.
 
 **Units.** A field named `*_cents` is in the currency's smallest unit, such
 as cents for USD. A price you send is a decimal string with at most 12

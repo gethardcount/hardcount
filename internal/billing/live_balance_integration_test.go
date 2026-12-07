@@ -284,7 +284,7 @@ func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T)
 	}
 	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
 		Code: "pln_tok", Name: "Tok Plan", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: tok.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: tok.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -373,7 +373,7 @@ func TestLiveBalance_TwoSubscriptionsDifferentCycles_EachOwnWindow(t *testing.T)
 	}
 	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
 		Code: "pln_tokens", Name: "Tokens Plan", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: tokens.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: tokens.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

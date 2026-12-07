@@ -710,11 +710,7 @@ components:
             plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
             meter_id: hc_mtr_dajr122q3gpgqfoq5c10
             dimension_match: {}
-            mode: per_unit
             unit_amount_cents: "0.0003"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
             created_at: "2026-09-15T09:05:00Z"
             updated_at: "2026-09-15T09:05:00Z"
         created_at: "2026-09-15T09:05:00Z"
@@ -754,11 +750,7 @@ components:
             plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
             meter_id: hc_mtr_dajr122q3gpgqfoq5c10
             dimension_match: {}
-            mode: per_unit
             unit_amount_cents: "0.0003"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
             created_at: "2026-09-15T09:05:00Z"
             updated_at: "2026-09-15T09:05:00Z"
         used: true
@@ -768,57 +760,25 @@ components:
     PriceShape:
       type: object
       description: |
-        How a price bills a quantity: its mode and the mode's fields. It is
+        How a price bills a quantity: quantity × `unit_amount_cents`. It is
         the body of `PATCH /v1/plans/{id}/prices/{price_id}` and part of
-        every price you add. Send only the mode's fields: a field the mode
-        does not use must be 0 or left out (`tiers`: `[]` or left out), or
-        the request is refused with 422 and `param` naming it.
-      required: [mode]
+        every price you add. A request that sends `mode`, `tiers`,
+        `package_size` or `package_amount_cents`, the fields of graduated
+        and package prices, which are removed, is refused with 422 and
+        `param` naming it.
+      required: [unit_amount_cents]
       properties:
-        mode:
-          type: string
-          enum: [per_unit, graduated, package]
-          description: >-
-            `per_unit` bills quantity × `unit_amount_cents`. `graduated`
-            bills each tier's part of the quantity at that tier's rate.
-            `package` bills ceil(quantity ÷ `package_size`) ×
-            `package_amount_cents`: a part package bills as a whole one.
         unit_amount_cents:
           type: string
           description: >-
             Price per unit in cents, as a decimal string (e.g. "0.0003" =
-            $3.00 per 1,000,000 units). Used when `mode` is `per_unit`. 0 or
-            more, under 10^18, at most 12 decimal places (trailing zeros do
-            not count), and at most 100 characters. A JSON number is also
-            read. A value outside them is refused with 422 and `param`
+            $3.00 per 1,000,000 units); "0" for a free price. 0 or more,
+            under 10^18, at most 12 decimal places (trailing zeros do not
+            count), and at most 100 characters. A JSON number is also read.
+            A value outside them, or none, is refused with 422 and `param`
             naming the field. Invoice line amounts round to whole cents.
-        tiers:
-          type: array
-          description: >-
-            Used when `mode` is `graduated`. Each `up_to` is a whole number
-            above the one before. The last tier has `up_to: null` (no upper
-            bound), and only the last. Otherwise 422 with `param` `tiers`.
-            A tier's rate takes the limits of `unit_amount_cents`; a refusal
-            names `tiers[i].unit_amount_cents` (i counts from 0).
-          items:
-            $ref: "#/components/schemas/PriceTier"
-        package_size:
-          type: integer
-          format: int64
-          description: Used when `mode` is `package`. The units in one package, above 0.
-        package_amount_cents:
-          type: string
-          description: >-
-            Price of one package in cents, as a decimal string (e.g. "0.2"
-            with `package_size` 1000 = $0.002 per 1,000 units), with the
-            limits of `unit_amount_cents`. Used when `mode` is `package`.
       example:
-        mode: graduated
-        tiers:
-          - up_to: 1000000
-            unit_amount_cents: "0"
-          - up_to: null
-            unit_amount_cents: "0.0003"
+        unit_amount_cents: "0.0003"
 
     PlanPrice:
       type: object
@@ -826,10 +786,8 @@ components:
         One usage price of a plan: a meter, the events it takes
         (`dimension_match`) and its rate. The price takes the plan's
         currency. Its id stays the same when its rate changes; its meter
-        and `dimension_match` are its identity and never change. Every
-        shape field is always sent: the ones the mode does not use are
-        `"0"`, `0` or `[]`.
-      required: [id, plan_id, meter_id, dimension_match, mode, created_at, updated_at, unit_amount_cents, tiers, package_size, package_amount_cents]
+        and `dimension_match` are its identity and never change.
+      required: [id, plan_id, meter_id, dimension_match, created_at, updated_at, unit_amount_cents]
       properties:
         id:
           type: string
@@ -853,29 +811,9 @@ components:
             example `{"model": "claude-opus-4.5", "token_type": "input"}`.
             `{}` takes every event of the meter. Of the prices whose labels
             an event carries, the one with the most labels takes it.
-        mode:
-          type: string
-          enum: [per_unit, graduated, package]
-          description: How the price bills a quantity; see PriceShape.
         unit_amount_cents:
           type: string
-          description: |
-            Price per unit, as a decimal string of cents. `"0"` unless `mode`
-            is `per_unit`.
-        tiers:
-          type: array
-          description: Empty (`[]`) unless `mode` is `graduated`.
-          items:
-            $ref: "#/components/schemas/PriceTier"
-        package_size:
-          type: integer
-          format: int64
-          description: The units in one package. 0 unless `mode` is `package`.
-        package_amount_cents:
-          type: string
-          description: |
-            Price of one package, as a decimal string of cents. `"0"` unless
-            `mode` is `package`.
+          description: Price per unit, as a decimal string of cents.
         created_at:
           type: string
           format: date-time
@@ -890,11 +828,7 @@ components:
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         meter_id: hc_mtr_dajr122q3gpgqfoq5c10
         dimension_match: {}
-        mode: per_unit
         unit_amount_cents: "0.0003"
-        tiers: []
-        package_size: 0
-        package_amount_cents: "0"
         created_at: "2026-09-15T09:05:00Z"
         updated_at: "2026-09-15T09:05:00Z"
 
@@ -929,11 +863,7 @@ components:
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
         meter_id: hc_mtr_dajr122q3gpgqfoq5c10
         dimension_match: {}
-        mode: per_unit
         unit_amount_cents: "0.00025"
-        tiers: []
-        package_size: 0
-        package_amount_cents: "0"
         created_at: "2026-09-15T09:05:00Z"
         updated_at: "2026-10-20T14:00:00Z"
         effective: next_period
@@ -942,7 +872,7 @@ components:
       description: |
         One price to add to a plan: the body of
         `POST /v1/plans/{id}/prices`, and one entry of `prices` on
-        `POST /v1/plans`. The meter and labels, then the shape. On
+        `POST /v1/plans`. The meter and labels, then the rate. On
         `POST /v1/plans`, a refused field of a price is named with
         `prices[i].` first, such as `prices[0].meter_id`.
       allOf:
@@ -971,31 +901,7 @@ components:
         meter_id: hc_mtr_dajr122q3gpgqfoq5c10
         dimension_match:
           model: claude-opus-4.5
-        mode: per_unit
         unit_amount_cents: "0.0015"
-
-    PriceTier:
-      type: object
-      description: One tier of a graduated price.
-      required: [up_to, unit_amount_cents]
-      properties:
-        up_to:
-          type: integer
-          format: int64
-          nullable: true
-          description: >-
-            The tier's upper bound in whole units: the tier prices the
-            quantity above the previous tier's bound, up to this one. `null`
-            on the last tier, which has no upper bound. Only the last tier
-            is `null`, and it must be.
-        unit_amount_cents:
-          type: string
-          description: |
-            Price per unit in cents in this tier, as a decimal string. `"0"`
-            makes the tier free.
-      example:
-        up_to: 1000000
-        unit_amount_cents: "0"
 
     Subscription:
       type: object
@@ -2460,8 +2366,9 @@ components:
           type: string
           description: >
             The unit price, a decimal string of cents at full precision, for
-            example "0.3" for $0.003. On a usage line priced `per_unit` it is
-            that rate; on any other line it is `amount_cents` ÷ `quantity`.
+            example "0.3" for $0.003. On a usage line it is the price's
+            rate; on any other line, and on a usage line billed before the
+            rate was stamped, it is `amount_cents` ÷ `quantity`.
             Line amounts and totals stay whole cents.
         amount_cents:
           type: integer
@@ -2504,7 +2411,7 @@ components:
           description: The line's currency, the same as the invoice's.
         pricing_mode:
           type: string
-          description: "On a usage line, the shape of its price: `per_unit`, `graduated` or `package`. Absent on other lines."
+          description: "On a usage line, the shape of its price: `per_unit`. A line billed before graduated and package prices were removed can say `graduated` or `package`. Absent on other lines."
         price_id:
           type: string
           description: On a usage line, the plan price that billed it. Absent on other lines.
@@ -3244,47 +3151,27 @@ components:
             dimension_match:
               model: claude-opus-4.5
               token_type: input
-            mode: per_unit
             unit_amount_cents: "0.0005"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
           - meter: tokens
             dimension_match:
               model: claude-opus-4.5
               token_type: output
-            mode: per_unit
             unit_amount_cents: "0.0025"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
           - meter: tokens
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_read
-            mode: per_unit
             unit_amount_cents: "0.00005"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
           - meter: tokens
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_write_5m
-            mode: per_unit
             unit_amount_cents: "0.000625"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
           - meter: tokens
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_write_1h
-            mode: per_unit
             unit_amount_cents: "0.001"
-            tiers: []
-            package_size: 0
-            package_amount_cents: "0"
 
     RecipeCreates:
       type: object
@@ -3507,47 +3394,27 @@ components:
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
-                mode: per_unit
                 unit_amount_cents: "0.0005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
-                mode: per_unit
                 unit_amount_cents: "0.0025"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
-                mode: per_unit
                 unit_amount_cents: "0.00005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
-                mode: per_unit
                 unit_amount_cents: "0.000625"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
-                mode: per_unit
                 unit_amount_cents: "0.001"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
 
     RecipeListItem:
       description: >-
@@ -3627,47 +3494,27 @@ components:
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
-                mode: per_unit
                 unit_amount_cents: "0.0005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
-                mode: per_unit
                 unit_amount_cents: "0.0025"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
-                mode: per_unit
                 unit_amount_cents: "0.00005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
-                mode: per_unit
                 unit_amount_cents: "0.000625"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
-                mode: per_unit
                 unit_amount_cents: "0.001"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
@@ -3764,47 +3611,27 @@ components:
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
-                mode: per_unit
                 unit_amount_cents: "0.0005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
-                mode: per_unit
                 unit_amount_cents: "0.0025"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
-                mode: per_unit
                 unit_amount_cents: "0.00005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
-                mode: per_unit
                 unit_amount_cents: "0.000625"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
-                mode: per_unit
                 unit_amount_cents: "0.001"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
         creates:
           meters: 1
           plans: 1
@@ -3845,53 +3672,32 @@ components:
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
-                mode: per_unit
                 unit_amount_cents: "0.0005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
-                mode: per_unit
                 unit_amount_cents: "0.0025"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
-                mode: per_unit
                 unit_amount_cents: "0.00005"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
-                mode: per_unit
                 unit_amount_cents: "0.000625"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
               - meter: tokens
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
-                mode: per_unit
                 unit_amount_cents: "0.001"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
 
     RecipePrice:
       description: |
-        One usage price of a recipe plan. It takes the plan's currency. Every
-        shape field is sent.
-      required: [meter, dimension_match, mode, unit_amount_cents, tiers, package_size, package_amount_cents]
+        One usage price of a recipe plan. It takes the plan's currency.
+      required: [meter, dimension_match, unit_amount_cents]
       allOf:
         - type: object
           required: [meter, dimension_match]
@@ -3912,11 +3718,7 @@ components:
         dimension_match:
           model: claude-opus-4.5
           token_type: input
-        mode: per_unit
         unit_amount_cents: "0.0005"
-        tiers: []
-        package_size: 0
-        package_amount_cents: "0"
 
     RecipePreviewResult:
       type: object
@@ -3955,47 +3757,27 @@ components:
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: input
-                  mode: per_unit
                   unit_amount_cents: "0.0005"
-                  tiers: []
-                  package_size: 0
-                  package_amount_cents: "0"
                 - meter: tokens
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: output
-                  mode: per_unit
                   unit_amount_cents: "0.0025"
-                  tiers: []
-                  package_size: 0
-                  package_amount_cents: "0"
                 - meter: tokens
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_read
-                  mode: per_unit
                   unit_amount_cents: "0.00005"
-                  tiers: []
-                  package_size: 0
-                  package_amount_cents: "0"
                 - meter: tokens
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_write_5m
-                  mode: per_unit
                   unit_amount_cents: "0.000625"
-                  tiers: []
-                  package_size: 0
-                  package_amount_cents: "0"
                 - meter: tokens
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_write_1h
-                  mode: per_unit
                   unit_amount_cents: "0.001"
-                  tiers: []
-                  package_size: 0
-                  package_amount_cents: "0"
         warnings: []
 
     CustomerBillingProfileInput:
@@ -8944,8 +8726,8 @@ components:
           description: The line's amount, in the currency's minor unit (cents for USD).
         pricing_mode:
           type: string
-          enum: [per_unit, graduated, package]
-          description: The shape of the line's price.
+          enum: [per_unit]
+          description: The shape of the line's price. Every price bills per unit.
       example:
         line_type: usage
         description: Tokens (tokens)
@@ -13406,7 +13188,6 @@ paths:
               currency: USD
               prices:
                 - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
-                  mode: per_unit
                   unit_amount_cents: "0.0003"
       responses:
         "201":
@@ -13429,11 +13210,7 @@ paths:
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     dimension_match: {}
-                    mode: per_unit
                     unit_amount_cents: "0.0003"
-                    tiers: []
-                    package_size: 0
-                    package_amount_cents: "0"
                     created_at: "2026-09-15T09:05:00Z"
                     updated_at: "2026-09-15T09:05:00Z"
                 created_at: "2026-09-15T09:05:00Z"
@@ -13528,11 +13305,7 @@ paths:
                         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                         meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                         dimension_match: {}
-                        mode: per_unit
                         unit_amount_cents: "0.0003"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                         created_at: "2026-09-15T09:05:00Z"
                         updated_at: "2026-09-15T09:05:00Z"
                     created_at: "2026-09-15T09:05:00Z"
@@ -13579,11 +13352,7 @@ paths:
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     dimension_match: {}
-                    mode: per_unit
                     unit_amount_cents: "0.0003"
-                    tiers: []
-                    package_size: 0
-                    package_amount_cents: "0"
                     created_at: "2026-09-15T09:05:00Z"
                     updated_at: "2026-09-15T09:05:00Z"
                 created_at: "2026-09-15T09:05:00Z"
@@ -13674,11 +13443,7 @@ paths:
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     dimension_match: {}
-                    mode: per_unit
                     unit_amount_cents: "0.0003"
-                    tiers: []
-                    package_size: 0
-                    package_amount_cents: "0"
                     created_at: "2026-09-15T09:05:00Z"
                     updated_at: "2026-09-15T09:05:00Z"
                 created_at: "2026-09-15T09:05:00Z"
@@ -13785,11 +13550,7 @@ paths:
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     dimension_match: {}
-                    mode: per_unit
                     unit_amount_cents: "0.0003"
-                    tiers: []
-                    package_size: 0
-                    package_amount_cents: "0"
                     created_at: "2026-09-15T09:05:00Z"
                     updated_at: "2026-09-15T09:05:00Z"
                   - id: hc_prc_dajr672q3gpgqfoq5c2a
@@ -13798,11 +13559,7 @@ paths:
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                     dimension_match:
                       model: claude-opus-4.5
-                    mode: per_unit
                     unit_amount_cents: "0.0015"
-                    tiers: []
-                    package_size: 0
-                    package_amount_cents: "0"
                     created_at: "2026-10-20T14:00:00Z"
                     updated_at: "2026-10-20T14:00:00Z"
                 total: 2
@@ -13858,7 +13615,6 @@ paths:
               meter_id: hc_mtr_dajr122q3gpgqfoq5c10
               dimension_match:
                 model: claude-opus-4.5
-              mode: per_unit
               unit_amount_cents: "0.0015"
       responses:
         "201":
@@ -13874,11 +13630,7 @@ paths:
                 meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                 dimension_match:
                   model: claude-opus-4.5
-                mode: per_unit
                 unit_amount_cents: "0.0015"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
                 created_at: "2026-10-20T14:00:00Z"
                 updated_at: "2026-10-20T14:00:00Z"
                 effective: next_period
@@ -13938,8 +13690,8 @@ paths:
         "422":
           description: |
             `validation_error`: an unknown meter, a label that is not a string
-            or breaks the limits, a rate outside its limits, a price shape
-            that cannot be billed, or an unknown field (`param` names it).
+            or breaks the limits, a rate outside its limits or missing, or an
+            unknown field, such as `mode` (`param` names it).
           content:
             application/json:
               schema:
@@ -13959,7 +13711,7 @@ paths:
       tags: [Pricing]
       summary: Change a price's rate
       description: |
-        Changes the price's shape. Its meter and `dimension_match` are its
+        Changes the price's rate. Its meter and `dimension_match` are its
         identity and cannot change: add a price for other events instead. On a
         plan no subscription has used, the change applies at once; on a used
         plan, from each subscriber's next billing period. The current period
@@ -13986,7 +13738,6 @@ paths:
             schema:
               $ref: "#/components/schemas/PriceShape"
             example:
-              mode: per_unit
               unit_amount_cents: "0.00025"
       responses:
         "200":
@@ -14001,11 +13752,7 @@ paths:
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
                 meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                 dimension_match: {}
-                mode: per_unit
                 unit_amount_cents: "0.00025"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
                 created_at: "2026-09-15T09:05:00Z"
                 updated_at: "2026-10-20T14:00:00Z"
                 effective: next_period
@@ -14044,9 +13791,9 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            `validation_error`: a rate outside its limits, a price shape that
-            cannot be billed, `meter_id` or `dimension_match` (the price's
-            identity), or another unknown field (`param` names it).
+            `validation_error`: a rate outside its limits or missing,
+            `meter_id` or `dimension_match` (the price's identity), or another
+            unknown field, such as `mode` (`param` names it).
           content:
             application/json:
               schema:
@@ -14096,11 +13843,7 @@ paths:
                 meter_id: hc_mtr_dajr122q3gpgqfoq5c10
                 dimension_match:
                   model: claude-opus-4.5
-                mode: per_unit
                 unit_amount_cents: "0.0015"
-                tiers: []
-                package_size: 0
-                package_amount_cents: "0"
                 created_at: "2026-10-20T14:00:00Z"
                 updated_at: "2026-10-28T10:00:00Z"
                 effective: next_period
@@ -21679,47 +21422,27 @@ paths:
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: input
-                            mode: per_unit
                             unit_amount_cents: "0.0005"
-                            tiers: []
-                            package_size: 0
-                            package_amount_cents: "0"
                           - meter: tokens
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: output
-                            mode: per_unit
                             unit_amount_cents: "0.0025"
-                            tiers: []
-                            package_size: 0
-                            package_amount_cents: "0"
                           - meter: tokens
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_read
-                            mode: per_unit
                             unit_amount_cents: "0.00005"
-                            tiers: []
-                            package_size: 0
-                            package_amount_cents: "0"
                           - meter: tokens
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_write_5m
-                            mode: per_unit
                             unit_amount_cents: "0.000625"
-                            tiers: []
-                            package_size: 0
-                            package_amount_cents: "0"
                           - meter: tokens
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_write_1h
-                            mode: per_unit
                             unit_amount_cents: "0.001"
-                            tiers: []
-                            package_size: 0
-                            package_amount_cents: "0"
                     creates:
                       meters: 1
                       plans: 1
@@ -21894,47 +21617,27 @@ paths:
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: input
-                        mode: per_unit
                         unit_amount_cents: "0.0005"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                       - meter: tokens
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: output
-                        mode: per_unit
                         unit_amount_cents: "0.0025"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                       - meter: tokens
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_read
-                        mode: per_unit
                         unit_amount_cents: "0.00005"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                       - meter: tokens
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_write_5m
-                        mode: per_unit
                         unit_amount_cents: "0.000625"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                       - meter: tokens
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_write_1h
-                        mode: per_unit
                         unit_amount_cents: "0.001"
-                        tiers: []
-                        package_size: 0
-                        package_amount_cents: "0"
                 creates:
                   meters: 1
                   plans: 1
@@ -22021,47 +21724,27 @@ paths:
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: input
-                          mode: per_unit
                           unit_amount_cents: "0.0005"
-                          tiers: []
-                          package_size: 0
-                          package_amount_cents: "0"
                         - meter: tokens
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: output
-                          mode: per_unit
                           unit_amount_cents: "0.0025"
-                          tiers: []
-                          package_size: 0
-                          package_amount_cents: "0"
                         - meter: tokens
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_read
-                          mode: per_unit
                           unit_amount_cents: "0.00005"
-                          tiers: []
-                          package_size: 0
-                          package_amount_cents: "0"
                         - meter: tokens
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_write_5m
-                          mode: per_unit
                           unit_amount_cents: "0.000625"
-                          tiers: []
-                          package_size: 0
-                          package_amount_cents: "0"
                         - meter: tokens
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_write_1h
-                          mode: per_unit
                           unit_amount_cents: "0.001"
-                          tiers: []
-                          package_size: 0
-                          package_amount_cents: "0"
                 warnings: []
         "400":
           $ref: "#/components/responses/InvalidBody"

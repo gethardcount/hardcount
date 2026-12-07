@@ -781,7 +781,7 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
   })
   const plan = await api<Plan>('POST', '/plans', {
     code: `e2e-gb-hours-${id}`, name: `E2E GB-hours ${id}`, currency: 'USD',
-    prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '1' }],
+    prices: [{ meter_id: meter.id, unit_amount_cents: '1' }],
   })
   const customer = await createCustomer()
   await createSubscription(customer.id, plan.id)
@@ -1487,7 +1487,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
   // A plan that prices tokens for another model only.
   const plan = await api<{ id: string }>('POST', '/plans', {
     code: `noprice-${id}`, name: `No price ${id}`, currency: 'USD',
-    prices: [{ meter_id: tokens.id, dimension_match: { model: 'claude-other' }, mode: 'per_unit', unit_amount_cents: '1' }],
+    prices: [{ meter_id: tokens.id, dimension_match: { model: 'claude-other' }, unit_amount_cents: '1' }],
   })
   const customer = await api<Customer>('POST', '/customers', {
     external_id: ext,

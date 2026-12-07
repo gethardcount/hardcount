@@ -17,7 +17,7 @@ import (
 func TestPlanPrice_UnitAmountCents_SerializesAsDecimalString(t *testing.T) {
 	rr := PlanPrice{
 		ID:         "hc_prc_1",
-		PriceShape: PriceShape{Mode: PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0003")}, // 0.0003¢/unit = $3.00 / 1,000,000 units
+		PriceShape: PriceShape{UnitAmountCents: decimal.RequireFromString("0.0003")}, // 0.0003¢/unit = $3.00 / 1,000,000 units
 	}
 	b, err := json.Marshal(rr)
 	if err != nil {

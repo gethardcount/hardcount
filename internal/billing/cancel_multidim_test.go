@@ -50,8 +50,8 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 				Unit: "tokens"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_tok": {priceWith("prc_in", "mtr_tokens", map[string]string{"token_type": "input"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0003")}),
-				priceWith("prc_out", "mtr_tokens", map[string]string{"token_type": "output"}, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0015")})},
+			"pln_tok": {priceWith("prc_in", "mtr_tokens", map[string]string{"token_type": "input"}, domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0003")}),
+				priceWith("prc_out", "mtr_tokens", map[string]string{"token_type": "output"}, domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0015")})},
 		},
 	}
 	usage := &mockUsage{
@@ -136,7 +136,7 @@ func TestBillFinalOnImmediateCancel_SingleRuleMeterStillBilled(t *testing.T) {
 				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},
+			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)})},
 		},
 		// No meterPricingRules → single-rule path.
 	}
@@ -191,7 +191,7 @@ func TestBillFinalOnImmediateCancel_HonorsDueOnReceipt(t *testing.T) {
 				Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(2)})},
+			"pln_api": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)})},
 		},
 	}
 	usage := &mockUsage{totals: map[string]int64{"mtr_api": 500}}

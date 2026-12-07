@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ func TestReadRoutesHonest(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "honest-plan", "name": "Honest Plan", "currency": "USD",
-		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
+		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body
 	planID := flowStr(plan, "id")
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
@@ -124,13 +123,4 @@ func TestReadRoutesHonest(t *testing.T) {
 			}
 		}
 	})
-
-	// D-14: a non-graduated price reads tiers as [], not null.
-	t.Run("empty values read as empty", func(t *testing.T) {
-		prices := call("GET", "/v1/plans/"+planID+"/prices", nil).want(t, 200, "read plan prices")
-		if !bytes.Contains(prices.raw, []byte(`"tiers":[]`)) {
-			t.Errorf("plan price tiers is not []: %s", prices.raw)
-		}
-	})
-
 }

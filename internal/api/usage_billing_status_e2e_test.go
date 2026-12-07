@@ -77,7 +77,7 @@ func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 	r.t.Helper()
 	body := []map[string]any{}
 	for _, p := range prices {
-		price := map[string]any{"mode": "per_unit", "unit_amount_cents": "1"}
+		price := map[string]any{"unit_amount_cents": "1"}
 		for k, v := range p {
 			price[k] = v
 		}
@@ -250,7 +250,7 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	end := *s.CurrentBillingPeriodEnd
 
 	edit := r.must(http.MethodPost, "/v1/plans/"+plan+"/prices", started.AddDate(0, 0, 1), map[string]any{
-		"meter_id": tokens, "dimension_match": map[string]any{"model": "c"}, "mode": "per_unit", "unit_amount_cents": "1",
+		"meter_id": tokens, "dimension_match": map[string]any{"model": "c"}, "unit_amount_cents": "1",
 	}, http.StatusCreated)
 	if edit["effective"] != "next_period" {
 		t.Fatalf("price add on a used plan: effective = %v, want next_period", edit["effective"])

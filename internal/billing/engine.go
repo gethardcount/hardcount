@@ -1866,20 +1866,15 @@ func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscripti
 	return map[string]domain.Plan{plan.ID: plan}, invoiceCurrency, nil
 }
 
-// nominalRate returns the per-unit rate configured on a per_unit price, in
-// decimal cents, for its usage line. The invoice then shows the rate-card
-// figure (0.0003 cents, printed $0.000003). The effective rate, amount ÷
-// quantity, would show a slightly higher repeating decimal
-// ($0.00000333333333) once the line's amount is rounded to cents (ADR-054).
-//
-// Returns nil for graduated and package prices, which have no single rate;
-// their lines show the effective rate (EffectiveUnitAmountDecimalFor).
+// nominalRate returns a price's per-unit rate, in decimal cents, for its
+// usage line. The invoice then shows the rate-card figure (0.0003 cents,
+// printed $0.000003). The effective rate, amount ÷ quantity, would show a
+// slightly higher repeating decimal ($0.00000333333333) once the line's
+// amount is rounded to cents (ADR-054). The usage panel and the public cost
+// dashboard show the same rate.
 func nominalRate(price domain.PlanPrice) *decimal.Decimal {
-	// One source for the rate: the dashboard's usage panel and the public
-	// cost dashboard read the same function through
-	// domain.DisplayUnitAmountDecimalFor, so their unit price matches the
-	// invoice's.
-	return domain.NominalUnitAmountDecimal(price.PriceShape)
+	r := price.UnitAmountCents
+	return &r
 }
 
 // buildLineItems returns the usage line items and subtotal for one billing

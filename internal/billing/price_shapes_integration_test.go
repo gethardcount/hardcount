@@ -8,16 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// ADR-130 §3 (PR-3) gives the price shapes their names and changes how a
-// package bills a part package. The tests here run each price through every
-// rating path, against real Postgres: the preview (close mirror and flat
+// The tests here run a price through every rating path, against real Postgres: the preview (close mirror and flat
 // window) and the live balance, with part of the period's usage and with all
 // of it, and the period close or an immediate cancel. Each records the money
 // of those paths as text.
@@ -30,12 +26,8 @@ import (
 //     its price by the name the case gave it, as it named its rating rule's
 //     key before. Its prices are written by the helpers at the bottom, the
 //     only part of this file that changes with the build.
-//   - TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the
-//     API's words, bills the amounts worked out by hand in its comments. Red
-//     on main, which has none of these words.
-//
-// Mutation-verify: price packages with floor instead of ceil → the two
-// package cases of the golden go red.
+//   - TestPriceShapes_EachShapeBillsItsGolden: a price written in the API's
+//     words bills the amounts worked out by hand in its comments.
 
 // shapeEvent is one usage event of a story: its quantity, and its model
 // dimension ("" for none).
@@ -154,7 +146,6 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 		name   string
 		price  func(t *testing.T, lf *liveFixture) map[string]string // price id → name
 		events []shapeEvent
-		tax    bool
 		cancel bool
 	}{
 		{
@@ -165,40 +156,6 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 			},
 			events: []shapeEvent{{"1234.5", "a"}, {"0.25", "a"}, {"999999.125", "a"}, {"33", "c"}},
 		},
-		{
-			name: "graduated, open last tier",
-			price: func(t *testing.T, lf *liveFixture) map[string]string {
-				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{100}, "5", "1.25"))
-				return map[string]string{v.ID: "calls_flat"}
-			},
-			events: []shapeEvent{{"60", ""}, {"70", ""}},
-		},
-		{
-			name: "package, whole packages",
-			price: func(t *testing.T, lf *liveFixture) map[string]string {
-				v := publishCallsRule(t, lf, shapeWholePackage("calls_flat", 50, 120))
-				return map[string]string{v.ID: "calls_flat"}
-			},
-			events: []shapeEvent{{"50", ""}, {"100", ""}},
-		},
-		{
-			name: "graduated, decimal rates, immediate cancel",
-			price: func(t *testing.T, lf *liveFixture) map[string]string {
-				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{300}, "3.25", "0.75"))
-				return map[string]string{v.ID: "calls_flat"}
-			},
-			events: []shapeEvent{{"120", ""}, {"260", ""}},
-			cancel: true,
-		},
-		{
-			name: "tax-inclusive tenant, graduated",
-			price: func(t *testing.T, lf *liveFixture) map[string]string {
-				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{400}, "7", "2.5"))
-				return map[string]string{v.ID: "calls_flat"}
-			},
-			events: []shapeEvent{{"150", ""}, {"180", ""}},
-			tax:    true,
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,9 +163,6 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 			keys := map[string]string{lf.priceID: "calls_flat"}
 			for id, k := range tc.price(t, lf) {
 				keys[id] = k
-			}
-			if tc.tax {
-				setTaxInclusive(t, lf, 18)
 			}
 			got := runPriceStory(t, lf, keys, tc.events, tc.cancel, false)
 			want, ok := shapesUnchangedGolden[tc.name]
@@ -222,21 +176,12 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 	}
 }
 
-// TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the API's
-// words (the JSON a POST /v1/plans/{plan_id}/prices body carries), on every rating path. The story sends the events, sends
-// them again and ends the period, so the second half shows how a price bills
-// the whole period's quantity in one line. Each expected amount is worked out
-// by hand below; a line rounds once, half to even.
-//
-// What changes on purpose, against what the same price billed before:
-//
-//   - a package bills a part package as a whole one (ceil). Before, a part
-//     package billed only its overage rate, 0 when there was none: 130 units
-//     in packages of 100 at 120.5 cents bill 241 here; before they billed
-//     one package, and 120.5 could not be written at all (whole cents only);
-//   - the open last tier is written "up_to": null. Its money is unchanged
-//     (the graduated cases of the test above); "up_to": 0 is refused when
-//     saved (pricing's TestPriceShapes_TierTableCheckedWhenSaved).
+// TestPriceShapes_EachShapeBillsItsGolden: a price written in the API's
+// words (the JSON a POST /v1/plans/{plan_id}/prices body carries), on every
+// rating path. The story sends the events, sends them again and ends the
+// period, so the second half shows how a price bills the whole period's
+// quantity in one line. Each expected amount is worked out by hand below; a
+// line rounds once, half to even.
 func TestPriceShapes_EachShapeBillsItsGolden(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -249,7 +194,7 @@ func TestPriceShapes_EachShapeBillsItsGolden(t *testing.T) {
 			// 1000.5 units × 0.0035 = 3.50175 → 4 cents; the whole period
 			// holds 2001 units: 7.0035 → 7.
 			name:   "per_unit at a decimal rate",
-			rule:   `{"mode":"per_unit","unit_amount_cents":"0.0035"}`,
+			rule:   `{"unit_amount_cents":"0.0035"}`,
 			events: []shapeEvent{{"1000", ""}, {"0.5", ""}},
 			want: `open preview:
   line usage "Calls (calls)" qty=1000.5 unit=0 amount=4 mode=per_unit rule=calls_flat match=
@@ -269,108 +214,6 @@ invoice subscription_cycle: subtotal=7 tax=0 total=7
   line usage "Calls (calls)" qty=2001 unit=0 amount=7 mode=per_unit rule=calls_flat
 `,
 		},
-		{
-			// Tiers: 100 at 5, up to 1000 at 2.5, the rest at 1.25.
-			// 1030 units: 500 + 2250 + 30 × 1.25 = 2787.5 → 2788.
-			// 2060 units: 2750 + 1060 × 1.25 = 4075, which the close bills.
-			name: "graduated, the last tier open",
-			rule: `{"mode":"graduated","tiers":[
-				{"up_to":100,"unit_amount_cents":"5"},{"up_to":1000,"unit_amount_cents":"2.5"},{"up_to":null,"unit_amount_cents":"1.25"}]}`,
-			events: []shapeEvent{{"60", ""}, {"70", ""}, {"900", ""}},
-			want: `open preview:
-  line usage "Calls (calls)" qty=1030 unit=3 amount=2788 mode=graduated rule=calls_flat match=
-  total {Currency:USD AmountCents:2788}
-open window preview:
-  line usage "Calls (calls)" qty=1030 unit=3 amount=2788 mode=graduated rule=calls_flat match=
-  total {Currency:USD AmountCents:2788}
-open live: unbilled=2788
-later preview:
-  line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat match=
-  total {Currency:USD AmountCents:4075}
-later window preview:
-  line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat match=
-  total {Currency:USD AmountCents:4075}
-later live: unbilled=4075
-invoice subscription_cycle: subtotal=4075 tax=0 total=4075
-  line usage "Calls (calls)" qty=2060 unit=2 amount=4075 mode=graduated rule=calls_flat
-`,
-		},
-		{
-			// Packages of 100 at 120.5 cents. 130 units: 2 packages = 241.
-			// 260 units: 3 packages = 361.5 → 362, which the close bills.
-			name:   "package, a part package bills as a whole one",
-			rule:   `{"mode":"package","package_size":100,"package_amount_cents":"120.5"}`,
-			events: []shapeEvent{{"60", ""}, {"70", ""}},
-			want: `open preview:
-  line usage "Calls (calls)" qty=130 unit=2 amount=241 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:241}
-open window preview:
-  line usage "Calls (calls)" qty=130 unit=2 amount=241 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:241}
-open live: unbilled=241
-later preview:
-  line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:362}
-later window preview:
-  line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:362}
-later live: unbilled=362
-invoice subscription_cycle: subtotal=362 tax=0 total=362
-  line usage "Calls (calls)" qty=260 unit=1 amount=362 mode=package rule=calls_flat
-`,
-		},
-		{
-			// Packages of 100,000 at 100 cents, and a part package of
-			// 10^-12 units (the finest a quantity holds). 100000.000000000001
-			// units: 2 packages = 200. 200000.000000000002 units: 3
-			// packages = 300, which the close bills.
-			name:   "package, a part package of 10^-12 at a large size",
-			rule:   `{"mode":"package","package_size":100000,"package_amount_cents":"100"}`,
-			events: []shapeEvent{{"100000.000000000001", ""}},
-			want: `open preview:
-  line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=200 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:200}
-open window preview:
-  line usage "Calls (calls)" qty=100000.000000000001 unit=0 amount=200 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:200}
-open live: unbilled=200
-later preview:
-  line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:300}
-later window preview:
-  line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:300}
-later live: unbilled=300
-invoice subscription_cycle: subtotal=300 tax=0 total=300
-  line usage "Calls (calls)" qty=200000.000000000002 unit=0 amount=300 mode=package rule=calls_flat
-`,
-		},
-		{
-			// Packages of 50 at 33.3 cents. 60 units: 2 packages = 66.6 →
-			// 67. 120 units: 3 packages = 99.9 → 100, which the cancel
-			// bills.
-			name:   "package at a decimal amount, immediate cancel",
-			rule:   `{"mode":"package","package_size":50,"package_amount_cents":"33.3"}`,
-			events: []shapeEvent{{"20", ""}, {"40", ""}},
-			cancel: true,
-			want: `open preview:
-  line usage "Calls (calls)" qty=60 unit=1 amount=67 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:67}
-open window preview:
-  line usage "Calls (calls)" qty=60 unit=1 amount=67 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:67}
-open live: unbilled=67
-later preview:
-  line usage "Calls (calls)" qty=120 unit=1 amount=100 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:100}
-later window preview:
-  line usage "Calls (calls)" qty=120 unit=1 amount=100 mode=package rule=calls_flat match=
-  total {Currency:USD AmountCents:100}
-later live: unbilled=100
-invoice subscription_cancel: subtotal=100 tax=0 total=100
-  line usage "Calls (calls) - canceled mid-period" qty=120 unit=1 amount=100 mode=package rule=calls_flat
-`,
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -388,23 +231,10 @@ invoice subscription_cancel: subtotal=100 tax=0 total=100
 	}
 }
 
-// setTaxInclusive gives the tenant a manual tax rate, included in prices.
-func setTaxInclusive(t *testing.T, lf *liveFixture, rate float64) {
-	t.Helper()
-	setManualTax(t, lf.ctx, lf.settings, lf.tenantID, rate)
-	if _, err := lf.settings.Update(lf.ctx, lf.tenantID, func(ts *domain.TenantSettings) error {
-		ts.TaxInclusive = true
-		return nil
-	}); err != nil {
-		t.Fatalf("update settings: %v", err)
-	}
-}
-
 // shapesUnchangedGolden is each case's output, recorded on main at 7b110a6c.
 // The "later" stage and the invoice are that recording's preview over the
 // whole period so far: with one plan and no usage floor, the close bills the
-// period over that same window. The tax-inclusive invoice splits its gross
-// 3450 at 18%: a net of 3450 / 1.18 = 2923.73 → 2924, and 526 of tax.
+// period over that same window.
 var shapesUnchangedGolden = map[string]string{
 	"per-unit decimal rate beside the meter's own rate": `open preview:
   line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a match=model=a
@@ -428,74 +258,6 @@ invoice subscription_cycle: subtotal=7075 tax=0 total=7075
   line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a
   line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat
 `,
-	"graduated, open last tier": `open preview:
-  line usage "Calls (calls)" qty=130 unit=4 amount=538 rule=calls_flat match=
-  total {Currency:USD AmountCents:538}
-open window preview:
-  line usage "Calls (calls)" qty=130 unit=4 amount=538 rule=calls_flat match=
-  total {Currency:USD AmountCents:538}
-open live: unbilled=538
-later preview:
-  line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat match=
-  total {Currency:USD AmountCents:700}
-later window preview:
-  line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat match=
-  total {Currency:USD AmountCents:700}
-later live: unbilled=700
-invoice subscription_cycle: subtotal=700 tax=0 total=700
-  line usage "Calls (calls)" qty=260 unit=3 amount=700 rule=calls_flat
-`,
-	"package, whole packages": `open preview:
-  line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat match=
-  total {Currency:USD AmountCents:360}
-open window preview:
-  line usage "Calls (calls)" qty=150 unit=2 amount=360 rule=calls_flat match=
-  total {Currency:USD AmountCents:360}
-open live: unbilled=360
-later preview:
-  line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat match=
-  total {Currency:USD AmountCents:720}
-later window preview:
-  line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat match=
-  total {Currency:USD AmountCents:720}
-later live: unbilled=720
-invoice subscription_cycle: subtotal=720 tax=0 total=720
-  line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat
-`,
-	"graduated, decimal rates, immediate cancel": `open preview:
-  line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat match=
-  total {Currency:USD AmountCents:1035}
-open window preview:
-  line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat match=
-  total {Currency:USD AmountCents:1035}
-open live: unbilled=1035
-later preview:
-  line usage "Calls (calls)" qty=760 unit=2 amount=1320 rule=calls_flat match=
-  total {Currency:USD AmountCents:1320}
-later window preview:
-  line usage "Calls (calls)" qty=760 unit=2 amount=1320 rule=calls_flat match=
-  total {Currency:USD AmountCents:1320}
-later live: unbilled=1320
-invoice subscription_cancel: subtotal=1320 tax=0 total=1320
-  line usage "Calls (calls) - canceled mid-period" qty=760 unit=2 amount=1320 rule=calls_flat
-`,
-	"tax-inclusive tenant, graduated": `open preview:
-  line usage "Calls (calls)" qty=330 unit=7 amount=2310 rule=calls_flat match=
-  total {Currency:USD AmountCents:2310}
-open window preview:
-  line usage "Calls (calls)" qty=330 unit=7 amount=2310 rule=calls_flat match=
-  total {Currency:USD AmountCents:2310}
-open live: unbilled=2310
-later preview:
-  line usage "Calls (calls)" qty=660 unit=5 amount=3450 rule=calls_flat match=
-  total {Currency:USD AmountCents:3450}
-later window preview:
-  line usage "Calls (calls)" qty=660 unit=5 amount=3450 rule=calls_flat match=
-  total {Currency:USD AmountCents:3450}
-later live: unbilled=3450
-invoice subscription_cycle: subtotal=2924 tax=526 total=3450
-  line usage "Calls (calls)" qty=660 unit=5 amount=2924 rule=calls_flat
-`,
 }
 
 // The helpers below write a price that both builds can express, each in its
@@ -503,26 +265,4 @@ invoice subscription_cycle: subtotal=2924 tax=526 total=3450
 
 func shapePerUnit(name, cents string) namedShape {
 	return flatRule(name, cents)
-}
-
-// shapeTiers is a tier table: one tier up to each bound, then an open last
-// tier. rates has one more entry than bounds.
-func shapeTiers(bounds []int64, rates ...string) []domain.RatingTier {
-	tiers := make([]domain.RatingTier, 0, len(rates))
-	for i, r := range rates {
-		var upTo *int64 // nil: the open last tier
-		if i < len(bounds) {
-			upTo = new(bounds[i])
-		}
-		tiers = append(tiers, domain.RatingTier{UpTo: upTo, UnitAmountCents: decimal.RequireFromString(r)})
-	}
-	return tiers
-}
-
-func shapeGraduated(name string, bounds []int64, rates ...string) namedShape {
-	return gradRule(name, shapeTiers(bounds, rates...))
-}
-
-func shapeWholePackage(name string, size, cents int64) namedShape {
-	return namedShape{name, domain.PriceShape{Mode: domain.PricingPackage, PackageSize: size, PackageAmountCents: decimal.NewFromInt(cents)}}
 }

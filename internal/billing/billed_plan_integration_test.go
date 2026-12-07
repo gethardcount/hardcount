@@ -27,7 +27,7 @@ func billedPlan(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, co
 	}
 	plan, _, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: code, Name: code, Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("plan %s: %v", code, err)

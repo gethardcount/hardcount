@@ -41,7 +41,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan", "name": "Removed Plan", "currency": "USD",
-		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
+		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body
 	planID := flowStr(plan, "id")
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
@@ -155,7 +155,7 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			method: "POST", path: "/v1/rating-rules",
 			body:       map[string]any{"rule_key": "calls", "name": "Calls", "mode": "per_unit", "currency": "USD", "unit_amount_cents": "1"},
 			keptMethod: "POST", kept: "/v1/plans/" + planID + "/prices",
-			keptBody: map[string]any{"meter_id": meterID, "dimension_match": map[string]any{"region": "eu"}, "mode": "per_unit", "unit_amount_cents": "2"},
+			keptBody: map[string]any{"meter_id": meterID, "dimension_match": map[string]any{"region": "eu"}, "unit_amount_cents": "2"},
 		},
 		{
 			name:   "meter pricing rules",

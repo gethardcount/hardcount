@@ -88,7 +88,7 @@ func newLagRigGranted(t *testing.T, grantCents int64, opts ...ServerOption) *lag
 func centPrices(meters []string) []map[string]any {
 	out := []map[string]any{}
 	for _, m := range meters {
-		out = append(out, map[string]any{"meter_id": m, "mode": "per_unit", "unit_amount_cents": "1"})
+		out = append(out, map[string]any{"meter_id": m, "unit_amount_cents": "1"})
 	}
 	return out
 }

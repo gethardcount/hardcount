@@ -222,26 +222,18 @@ func TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin(t *testing.T) {
 	wantUsage(t, "both of plan A's windows at its prices of the period start: 20 calls at 1c", j.cycle(subID, p0), map[string]int64{callsA: 20})
 }
 
-// graduated is a graduated price body: the first free units at freeCents
-// each, every unit above at aboveCents.
-func graduated(meterID string, free int64, freeCents, aboveCents string) map[string]any {
-	return map[string]any{"meter_id": meterID, "dimension_match": map[string]any{}, "mode": "graduated", "tiers": []map[string]any{
-		{"up_to": free, "unit_amount_cents": freeCents}, {"up_to": nil, "unit_amount_cents": aboveCents},
-	}}
-}
-
 // TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow: an earlier release split a
 // subscription's billing interval in the middle of a period without changing
-// its plan. The two rows on one plan touch, so the plan's graduated calls
-// bill one window over the period, with its free tier once. A price edit of
-// another meter of the plan in between does not split it.
+// its plan. The two rows on one plan touch, so the plan's calls bill one
+// window over the period, on one line. A price edit of another meter of the
+// plan in between does not split it.
 //
 // Mutation: rate each billing interval row as a window of its own, and the
-// free tier is granted twice.
+// calls bill on two lines.
 func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
 	j := newJoinRig(t, "split on one plan")
 	calls, other := j.meter("calls"), j.meter("other")
-	planA, aIDs := j.plan("plan_a", graduated(calls, 10, "0", "2"), perUnit(other, "1", nil))
+	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil), perUnit(other, "1", nil))
 	callsA, otherA := aIDs[0], aIDs[1]
 	cust := j.customer("pp-one-window")
 	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
@@ -256,7 +248,7 @@ func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
 	j.agreeOpen("split on one plan, one window", cust, subID, 20)
 	j.run(p1.Add(time.Hour))
 	inv := j.cycle(subID, p0)
-	wantUsage(t, "one window: 20 calls with 10 free at 2c", inv, map[string]int64{callsA: 20})
+	wantUsage(t, "one window: 20 calls at 1c", inv, map[string]int64{callsA: 20})
 	if n := len(inv.usage()); n != 1 {
 		t.Errorf("%d usage lines, want 1: %+v", n, inv.usage())
 	}

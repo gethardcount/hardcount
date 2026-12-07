@@ -518,7 +518,7 @@ func (m *mockPricing) PlanPricesAt(_ context.Context, _, planID string, _ time.T
 
 // perUnit is a per_unit catch-all price of meterID at cents.
 func perUnit(id, meterID string, cents int64) domain.PlanPrice {
-	return domain.PlanPrice{ID: id, MeterID: meterID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(cents)}}
+	return domain.PlanPrice{ID: id, MeterID: meterID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}}
 }
 
 // callsPricing is a catalog of one plan, pln_1, that prices mtr_calls at 1c a
@@ -942,10 +942,7 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 		},
 		prices: map[string][]domain.PlanPrice{
 			"pln_1": {
-				priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-					{UpTo: new(int64(1000)), UnitAmountCents: decimal.NewFromInt(10)},
-					{UpTo: nil, UnitAmountCents: decimal.NewFromInt(5)},
-				}}),
+				perUnit("prc_api", "mtr_api", 10),
 				perUnit("prc_storage", "mtr_storage", 2500),
 			},
 		},
@@ -1023,9 +1020,8 @@ func TestRunCycle_GeneratesInvoice(t *testing.T) {
 		t.Errorf("got currency %q, want USD", inv.Currency)
 	}
 
-	// Expected: API graduated (1000*10 + 500*5 = 12500) + storage flat (250*2500 = 625000)
-	// Total: 12500 + 625000 = 637500 cents
-	expectedTotal := int64(12500 + 625000)
+	// Expected: API (1500*10 = 15000) + storage (250*2500 = 625000)
+	expectedTotal := int64(15000 + 625000)
 	if inv.TotalAmountCents != expectedTotal {
 		t.Errorf("got total %d cents, want %d", inv.TotalAmountCents, expectedTotal)
 	}
@@ -1158,11 +1154,11 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 				if item.Quantity != 1500 {
 					t.Errorf("API quantity: got %d, want 1500", item.Quantity)
 				}
-				if item.AmountCents != 12500 {
-					t.Errorf("API amount: got %d, want 12500", item.AmountCents)
+				if item.AmountCents != 15000 {
+					t.Errorf("API amount: got %d, want 15000", item.AmountCents)
 				}
-				if item.PricingMode != "graduated" {
-					t.Errorf("API pricing_mode: got %q, want graduated", item.PricingMode)
+				if item.PricingMode != "per_unit" {
+					t.Errorf("API pricing_mode: got %q, want per_unit", item.PricingMode)
 				}
 				if item.PriceID != "prc_api" {
 					t.Errorf("API price_id: got %q, want prc_api", item.PriceID)
@@ -1228,14 +1224,13 @@ func TestPreview_PriceReadError_Aborts(t *testing.T) {
 
 // TestRunCycle_UnitAmountRoundsBankers is the COR-5 regression: the rating
 // path previously used `amount / quantity` (truncating int division) to
-// derive the per-unit display amount. For graduated/tiered rules the total
-// rarely divides cleanly by the quantity, and truncation biased every
+// derive the per-unit display amount. A line's amount is rounded to cents,
+// so it rarely divides cleanly by the quantity, and truncation biased every
 // displayed unit price downward — systematic over large batches, which
 // accountants catch. Switching to money.RoundHalfToEven produces the
 // nearest-cent unit while preserving the true AmountCents total.
 //
-// Setup: graduated rule with tier 1 (up to 1 unit) at 100 cents and tier 2
-// at 50 cents per unit. Usage = 3 → amount = 1*100 + 2*50 = 200 cents.
+// Setup: 66.6667 cents per unit. Usage = 3 → amount = 200.0001, 200 cents.
 // Truncation: 200/3 = 66. Banker's: 66.67 → 67.
 func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -1263,10 +1258,7 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 			"mtr_api": {ID: "mtr_api", Name: "API Calls", Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-				{UpTo: new(int64(1)), UnitAmountCents: decimal.NewFromInt(100)},
-				{UpTo: nil, UnitAmountCents: decimal.NewFromInt(50)},
-			}})},
+			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.RequireFromString("66.6667")})},
 		},
 	}
 	invoices := &mockInvoices{}
@@ -1291,7 +1283,7 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 	}
 
 	if usageLine.AmountCents != 200 {
-		t.Errorf("amount_cents: got %d, want 200 (1*100 + 2*50)", usageLine.AmountCents)
+		t.Errorf("amount_cents: got %d, want 200 (3 × 66.6667, rounded)", usageLine.AmountCents)
 	}
 	if usageLine.Quantity != 3 {
 		t.Errorf("quantity: got %d, want 3", usageLine.Quantity)

@@ -1,5 +1,5 @@
 key: anthropic_style
-version: 14.1.0
+version: 15.0.0
 name: Anthropic (Claude) token pricing
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
@@ -56,67 +56,52 @@ plans:
       # Cache multiples as everywhere: read 0.1×, 5m write 1.25×, 1h write 2×.
       - meter: tokens
         dimension_match: { model: claude-opus-4.5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0025'
       - meter: tokens
         dimension_match: { model: claude-opus-4.5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000625'
       - meter: tokens
         dimension_match: { model: claude-opus-4.5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.001'
 
       # Claude Sonnet 4.5 — input $3.00 / output $15.00 per million (per-token).
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000375'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0006'
 
       # Claude Haiku 4.5 — input $1.00 / output $5.00 per million (per-token).
       - meter: tokens
         dimension_match: { model: claude-haiku-4.5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0001'
       - meter: tokens
         dimension_match: { model: claude-haiku-4.5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-haiku-4.5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00001'
       - meter: tokens
         dimension_match: { model: claude-haiku-4.5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000125'
       - meter: tokens
         dimension_match: { model: claude-haiku-4.5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0002'
 
       # ---- Legacy claude-3.x families (kept: proxies mid-migration still
@@ -126,67 +111,52 @@ plans:
       # Claude 3.5 Sonnet — input $3.00 / output $15.00 per million (per-token).
       - meter: tokens
         dimension_match: { model: claude-3.5-sonnet, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: claude-3.5-sonnet, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-3.5-sonnet, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00003'
       - meter: tokens
         dimension_match: { model: claude-3.5-sonnet, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000375'
       - meter: tokens
         dimension_match: { model: claude-3.5-sonnet, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0006'
 
       # Claude 3 Opus — input $15.00 / output $75.00 per million (per-token).
       - meter: tokens
         dimension_match: { model: claude-3-opus, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-3-opus, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0075'
       - meter: tokens
         dimension_match: { model: claude-3-opus, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00015'
       - meter: tokens
         dimension_match: { model: claude-3-opus, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.001875'
       - meter: tokens
         dimension_match: { model: claude-3-opus, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.003'
 
       # Claude 3 Sonnet — input $3.00 / output $15.00 per million (per-token).
       - meter: tokens
         dimension_match: { model: claude-3-sonnet, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: claude-3-sonnet, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-3-sonnet, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00003'
       - meter: tokens
         dimension_match: { model: claude-3-sonnet, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000375'
       - meter: tokens
         dimension_match: { model: claude-3-sonnet, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0006'
 
       # Claude 3 Haiku — input $0.25 / output $1.25 per million (per-token).
@@ -194,23 +164,18 @@ plans:
       # cache_read 0.1×, cache_write_5m 1.25×, cache_write_1h 2× of input.
       - meter: tokens
         dimension_match: { model: claude-3-haiku, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.000025'
       - meter: tokens
         dimension_match: { model: claude-3-haiku, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.000125'
       - meter: tokens
         dimension_match: { model: claude-3-haiku, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.0000025'
       - meter: tokens
         dimension_match: { model: claude-3-haiku, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00003125'
       - meter: tokens
         dimension_match: { model: claude-3-haiku, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.00005'
 
       # Token types do not overlap, so one price per (model, token_type)
@@ -226,265 +191,205 @@ plans:
       # Claude Fable 5 — input $10 / output $50 per million (current flagship; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-fable-5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-fable-5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.005'
       - meter: tokens
         dimension_match: { model: claude-fable-5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.0001'
       - meter: tokens
         dimension_match: { model: claude-fable-5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00125'
       - meter: tokens
         dimension_match: { model: claude-fable-5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.002'
 
       # Claude Mythos 5 — input $10 / output $50 per million (limited availability, published price; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-mythos-5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-mythos-5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.005'
       - meter: tokens
         dimension_match: { model: claude-mythos-5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.0001'
       - meter: tokens
         dimension_match: { model: claude-mythos-5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00125'
       - meter: tokens
         dimension_match: { model: claude-mythos-5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.002'
 
       # Claude Opus 5 — input $5 / output $25 per million (current; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0025'
       - meter: tokens
         dimension_match: { model: claude-opus-5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-opus-5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000625'
       - meter: tokens
         dimension_match: { model: claude-opus-5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.001'
 
       # Claude Opus 4.8 — input $5 / output $25 per million (current; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-4.8, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.8, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0025'
       - meter: tokens
         dimension_match: { model: claude-opus-4.8, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.8, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000625'
       - meter: tokens
         dimension_match: { model: claude-opus-4.8, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.001'
 
       # Claude Opus 4.7 — input $5 / output $25 per million (current; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-4.7, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.7, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0025'
       - meter: tokens
         dimension_match: { model: claude-opus-4.7, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.7, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000625'
       - meter: tokens
         dimension_match: { model: claude-opus-4.7, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.001'
 
       # Claude Opus 4.6 — input $5 / output $25 per million (current; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-4.6, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.6, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0025'
       - meter: tokens
         dimension_match: { model: claude-opus-4.6, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-opus-4.6, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000625'
       - meter: tokens
         dimension_match: { model: claude-opus-4.6, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.001'
 
       # Claude Sonnet 5 — input $2 / output $10 per million (launch price made standard; page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-sonnet-5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0002'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00002'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00025'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0004'
 
       # Claude Sonnet 4.6 — input $3 / output $15 per million (current; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.6, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.6, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.6, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.6, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000375'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4.6, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0006'
 
       # Claude Opus 4.1 — input $15 / output $75 per million (deprecated, price still published; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-4.1, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-opus-4.1, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0075'
       - meter: tokens
         dimension_match: { model: claude-opus-4.1, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00015'
       - meter: tokens
         dimension_match: { model: claude-opus-4.1, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.001875'
       - meter: tokens
         dimension_match: { model: claude-opus-4.1, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.003'
 
       # Claude Opus 4 — input $15 / output $75 per million (retired, price still published; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-opus-4, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-opus-4, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0075'
       - meter: tokens
         dimension_match: { model: claude-opus-4, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00015'
       - meter: tokens
         dimension_match: { model: claude-opus-4, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.001875'
       - meter: tokens
         dimension_match: { model: claude-opus-4, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.003'
 
       # Claude Sonnet 4 — input $3 / output $15 per million (retired, price still published; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-sonnet-4, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00003'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.000375'
       - meter: tokens
         dimension_match: { model: claude-sonnet-4, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0006'
 
       # Claude Haiku 3.5 — input $0.8 / output $4 per million (retired, price still published; page-verified 2026-07-26).
       - meter: tokens
         dimension_match: { model: claude-3.5-haiku, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.00008'
       - meter: tokens
         dimension_match: { model: claude-3.5-haiku, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0004'
       - meter: tokens
         dimension_match: { model: claude-3.5-haiku, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.000008'
       - meter: tokens
         dimension_match: { model: claude-3.5-haiku, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.0001'
       - meter: tokens
         dimension_match: { model: claude-3.5-haiku, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.00016'
 
       # ---- 2026-10-22: the current lineup. Each block page-checked
@@ -493,45 +398,35 @@ plans:
       # Claude Fable 5.2 — input $8 / output $40 per million; cache read 0.025x input (page-checked 2026-11-23).
       - meter: tokens
         dimension_match: { model: claude-fable-5.2, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0008'
       - meter: tokens
         dimension_match: { model: claude-fable-5.2, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.004'
       - meter: tokens
         dimension_match: { model: claude-fable-5.2, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00002'
       - meter: tokens
         dimension_match: { model: claude-fable-5.2, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-fable-5.2, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0016'
 
       # Claude Mythos 5.2 (limited availability, published price) — input $8 / output $40 per million; cache read 0.025x input (page-checked 2026-11-23).
       - meter: tokens
         dimension_match: { model: claude-mythos-5.2, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0008'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.2, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.004'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.2, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00002'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.2, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.2, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0016'
 
       # ---- 2026-10-22. Cache writes 1.25x (5m) and 2x (1h) input. ----
@@ -539,89 +434,69 @@ plans:
       # Claude Fable 5.1 — input $10 / output $50 per million; cache read 0.025x input (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-fable-5.1, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-fable-5.1, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.005'
       - meter: tokens
         dimension_match: { model: claude-fable-5.1, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.000025'
       - meter: tokens
         dimension_match: { model: claude-fable-5.1, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00125'
       - meter: tokens
         dimension_match: { model: claude-fable-5.1, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.002'
 
       # Claude Mythos 5.1 — input $10 / output $50 per million; cache read 0.025x input (limited availability, published price) (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.005'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.000025'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00125'
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.002'
 
       # Claude Opus 5.5 — input $4 / output $20 per million; cache read 0.05x input (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-opus-5.5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0004'
       - meter: tokens
         dimension_match: { model: claude-opus-5.5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.002'
       - meter: tokens
         dimension_match: { model: claude-opus-5.5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00002'
       - meter: tokens
         dimension_match: { model: claude-opus-5.5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.0005'
       - meter: tokens
         dimension_match: { model: claude-opus-5.5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0008'
 
       # Claude Sonnet 5.5 — input $2 / output $10 per million; cache read 0.05x input (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-sonnet-5.5, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0002'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5.5, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.001'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5.5, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.00001'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5.5, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.00025'
       - meter: tokens
         dimension_match: { model: claude-sonnet-5.5, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0004'
 
       # Claude Haiku 5.5 prices name context_tier, which the LiteLLM mapper
@@ -630,43 +505,33 @@ plans:
       # Claude Haiku 5.5 — prompts up to 100,000 tokens: input $0.10 / output $0.50 per million (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_up_to_100k, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.00001'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_up_to_100k, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_up_to_100k, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.000001'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_up_to_100k, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.0000125'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_up_to_100k, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.00002'
 
       # Claude Haiku 5.5 — prompts over 100,000 tokens: input $0.50 / output $2.50 per million. A prompt counts input, cache reads and cache writes; the tier applies to every token of the call (page-checked 2026-10-22).
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_over_100k, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.00005'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_over_100k, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.00025'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_over_100k, token_type: cache_read }
-        mode: per_unit
         unit_amount_cents: '0.000005'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_over_100k, token_type: cache_write_5m }
-        mode: per_unit
         unit_amount_cents: '0.0000625'
       - meter: tokens
         dimension_match: { model: claude-haiku-5.5, context_tier: prompt_over_100k, token_type: cache_write_1h }
-        mode: per_unit
         unit_amount_cents: '0.0001'
