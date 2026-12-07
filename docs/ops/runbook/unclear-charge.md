@@ -183,11 +183,11 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
      tries to read it on each run, and logs a `reconciler error` line for it
      each time.
 **Verify:** the query above no longer returns the invoice, and the invoice
-no longer shows `payment_unconfirmed`. The one exception is an invoice
-Stripe can never show the PI of: voided, it stays in the query; paid with
-**Record payment**, it leaves the query and stays in the next one. Either
-way its `reconciler error` line and the `payment_unknown` error count go on
-each run.
+no longer shows `payment_unconfirmed`. The exception is a PI Stripe can
+never show. The reconciler keeps trying to read it, so its
+`reconciler error` line and the `payment_unknown` error count go on each
+run. If you voided the invoice, it stays in the query above. If you used
+**Record payment**, it moves to the query below.
 
 After **Record payment**, the reconciler reads the PI through the charge's
 attempt row until Stripe answers. To list the paid invoices it still reads:

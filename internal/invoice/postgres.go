@@ -3342,6 +3342,10 @@ var openAttemptInvCols = func() string {
 // (a second payment, flagged by the settle that read it) or failed, with
 // reason and the bank's decline code, if any. The invoice is left as it is.
 // It reports whether an open attempt was closed.
+//
+// It locks only the attempt row, not the invoice (recordChargeAttemptTx's
+// order): it waits on nothing after that lock, so a settle holding the
+// invoice and waiting for this row cannot deadlock with it.
 func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
