@@ -132,7 +132,9 @@ func (s *confirmStripe) chargedCards() []string {
 //   - a different card the customer saves becomes the default, and Collect
 //     payment charges it;
 //   - control: an ordinary decline is still a decline, offers Retry payment,
-//     and its email gives Stripe's message.
+//     and its email gives Stripe's message;
+//   - Collect payment answers either refusal with a 402 card_error, stored
+//     under its Idempotency-Key.
 func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// A configured server queues customer emails, so each one shows up in the
@@ -312,8 +314,8 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	// Collect payment still asks Stripe (an operator's charge is not blocked),
 	// and its answer says what happened in plain words.
 	collect := call("POST", "/v1/invoices/"+invA+"/collect", flowReq{})
-	if collect.status < 400 {
-		t.Fatalf("collect on invoice A: status %d, want a refusal; body %s", collect.status, collect.raw)
+	if collect.status != 402 || flowStr(collect.body, "error", "type") != "card_error" || flowStr(collect.body, "error", "code") != "authentication_required" {
+		t.Fatalf("collect on invoice A: %d %s, want 402 card_error authentication_required", collect.status, collect.raw)
 	}
 	if m := collect.errMessage(); strings.Contains(strings.ToLower(m), "declined") || !strings.Contains(m, "confirm") {
 		t.Errorf("collect answered %q, want it to say the customer must confirm the payment, not that the card was declined", m)
@@ -351,6 +353,27 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	// as the reason.
 	if emailsB := emailsOf(invB); len(emailsB) != 1 || emailsB[0].reason != "Your card was declined." || emailsB[0].ask != "" {
 		t.Errorf("emails for invoice B: %+v, want one payment_failed with Stripe's reason and the ordinary copy", emailsB)
+	}
+
+	// Collect payment on B is declined again and answers 402 card_declined.
+	// The answer is stored under its Idempotency-Key: the same key gets it
+	// back and charges nothing; a new key charges the card again.
+	collectB := func(idemKey string) flowResp {
+		t.Helper()
+		return call("POST", "/v1/invoices/"+invB+"/collect", flowReq{header: map[string]string{"Idempotency-Key": idemKey}})
+	}
+	chargesBefore = len(stripe.chargedCards())
+	declined := collectB("collect-b-1")
+	if declined.status != 402 || flowStr(declined.body, "error", "type") != "card_error" ||
+		flowStr(declined.body, "error", "code") != "card_declined" || declined.errMessage() != "Card was declined: The card was declined." {
+		t.Fatalf("collect on invoice B: %d %s, want 402 card_error card_declined with the reason", declined.status, declined.raw)
+	}
+	if again := collectB("collect-b-1"); again.status != 402 || string(again.raw) != string(declined.raw) || len(stripe.chargedCards()) != chargesBefore+1 {
+		t.Errorf("collect on B again with the same key: %d %s after %d charges, want the stored 402 and no second charge",
+			again.status, again.raw, len(stripe.chargedCards())-chargesBefore)
+	}
+	if fresh := collectB("collect-b-2"); fresh.status != 402 || len(stripe.chargedCards()) != chargesBefore+2 {
+		t.Errorf("collect on B with a new key: %d after %d charges, want a second charge and its 402", fresh.status, len(stripe.chargedCards())-chargesBefore)
 	}
 
 	// The customer saves a different card through the setup link. It becomes

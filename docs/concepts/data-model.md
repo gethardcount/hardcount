@@ -6,8 +6,8 @@ every other page uses these names.
 
 The objects form a chain. A customer subscribes to a plan. The plan's
 prices name meters. Usage events fill the meters. At the end of each
-period, the subscription becomes an invoice, which credit and card
-payments settle.
+period, the subscription becomes an invoice, which the customer's credit
+settles.
 
 ## The objects and the fields that link them
 

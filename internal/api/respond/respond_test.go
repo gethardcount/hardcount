@@ -16,6 +16,7 @@ func TestError_TypeFollowsTheStatus(t *testing.T) {
 	for status, want := range map[int]string{
 		http.StatusBadRequest:            "invalid_request_error",
 		http.StatusUnauthorized:          "authentication_error",
+		http.StatusPaymentRequired:       "card_error",
 		http.StatusForbidden:             "authentication_error",
 		http.StatusNotFound:              "invalid_request_error",
 		http.StatusMethodNotAllowed:      "invalid_request_error",

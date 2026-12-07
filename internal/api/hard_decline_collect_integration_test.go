@@ -72,7 +72,7 @@ func (s *scriptedCharges) GetPaymentIntent(_ context.Context, id string) (paymen
 // TestChargeDecline_RecordsDeclineCodeAndCard decodes the real JSON body
 // through stripe-go to prove that shape).
 func stripeDeclined(pi, code, message string) error {
-	return &payment.PaymentError{Message: message, DeclineCode: code, PaymentIntentID: pi}
+	return &payment.PaymentError{Message: message, DeclineCode: code, PaymentIntentID: pi, Card: true, CardMessage: message}
 }
 
 type hardDeclineRig struct {

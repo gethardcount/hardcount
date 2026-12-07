@@ -401,7 +401,7 @@ components:
               type: string
               description: |
                 One of `invalid_request_error`, `authentication_error`,
-                `rate_limit_error` or `api_error`. Every error the API
+                `card_error`, `rate_limit_error` or `api_error`. Every error the API
                 answers has this shape, including an unknown path (404,
                 code `route_not_found`) and a method the path does not take
                 (405, code `method_not_allowed`, with an `Allow` header).
@@ -16502,7 +16502,7 @@ paths:
         A paid invoice sends the `invoice.paid` webhook event (and
         `payment.succeeded` for a card payment). A payment Stripe is still
         processing answers 200 with `payment_status: processing`. A declined
-        card answers 502; the invoice's `payment_status` becomes `failed`,
+        card answers 402; the invoice's `payment_status` becomes `failed`,
         `payment.failed` is sent and the customer is emailed. Check
         `payment_status` on the returned invoice.
 
@@ -16591,6 +16591,25 @@ paths:
           $ref: "#/components/responses/InvalidBody"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          description: |
+            The customer's card was declined, so nothing was charged. Code
+            `card_declined`: the message gives the bank's reason when Stripe
+            sent one. Code `authentication_required`: the bank wants the
+            customer to confirm the payment, which a charge made without them
+            can't do; send them the payment link, where they pay and confirm
+            it. The answer is stored under the `Idempotency-Key`: the same key
+            gets it again and charges nothing, and a new key charges again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: card_error
+                  code: card_declined
+                  message: "Card was declined: Insufficient funds."
+                  request_id: req_dbjg652q3gpgqfoq5cd0
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -16669,9 +16688,9 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "502":
           description: |
-            Stripe declined or refused the charge (code `provider_error`),
-            so nothing was charged. The message gives the reason in plain
-            words. Code `stripe_key_unusable`: Stripe refused this account's
+            Stripe refused the charge request itself (code
+            `provider_error`), so nothing was charged. The message gives the
+            reason in plain words. Code `stripe_key_unusable`: Stripe refused this account's
             API key, or none is connected for this mode; nothing was charged
             and the invoice is unchanged. Update the key under Settings →
             Payments, then retry. If Stripe refused the key while the payment
@@ -16689,7 +16708,7 @@ paths:
                 error:
                   type: api_error
                   code: provider_error
-                  message: "Card was declined: Insufficient funds."
+                  message: "Payment provider rejected the request. Please retry; if the problem persists, contact support."
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "503":
           description: |

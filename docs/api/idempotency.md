@@ -118,6 +118,9 @@ from this caller or another.
 **A `400` `invalid JSON body` is never stored.** Hardcount refused the body
 before it did anything. Fix the body, then send it with the same key.
 
+**A declined card's `402` comes back on every retry with that key.** Nothing
+was charged. To charge again, send the request with a new key.
+
 **A stored `500`, `502` or `504` comes back on every retry with that key.**
 Hardcount stores it on purpose: the first request may have charged a card or
 written data before it failed, and running it again could do that twice.

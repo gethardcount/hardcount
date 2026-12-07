@@ -115,11 +115,13 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
 **You see:** the invoice, with `status` `paid`, its new `invoice_number` and
 `payment_status` `succeeded`. Other answers:
 
-- **No saved card:** `422` `validation_error`, "customer has no payment
+- **No saved card:** `409` `no_payment_method`, "customer has no payment
   method set up". Nothing was charged. Send the link instead.
-- **The card is declined:** `502` `provider_error`, with the reason. The
+- **The card is declined:** `402` `card_declined`, with the reason. The
   top-up stays an unpaid draft, and the customer gets no email. A retry with
-  the same key answers the same `502`; to charge again, use a new key.
+  the same key answers the same `402`; to charge again, use a new key. If
+  the bank wants the customer to confirm the payment, the code is
+  `authentication_required`: send the link.
 - **Stripe still confirming:** `200` with `payment_status` `processing`. The
   `invoice.paid` webhook event follows when the payment settles.
 
@@ -469,8 +471,8 @@ What it does, in order:
    is charged at most once for all its events and deliveries.
 6. **Decides from the top-up, not from the charge's answer.** Unless the
    charge answered `200` with `status` `paid`, it reads the top-up once and
-   acts on its state. The answer alone misleads: `422` has six causes, from
-   no saved card to a top-up you withdrew, and a stored `502` comes back
+   acts on its state. The answer alone misleads: `409` has many causes, from
+   no saved card to a top-up you withdrew, and a stored `402` comes back
    unchanged for 24 hours under the same key.
 
 **What it does with the top-up's state** (`GET /v1/invoices/{id}`). A

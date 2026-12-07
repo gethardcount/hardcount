@@ -204,8 +204,8 @@ charge the saved card for it
   ([Receive webhooks](receive-webhooks.md)).
 
 To see a failure, save `4000 0000 0000 0341` on another customer. Stripe
-saves it, then declines every charge. Collect answers `502`
-`provider_error` with the reason, and the top-up stays unpaid, so you can
+saves it, then declines every charge. Collect answers `402`
+`card_declined` with the reason, and the top-up stays unpaid, so you can
 charge it again.
 
 ## 5. Disputes

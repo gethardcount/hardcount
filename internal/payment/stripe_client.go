@@ -102,6 +102,14 @@ func (e *PaymentError) OperatorSafeMessage() string {
 	if e.DeclineCode != "" {
 		return "Card was declined: " + declineCodeToOperatorMessage(string(e.DeclineCode))
 	}
+	if e.Card {
+		// A card error with no decline code, such as an expired card:
+		// Stripe's own sentence says why, when it sent one.
+		if e.CardMessage != "" {
+			return e.CardMessage
+		}
+		return "Card was declined."
+	}
 	if e.Unknown {
 		return "Stripe didn't confirm whether the charge went through. Hardcount will check with Stripe and update the invoice; don't charge again until it does."
 	}
@@ -112,15 +120,30 @@ func (e *PaymentError) OperatorSafeMessage() string {
 // returns authentication_required.
 const customerMustConfirmMessage = "The customer's bank needs them to confirm this payment. Email them the payment link; they pay and confirm it on the hosted invoice page."
 
-// OperatorErrorCode gives an unknown outcome its own wire code. Under the
-// shared provider_error a caller could not tell "Stripe refused" (nothing
-// was charged) from "no answer" (the card may have been charged), and the
-// dashboard titled both "Couldn't charge".
+// OperatorErrorCode is the wire code that replaces the default one:
+//
+//   - payment_outcome_unknown when Stripe never answered. Under the shared
+//     provider_error a caller could not tell "Stripe refused" (nothing was
+//     charged) from "no answer" (the card may have been charged);
+//   - authentication_required when the bank wants the customer to confirm
+//     the payment, as Stripe names it, so a caller can send the customer
+//     the payment page without reading the message;
+//   - "" otherwise: card_declined for a card error, provider_error for the
+//     rest (respond.FromError).
 func (e *PaymentError) OperatorErrorCode() string {
-	if e.Unknown {
+	switch {
+	case e.Unknown:
 		return "payment_outcome_unknown"
+	case e.Card && domain.IsAuthenticationRequired(e.DeclineCode):
+		return domain.AuthenticationRequiredCode
 	}
 	return ""
+}
+
+// Is makes a card error match errs.ErrCardDeclined, which respond.FromError
+// answers with a 402.
+func (e *PaymentError) Is(target error) bool {
+	return e.Card && target == errs.ErrCardDeclined //nolint:errorlint // Is compares the sentinel itself
 }
 
 // humanizeDeclineCode turns a Stripe snake_case decline code into a phrase

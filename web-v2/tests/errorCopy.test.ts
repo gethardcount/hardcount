@@ -147,10 +147,18 @@ test('Stripe never answering a charge reads as unknown, with its own sentence an
   assert.equal(t.copyId, 'req_7')
 })
 
-test('a Stripe refusal keeps the caller title: nothing was charged', () => {
-  const err = new FakeApiError('Card was declined: insufficient funds.', 502, { code: 'provider_error', requestId: 'req_8', method: 'POST' })
+// A declined card is the bank's answer, not a server fault, so it offers no
+// Copy ID.
+test('a declined card keeps the caller title and gives the reason: nothing was charged', () => {
+  const err = new FakeApiError('Card was declined: Insufficient funds.', 402, { code: 'card_declined', requestId: 'req_8', method: 'POST' })
   assert.equal(outcomeUnknown(err), false)
-  assert.equal(errorToast(err, "Couldn't charge").title, "Couldn't charge")
+  assert.deepEqual(errorToast(err, "Couldn't charge"), {
+    show: true,
+    tone: 'error',
+    title: "Couldn't charge",
+    description: 'Card was declined: Insufficient funds.',
+    copyId: undefined,
+  })
 })
 
 // A bare 5xx says nothing about what became of a change. The proxy answers

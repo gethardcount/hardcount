@@ -7750,7 +7750,7 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  * A paid invoice sends the `invoice.paid` webhook event (and
  * `payment.succeeded` for a card payment). A payment Stripe is still
  * processing answers 200 with `payment_status: processing`. A declined
- * card answers 502; the invoice's `payment_status` becomes `failed`,
+ * card answers 402; the invoice's `payment_status` becomes `failed`,
  * `payment.failed` is sent and the customer is emailed. Check
  * `payment_status` on the returned invoice.
  *
@@ -7784,7 +7784,7 @@ export const collectInvoicePayment = async (id: string, options?: RequestInit): 
 
 
 
-export const getCollectInvoicePaymentMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+export const getCollectInvoicePaymentMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof collectInvoicePayment>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
 ): UseMutationOptions<Awaited<ReturnType<typeof collectInvoicePayment>>, TError,{id: string}, TContext> => {
 
@@ -7813,12 +7813,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CollectInvoicePaymentMutationResult = NonNullable<Awaited<ReturnType<typeof collectInvoicePayment>>>
 
-    export type CollectInvoicePaymentMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+    export type CollectInvoicePaymentMutationError = InvalidBodyResponse | UnauthorizedResponse | Error | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Charge a finalized invoice now
  */
-export const useCollectInvoicePayment = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+export const useCollectInvoicePayment = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof collectInvoicePayment>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof collectInvoicePayment>>,
